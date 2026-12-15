@@ -42,6 +42,7 @@ import type {
   RouterSummary,
   SendTicketResponse,
   Ticket,
+  TicketAcceptancesQuery,
   TicketAcceptancesResponse,
   TicketEventsResponse,
   TicketResult,
@@ -186,7 +187,7 @@ export type ProjectTicketsHandle = {
   ): Promise<TicketResultsResponse>;
   acceptances(
     ticketId: string,
-    options?: TicketResultsQuery,
+    options?: TicketAcceptancesQuery,
     context?: Context,
   ): Promise<TicketAcceptancesResponse>;
   result(ticketId: string, run: number, context?: Context): Promise<TicketResult>;

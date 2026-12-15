@@ -265,7 +265,9 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
         ticket.status = "running";
         ticket.workers.push({
           status: "running",
+          title: ticket.title,
           assignment: ticket.title,
+          history: "ticket",
           n: 1,
           conversationId: worker.id,
           cwd: dir,
@@ -474,7 +476,6 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
           fauxToolCall("ticket", {
             action: "update",
             progress: "Checked primary and secondary folders.",
-            check: ["t1"],
           }),
         ],
         { stopReason: "toolUse" },
@@ -523,7 +524,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
 
     const { ticket: sent } = await project.tickets.send(
       manual.id,
-      { kind: "new", assignment: manual.title },
+      { kind: "new", title: manual.title, assignment: manual.title },
       "Check one more thing",
     );
     assert.equal(sent.status, "running");
@@ -570,7 +571,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     assert.equal(verify.todos[0]?.id, "t1");
     await project.tickets.send(
       verify.id,
-      { kind: "new", assignment: verify.title },
+      { kind: "new", title: verify.title, assignment: verify.title },
       "Verify baseline.csv against table 3.2",
     );
     await waitFor(
@@ -578,16 +579,18 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
       "Worker progress and report",
     );
     const finished = await project.tickets.get(verify.id);
-    assert.equal(finished.progress, undefined);
     assert.equal(finished.workers[0]?.progress, "Checked primary and secondary folders.");
-    assert.equal(finished.todos[0]?.done, true);
+    assert.equal(finished.todos[0]?.done, false);
     assert.equal(finished.report?.text, "Initial ticket work done.");
     assert.ok(finished.run);
     assert.equal(ticketToolResults.length, 2);
     for (const result of ticketToolResults) assert.ok(!result.includes(verify.id));
-    assert.ok(ticketToolResults[0]?.includes("Updated. Open to-dos: none."));
+    assert.ok(ticketToolResults[0]?.includes("Updated. Open to-dos: t1."));
     assert.ok(ticketToolResults[1]?.includes("Progress: Checked primary and secondary folders."));
-    assert.ok(ticketToolResults[1]?.includes("- [x] t1 Compare baseline.csv"));
+    assert.ok(ticketToolResults[1]?.includes("- [ ] t1 Compare baseline.csv"));
+    const checked = await project.tickets.update(verify.id, { check: ["t1"] });
+    assert.equal(checked.specVersion, 1);
+    assert.equal(checked.todos[0]?.done, true);
 
     const workerConv = await project.harness.conversation(
       finished.run.conversationId as ConversationId,
@@ -664,7 +667,7 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
 
     const { ticket: started } = await project.tickets.send(
       draft.id,
-      { kind: "new", assignment: draft.title },
+      { kind: "new", title: draft.title, assignment: draft.title },
       "Start",
     );
     assert.equal(started.run?.profile, "precise");
@@ -776,7 +779,11 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
       title: "Need key",
       todos: [{ text: "Get the key" }],
     });
-    await project.tickets.send(first.id, { kind: "new", assignment: first.title }, "go");
+    await project.tickets.send(
+      first.id,
+      { kind: "new", title: first.title, assignment: first.title },
+      "go",
+    );
     await waitFor(
       async () => (await project.tickets.get(first.id)).status === "blocked",
       "first blocked",
@@ -785,7 +792,11 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
       title: "Need key, second",
       todos: [{ text: "Get credentials" }],
     });
-    await project.tickets.send(second.id, { kind: "new", assignment: second.title }, "go");
+    await project.tickets.send(
+      second.id,
+      { kind: "new", title: second.title, assignment: second.title },
+      "go",
+    );
     await waitFor(
       async () => (await project.tickets.get(second.id)).status === "blocked",
       "second blocked",

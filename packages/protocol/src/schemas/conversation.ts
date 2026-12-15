@@ -20,7 +20,7 @@ import {
   unsafe,
 } from "@earendil-works/pi-schema";
 import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
-import { TicketIdSchema } from "./common.ts";
+import { TicketIdSchema, WorkerHistorySchema, WorkerTitleSchema } from "./common.ts";
 
 export * from "./conversation-docs.ts";
 
@@ -219,8 +219,10 @@ export type SendMessageRequest = Static<typeof SendMessageRequestSchema>;
 export const WorkerTargetSchema = union([
   obj({
     kind: lit("new"),
+    title: WorkerTitleSchema,
     assignment: str({ minLength: 1, description: "Independent scope for this Worker" }),
     profile: opt(str({ minLength: 1 })),
+    history: opt(WorkerHistorySchema),
   }),
   obj({ kind: lit("continue"), conversationId: int({ minimum: 1 }) }),
 ]);

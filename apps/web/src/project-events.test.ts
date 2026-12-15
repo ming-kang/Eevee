@@ -19,7 +19,6 @@ import {
   shortAge,
   stripSummary,
   taskLabel,
-  ticketDetailKey,
   ticketEventsTouchTasks,
   timelineItemTarget,
 } from "./project-events-core.ts";
@@ -64,19 +63,31 @@ const tev = (seq: number, type: string, data: unknown, run = 1) =>
 const en: Translate = (key, params) => translate("en", key, params);
 
 test("folds events in order, skips duplicates, and reports gaps", () => {
-  const progress = tev(5, "progress.set", { text: "Halfway" });
-  const step = foldProjectFrame(base, { type: "event", event: progress });
-  assert.equal(step.state?.tickets[0]?.progress, "Halfway");
-  assert.deepEqual(step.signal, { type: "event", event: progress });
-  const duplicate = foldProjectFrame(step.state, { type: "event", event: progress });
+  const edited = tev(5, "ticket.edited", {
+    fields: ["title"],
+    specVersion: 2,
+    title: "New login",
+  });
+  const step = foldProjectFrame(base, { type: "event", event: edited });
+  assert.equal(step.state?.tickets[0]?.specVersion, 2);
+  assert.equal(step.state?.tickets[0]?.title, "New login");
+  assert.deepEqual(step.signal, { type: "event", event: edited });
+  const duplicate = foldProjectFrame(step.state, { type: "event", event: edited });
   assert.equal(duplicate.state, step.state);
   assert.equal(duplicate.signal, undefined);
   const gap = foldProjectFrame(step.state, {
     type: "event",
-    event: tev(9, "progress.set", { text: "Later" }),
+    event: tev(9, "ticket.edited", { fields: ["body"], specVersion: 3 }),
   });
   assert.equal(gap.gap, true);
   assert.equal(foldProjectFrame(undefined, { type: "snapshot", seq: 4, state: base }).state, base);
+});
+
+test("finishing an event replay refreshes dependent views even without new events", () => {
+  const frame = { type: "live", router: base.router } as const;
+  assert.equal(foldProjectFrame(base, frame).signal, undefined);
+  const resumed = foldProjectFrame(base, frame, true);
+  assert.deepEqual(resumed.signal, { type: "snapshot", state: resumed.state });
 });
 
 test("timeline groups by run newest-first, merges progress/tasks, and dedupes by sequence", () => {
@@ -179,8 +190,22 @@ test("router strip tracks only router tasks, drops ended after a while, and summ
 });
 
 test("ticket detail merges current status and revision without reassigning Workers or reports", () => {
-  const a = { n: 1, conversationId: 11, assignment: "A", status: "review", progress: "A" };
-  const b = { n: 2, conversationId: 22, assignment: "B", status: "running", progress: "B" };
+  const a = {
+    n: 1,
+    conversationId: 11,
+    title: "A title",
+    assignment: "A",
+    status: "review",
+    progress: "A",
+  };
+  const b = {
+    n: 2,
+    conversationId: 22,
+    title: "B title",
+    assignment: "B",
+    status: "running",
+    progress: "B",
+  };
   const detail = {
     id: TICKET,
     title: "Old title",
@@ -188,7 +213,6 @@ test("ticket detail merges current status and revision without reassigning Worke
     revision: 3,
     activeTasks: 0,
     failedTasks: 1,
-    progress: "A summary",
     acceptance: { by: "router", at: 2, specVersion: 1, revision: 3, runs: [1] },
     workers: [a, b],
     run: { n: 1, conversationId: 11 },
@@ -215,7 +239,6 @@ test("ticket detail merges current status and revision without reassigning Worke
   assert.equal(merged.revision, 4);
   assert.equal(merged.activeTasks, 2);
   assert.equal(merged.failedTasks, 0);
-  assert.equal(merged.progress, undefined);
   assert.equal(merged.specVersion, 3);
   assert.equal(merged.report?.specVersion, 1);
   assert.equal(merged.acceptance, undefined);
@@ -229,8 +252,13 @@ test("ticket detail merges current status and revision without reassigning Worke
   assert.equal(merged.run, detail.run);
 });
 
-test("ticket detail key and short ages", () => {
-  assert.equal(ticketDetailKey({ revision: 3, status: "running", run: { n: 2 } }), "3:running:2");
+test("report description events describe live updates without touching the original text", () => {
+  const described = tev(9, "report.described", { description: "Kept input" }, 1);
+  described.conversationId = 11;
+  assert.equal(describeEvent(described, en), "Report described: Kept input");
+});
+
+test("short ages", () => {
   const now = new Date(2026, 11, 12, 12).getTime();
   assert.equal(shortAge(now - 5 * 3_600_000, now, "en"), "5h");
   assert.equal(shortAge(new Date(2026, 10, 2).getTime(), now, "en"), "Nov 2");

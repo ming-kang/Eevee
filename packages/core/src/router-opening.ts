@@ -44,15 +44,16 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
       lines.push(
         `- ${ticket.id} (${ticket.status}) ${clip(ticket.title)} · spec v${ticket.specVersion}`,
       );
-      if (ticket.progress) lines.push(`  Progress: ${clip(ticket.progress)}`);
       const openTodos = formatOpenTodos(ticket.todos);
       if (openTodos) lines.push(`  ${openTodos}`);
       if (ticket.activeTasks) lines.push(`  Background tasks running: ${ticket.activeTasks}`);
       for (const worker of ticket.workers) {
         const history = worker.n <= (ticket.closedThrough ?? 0) ? ", history" : "";
         lines.push(
-          `  Worker ${worker.conversationId} (run ${worker.n}, ${worker.status}${history}): ${clip(worker.assignment)}${workerReportSpec(worker, ticket.specVersion)}`,
+          `  Worker ${worker.conversationId} (run ${worker.n}, ${worker.status}${history}): ${clip(worker.title)}${workerReportSpec(worker, ticket.specVersion)}`,
         );
+        if ((worker.status === "running" || worker.status === "stopping") && worker.progress)
+          lines.push(`    ${clip(worker.progress)}`);
       }
     }
   }

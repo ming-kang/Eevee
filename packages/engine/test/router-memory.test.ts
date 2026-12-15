@@ -145,7 +145,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
               action: "send",
               ticketId: "tk-missing",
               message: failed,
-              target: { kind: "new", assignment: failed },
+              target: { kind: "new", title: "Failed send", assignment: failed },
             }),
           ],
           { stopReason: "toolUse" },
@@ -158,7 +158,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
               action: "send",
               ticketId,
               message: direct,
-              target: { kind: "new", assignment: direct },
+              target: { kind: "new", title: "Direct dispatch", assignment: direct },
             }),
           ],
           { stopReason: "toolUse" },
@@ -168,7 +168,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
         return reply(
           [
             fauxToolCall("codemode", {
-              code: `await tools.ticket(${JSON.stringify({ action: "send", ticketId, message: nested, target: { kind: "new", assignment: nested } })}); throw new Error("later failure");`,
+              code: `await tools.ticket(${JSON.stringify({ action: "send", ticketId, message: nested, target: { kind: "new", title: "Nested dispatch", assignment: nested } })}); throw new Error("later failure");`,
             }),
           ],
           { stopReason: "toolUse" },
@@ -207,7 +207,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
 
       await project.tickets.send(
         ticketId,
-        { kind: "new", assignment: userOnly },
+        { kind: "new", title: "User dispatch", assignment: userOnly },
         userOnly,
         context,
       );

@@ -739,7 +739,8 @@ const zhCN = {
   "Selected Worker is unavailable. Its draft was not reassigned.":
     "所选 Worker 不可用，其草稿未被改投。",
   "Send to Worker": "发送给 Worker",
-  "The first instructions become this Worker's assignment.": "首条指令将作为此 Worker 的分工。",
+  "The first line becomes this Worker's title; the full instructions become its assignment.":
+    "首行将作为此 Worker 的标题，完整指令将作为其分工。",
   "Instructions for a new Worker…": "给新 Worker 写下分工与指令…",
   "Start Worker": "启动 Worker",
   "New Worker instructions are required.": "请先填写新 Worker 的分工与指令。",
@@ -755,6 +756,8 @@ const zhCN = {
   "Instructions to start…": "写下开始的说明…",
   "To-dos": "待办",
   Progress: "进展",
+  Reports: "报告",
+  "Load earlier reports": "加载更早的报告",
   "Run views": "运行视图",
   Run: "运行记录",
   "No run messages yet.": "暂无运行消息。",
@@ -805,6 +808,7 @@ const zhCN = {
   "Run stopped": "本轮已停止",
   "Run failed: {reason}": "运行失败：{reason}",
   "Run ended": "运行已结束",
+  "Report described: {description}": "报告简介已更新：{description}",
   "Inbox item added": "收件箱新增事项",
   "Inbox item {how}": "收件箱事项{how}",
   answered: "已回答",

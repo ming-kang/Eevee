@@ -54,7 +54,16 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       [
         fauxThinking("irrelevant"),
         fauxText("I will check."),
-        fauxToolCall("ticket", { action: "send", ticketId, message: "wrong" }, { id: "failed" }),
+        fauxToolCall(
+          "ticket",
+          {
+            action: "send",
+            ticketId,
+            target: { kind: "new", title: "Wrong", assignment: "Wrong" },
+            message: "wrong",
+          },
+          { id: "failed" },
+        ),
       ],
       { stopReason: "toolUse" },
     ),
@@ -67,7 +76,12 @@ test("the six exchange types preserve attribution without tool noise, failed dis
         fauxText("Handing it off."),
         fauxToolCall(
           "ticket",
-          { action: "send", ticketId, message: "Inspect the toolbar" },
+          {
+            action: "send",
+            ticketId,
+            target: { kind: "new", title: "Toolbar", assignment: "Inspect the toolbar" },
+            message: "Inspect the toolbar",
+          },
           { id: "ok" },
         ),
       ],

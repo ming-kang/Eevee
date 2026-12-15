@@ -13,7 +13,7 @@ import { appendEvents, ticketEvent } from "./events.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { bumpRevision } from "./revision.ts";
 import { SerialPass } from "./serial-pass.ts";
-import { formatTicketBrief, ticketContent } from "./ticket-ops.ts";
+import { formatTicketBrief, workerBriefInTx } from "./ticket-ops.ts";
 import { hasActiveRun, syncTicketActivity } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { admitWorkerInputs, SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
@@ -247,7 +247,10 @@ export class RunScheduler {
         if (!admit) return false;
         const initial = state.specVersionRead === undefined;
         const promptContext = initial
-          ? formatTicketBrief(ticketContent(ticket, worker), state.pendingPrompt[0]?.content)
+          ? formatTicketBrief(
+              await workerBriefInTx(tx, ticket, worker),
+              state.pendingPrompt[0]?.content,
+            )
           : state.specVersionRead !== ticket.specVersion
             ? SPEC_CHANGED_NOTE
             : undefined;

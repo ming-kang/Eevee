@@ -5,26 +5,30 @@ import { readDraft, routerDraftKey, ticketDraftKey, workerDraftKey, writeDraft }
 import {
   defaultTicketRecipient,
   newWorkerAssignment,
+  newWorkerTitle,
   routerTicketMessage,
-  selectedTicketProgress,
   selectedTicketWorker,
   stoppableTicketWorker,
+  ticketProgressRows,
   ticketStopRequest,
   ticketWorkerReport,
   ticketWorkerTarget,
+  workerDisplayName,
   workerSendBlock,
   workerStopRequest,
 } from "./worker-targets.ts";
 
 const worker = (
   conversationId: number,
-  assignment: string,
+  title: string,
   status: TicketWorker["status"] = "running",
   n = conversationId,
+  assignment = title,
 ) =>
   ({
     n,
     conversationId,
+    title,
     assignment,
     status,
     cwd: "/work",
@@ -151,13 +155,16 @@ test("a stale dispatch summary cannot retarget stops or serially gate idle Worke
   assert.equal(workerSendBlock(stale, { kind: "new" }), undefined);
 });
 
-test("overall views show Ticket progress while Workers show only their own", () => {
-  const a = { ...worker(11, "A", "review", 1), progress: "A progress" };
-  const b = { ...worker(22, "B", "running", 2), progress: "B progress" };
+test("overall details list only active Workers with their own progress or status", () => {
+  const a = { ...worker(11, "Input", "review", 1, "Preserve input"), progress: "A progress" };
+  const b = {
+    ...worker(22, "Narrow screens", "running", 2, "Check narrow screens"),
+    progress: "B progress",
+  };
+  const c = worker(33, "Stopping", "stopping", 3, "Stop cleanly");
   const current = {
-    ...ticket([a, b], "running", 22),
+    ...ticket([a, b, c], "running", 22),
     specVersion: 2,
-    progress: "Overall progress",
     report: {
       text: "A report",
       editedPaths: [],
@@ -166,17 +173,26 @@ test("overall views show Ticket progress while Workers show only their own", () 
       specVersion: 1,
     },
   } as Ticket;
-  assert.equal(
-    selectedTicketProgress(current, { kind: "worker", conversationId: 11 }),
-    "A progress",
+  const progress = [
+    { run: 2, conversationId: 22, title: b.title, progress: "B progress" },
+    { run: 3, conversationId: 33, title: c.title },
+  ];
+  const rows = ticketProgressRows(current, progress, { kind: "router" });
+  assert.deepEqual(
+    rows.map((row) => [row.conversationId, row.status, row.progress]),
+    [
+      [22, "running", "B progress"],
+      [33, "stopping", undefined],
+    ],
   );
-  assert.equal(
-    selectedTicketProgress(current, { kind: "worker", conversationId: 22 }),
-    "B progress",
-  );
-  assert.equal(selectedTicketProgress(current, { kind: "worker", conversationId: 33 }), undefined);
-  assert.equal(selectedTicketProgress(current, { kind: "router" }), "Overall progress");
-  assert.equal(selectedTicketProgress(current, { kind: "new" }), "Overall progress");
+  assert.equal(workerDisplayName(b), "Worker-22 · Narrow screens");
+  const selected = { kind: "worker", conversationId: 22 } as const;
+  assert.deepEqual(ticketProgressRows(current, progress, selected), [rows[0]]);
+  assert.deepEqual(ticketProgressRows(current, undefined, selected), []);
+  const resumed = [{ run: 4, conversationId: 33, title: c.title, progress: "Fresh" }];
+  assert.deepEqual(ticketProgressRows(current, resumed, { kind: "router" }), [
+    { ...resumed[0], status: "running" },
+  ]);
   assert.equal(ticketWorkerReport(current, 11)?.text, "A report");
   assert.equal(ticketWorkerReport(current, 11)?.specVersion, 1);
   assert.equal(ticketWorkerReport(current, 22), undefined);
@@ -211,6 +227,7 @@ test("dispatch targets preserve continue identity and derive a new assignment fr
     ),
     {
       kind: "new",
+      title: "Fix narrow screens",
       assignment: "Fix narrow screens\nKeep protocol unchanged.",
       profile: "reviewer",
     },
@@ -219,6 +236,14 @@ test("dispatch targets preserve continue identity and derive a new assignment fr
     newWorkerAssignment("  Fix narrow screens\nKeep protocol unchanged.  "),
     "Fix narrow screens\nKeep protocol unchanged.",
   );
+  assert.equal(
+    newWorkerTitle("\n\n  Fix narrow screens  \nKeep protocol unchanged."),
+    "Fix narrow screens",
+  );
+  assert.equal(newWorkerTitle("   "), "");
+  const long = newWorkerTitle("x".repeat(200));
+  assert.equal(Array.from(long).length, 80);
+  assert.equal(long.endsWith("…"), true);
 });
 
 test("Router ticket messages carry a structured ticket reference", () => {

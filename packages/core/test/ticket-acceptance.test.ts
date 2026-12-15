@@ -61,7 +61,11 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const p = f.project;
   const a = await startTicket(p, { title: "Publish", prompt: "Copy." });
   ticketId = a.id;
-  await p.tickets.send(ticketId, { kind: "new", assignment: "Compare layout" }, "Layout.");
+  await p.tickets.send(
+    ticketId,
+    { kind: "new", title: "Compare layout", assignment: "Compare layout" },
+    "Layout.",
+  );
   await waitFor(() => isProjectQuiet(p), "both reports");
   const pending = await p.inbox.create({
     kind: "review",
@@ -71,7 +75,6 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   });
   await p.inbox.answer(pending.id, { response: "That is fine." });
   await waitFor(() => isProjectQuiet(p), "the user reply");
-  await p.tickets.update(ticketId, { progress: "Awaiting sign-off." });
   const before = await p.snapshot();
   assert.equal(before.tickets[0]?.status, "review");
   assert.equal(before.tickets[0]?.acceptance, undefined);
@@ -93,7 +96,6 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     conclusion: "Checked the final copy.",
   });
   assert.equal(first.report?.text, "Layout notes.");
-  assert.equal(first.progress, undefined);
   await assert.rejects(p.tickets.update(ticketId, { body: "Different work." }), /Continue/);
   const inspection = await ask("Inspect.");
   assert.match(inspection, /Accepted by router.*spec v1.*runs? 1.*Checked the final copy/i);
@@ -218,7 +220,11 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
     expectedRevision: (await p.tickets.get(id)).revision,
     acceptance: { runs: [1] },
   });
-  await p.tickets.send(id, { kind: "new", assignment: "Second platform" }, "Retry.");
+  await p.tickets.send(
+    id,
+    { kind: "new", title: "Second platform", assignment: "Second platform" },
+    "Retry.",
+  );
   await waitFor(() => isProjectQuiet(p), "failed new work");
   const failed = await p.tickets.get(id);
   assert.equal((await p.tickets.result(id, 2)).outcome, "failed");
@@ -260,12 +266,20 @@ test("manual completion records no acceptance; blocked, failed and stopped runs 
       expectedRevision: (await p.tickets.get(draft.id)).revision,
     });
   assert.equal((await close()).acceptance, undefined);
-  await p.tickets.send(draft.id, { kind: "new", assignment: "Investigate" }, "Block.");
-  await p.tickets.send(draft.id, { kind: "new", assignment: "Compare" }, "Fail.");
+  await p.tickets.send(
+    draft.id,
+    { kind: "new", title: "Investigate", assignment: "Investigate" },
+    "Block.",
+  );
+  await p.tickets.send(draft.id, { kind: "new", title: "Compare", assignment: "Compare" }, "Fail.");
   await waitFor(() => isProjectQuiet(p), "blocked and failed");
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 0 } }));
   await p.configApplied();
-  const third = await p.tickets.send(draft.id, { kind: "new", assignment: "Queued" }, "Wait.");
+  const third = await p.tickets.send(
+    draft.id,
+    { kind: "new", title: "Queued", assignment: "Queued" },
+    "Wait.",
+  );
   const ticket = await p.tickets.update(draft.id, {
     status: "stopped",
     conversationId: third.conversationId,

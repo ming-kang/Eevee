@@ -83,7 +83,7 @@ for (const native of [false, true]) {
     });
     const { conversationId } = await project.tickets.send(
       id,
-      { kind: "new", assignment: "Small screen" },
+      { kind: "new", title: "Small screen", assignment: "Small screen" },
       "Only edit documentation.",
     );
     await waitFor(() => isProjectQuiet(project), "initial Worker report");

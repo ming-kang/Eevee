@@ -109,7 +109,7 @@ test("identical Worker ids in two projects do not share cursors, receipts or mes
         const { project } = await client.createProject({ title, workspaces: [dir] });
         const { ticket } = await client.createTicket(project.id, { title });
         const { conversationId } = await client.sendTicket(project.id, ticket.id, {
-          target: { kind: "new", assignment: title },
+          target: { kind: "new", title, assignment: title },
           content: title,
           requestId: "same-request",
         });
@@ -178,7 +178,7 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
       const ticketId = (await client.createTicket(projectId, { title: "A B A" })).ticket.id;
       const aInput: SendTicketRequest = {
         content: "A1",
-        target: { kind: "new", assignment: "Worker A" },
+        target: { kind: "new", title: "Alpha", assignment: "Worker A" },
         requestId: "new-a-1",
       };
       const aAbort = new AbortController();
@@ -214,7 +214,7 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
 
         const b2 = await client.sendTicket(projectId, ticketId, {
           content: "B2",
-          target: { kind: "new", assignment: "Worker B" },
+          target: { kind: "new", title: "Beta", assignment: "Worker B" },
         });
         const bId = b2.conversationId;
         assert.equal(b2.run, 2);
@@ -248,10 +248,15 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
         const current = (await client.getTicket(projectId, ticketId)).ticket;
         assert.equal(current.report?.text, "A3 report");
         assert.deepEqual(
-          current.workers.map((worker) => [worker.conversationId, worker.n, worker.assignment]),
+          current.workers.map((worker) => [
+            worker.conversationId,
+            worker.n,
+            worker.title,
+            worker.assignment,
+          ]),
           [
-            [aId, 3, "Worker A"],
-            [bId, 2, "Worker B"],
+            [aId, 3, "Alpha", "Worker A"],
+            [bId, 2, "Beta", "Worker B"],
           ],
         );
         assert.equal(current.run?.conversationId, aId);
@@ -259,7 +264,7 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
 
         const replay = await client.sendTicket(projectId, ticketId, {
           ...aInput,
-          target: { assignment: "Worker A", kind: "new" as const },
+          target: { title: "Alpha", assignment: "Worker A", kind: "new" as const },
         });
         assert.equal(replay.conversationId, aId);
         assert.equal(replay.run, 1);

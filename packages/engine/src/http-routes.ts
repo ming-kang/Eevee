@@ -59,6 +59,7 @@ import {
   parseProjectFileTreeQuery,
   parseReadTaskQuery,
   parseStreamTaskQuery,
+  parseTicketAcceptancesQuery,
   parseTicketEventsQuery,
   parseTicketResultsQuery,
   parseWindowParams,
@@ -718,7 +719,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
           await projects.listTicketAcceptances(
             params.projectId,
             params.ticketId,
-            parseTicketResultsQuery(url),
+            parseTicketAcceptancesQuery(url),
           ),
         );
       },

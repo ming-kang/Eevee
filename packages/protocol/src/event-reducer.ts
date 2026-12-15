@@ -3,10 +3,11 @@ import {
   PROGRESS_CHARS,
   TICKET_PREVIEW_CHARS,
   type TicketSummary,
+  type TicketWorkerProgress,
 } from "./schemas/events.ts";
 import type { InboxItem } from "./schemas/inbox.ts";
 import type { ProjectState } from "./schemas/project.ts";
-import type { Ticket } from "./schemas/ticket.ts";
+import type { Ticket, TicketWorker } from "./schemas/ticket.ts";
 import type { TodaySummary } from "./schemas/today.ts";
 
 export const FAILED_TASK_STATUSES: ReadonlySet<string> = new Set([
@@ -30,9 +31,31 @@ export function progressSummary(progress: string | undefined): string | undefine
   return text === "" ? undefined : text;
 }
 
+function sortWorkerProgress(entries: readonly TicketWorkerProgress[]): TicketWorkerProgress[] {
+  return [...entries].sort((a, b) => a.conversationId - b.conversationId || a.run - b.run);
+}
+
+export function summarizeWorkerProgress(
+  workers: readonly TicketWorker[],
+): TicketWorkerProgress[] | undefined {
+  const active = workers
+    .filter((worker) => worker.status === "running" || worker.status === "stopping")
+    .map((worker): TicketWorkerProgress => {
+      const progress = progressSummary(worker.progress);
+      return {
+        conversationId: worker.conversationId,
+        run: worker.n,
+        title: worker.title,
+        ...(progress === undefined ? {} : { progress }),
+      };
+    });
+  if (active.length === 0) return undefined;
+  return sortWorkerProgress(active);
+}
+
 export function summarizeTicket(ticket: Ticket, last?: EeveeEvent): TicketSummary {
-  const progress = progressSummary(ticket.progress);
   const preview = ticketPreview(ticket.body);
+  const workerProgress = summarizeWorkerProgress(ticket.workers);
   return {
     id: ticket.id,
     specVersion: ticket.specVersion,
@@ -40,7 +63,7 @@ export function summarizeTicket(ticket: Ticket, last?: EeveeEvent): TicketSummar
     status: ticket.status,
     ...(ticket.acceptance && { acceptance: ticket.acceptance }),
     ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
-    ...(progress === undefined ? {} : { progress }),
+    ...(workerProgress === undefined ? {} : { workerProgress }),
     ...(preview === undefined ? {} : { preview }),
     todos: ticket.todos.map((todo) => ({ ...todo })),
     ...(ticket.run === undefined
@@ -75,6 +98,19 @@ function withoutKey<T extends object, K extends keyof T>(value: T, key: K): T {
   return rest as T;
 }
 
+function removeWorkerProgress(ticket: TicketSummary, event: EeveeEvent): TicketSummary {
+  if (!ticket.workerProgress) return ticket;
+  if (event.run === undefined) return withoutKey(ticket, "workerProgress");
+  const remaining = ticket.workerProgress.filter(
+    (entry) =>
+      entry.run !== event.run ||
+      (event.conversationId !== undefined && entry.conversationId !== event.conversationId),
+  );
+  return remaining.length
+    ? { ...ticket, workerProgress: remaining }
+    : withoutKey(ticket, "workerProgress");
+}
+
 function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSummary {
   let next: TicketSummary = ticket;
   switch (event.type) {
@@ -94,17 +130,26 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
       break;
     }
     case "ticket.status": {
+      const { run, conversationId, data } = event;
+      if (data.workerTitle !== undefined && run !== undefined && run <= (ticket.run?.n ?? 0)) break;
       next = {
         ...withoutKey(next, "acceptance"),
-        status: event.data.to,
-        ...(event.data.acceptance && { acceptance: event.data.acceptance }),
+        status: data.to,
+        ...(data.acceptance && { acceptance: data.acceptance }),
       };
-      if (
-        event.data.to === "running" &&
-        event.run !== undefined &&
-        event.run > (next.run?.n ?? 0)
-      ) {
-        next = { ...next, run: { n: event.run } };
+      if (data.to === "running" && run !== undefined && run > (ticket.run?.n ?? 0)) {
+        next = { ...next, run: { n: run } };
+        if (conversationId !== undefined && data.workerTitle !== undefined) {
+          const others = (ticket.workerProgress ?? []).filter(
+            (entry) => entry.conversationId !== conversationId,
+          );
+          next.workerProgress = sortWorkerProgress([
+            ...others,
+            { conversationId, run, title: data.workerTitle },
+          ]);
+        }
+      } else if (data.to !== "running" && data.to !== "stopping") {
+        next = removeWorkerProgress(next, event);
       }
       break;
     }
@@ -112,9 +157,16 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
       next = { ...next, failedTasks: 0 };
       break;
     case "progress.set": {
-      if (event.conversationId !== undefined) break;
+      if (!next.workerProgress) break;
       const progress = progressSummary(event.data.text);
-      next = progress === undefined ? withoutKey(next, "progress") : { ...next, progress };
+      next = {
+        ...next,
+        workerProgress: next.workerProgress.map((entry) => {
+          if (entry.run !== event.run || entry.conversationId !== event.conversationId)
+            return entry;
+          return progress === undefined ? withoutKey(entry, "progress") : { ...entry, progress };
+        }),
+      };
       break;
     }
     case "todo.checked":
@@ -137,7 +189,7 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
         };
       }
       break;
-    case "run.ended":
+    case "run.ended": {
       if (event.data.outcome === "failed" && next.run?.n === event.run) {
         next = {
           ...next,
@@ -150,7 +202,9 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
           },
         };
       }
+      if (event.run !== undefined) next = removeWorkerProgress(next, event);
       break;
+    }
     default:
       break;
   }

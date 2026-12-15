@@ -1,4 +1,4 @@
-import type { EeveeEvent, Ticket } from "@eevee/protocol";
+import { type EeveeEvent, formatReportId, type Ticket } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "./api.ts";
@@ -100,7 +100,13 @@ function TimelineGroup({
                     projectId={projectId}
                     ticketId={ticketId}
                     run={resultRun}
-                    label={label}
+                    label={
+                      item.kind === "event" &&
+                      item.event.type === "run.ended" &&
+                      item.event.data.reportRef
+                        ? `${formatReportId(resultRun)} · ${label}`
+                        : label
+                    }
                     at={at}
                     now={now}
                     currentSpecVersion={currentSpecVersion}

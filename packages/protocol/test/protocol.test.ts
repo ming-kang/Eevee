@@ -368,7 +368,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     tickets: [],
     inbox: [],
   };
-  const evBase = { seq: 5, v: 1, at: 2, ticketId: "tk-0a1b2c3d", run: 1 };
+  const evBase = { seq: 5, v: 1, at: 2, ticketId: "tk-0a1b2c3d", run: 1, conversationId: 1 };
   const ev = { ...evBase, type: "progress.set" as const, data: { text: "Halfway" } };
   const readiness = {
     ready: false,

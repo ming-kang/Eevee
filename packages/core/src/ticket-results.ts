@@ -10,22 +10,30 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   clipText,
+  formatReportId,
+  REPORT_DESCRIPTION_CHARS,
   REPORT_PREVIEW_CHARS,
+  ReportDescriptionSchema,
   type RunOutcome,
+  TICKET_RESULT_PAGE_SIZE,
   type TicketAcceptance,
+  type TicketAcceptancesQuery,
   type TicketAcceptancesResponse,
   type TicketReport,
   type TicketResult,
+  type TicketResultSummary,
   type TicketResultsQuery,
   type TicketResultsResponse,
+  validateWithSchema,
 } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, TicketsDoc, type WorkerRunState } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import type { TicketEventDraft } from "./events.ts";
+import { appendEvents, type TicketEventDraft } from "./events.ts";
+import { assertExpectedRevision, bumpRevision } from "./revision.ts";
 import { latestDispatch } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
-type StoredResult = Omit<TicketResult, "text" | "editedCount">;
+type StoredResult = Omit<TicketResult, "text" | "editedCount" | "reportId">;
 
 export const TicketResultsDoc = defineDocFamily<
   { results: StoredResult[]; acceptances: TicketAcceptance[] },
@@ -66,6 +74,7 @@ export async function settleTicketRunInTx(
   doc.results.splice(next, 0, {
     run: run.n,
     conversationId,
+    workerTitle: run.title,
     at,
     outcome,
     editedPaths: [...editedPaths],
@@ -106,7 +115,7 @@ export async function settleTicketRunInTx(
 export async function listTicketAcceptances(
   reader: DocumentReader,
   ticketId: string,
-  { before = Infinity, limit = 20 }: TicketResultsQuery,
+  { before = Infinity, limit = 20 }: TicketAcceptancesQuery,
   context: Context,
 ): Promise<TicketAcceptancesResponse> {
   const board = await reader.snapshot(TicketsDoc, context);
@@ -125,42 +134,112 @@ export async function listTicketAcceptances(
 }
 
 export async function listTicketResults(
-  reader: Pick<Harness, "snapshot">,
+  reader: DocumentReader,
   ticketId: string,
-  { before = Infinity, limit = 20 }: TicketResultsQuery,
+  query: TicketResultsQuery,
   context: Context,
 ): Promise<TicketResultsResponse> {
   const board = await reader.snapshot(TicketsDoc, context);
   if (!board?.tickets.some((ticket) => ticket.id === ticketId))
     throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
   const doc = await reader.snapshot(TicketResultsDoc, ticketId, context);
-  const rows = doc?.results ?? [];
+  return resultPage(doc?.results ?? [], query);
+}
+
+function visibleReport(row: StoredResult, viewer?: StoredWorker): boolean {
+  return (
+    row.entryRef?.conversationId === row.conversationId &&
+    (viewer?.history !== "own" || row.conversationId === viewer.conversationId)
+  );
+}
+
+function summarizeResult(row: StoredResult, reportsOnly = false): TicketResultSummary {
+  const { editedPaths, preview, ...summary } = row;
+  return {
+    ...summary,
+    editedCount: editedPaths.length,
+    ...(row.entryRef && { entryRef: { ...row.entryRef }, reportId: formatReportId(row.run) }),
+    ...(row.failure && { failure: { ...row.failure } }),
+    ...(!reportsOnly && preview !== undefined && { preview }),
+  };
+}
+
+function resultPage(
+  rows: readonly StoredResult[],
+  { before = Infinity, limit = TICKET_RESULT_PAGE_SIZE, reportsOnly }: TicketResultsQuery,
+  viewer?: StoredWorker,
+): TicketResultsResponse {
   const size = Math.max(1, Math.min(limit, 100));
   const results = [];
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
-    if (!row || row.run >= before) continue;
+    if (!row || row.run >= before || (reportsOnly && !visibleReport(row, viewer))) continue;
     if (results.length === size) return { results, more: true };
-    const { editedPaths, ...summary } = row;
-    results.push({ ...summary, editedCount: editedPaths.length });
+    results.push(summarizeResult(row, reportsOnly));
   }
   return { results, more: false };
+}
+
+export async function reportIndexInTx(
+  tx: Tx,
+  ticketId: string,
+  viewer?: StoredWorker,
+  before?: number,
+): Promise<TicketResultsResponse> {
+  const doc = await tx.doc(TicketResultsDoc, ticketId, null);
+  return resultPage(
+    doc.results,
+    { reportsOnly: true, ...(before !== undefined && { before }) },
+    viewer,
+  );
+}
+
+export async function describeReportInTx(
+  tx: Tx,
+  ticket: StoredTicket,
+  run: number,
+  description: string,
+  expectedRevision?: number,
+): Promise<void> {
+  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const row = results.find((result) => result.run === run);
+  if (!row || !visibleReport(row))
+    throw new ProjectError("invalid_message", "No report available for that run.");
+  const text = description.trim();
+  if (!validateWithSchema(ReportDescriptionSchema, description).ok)
+    throw new ProjectError(
+      "invalid_message",
+      `Write a single line of up to ${REPORT_DESCRIPTION_CHARS} characters.`,
+    );
+  if (row.description === text) return;
+  assertExpectedRevision(`Ticket ${ticket.id}`, ticket, expectedRevision);
+  row.description = text;
+  bumpRevision(ticket);
+  await appendEvents(tx, [
+    {
+      type: "report.described",
+      ticketId: ticket.id,
+      run,
+      conversationId: row.conversationId,
+      rev: ticket.revision,
+      at: ticket.updatedAt,
+      data: { description: text },
+    },
+  ]);
 }
 
 export async function ticketResultInTx(
   tx: Tx,
   ticketId: string,
   run: number,
+  viewer?: StoredWorker,
 ): Promise<TicketResult | undefined> {
   const doc = await tx.doc(TicketResultsDoc, ticketId, null);
   const row = doc.results.find((item) => item.run === run);
-  if (!row) return;
+  if (!row || (viewer && !visibleReport(row, viewer))) return;
   const result: TicketResult = {
-    ...row,
+    ...summarizeResult(row),
     editedPaths: [...row.editedPaths],
-    editedCount: row.editedPaths.length,
-    ...(row.failure && { failure: { ...row.failure } }),
-    ...(row.entryRef && { entryRef: { ...row.entryRef } }),
   };
   const ref = result.entryRef;
   if (ref && ref.conversationId === result.conversationId) {

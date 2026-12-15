@@ -21,7 +21,11 @@ test("role and compaction refreshes reach every Worker on a Ticket", async () =>
     const p = fixture.project;
     const a = await startTicket(p, { title: "Worker A", prompt: "A1" });
     await waitFor(() => isProjectQuiet(p), "Worker A report");
-    const b = await p.tickets.send(a.id, { kind: "new", assignment: "Independent Worker B" }, "B2");
+    const b = await p.tickets.send(
+      a.id,
+      { kind: "new", title: "Worker B", assignment: "Independent Worker B" },
+      "B2",
+    );
     await waitFor(() => isProjectQuiet(p), "Worker B report");
     const aConversation = await p.harness.conversation(
       a.conversationId as ConversationId,
@@ -103,7 +107,7 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
 
     const b = await p.tickets.send(
       a.id,
-      { kind: "new", assignment: "Run the independent B service" },
+      { kind: "new", title: "B service", assignment: "Run the independent B service" },
       "Start B service.",
     );
     const ownerB = {

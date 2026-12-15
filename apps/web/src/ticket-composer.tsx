@@ -82,7 +82,7 @@ export function TicketComposer({
       sendLabel: start ? "Start Worker" : "Send to Worker",
       send: async ({ text = "", ...options }) => {
         const target = ticketWorkerTarget(recipient, text, ticket.profile);
-        if (target.kind === "new" && !target.assignment)
+        if (target.kind === "new" && (!target.title || !target.assignment))
           throw new Error(t("New Worker instructions are required."));
         const sent = await api.sendTicket(projectId, ticket.id, {
           content: text,
@@ -103,7 +103,9 @@ export function TicketComposer({
     <>
       {recipient.kind === "new" && (
         <p className="worker-new-hint">
-          {t("The first instructions become this Worker's assignment.")}
+          {t(
+            "The first line becomes this Worker's title; the full instructions become its assignment.",
+          )}
         </p>
       )}
       {block === "missing" && (

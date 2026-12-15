@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxProvider, fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
+import type { WorkerTarget } from "@eevee/protocol";
 import { openProject } from "../src/index.ts";
 import {
   fauxResponses,
@@ -30,7 +31,7 @@ test("one Ticket can dispatch A, then B, then resume A after restart without bor
   t.after(() => f.close());
   const { project } = f;
   const { id } = await project.tickets.create({ title: "One job" });
-  const newA = { kind: "new", assignment: "Review the copy" } as const;
+  const newA = { kind: "new", title: "Copy review", assignment: "Review the copy" } as const;
   const options = { request: { requestId: "a-1", fingerprint: "same" } };
   const send = () =>
     project.tickets.send(id, newA, "First instructions.", BACKGROUND_CONTEXT, options);
@@ -40,7 +41,7 @@ test("one Ticket can dispatch A, then B, then resume A after restart without bor
   await waitFor(() => isProjectQuiet(project), "A1");
   const b = await project.tickets.send(
     id,
-    { kind: "new", assignment: "Check mobile" },
+    { kind: "new", title: "Mobile check", assignment: "Check mobile" },
     "Check mobile",
   );
   await waitFor(() => isProjectQuiet(project), "B2");
@@ -116,7 +117,7 @@ test("one Ticket can dispatch A, then B, then resume A after restart without bor
   assert.deepEqual((await reopened.tickets.get(other.id)).workers, []);
 });
 
-test("a Worker can resume alongside a peer without losing its own progress or accepting a stale stop", async (t) => {
+test("a Worker can resume alongside a peer without sharing progress or accepting a stale stop", async (t) => {
   const gate = Promise.withResolvers<void>();
   let held = false;
   const f = await openTestProject({
@@ -140,19 +141,26 @@ test("a Worker can resume alongside a peer without losing its own progress or ac
   });
   const { tickets } = f.project;
   const { id } = await tickets.create({ title: "Concurrent" });
-  const a = await tickets.send(id, { kind: "new", assignment: "Writer" }, "Write.");
+  const a = await tickets.send(
+    id,
+    { kind: "new", title: "Writer", assignment: "Writer" },
+    "Write.",
+  );
   await waitFor(() => isProjectQuiet(f.project), "writer");
-  const b = await tickets.send(id, { kind: "new", assignment: "Reviewer" }, "Wait.");
+  const b = await tickets.send(
+    id,
+    { kind: "new", title: "Reviewer", assignment: "Reviewer" },
+    "Wait.",
+  );
   await waitFor(() => held, "reviewer");
-  assert.equal(b.ticket.progress, undefined);
   assert.equal(b.ticket.workers[0]?.progress, "Only A");
+  assert.equal(b.ticket.workers[1]?.progress, undefined);
   const again = await tickets.send(
     id,
     { kind: "continue", conversationId: a.conversationId },
     "Finish.",
   );
-  assert.equal(again.ticket.progress, undefined);
-  assert.equal(again.ticket.workers[0]?.progress, "Only A");
+  assert.equal(again.ticket.workers[0]?.progress, undefined);
   await assert.rejects(
     tickets.update(id, { status: "stopped", conversationId: a.conversationId, run: a.run }),
     { code: "ticket_busy" },
@@ -188,14 +196,14 @@ test("a queued second Worker keeps its assignment, messages, run and receipt acr
   const { id } = await project.tickets.create({ title: "Reopen" });
   const a = await project.tickets.send(
     id,
-    { kind: "new", assignment: "First Worker" },
+    { kind: "new", title: "Initial pass", assignment: "First Worker" },
     "Private A input.",
   );
   await waitFor(() => isProjectQuiet(project), "first report");
   const review = await project.inbox.create({ kind: "review", ticketId: id, summary: "Review A" });
   f.config.update((c) => ({ ...c, limits: { ...c.limits, maxActiveWorkers: 0 } }));
   await project.configApplied();
-  const target = { kind: "new", assignment: "Second Worker" } as const;
+  const target = { kind: "new", title: "Second Worker", assignment: "Second Worker" } as const;
   const opts = { request: { requestId: "queued", fingerprint: "input" } };
   const b = await project.tickets.send(id, target, "First input.", BACKGROUND_CONTEXT, opts);
   const appended = await project.tickets.send(
@@ -266,12 +274,16 @@ test("resuming always uses the chosen Worker's own model and image support", asy
   const { id } = await tickets.create({ title: "Check the layout" });
   const a = await tickets.send(
     id,
-    { kind: "new", assignment: "Read the text", profile: "writer" },
+    { kind: "new", title: "Read the text", assignment: "Read the text", profile: "writer" },
     "Read.",
   );
   await waitFor(() => isProjectQuiet(f.project), "writer ready");
   const image = { type: "image", mimeType: "image/png", data: "QQ==" } as const;
-  const b = await tickets.send(id, { kind: "new", assignment: "Read the diagram" }, [image]);
+  const b = await tickets.send(
+    id,
+    { kind: "new", title: "Read the diagram", assignment: "Read the diagram" },
+    [image],
+  );
   await waitFor(() => isProjectQuiet(f.project), "reviewer ready");
   assert.equal(b.ticket.run?.model?.modelId, "faux-1");
   const writer = { kind: "continue", conversationId: a.conversationId } as const;
@@ -286,4 +298,162 @@ test("resuming always uses the chosen Worker's own model and image support", asy
   ]);
   assert.equal(b4.ticket.run?.model?.modelId, "faux-1");
   await waitFor(() => isProjectQuiet(f.project), "reviewer resumed");
+});
+
+test("new Worker titles and history are validated, bound in receipts and preserved across resume", async (t) => {
+  const f = await openTestProject({
+    responses: fauxResponses(() => reply("Done.")),
+  });
+  t.after(() => f.close());
+  const { tickets } = f.project;
+  const { id } = await tickets.create({ title: "Identity" });
+  const invalid = (value: Record<string, unknown>) => value as unknown as WorkerTarget;
+  for (const target of [
+    invalid({ kind: "new", assignment: "Audit" }),
+    invalid({ kind: "new", title: "   ", assignment: "Audit" }),
+    invalid({ kind: "new", title: "x".repeat(121), assignment: "Audit" }),
+    invalid({ kind: "new", title: "Valid" }),
+    invalid({ kind: "new", title: "Valid", assignment: "Audit", history: "all" }),
+  ]) {
+    await assert.rejects(tickets.send(id, target, "Work."), { code: "invalid_message" });
+  }
+  assert.deepEqual((await tickets.get(id)).workers, []);
+  const request = { request: { requestId: "identity-1", fingerprint: "same" } };
+  const target = {
+    kind: "new",
+    title: "  Focused audit  ",
+    assignment: "  Review the code  ",
+    history: "own",
+  } as const;
+  const sent = await tickets.send(id, target, "Review.", BACKGROUND_CONTEXT, request);
+  const worker = sent.ticket.workers[0];
+  assert.ok(worker);
+  assert.equal(worker.title, "Focused audit");
+  assert.equal(worker.assignment, "Review the code");
+  assert.equal(worker.history, "own");
+  const { events } = await tickets.events(id);
+  const dispatch = events.find(
+    (event) =>
+      event.type === "ticket.status" &&
+      event.run === sent.run &&
+      event.conversationId === sent.conversationId,
+  );
+  assert.ok(dispatch?.type === "ticket.status");
+  assert.equal(dispatch.data.workerTitle, "Focused audit");
+  await waitFor(() => isProjectQuiet(f.project), "focused audit");
+  const replay = await tickets.send(
+    id,
+    { kind: "new", title: "Focused audit", assignment: "Review the code", history: "own" },
+    "Review.",
+    BACKGROUND_CONTEXT,
+    request,
+  );
+  assert.equal(replay.conversationId, sent.conversationId);
+  assert.equal(replay.run, sent.run);
+  await assert.rejects(
+    tickets.send(
+      id,
+      { kind: "new", title: "Other audit", assignment: "Review the code", history: "own" },
+      "Review.",
+      BACKGROUND_CONTEXT,
+      request,
+    ),
+    { code: "idempotency_mismatch" },
+  );
+  await assert.rejects(
+    tickets.send(
+      id,
+      { kind: "new", title: "Focused audit", assignment: "Review the code", history: "ticket" },
+      "Review.",
+      BACKGROUND_CONTEXT,
+      request,
+    ),
+    { code: "idempotency_mismatch" },
+  );
+  const longestTitle = "🧪".repeat(120);
+  const second = await tickets.send(
+    id,
+    { kind: "new", title: ` ${longestTitle} `, assignment: "Check docs" },
+    "Docs.",
+  );
+  assert.equal(second.ticket.workers[1]?.title, longestTitle);
+  assert.equal(second.ticket.workers[1]?.history, "ticket");
+  await waitFor(() => isProjectQuiet(f.project), "second worker");
+  const resumed = await tickets.send(
+    id,
+    { kind: "continue", conversationId: sent.conversationId },
+    "Continue.",
+  );
+  assert.equal(resumed.ticket.workers[0]?.title, "Focused audit");
+  assert.equal(resumed.ticket.workers[0]?.history, "own");
+  await waitFor(() => isProjectQuiet(f.project), "resumed worker");
+});
+
+test("starting a new run clears that Worker's previous personal progress", async (t) => {
+  const gate = Promise.withResolvers<void>();
+  let held = false;
+  const f = await openTestProject({
+    responses: fauxResponses(async (ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.endsWith("First."))
+        return reply([fauxToolCall("ticket", { action: "update", progress: "First pass." })], {
+          stopReason: "toolUse",
+        });
+      if (last?.role === "toolResult" && last.toolName === "ticket") return reply("Delivered.");
+      if (text.endsWith("Second.")) {
+        held = true;
+        await gate.promise;
+        return reply("Resumed.");
+      }
+      return reply("Acknowledged.");
+    }),
+  });
+  t.after(async () => {
+    gate.resolve();
+    await f.close();
+  });
+  const p = f.project;
+  const { id } = await p.tickets.create({ title: "Progress reset" });
+  const first = await p.tickets.send(
+    id,
+    { kind: "new", title: "Worker A", assignment: "First." },
+    "First.",
+  );
+  await waitFor(() => isProjectQuiet(p), "first pass");
+  assert.equal((await p.tickets.get(id)).workers[0]?.progress, "First pass.");
+  assert.equal(
+    (await p.snapshot()).tickets.find((ticket) => ticket.id === id)?.workerProgress,
+    undefined,
+  );
+  const resumed = await p.tickets.send(
+    id,
+    { kind: "continue", conversationId: first.conversationId },
+    "Second.",
+  );
+  assert.equal(resumed.ticket.workers[0]?.progress, undefined);
+  await waitFor(() => held, "resumed worker held");
+  const active = (await p.snapshot()).tickets.find((ticket) => ticket.id === id);
+  assert.deepEqual(active?.workerProgress, [
+    { conversationId: first.conversationId, run: resumed.run, title: "Worker A" },
+  ]);
+  const { events } = await p.tickets.events(id);
+  const reset = events.find(
+    (event) =>
+      event.type === "progress.set" &&
+      event.run === resumed.run &&
+      event.conversationId === first.conversationId,
+  );
+  assert.ok(reset?.type === "progress.set");
+  assert.equal(reset.data.text, "");
+  const dispatch = events.find(
+    (event) =>
+      event.type === "ticket.status" &&
+      event.run === resumed.run &&
+      event.conversationId === first.conversationId,
+  );
+  assert.ok(dispatch?.type === "ticket.status");
+  assert.equal(dispatch.data.workerTitle, "Worker A");
+  gate.resolve();
+  await waitFor(() => isProjectQuiet(p), "second pass");
 });

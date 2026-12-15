@@ -28,6 +28,7 @@ type FoldStep = {
 export function foldProjectFrame(
   state: ProjectState | undefined,
   frame: ProjectEventsStreamEvent,
+  replaying = false,
 ): FoldStep {
   switch (frame.type) {
     case "snapshot":
@@ -40,8 +41,12 @@ export function foldProjectFrame(
         signal: { type: "event", event: frame.event },
       };
     }
-    case "live":
-      return { state: state && { ...state, router: frame.router } };
+    case "live": {
+      const next = state && { ...state, router: frame.router };
+      return replaying && next
+        ? { state: next, signal: { type: "snapshot", state: next } }
+        : { state: next };
+    }
     default:
       return { state };
   }
@@ -195,6 +200,8 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       return t("Message: {preview}", { preview: event.data.preview });
     case "progress.set":
       return event.data.text;
+    case "report.described":
+      return t("Report described: {description}", { description: event.data.description });
     case "todo.checked":
       return t(event.data.done ? "Checked: {text}" : "Unchecked: {text}", {
         text: event.data.text,
@@ -402,14 +409,6 @@ export function routerTaskEvent(event: EeveeEvent): boolean {
   );
 }
 
-export function ticketDetailKey(ticket: {
-  readonly revision: number;
-  readonly status: string;
-  readonly run?: { readonly n: number };
-}): string {
-  return `${ticket.revision}:${ticket.status}:${ticket.run?.n ?? 0}`;
-}
-
 export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticket {
   return {
     ...detail,
@@ -418,7 +417,6 @@ export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticke
     status: summary.status,
     acceptance: summary.acceptance,
     profile: summary.profile,
-    progress: summary.progress,
     todos: summary.todos,
     activeTasks: summary.activeTasks,
     failedTasks: summary.failedTasks,

@@ -107,7 +107,7 @@ function CurrentReport({
     <div className="worker-report scroll">
       {author && (
         <p className="mb-2 truncate text-xs text-subtle">
-          {t("Run {run}", { run: author.n })} · {author.assignment}
+          {t("Run {run}", { run: author.n })} · {author.title}
         </p>
       )}
       {earlier !== undefined && (
@@ -182,8 +182,7 @@ function WorkerTargetSelect({
         <option value="router">{t("Router (Ticket)")}</option>
         {ticket.workers.map((worker) => (
           <option key={worker.conversationId} value={`worker:${worker.conversationId}`}>
-            {worker.assignment} · #{worker.conversationId} ·{" "}
-            {t(TICKET_STATUS_LABELS[worker.status])}
+            {worker.title} · #{worker.conversationId} · {t(TICKET_STATUS_LABELS[worker.status])}
           </option>
         ))}
         {selectedMissing && recipient.kind === "worker" && (
@@ -262,7 +261,7 @@ function WorkerSite({
   return (
     <section
       className="worker-site pane"
-      aria-label={`${t("Worker")}: ${worker.assignment}`}
+      aria-label={`${t("Worker")}: ${worker.title}`}
       hidden={hidden}
       inert={hidden}
     >
@@ -280,7 +279,7 @@ function WorkerSite({
             allowRun
             runView={runView}
             setRunView={setRunView}
-            label={`${t("Run views")}: ${worker.assignment}`}
+            label={`${t("Run views")}: ${worker.title}`}
           />
           {runView === "report" && report ? (
             <CurrentReport ticket={ticket} report={report} quote={quote} />

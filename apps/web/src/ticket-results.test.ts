@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EeveeEvent, TicketResultSummary } from "@eevee/protocol";
+import {
+  type EeveeEvent,
+  TICKET_RESULT_PAGE_SIZE,
+  type TicketResultSummary,
+} from "@eevee/protocol";
 import { buildTimeline } from "./project-events-core.ts";
 import {
+  applyReportDescription,
   earlierSpecVersion,
+  loadTicketResultRange,
   mergeTicketResultPage,
+  reportIndexLabel,
+  reportSummaryText,
   ticketResultRun,
   ticketResultsOutsideTimeline,
   ticketResultUnavailable,
@@ -91,4 +99,139 @@ test("missing historical text has an explicit reason without treating empty text
   assert.equal(ticketResultUnavailable({ outcome: "failed" }), "failed");
   assert.equal(ticketResultUnavailable({ outcome: "stopped" }), "stopped");
   assert.equal(ticketResultUnavailable({ outcome: "review", text: "" }), undefined);
+});
+
+test("report descriptions prefer Router text and fall back to Worker titles or previews", () => {
+  const base = summary(3);
+  assert.equal(
+    reportSummaryText({ ...base, description: " Fix input ", workerTitle: "Input" }),
+    "Fix input",
+  );
+  assert.equal(reportSummaryText({ ...base, description: "  ", workerTitle: "Input" }), "Input");
+  assert.equal(reportSummaryText(base), "Report 3");
+  assert.equal(
+    reportSummaryText({
+      ...summary(1),
+      preview: undefined,
+      failure: { reason: "boom" },
+    }),
+    "boom",
+  );
+});
+
+test("report index labels use stable report IDs and description fallbacks", () => {
+  assert.equal(
+    reportIndexLabel({ ...summary(3), description: "Fix input", workerTitle: "Input" }),
+    "R-00003 · Fix input",
+  );
+  assert.equal(
+    reportIndexLabel({ ...summary(2), description: "  ", workerTitle: "Search" }),
+    "R-00002 · Search",
+  );
+  assert.equal(reportIndexLabel({ ...summary(1), preview: undefined }), "R-00001");
+});
+
+test("live description changes patch loaded results and ignore unrelated runs", () => {
+  const results = [summary(3), summary(2), summary(1)];
+  const updated = applyReportDescription(results, {
+    run: 2,
+    conversationId: 1,
+    description: "Found cause",
+  });
+  assert.equal(updated[1]?.description, "Found cause");
+  assert.equal(updated[0], results[0]);
+  assert.notEqual(updated, results);
+  assert.equal(
+    applyReportDescription(updated, {
+      run: 2,
+      conversationId: 1,
+      description: "Found cause",
+    }),
+    updated,
+  );
+  assert.equal(
+    applyReportDescription(updated, {
+      run: 2,
+      conversationId: 99,
+      description: "Other",
+    }),
+    updated,
+  );
+  assert.equal(
+    applyReportDescription(updated, { run: 9, conversationId: 1, description: "Missing" }),
+    updated,
+  );
+});
+
+test("description updates received while loading win over an old response", () => {
+  const stale = { ...summary(1), description: "Old" };
+  const page = mergeTicketResultPage({ results: [] }, { results: [stale], more: false }, [
+    { run: 1, conversationId: 1, description: "Recent" },
+    { run: 1, conversationId: 1, description: "Latest" },
+  ]);
+  assert.equal(page.results[0]?.description, "Latest");
+});
+
+test("refreshing loaded result pages keeps late reports and only fetches the displayed range", async () => {
+  const initialCalls: Array<{ before?: number; limit?: number }> = [];
+  const initial = await loadTicketResultRange((query) => {
+    initialCalls.push(query);
+    return Promise.resolve({ results: [summary(2), summary(1)], more: true });
+  });
+  assert.deepEqual(initialCalls, [{ limit: TICKET_RESULT_PAGE_SIZE }]);
+  assert.equal(TICKET_RESULT_PAGE_SIZE, 20);
+  assert.equal(initial.more, true);
+
+  const calls: Array<{ before?: number; limit?: number }> = [];
+  const pages = [
+    { results: [summary(6), summary(5), summary(4)], more: true },
+    { results: [summary(3), summary(2)], more: true },
+    { results: [summary(1)], more: false },
+  ];
+  const range = await loadTicketResultRange(
+    (query) => {
+      calls.push(query);
+      return Promise.resolve(pages[calls.length - 1] ?? { results: [], more: false });
+    },
+    { floor: 2 },
+  );
+  assert.deepEqual(
+    range.results.map((item) => item.run),
+    [6, 5, 4, 3, 2],
+  );
+  assert.equal(range.more, true);
+  assert.deepEqual(calls, [
+    { limit: TICKET_RESULT_PAGE_SIZE },
+    { limit: TICKET_RESULT_PAGE_SIZE, before: 4 },
+  ]);
+});
+
+test("refreshing a full first page does not expose another page when one report arrives", async () => {
+  const results = Array.from({ length: 40 }, (_, i) => summary(41 - i));
+  const page = await loadTicketResultRange(
+    async ({ before }) => ({
+      results: before ? results.slice(20) : results.slice(0, 20),
+      more: !before,
+    }),
+    { floor: 21 },
+  );
+  assert.equal(page.more, true);
+  assert.equal(page.results.at(-1)?.run, 21);
+  assert.equal(page.results.length, 21);
+});
+
+test("a stalled result cursor stops range refresh instead of looping forever", async () => {
+  const calls: Array<{ before?: number; limit?: number }> = [];
+  const stalled = await loadTicketResultRange(
+    (query) => {
+      calls.push(query);
+      return Promise.resolve({ results: [summary(5)], more: true });
+    },
+    { floor: 1 },
+  );
+  assert.equal(calls.length, 2);
+  assert.deepEqual(
+    stalled.results.map((item) => item.run),
+    [5],
+  );
 });

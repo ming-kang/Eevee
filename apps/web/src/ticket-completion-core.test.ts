@@ -20,9 +20,11 @@ const worker = (
   n: number,
   assignment: string,
   status: TicketWorker["status"] = "review",
+  title = assignment,
 ): TicketWorker => ({
   n,
   conversationId,
+  title,
   assignment,
   status,
   cwd: "/work",
@@ -77,6 +79,7 @@ test("preselects each Worker's latest current review report and allows choosing 
     ],
   );
   assert.equal(evidence[0]?.assignment, "B");
+  assert.equal(evidence[0]?.workerTitle, "B");
   assert.equal(evidence[0]?.preview, "Report 4");
   assert.deepEqual(defaultCompletionRuns(evidence), [4, 3]);
   assert.deepEqual(completionPayload(evidence, [4], false, 7), {

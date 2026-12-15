@@ -2,6 +2,7 @@ import type {
   SendMessageRequest,
   Ticket,
   TicketWorker,
+  TicketWorkerProgress,
   UpdateTicketRequest,
 } from "@eevee/protocol";
 
@@ -58,20 +59,53 @@ export function workerSendBlock(
   return selected?.status === "stopping" ? "worker-stopping" : undefined;
 }
 
-export function selectedTicketProgress(
+export function ticketProgressRows(
   ticket: Ticket,
+  active: readonly TicketWorkerProgress[] | undefined,
   recipient: TicketRecipient,
-): string | undefined {
-  if (recipient.kind === "worker") return selectedTicketWorker(ticket.workers, recipient)?.progress;
-  return ticket.progress;
+) {
+  if (!active?.length) return [];
+  const stopping = new Set(
+    ticket.workers.filter((worker) => worker.status === "stopping").map((worker) => worker.n),
+  );
+  return active
+    .filter((row) => recipient.kind !== "worker" || row.conversationId === recipient.conversationId)
+    .map((row) => ({
+      ...row,
+      status:
+        ticket.status === "stopping" || stopping.has(row.run)
+          ? ("stopping" as const)
+          : ("running" as const),
+    }));
+}
+
+export function workerDisplayName(worker: Pick<TicketWorker, "conversationId" | "title">) {
+  return `Worker-${worker.conversationId} · ${worker.title}`;
 }
 
 export function ticketWorkerReport(ticket: Ticket, conversationId: number): Ticket["report"] {
   return ticket.report?.entryRef.conversationId === conversationId ? ticket.report : undefined;
 }
 
+const WORKER_TITLE_CHARS = 80;
+
+function conciseWorkerTitle(line: string): string {
+  const trimmed = line.trim();
+  const characters = Array.from(trimmed);
+  if (characters.length <= WORKER_TITLE_CHARS) return trimmed;
+  return `${characters
+    .slice(0, WORKER_TITLE_CHARS - 1)
+    .join("")
+    .trimEnd()}…`;
+}
+
 export function newWorkerAssignment(instructions: string): string {
   return instructions.trim();
+}
+
+export function newWorkerTitle(instructions: string): string {
+  const firstLine = instructions.trim().split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
+  return conciseWorkerTitle(firstLine);
 }
 
 export function ticketWorkerTarget(
@@ -83,6 +117,7 @@ export function ticketWorkerTarget(
     return { kind: "continue" as const, conversationId: recipient.conversationId };
   return {
     kind: "new" as const,
+    title: newWorkerTitle(instructions),
     assignment: newWorkerAssignment(instructions),
     ...(profile ? { profile } : {}),
   };

@@ -163,7 +163,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       brief = formatTicketBrief(t);
       const { conversationId } = await project.tickets.send(
         t.id,
-        { kind: "new", assignment: t.title },
+        { kind: "new", title: t.title, assignment: t.title },
         "Inspect this",
       );
       await waitFor(() => isProjectQuiet(project), "initial run");
@@ -218,7 +218,7 @@ for (const native of [false, true]) {
               call("ticket", {
                 action: "send",
                 ticketId,
-                target: { kind: "new", assignment: "API" },
+                target: { kind: "new", title: "API", assignment: "API" },
                 message: "Check Windows paths.",
               }),
             ],

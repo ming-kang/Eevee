@@ -52,7 +52,7 @@ async function startTicket(
   const { ticket } = await client.createTicket(projectId, { title });
   const { conversationId } = await client.sendTicket(projectId, ticket.id, {
     content,
-    target: { kind: "new", assignment: content },
+    target: { kind: "new", title, assignment: content },
   });
   workerConversations.set(ticket.id, conversationId);
   return ticket.id;
@@ -727,7 +727,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         });
         const input: SendTicketRequest = {
           content: "/inspect layout",
-          target: { kind: "new", assignment: "Inspect layout" },
+          target: { kind: "new", title: "Inspect layout", assignment: "Inspect layout" },
           attachments: [image, { kind: "workspace", workspace: 0, path: "notes.md" }],
           requestId: "message-1",
         };
@@ -796,7 +796,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         );
         await assert.rejects(
           client.sendTicket(id, other.id, {
-            target: { kind: "new", assignment: "Other Ticket" },
+            target: { kind: "new", title: "Other Ticket", assignment: "Other Ticket" },
             attachments: [{ kind: "workspace", workspace: 5, path: "notes.md" }],
           }),
           (e: unknown) => e instanceof EeveeApiError && e.status === 400,
@@ -804,7 +804,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         assert.equal((await client.getTicket(id, other.id)).ticket.run, undefined);
         await client.sendTicket(id, other.id, {
           content: "Another assignment",
-          target: { kind: "new", assignment: "Another assignment" },
+          target: { kind: "new", title: "Another assignment", assignment: "Another assignment" },
           requestId: "message-1",
         });
         await waitFor(() => seen.length === 3, "other Ticket accepts same requestId");
@@ -896,7 +896,7 @@ test("Worker rejects images before starting a text-only model", async () => {
       const { ticket } = await client.createTicket(id, { title: "Text only" });
       await assert.rejects(
         client.sendTicket(id, ticket.id, {
-          target: { kind: "new", assignment: "Inspect image" },
+          target: { kind: "new", title: "Inspect image", assignment: "Inspect image" },
           attachments: [image],
         }),
         (e: unknown) =>

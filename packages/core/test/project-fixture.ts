@@ -75,7 +75,13 @@ export type StartedTicket = Ticket & { readonly run: TicketRun; readonly convers
 
 export async function startTicket(
   project: Pick<ProjectHandle, "tickets">,
-  input: { readonly title: string; readonly prompt: string; readonly profile?: string },
+  input: {
+    readonly title: string;
+    readonly prompt: string;
+    readonly profile?: string;
+    readonly workerTitle?: string;
+    readonly history?: "own" | "ticket";
+  },
 ): Promise<StartedTicket> {
   const created = await project.tickets.create({
     title: input.title,
@@ -83,7 +89,12 @@ export async function startTicket(
   });
   const { ticket: sent } = await project.tickets.send(
     created.id,
-    { kind: "new", assignment: input.title },
+    {
+      kind: "new",
+      title: input.workerTitle ?? input.title,
+      assignment: input.title,
+      ...(input.history === undefined ? {} : { history: input.history }),
+    },
     input.prompt,
   );
   assert.ok(sent.run, "sending a Ticket starts its run");

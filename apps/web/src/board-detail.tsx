@@ -19,8 +19,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useState } from "react";
-import { api, errorMessage, useAction, useQuery } from "./api.ts";
-import type { BoardSelection } from "./board.ts";
+import { api, useAction, useQuery } from "./api.ts";
+import { type BoardSelection, TICKET_STATUS_LABELS } from "./board.ts";
 import { TicketStatus, TicketToggle } from "./board-shared.tsx";
 import { isStopShortcut } from "./composer-gates.ts";
 import { newWorkerDraftKey, ticketDraftKey, workerDraftKey } from "./drafts.ts";
@@ -29,7 +29,9 @@ import { Markdown } from "./markdown.tsx";
 import { plainText } from "./markdown-text.ts";
 import { thinkingLevelLabel } from "./model-picker-core.ts";
 import { usePickerPopover } from "./picker-popover.ts";
-import { mergeTicketDetail, ticketDetailKey } from "./project-events-core.ts";
+import { useProjectSignal } from "./project-events.tsx";
+import { mergeTicketDetail } from "./project-events-core.ts";
+import { TicketReports } from "./ticket-results.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, ErrorLine } from "./ui.tsx";
@@ -37,10 +39,11 @@ import { discardDraft } from "./use-draft.ts";
 import { TicketSession } from "./worker-site.tsx";
 import {
   defaultTicketRecipient,
-  selectedTicketProgress,
   selectedTicketWorker,
   type TicketRecipient,
+  ticketProgressRows,
   ticketStopRequest,
+  workerDisplayName,
   workerStopRequest,
 } from "./worker-targets.ts";
 
@@ -194,15 +197,7 @@ function TicketProfilePicker({
   );
 }
 
-function TicketTodos({
-  projectId,
-  ticket,
-  action,
-}: {
-  projectId: string;
-  ticket: Ticket;
-  action: ReturnType<typeof useAction>;
-}) {
+function TicketTodos({ ticket }: { ticket: Ticket }) {
   const { t } = useI18n();
   if (!ticket.todos.length) return null;
   return (
@@ -210,21 +205,7 @@ function TicketTodos({
       {ticket.todos.map((todo) => (
         <li key={todo.id} data-done={todo.done || undefined}>
           <label>
-            <input
-              type="checkbox"
-              checked={todo.done}
-              disabled={action.busy}
-              onChange={(event) => {
-                const done = event.target.checked;
-                void action.run(async () => {
-                  await api.updateTicket(
-                    projectId,
-                    ticket.id,
-                    done ? { check: [todo.id] } : { uncheck: [todo.id] },
-                  );
-                });
-              }}
-            />
+            <input type="checkbox" checked={todo.done} disabled readOnly />
             <span>{todo.text}</span>
           </label>
         </li>
@@ -245,23 +226,16 @@ type BoardDetailProps = {
 };
 
 function useTicketDetail(projectId: string, summary: TicketSummary) {
-  const key = ticketDetailKey(summary);
-  const [state, setState] = useState<{ key?: string; ticket?: Ticket; error?: string }>({});
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getTicket(projectId, summary.id, controller.signal).then(
-      ({ ticket }) => {
-        if (!controller.signal.aborted) setState({ key, ticket });
-      },
-      (error) => {
-        if (!controller.signal.aborted)
-          setState((previous) => ({ ...previous, error: errorMessage(error) }));
-      },
-    );
-    return () => controller.abort();
-  }, [projectId, summary.id, key]);
-  if (!state.ticket || state.ticket.id !== summary.id) return { error: state.error };
-  return { ticket: mergeTicketDetail(summary, state.ticket), error: state.error };
+  const load = useCallback(
+    async (signal: AbortSignal) => (await api.getTicket(projectId, summary.id, signal)).ticket,
+    [projectId, summary.id],
+  );
+  const [refresh, setRefresh] = useState(0);
+  useProjectSignal((signal) => {
+    if (signal.type === "snapshot") setRefresh((value) => value + 1);
+  });
+  const { data, error } = useQuery(load, summary.revision + refresh);
+  return { ticket: data && mergeTicketDetail(summary, data), error };
 }
 
 export function BoardDetail({
@@ -278,7 +252,8 @@ export function BoardDetail({
     api.markTicketSeen(projectId, summary.id, controller.signal).catch(() => {});
     return () => controller.abort();
   }, [projectId, summary.id, failed]);
-  if (ticket) return <BoardDetailView {...props} ticket={ticket} />;
+  if (ticket)
+    return <BoardDetailView {...props} ticket={ticket} workerProgress={summary.workerProgress} />;
   return (
     <section
       className="pane board-detail"
@@ -311,6 +286,7 @@ export function BoardDetail({
 function BoardDetailView({
   projectId,
   ticket,
+  workerProgress,
   resultFocus,
   expanded,
   inactive,
@@ -318,7 +294,7 @@ function BoardDetailView({
   close,
   togglePlacement,
   quote,
-}: BoardDetailProps & { ticket: Ticket }) {
+}: BoardDetailProps & { ticket: Ticket; workerProgress: TicketSummary["workerProgress"] }) {
   const { t } = useI18n();
   const action = useAction();
   const backLabel = t(expanded ? "Back to Router" : "Back to Board");
@@ -344,7 +320,7 @@ function BoardDetailView({
   const stopWorker = stopRequest === undefined ? undefined : selectedWorker;
   const stopTicketRequest = ticketStopRequest(ticket);
   const canStop = stopWorker !== undefined;
-  const progress = selectedTicketProgress(ticket, recipient);
+  const activeWorkers = ticketProgressRows(ticket, workerProgress, recipient);
   const usage = useTicketUsage(projectId)[ticket.id];
   const { data: profiles, error: profileError } = useQuery(api.getModelProfiles, 0, true, {
     cacheKey: "model-profiles",
@@ -452,8 +428,8 @@ function BoardDetailView({
           <button
             type="button"
             className="icon"
-            aria-label={t("Stop Worker: {assignment}", { assignment: stopWorker.assignment })}
-            title={t("Stop Worker: {assignment}", { assignment: stopWorker.assignment })}
+            aria-label={t("Stop Worker: {assignment}", { assignment: stopWorker.title })}
+            title={t("Stop Worker: {assignment}", { assignment: stopWorker.title })}
             disabled={action.busy}
             onClick={stop}
           >
@@ -537,13 +513,27 @@ function BoardDetailView({
           ) : (
             <Markdown source={body} />
           ))}
-        <TicketTodos projectId={projectId} ticket={ticket} action={action} />
-        {progress?.trim() && (
-          <div className="ticket-banner">
+        <TicketTodos ticket={ticket} />
+        {activeWorkers.length > 0 && (
+          <section className="ticket-banner ticket-progress" aria-label={t("Progress")}>
             <span className="ticket-banner-label">{t("Progress")}</span>
-            {progress}
-          </div>
+            <div className="ticket-progress-list">
+              {activeWorkers.map((worker) => (
+                <div key={worker.conversationId} className="ticket-progress-worker">
+                  <div className="ticket-progress-heading">{workerDisplayName(worker)}</div>
+                  <div className="ticket-progress-text">
+                    {worker.progress ?? t(TICKET_STATUS_LABELS[worker.status])}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
+        <TicketReports
+          projectId={projectId}
+          ticketId={ticket.id}
+          currentSpecVersion={ticket.specVersion}
+        />
       </div>
       <TicketSession
         key={ticket.id}

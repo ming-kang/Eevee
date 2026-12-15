@@ -7,7 +7,12 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import { ApiErrorSchema, parseWithSchema, type TicketResultResponse } from "@eevee/protocol";
+import {
+  ApiErrorSchema,
+  parseWithSchema,
+  type TicketResultResponse,
+  TicketResultsResponseSchema,
+} from "@eevee/protocol";
 import { EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
 import { lastMessage, messageText, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
 
@@ -22,6 +27,19 @@ test("Ticket results keep each run addressable during later work, after compacti
       const last = lastMessage(context);
       const text = last === undefined ? "" : messageText(last);
       if (text.startsWith("Ticket tk-")) return fauxAssistantMessage("Router acknowledged.");
+      if (text === "Describe A")
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("ticket", {
+              action: "update",
+              section: "report",
+              ticketId,
+              reportId: "R-00001",
+              description: "Verified A",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
       if (last?.role === "toolResult" && last.toolName === "write") {
         const requestedB = context.messages.some(
           (message) => message.role === "user" && messageText(message).includes("deliver B"),
@@ -60,15 +78,22 @@ test("Ticket results keep each run addressable during later work, after compacti
 
         const firstSend = await client.sendTicket(projectId, ticketId, {
           content: "deliver A",
-          target: { kind: "new", assignment: "Deliver reports" },
+          target: { kind: "new", title: "Deliveries", assignment: "Deliver reports" },
         });
+        assert.equal(firstSend.ticket.workers[0]?.title, "Deliveries");
         await waitFor(
           async () =>
             (await client.getTicket(projectId, ticketId)).ticket.report?.text === "Report A",
           "first report",
         );
+        await client.sendRouterMessage(projectId, { text: "Describe A" });
+        await waitFor(
+          async () => (await readFirstResult(client)).result.description === "Verified A",
+          "description",
+        );
         firstResult = await readFirstResult(client);
         assert.equal(firstResult.result.text, "Report A");
+        assert.equal(firstResult.result.workerTitle, "Deliveries");
         assert.deepEqual(firstResult.result.editedPaths, ["a.ts"]);
 
         await client.sendTicket(projectId, ticketId, {
@@ -100,6 +125,7 @@ test("Ticket results keep each run addressable during later work, after compacti
         assert.equal(latestPage.more, true);
         assert.equal("text" in (latestPage.results[0] ?? {}), false);
         assert.equal("editedPaths" in (latestPage.results[0] ?? {}), false);
+        assert.equal(latestPage.results[0]?.workerTitle, "Deliveries");
         const olderPage = await client.listTicketResults(projectId, ticketId, {
           before: 2,
           limit: 1,
@@ -113,10 +139,9 @@ test("Ticket results keep each run addressable during later work, after compacti
           results: [],
           more: false,
         });
-        assert.equal(
-          (await client.getTicketResult(projectId, ticketId, 2)).result.text,
-          "Report B",
-        );
+        const secondResult = (await client.getTicketResult(projectId, ticketId, 2)).result;
+        assert.equal(secondResult.text, "Report B");
+        assert.equal(secondResult.workerTitle, "Deliveries");
         assert.deepEqual((await readFirstResult(client)).result.editedPaths, ["a.ts"]);
         const otherTicketId = (await client.createTicket(projectId, { title: "Other Ticket" }))
           .ticket.id;
@@ -141,10 +166,148 @@ test("Ticket results keep each run addressable during later work, after compacti
         assert.equal(restored.result.text, "Report A");
         assert.deepEqual(restored.result.editedPaths, ["a.ts"]);
         assert.deepEqual(restored, firstResult);
+        const page = await client.listTicketResults(projectId, ticketId, {
+          reportsOnly: true,
+          before: 2,
+        });
+        assert.equal(page.results[0]?.description, "Verified A");
+        assert.equal(page.results[0]?.reportId, "R-00001");
       },
       { dir, dataDir: home, responseFactory },
     );
   });
+});
+
+test("Ticket result reportsOnly filters before paging while keeping Worker titles", async () => {
+  const responseFactory: FauxResponseFactory = (context) => {
+    const last = lastMessage(context);
+    const text = last?.role === "user" ? messageText(last) : "";
+    if (text.includes("fail 3")) {
+      return fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: "fixture failure",
+      });
+    }
+    if (text.includes("deliver 1")) return fauxAssistantMessage("Report 1");
+    if (text.includes("deliver 2")) return fauxAssistantMessage("Report 2");
+    return fauxAssistantMessage("Router acknowledged.");
+  };
+  await withTestEngine(
+    async ({ client, url, dir }) => {
+      const projectId = (await client.createProject({ workspaces: [dir], title: "Reports" }))
+        .project.id;
+      const ticketId = (await client.createTicket(projectId, { title: "Filtering" })).ticket.id;
+      const first = await client.sendTicket(projectId, ticketId, {
+        content: "deliver 1",
+        target: { kind: "new", title: "  Deliveries  ", assignment: "Deliver reports" },
+      });
+      await waitFor(
+        async () =>
+          (await client.getTicket(projectId, ticketId)).ticket.report?.text === "Report 1",
+        "first report",
+      );
+      assert.equal(
+        (await client.getTicket(projectId, ticketId)).ticket.workers[0]?.title,
+        "Deliveries",
+      );
+      await client.sendTicket(projectId, ticketId, {
+        content: "deliver 2",
+        target: { kind: "continue", conversationId: first.conversationId },
+      });
+      await waitFor(
+        async () =>
+          (await client.getTicket(projectId, ticketId)).ticket.report?.text === "Report 2",
+        "second report",
+      );
+      await client.sendTicket(projectId, ticketId, {
+        content: "fail 3",
+        target: { kind: "continue", conversationId: first.conversationId },
+      });
+      await waitFor(
+        async () => (await client.getTicket(projectId, ticketId)).ticket.status === "failed",
+        "failed third run",
+      );
+
+      const all = await client.listTicketResults(projectId, ticketId);
+      assert.deepEqual(
+        all.results.map((result) => [result.run, result.outcome, result.workerTitle]),
+        [
+          [3, "failed", "Deliveries"],
+          [2, "review", "Deliveries"],
+          [1, "review", "Deliveries"],
+        ],
+      );
+      assert.equal(all.more, false);
+
+      const newest = await client.listTicketResults(projectId, ticketId, { limit: 1 });
+      assert.deepEqual(
+        newest.results.map((result) => result.run),
+        [3],
+      );
+      assert.equal(newest.more, true);
+
+      const firstReportPage = await client.listTicketResults(projectId, ticketId, {
+        reportsOnly: true,
+        limit: 1,
+      });
+      assert.deepEqual(
+        firstReportPage.results.map((result) => result.run),
+        [2],
+      );
+      assert.equal(firstReportPage.more, true);
+
+      const olderReportPage = await client.listTicketResults(projectId, ticketId, {
+        reportsOnly: true,
+        before: 2,
+        limit: 1,
+      });
+      assert.deepEqual(
+        olderReportPage.results.map((result) => result.run),
+        [1],
+      );
+      assert.equal(olderReportPage.more, false);
+
+      const allReports = await client.listTicketResults(projectId, ticketId, {
+        reportsOnly: true,
+        limit: 2,
+      });
+      assert.deepEqual(
+        allReports.results.map((result) => result.run),
+        [2, 1],
+      );
+      assert.equal(allReports.more, false);
+
+      const reportsFalse = await client.listTicketResults(projectId, ticketId, {
+        reportsOnly: false,
+        limit: 1,
+      });
+      assert.deepEqual(
+        reportsFalse.results.map((result) => result.run),
+        [3],
+      );
+      assert.equal(reportsFalse.more, true);
+
+      const raw = await fetch(
+        `${url}/api/projects/${projectId}/tickets/${ticketId}/results?reportsOnly=true&limit=1`,
+      );
+      assert.equal(raw.status, 200);
+      const parsed = parseWithSchema(TicketResultsResponseSchema, await raw.json());
+      assert.deepEqual(
+        parsed.results.map((result) => result.run),
+        [2],
+      );
+      assert.equal(parsed.more, true);
+
+      const failed = (await client.getTicketResult(projectId, ticketId, 3)).result;
+      assert.equal(failed.outcome, "failed");
+      assert.equal(failed.workerTitle, "Deliveries");
+      assert.equal(failed.text, undefined);
+      const reported = (await client.getTicketResult(projectId, ticketId, 1)).result;
+      assert.equal(reported.text, "Report 1");
+      assert.equal(reported.workerTitle, "Deliveries");
+    },
+    { responseFactory },
+  );
 });
 
 test("Ticket result HTTP queries and run paths reject invalid numbers", async () => {
@@ -170,8 +333,44 @@ test("Ticket result HTTP queries and run paths reject invalid numbers", async ()
       assert.equal(response.status, 400, `run=${run}`);
       assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_query");
     }
+    for (const value of ["", "1", "yes", "TRUE", "true "]) {
+      const response = await fetch(`${base}?reportsOnly=${encodeURIComponent(value)}`);
+      assert.equal(response.status, 400, `reportsOnly=${value}`);
+      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_query");
+    }
+    const send = `${url}/api/projects/${projectId}/tickets/${ticketId}/send`;
+    for (const target of [
+      { kind: "new", assignment: "work" },
+      { kind: "new", title: "", assignment: "work" },
+      { kind: "new", title: "   ", assignment: "work" },
+      { kind: "new", title: "x".repeat(121), assignment: "work" },
+    ]) {
+      const response = await fetch(send, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "work", target }),
+      });
+      assert.equal(response.status, 400, JSON.stringify(target));
+      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_request");
+    }
+    assert.deepEqual((await client.getTicket(projectId, ticketId)).ticket.workers, []);
+    for (const body of [{ progress: "Overall" }, { description: "Not public" }]) {
+      const response = await fetch(`${url}/api/projects/${projectId}/tickets/${ticketId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 400, JSON.stringify(body));
+      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_request");
+    }
     const valid = await fetch(`${base}?before=1&limit=100`);
     assert.equal(valid.status, 200);
+    const reportsValid = await fetch(`${base}?reportsOnly=true&before=1&limit=100`);
+    assert.equal(reportsValid.status, 200);
+    const acceptancesBase = `${url}/api/projects/${projectId}/tickets/${ticketId}/acceptances`;
+    const acceptancesQuery = await fetch(`${acceptancesBase}?reportsOnly=invalid`);
+    assert.equal(acceptancesQuery.status, 200);
+    assert.deepEqual(await acceptancesQuery.json(), { acceptances: [], more: false });
     await assert.rejects(
       client.getTicketResult(projectId, ticketId, 99),
       (error: unknown) => error instanceof EeveeApiError && error.status === 404,

@@ -1,3 +1,4 @@
+import { formatReportId } from "./report-id.ts";
 import type {
   ModelChoice,
   RunFailureSummary,
@@ -123,6 +124,7 @@ export function ticketReportHeading(
   report: Pick<
     TicketReportNoticeData,
     | "ticketId"
+    | "answerEntryId"
     | "status"
     | "title"
     | "run"
@@ -135,7 +137,8 @@ export function ticketReportHeading(
     report.specVersion === undefined
       ? ""
       : `; ${reportSpecLabel(report.specVersion, report.currentSpecVersion)}`;
-  return `Ticket ${report.ticketId} [${report.status}]${report.title === undefined ? "" : ` ${report.title}`} (Worker ${report.conversationId}, run ${report.run}${spec}):`;
+  const id = report.answerEntryId === undefined ? "" : `, ${formatReportId(report.run)}`;
+  return `Ticket ${report.ticketId} [${report.status}]${report.title === undefined ? "" : ` ${report.title}`} (Worker ${report.conversationId}, run ${report.run}${id}${spec}):`;
 }
 
 export function ticketReportParts(reports: readonly TicketReportNoticeData[], content: unknown) {

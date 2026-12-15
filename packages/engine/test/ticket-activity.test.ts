@@ -87,7 +87,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
       };
       const dispatch = (label: string) =>
         client.sendTicket(projectId, ticketId, {
-          target: { kind: "new", assignment: `Worker ${label}` },
+          target: { kind: "new", title: `Worker ${label}`, assignment: `Worker ${label}` },
           content: label,
         });
       let stream = await openSummaryStream(client, projectId);

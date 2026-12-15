@@ -65,7 +65,11 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
       todos: [{ text: "Examples" }],
     });
     id = b.id;
-    const first = await p.tickets.send(id, { kind: "new", assignment: b.title }, "Superseded.");
+    const first = await p.tickets.send(
+      id,
+      { kind: "new", title: b.title, assignment: b.title },
+      "Superseded.",
+    );
     conversationId = first.conversationId;
     await waitFor(
       async () => (await p.tickets.events(id)).events.some((e) => e.type === "run.queued"),

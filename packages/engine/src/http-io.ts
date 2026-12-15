@@ -23,6 +23,8 @@ import {
   ReadTaskQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
+  type TicketAcceptancesQuery,
+  TicketAcceptancesQuerySchema,
   type TicketEventsQuery,
   TicketEventsQuerySchema,
   type TicketResultsQuery,
@@ -247,10 +249,18 @@ export function parseTicketEventsQuery(url: URL): TicketEventsQuery {
   });
 }
 
+export function parseTicketAcceptancesQuery(url: URL): TicketAcceptancesQuery {
+  return parseQueryWithSchema(url, TicketAcceptancesQuerySchema, {
+    before: queryInt,
+    limit: queryInt,
+  });
+}
+
 export function parseTicketResultsQuery(url: URL): TicketResultsQuery {
   return parseQueryWithSchema(url, TicketResultsQuerySchema, {
     before: queryInt,
     limit: queryInt,
+    reportsOnly: queryBool,
   });
 }
 

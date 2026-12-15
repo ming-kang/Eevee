@@ -71,7 +71,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
               fauxToolCall("ticket", {
                 action: "send",
                 ticketId: draft.id,
-                target: { kind: "new", assignment: draft.title },
+                target: { kind: "new", title: draft.title, assignment: draft.title },
                 message: "worker-turn-1",
               }),
             ],

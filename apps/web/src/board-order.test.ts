@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Ticket } from "@eevee/protocol";
-import { activeBoardWork, canMarkTicketDone } from "./board.ts";
+import { activeBoardWork, canMarkTicketDone, workerProgressSummary } from "./board.ts";
 import {
   clearBoardOrder,
   loadBoardOrder,
@@ -91,9 +91,20 @@ test("order persists per project and prunes removed tickets", () => {
   assert.deepEqual(loadBoardOrder("p1", storage), { order: [], pinned: [] });
 });
 
-test("active board work counts running/stopping tickets and opens the latest", () => {
-  const running = { ...ticket("run", 3, "running"), title: "Run", progress: "Working" };
-  const stopping = { ...ticket("stop", 2, "stopping"), title: "Stop" };
+test("active board work counts running/stopping tickets and summarizes active Worker progress", () => {
+  const running = {
+    ...ticket("run", 3, "running"),
+    title: "Run",
+    workerProgress: [
+      { conversationId: 12, run: 1, title: "Input", progress: "Working" },
+      { conversationId: 19, run: 2, title: "Search" },
+    ],
+  };
+  const stopping = {
+    ...ticket("stop", 2, "stopping"),
+    title: "Stop",
+    workerProgress: [{ conversationId: 26, run: 1, title: "Narrow screens" }],
+  };
   const review = { ...ticket("rev", 9, "review"), title: "Review" };
   assert.deepEqual(activeBoardWork([stopping, running, review]), {
     count: 2,
@@ -103,6 +114,19 @@ test("active board work counts running/stopping tickets and opens the latest", (
   });
   assert.equal(activeBoardWork([review]), undefined);
   assert.equal(activeBoardWork([]), undefined);
+  assert.equal(workerProgressSummary(undefined), undefined);
+  assert.equal(workerProgressSummary([]), undefined);
+  assert.equal(
+    workerProgressSummary([{ conversationId: 12, run: 1, title: "Input", progress: "  " }]),
+    "Input",
+  );
+  assert.equal(
+    workerProgressSummary([
+      { conversationId: 12, run: 1, title: "Input" },
+      { conversationId: 19, run: 2, title: "Search", progress: "Found it" },
+    ]),
+    "Found it",
+  );
 });
 
 test("completion is unavailable during Worker execution, stopping, or background services", () => {

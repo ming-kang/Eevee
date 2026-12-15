@@ -3,10 +3,11 @@ import {
   type Ticket,
   type TicketAcceptance,
   type TicketResult,
+  type TicketResultsResponse,
   type TicketWorker,
 } from "@eevee/protocol";
 import { singleLine } from "./extensions/tool-result.ts";
-import { formatTicketBody } from "./ticket-ops.ts";
+import { formatReportIndex, formatTicketBody } from "./ticket-ops.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
 export function workerReportSpec(worker: TicketWorker, specVersion: number): string {
@@ -50,7 +51,11 @@ function acceptanceText(label: string, record: TicketAcceptance) {
   return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion} · runs ${record.runs.join(", ")}${record.conclusion ? `: ${record.conclusion}` : ""}`;
 }
 
-export function formatTicketText(ticket: Ticket, previous?: TicketAcceptance): string {
+export function formatTicketText(
+  ticket: Ticket,
+  index: TicketResultsResponse,
+  previous?: TicketAcceptance,
+): string {
   const lines = [
     `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision} | profile=${ticket.profile ?? "default"}`,
   ];
@@ -65,9 +70,10 @@ export function formatTicketText(ticket: Ticket, previous?: TicketAcceptance): s
   if (body) lines.push("", body);
   for (const worker of ticket.workers) {
     lines.push(
-      `Worker ${worker.conversationId} · run ${worker.n} [${worker.status}] ${singleLine(worker.assignment)}${worker.profile ? ` · ${worker.profile}` : ""}${workerReportSpec(worker, ticket.specVersion)}`,
+      `Worker ${worker.conversationId} · run ${worker.n} [${worker.status}] ${worker.title} · ${singleLine(worker.assignment)}${worker.profile ? ` · ${worker.profile}` : ""}${workerReportSpec(worker, ticket.specVersion)}`,
     );
-    if (worker.progress) lines.push(`  Worker progress: ${worker.progress}`);
+    if ((worker.status === "running" || worker.status === "stopping") && worker.progress)
+      lines.push(`  Worker progress: ${worker.progress}`);
     if (worker.failure) {
       lines.push(`  Failure: ${worker.failure.reason}`);
       if (worker.failure.detail) lines.push(worker.failure.detail);
@@ -76,15 +82,7 @@ export function formatTicketText(ticket: Ticket, previous?: TicketAcceptance): s
   if (ticket.activeTasks > 0 || ticket.failedTasks > 0) {
     lines.push("", `Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`);
   }
-  if (ticket.status !== "done" && ticket.report && ticket.run) {
-    lines.push(
-      "",
-      `Report from Worker ${ticket.run.conversationId} · run ${ticket.run.n} (${reportSpecLabel(ticket.report.specVersion, ticket.specVersion)}):`,
-      ticket.report.text,
-    );
-    const edited = formatEditedPaths(ticket.report.editedPaths);
-    if (edited !== "") lines.push("", edited);
-  }
+  if (index.results.length) lines.push("", formatReportIndex(index));
   return lines.join("\n");
 }
 
@@ -99,6 +97,8 @@ export function formatHistoricalResult(
       : ` · ${reportSpecLabel(result.specVersion, currentSpecVersion)}`;
   return [
     `Historical run ${result.run} (${result.outcome}) · Worker ${result.conversationId} · ${ticketId}${spec}`,
+    result.reportId &&
+      `${result.reportId} · ${result.description ?? result.workerTitle ?? "Report"}`,
     result.text ?? result.failure?.detail ?? result.failure?.reason ?? "No report available.",
     formatEditedPaths(result.editedPaths),
   ]

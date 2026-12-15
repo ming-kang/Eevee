@@ -22,9 +22,15 @@ import {
   RunFailureSummarySchema,
   RunOutcomeSchema,
   TicketIdSchema,
+  WorkerTitleSchema,
 } from "./common.ts";
 import { InboxItemSchema } from "./inbox.ts";
-import { TicketAcceptanceSchema, TicketStatusSchema, TicketTodoSchema } from "./ticket.ts";
+import {
+  ReportDescriptionSchema,
+  TicketAcceptanceSchema,
+  TicketStatusSchema,
+  TicketTodoSchema,
+} from "./ticket.ts";
 import { TodayDateSchema } from "./today.ts";
 
 export const EVENT_PAYLOAD_LIMIT_BYTES = 4096;
@@ -77,6 +83,7 @@ export const TicketStatusEventSchema = event("ticket.status", {
   from: TicketStatusSchema,
   to: TicketStatusSchema,
   acceptance: opt(TicketAcceptanceSchema),
+  workerTitle: opt(WorkerTitleSchema),
 });
 export const TicketSeenEventSchema = event("ticket.seen", {});
 export const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketIdSchema });
@@ -91,7 +98,7 @@ export const TodoCheckedEventSchema = event("todo.checked", {
   todoId: str(),
   text: str(),
   done: bool(),
-  by: oneOf(["user", "router", "worker"]),
+  by: ActorSchema,
 });
 export const TaskStartedEventSchema = event("task.started", {
   taskId: str(),
@@ -114,6 +121,14 @@ export const RunEndedEventSchema = event("run.ended", {
   reportRef: opt(EntryRefSchema),
   editedCount: opt(int({ minimum: 0 })),
   durationMs: num({ minimum: 0 }),
+});
+export const ReportDescribedEventSchema = obj({
+  ...ENVELOPE,
+  type: lit("report.described"),
+  ticketId: TicketIdSchema,
+  run: int({ minimum: 1 }),
+  conversationId: int({ minimum: 1 }),
+  data: obj({ description: ReportDescriptionSchema }),
 });
 export const InboxCreatedEventSchema = event("inbox.created", {
   inboxId: InboxIdSchema,
@@ -161,6 +176,7 @@ export const EeveeEventSchema = union([
   TaskStartedEventSchema,
   TaskEndedEventSchema,
   RunEndedEventSchema,
+  ReportDescribedEventSchema,
   InboxCreatedEventSchema,
   InboxResolvedEventSchema,
   RouterRunStartedEventSchema,
@@ -187,6 +203,7 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "task.started": 1,
   "task.ended": 1,
   "run.ended": 1,
+  "report.described": 1,
   "inbox.created": 1,
   "inbox.resolved": 1,
   "router.run.started": 1,
@@ -202,13 +219,21 @@ export const TicketRunSummarySchema = obj({
 });
 export type TicketRunSummary = Static<typeof TicketRunSummarySchema>;
 
+export const TicketWorkerProgressSchema = obj({
+  conversationId: int({ minimum: 1 }),
+  run: int({ minimum: 1 }),
+  title: WorkerTitleSchema,
+  progress: opt(str()),
+});
+export type TicketWorkerProgress = Static<typeof TicketWorkerProgressSchema>;
+
 export const TicketSummarySchema = obj({
   specVersion: int({ minimum: 1 }),
   id: TicketIdSchema,
   title: str({ minLength: 1 }),
   status: TicketStatusSchema,
   profile: opt(str({ minLength: 1 })),
-  progress: opt(str()),
+  workerProgress: opt(arr(TicketWorkerProgressSchema)),
   preview: opt(str()),
   todos: arr(TicketTodoSchema),
   run: opt(TicketRunSummarySchema),

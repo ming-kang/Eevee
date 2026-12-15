@@ -678,7 +678,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
       const { ticket } = await client.createTicket(p1, { title: "Job" });
       await client.sendTicket(p1, ticket.id, {
         content: "Do job",
-        target: { kind: "new", assignment: "Do job" },
+        target: { kind: "new", title: "Do job", assignment: "Do job" },
       });
       await waitFor(
         () =>

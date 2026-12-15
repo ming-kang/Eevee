@@ -6,24 +6,27 @@ import { withToolPromptMeta } from "@eevee/agent";
 import {
   type CreateTicketRequest,
   ListTicketsResponseSchema,
+  ReportDescriptionSchema,
   SearchTodayResponseSchema,
   type SendTicketResponse,
   SendTicketResponseSchema,
   type Ticket,
   TicketAcceptanceInputSchema,
-  TicketResponseSchema,
-  TicketResultResponseSchema,
+  TicketResultsResponseSchema,
+  TicketSchema,
   TodayPageResponseSchema,
   type UpdateTicketRequest,
   validateWithSchema,
+  WORKER_HISTORIES,
   type WorkerTarget,
   WorkerTargetSchema,
+  WorkerTitleSchema,
 } from "@eevee/protocol";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
 import { formatHistoricalResult, formatTicketText, ticketLabel } from "../router-tickets.ts";
-import { listTickets, readTicket } from "../ticket-ops.ts";
-import { listTicketAcceptances, readTicketEvidence } from "../ticket-results.ts";
+import { listTickets, requireTicketInTx, toTicket } from "../ticket-ops.ts";
+import { listTicketAcceptances, readTicketEvidence, reportIndexInTx } from "../ticket-results.ts";
 import {
   editToday,
   formatTodayOutline,
@@ -33,9 +36,16 @@ import {
   searchToday,
 } from "../today-ops.ts";
 import { createAskUserTool } from "./ask-user.ts";
+import {
+  describeReport,
+  readTicketSection,
+  sectionResults,
+  ticketSectionFields,
+} from "./ticket-sections.ts";
 import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
 
-const SEND_HINT = 'Use action="send" with target={kind:"new",assignment:"..."} and a message.';
+const SEND_HINT =
+  'Use action="send" with target={kind:"new",title:"...",assignment:"..."} and a message.';
 
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
@@ -68,6 +78,13 @@ export function createRouterExtension(deps: RouterTicketDeps) {
       obj(
         {
           kind: StringEnum(["new", "continue"] as const),
+          title: opt(WorkerTitleSchema),
+          history: opt(
+            StringEnum(WORKER_HISTORIES, {
+              description:
+                "New Worker only: read this Ticket's reports and progress (default) or only its own.",
+            }),
+          ),
           assignment: opt(
             str({ minLength: 1, description: "new only: self-contained assignment" }),
           ),
@@ -99,12 +116,8 @@ export function createRouterExtension(deps: RouterTicketDeps) {
     ),
     title: opt(str({ minLength: 1, description: "Ticket title (required when creating)" })),
     body: opt(str({ description: "Markdown specification" })),
-    progress: opt(
-      str({
-        description:
-          "Update only: short overall progress for the user. Pass an empty string to clear.",
-      }),
-    ),
+    ...ticketSectionFields,
+    description: opt(ReportDescriptionSchema),
     check: opt(
       arr(str({ minLength: 1 }), {
         description: "Tick these to-do ids without replacing the list.",
@@ -154,7 +167,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
     defineTool({
       name: "ticket",
       description:
-        'List, read or update Tickets. To send, specify target={kind:"new",assignment,profile?} for an independent Worker, or {kind:"continue",conversationId} for a particular Worker. Independent Workers may run in parallel on one Ticket.',
+        'List, read or update Tickets. Update section=report with reportId and a one-line description. Send to {kind:"new",title,assignment,profile?,history?} or {kind:"continue",conversationId}. Set history="own" on a new Worker for independent review.',
       parameters: ticketParameters,
       prepareArguments: (raw): Static<typeof ticketParameters> => {
         if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
@@ -167,12 +180,23 @@ export function createRouterExtension(deps: RouterTicketDeps) {
       },
       structuredOutputSchema: union([
         ListTicketsResponseSchema,
-        TicketResponseSchema,
-        TicketResultResponseSchema,
+        obj({ ticket: TicketSchema, reportIndex: opt(TicketResultsResponseSchema) }),
+        obj({ reportId: str(), revision: int() }),
+        ...sectionResults,
         SendTicketResponseSchema,
       ]),
       execute: async (args, api, context) => {
         try {
+          if (
+            args.section !== undefined ||
+            args.reportId !== undefined ||
+            args.before !== undefined ||
+            args.description !== undefined
+          ) {
+            if (args.action === "read") return await readTicketSection(args, api, context);
+            if (args.action === "update") return await describeReport(args, api, context);
+            return toolErrorResult("Use read or update for a Ticket section.");
+          }
           if (args.target !== undefined && args.action !== "send")
             return toolErrorResult("target is only valid for send.");
           if (
@@ -193,18 +217,18 @@ export function createRouterExtension(deps: RouterTicketDeps) {
           if (args.run !== undefined && args.action !== "read" && !stopping)
             return toolErrorResult("run is only valid for reading or stopping a specific run.");
           if (
-            (args.progress !== undefined ||
-              args.check !== undefined ||
+            (args.check !== undefined ||
               args.uncheck !== undefined ||
               args.expectedRevision !== undefined) &&
             (args.action !== "update" || args.ticketId === undefined)
           )
             return toolErrorResult(
-              "progress, check, uncheck and expectedRevision require update with a ticketId.",
+              "check, uncheck and expectedRevision require update with a ticketId.",
             );
           switch (args.action) {
             case "list": {
               const tickets = await listTickets(api, context);
+              for (const ticket of tickets) delete ticket.report;
               return toolResult(
                 tickets.map((ticket) => `- ${ticketLabel(ticket)}`).join("\n") || "No tickets.",
                 { tickets },
@@ -226,7 +250,12 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                   { result },
                 );
               }
-              const ticket = await readTicket(api, args.ticketId, context);
+              const ticketId = args.ticketId;
+              const { ticket, reportIndex } = await api.commit(async (tx) => {
+                const ticket = toTicket(await requireTicketInTx(tx, ticketId));
+                delete ticket.report;
+                return { ticket, reportIndex: await reportIndexInTx(tx, ticket.id) };
+              }, context);
               const previous =
                 ticket.closedThrough === undefined
                   ? undefined
@@ -238,7 +267,10 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                         context,
                       )
                     ).acceptances[0];
-              return toolResult(formatTicketText(ticket, previous), { ticket });
+              return toolResult(formatTicketText(ticket, reportIndex, previous), {
+                ticket,
+                reportIndex,
+              });
             }
             case "update": {
               const todos = args.todos?.map((todo) => ({
@@ -274,7 +306,6 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                   ...(args.body === undefined ? {} : { body: args.body }),
                   ...(todos === undefined ? {} : { todos }),
                   ...(args.profile === undefined ? {} : { profile: args.profile || null }),
-                  ...(args.progress !== undefined && { progress: args.progress }),
                   ...(args.check !== undefined && { check: args.check }),
                   ...(args.uncheck !== undefined && { uncheck: args.uncheck }),
                   ...(args.expectedRevision !== undefined && {
@@ -300,7 +331,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
               const target = validateWithSchema(WorkerTargetSchema, args.target);
               if (!target.ok)
                 return toolErrorResult(
-                  'Choose exactly one target: {kind:"new",assignment,profile?} or {kind:"continue",conversationId}.',
+                  'Choose exactly one target: {kind:"new",title,assignment,profile?,history?} or {kind:"continue",conversationId}.',
                 );
               if (args.profile !== undefined)
                 return toolErrorResult("Select a profile inside the new Worker target.");

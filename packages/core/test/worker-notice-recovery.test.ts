@@ -91,7 +91,15 @@ async function withBuffered<T>(f: Fixture, run: (ctx: Buffered) => Promise<T>): 
     const launcher = new WorkerLauncher({ models, registry: createRegistry(), config });
     const ticket = await h.commit((tx) => createTicketInTx(tx, TICKET), CTX);
     const send = (assignment: string, prompt: string) =>
-      sendTicket(h, launcher, ticket.id, { kind: "new", assignment }, prompt, CTX, { by: "user" });
+      sendTicket(
+        h,
+        launcher,
+        ticket.id,
+        { kind: "new", title: assignment, assignment },
+        prompt,
+        CTX,
+        { by: "user" },
+      );
     await send("Check", "A.");
     await send("Fix", "B.");
     return await run({ h, s: await seed(h, ticket.id), launcher });
@@ -245,8 +253,8 @@ test("redispatching A while Router is busy withdraws its blocked report from a q
   await p.router.send("hold");
   await entered.promise;
   const { id } = await p.tickets.create(TICKET);
-  await p.tickets.send(id, { kind: "new", assignment: "Check" }, "A.");
-  await p.tickets.send(id, { kind: "new", assignment: "Fix" }, "B.");
+  await p.tickets.send(id, { kind: "new", title: "Check", assignment: "Check" }, "A.");
+  await p.tickets.send(id, { kind: "new", title: "Fix", assignment: "Fix" }, "B.");
   const s = await seed(p.harness, id);
   await wait(async () => (await queuedBatch(p)).length === 2, "batch");
   await expectReports(p, s, [1, 2], await queuedBatch(p));

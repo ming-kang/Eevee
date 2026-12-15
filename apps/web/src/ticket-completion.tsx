@@ -1,4 +1,4 @@
-import { MAX_ACCEPTANCE_RUNS, type Ticket } from "@eevee/protocol";
+import { formatReportId, MAX_ACCEPTANCE_RUNS, type Ticket } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import { useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
@@ -43,7 +43,7 @@ function CompletionContext({ ticket }: { ticket: Ticket }) {
       )}
       {unresolvedAssignments(ticket).map((worker) => (
         <p key={worker.n} className="requirements-note">
-          {t(TICKET_STATUS_LABELS[worker.status])} · {worker.assignment}
+          {t(TICKET_STATUS_LABELS[worker.status])} · {worker.title}
         </p>
       ))}
     </div>
@@ -80,7 +80,7 @@ function ReportChoices({
               <span className="ticket-completion-evidence-meta">
                 <span>{t("Run {run}", { run: item.run })}</span>
                 <span>
-                  {item.assignment ?? t("Worker")} · #{item.conversationId}
+                  {item.workerTitle ?? item.assignment ?? t("Worker")} · #{item.conversationId}
                 </span>
                 {!item.latestForWorker && <span>{t("Not the latest report")}</span>}
                 {item.staleRequirements && (
@@ -102,7 +102,7 @@ function ReportChoices({
             projectId={basis.projectId}
             ticketId={basis.ticketId}
             run={item.run}
-            label={t("View full report")}
+            label={`${formatReportId(item.run)} · ${t("View full report")}`}
             at={item.at}
             now={now}
             currentSpecVersion={basis.specVersion}

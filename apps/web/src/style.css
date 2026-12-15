@@ -265,9 +265,9 @@
     width: var(--ev-hairline);
     background: var(--ev-border-strong);
   }
-  .ticket-todos label { @apply flex cursor-pointer items-start gap-2.5 rounded-lg px-1.5 py-1 text-sm leading-6 font-normal text-ink transition-colors; }
-  .ticket-todos label:hover { background: var(--ev-hover); }
+  .ticket-todos label { @apply flex cursor-default items-start gap-2.5 rounded-lg px-1.5 py-1 text-sm leading-6 font-normal text-ink; }
   .ticket-todos input[type="checkbox"] { @apply mt-1; }
+  .ticket-todos input[type="checkbox"]:disabled { @apply opacity-100; }
   .ticket-todos li[data-done="true"] label > span { @apply text-muted line-through; text-decoration-color: var(--ev-caption); }
   .board-back { @apply gap-1 rounded-lg pr-2 text-xs text-muted can-hover-or-open:bg-fill; }
   .board-context { @apply grid grid-cols-1 gap-2 px-4 pb-3; }
@@ -280,6 +280,9 @@
   .ticket-context-body .markdown { @apply text-sm; }
   .ticket-banner-label { @apply mr-2 font-medium text-subtle; }
   .ticket-banner { @apply max-h-[15dvh] overflow-auto rounded-xl px-3 py-2 wrap-anywhere text-xs leading-relaxed text-muted; background: var(--ev-code-bg); box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-faint); }
+  .ticket-progress-list { @apply inline-grid gap-1.5 align-top; }
+  .ticket-progress-heading { @apply font-medium text-subtle; }
+  .ticket-progress-text { @apply wrap-anywhere; }
   .worker-execution { @apply border-t border-line; }
   .worker-tasks { @apply shrink-0 border-b border-line px-3 py-2; }
   .worker-tasks-heading { @apply flex items-center gap-2 pb-1 text-xs font-medium text-muted; }
@@ -332,6 +335,7 @@
   .ticket-result-meta time { @apply tabular-nums; }
   .ticket-result-meta [data-outcome="failed"] { color: var(--ev-danger); }
   .ticket-result-meta [data-outcome="blocked"] { color: var(--ev-warning-fg); }
+  .ticket-result-description { @apply mb-3 text-sm whitespace-pre-wrap wrap-anywhere; }
   .ticket-result-loading { @apply text-xs text-subtle; }
   .ticket-result-body .markdown { @apply text-sm; }
   .ticket-result-unavailable { @apply my-2 text-sm text-muted; }

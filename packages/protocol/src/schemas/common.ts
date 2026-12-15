@@ -25,6 +25,19 @@ export const API_PREFIX = "/api" as const;
 export const ActorSchema = oneOf(["user", "router"]);
 export type Actor = Static<typeof ActorSchema>;
 
+export const WORKER_TITLE_MAX_CHARS = 120;
+export const WorkerTitleSchema = str({
+  minLength: 1,
+  maxLength: WORKER_TITLE_MAX_CHARS,
+  pattern: "^.*\\S.*$",
+  description: "Short Worker title shown on the board and report index.",
+});
+export type WorkerTitle = Static<typeof WorkerTitleSchema>;
+
+export const WORKER_HISTORIES = ["own", "ticket"] as const;
+export const WorkerHistorySchema = oneOf(WORKER_HISTORIES);
+export type WorkerHistory = Static<typeof WorkerHistorySchema>;
+
 export const ProjectIdSchema = str({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" });
 export type ProjectId = Static<typeof ProjectIdSchema>;
 

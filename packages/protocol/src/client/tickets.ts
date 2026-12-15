@@ -93,10 +93,15 @@ export function createTicketsClient(transport: HttpTransport) {
     listTicketResults: (
       projectId: string,
       ticketId: string,
-      opts?: { readonly before?: number; readonly limit?: number; readonly signal?: AbortSignal },
+      opts?: {
+        readonly before?: number;
+        readonly limit?: number;
+        readonly reportsOnly?: boolean;
+        readonly signal?: AbortSignal;
+      },
     ) =>
       transport.get(
-        `${path(projectId, ticketId)}/results${buildQuery({ before: opts?.before, limit: opts?.limit })}`,
+        `${path(projectId, ticketId)}/results${buildQuery({ before: opts?.before, limit: opts?.limit, reportsOnly: opts?.reportsOnly })}`,
         TicketResultsResponseSchema,
         opts?.signal,
       ),

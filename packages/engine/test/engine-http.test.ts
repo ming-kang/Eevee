@@ -191,7 +191,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
         await assert.rejects(
           client.sendTicket(projectId, draft.id, {
             content: "work",
-            target: { kind: "new", assignment: "work" },
+            target: { kind: "new", title: "Work", assignment: "work" },
           }),
           notReady,
         );
@@ -212,7 +212,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
         await assert.rejects(
           client.sendTicket(projectId, draft.id, {
             content: "work",
-            target: { kind: "new", assignment: "work" },
+            target: { kind: "new", title: "Work", assignment: "work" },
           }),
           notReady,
         );
@@ -225,7 +225,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
           (
             await client.sendTicket(projectId, draft.id, {
               content: "work",
-              target: { kind: "new", assignment: "work" },
+              target: { kind: "new", title: "Work", assignment: "work" },
             })
           ).ticket.status,
           "running",
@@ -347,7 +347,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
         const { ticket } = await client.createTicket(projectId, { title: "Help out" });
         await client.sendTicket(projectId, ticket.id, {
           content: "helper job",
-          target: { kind: "new", assignment: "helper job" },
+          target: { kind: "new", title: "Helper", assignment: "helper job" },
         });
         ticketId = ticket.id;
         await waitFor(() => {
@@ -585,7 +585,7 @@ test("failed and stopped Tickets resume their run transcript, and failure reache
         const { ticket: draft } = await client.createTicket(projectId, { title: "Flaky" });
         const { ticket: worker } = await client.sendTicket(projectId, draft.id, {
           content: "first attempt",
-          target: { kind: "new", assignment: "first attempt" },
+          target: { kind: "new", title: "First attempt", assignment: "first attempt" },
         });
         assert.ok(worker.run);
         await waitFor(
@@ -730,7 +730,7 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
         });
         const { ticket: profiled } = await client.sendTicket(projectId, draft.id, {
           content: "Do work",
-          target: { kind: "new", assignment: "Do work", profile: "Balanced" },
+          target: { kind: "new", title: "Do work", assignment: "Do work", profile: "Balanced" },
         });
         assert.equal(profiled.run?.profile, "Balanced");
         const reasoning = { ...model, modelId: "reasoning" };
@@ -748,7 +748,12 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
             });
             await client.sendTicket(projectId, ticket.id, {
               content: "Do more work",
-              target: { kind: "new", assignment: "Do more work", profile: "Balanced" },
+              target: {
+                kind: "new",
+                title: "Do more work",
+                assignment: "Do more work",
+                profile: "Balanced",
+              },
             });
           })(),
           /Unknown model profile "Balanced"/,
@@ -862,7 +867,7 @@ test("HTTP controls: settings patch, project merge and context settings, env val
         const { ticket: worker } = await client.createTicket(projectId, { title: "Work item" });
         await client.sendTicket(projectId, worker.id, {
           content: "Work item",
-          target: { kind: "new", assignment: "Work item" },
+          target: { kind: "new", title: "Work item", assignment: "Work item" },
         });
         await waitFor(async () => {
           const state = await client.getProjectState(projectId);
@@ -1126,7 +1131,7 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
           return (
             await client.sendTicket(projectId, ticket.id, {
               content,
-              target: { kind: "new", assignment: content },
+              target: { kind: "new", title: `Worker: ${title}`, assignment: content },
             })
           ).ticket;
         };

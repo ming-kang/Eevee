@@ -51,7 +51,7 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
   const initial = await project.snapshot();
   const dispatch = (label: string, ticketId = id) => {
     gates.set(label, Promise.withResolvers<void>());
-    return tickets.send(ticketId, { kind: "new", assignment: label }, label);
+    return tickets.send(ticketId, { kind: "new", title: label, assignment: label }, label);
   };
   const release = (label: string) => gates.get(label)?.resolve();
   async function checkProjection() {
@@ -147,7 +147,8 @@ test("a restart preserves same-Ticket queue order, appends and cancellation", as
   t.after(() => f.close());
   const { tickets } = f.project;
   const { id } = await tickets.create({ title: "Pending workers" });
-  const start = (label: string) => tickets.send(id, { kind: "new", assignment: label }, label);
+  const start = (label: string) =>
+    tickets.send(id, { kind: "new", title: label, assignment: label }, label);
   const a = await start("First.");
   const b = await start("Forget.");
   const c = await start("Third.");
@@ -206,14 +207,29 @@ test("active peers get changed requirements without sharing progress or treating
   const { tickets } = fixture.project;
   const { id } = await tickets.create({ title: "Shared spec" });
   const before = await fixture.project.snapshot();
-  const a = await tickets.send(id, { kind: "new", assignment: "First" }, "Work A.");
-  const b = await tickets.send(id, { kind: "new", assignment: "Second" }, "Work B.");
+  const a = await tickets.send(id, { kind: "new", title: "First", assignment: "First" }, "Work A.");
+  const b = await tickets.send(
+    id,
+    { kind: "new", title: "Second", assignment: "Second" },
+    "Work B.",
+  );
   await waitFor(() => active.size === 2, "both working");
   const updated = await tickets.update(id, { body: "Changed." });
-  assert.equal(updated.progress, undefined);
   assert.deepEqual(
     updated.workers.map((w) => w.progress),
     ["A only", "B only"],
+  );
+  const activeSummary = (await fixture.project.snapshot()).tickets.find(
+    (ticket) => ticket.id === id,
+  );
+  assert.deepEqual(
+    [...(activeSummary?.workerProgress ?? [])]
+      .sort((left, right) => left.run - right.run)
+      .map(({ title, run, progress }) => [title, run, progress]),
+    [
+      ["First", 1, "A only"],
+      ["Second", 2, "B only"],
+    ],
   );
   gate.resolve();
   await waitFor(() => isProjectQuiet(fixture.project), "both finished");
@@ -223,6 +239,7 @@ test("active peers get changed requirements without sharing progress or treating
   const { events } = await tickets.events(id);
   const after = await fixture.project.snapshot();
   assert.equal(after.tickets[0]?.status, "review");
+  assert.equal(after.tickets[0]?.workerProgress, undefined);
   assert.deepEqual(
     events.filter((e) => e.seq > before.seq).reduce(applyEvent, before).tickets,
     after.tickets,
@@ -281,7 +298,7 @@ test("the Router can dispatch two Workers, read their identities and stop one or
               call("ticket", {
                 action: "send",
                 ticketId,
-                target: { kind: "new", assignment },
+                target: { kind: "new", title: assignment, assignment },
                 message: assignment,
               }),
             ),
@@ -383,7 +400,8 @@ test("a dispatch prepared before a whole stop cannot start after the user reopen
   });
   const { tickets } = f.project;
   const { id } = await tickets.create({ title: "Changing direction" });
-  const start = (assignment: string) => tickets.send(id, { kind: "new", assignment }, assignment);
+  const start = (assignment: string) =>
+    tickets.send(id, { kind: "new", title: assignment, assignment }, assignment);
   const pending = start("Original.");
   await waitFor(() => blocked, "old dispatch preparing");
   const stop = { status: "stopped", allWorkers: true } as const;

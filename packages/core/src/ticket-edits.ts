@@ -6,7 +6,7 @@ import {
   ticketPreview,
   type UpdateTicketRequest,
 } from "@eevee/protocol";
-import type { StoredTicket, TicketCloser } from "./docs.ts";
+import type { StoredTicket, StoredWorker, TicketCloser } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
 
@@ -51,14 +51,14 @@ function sameTodoSpec(before: readonly TicketTodo[], after: readonly TicketTodo[
   );
 }
 
-function checked(todo: TicketTodo, by: TicketCloser | "worker"): TicketEventDraft {
+function checked(todo: TicketTodo, by: TicketCloser): TicketEventDraft {
   return { type: "todo.checked", data: { todoId: todo.id, text: todo.text, done: todo.done, by } };
 }
 
-export function checkTodos(
+function checkTodos(
   ticket: StoredTicket,
   input: { readonly check?: readonly string[]; readonly uncheck?: readonly string[] },
-  by: TicketCloser | "worker",
+  by: TicketCloser,
 ): TicketEventDraft[] {
   const desired = new Map<string, boolean>();
   for (const id of input.check ?? []) desired.set(id.trim(), true);
@@ -83,12 +83,12 @@ export function checkTodos(
   return events;
 }
 
-export function setProgress(owner: { progress?: string }, value: string): TicketEventDraft[] {
+export function setProgress(worker: StoredWorker, value: string): TicketEventDraft[] {
   const progress = value.trim() || undefined;
-  if (owner.progress === progress) return [];
-  if (progress) owner.progress = progress;
-  else delete owner.progress;
-  return [{ type: "progress.set", data: { text: progressSummary(progress) ?? "" } }];
+  if (worker.progress === progress) return [];
+  if (progress) worker.progress = progress;
+  else delete worker.progress;
+  return [{ type: "progress.set", worker, data: { text: progressSummary(progress) ?? "" } }];
 }
 
 function editTodos(
@@ -158,7 +158,5 @@ export function editTicket(
         ...(fields.includes("body") && { preview: ticketPreview(ticket.body) ?? null }),
       },
     });
-  if (specChanged || input.progress !== undefined)
-    events.push(...setProgress(ticket, input.progress ?? ""));
   return events;
 }

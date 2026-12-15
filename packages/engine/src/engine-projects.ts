@@ -68,6 +68,7 @@ import {
   type SendRouterMessageResponse,
   type SendTicketRequest,
   type SendTicketResponse,
+  type TicketAcceptancesQuery,
   type TicketAcceptancesResponse,
   type TicketEventsQuery,
   type TicketEventsResponse,
@@ -129,7 +130,7 @@ export type ProjectsHandle = {
   listTicketAcceptances(
     projectId: string,
     ticketId: string,
-    query?: TicketResultsQuery,
+    query?: TicketAcceptancesQuery,
   ): Promise<TicketAcceptancesResponse>;
   listTicketResults(
     projectId: string,

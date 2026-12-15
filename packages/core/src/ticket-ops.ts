@@ -16,6 +16,7 @@ import {
   type Ticket,
   type TicketContent,
   type TicketId,
+  type TicketResultsResponse,
   type TicketStatus,
   ticketPreview,
   type UpdateTicketRequest,
@@ -40,8 +41,8 @@ import {
 } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
 import { checkCompletionRequest } from "./ticket-acceptance.ts";
-import { applyTodoList, checkTodos, editTicket, setProgress, ticketTitle } from "./ticket-edits.ts";
-import { TicketResultsDoc } from "./ticket-results.ts";
+import { applyTodoList, editTicket, setProgress, ticketTitle } from "./ticket-edits.ts";
+import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
 import { closeTicketInTx } from "./ticket-stop.ts";
 import { findWorker, latestDispatch, toWorker, workerRun } from "./ticket-workers.ts";
 import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
@@ -74,6 +75,17 @@ export function ticketContent(
   };
 }
 
+export async function workerBriefInTx(
+  tx: Tx,
+  ticket: StoredTicket,
+  worker: StoredWorker,
+): Promise<TicketContent> {
+  return {
+    ...ticketContent(ticket, worker),
+    reportIndex: await reportIndexInTx(tx, ticket.id, worker),
+  };
+}
+
 export function toTicket(stored: Readonly<StoredTicket>): Ticket {
   const worker = latestDispatch(stored);
   return {
@@ -99,7 +111,6 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
         }),
     workers: stored.workers.map(toWorker),
     ...(worker && { run: workerRun(worker) }),
-    ...(stored.progress && { progress: stored.progress }),
     activeTasks: stored.activeTasks,
     failedTasks: stored.failedTasks,
     createdAt: stored.createdAt,
@@ -224,7 +235,19 @@ export function createTicket(
   return host.commit((tx) => createTicketInTx(tx, input), context);
 }
 
-export function formatTicketBody({ body, todos, progress }: TicketContent): string {
+export function formatReportIndex({ results, more }: TicketResultsResponse): string {
+  const last = results.at(-1);
+  if (!last) return "";
+  const lines = results.map((row) => {
+    const label = row.description ?? row.workerTitle ?? `Worker-${row.conversationId}`;
+    const status = row.outcome === "blocked" ? " [blocked]" : "";
+    return `${row.reportId}${status} ${escapeAttribute(label)}`;
+  });
+  if (more) lines.push(`Earlier reports: ticket read section=reports before=${last.reportId}`);
+  return ["<reportIndex>", ...lines, "</reportIndex>"].join("\n");
+}
+
+export function formatTicketBody({ body, todos, progress, reportIndex }: TicketContent): string {
   const parts = [body.trim()];
   if (todos.length > 0) {
     parts.push(
@@ -235,6 +258,7 @@ export function formatTicketBody({ body, todos, progress }: TicketContent): stri
     );
   }
   if (progress) parts.push(`Progress: ${progress}`);
+  if (reportIndex) parts.push(formatReportIndex(reportIndex));
   return parts.filter(Boolean).join("\n\n");
 }
 
@@ -385,7 +409,7 @@ export async function markTicketSeen(
   return toTicket(stored);
 }
 
-async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
+export async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
   const { tickets } = await tx.doc(TicketsDoc);
   const owner = findWorker(tickets, conversationId);
   if (!owner)
@@ -405,14 +429,12 @@ export function workerReadTicket(
     const run = await tx.doc(WorkerRunDoc, conversationId as ConversationId);
     run.specVersionRead = ticket.specVersion;
     delete run.pendingSpecChange;
-    return ticketContent(ticket, worker);
+    return workerBriefInTx(tx, ticket, worker);
   }, context);
 }
 
 export type WorkerTicketUpdate = {
   readonly progress?: string;
-  readonly check?: readonly string[];
-  readonly uncheck?: readonly string[];
   readonly outcome?: "done" | "blocked";
 };
 
@@ -425,19 +447,13 @@ export function workerUpdateTicket(
   return host.commit(async (tx) => {
     const { ticket, worker } = await requireWorkerTicketInTx(tx, conversationId);
     const run = await tx.doc(WorkerRunDoc, conversationId as ConversationId);
-    if (
-      (input.check?.length || input.uncheck?.length) &&
-      run.specVersionRead !== ticket.specVersion
-    )
-      throw new ProjectError("revision_conflict", SPEC_CHANGED_NOTE);
-    const events = checkTodos(ticket, input, "worker");
-    if (input.progress !== undefined) events.push(...setProgress(worker, input.progress));
+    const events = input.progress === undefined ? [] : setProgress(worker, input.progress);
     if (input.outcome !== undefined) run.outcome = input.outcome;
     if (events.length > 0) {
       bumpRevision(ticket);
       await appendEvents(
         tx,
-        events.map((draft) => ticketEvent(ticket, { ...draft, worker }, { revised: true })),
+        events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
       );
     }
     return ticketContent(ticket, worker);

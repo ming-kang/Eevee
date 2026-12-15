@@ -18,6 +18,8 @@ import {
   RunFailureSummarySchema,
   RunOutcomeSchema,
   TicketIdSchema,
+  WorkerHistorySchema,
+  WorkerTitleSchema,
 } from "./common.ts";
 
 export { type TicketId, TicketIdSchema } from "./common.ts";
@@ -103,6 +105,15 @@ export const TicketReportSchema = obj({
 });
 export type TicketReport = Static<typeof TicketReportSchema>;
 
+export const REPORT_DESCRIPTION_CHARS = 280;
+export const ReportDescriptionSchema = str({
+  maxLength: REPORT_DESCRIPTION_CHARS,
+  minLength: 1,
+  pattern: "^.*\\S.*$",
+  description: "Short single-line report description, up to 280 characters.",
+});
+export type ReportDescription = Static<typeof ReportDescriptionSchema>;
+
 const ticketResultSummaryFields = {
   run: int({ minimum: 1 }),
   conversationId: int({ minimum: 1 }),
@@ -110,7 +121,10 @@ const ticketResultSummaryFields = {
   outcome: RunOutcomeSchema,
   specVersion: opt(int({ minimum: 1 })),
   entryRef: opt(EntryRefSchema),
+  reportId: opt(str({ pattern: "^R-[0-9]{5,}$" })),
   preview: opt(str()),
+  description: opt(ReportDescriptionSchema),
+  workerTitle: opt(WorkerTitleSchema),
   failure: opt(RunFailureSummarySchema),
   editedCount: int({ minimum: 0 }),
 };
@@ -148,7 +162,9 @@ export type TicketRun = Static<typeof TicketRunSchema>;
 
 export const TicketWorkerSchema = obj({
   ...ticketRunFields,
+  title: WorkerTitleSchema,
   assignment: str({ minLength: 1 }),
+  history: opt(WorkerHistorySchema),
   progress: opt(str()),
   reportSpecVersion: opt(int({ minimum: 1 })),
   status: oneOf(["running", "stopping", "review", "blocked", "failed", "stopped"]),
@@ -159,9 +175,13 @@ const ticketContentFields = {
   title: str({ minLength: 1 }),
   body: str(),
   todos: arr(TicketTodoSchema),
-  progress: opt(str()),
 };
-export const TicketContentSchema = obj({ ...ticketContentFields, assignment: opt(str()) });
+export const TicketContentSchema = obj({
+  ...ticketContentFields,
+  assignment: opt(str()),
+  progress: opt(str()),
+  reportIndex: opt(TicketResultsResponseSchema),
+});
 export type TicketContent = Static<typeof TicketContentSchema>;
 
 export const TicketSchema = obj({
@@ -197,7 +217,6 @@ export const UpdateTicketRequestSchema = obj({
   todos: opt(arr(TicketTodoInputSchema)),
   check: opt(arr(TicketTodoIdSchema)),
   uncheck: opt(arr(TicketTodoIdSchema)),
-  progress: opt(str()),
   profile: opt(nullable(str())),
   status: opt(TicketCloseStatusSchema),
   acceptance: opt(TicketAcceptanceInputSchema),

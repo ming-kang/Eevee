@@ -9,7 +9,6 @@ import {
 import type { StoredTicket, TicketCloser } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
-import { setProgress } from "./ticket-edits.ts";
 import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
 
@@ -123,8 +122,5 @@ export async function completeTicketInTx(
     );
   }
   ticket.status = "done";
-  return [
-    ...setProgress(ticket, ""),
-    { type: "ticket.status", data: { from, to: "done", ...(acceptance && { acceptance }) } },
-  ];
+  return [{ type: "ticket.status", data: { from, to: "done", ...(acceptance && { acceptance }) } }];
 }

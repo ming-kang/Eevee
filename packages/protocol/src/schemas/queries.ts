@@ -18,15 +18,19 @@ export const ListTasksQuerySchema = obj({
 });
 export type ListTasksQuery = Static<typeof ListTasksQuerySchema>;
 
-export const TicketEventsQuerySchema = obj({
+const ticketPage = {
   before: opt(int({ minimum: 1 })),
   limit: opt(int({ minimum: 1, maximum: 100 })),
-});
+};
+export const TicketEventsQuerySchema = obj(ticketPage);
 export type TicketEventsQuery = Static<typeof TicketEventsQuerySchema>;
+export const TicketAcceptancesQuerySchema = obj(ticketPage);
+export type TicketAcceptancesQuery = Static<typeof TicketAcceptancesQuerySchema>;
 
+export const TICKET_RESULT_PAGE_SIZE = 20;
 export const TicketResultsQuerySchema = obj({
-  before: opt(int({ minimum: 1 })),
-  limit: opt(int({ minimum: 1, maximum: 100 })),
+  ...ticketPage,
+  reportsOnly: opt(bool()),
 });
 export type TicketResultsQuery = Static<typeof TicketResultsQuerySchema>;
 

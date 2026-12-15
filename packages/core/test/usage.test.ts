@@ -338,7 +338,7 @@ test("one Ticket aggregates usage from every Worker without double counting dail
     await waitFor(() => isProjectQuiet(p), "first Worker usage turn");
     const b = await p.tickets.send(
       a.id,
-      { kind: "new", assignment: "Independent usage accounting" },
+      { kind: "new", title: "Usage accounting", assignment: "Independent usage accounting" },
       "B2",
     );
     assert.notEqual(b.conversationId, a.conversationId);

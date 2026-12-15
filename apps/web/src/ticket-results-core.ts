@@ -1,10 +1,19 @@
-import type {
-  EeveeEvent,
-  TicketResult,
-  TicketResultSummary,
-  TicketResultsResponse,
+import {
+  type EeveeEvent,
+  formatReportId,
+  TICKET_RESULT_PAGE_SIZE,
+  type TicketResult,
+  type TicketResultSummary,
+  type TicketResultsQuery,
+  type TicketResultsResponse,
 } from "@eevee/protocol";
 import type { TimelineItem } from "./project-events-core.ts";
+
+export type ReportDescriptionUpdate = {
+  readonly run: number;
+  readonly conversationId: number;
+  readonly description: string;
+};
 
 export function ticketResultRun(item: TimelineItem): number | undefined {
   return item.kind === "event" && item.event.type === "run.ended" ? item.event.run : undefined;
@@ -22,9 +31,15 @@ export function earlierSpecVersion(
 export function mergeTicketResultPage(
   current: Pick<TicketResultsResponse, "results">,
   page: TicketResultsResponse,
+  updates: readonly ReportDescriptionUpdate[] = [],
 ): TicketResultsResponse {
   const results = new Map(current.results.map((result) => [result.run, result]));
   for (const result of page.results) results.set(result.run, result);
+  for (const update of updates) {
+    const row = results.get(update.run);
+    if (row?.conversationId === update.conversationId)
+      results.set(row.run, { ...row, description: update.description });
+  }
   return {
     results: [...results.values()].sort((left, right) => right.run - left.run),
     more: page.more,
@@ -50,4 +65,64 @@ export function ticketResultUnavailable(
   if (result.outcome === "failed") return "failed";
   if (result.outcome === "stopped") return "stopped";
   return "missing";
+}
+
+export function reportSummaryText(
+  result: Pick<TicketResultSummary, "description" | "workerTitle" | "preview" | "failure">,
+): string | undefined {
+  const description = result.description?.trim();
+  if (description) return description;
+  const workerTitle = result.workerTitle?.trim();
+  if (workerTitle) return workerTitle;
+  return result.preview?.trim() || result.failure?.reason;
+}
+
+export function reportIndexLabel(
+  result: Pick<TicketResultSummary, "run" | "description" | "workerTitle" | "preview" | "failure">,
+): string {
+  const id = formatReportId(result.run);
+  const summary = reportSummaryText(result);
+  return summary ? `${id} · ${summary}` : id;
+}
+
+export function applyReportDescription(
+  results: TicketResultSummary[],
+  update: ReportDescriptionUpdate,
+): TicketResultSummary[] {
+  const index = results.findIndex(
+    (row) => row.run === update.run && row.conversationId === update.conversationId,
+  );
+  const row = results[index];
+  if (!row || row.description === update.description) return results;
+  return results.with(index, { ...row, description: update.description });
+}
+
+export async function loadTicketResultRange(
+  fetchPage: (query: TicketResultsQuery) => Promise<TicketResultsResponse>,
+  options: { readonly floor?: number; readonly before?: number } = {},
+): Promise<TicketResultsResponse> {
+  const collected: TicketResultSummary[] = [];
+  let before = options.before;
+  let more = false;
+  for (;;) {
+    const page = await fetchPage({
+      limit: TICKET_RESULT_PAGE_SIZE,
+      ...(before === undefined ? {} : { before }),
+    });
+    const floor = options.floor;
+    const visible =
+      floor === undefined ? page.results : page.results.filter((row) => row.run >= floor);
+    collected.push(...visible);
+    more = page.more || visible.length < page.results.length;
+    const oldest = page.results.at(-1)?.run;
+    if (options.floor === undefined || !page.more || oldest === undefined) break;
+    if (oldest <= options.floor) break;
+    if (before !== undefined && oldest >= before) break;
+    before = oldest;
+  }
+  const results = new Map(collected.map((result) => [result.run, result]));
+  return {
+    results: [...results.values()].sort((left, right) => right.run - left.run),
+    more,
+  };
 }

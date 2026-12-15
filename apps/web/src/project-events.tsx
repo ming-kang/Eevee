@@ -65,6 +65,14 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
       }
     };
 
+    window.addEventListener(
+      "online",
+      () => {
+        if (current) emit({ type: "snapshot", state: current });
+      },
+      { signal },
+    );
+
     const verify = async () => {
       const expected = current;
       if (expected === undefined) return;
@@ -86,6 +94,7 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
       let restart = false;
       try {
         const after = resume && current !== undefined ? current.seq : undefined;
+        let replaying = after !== undefined;
         for await (const frame of api.streamProjectEvents(projectId, {
           signal,
           ...(after === undefined ? {} : { after }),
@@ -103,7 +112,8 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
             break;
           }
           if (frame.type === "end") break;
-          const step = foldProjectFrame(current, frame);
+          const step = foldProjectFrame(current, frame, replaying);
+          if (frame.type === "snapshot" || frame.type === "live") replaying = false;
           if (step.gap) {
             resume = false;
             restart = true;

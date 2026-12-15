@@ -6,21 +6,26 @@ import type {
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import { ChevronRight } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, errorMessage, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey, Translate } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
+import { useNow, useProjectSignal } from "./project-events.tsx";
 import { relativeTime } from "./project-events-core.ts";
 import {
+  applyReportDescription,
   earlierSpecVersion,
+  loadTicketResultRange,
   mergeTicketResultPage,
+  type ReportDescriptionUpdate,
+  reportIndexLabel,
+  reportSummaryText,
   ticketResultsOutsideTimeline,
   ticketResultUnavailable,
 } from "./ticket-results-core.ts";
 import { ErrorLine } from "./ui.tsx";
 
-const RESULT_PAGE_SIZE = 20;
 const RESULT_OUTCOME_LABELS = {
   review: "Report ready",
   blocked: "Blocked",
@@ -39,6 +44,71 @@ function ResultTime({ at, now, locale }: { at: number; now: number; locale: stri
       {relativeTime(at, Math.max(now, at), locale)}
     </time>
   );
+}
+
+function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: boolean) {
+  const [page, setPage] = useState<TicketResultsResponse>({ results: [], more: false });
+  const [request, setRequest] = useState<{ before?: number; floor?: number }>({});
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const pending = useRef<ReportDescriptionUpdate[]>(undefined);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const updates: ReportDescriptionUpdate[] = [];
+    pending.current = updates;
+    setBusy(true);
+    setError("");
+    loadTicketResultRange(
+      (query) => api.listTicketResults(projectId, ticketId, { ...query, reportsOnly, signal }),
+      request,
+    ).then(
+      (response) => {
+        if (signal.aborted) return;
+        pending.current = undefined;
+        setPage((current) => mergeTicketResultPage(current, response, updates));
+        setBusy(false);
+      },
+      (cause) => {
+        if (signal.aborted) return;
+        pending.current = undefined;
+        setError(errorMessage(cause));
+        setBusy(false);
+      },
+    );
+    return () => controller.abort();
+  }, [projectId, ticketId, reportsOnly, request]);
+
+  useProjectSignal((signal) => {
+    if (signal.type === "event") {
+      const { event } = signal;
+      if (event.ticketId !== ticketId) return;
+      if (event.type === "report.described") {
+        const update = {
+          run: event.run,
+          conversationId: event.conversationId,
+          description: event.data.description,
+        };
+        pending.current?.push(update);
+        setPage((current) => {
+          const results = applyReportDescription(current.results, update);
+          return results === current.results ? current : { ...current, results };
+        });
+        return;
+      }
+      if (event.type !== "run.ended" || (reportsOnly && !event.data.reportRef)) return;
+    }
+    setRequest(page.results.length ? { floor: page.more ? page.results.at(-1)?.run : 1 } : {});
+  });
+
+  return {
+    ...page,
+    busy,
+    error,
+    loadEarlier: () => setRequest({ before: page.results.at(-1)?.run }),
+    retry: () => setRequest({ ...request }),
+  };
 }
 
 export function TicketResultDisclosure({
@@ -117,6 +187,15 @@ export function TicketResultDetails({
 }) {
   const { t, locale } = useI18n();
   const [attempt, setAttempt] = useState(0);
+  useProjectSignal((signal) => {
+    if (
+      signal.type === "snapshot" ||
+      (signal.event.ticketId === ticketId &&
+        signal.event.run === run &&
+        signal.event.type === "report.described")
+    )
+      setAttempt((value) => value + 1);
+  });
   const load = useCallback(
     async (signal: AbortSignal) => {
       try {
@@ -134,7 +213,7 @@ export function TicketResultDetails({
   const earlierVersion = result
     ? earlierSpecVersion(result.specVersion, currentSpecVersion)
     : undefined;
-  const label = `${t("Historical result")} · ${t("Run {run}", { run })}`;
+  const label = `${t("Historical result")} · ${result?.reportId ?? t("Run {run}", { run })}`;
   return (
     <section id={id} className="ticket-result-detail" aria-label={label} aria-busy={busy}>
       {busy && <p className="ticket-result-loading">{t("Loading…")}</p>}
@@ -154,7 +233,7 @@ export function TicketResultDetails({
           <div className="ticket-result-meta">
             <span>{label}</span>
             <span>
-              {t("Worker")} #{result.conversationId}
+              {result.workerTitle ?? t("Worker")} #{result.conversationId}
             </span>
             <span data-outcome={result.outcome}>{t(RESULT_OUTCOME_LABELS[result.outcome])}</span>
             <time dateTime={new Date(result.at).toISOString()}>
@@ -166,6 +245,9 @@ export function TicketResultDetails({
               </span>
             )}
           </div>
+          {result.description?.trim() && (
+            <p className="ticket-result-description">{result.description}</p>
+          )}
           {result.failure && (
             <div className="ticket-result-failure">
               <strong>{t("Failure reason")}</strong>
@@ -206,7 +288,7 @@ export function TicketResultDetails({
 
 function historyLabel(result: TicketResultSummary, t: Translate) {
   const heading = `${t("Run {run}", { run: result.run })} · ${t(RESULT_OUTCOME_LABELS[result.outcome])}`;
-  const preview = result.preview ?? result.failure?.reason;
+  const preview = reportSummaryText(result);
   return preview ? `${heading} — ${preview}` : heading;
 }
 
@@ -219,45 +301,22 @@ export function TicketResultHistory({
 }: {
   projectId: string;
   ticketId: string;
-  events: readonly EeveeEvent[];
+  events?: readonly EeveeEvent[];
   now: number;
   currentSpecVersion: number;
 }) {
   const { t } = useI18n();
-  const [page, setPage] = useState<TicketResultsResponse>({ results: [], more: false });
-  const [request, setRequest] = useState<{ before?: number }>({});
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    setBusy(true);
-    setError("");
-    api
-      .listTicketResults(projectId, ticketId, { ...request, limit: RESULT_PAGE_SIZE, signal })
-      .then(
-        (next) => {
-          if (signal.aborted) return;
-          setPage((current) => mergeTicketResultPage(current, next));
-          setBusy(false);
-        },
-        (cause) => {
-          if (signal.aborted) return;
-          setError(errorMessage(cause));
-          setBusy(false);
-        },
-      );
-    return () => controller.abort();
-  }, [projectId, ticketId, request]);
+  const index = useTicketResultIndex(projectId, ticketId, events === undefined);
+  const heading = t(events ? "Earlier results" : "Reports");
   const visible = useMemo(
-    () => ticketResultsOutsideTimeline(page.results, events),
-    [page.results, events],
+    () => (events ? ticketResultsOutsideTimeline(index.results, events) : index.results),
+    [index.results, events],
   );
-  if (!visible.length && !page.more && !error) return null;
+  if (!visible.length && !index.more && !index.error) return null;
   return (
-    <section className="ticket-result-history" aria-label={t("Earlier results")}>
-      <h3>{t("Earlier results")}</h3>
-      <ErrorLine message={error} />
+    <section className="ticket-result-history" aria-label={heading}>
+      <h3>{heading}</h3>
+      <ErrorLine message={index.error} />
       {visible.length > 0 && (
         <ol className="ticket-result-history-list">
           {visible.map((result) => (
@@ -273,7 +332,7 @@ export function TicketResultHistory({
                 projectId={projectId}
                 ticketId={ticketId}
                 run={result.run}
-                label={historyLabel(result, t)}
+                label={events ? historyLabel(result, t) : reportIndexLabel(result)}
                 at={result.at}
                 now={now}
                 currentSpecVersion={currentSpecVersion}
@@ -282,16 +341,25 @@ export function TicketResultHistory({
           ))}
         </ol>
       )}
-      {(page.more || error) && (
+      {(index.more || index.error) && (
         <button
           type="button"
           className="transcript-action timeline-earlier"
-          disabled={busy}
-          onClick={() => setRequest(error ? { ...request } : { before: page.results.at(-1)?.run })}
+          disabled={index.busy}
+          onClick={index.error ? index.retry : index.loadEarlier}
         >
-          {error ? t("Retry") : t("Load earlier results")}
+          {index.error ? t("Retry") : t(events ? "Load earlier results" : "Load earlier reports")}
         </button>
       )}
     </section>
   );
+}
+
+export function TicketReports(props: {
+  projectId: string;
+  ticketId: string;
+  currentSpecVersion: number;
+}) {
+  const now = useNow(30_000);
+  return <TicketResultHistory key={`${props.projectId}:${props.ticketId}`} {...props} now={now} />;
 }

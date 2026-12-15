@@ -84,7 +84,11 @@ test("explicit reviews bind saved runs through real Router ask_user and dispatch
   const a = await startTicket(p, { title: "First work", prompt: "A1." });
   ticketId = a.id;
   await quiet(p, "A1");
-  const b = await p.tickets.send(a.id, { kind: "new", assignment: "Peer work" }, "B2.");
+  const b = await p.tickets.send(
+    a.id,
+    { kind: "new", title: "Peer work", assignment: "Peer work" },
+    "B2.",
+  );
   assert.notEqual(b.conversationId, a.conversationId);
   await quiet(p, "B2");
   const a1 = await p.inbox.create(review(a.id, "Review A1", 1));

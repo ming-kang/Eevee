@@ -1,4 +1,4 @@
-import type { TicketSummary as Ticket } from "@eevee/protocol";
+import type { TicketSummary as Ticket, TicketWorkerProgress } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 
 export type BoardSelection = {
@@ -59,6 +59,14 @@ export function resolveBoardSelection(selection: BoardSelection, tickets: Ticket
   return ticket && { ticket, resultFocus: selection.resultFocus };
 }
 
+export function workerProgressSummary(
+  workers: readonly TicketWorkerProgress[] | undefined,
+): string | undefined {
+  if (!workers?.length) return undefined;
+  const chosen = workers.find((worker) => worker.progress?.trim()) ?? workers[0];
+  return chosen?.progress?.trim() || chosen?.title.trim() || undefined;
+}
+
 export function activeBoardWork(tickets: Ticket[]) {
   const active = tickets.filter(({ status }) => ACTIVE_TICKET_STATUSES.has(status));
   if (!active.length) return undefined;
@@ -69,6 +77,6 @@ export function activeBoardWork(tickets: Ticket[]) {
     count: active.length,
     selection: { kind: "ticket", id: ticket.id } satisfies BoardSelection,
     title: ticket.title,
-    progress: ticket.progress,
+    progress: workerProgressSummary(ticket.workerProgress),
   };
 }

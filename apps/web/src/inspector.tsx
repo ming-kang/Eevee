@@ -20,7 +20,7 @@ import {
   useState,
 } from "react";
 import { api, useAction, useQuery } from "./api.ts";
-import { type BoardSelection, QUIET_TICKET_STATUSES } from "./board.ts";
+import { type BoardSelection, QUIET_TICKET_STATUSES, workerProgressSummary } from "./board.ts";
 import {
   type BoardOrder,
   loadBoardOrder,
@@ -131,7 +131,10 @@ function Board({
 
   function ticketCard(ticket: Ticket, reorderable = false) {
     const preview = plainText(
-      ticket.acceptance?.conclusion || ticket.progress?.trim() || ticket.preview || "",
+      ticket.acceptance?.conclusion ||
+        workerProgressSummary(ticket.workerProgress) ||
+        ticket.preview ||
+        "",
     );
     const loud = !QUIET_TICKET_STATUSES.has(ticket.status);
     const pinned = boardOrder.pinned.includes(ticket.id);

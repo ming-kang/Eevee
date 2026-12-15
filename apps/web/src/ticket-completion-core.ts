@@ -56,6 +56,7 @@ export function completionEvidence(
       const latestForWorker = worker?.status === "review" && worker.n === result.run;
       return {
         ...result,
+        workerTitle: result.workerTitle ?? worker?.title,
         assignment: worker?.assignment,
         staleRequirements,
         latestForWorker,
