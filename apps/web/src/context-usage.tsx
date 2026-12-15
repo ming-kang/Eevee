@@ -40,6 +40,7 @@ export const ContextUsageMeter = memo(function ContextUsageMeter({
   const used = useMemo(() => {
     if (!entries || !provider || !modelId) return undefined;
     for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i]?.kind === "pi.compaction") return undefined;
       const models = entries[i]?.model;
       if (!models) continue;
       for (let j = models.length - 1; j >= 0; j--) {

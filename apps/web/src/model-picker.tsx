@@ -133,14 +133,16 @@ export function ModelCascader({
       VIEWPORT_MARGIN,
       Math.min(rect.top - 4, viewport.clientHeight - height - VIEWPORT_MARGIN),
     );
+    const leftPos = (flipped ? left : right) - primary.left;
+    const topPos = top - primary.top;
     setSubmenu({
       row,
       inline: false,
-      left: flipped ? left : right,
-      top,
+      left: leftPos,
+      top: topPos,
       bridge: {
-        left: flipped ? left + SUBMENU_WIDTH - 1 : primary.right - 1,
-        top: Math.min(rect.top, top),
+        left: (flipped ? left + SUBMENU_WIDTH - 1 : primary.right - 1) - primary.left,
+        top: Math.min(rect.top, top) - primary.top,
         height: Math.max(rect.bottom, top + height) - Math.min(rect.top, top),
       },
     });
@@ -294,8 +296,8 @@ export function ModelCascader({
               data-picker-action
               disabled={model?.available === false}
               onClick={() => {
-                if (submenu?.row === row && submenu.inline) setSubmenu(undefined);
-                else setMenu(row, true);
+                if (submenu?.row === row) setSubmenu(undefined);
+                else setMenu(row);
               }}
             >
               <ChevronRight />

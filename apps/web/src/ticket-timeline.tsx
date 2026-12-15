@@ -159,7 +159,9 @@ export function TicketTimeline({
                   const content = (
                     <>
                       <span className="timeline-dot" aria-hidden="true" />
-                      <span className="timeline-label">{label}</span>
+                      <span className="timeline-label" title={label}>
+                        {label}
+                      </span>
                       <span className="timeline-time">
                         {relativeTime(at, Math.max(now, at), locale)}
                       </span>

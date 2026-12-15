@@ -1,6 +1,6 @@
 import type { TicketSummary } from "@eevee/protocol";
 import { ArrowRight, ChevronDown, FilePen } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { TicketStatus } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -8,7 +8,7 @@ import type { QuoteAnchor } from "./quote.ts";
 import { type TicketReport, ticketReports } from "./ticket-report.ts";
 import type { TicketReportMeta } from "./transcript.ts";
 
-const LONG_REPORT_CHARS = 320;
+const COLLAPSED_MAX_PX = 144;
 const EDITED_PREVIEW = 4;
 const TICKET_STATUSES = new Set<string>([
   "draft",
@@ -89,7 +89,21 @@ function ReportCard({
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const long = report.body.length > LONG_REPORT_CHARS;
+  const [long, setLong] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el || !report.body) {
+      setLong(false);
+      return;
+    }
+    const measure = () => setLong(el.scrollHeight > COLLAPSED_MAX_PX);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [report.body]);
   const toggle = long ? () => setOpen(!open) : undefined;
   return (
     <article className="report-card" data-status={report.status}>
@@ -141,7 +155,11 @@ function ReportCard({
           </div>
           <div className="report-main">
             {report.body && (
-              <div className="notice-body" data-collapsed={(long && !open) || undefined}>
+              <div
+                ref={bodyRef}
+                className="notice-body"
+                data-collapsed={(long && !open) || undefined}
+              >
                 <Markdown source={report.body} />
               </div>
             )}

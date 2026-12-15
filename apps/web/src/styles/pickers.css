@@ -60,13 +60,19 @@
     @apply mt-1 h-[34px] shrink-0 rounded-t-none border-t border-line px-2.5 text-[13px] text-muted can-hover-or-open:text-ink;
   }
   .picker-manage > svg { @apply size-3.5; }
-  .model-levels { @apply fixed w-[150px] p-1; }
+  .model-levels {
+    @apply absolute w-[150px] border-0 p-1;
+    background: var(--ev-menu-fill);
+    backdrop-filter: var(--ev-menu-filter);
+    box-shadow: var(--ev-shadow-panel);
+  }
   .model-levels[data-inline="true"] {
     @apply static my-1 ml-6 w-auto border-l border-line bg-transparent py-0;
+    backdrop-filter: none;
     box-shadow: none;
   }
   .model-levels .picker-row { font-family: var(--ev-font-mono); }
-  .picker-hover-bridge { @apply fixed w-2 bg-transparent; }
+  .picker-hover-bridge { @apply absolute w-2 bg-transparent; }
   .board-profile-trigger, .worker-profile-pill { @apply max-w-[9rem]; }
   .worker-profile-pill {
     @apply truncate rounded-full px-2 py-0.5 text-xs text-muted;

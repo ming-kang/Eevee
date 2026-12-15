@@ -205,9 +205,10 @@
   .message:is(:hover, :focus-within) > .message-actions { @apply opacity-100; }
   @media (hover: none) {
     .message > .message-actions, .message-detail { @apply opacity-100; }
-    .message:not(.user-message):has(> .message-actions) { @apply flex flex-col; }
+    .message:has(> .message-actions) { @apply flex flex-col; }
     .message:not(.user-message) > .message-actions { @apply static order-1 mt-2 -ml-1.5 self-start pl-0; background: none; }
-    .message:not(.user-message) > .message-actions::before { display: none; }
+    .user-message > .message-actions { @apply static order-1 mt-1.5 -mr-1.5 self-end pl-0; background: none; }
+    .message > .message-actions::before, .user-message > .message-actions::after { display: none; }
     .message:not(.user-message) > .message-meta { @apply order-2; }
   }
   .footer-icon-action.message-retry { @apply w-auto gap-1 px-1.5 text-xs whitespace-nowrap text-muted; }

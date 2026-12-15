@@ -37,6 +37,10 @@
     box-shadow: var(--ev-shadow-soft);
     transition: box-shadow var(--ev-fast) var(--ev-ease-out);
   }
+  .composer-box:focus-within {
+    --ev-stroke-color: var(--ev-accent);
+    box-shadow: 0 0 0 3px var(--ev-accent-soft), var(--ev-shadow-soft);
+  }
   .composer-box[data-drag-over="true"] { --ev-stroke-color: transparent; outline: 1px dashed var(--ev-accent); outline-offset: -1px; }
   .composer-drop-label { @apply pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-accent; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
   .composer-drop-label svg, .stop-router svg { @apply size-3.5; }

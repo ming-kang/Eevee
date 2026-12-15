@@ -211,7 +211,10 @@
     @apply mb-2 grid gap-2 rounded-xl border border-line p-2 transition-colors;
     background: var(--ev-input);
   }
-  .ticket-form:focus-within { border-color: var(--ev-border-strong); }
+  .ticket-form:focus-within {
+    border-color: var(--ev-accent);
+    box-shadow: 0 0 0 3px var(--ev-accent-soft);
+  }
   .ticket-form[data-expanded="false"] { @apply p-1.5; }
   .ticket-quick-row { @apply flex items-center gap-1.5; }
   .ticket-quick-icon { @apply ml-1 size-4 shrink-0 text-subtle; }
@@ -237,7 +240,7 @@
   .ticket-preview { @apply min-w-0 truncate text-muted; }
   .ticket-status { @apply shrink-0 text-xs font-medium text-muted; }
   .ticket-status:is([data-status="running"], [data-status="stopping"], [data-status="review"]) { color: var(--ev-accent); }
-  .ticket-status[data-status="blocked"] { color: var(--ev-warning); }
+  .ticket-status[data-status="blocked"] { color: var(--ev-warning-fg); }
   .ticket-status[data-status="failed"] { color: var(--ev-danger); }
   .ticket-status + .ticket-preview::before { @apply mr-1.5; content: "·"; }
   .ticket-todo-count { @apply inline-flex shrink-0 items-center gap-1 tabular-nums; }
@@ -335,7 +338,7 @@
   .timeline-label { @apply min-w-0 flex-1 truncate; }
   .timeline-time { @apply shrink-0 tabular-nums text-subtle; }
   .timeline-items > li[data-tone="failed"] .timeline-item { color: var(--ev-danger); }
-  .timeline-items > li[data-tone="blocked"] .timeline-item { color: var(--ev-warning); }
+  .timeline-items > li[data-tone="blocked"] .timeline-item { color: var(--ev-warning-fg); }
   .timeline-earlier { @apply self-start; }
   .timeline-trimmed { @apply px-2 text-xs text-subtle; }
   .board-list > .empty, .board-context > .empty { @apply rounded-lg border border-dashed border-line-strong bg-surface; }
@@ -397,7 +400,10 @@
     @apply grid size-[38px] flex-none place-items-center rounded-lg border border-line bg-surface p-1 transition-colors can-hover-or-open:bg-fill;
   }
   .project-character img { @apply size-full object-contain; }
-  .project-characters { @apply grid grid-cols-9 gap-1 pt-1; }
+  .project-characters {
+    @apply grid gap-1 pt-1;
+    grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  }
 
   .markdown {
     @apply min-w-0 break-words text-ink;

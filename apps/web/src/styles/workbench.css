@@ -55,8 +55,9 @@
     background: var(--ev-border-strong);
   }
   input[type="checkbox"].switch::before {
-    @apply absolute top-0.5 left-0.5 size-4 rounded-full bg-white transition-transform;
+    @apply absolute top-0.5 left-0.5 size-4 rounded-full transition-transform;
     content: "";
+    background: var(--ev-accent-fg);
     corner-shape: round;
     box-shadow: 0 1px 2px oklch(0% 0 0 / 0.2);
   }
