@@ -22,7 +22,8 @@ import {
   type TicketStatus,
   ticketPreview,
   type UpdateTicketRequest,
-  workerMessagePrefix,
+  UpdateTicketRequestSchema,
+  validateWithSchema,
 } from "@eevee/protocol";
 import {
   type StoredTicket,
@@ -33,7 +34,12 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { appendEvents, retireTicketStreamInTx, ticketEvent } from "./events.ts";
+import {
+  appendEvents,
+  retireTicketStreamInTx,
+  type TicketEventDraft,
+  ticketEvent,
+} from "./events.ts";
 import { invalidateTicketInboxInTx } from "./inbox-ops.ts";
 import {
   admitNotice,
@@ -42,11 +48,11 @@ import {
   type TicketNoticeScope,
 } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
-import { checkCompletionRequest } from "./ticket-acceptance.ts";
+import { completeTicketInTx, isCompletionReplay } from "./ticket-acceptance.ts";
 import { applyTodoList, editTicket, setProgress, ticketTitle } from "./ticket-edits.ts";
 import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
-import { closeTicketInTx } from "./ticket-stop.ts";
-import { findWorker, latestDispatch, toWorker, workerRun } from "./ticket-workers.ts";
+import { type StopTarget, stopTicketInTx } from "./ticket-stop.ts";
+import { findWorker, latestDispatch, toWorker } from "./ticket-workers.ts";
 import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
 
 type TicketHost = DocumentReader & {
@@ -88,7 +94,6 @@ export async function workerBriefInTx(
 }
 
 export function toTicket(stored: Readonly<StoredTicket>): Ticket {
-  const worker = latestDispatch(stored);
   return {
     id: stored.id,
     specVersion: stored.specVersion,
@@ -99,19 +104,7 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
     ...ticketContent(stored),
     ...(stored.profile === undefined ? {} : { profile: stored.profile }),
     status: stored.status,
-    ...(stored.report === undefined
-      ? {}
-      : {
-          report: {
-            specVersion: stored.report.specVersion,
-            text: stored.report.text,
-            editedPaths: [...stored.report.editedPaths],
-            entryRef: { ...stored.report.entryRef },
-            at: stored.report.at,
-          },
-        }),
     workers: stored.workers.map(toWorker),
-    ...(worker && { run: workerRun(worker) }),
     activeTasks: stored.activeTasks,
     failedTasks: stored.failedTasks,
     createdAt: stored.createdAt,
@@ -120,17 +113,11 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
   };
 }
 
-function detachTicket(ticket: Readonly<StoredTicket>): StoredTicket {
-  return JSON.parse(JSON.stringify(ticket)) as StoredTicket;
-}
-
 export async function listStoredTickets(
   reader: DocumentReader,
   context: Context,
 ): Promise<StoredTicket[]> {
-  return (
-    (await reader.snapshot(TicketsDoc, context))?.tickets.map((ticket) => ({ ...ticket })) ?? []
-  );
+  return (await reader.snapshot(TicketsDoc, context))?.tickets ?? [];
 }
 
 export async function listTickets(reader: DocumentReader, context: Context): Promise<Ticket[]> {
@@ -308,46 +295,59 @@ export async function updateTicket(
   context: Context,
   options: TicketUpdateOptions = { by: "user" },
 ): Promise<Ticket> {
-  const stored = await harness.commit(async (tx) => {
+  return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
-    if (checkCompletionRequest(ticket, input, options.by)) return detachTicket(ticket);
+    if (!validateWithSchema(UpdateTicketRequestSchema, input).ok)
+      throw new ProjectError(
+        "invalid_message",
+        "Edit the Ticket, stop one Worker or all Workers, or accept the Ticket separately.",
+      );
+    const { by } = options;
+    const complete = "status" in input && input.status === "done";
+    if (complete && isCompletionReplay(ticket, input, by)) return toTicket(ticket);
     assertExpectedRevision(`Ticket ${ticket.id}`, ticket, input.expectedRevision);
     const now = Date.now();
     const priorSpec = ticket.specVersion;
-    const edits = editTicket(ticket, input, options.by);
-    if (ticket.status === "done" && ticket.specVersion !== priorSpec)
-      throw new ProjectError(
-        "invalid_message",
-        "Continue the Ticket before changing its accepted requirements.",
-      );
-    const statusEvents = await closeTicketInTx(tx, ticket, input, options.by, now);
-    if (!edits.length && !statusEvents.length) return detachTicket(ticket);
-    if (statusEvents.length)
-      await withdrawTicketMessagesInTx(
-        tx,
-        ticket.id,
-        now,
-        input.conversationId !== undefined && input.run !== undefined
-          ? { conversationId: input.conversationId, run: input.run }
-          : "all",
-      );
+    let events: TicketEventDraft[];
+    let closed: StopTarget | undefined;
+    if (complete) {
+      events = await completeTicketInTx(tx, ticket, input, by, now);
+      closed = "all";
+    } else {
+      events = editTicket(ticket, input, by);
+      if (ticket.status === "done" && ticket.specVersion !== priorSpec)
+        throw new ProjectError(
+          "invalid_message",
+          "Continue the Ticket before changing its accepted requirements.",
+        );
+      if ("status" in input && input.status === "stopped") {
+        const target =
+          "allWorkers" in input ? "all" : { conversationId: input.conversationId, run: input.run };
+        const stopped = await stopTicketInTx(tx, ticket, target, by, now);
+        if (stopped.length) {
+          closed = target;
+          events.push(...stopped);
+        }
+      }
+    }
+    if (!events.length) return toTicket(ticket);
+    if (closed !== undefined) await withdrawTicketMessagesInTx(tx, ticket.id, now, closed);
     if (ticket.specVersion !== priorSpec) {
       if (ticket.status === "running") await queueSpecChangesInTx(tx, ticket);
       await refreshQueuedReportSpecs(tx, ticket.id, ticket.specVersion);
     }
     bumpRevision(ticket, now);
-    if (statusEvents.length && input.conversationId === undefined) {
+    if (closed === "all") {
       ticket.lastCloseRevision = ticket.revision;
       const last = latestDispatch(ticket);
       if (last) ticket.closedThrough = last.n;
     }
     await appendEvents(
       tx,
-      [...edits, ...statusEvents].map((draft) => ticketEvent(ticket, draft, { revised: true })),
+      events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
     );
-    return detachTicket(ticket);
+    return toTicket(ticket);
   }, context);
-  return toTicket(stored);
 }
 
 async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void> {
@@ -394,15 +394,14 @@ export async function markTicketSeen(
   ticketId: string,
   context: Context,
 ): Promise<Ticket> {
-  const stored = await host.commit(async (tx) => {
+  return host.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     if (ticket.failedTasks > 0) {
       ticket.failedTasks = 0;
       await appendEvents(tx, [ticketEvent(ticket, { type: "ticket.seen", data: {} })]);
     }
-    return detachTicket(ticket);
+    return toTicket(ticket);
   }, context);
-  return toTicket(stored);
 }
 
 export async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
@@ -483,11 +482,12 @@ export async function workerSendMessage(
     await admitNotice(tx, root, {
       data: {
         type: "ticket_message",
+        body: message,
         ticketId: ticket.id,
         conversationId: worker.conversationId,
         run: worker.n,
       },
-      content: workerMessagePrefix(ticket.id, worker.conversationId, worker.n) + message,
+      content: `Worker ${worker.conversationId} on Ticket ${ticket.id} (run ${worker.n}):\n\n${message}`,
       requestId,
     });
   }, context);

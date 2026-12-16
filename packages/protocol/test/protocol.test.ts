@@ -599,16 +599,41 @@ test("doc and Worker notice parsers, task helpers, and MCP config schemas", () =
   assert.ok(parseAgentDocPayload({ maxTurns: 1, cwd: "/ws" }));
   assert.equal(parseAgentDocPayload({ maxTurns: 0 }), undefined);
   const notices = [
-    { type: "ticket_report", run: 1, ticketId: "tk-0a1b2c3d", status: "review", conversationId: 3 },
-    { type: "inbox_answered", inboxId: "inb-1", kind: "question", answers: ["yes"] },
+    {
+      type: "ticket_reports",
+      reports: [
+        {
+          run: 1,
+          ticketId: "tk-0a1b2c3d",
+          status: "review",
+          conversationId: 3,
+          title: "Docs",
+          body: "Ready",
+          editedPaths: [],
+        },
+      ],
+    },
+    {
+      type: "ticket_message",
+      ticketId: "tk-0a1b2c3d",
+      conversationId: 3,
+      run: 1,
+      body: "Question",
+    },
+    {
+      type: "inbox_answered",
+      inboxId: "inb-1",
+      kind: "question",
+      questions: ["Proceed?"],
+      answers: ["yes"],
+    },
     { type: "inbox_dismissed", inboxId: "inb-2", kind: "failure", subject: "Broke" },
   ];
   for (const notice of notices) {
     ok(NoticeDataSchema, notice);
     assert.deepEqual(parseNoticeData(notice), notice);
   }
-  const described = { ...notices[0], title: "Docs" };
-  assert.deepEqual(parseNoticeData(described), described);
+  assert.equal(parseNoticeData({ type: "ticket_reports", reports: [] }), undefined);
   for (const legacy of [
     { type: "worker_failed", workerId: "worker-a1b2c3", workerName: "b", reason: "boom" },
     { type: "question_answered", questionId: "q1", answers: ["yes"] },

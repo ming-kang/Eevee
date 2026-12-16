@@ -12,7 +12,7 @@ import {
   needsDiskFallback,
   type OutputReadOptions,
   type OutputSlice,
-  sliceRetainedOutput,
+  sliceCapturedOutput,
   TASK_READ_MAX_BYTES,
   validateOutputReadOptions,
 } from "./output.ts";
@@ -168,14 +168,14 @@ class TaskStreamController {
     this.#callbacks?.onChunk({ text, fromByte, endByte, totalBytes: endByte });
   }
 
-  #emitChunkSlice(slice: OutputSlice): void {
-    if (this.#closed) return;
+  #emitChunkSlice(slice: OutputSlice): boolean {
     if (
+      this.#closed ||
       slice.fromByte < this.#cursorByte ||
       slice.endByte <= this.#cursorByte ||
       slice.text.length === 0
     ) {
-      return;
+      return false;
     }
     this.#cursorByte = slice.endByte;
     this.#callbacks?.onChunk({
@@ -184,24 +184,18 @@ class TaskStreamController {
       endByte: slice.endByte,
       totalBytes: slice.totalBytes,
     });
+    return true;
   }
 
   #drainRetained(source: CommandOutputBytes): void {
     while (!this.#closed && this.#cursorByte < source.totalBytes) {
-      const slice = sliceRetainedOutput(source.bytes, source.droppedBytes, source.totalBytes, {
+      const slice = sliceCapturedOutput(source, {
         mode: "head",
         sinceBytes: this.#cursorByte,
         endByte: source.totalBytes,
         bytes: TASK_READ_MAX_BYTES,
       });
-      if (
-        slice.fromByte < this.#cursorByte ||
-        slice.endByte <= this.#cursorByte ||
-        slice.text.length === 0
-      ) {
-        break;
-      }
-      this.#emitChunkSlice(slice);
+      if (!this.#emitChunkSlice(slice)) break;
     }
   }
 
@@ -213,16 +207,7 @@ class TaskStreamController {
         ...(endByte === undefined ? {} : { endByte }),
         bytes: TASK_READ_MAX_BYTES,
       });
-      if (this.#closed) return;
-      if (
-        slice.fromByte >= this.#cursorByte &&
-        slice.endByte > this.#cursorByte &&
-        slice.text.length > 0
-      ) {
-        this.#emitChunkSlice(slice);
-        if (slice.endByte < (endByte ?? slice.totalBytes)) continue;
-      }
-      break;
+      if (!this.#emitChunkSlice(slice) || slice.endByte >= (endByte ?? slice.totalBytes)) return;
     }
   }
 
@@ -238,14 +223,20 @@ class TaskStreamController {
     });
   }
 
+  #retainedSliceFor(live: CommandOutputBytes | undefined): OutputSlice | undefined {
+    return live !== undefined &&
+      !needsDiskFallback(live.droppedBytes, live.totalBytes, this.#options)
+      ? sliceCapturedOutput(live, this.#options)
+      : undefined;
+  }
+
   async #resolveInitialSnapshot(): Promise<{
     readonly snapshot: TaskStreamSnapshot;
     readonly terminal: boolean;
   }> {
-    const preLive = this.#live;
+    const live = this.#live;
     const preOutput =
-      preLive !== undefined &&
-      needsDiskFallback(preLive.droppedBytes, preLive.totalBytes, this.#options)
+      live && needsDiskFallback(live.droppedBytes, live.totalBytes, this.#options)
         ? await this.#readSlice(this.#streamOptions.record, this.#options)
         : undefined;
     const freshTask = this.#overlay(
@@ -257,20 +248,10 @@ class TaskStreamController {
         terminal: true,
       };
     }
-    if (preOutput !== undefined) {
-      return { snapshot: { task: freshTask, output: preOutput }, terminal: false };
-    }
-    const activeLive = this.#live;
     const output =
-      activeLive !== undefined &&
-      !needsDiskFallback(activeLive.droppedBytes, activeLive.totalBytes, this.#options)
-        ? sliceRetainedOutput(
-            activeLive.bytes,
-            activeLive.droppedBytes,
-            activeLive.totalBytes,
-            this.#options,
-          )
-        : await this.#readSlice(freshTask, this.#options);
+      preOutput ??
+      this.#retainedSliceFor(this.#live) ??
+      (await this.#readSlice(freshTask, this.#options));
     return { snapshot: { task: freshTask, output }, terminal: false };
   }
 

@@ -14,7 +14,6 @@ import type {
 import { discoverPromptTemplates, expandPromptTemplate } from "@eevee/agent";
 import {
   deduplicatedReceipt,
-  type ListTasksOptions,
   type OutputReadOptions,
   type RouterSubmissionResult,
   type TaskOwner,
@@ -39,8 +38,11 @@ import {
   type ListEntriesResponse,
   type ListInboxResponse,
   type ListProjectFilesResponse,
+  type ListProjectTasksQuery,
+  ListProjectTasksQuerySchema,
   type ListProjectTasksResponse,
   type ListPromptTemplatesResponse,
+  type ListTasksQuery,
   ListTasksQuerySchema,
   type ListTasksResponse,
   type ListTicketsResponse,
@@ -214,12 +216,12 @@ export type ProjectsHandle = {
   ): Promise<ConversationWatch>;
   listProjectTasks(
     projectId: string,
-    options?: ListTasksOptions,
+    options?: ListProjectTasksQuery,
   ): Promise<ListProjectTasksResponse>;
   listTasks(
     projectId: string,
     owner: TaskOwner,
-    options?: ListTasksOptions,
+    options?: ListTasksQuery,
   ): Promise<ListTasksResponse>;
   readTask(
     projectId: string,
@@ -730,7 +732,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     listProjectTasks: guardAsync(assertOpen, async (projectId, options) => {
       const validated =
-        options === undefined ? undefined : parseQueryParams(ListTasksQuerySchema, options);
+        options === undefined ? undefined : parseQueryParams(ListProjectTasksQuerySchema, options);
       return inProject(deps, projectId, async (handle) => ({
         tasks: [...(await handle.backgroundTasks.listProject(validated, BACKGROUND_CONTEXT))],
       }));

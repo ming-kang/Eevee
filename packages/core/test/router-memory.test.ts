@@ -15,13 +15,12 @@ import {
   ToolResultEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { estimateTokens, workerMessagePrefix } from "@eevee/protocol";
+import { estimateTokens } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, RouterDispatchEntry } from "../src/docs.ts";
 import { ExchangeStream } from "../src/memory/projection.ts";
 import { type Episode, type MemoryEvent, memoryDay } from "../src/memory/records.ts";
 import { needsIdleRefresh } from "../src/memory/runtime.ts";
 import { historyBudget, renderMemory, searchPreview } from "../src/memory/view.ts";
-import { ticketReportContent } from "../src/notice.ts";
 
 const now = Date.parse("2026-12-14T12:00:00Z");
 const ticketId = "tk-abcd1234";
@@ -107,8 +106,9 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     },
   });
   send(ToolResultEntry.kind, result("ok", "tool output", false, "worker"));
-  send(NOTICE_ENTRY_KIND, user(`${workerMessagePrefix(ticketId, 2, 1)}Which screen?`), {
+  send(NOTICE_ENTRY_KIND, user("Router-facing prompt"), {
     type: "ticket_message",
+    body: "Which screen?",
     conversationId: 2,
     run: 1,
     ticketId,
@@ -117,31 +117,33 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     type: "inbox_answered",
     inboxId: "inb-1",
     kind: "question",
+    questions: ["Which layouts?"],
+    answers: ["Small screens"],
   });
-  send(
-    NOTICE_ENTRY_KIND,
-    { role: "user", content: ticketReportContent(["first", "second"]), timestamp: now },
-    {
-      type: "ticket_reports",
-      reports: [
-        {
-          type: "ticket_report",
-          run: 1,
-          ticketId,
-          status: "review",
-          conversationId: 2,
-          answerEntryId: 40,
-        },
-        {
-          type: "ticket_report",
-          run: 1,
-          ticketId: "tk-1234abcd",
-          status: "blocked",
-          conversationId: 3,
-        },
-      ],
-    },
-  );
+  send(NOTICE_ENTRY_KIND, user("One model message covering both reports"), {
+    type: "ticket_reports",
+    reports: [
+      {
+        title: "A",
+        body: "first",
+        editedPaths: [],
+        run: 1,
+        ticketId,
+        status: "review",
+        conversationId: 2,
+        answerEntryId: 40,
+      },
+      {
+        title: "B",
+        body: "second",
+        editedPaths: [],
+        run: 1,
+        ticketId: "tk-1234abcd",
+        status: "blocked",
+        conversationId: 3,
+      },
+    ],
+  });
   const events = stream.take(0);
   assert.deepEqual(
     events.map((event) => [event.source, event.text]),

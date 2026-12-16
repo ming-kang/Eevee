@@ -47,7 +47,7 @@ for (const [kind, text, stopReason] of [
       const t = await startTicket(p, { title: "Recover", prompt: "Go" });
       await waitFor(() => isProjectQuiet(p), "final answer");
       const result = await p.tickets.get(t.id);
-      assert.equal(result.report?.text, "Complete report.");
+      assert.equal((await p.tickets.result(t.id, 1)).text, "Complete report.");
       assert.equal(result.status, "review");
       assert.equal(requireWorker(result, t.conversationId).n, 1);
       assert.equal(attempts, 2);
@@ -85,7 +85,7 @@ for (const [kind, text, stopReason] of [
       const bad = await p.tickets.get(t.id);
       assert.equal(bad.status, "failed");
       assert.equal(requireWorker(bad, t.conversationId).failure?.reason, `${kind}_reply`);
-      assert.equal(bad.report, undefined);
+      assert.equal((await p.tickets.result(t.id, 1)).text, undefined);
       assert.equal(attempts, 2);
       assert.equal(notices.length, 1);
       assert.match(notices[0] ?? "", /\[failed\]/);
@@ -103,7 +103,7 @@ for (const [kind, text, stopReason] of [
       assert.equal(replacement.run, 2);
       await waitFor(() => isProjectQuiet(p), "fresh Worker");
       const completed = await p.tickets.get(t.id);
-      assert.equal(completed.report?.text, "Back.");
+      assert.equal((await p.tickets.result(t.id, replacement.run)).text, "Back.");
       assert.equal(requireWorker(completed, t.conversationId).status, "failed");
       assert.equal(requireWorker(completed, replacement.conversationId).n, 2);
       assert.equal((await p.tickets.results(t.id)).results.length, 2);
@@ -187,11 +187,11 @@ test("real steering takes precedence over automatic reply recovery", async () =>
       "Change of plan",
     );
     assert.equal(steered.conversationId, t.conversationId);
-    assert.equal(steered.run, t.run.n);
+    assert.equal(steered.run, t.worker.n);
     assert.equal(steered.reportId, undefined);
     held.resolve();
     await waitFor(() => isProjectQuiet(p), "steer");
-    assert.equal((await p.tickets.get(t.id)).report?.text, "Corrected.");
+    assert.equal((await p.tickets.result(t.id, steered.run)).text, "Corrected.");
     assert.ok(
       !(await p.tickets.entries(t.id, t.conversationId, {}, 30)).items.some(
         (e) => e.kind === "eevee.reply-recovery",
@@ -244,7 +244,7 @@ for (const outcome of ["done", "blocked"] as const) {
       await p.harness.waitForIdle(BACKGROUND_CONTEXT);
       const ready = await p.tickets.get(a.id);
       assert.equal(ready.status, outcome === "done" ? "review" : "blocked");
-      assert.equal(ready.report?.text, "Service ready.");
+      assert.equal((await p.tickets.result(a.id, 1)).text, "Service ready.");
       assert.equal(ready.activeTasks, 1);
       const b = await startTicket(p, { title: "Other", prompt: "Other work" });
       await waitFor(async () => (await p.tickets.get(b.id)).status === "review", "slot released");
@@ -255,7 +255,7 @@ for (const outcome of ["done", "blocked"] as const) {
         "Still there?",
       );
       assert.equal(receipt.conversationId, a.conversationId);
-      assert.equal(receipt.run, a.run.n);
+      assert.equal(receipt.run, a.worker.n);
       assert.equal(receipt.reportId, "R-00001");
       assert.deepEqual(receipt.ticket, beforeLateMessage);
       assert.ok(
@@ -270,7 +270,7 @@ for (const outcome of ["done", "blocked"] as const) {
       await waitFor(() => isProjectQuiet(p), "quiet after user kill");
       assert.equal(late, false);
       assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
-      assert.equal((await p.tickets.get(a.id)).report?.text, "Service ready.");
+      assert.equal((await p.tickets.result(a.id, receipt.run)).text, "Service ready.");
       const { events } = await p.tickets.events(a.id);
       assert.equal(requireWorker(await p.tickets.get(a.id), a.conversationId).n, 1);
       assert.deepEqual(
@@ -329,7 +329,7 @@ test("ordinary background work still wakes the Worker; Edited includes earlier s
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     const waiting = await p.tickets.get(a.id);
     assert.equal(waiting.status, "running");
-    assert.equal(waiting.report, undefined);
+    assert.deepEqual((await p.tickets.results(a.id)).results, []);
     await p.tickets.update(a.id, { body: "Also check the output." });
     await waitFor(() => reread.includes("Also check the output."), "requirements while waiting");
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
@@ -338,10 +338,10 @@ test("ordinary background work still wakes the Worker; Edited includes earlier s
       "task-1",
     );
     await waitFor(() => isProjectQuiet(p), "normal task wake");
-    const final = await p.tickets.get(a.id);
-    assert.equal(final.report?.text, "Observed cancellation.");
-    assert.equal(final.report?.specVersion, 2);
-    assert.deepEqual(final.report?.editedPaths, ["done.md"]);
+    const final = await p.tickets.result(a.id, 1);
+    assert.equal(final.text, "Observed cancellation.");
+    assert.equal(final.specVersion, 2);
+    assert.deepEqual(final.editedPaths, ["done.md"]);
   } finally {
     await f.close();
   }

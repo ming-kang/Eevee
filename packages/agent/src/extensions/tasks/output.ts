@@ -6,6 +6,7 @@ import {
   validateTaskReadOptions,
 } from "@eevee/protocol";
 import { alignUtf8End, alignUtf8Start, utf8HeadClip, utf8TailClip } from "../../shared/truncate.ts";
+import type { CommandOutputBytes } from "./command.ts";
 
 export { TASK_FILTER_MAX_CONTEXT_LINES, validateTaskReadOptions as validateOutputReadOptions };
 
@@ -465,6 +466,13 @@ export function sliceRetainedOutput(
     scanner.pushChunk(readSync(plan.lo, plan.hi));
   }
   return scanner.finish();
+}
+
+export function sliceCapturedOutput(
+  output: CommandOutputBytes,
+  options: OutputReadOptions = {},
+): OutputSlice {
+  return sliceRetainedOutput(output.bytes, output.droppedBytes, output.totalBytes, options);
 }
 
 export function sliceOutputText(text: string, options: OutputReadOptions = {}): OutputSlice {

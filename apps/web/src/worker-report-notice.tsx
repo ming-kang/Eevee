@@ -1,10 +1,10 @@
+import type { TicketReportNoticeData } from "@eevee/protocol";
 import { ArrowRight, ChevronDown, FilePen } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { TicketNoticeResolver } from "./conversation.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import type { QuoteAnchor } from "./quote.ts";
-import type { TicketReport } from "./ticket-report.ts";
 import { earlierSpecVersion } from "./ticket-results-core.ts";
 
 const COLLAPSED_MAX_PX = 144;
@@ -72,7 +72,7 @@ function ReportCard({
   onOpen,
   openFile,
 }: {
-  report: TicketReport;
+  report: TicketReportNoticeData;
   openLabel?: string;
   time?: string;
   onOpen?: TicketNoticeResolver["open"];
@@ -101,7 +101,7 @@ function ReportCard({
     <article className="report-card" data-status={report.status}>
       <header className="notice-header">
         <span className="report-heading">
-          <span className="report-title">{report.title ?? report.ticketId}</span>
+          <span className="report-title">{report.title}</span>
           <span className="ticket-status" data-status={report.status}>
             {t(REPORT_STATUS_LABELS[report.status])}
           </span>
@@ -141,7 +141,7 @@ function ReportCard({
           })}
         </p>
       )}
-      {(report.body || report.edited.length > 0) && (
+      {(report.body || report.editedPaths.length > 0) && (
         <div className="notice-content">
           <div
             className="notice-rail"
@@ -162,7 +162,9 @@ function ReportCard({
                 <Markdown source={report.body} />
               </div>
             )}
-            {report.edited.length > 0 && <EditedFiles paths={report.edited} openFile={openFile} />}
+            {report.editedPaths.length > 0 && (
+              <EditedFiles paths={report.editedPaths} openFile={openFile} />
+            )}
           </div>
         </div>
       )}
@@ -177,7 +179,7 @@ export function WorkerReportNotice({
   onOpen,
   openFile,
 }: {
-  reports: readonly TicketReport[];
+  reports: readonly TicketReportNoticeData[];
   time?: string;
   labelFor?: (ticketId: string) => string | undefined;
   onOpen?: TicketNoticeResolver["open"];

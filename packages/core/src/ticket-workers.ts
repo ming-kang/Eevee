@@ -1,10 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
-import {
-  type ConversationId,
-  type Harness,
-  ROOT_CONVERSATION_ID,
-} from "@earendil-works/pi-durable";
-import type { TicketRun, TicketWorker } from "@eevee/protocol";
+import { type Harness, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import type { TicketWorker } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, TicketsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
@@ -62,52 +58,38 @@ export function findWorker(tickets: readonly StoredTicket[], conversationId: num
   return undefined;
 }
 
-export function workerRun(worker: TicketWorker): TicketRun {
-  const { conversationId, n, cwd, startedAt, updatedAt, model, profile, failure } = worker;
+export function toWorker({ activeTasks: _, ...worker }: StoredWorker): TicketWorker {
   return {
-    conversationId,
-    n,
-    cwd,
-    startedAt,
-    updatedAt,
-    ...(model && { model: { ...model } }),
-    ...(profile && { profile }),
-    ...(failure && { failure: { ...failure } }),
+    ...worker,
+    ...(worker.model && { model: { ...worker.model } }),
+    ...(worker.failure && { failure: { ...worker.failure } }),
   };
 }
 
-export function toWorker(worker: StoredWorker): TicketWorker {
-  return {
-    ...workerRun(worker),
-    title: worker.title,
-    ...(worker.history === undefined ? {} : { history: worker.history }),
-    ...(worker.progress && { progress: worker.progress }),
-    ...(worker.reportSpecVersion !== undefined && { reportSpecVersion: worker.reportSpecVersion }),
-    status: worker.status,
-  };
-}
-
-export async function verifyWorkerBindings(harness: Harness, context: Context): Promise<void> {
+export async function verifyWorkerBindings(
+  harness: Harness,
+  context: Context,
+): Promise<StoredWorker[]> {
   const board = await harness.snapshot(TicketsDoc, context);
+  const active: StoredWorker[] = [];
   const seen = new Set<number>([ROOT_CONVERSATION_ID]);
   for (const ticket of board?.tickets ?? []) {
     let lastRun = 0;
+    let running = false;
+    let stopping = false;
     for (const worker of ticket.workers) {
       const { conversationId, n } = worker;
-      if (
-        seen.has(conversationId) ||
-        n <= lastRun ||
-        !(await harness.conversation(conversationId as ConversationId, context))
-      )
+      if (seen.has(conversationId) || n <= lastRun)
         throw new ProjectError(
           "invalid_action",
           `Invalid Worker ${conversationId} on Ticket ${ticket.id}.`,
         );
       seen.add(conversationId);
       lastRun = n;
+      if (hasActiveRun(worker)) active.push(worker);
+      running ||= worker.status === "running";
+      stopping ||= worker.status === "stopping";
     }
-    const running = ticket.workers.some((w) => w.status === "running");
-    const stopping = ticket.workers.some((w) => w.status === "stopping");
     const consistent = ticket.wholeStopRequested
       ? !running &&
         (ticket.status === "stopping" ||
@@ -120,4 +102,5 @@ export async function verifyWorkerBindings(harness: Harness, context: Context): 
         `Inconsistent Worker activity for Ticket ${ticket.id}.`,
       );
   }
+  return active;
 }

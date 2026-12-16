@@ -49,6 +49,7 @@ import {
   type RouterSubmissionMode,
   type RouterSubmissionReceipt,
   RouterSubmissionsDoc,
+  type StoredWorker,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
@@ -65,8 +66,8 @@ import {
 } from "./project-extensions.ts";
 import {
   openRootConversation,
+  prepareWorkerCompaction,
   reconfigureRoles,
-  reconfigureWorkerCompactions,
   resolveRouterCompactionSettings,
 } from "./role-config.ts";
 import { RouterFeed } from "./router-feed.ts";
@@ -85,7 +86,7 @@ import {
   ticketForConversation,
   updateTicket,
 } from "./ticket-ops.ts";
-import { requireWorker, verifyWorkerBindings } from "./ticket-workers.ts";
+import { hasActiveRun, requireWorker, verifyWorkerBindings } from "./ticket-workers.ts";
 import {
   type DailyUsageBucket,
   projectDailyUsage,
@@ -266,7 +267,7 @@ export class ProjectRuntime {
         BACKGROUND_CONTEXT,
       );
       this.#harness = harness;
-      await verifyWorkerBindings(harness, BACKGROUND_CONTEXT);
+      const openingWorkers = await verifyWorkerBindings(harness, BACKGROUND_CONTEXT);
       this.#operations = observeProjectOperations(
         harness,
         await readLatestSeq(harness, BACKGROUND_CONTEXT),
@@ -319,7 +320,7 @@ export class ProjectRuntime {
       this.#routerFeed = new RouterFeed(harness, { context: this.#livingContext, ...reportError });
 
       this.#mcpSyncPass = new SerialPass(async () => {
-        if (!this.#living.signal.aborted) await this.#reconfigureTools(this.#livingContext);
+        if (!this.#living.signal.aborted) await this.#reconfigureRoles(this.#livingContext);
       }, onError);
       if (this.#deps.mcp !== undefined) {
         this.#unsubscribeMcp = this.#deps.mcp.subscribe(() => {
@@ -333,10 +334,7 @@ export class ProjectRuntime {
         this.#configPass?.request();
       });
 
-      await Promise.all([
-        this.#reconfigureTools(this.#livingContext),
-        reconfigureWorkerCompactions(harness, this.#launcher, this.#livingContext),
-      ]);
+      await this.#reconfigureRoles(this.#livingContext, openingWorkers);
       this.#scheduler.request();
       this.#routerFeed.request();
       harness.resume();
@@ -611,6 +609,7 @@ export class ProjectRuntime {
     id: string,
     conversationId: number,
     context: Context,
+    purpose: "read" | "compact" = "read",
   ): Promise<Conversation> {
     const harness = this.#requireHarness();
     const ticket = await readStoredTicket(harness, id, context);
@@ -621,6 +620,12 @@ export class ProjectRuntime {
     );
     if (!conversation)
       throw new ProjectError("ticket_not_found", `Worker ${conversationId} is unavailable.`);
+    if (purpose === "compact" && !hasActiveRun(worker)) {
+      const compaction = this.#launcher.workerCompaction(
+        worker.model ?? this.#launcher.defaultWorkerModel(),
+      );
+      await prepareWorkerCompaction(harness, conversation, compaction, context);
+    }
     return conversation;
   }
 
@@ -695,11 +700,11 @@ export class ProjectRuntime {
     if (!deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
       this.#memory?.reconfigure();
     }
-    if (!deepEqualJson(previous.toolPolicy, next.toolPolicy)) {
-      await this.#reconfigureTools(context);
-    }
-    if (workerCompactionChanged(previous, next)) {
-      await reconfigureWorkerCompactions(this.#requireHarness(), this.#launcher, context);
+    if (
+      !deepEqualJson(previous.toolPolicy, next.toolPolicy) ||
+      workerCompactionChanged(previous, next)
+    ) {
+      await this.#reconfigureRoles(context);
     }
     if (previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers)
       this.#scheduler?.request();
@@ -726,7 +731,7 @@ export class ProjectRuntime {
     });
   }
 
-  #reconfigureTools(context: Context): Promise<void> {
+  #reconfigureRoles(context: Context, openingWorkers?: readonly StoredWorker[]): Promise<void> {
     return reconfigureRoles(
       this.#requireHarness(),
       this.#requireRoot(),
@@ -735,7 +740,9 @@ export class ProjectRuntime {
         toolPolicy: this.#config().toolPolicy,
         mcp: this.#deps.mcp,
       },
+      this.#launcher,
       context,
+      openingWorkers,
     );
   }
 

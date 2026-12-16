@@ -52,6 +52,7 @@ import {
   parseEntriesQuery,
   parseExportConfigQuery,
   parseListDirectoriesQuery,
+  parseListProjectTasksQuery,
   parseListTasksQuery,
   parseModelsQuery,
   parseProjectEventsAfter,
@@ -60,7 +61,6 @@ import {
   parseReadTaskQuery,
   parseStreamTaskQuery,
   parseTicketAcceptancesQuery,
-  parseTicketDetailQuery,
   parseTicketEventsQuery,
   parseTicketResultsQuery,
   parseWindowParams,
@@ -574,7 +574,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, await projects.listFiles(params.projectId, query));
     }),
     route("GET", "/projects/:projectId/tasks", async ({ res, url, params }) => {
-      const query = parseListTasksQuery(url);
+      const query = parseListProjectTasksQuery(url);
       sendJson(res, 200, await projects.listProjectTasks(params.projectId, query));
     }),
     route("GET", "/projects/:projectId/skills", async ({ res, params }) => {
@@ -744,10 +744,8 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const result = await projects.markTicketSeen(params.projectId, params.ticketId);
       sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
-    route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params, url }) => {
-      const { includeReport } = parseTicketDetailQuery(url);
+    route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
       const result = await projects.getTicket(params.projectId, params.ticketId);
-      if (includeReport === false) delete result.ticket.report;
       sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
     route("PATCH", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {

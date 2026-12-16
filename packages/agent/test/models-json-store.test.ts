@@ -7,6 +7,7 @@ import {
   deleteModelOverride,
   deleteProviderConfig,
   importCustomModels,
+  ModelsConfigError,
   mutateModelsJson,
   patchCustomModel,
   readModelsJsonDocument,
@@ -46,7 +47,10 @@ test("models.json mutations preserve JSONC comments, BOM, CRLF, and trailing com
       "",
     ].join("\r\n");
     await writeFile(file, original);
-    await upsertProviderConfig(file, "local", { name: "Local gateway", apiKey: null });
+    await mutateModelsJson(
+      file,
+      upsertProviderConfig("local", { name: "Local gateway", apiKey: null }),
+    );
     const updated = await readFile(file, "utf8");
     assert.ok(updated.startsWith("\ufeff{"));
     assert.ok(updated.includes("// provider comment"));
@@ -56,7 +60,7 @@ test("models.json mutations preserve JSONC comments, BOM, CRLF, and trailing com
     assert.ok(updated.includes('"name": "Local gateway"'));
     assert.ok(!updated.includes("OLD_KEY"));
     assert.equal(await readFile(`${file}.bak`, "utf8"), original);
-    await upsertProviderConfig(file, "local", { name: "Renamed again" });
+    await mutateModelsJson(file, upsertProviderConfig("local", { name: "Renamed again" }));
     assert.equal(await readFile(`${file}.bak`, "utf8"), original);
   });
 });
@@ -64,11 +68,14 @@ test("models.json mutations preserve JSONC comments, BOM, CRLF, and trailing com
 test("models.json concurrent mutations retain every update", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
-    await upsertProviderConfig(file, "local", { ...localProvider, models: [{ id: "one" }] });
+    await mutateModelsJson(
+      file,
+      upsertProviderConfig("local", { ...localProvider, models: [{ id: "one" }] }),
+    );
     await Promise.all([
-      upsertProviderConfig(file, "local", { name: "Local" }),
-      upsertProviderConfig(file, "local", { headers: { "X-Test": "yes" } }),
-      upsertCustomModel(file, "local", { id: "two", contextWindow: 2000 }),
+      mutateModelsJson(file, upsertProviderConfig("local", { name: "Local" })),
+      mutateModelsJson(file, upsertProviderConfig("local", { headers: { "X-Test": "yes" } })),
+      mutateModelsJson(file, upsertCustomModel("local", { id: "two", contextWindow: 2000 })),
     ]);
     const local = (await readModelsJsonDocument(file)).config.providers.local;
     assert.ok(local);
@@ -104,24 +111,30 @@ test("models.json schema and compose failures roll back without touching disk", 
 test("models.json CRUD helpers merge, prune, delete, and report missing files", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
-    await upsertProviderConfig(file, "local", { ...localProvider, apiKey: "one" });
-    await upsertProviderConfig(file, "local", { apiKey: null, name: "Local" });
-    await upsertCustomModel(file, "local", { id: "model", name: "First" });
-    await upsertCustomModel(file, "local", { id: "model", name: "Second", reasoning: true });
-    await upsertModelOverride(file, "local", "model", { contextWindow: 4000 });
-    await upsertModelOverride(file, "local", "model", { maxTokens: 100 });
+    await mutateModelsJson(
+      file,
+      upsertProviderConfig("local", { ...localProvider, apiKey: "one" }),
+    );
+    await mutateModelsJson(file, upsertProviderConfig("local", { apiKey: null, name: "Local" }));
+    await mutateModelsJson(file, upsertCustomModel("local", { id: "model", name: "First" }));
+    await mutateModelsJson(
+      file,
+      upsertCustomModel("local", { id: "model", name: "Second", reasoning: true }),
+    );
+    await mutateModelsJson(file, upsertModelOverride("local", "model", { contextWindow: 4000 }));
+    await mutateModelsJson(file, upsertModelOverride("local", "model", { maxTokens: 100 }));
     let config = (await readModelsJsonDocument(file)).config;
     assert.equal(config.providers.local?.apiKey, undefined);
     assert.equal(config.providers.local?.models?.[0]?.name, "Second");
     assert.equal(config.providers.local?.modelOverrides?.model?.contextWindow, 4000);
     assert.equal(config.providers.local?.modelOverrides?.model?.maxTokens, 100);
-    await deleteModelOverride(file, "local", "model");
-    await deleteCustomModel(file, "local", "model");
+    await mutateModelsJson(file, deleteModelOverride("local", "model"));
+    await mutateModelsJson(file, deleteCustomModel("local", "model"));
     config = (await readModelsJsonDocument(file)).config;
     assert.equal(config.providers.local?.modelOverrides, undefined);
     assert.equal(config.providers.local?.models, undefined);
     assert.equal(config.providers.local?.name, "Local");
-    await deleteProviderConfig(file, "local");
+    await mutateModelsJson(file, deleteProviderConfig("local"));
     assert.deepEqual((await readModelsJsonDocument(file)).config, { providers: {} });
 
     const missing = join(dir, "missing.json");
@@ -137,13 +150,16 @@ test("models.json CRUD helpers merge, prune, delete, and report missing files", 
 test("models.json and .bak enforce 0o600 permissions on POSIX and writeModelsJsonFile locks and backs up", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
-    await upsertProviderConfig(file, "local", {
-      ...localProvider,
-      apiKey: "secret-1",
-      models: [{ id: "m1" }],
-    });
+    await mutateModelsJson(
+      file,
+      upsertProviderConfig("local", {
+        ...localProvider,
+        apiKey: "secret-1",
+        models: [{ id: "m1" }],
+      }),
+    );
     await assertMode600(file);
-    await upsertProviderConfig(file, "local", { name: "Updated" });
+    await mutateModelsJson(file, upsertProviderConfig("local", { name: "Updated" }));
     await assertMode600(file);
     await assertMode600(`${file}.bak`);
 
@@ -164,32 +180,80 @@ test("models.json and .bak enforce 0o600 permissions on POSIX and writeModelsJso
   });
 });
 
+test("writeModelsJsonFile validates and composes once, returning the prepared config without writing invalid files", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "models.json");
+    const original = '{"providers":{}}\n';
+    await writeFile(file, original);
+    const prepared = await writeModelsJsonFile(file, {
+      providers: { imported: { ...localProvider, models: [{ id: "m1" }] } },
+    });
+    assert.deepEqual(prepared.config, {
+      providers: { imported: { ...localProvider, models: [{ id: "m1" }] } },
+    });
+    assert.deepEqual(prepared.diagnostics, []);
+    assert.equal(
+      prepared.providers.find((provider) => provider.id === "imported")?.getModels()[0]?.id,
+      "m1",
+    );
+    assert.equal(await readFile(`${file}.bak`, "utf8"), original);
+
+    const written = await readFile(file, "utf8");
+    await assert.rejects(
+      writeModelsJsonFile(file, {
+        providers: {
+          broken: {
+            baseUrl: "http://localhost:1/v1",
+            api: "not-a-real-api",
+            models: [{ id: "x" }],
+          },
+        },
+      }),
+      ModelsConfigError,
+    );
+    assert.equal(await readFile(file, "utf8"), written);
+    assert.equal(await readFile(`${file}.bak`, "utf8"), original);
+  });
+});
+
 test("upsertCustomModel replaces cleanly without resurrecting cleared fields, and patchCustomModel clears with null", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
-    await upsertProviderConfig(file, "local", localProvider);
-    await upsertCustomModel(file, "local", {
-      id: "m1",
-      name: "Model One",
-      reasoning: true,
-      contextWindow: 64_000,
-      headers: { "X-Custom": "1" },
-    });
-    await upsertCustomModel(file, "local", { id: "m1", name: "Model One Replaced" });
+    await mutateModelsJson(file, upsertProviderConfig("local", localProvider));
+    await mutateModelsJson(
+      file,
+      upsertCustomModel("local", {
+        id: "m1",
+        name: "Model One",
+        reasoning: true,
+        contextWindow: 64_000,
+        headers: { "X-Custom": "1" },
+      }),
+    );
+    await mutateModelsJson(
+      file,
+      upsertCustomModel("local", { id: "m1", name: "Model One Replaced" }),
+    );
     assert.deepEqual((await readModelsJsonDocument(file)).config.providers.local?.models?.[0], {
       id: "m1",
       name: "Model One Replaced",
     });
-    await patchCustomModel(file, "local", "m1", {
-      reasoning: true,
-      contextWindow: 32_000,
-      headers: { "X-A": "1" },
-    });
-    await patchCustomModel(file, "local", "m1", {
-      reasoning: null,
-      headers: null,
-      maxTokens: 4096,
-    });
+    await mutateModelsJson(
+      file,
+      patchCustomModel("local", "m1", {
+        reasoning: true,
+        contextWindow: 32_000,
+        headers: { "X-A": "1" },
+      }),
+    );
+    await mutateModelsJson(
+      file,
+      patchCustomModel("local", "m1", {
+        reasoning: null,
+        headers: null,
+        maxTokens: 4096,
+      }),
+    );
     assert.deepEqual((await readModelsJsonDocument(file)).config.providers.local?.models?.[0], {
       id: "m1",
       name: "Model One Replaced",
@@ -202,24 +266,35 @@ test("upsertCustomModel replaces cleanly without resurrecting cleared fields, an
 test("importCustomModels appends only non-existing models atomically and reports imported count", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
-    await upsertProviderConfig(file, "local", {
-      ...localProvider,
-      models: [{ id: "existing", name: "Keep Existing" }],
-    });
-    const first = await importCustomModels(file, "local", [
-      { id: "existing", name: "Should Not Overwrite" },
-      { id: "added-1", name: "Added One", contextWindow: 16_000 },
-      { id: "added-1", name: "Duplicate In Batch" },
-      { id: "added-2", name: "Added Two" },
-    ]);
-    assert.equal(first.imported, 2);
-    assert.deepEqual(first.config.providers.local?.models, [
+    await mutateModelsJson(
+      file,
+      upsertProviderConfig("local", {
+        ...localProvider,
+        models: [{ id: "existing", name: "Keep Existing" }],
+      }),
+    );
+    const first = await mutateModelsJson(
+      file,
+      importCustomModels("local", [
+        { id: "existing", name: "Should Not Overwrite" },
+        { id: "added-1", name: "Added One", contextWindow: 16_000 },
+        { id: "added-1", name: "Duplicate In Batch" },
+        { id: "added-2", name: "Added Two" },
+      ]),
+    );
+    assert.equal(first.value, 2);
+    assert.deepEqual(first.prepared.config.providers.local?.models, [
       { id: "existing", name: "Keep Existing" },
       { id: "added-1", name: "Added One", contextWindow: 16_000 },
       { id: "added-2", name: "Added Two" },
     ]);
     assert.equal(
-      (await importCustomModels(file, "local", [{ id: "existing" }, { id: "added-1" }])).imported,
+      (
+        await mutateModelsJson(
+          file,
+          importCustomModels("local", [{ id: "existing" }, { id: "added-1" }]),
+        )
+      ).value,
       0,
     );
   });

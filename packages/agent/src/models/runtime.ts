@@ -25,8 +25,9 @@ import {
   parseModelsConfig,
   parseModelsConfigLenient,
 } from "./model-config.ts";
+import { type ModelsMutation, mutateModelsJson } from "./models-json-store.ts";
 import { FileModelsStore } from "./models-store.ts";
-import { composeProviders, composeProvidersLenient } from "./provider-composer.ts";
+import { type PreparedModelsConfig, prepareModelsConfig } from "./provider-composer.ts";
 
 export const AUTH_FILE = "auth.json";
 export const MODELS_FILE = "models.json";
@@ -74,12 +75,6 @@ function runtimeAuthContext(env?: Readonly<Record<string, string | undefined>>):
   };
 }
 
-type ComposedRuntimeState = {
-  readonly config: ModelsConfig;
-  readonly models: MutableModels;
-  readonly diagnostics: ModelsConfigDiagnostic[];
-};
-
 async function readModelsConfig(
   filePath: string,
   strict: boolean,
@@ -126,7 +121,7 @@ export class ModelRuntime {
   #config: ModelsConfig;
   #models: MutableModels;
   #pendingModels?: MutableModels;
-  #diagnostics: ModelsConfigDiagnostic[];
+  #diagnostics: readonly ModelsConfigDiagnostic[];
   #reloadChain: Promise<void> = Promise.resolve();
 
   private constructor(options: ModelRuntimeOptions, loaded: LenientModelsConfigParseResult) {
@@ -137,9 +132,9 @@ export class ModelRuntime {
     this.#identity = options.identity;
     this.#authContext = runtimeAuthContext(options.env);
     this.#strict = options.strict ?? false;
-    const composed = this.composeState(loaded, this.#strict);
+    const composed = this.#prepare(loaded, this.#strict);
     this.#config = composed.config;
-    this.#models = composed.models;
+    this.#models = this.buildModels(composed.providers);
     this.#diagnostics = composed.diagnostics;
   }
 
@@ -162,29 +157,52 @@ export class ModelRuntime {
     return this.#diagnostics;
   }
 
-  async reload(options?: { readonly strict?: boolean }): Promise<void> {
-    const run = this.#reloadChain.then(() => this.#runReload(options));
-    this.#reloadChain = run.catch(() => undefined);
+  #serialize<T>(change: () => Promise<T>): Promise<T> {
+    const run = this.#reloadChain.then(change);
+    this.#reloadChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
     return run;
   }
 
-  async #runReload(options?: { readonly strict?: boolean }): Promise<void> {
-    const strict = options?.strict ?? this.#strict;
-    const loaded = await readModelsConfig(join(this.dir, MODELS_FILE), strict);
-    if (!strict && loaded.fatal) {
-      this.#diagnostics = [...loaded.diagnostics];
-      return;
-    }
-    const next = this.composeState(loaded, strict);
-    this.#pendingModels = next.models;
+  reload(options?: { readonly strict?: boolean }): Promise<void> {
+    return this.#serialize(async () => {
+      const strict = options?.strict ?? this.#strict;
+      const loaded = await readModelsConfig(join(this.dir, MODELS_FILE), strict);
+      if (!strict && loaded.fatal) {
+        this.#diagnostics = loaded.diagnostics;
+        return;
+      }
+      await this.#install(this.#prepare(loaded, strict));
+    });
+  }
+
+  editConfig<T>(edit: ModelsMutation<T>): Promise<T> {
+    return this.#serialize(async () => {
+      const { prepared, value } = await mutateModelsJson(join(this.dir, MODELS_FILE), edit, {
+        env: this.#env,
+      });
+      await this.#install(prepared);
+      return value;
+    });
+  }
+
+  applyPreparedConfig(prepared: PreparedModelsConfig): Promise<void> {
+    return this.#serialize(() => this.#install(prepared));
+  }
+
+  async #install(prepared: PreparedModelsConfig): Promise<void> {
+    const models = this.buildModels(prepared.providers);
+    this.#pendingModels = models;
     try {
       await this.hydrateStoredCatalogs();
     } finally {
       this.#pendingModels = undefined;
     }
-    this.#config = next.config;
-    this.#models = next.models;
-    this.#diagnostics = next.diagnostics;
+    this.#config = prepared.config;
+    this.#models = models;
+    this.#diagnostics = prepared.diagnostics;
   }
 
   async hydrateStoredCatalogs(): Promise<ModelsRefreshResult> {
@@ -249,23 +267,14 @@ export class ModelRuntime {
     return models;
   }
 
-  private composeState(
-    loaded: LenientModelsConfigParseResult,
-    strict: boolean,
-  ): ComposedRuntimeState {
-    if (strict) {
-      const providers = composeProviders(loaded.config, { env: this.#env });
-      return {
-        config: loaded.config,
-        models: this.buildModels(providers),
-        diagnostics: [],
-      };
-    }
-    const composed = composeProvidersLenient(loaded.config, { env: this.#env });
+  #prepare(loaded: LenientModelsConfigParseResult, strict: boolean): PreparedModelsConfig {
+    const prepared = prepareModelsConfig(loaded.config, {
+      env: this.#env,
+      lenient: !strict,
+    });
     return {
-      config: composed.validConfig,
-      models: this.buildModels(composed.providers),
-      diagnostics: [...loaded.diagnostics, ...composed.diagnostics],
+      ...prepared,
+      diagnostics: [...loaded.diagnostics, ...prepared.diagnostics],
     };
   }
 }

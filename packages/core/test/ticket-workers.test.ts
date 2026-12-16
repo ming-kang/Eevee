@@ -67,7 +67,7 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
   );
   assert.equal(replay.conversationId, a.conversationId);
   assert.equal(replay.run, 1);
-  assert.equal(replay.ticket.run?.n, 2);
+  assert.equal(replay.ticket.workers.at(-1)?.n, 2);
   await assert.rejects(
     reopened.tickets.send(
       id,
@@ -302,13 +302,13 @@ test("follow-ups to queued Workers always use the chosen Worker's own model and 
     { kind: "start", title: "Read the text", profile: "writer" },
     "Read.",
   );
-  assert.equal(a.ticket.run?.model?.modelId, "plain");
+  assert.equal(a.ticket.workers.at(-1)?.model?.modelId, "plain");
   const image = { type: "image", mimeType: "image/png", data: "QQ==" } as const;
   const b = await tickets.send(id, { kind: "start", title: "Read the diagram" }, [image]);
-  assert.equal(b.ticket.run?.model?.modelId, "faux-1");
+  assert.equal(b.ticket.workers.at(-1)?.model?.modelId, "faux-1");
   const writer = { kind: "send", conversationId: a.conversationId } as const;
   await assert.rejects(tickets.send(id, writer, [image]), { code: "invalid_message" });
-  assert.equal((await tickets.get(id)).run?.n, 2);
+  assert.equal((await tickets.get(id)).workers.at(-1)?.n, 2);
   const writerFollowUp = await tickets.send(id, writer, "One more pass.");
   assert.equal(writerFollowUp.run, a.run);
   assert.equal(

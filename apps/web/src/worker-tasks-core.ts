@@ -1,9 +1,14 @@
-import { type BackgroundTaskRecord, FAILED_TASK_STATUSES } from "@eevee/protocol";
+import {
+  type BackgroundTaskRecord,
+  type EeveeEvent,
+  FAILED_TASK_STATUSES,
+  isActiveTaskStatus,
+} from "@eevee/protocol";
 
 export const TASK_TAIL_LIMIT = 32 * 1024;
 
-export function isActiveTask(task: BackgroundTaskRecord): boolean {
-  return task.status === "queued" || task.status === "running" || task.status === "stopping";
+export function isActiveTask(task: Pick<BackgroundTaskRecord, "status">): boolean {
+  return isActiveTaskStatus(task.status);
 }
 
 export function taskElapsed(task: BackgroundTaskRecord, now: number): string {
@@ -29,14 +34,70 @@ export function orderTasks(tasks: readonly BackgroundTaskRecord[]): BackgroundTa
   return [...tasks].sort((a, b) => rank(a) - rank(b) || b.startedAt - a.startedAt);
 }
 
+export function replaceTaskList(
+  previous: readonly BackgroundTaskRecord[],
+  next: readonly BackgroundTaskRecord[],
+): BackgroundTaskRecord[] {
+  const current = new Map(previous.map((task) => [task.id, task]));
+  return next.map((task) => {
+    const existing = current.get(task.id);
+    return existing && !isActiveTask(existing) && isActiveTask(task) ? existing : task;
+  });
+}
+
 export function mergeTaskList(
   previous: readonly BackgroundTaskRecord[],
   next: readonly BackgroundTaskRecord[],
 ): BackgroundTaskRecord[] {
-  return next.map((task) => {
-    const current = previous.find(({ id }) => id === task.id);
-    return current && !isActiveTask(current) && isActiveTask(task) ? current : task;
-  });
+  const merged = replaceTaskList(previous, next);
+  const known = new Set(next.map((task) => task.id));
+  for (const task of previous) if (!known.has(task.id)) merged.push(task);
+  return merged;
+}
+
+export function updateTaskList(
+  tasks: readonly BackgroundTaskRecord[],
+  next: BackgroundTaskRecord,
+): readonly BackgroundTaskRecord[] {
+  const index = tasks.findIndex((task) => task.id === next.id);
+  const current = tasks[index];
+  if (!current || (!isActiveTask(current) && isActiveTask(next))) return tasks;
+  return tasks.with(index, next);
+}
+
+export function applyTaskEvent(
+  tasks: readonly BackgroundTaskRecord[],
+  event: EeveeEvent,
+): readonly BackgroundTaskRecord[] {
+  if (event.type === "task.started") {
+    const id = event.data.taskId;
+    if (tasks.some((task) => task.id === id)) return tasks;
+    return [...tasks, { id, command: event.data.command, status: "running", startedAt: event.at }];
+  }
+  if (event.type !== "task.ended") return tasks;
+  const id = event.data.taskId;
+  const current = tasks.find((task) => task.id === id);
+  if (current === undefined) {
+    return [
+      ...tasks,
+      {
+        id,
+        command: id,
+        status: event.data.status,
+        startedAt: event.at - event.data.durationMs,
+        endedAt: event.at,
+        ...(event.data.exitCode === undefined ? {} : { exitCode: event.data.exitCode }),
+      },
+    ];
+  }
+  const next: BackgroundTaskRecord = {
+    ...current,
+    status: event.data.status,
+    endedAt: event.at,
+  };
+  if (event.data.exitCode === undefined) delete next.exitCode;
+  else next.exitCode = event.data.exitCode;
+  return tasks.map((task) => (task.id === id ? next : task));
 }
 
 export const TASK_LAST_LINE_BYTES = 2048;

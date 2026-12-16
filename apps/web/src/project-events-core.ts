@@ -1,8 +1,10 @@
 import {
   applyEvent,
+  type BackgroundTaskRecord,
   type EeveeEvent,
   type EeveeEventOf,
   FAILED_TASK_STATUSES,
+  isActiveTaskStatus,
   type ProjectState,
   stateWithoutRouter,
   type Ticket,
@@ -13,7 +15,6 @@ import type { LocaleKey, Translate } from "./i18n-core.ts";
 
 export const VERIFY_EVERY_EVENTS = 50;
 export const RECENT_TASK_MS = 5 * 60 * 1000;
-const ACTIVE_TASK_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "stopping"]);
 
 export type ProjectFeedSignal =
   | { readonly type: "event"; readonly event: EeveeEvent }
@@ -292,110 +293,29 @@ export function shortAge(at: number, now: number, locale: string): string {
   );
 }
 
-type StripTaskEnd = {
-  readonly at: number;
-  readonly status: string;
-  readonly exitCode?: number;
-};
-
-export type StripTask = {
-  readonly taskId: string;
-  readonly command: string;
-  readonly startedAt: number;
-  readonly ended?: StripTaskEnd;
-};
-
-function recent(task: StripTask, now: number): boolean {
-  return task.ended === undefined || now - task.ended.at < RECENT_TASK_MS;
-}
-
-export function routerStripTasks(
-  previous: readonly StripTask[],
-  event: EeveeEvent,
-  now: number,
-): StripTask[] {
-  const fresh = previous.filter((task) => recent(task, now));
-  if (event.type === "task.started" && event.data.owner === "router") {
-    if (fresh.some((task) => task.taskId === event.data.taskId)) return fresh;
-    return [
-      ...fresh,
-      { taskId: event.data.taskId, command: event.data.command, startedAt: event.at },
-    ];
-  }
-  if (event.type === "task.ended" && event.data.owner === "router") {
-    const ended: StripTaskEnd = {
-      at: event.at,
-      status: event.data.status,
-      ...(event.data.exitCode !== undefined ? { exitCode: event.data.exitCode } : {}),
-    };
-    if (!fresh.some((task) => task.taskId === event.data.taskId)) {
-      return [
-        ...fresh,
-        {
-          taskId: event.data.taskId,
-          command: event.data.taskId,
-          startedAt: event.at - event.data.durationMs,
-          ended,
-        },
-      ];
-    }
-    return fresh.map((task) => (task.taskId === event.data.taskId ? { ...task, ended } : task));
-  }
-  return fresh.length === previous.length ? (previous as StripTask[]) : fresh;
-}
-
-export function seedStripTasks(
-  previous: readonly StripTask[],
-  records: readonly {
-    readonly id: string;
-    readonly command: string;
-    readonly status: string;
-    readonly startedAt: number;
-    readonly endedAt?: number;
-    readonly exitCode?: number;
-  }[],
-  now: number,
-): StripTask[] {
-  const known = new Set(previous.map((task) => task.taskId));
-  const seeded = records
-    .filter((record) => !known.has(record.id))
-    .map((record): StripTask => {
-      const active = record.endedAt === undefined || ACTIVE_TASK_STATUSES.has(record.status);
-      return {
-        taskId: record.id,
-        command: record.command,
-        startedAt: record.startedAt,
-        ...(active
-          ? {}
-          : {
-              ended: {
-                at: record.endedAt ?? now,
-                status: record.status,
-                ...(record.exitCode !== undefined ? { exitCode: record.exitCode } : {}),
-              },
-            }),
-      };
-    })
-    .filter((task) => recent(task, now));
-  return [...seeded, ...previous].sort((a, b) => a.startedAt - b.startedAt);
-}
-
 type StripSummary = {
   readonly label: "{count} failed" | "{count} running" | "{count} finished";
   readonly count: number;
 };
 
-export function stripSummary(tasks: readonly StripTask[]): StripSummary {
-  const failed = tasks.filter((task) => task.ended && FAILED_TASK_STATUSES.has(task.ended.status));
-  if (failed.length) return { label: "{count} failed", count: failed.length };
-  const running = tasks.filter((task) => task.ended === undefined).length;
-  if (running) return { label: "{count} running", count: running };
-  return { label: "{count} finished", count: tasks.length };
+export function recentTasks(
+  tasks: readonly BackgroundTaskRecord[],
+  now: number,
+): BackgroundTaskRecord[] {
+  return tasks
+    .filter(
+      (task) =>
+        isActiveTaskStatus(task.status) || now - (task.endedAt ?? task.startedAt) < RECENT_TASK_MS,
+    )
+    .sort((left, right) => left.startedAt - right.startedAt);
 }
 
-export function pruneStripTasks(tasks: readonly StripTask[], now: number): StripTask[] {
-  const kept = tasks.filter((task) => recent(task, now));
-  return kept.length === tasks.length ? (tasks as StripTask[]) : kept;
+export function stripSummary(tasks: readonly BackgroundTaskRecord[]): StripSummary {
+  const failed = tasks.filter((task) => FAILED_TASK_STATUSES.has(task.status));
+  if (failed.length) return { label: "{count} failed", count: failed.length };
+  const running = tasks.filter((task) => isActiveTaskStatus(task.status)).length;
+  if (running) return { label: "{count} running", count: running };
+  return { label: "{count} finished", count: tasks.length };
 }
 
 export function ticketEventsTouchTasks(

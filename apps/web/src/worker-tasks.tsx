@@ -2,10 +2,9 @@ import type { BackgroundTaskRecord } from "@eevee/protocol";
 import type { TaskOwner, TaskStreamEvent } from "@eevee/protocol/client";
 import { ArrowUpRight, ChevronRight, Copy, Square, Terminal } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, errorMessage, useAction, useStream } from "./api.ts";
+import { api, useAction, useStream } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
-import { useProjectSignal } from "./project-events.tsx";
-import { routerTaskEvent, ticketEventsTouchTasks } from "./project-events-core.ts";
+import type { TaskList } from "./task-list.ts";
 import { showToast } from "./toast.tsx";
 import { cleanOutput } from "./transcript.ts";
 import { ErrorLine } from "./ui.tsx";
@@ -14,7 +13,6 @@ import {
   isActiveTask,
   isFailedTask,
   lastOutputLine,
-  mergeTaskList,
   orderTasks,
   TASK_LAST_LINE_BYTES,
   TASK_TAIL_LIMIT,
@@ -149,72 +147,40 @@ function TaskLastLine({
   );
 }
 
+type RunTasksProps = {
+  readonly projectId: string;
+  readonly owner: TaskOwner;
+  readonly focusTask?: { readonly taskId: string };
+  readonly enabled?: boolean;
+  readonly taskList: TaskList;
+  readonly label?: string;
+  readonly onOpenTask?: (task: BackgroundTaskRecord) => void;
+  readonly liveOutput?: boolean;
+};
+
 export function RunTasks({
   projectId,
   owner,
   focusTask,
   enabled = true,
-  providedTasks,
   label,
   onOpenTask,
   liveOutput = true,
-}: {
-  projectId: string;
-  owner: TaskOwner;
-  focusTask?: { readonly taskId: string };
-  enabled?: boolean;
-  providedTasks?: readonly BackgroundTaskRecord[];
-  label?: string;
-  onOpenTask?: (task: BackgroundTaskRecord) => void;
-  liveOutput?: boolean;
-}) {
+  taskList,
+}: RunTasksProps) {
   const { t } = useI18n();
-  const controlled = providedTasks !== undefined;
-  const [tasks, setTasks] = useState<BackgroundTaskRecord[]>([...(providedTasks ?? [])]);
+  const { tasks, error, update } = taskList;
   const [opened, setOpened] = useState<string>();
-  const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
-  const [refresh, setRefresh] = useState(0);
   const tailId = useId();
-  const list = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const action = useAction();
   const hasActive = tasks.some(isActiveTask);
-  useProjectSignal((signal) => {
-    if (!enabled || controlled) return;
-    if (
-      signal.type === "snapshot" ||
-      (owner.kind === "router"
-        ? routerTaskEvent(signal.event)
-        : ticketEventsTouchTasks(signal.event, owner.ticketId, owner.conversationId))
-    )
-      setRefresh((value) => value + 1);
-  });
-  useEffect(() => {
-    if (providedTasks !== undefined) {
-      setTasks((previous) => mergeTaskList(previous, providedTasks));
-    }
-  }, [providedTasks]);
-  useEffect(() => {
-    void refresh;
-    if (!enabled || controlled) return;
-    const abort = new AbortController();
-    api.listTasks(projectId, owner, { signal: abort.signal }).then(
-      (result) => {
-        if (abort.signal.aborted) return;
-        setTasks((previous) => mergeTaskList(previous, result.tasks));
-        setError("");
-      },
-      (cause) => {
-        if (!abort.signal.aborted) setError(errorMessage(cause));
-      },
-    );
-    return () => abort.abort();
-  }, [refresh, projectId, owner, enabled, controlled]);
   useEffect(() => {
     if (!focusTask) return;
     setOpened(focusTask.taskId);
     requestAnimationFrame(() =>
-      list.current
+      listRef.current
         ?.querySelector(`[data-task-id="${CSS.escape(focusTask.taskId)}"]`)
         ?.scrollIntoView({ block: "nearest" }),
     );
@@ -245,13 +211,6 @@ export function RunTasks({
       stop();
     };
   }, [hasActive, enabled]);
-  const update = useCallback((next: BackgroundTaskRecord) => {
-    setTasks((current) =>
-      current.map((task) =>
-        task.id === next.id && (isActiveTask(task) || !isActiveTask(next)) ? next : task,
-      ),
-    );
-  }, []);
   const ordered = useMemo(() => orderTasks(tasks), [tasks]);
   const heading = label ?? t("Background tasks");
   if (!tasks.length) return <ErrorLine message={error} />;
@@ -261,7 +220,7 @@ export function RunTasks({
         <Terminal /> {heading}
       </h3>
       <ErrorLine message={action.error || error} />
-      <ul ref={list} className="worker-tasks-list scroll">
+      <ul ref={listRef} className="worker-tasks-list scroll">
         {ordered.map((task) => (
           <li key={task.id} data-task-id={task.id} data-failed={isFailedTask(task) || undefined}>
             <div className="worker-task-row">

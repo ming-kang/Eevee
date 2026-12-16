@@ -13,7 +13,7 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-test("role and compaction refreshes reach every Worker on a Ticket", async () => {
+test("tool and compaction changes reach active Workers but leave finished Workers alone", async () => {
   const fixture = await openTestProject({
     responses: fauxResponses(() => reply("done")),
   });
@@ -21,8 +21,12 @@ test("role and compaction refreshes reach every Worker on a Ticket", async () =>
     const p = fixture.project;
     const a = await startTicket(p, { title: "Worker A", prompt: "A1" });
     await waitFor(() => isProjectQuiet(p), "Worker A report");
+    fixture.config.update((current) => ({
+      ...current,
+      limits: { ...current.limits, maxActiveWorkers: 0 },
+    }));
+    await p.configApplied();
     const b = await p.tickets.send(a.id, { kind: "start", title: "Worker B" }, "B2");
-    await waitFor(() => isProjectQuiet(p), "Worker B report");
     const aConversation = await p.harness.conversation(
       a.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
@@ -42,14 +46,18 @@ test("role and compaction refreshes reach every Worker on a Ticket", async () =>
       toolPolicy: { worker: { bash: false, powershell: true, grep: true } },
     }));
     await p.configApplied();
-    for (const [index, conversation] of conversations.entries()) {
-      const agent = await conversation.agent(BACKGROUND_CONTEXT);
-      const toolNames = agent.tools.map((tool) => tool.name);
-      assert.equal(toolNames.includes("bash"), false);
-      assert.ok(toolNames.includes("powershell"));
-      assert.ok(toolNames.includes("grep"));
-      assert.notDeepEqual(agent.compaction, before[index]?.compaction);
-    }
+    const finished = await aConversation.agent(BACKGROUND_CONTEXT);
+    assert.deepEqual(
+      finished.tools.map((tool) => tool.name),
+      before[0]?.tools.map((tool) => tool.name),
+    );
+    assert.deepEqual(finished.compaction, before[0]?.compaction);
+    const active = await bConversation.agent(BACKGROUND_CONTEXT);
+    const names = active.tools.map((tool) => tool.name);
+    assert.equal(names.includes("bash"), false);
+    assert.ok(names.includes("powershell"));
+    assert.ok(names.includes("grep"));
+    assert.notDeepEqual(active.compaction, before[1]?.compaction);
   } finally {
     await fixture.close();
   }

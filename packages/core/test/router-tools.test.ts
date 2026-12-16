@@ -198,7 +198,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     assert.equal(tickets[0]?.title, "Audit");
     assert.equal(tickets[0]?.profile, undefined);
     assert.equal(tickets[0]?.status, "review");
-    assert.equal(tickets[0]?.report?.text, "worker-complete");
+    assert.equal((await project.tickets.result(createdTicketId, 1)).text, "worker-complete");
 
     const hasResult = (name: string, isError: boolean, text: string) =>
       assert.ok(

@@ -16,7 +16,6 @@ import {
 import {
   BackgroundTaskStatusSchema,
   InboxIdSchema,
-  InboxKindSchema,
   RunOutcomeSchema,
   TaskCancelReasonSchema,
   ThinkingLevelSchema,
@@ -255,7 +254,7 @@ export const AgentDocPayloadSchema = obj(
 export type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 
 export const TicketReportNoticeDataSchema = obj({
-  type: lit("ticket_report"),
+  body: str(),
   ticketId: TicketIdSchema,
   run: int({ minimum: 1 }),
   status: RunOutcomeSchema,
@@ -263,53 +262,43 @@ export const TicketReportNoticeDataSchema = obj({
   currentSpecVersion: opt(int({ minimum: 1 })),
   conversationId: int({ minimum: 1 }),
   answerEntryId: opt(int({ minimum: 1 })),
-  title: opt(str()),
-  editedPaths: opt(arr(str())),
+  title: str(),
+  editedPaths: arr(str()),
 });
 export type TicketReportNoticeData = Static<typeof TicketReportNoticeDataSchema>;
 
-export const InboxAnsweredNoticeDataSchema = obj(
-  {
-    type: lit("inbox_answered"),
-    inboxId: InboxIdSchema,
-    ticketId: opt(TicketIdSchema),
-    kind: InboxKindSchema,
-    answers: opt(arr(str())),
-    response: opt(str()),
-    questions: opt(arr(str())),
-    subject: opt(str()),
-  },
-  { open: true },
-);
+const inboxNotice = { inboxId: InboxIdSchema, ticketId: opt(TicketIdSchema) };
+const questionNotice = {
+  ...inboxNotice,
+  kind: lit("question"),
+  questions: arr(str(), { minItems: 1 }),
+};
+const subjectNotice = { ...inboxNotice, kind: oneOf(["review", "failure"]), subject: str() };
+
+export const InboxAnsweredNoticeDataSchema = union([
+  obj({ ...questionNotice, type: lit("inbox_answered"), answers: arr(str(), { minItems: 1 }) }),
+  obj({ ...subjectNotice, type: lit("inbox_answered"), response: str() }),
+]);
 export type InboxAnsweredNoticeData = Static<typeof InboxAnsweredNoticeDataSchema>;
 
-export const InboxDismissedNoticeDataSchema = obj(
-  {
-    type: lit("inbox_dismissed"),
-    inboxId: InboxIdSchema,
-    ticketId: opt(TicketIdSchema),
-    kind: InboxKindSchema,
-    questions: opt(arr(str())),
-    subject: opt(str()),
-  },
-  { open: true },
-);
+export const InboxDismissedNoticeDataSchema = union([
+  obj({ ...questionNotice, type: lit("inbox_dismissed") }),
+  obj({ ...subjectNotice, type: lit("inbox_dismissed") }),
+]);
 export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSchema>;
 
 export const REPLY_RECOVERY_ENTRY_KIND = "eevee.reply-recovery";
 export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
-export const workerMessagePrefix = (ticketId: string, conversationId: number, run: number) =>
-  `Worker ${conversationId} on Ticket ${ticketId} (run ${run}):\n\n`;
 
 export const NoticeDataSchema = union([
-  TicketReportNoticeDataSchema,
   obj({
     type: lit("ticket_message"),
+    body: str(),
     ticketId: TicketIdSchema,
     conversationId: int({ minimum: 1 }),
     run: int({ minimum: 1 }),
   }),
-  obj({ type: lit("ticket_reports"), reports: arr(TicketReportNoticeDataSchema) }),
+  obj({ type: lit("ticket_reports"), reports: arr(TicketReportNoticeDataSchema, { minItems: 1 }) }),
   InboxAnsweredNoticeDataSchema,
   InboxDismissedNoticeDataSchema,
 ]);

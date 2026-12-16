@@ -176,7 +176,6 @@ export function createRouterExtension(deps: RouterTicketDeps) {
           switch (input.action) {
             case "list": {
               const tickets = await listTickets(api, context);
-              for (const ticket of tickets) delete ticket.report;
               return toolResult(
                 tickets.map((ticket) => `- ${ticketLabel(ticket)}`).join("\n") || "No tickets.",
                 { tickets },
@@ -209,7 +208,6 @@ export function createRouterExtension(deps: RouterTicketDeps) {
               const ticketId = input.ticketId;
               const { ticket, reportIndex } = await api.commit(async (tx) => {
                 const ticket = toTicket(await requireTicketInTx(tx, ticketId));
-                delete ticket.report;
                 return { ticket, reportIndex: await reportIndexInTx(tx, ticket.id) };
               }, context);
               const previous =

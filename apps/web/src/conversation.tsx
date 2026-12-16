@@ -25,7 +25,6 @@ import {
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { InboxTurn, useInboxRows } from "./inbox.tsx";
-import { parseInboxNotice } from "./inbox-notice.ts";
 import { InboxReplyNotice } from "./inbox-reply-notice.tsx";
 import { Markdown } from "./markdown.tsx";
 import { parseQuoteAnchor, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
@@ -172,10 +171,7 @@ const Message = memo(function Message({
   );
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
-  const inboxNotice =
-    item.kind === "notice"
-      ? (item.inbox ?? (item.from ? undefined : parseInboxNotice(item.text)))
-      : undefined;
+  const inboxNotice = item.kind === "notice" ? item.inbox : undefined;
   const workerNotice =
     chat && item.kind === "notice" && Boolean(item.reports?.length) && !inboxNotice;
   const stripTime =

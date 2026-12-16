@@ -406,6 +406,15 @@ async function runForeground(
   context: Context,
 ): Promise<ToolExecutionResult> {
   const abortRace = abortedBy(context.abortSignal);
+  const settled = [running.done, ...(abortRace === undefined ? [] : [abortRace.promise])];
+  const complete = async (outcome: CommandOutcome | "aborted"): Promise<ToolExecutionResult> => {
+    if (outcome === "aborted") {
+      running.detachCancel();
+      await running.done;
+      return abortedResult(api, meta);
+    }
+    return finishedResult(outcome, timeoutSeconds, api, meta);
+  };
   try {
     const afterMs = deps.backgroundAfterMs();
     const handoff =
@@ -416,22 +425,8 @@ async function runForeground(
             id.unref?.();
             void running.done.then(() => clearTimeout(id));
           });
-    const raced = await Promise.race([
-      running.done.then((outcome) => ({ kind: "done" as const, outcome })),
-      ...(handoff === undefined ? [] : [handoff.then(() => ({ kind: "handoff" as const }))]),
-      ...(abortRace === undefined
-        ? []
-        : [abortRace.promise.then(() => ({ kind: "aborted" as const }))]),
-    ]);
-
-    if (raced.kind === "done") {
-      return finishedResult(raced.outcome, timeoutSeconds, api, meta);
-    }
-    if (raced.kind === "aborted") {
-      running.detachCancel();
-      await running.done;
-      return abortedResult(api, meta);
-    }
+    const raced = await Promise.race([...settled, ...(handoff === undefined ? [] : [handoff])]);
+    if (raced !== "handoff") return complete(raced);
     if (running.settled) {
       return finishedResult(await running.done, timeoutSeconds, api, meta);
     }
@@ -445,18 +440,7 @@ async function runForeground(
         code: "background_handoff_skipped",
         message: "Background slots full; continuing in foreground.",
       });
-      const continued = await Promise.race([
-        running.done.then((outcome) => ({ kind: "done" as const, outcome })),
-        ...(abortRace === undefined
-          ? []
-          : [abortRace.promise.then(() => ({ kind: "aborted" as const }))]),
-      ]);
-      if (continued.kind === "aborted") {
-        running.detachCancel();
-        await running.done;
-        return abortedResult(api, meta);
-      }
-      return finishedResult(continued.outcome, timeoutSeconds, api, meta);
+      return complete(await Promise.race(settled));
     }
     const adopted = await adoptCommand({
       api,

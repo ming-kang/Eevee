@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
 import { bool, obj, opt, type Schema, type Static } from "@earendil-works/pi-schema";
-import type { ListTasksOptions, OutputReadOptions } from "@eevee/core";
+import type { OutputReadOptions } from "@eevee/core";
 import {
   type ApiError,
   EntriesQuerySchema,
@@ -11,6 +11,7 @@ import {
   InboxIdSchema,
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
+  ListProjectTasksQuerySchema,
   ListTasksQuerySchema,
   ModelsQuerySchema,
   ProjectEventsQuerySchema,
@@ -235,17 +236,17 @@ export function parseEntriesQuery(url: URL): ListEntriesParams {
   });
 }
 
-export function parseListTasksQuery(url: URL): ListTasksOptions {
-  return parseQueryWithSchema(url, ListTasksQuerySchema, {
-    status: queryString,
-    limit: queryInt,
-  });
+const TASK_LIST_FIELDS = { status: queryString, limit: queryInt };
+
+export function parseListTasksQuery(url: URL) {
+  return parseQueryWithSchema(url, ListTasksQuerySchema, TASK_LIST_FIELDS);
 }
 
-const TicketDetailQuerySchema = obj({ includeReport: opt(bool()) });
-
-export function parseTicketDetailQuery(url: URL) {
-  return parseQueryWithSchema(url, TicketDetailQuerySchema, { includeReport: queryBool });
+export function parseListProjectTasksQuery(url: URL) {
+  return parseQueryWithSchema(url, ListProjectTasksQuerySchema, {
+    ...TASK_LIST_FIELDS,
+    ticketId: queryString,
+  });
 }
 
 export function parseTicketEventsQuery(url: URL): TicketEventsQuery {

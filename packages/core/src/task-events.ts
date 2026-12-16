@@ -22,7 +22,7 @@ export const recordTaskTransition: TaskTransitionHook = async (tx, transition) =
   if (transition.kind === "started") {
     if (ticket && worker) {
       ticket.activeTasks++;
-      worker.activeTasks = (worker.activeTasks ?? 0) + 1;
+      worker.activeTasks++;
     }
     draft = {
       type: "task.started",
@@ -37,7 +37,7 @@ export const recordTaskTransition: TaskTransitionHook = async (tx, transition) =
   } else {
     if (ticket && worker) {
       ticket.activeTasks = Math.max(0, ticket.activeTasks - 1);
-      worker.activeTasks = Math.max(0, (worker.activeTasks ?? 0) - 1);
+      worker.activeTasks = Math.max(0, worker.activeTasks - 1);
       if (FAILED_TASK_STATUSES.has(transition.status)) {
         ticket.failedTasks++;
       }

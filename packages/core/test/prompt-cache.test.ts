@@ -101,10 +101,10 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     }, "worker handoff observed by router");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
 
-    const worker = await project.tickets.get(draft.id);
-    assert.ok(worker?.run);
+    const [worker] = (await project.tickets.get(draft.id)).workers;
+    assert.ok(worker);
     const workerConv = await project.harness.conversation(
-      worker.run.conversationId as ConversationId,
+      worker.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConv);
@@ -200,11 +200,11 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.deepEqual(Object.keys(routerMemDelta.sections ?? {}), ["project-memory"]);
 
     const second = await project.tickets.send(
-      worker.id,
+      draft.id,
       { kind: "start", title: "cachew follow-up" },
       "worker-turn-2",
     );
-    assert.notEqual(second.conversationId, worker.run.conversationId);
+    assert.notEqual(second.conversationId, worker.conversationId);
     const secondWorkerConv = await project.harness.conversation(
       second.conversationId as ConversationId,
       BACKGROUND_CONTEXT,

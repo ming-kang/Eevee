@@ -151,7 +151,7 @@ test("explicit reviews bind saved runs through real Router ask_user and fresh Wo
   assert.ok(answerNotice);
   assert.match(answerNotice, new RegExp(`Ticket ${a.id}`));
   assert.match(answerNotice, /run 1/);
-  assert.equal((await p.tickets.get(a.id)).report?.text, "Report A4.");
+  assert.equal((await p.tickets.result(a.id, a4Run.run)).text, "Report A4.");
   await p.tickets.update(a.id, { status: "stopped", allWorkers: true });
   const closeIds = [history.id, b2.id, whole.id, ask.id, accepted.id, dismissed.id];
   assert.deepEqual(await statusesOf(p, [a1.id, a3.id, ...closeIds]), [
@@ -209,7 +209,7 @@ test("review reportRun validates saved readable reports without dangling Inbox e
   const stopTarget = {
     status: "stopped",
     conversationId: stopped.conversationId,
-    run: stopped.run.n,
+    run: stopped.worker.n,
   } as const;
   await p.tickets.update(stopped.id, stopTarget);
   const good = await startTicket(p, { title: "Good", prompt: "success." });

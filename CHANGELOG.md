@@ -12,6 +12,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Workers can search and read the original messages, tool calls and output behind a report, even after compaction. Independent reviewers can only look up their own records.
 - Review affected Workers, background tasks and services before stopping one Worker or the entire Ticket. You can also stop a service separately. Marking a Ticket done no longer terminates active work.
 - The Router reviews each report. Editing a description preserves the verdict and the original report. You and the Router can cite only approved reports when accepting a Ticket. Earlier requirements are flagged for rechecking. The Ticket shows the latest decision and keeps earlier decisions and their evidence in acceptance history. You can still close work manually if there’s no delivery.
+- **Breaking:** Ticket details list `workers` in dispatch order instead of duplicating the latest `run` and `report`. Read the original report at `GET /projects/:projectId/tickets/:ticketId/results/:run`. Single and batched report notices both use `ticket_reports`.
+- Filter project tasks by `ticketId` to list one Ticket’s work, including services still running after a Worker reported.
 - **Breaking:** Setting `status: "done"` requires `expectedRevision` and, for delivered work, `acceptance.runs`. Recheck reports based on older requirements before setting `acceptance.rechecked: true`. List decisions with `GET /projects/:projectId/tickets/:ticketId/acceptances`, paged by revision.
 - **Breaking:** Send `{ kind: "start", title }` with the first instruction in `content`, or `{ kind: "send", conversationId }` to an active Worker. A response with `reportId` means the Worker already reported and the message was not delivered. Set `target.history: "own"` for independent review without other Workers’ reports or progress. Ticket summaries now expose `workerProgress` instead of writable Ticket-wide `progress`. Use `GET /projects/:projectId/tickets/:ticketId/results?reportsOnly=true` to list reports without unsuccessful runs that produced none.
 - **Breaking:** The Router uses `ticket create` for drafts, `worker start/send/stop` for assignments and `ticket review` for verdicts. Worker history, streams, compaction and task routes use `/tickets/:ticketId/workers/:conversationId`. Each Worker exposes `status` instead of `outcome`. Stopping requires both `conversationId` and `run`, or `allWorkers: true`. This development storage format is not compatible with earlier projects.
@@ -29,6 +31,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, the old `/memory/*` recall endpoints and the `memory.updated` event. The Router's `memory` tool now uses `search` and `read` instead of the binary tree. Saved conversations and user-maintained project memory are unchanged.
 
 ### Fixed
+- Moving a Today note to another day now checks its parent and position on the destination page and keeps its children attached.
+- Report cards and Inbox replies no longer depend on the wording or separators in the Router’s prompt.
 - Small context windows no longer start background compaction after nearly every file read.
 - Whole-file writes now reject stale reads instead of silently replacing another Worker's changes. Targeted edits can still merge independent changes.
 - Code Mode file changes now appear in Worker reports and handoffs. The Router also remembers messages dispatched through Code Mode.

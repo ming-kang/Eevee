@@ -65,7 +65,7 @@ export type RoleSelection = {
   readonly mcp?: Pick<McpToolSource, "extensionNamesFor">;
 };
 
-export type RoleAgentOptions = RoleSelection & {
+type RoleAgentOptions = {
   readonly model?: ModelChoice;
   readonly thinkingLevel?: ModelThinkingLevel;
   readonly cwd?: string;
@@ -134,6 +134,7 @@ export function resolveRoleToolFilters(
   extensions: readonly Extension[],
   policy?: ToolPolicy,
 ): {
+  readonly registered: ReadonlyMap<string, ToolRegistration>;
   readonly tools: { readonly remove: ToolRegistration[] } | null;
   readonly modelTools: { readonly remove: ToolRegistration[] } | null;
 } {
@@ -156,25 +157,24 @@ export function resolveRoleToolFilters(
   const remove = [...registered.values()].filter((tool) => disabled.has(tool.name));
   const modelRemove = [...registered.values()].filter((tool) => nestedOnly.has(tool.name));
   return {
+    registered,
     tools: remove.length > 0 ? { remove } : null,
     modelTools: modelRemove.length > 0 ? { remove: modelRemove } : null,
   };
 }
 
-export function buildRouterAgent(options: RoleAgentOptions): AgentChange {
-  return buildRoleAgent("router", options);
+export function roleTools(role: WorkerRole, selection: RoleSelection) {
+  const extensions = resolveRoleExtensions(role, selection);
+  return { extensions, ...resolveRoleToolFilters(role, extensions, selection.toolPolicy) };
 }
 
-export function buildWorkerAgent(options: RoleAgentOptions): AgentChange {
-  return buildRoleAgent("worker", options);
-}
-
-function buildRoleAgent(role: WorkerRole, options: RoleAgentOptions): AgentChange {
+export function buildRoleAgent(
+  filters: ReturnType<typeof roleTools>,
+  options: RoleAgentOptions,
+): AgentChange {
   const thinkingLevel = options.thinkingLevel ?? options.model?.thinkingLevel;
-  const extensions = resolveRoleExtensions(role, options);
-  const filters = resolveRoleToolFilters(role, extensions, options.toolPolicy);
   return {
-    extensions,
+    extensions: filters.extensions,
     tools: filters.tools,
     modelTools: filters.modelTools,
     ...(options.model === undefined

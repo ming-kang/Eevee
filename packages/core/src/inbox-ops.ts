@@ -6,7 +6,13 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import type { AnswerInboxRequest } from "@eevee/protocol";
+import {
+  type AnswerInboxRequest,
+  type InboxAnsweredNoticeData,
+  type InboxDismissedNoticeData,
+  InboxIdSchema,
+  validateWithSchema,
+} from "@eevee/protocol";
 import {
   cloneInboxItemDoc,
   cloneQuestionItem,
@@ -16,7 +22,6 @@ import {
   type InboxPayload,
   ProjectIndexDoc,
   type QuestionItem,
-  readInboxItem,
   TicketsDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -109,12 +114,6 @@ export function formatInboxCreated(item: InboxItem): string {
 
 function inboxSubject(payload: Exclude<InboxPayload, { kind: "question" }>): string {
   return payload.kind === "review" ? payload.summary : payload.message;
-}
-
-function inboxNoticeContext(payload: InboxPayload) {
-  if (payload.kind === "question")
-    return { questions: payload.items.map((question) => question.question) };
-  return { subject: inboxSubject(payload) };
 }
 
 export async function createInboxItem(
@@ -212,11 +211,9 @@ export async function createInboxItem(
   }, context);
 }
 
-function removePendingInboxId(index: { pendingInboxIds?: InboxId[] }, inboxId: InboxId): void {
-  const pending = index.pendingInboxIds;
-  if (pending === undefined) return;
-  const at = pending.indexOf(inboxId);
-  if (at !== -1) pending.splice(at, 1);
+function removePendingInboxId(index: { pendingInboxIds: InboxId[] }, inboxId: InboxId): void {
+  const at = index.pendingInboxIds.indexOf(inboxId);
+  if (at !== -1) index.pendingInboxIds.splice(at, 1);
 }
 
 function inboxResolvedEvent(
@@ -238,12 +235,10 @@ export async function invalidateTicketInboxInTx(
   scope: TicketNoticeScope,
 ): Promise<void> {
   const index = await tx.doc(ProjectIndexDoc);
-  const candidates = index.pendingInboxIds ?? index.inboxOrder;
-  if (candidates.length === 0) {
-    index.pendingInboxIds ??= [];
-    return;
-  }
-  const items = await Promise.all(candidates.map((id) => tx.doc(InboxItemDoc, id, null)));
+  if (index.pendingInboxIds.length === 0) return;
+  const items = await Promise.all(
+    index.pendingInboxIds.map((id) => tx.doc(InboxItemDoc, id, null)),
+  );
   const remaining: InboxId[] = [];
   const events: EventDraft[] = [];
   for (let i = 0; i < items.length; i++) {
@@ -272,8 +267,7 @@ export async function appendInboxItem(
   const index = await tx.doc(ProjectIndexDoc);
   const id = `inb-${index.nextInboxSeq}`;
   index.nextInboxSeq += 1;
-  index.inboxOrder.push(id);
-  if (index.pendingInboxIds !== undefined) index.pendingInboxIds.push(id);
+  index.pendingInboxIds.push(id);
   const doc = await tx.doc(InboxItemDoc, id, null);
   doc.id = id;
   if (ticketId !== undefined) doc.ticketId = ticketId;
@@ -293,150 +287,77 @@ export async function appendInboxItem(
   return item;
 }
 
-function validateAndApplyInboxAnswer(
-  inboxId: InboxId,
-  payload: InboxPayload,
-  input: AnswerInboxRequest,
-): {
-  readonly nextPayload: InboxPayload;
-  readonly answers?: readonly string[];
-  readonly response?: string;
-} {
+export type ResolveInboxItemInput =
+  | ({ readonly action: "answer" } & AnswerInboxRequest)
+  | { readonly action: "dismiss" };
+
+function resolvePayload(
+  { id: inboxId, ticketId, payload }: InboxItem,
+  input: ResolveInboxItemInput,
+): InboxAnsweredNoticeData | InboxDismissedNoticeData {
+  const source = { inboxId, ...(ticketId === undefined ? {} : { ticketId }) };
   if (payload.kind === "question") {
-    if (!("answers" in input)) {
+    const questions = payload.items.map((item) => item.question);
+    const detail = { ...source, kind: payload.kind, questions };
+    if (input.action === "dismiss") return { type: "inbox_dismissed", ...detail };
+    if (!("answers" in input))
       throw new ProjectError(
         "invalid_answer",
         `Question inbox item ${inboxId} requires an answers array.`,
       );
-    }
-    if (input.answers.length !== payload.items.length) {
+    if (input.answers.length !== questions.length)
       throw new ProjectError(
         "invalid_answer",
-        `Inbox item ${inboxId} expects ${payload.items.length} answer(s), received ${input.answers.length}.`,
+        `Inbox item ${inboxId} expects ${questions.length} answer(s), received ${input.answers.length}.`,
       );
-    }
-    const answers = [...input.answers];
-    return {
-      nextPayload: {
-        kind: "question",
-        items: payload.items.map(cloneQuestionItem),
-        answers,
-      },
-      answers,
-    };
+    payload.answers = [...input.answers];
+    return { type: "inbox_answered", ...detail, answers: [...input.answers] };
   }
-
-  if (!("response" in input) || input.response.trim() === "") {
+  const detail = { ...source, kind: payload.kind, subject: inboxSubject(payload) };
+  if (input.action === "dismiss") return { type: "inbox_dismissed", ...detail };
+  if (!("response" in input) || !input.response.trim())
     throw new ProjectError(
       "invalid_answer",
       `Inbox item ${inboxId} (${payload.kind}) requires a non-empty response.`,
     );
-  }
-  const response = input.response;
-  return { nextPayload: { ...payload, response }, response };
+  payload.response = input.response;
+  return { type: "inbox_answered", ...detail, response: input.response };
 }
 
-export async function answerInboxItem(
+export async function resolveInboxItem(
   host: InboxMutationHost,
   inboxId: InboxId,
-  input: AnswerInboxRequest,
+  input: ResolveInboxItemInput,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<InboxItem> {
-  const existing = await readInboxItem(host, inboxId, context);
-  if (existing === undefined) {
-    throw new ProjectError("inbox_not_found", `Unknown inbox item ${inboxId}`);
-  }
-  if (existing.status !== "pending") {
-    throw new ProjectError("inbox_closed", `Inbox item ${inboxId} is already ${existing.status}`);
-  }
-  validateAndApplyInboxAnswer(inboxId, existing.payload, input);
-
   const router = await host.conversation(ROOT_CONVERSATION_ID, context);
   if (router === undefined) throw new Error("Router conversation is unavailable");
 
   return host.commit(async (tx) => {
     const index = await tx.doc(ProjectIndexDoc);
-    if (!index.inboxOrder.includes(inboxId)) {
+    if (
+      !validateWithSchema(InboxIdSchema, inboxId).ok ||
+      Number(inboxId.slice(4)) >= index.nextInboxSeq
+    ) {
       throw new ProjectError("inbox_not_found", `Unknown inbox item ${inboxId}`);
     }
     const doc = await tx.doc(InboxItemDoc, inboxId, null);
     if (doc.status !== "pending") {
       throw new ProjectError("inbox_closed", `Inbox item ${inboxId} is already ${doc.status}`);
     }
-    const { nextPayload, answers, response } = validateAndApplyInboxAnswer(
-      inboxId,
-      doc.payload,
-      input,
-    );
-    const now = host.now?.() ?? Date.now();
-    doc.payload = nextPayload;
-    doc.status = "answered";
-    doc.updatedAt = now;
+    const data = resolvePayload(doc, input);
+    const how = input.action === "answer" ? "answered" : "dismissed";
+    doc.status = how;
+    doc.updatedAt = host.now?.() ?? Date.now();
     removePendingInboxId(index, inboxId);
     const result = cloneInboxItemDoc(doc);
-    await appendEvents(tx, [inboxResolvedEvent(result, "answered")]);
+    await appendEvents(tx, [inboxResolvedEvent(result, how)]);
 
     await admitNotice(tx, router, {
-      content: formatInboxAnsweredNotice(result),
-      data: {
-        type: "inbox_answered",
-        inboxId: result.id,
-        kind: result.kind,
-        ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
-        ...(answers === undefined ? {} : { answers: [...answers] }),
-        ...(response === undefined ? {} : { response }),
-        ...inboxNoticeContext(result.payload),
-      },
-      requestId: `eevee.inbox.answered:${result.id}`,
-      onAbort: "keep",
-    });
-    return result;
-  }, context);
-}
-
-export async function dismissInboxItem(
-  host: InboxMutationHost,
-  inboxId: InboxId,
-  context: Context = BACKGROUND_CONTEXT,
-): Promise<InboxItem> {
-  const existing = await readInboxItem(host, inboxId, context);
-  if (existing === undefined) {
-    throw new ProjectError("inbox_not_found", `Unknown inbox item ${inboxId}`);
-  }
-  if (existing.status !== "pending") {
-    throw new ProjectError("inbox_closed", `Inbox item ${inboxId} is already ${existing.status}`);
-  }
-
-  const router = await host.conversation(ROOT_CONVERSATION_ID, context);
-  if (router === undefined) throw new Error("Router conversation is unavailable");
-
-  return host.commit(async (tx) => {
-    const index = await tx.doc(ProjectIndexDoc);
-    if (!index.inboxOrder.includes(inboxId)) {
-      throw new ProjectError("inbox_not_found", `Unknown inbox item ${inboxId}`);
-    }
-    const doc = await tx.doc(InboxItemDoc, inboxId, null);
-    if (doc.status !== "pending") {
-      throw new ProjectError("inbox_closed", `Inbox item ${inboxId} is already ${doc.status}`);
-    }
-    const now = host.now?.() ?? Date.now();
-    doc.status = "dismissed";
-    doc.updatedAt = now;
-    removePendingInboxId(index, inboxId);
-    const result = cloneInboxItemDoc(doc);
-    await appendEvents(tx, [inboxResolvedEvent(result, "dismissed")]);
-
-    await admitNotice(tx, router, {
-      content: formatInboxDismissedNotice(result),
-      data: {
-        type: "inbox_dismissed",
-        inboxId: result.id,
-        kind: result.kind,
-        ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
-        ...inboxNoticeContext(result.payload),
-      },
-      requestId: `eevee.inbox.dismissed:${result.id}`,
-      onAbort: "keep",
+      data,
+      content:
+        how === "answered" ? formatInboxAnsweredNotice(result) : formatInboxDismissedNotice(result),
+      requestId: `eevee.inbox.${how}:${result.id}`,
     });
     return result;
   }, context);

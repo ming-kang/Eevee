@@ -22,15 +22,15 @@ import {
   type TaskManager,
   type TaskStream,
 } from "@eevee/agent";
-import type { ProjectTaskItem, TaskCancelReason, TaskListStatusFilter } from "@eevee/protocol";
+import type {
+  ListProjectTasksQuery,
+  ListTasksQuery,
+  ProjectTaskItem,
+  TaskCancelReason,
+} from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 import { listStoredTickets, readStoredTicket } from "./ticket-ops.ts";
 import { requireWorker } from "./ticket-workers.ts";
-
-export type ListTasksOptions = {
-  readonly status?: TaskListStatusFilter;
-  readonly limit?: number;
-};
 
 export type TaskOwner =
   | { readonly kind: "router" }
@@ -64,30 +64,24 @@ export type TaskCommitSource = DocumentReader & Pick<Session, "observeCommits">;
 
 function filterAndLimitTasks<T extends BackgroundTaskRecord>(
   tasks: readonly T[],
-  options?: ListTasksOptions,
+  options?: ListTasksQuery,
 ): readonly T[] {
   const status = options?.status ?? "all";
   const limit =
     options?.limit === undefined || !Number.isFinite(options.limit) || options.limit < 0
       ? undefined
       : Math.min(100, Math.floor(options.limit));
-  if (status === "active") {
-    const active = tasks.filter((task) => isTaskActiveStatus(task.status));
-    return limit === undefined ? active : limit === 0 ? [] : active.slice(-limit);
-  }
-  if (status === "finished") {
-    const finished = tasks.filter((task) => isTaskTerminalStatus(task.status));
-    return limit === undefined ? finished : limit === 0 ? [] : finished.slice(-limit);
-  }
+  const tail = (items: T[]) =>
+    limit === undefined ? items : items.slice(Math.max(0, items.length - limit));
   const active: T[] = [];
   const finished: T[] = [];
   for (const task of tasks) {
-    if (isTaskActiveStatus(task.status)) active.push(task);
-    else if (isTaskTerminalStatus(task.status)) finished.push(task);
+    if (status !== "finished" && isTaskActiveStatus(task.status)) active.push(task);
+    else if (status !== "active" && isTaskTerminalStatus(task.status)) finished.push(task);
   }
-  const boundedFinished =
-    limit === undefined ? finished : limit === 0 ? [] : finished.slice(-limit);
-  return [...active, ...boundedFinished];
+  if (status === "active") return tail(active);
+  if (status === "finished") return tail(finished);
+  return [...active, ...tail(finished)];
 }
 
 export async function resolveTask(
@@ -114,7 +108,7 @@ export async function resolveTask(
 export async function listTasks(
   reader: DocumentReader,
   owner: TaskOwner,
-  options?: ListTasksOptions,
+  options?: ListTasksQuery,
   context: Context = BACKGROUND_CONTEXT,
   taskManager?: TaskManager,
 ): Promise<readonly BackgroundTaskRecord[]> {
@@ -127,29 +121,33 @@ export async function listTasks(
   return filterAndLimitTasks(tasks, options);
 }
 
+type ProjectTaskOwner = { conversationId: ConversationId; ticketId?: string };
+
 export async function projectTaskOwners(
   reader: DocumentReader,
   context: Context,
-): Promise<{ readonly conversationId: ConversationId; readonly ticketId?: string }[]> {
-  const tickets = await listStoredTickets(reader, context);
-  return [
-    { conversationId: ROOT_CONVERSATION_ID },
-    ...tickets.flatMap((ticket) =>
-      ticket.workers.map((worker) => ({
-        conversationId: worker.conversationId as ConversationId,
-        ticketId: ticket.id,
-      })),
-    ),
-  ];
+  { ticketId, status }: ListProjectTasksQuery = {},
+): Promise<ProjectTaskOwner[]> {
+  const owners: ProjectTaskOwner[] =
+    ticketId === undefined ? [{ conversationId: ROOT_CONVERSATION_ID }] : [];
+  for (const ticket of await listStoredTickets(reader, context)) {
+    if (ticketId !== undefined && ticket.id !== ticketId) continue;
+    if (status === "active" && !ticket.activeTasks) continue;
+    for (const worker of ticket.workers) {
+      if (status === "active" && !worker.activeTasks) continue;
+      owners.push({ conversationId: worker.conversationId as ConversationId, ticketId: ticket.id });
+    }
+  }
+  return owners;
 }
 
 export async function listProjectTasks(
   reader: DocumentReader,
-  options?: ListTasksOptions,
+  options?: ListProjectTasksQuery,
   context: Context = BACKGROUND_CONTEXT,
   taskManager?: TaskManager,
 ): Promise<readonly ProjectTaskItem[]> {
-  const owners = await projectTaskOwners(reader, context);
+  const owners = await projectTaskOwners(reader, context, options);
   const perOwner = await Promise.all(
     owners.map(async (owner): Promise<readonly ProjectTaskItem[]> => {
       const tasks = await listConversationTasks(reader, owner.conversationId, context);

@@ -31,7 +31,7 @@ test("successful Code Mode writes reach both the Worker report and the handoff",
     prompt: "Write the layout notes",
   });
   await waitFor(() => isProjectQuiet(project), "Worker report");
-  assert.deepEqual((await project.tickets.get(id)).report?.editedPaths, ["layout.md"]);
+  assert.deepEqual((await project.tickets.result(id, 1)).editedPaths, ["layout.md"]);
   assert.equal((await project.tickets.compact(id, conversationId)).compacted, true);
   const { items } = await project.tickets.entries(id, conversationId, { order: "ascending" }, 50);
   const checkpoint = items.find((entry) => CompactionEntry.is(entry));

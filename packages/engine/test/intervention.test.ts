@@ -763,7 +763,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         assert.ok(!JSON.stringify(opening).includes(image.data));
         await rename(join(ws, "notes.md"), join(ws, "moved.md"));
         const replay = await client.sendTicket(id, t.id, input);
-        assert.equal(replay.ticket.run?.n, 1);
+        assert.equal(replay.ticket.workers.at(-1)?.n, 1);
         assert.equal(replay.ticket.status, "running");
         await assert.rejects(
           client.sendTicket(id, t.id, { ...input, content: "Different" }),
@@ -777,7 +777,10 @@ test("Worker messages share Router attachments, workspace mentions, templates an
           attachments: [image],
           requestId: "message-2",
         });
-        assert.equal(second.ticket.run?.conversationId, first.ticket.run?.conversationId);
+        assert.equal(
+          second.ticket.workers.at(-1)?.conversationId,
+          first.ticket.workers.at(-1)?.conversationId,
+        );
         releaseOpening.resolve();
         await waitFor(
           async () => (await client.getTicket(id, t.id)).ticket.status === "review",
@@ -805,7 +808,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         assert.equal((await client.compactTicket(id, t.id, first.conversationId)).compacted, false);
         assert.equal(summaries.length, 1);
         assert.match(summaries[0] ?? "", /Keep layout details/);
-        assert.equal((await client.getTicket(id, t.id)).ticket.run?.n, 1);
+        assert.equal((await client.getTicket(id, t.id)).ticket.workers.at(-1)?.n, 1);
         const { ticket: other } = await client.createTicket(id, { title: "Second" });
         await assert.rejects(
           client.compactTicket(id, other.id, first.conversationId),
@@ -818,7 +821,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
           }),
           (e: unknown) => e instanceof EeveeApiError && e.status === 400,
         );
-        assert.equal((await client.getTicket(id, other.id)).ticket.run, undefined);
+        assert.equal((await client.getTicket(id, other.id)).ticket.workers.length, 0);
         await client.sendTicket(id, other.id, {
           content: "Another assignment",
           target: { kind: "start", title: "Another assignment" },
@@ -893,8 +896,8 @@ test("Worker follow-up waits past the tool round, deduplicates and produces only
       }
       await waitFor(() => reports.length > 0, "final handoff");
       const { ticket } = await client.getTicket(id, tid);
-      assert.equal(ticket.run?.n, 1);
-      assert.equal(ticket.report?.text, "Final answer.");
+      assert.equal(ticket.workers.at(-1)?.n, 1);
+      assert.equal((await client.getTicketResult(id, tid, 1)).result.text, "Final answer.");
       assert.ok(postTools.some((s) => s.includes("Hold me")) && !postTools.includes("After that"));
       assert.equal(reports.length, 1);
       assert.match(reports[0] ?? "", /Final answer/);

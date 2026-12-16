@@ -479,6 +479,147 @@ test("models reload reports malformed models.json diagnostics and recovers on th
   assert.equal((await client.getProviderDetail("local")).provider.models[0]?.id, "one");
 });
 
+test("importConfig applies prepared models config on success and rejects invalid models config without touching disk or runtime", async () => {
+  await withEngine(async ({ client, engine, dir }) => {
+    const file = join(dir, "models.json");
+    const original = `${JSON.stringify(
+      {
+        providers: {
+          original: {
+            baseUrl: "http://127.0.0.1:1/v1",
+            api: "openai-completions",
+            models: [{ id: "orig-model" }],
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`;
+    await writeFile(file, original);
+    await client.reloadModels();
+    assert.ok(engine.models().getModel("original", "orig-model"));
+
+    await assert.rejects(
+      client.importConfig({
+        version: 1,
+        settings: { backgroundAfterMs: 11 },
+        modelProfiles: { profiles: [] },
+        mcpServers: {},
+        modelsConfig: {
+          providers: {
+            broken: {
+              baseUrl: "http://127.0.0.1:2/v1",
+              api: "unknown-api",
+              models: [{ id: "bad-model" }],
+            },
+          },
+        },
+      }),
+      (error: unknown) =>
+        error instanceof EeveeApiError &&
+        error.status === 400 &&
+        error.error.code === "invalid_models_config",
+    );
+    assert.equal(await readFile(file, "utf8"), original);
+    await assert.rejects(readFile(`${file}.bak`));
+    assert.deepEqual(await client.getSettings(), {});
+    assert.ok(engine.models().getModel("original", "orig-model"));
+    assert.equal(engine.modelRuntime.configDiagnostics().length, 0);
+
+    const imported = await client.importConfig({
+      version: 1,
+      settings: { backgroundAfterMs: 12 },
+      modelProfiles: { profiles: [] },
+      mcpServers: {},
+      modelsConfig: {
+        providers: {
+          imported: {
+            baseUrl: "http://127.0.0.1:3/v1",
+            api: "openai-completions",
+            models: [{ id: "imp-model", name: "Imported" }],
+          },
+        },
+      },
+    });
+    const exportedProviders = (
+      imported.modelsConfig as { providers: Record<string, Record<string, unknown>> }
+    ).providers;
+    assert.equal(exportedProviders.imported?.baseUrl, "http://127.0.0.1:3/v1");
+    const onDisk = JSON.parse(await readFile(file, "utf8")) as {
+      providers: Record<string, { baseUrl?: string; models?: { id: string; name?: string }[] }>;
+    };
+    assert.equal(onDisk.providers.imported?.baseUrl, "http://127.0.0.1:3/v1");
+    assert.deepEqual(onDisk.providers.imported?.models, [{ id: "imp-model", name: "Imported" }]);
+    assert.equal(await readFile(`${file}.bak`, "utf8"), original);
+    assert.deepEqual(await client.getSettings(), { backgroundAfterMs: 12 });
+    assert.equal(engine.models().getModel("imported", "imp-model")?.name, "Imported");
+    assert.equal(
+      engine.modelRuntime.resolveModel({ provider: "original", modelId: "orig-model" }),
+      undefined,
+    );
+    assert.equal(engine.modelRuntime.config().providers.imported?.baseUrl, "http://127.0.0.1:3/v1");
+    assert.equal(engine.modelRuntime.configDiagnostics().length, 0);
+  });
+});
+
+test("importConfig rolls back models.json and model runtime when prepared catalog hydration fails", async () => {
+  await withEngine(async ({ engine, dir }) => {
+    const file = join(dir, "models.json");
+    const original = `${JSON.stringify(
+      {
+        providers: {
+          original: {
+            baseUrl: "http://127.0.0.1:1/v1",
+            api: "openai-completions",
+            models: [{ id: "orig-model" }],
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`;
+    await writeFile(file, original);
+    await engine.modelRuntime.reload();
+    assert.ok(engine.models().getModel("original", "orig-model"));
+
+    const originalHydrate = engine.modelRuntime.hydrateStoredCatalogs.bind(engine.modelRuntime);
+    let failOnce = true;
+    engine.modelRuntime.hydrateStoredCatalogs = async () => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("simulated hydration failure");
+      }
+      return originalHydrate();
+    };
+    await assert.rejects(
+      engine.settings.importConfig({
+        version: 1,
+        settings: { backgroundAfterMs: 21 },
+        modelProfiles: { profiles: [] },
+        mcpServers: {},
+        modelsConfig: {
+          providers: {
+            imported: {
+              baseUrl: "http://127.0.0.1:4/v1",
+              api: "openai-completions",
+              models: [{ id: "imp-model" }],
+            },
+          },
+        },
+      }),
+      /simulated hydration failure/,
+    );
+    assert.equal(await readFile(file, "utf8"), original);
+    assert.deepEqual(engine.settings.get(), {});
+    assert.ok(engine.models().getModel("original", "orig-model"));
+    assert.equal(
+      engine.modelRuntime.resolveModel({ provider: "imported", modelId: "imp-model" }),
+      undefined,
+    );
+    assert.deepEqual(engine.modelRuntime.configDiagnostics(), []);
+  });
+});
+
 test("updateProviderModel clears null optional fields on custom models without resurrecting old values", async () => {
   const { client, home: dir } = shared;
   await writeFile(

@@ -8,13 +8,17 @@ import {
   composeProviders,
   decodeThinkingLevelConfig,
   encodeThinkingLevelConfig,
+  importCustomModels,
   ModelRuntime,
   ModelsConfigError,
   normalizeThinkingLevelMapForRuntime,
   parseModelsConfig,
+  prepareModelsConfig,
   resolveProviderAuthHeaders,
   type ThinkingLevelConfig,
+  upsertProviderConfig,
   withConfigHeaders,
+  writeModelsJsonFile,
 } from "../src/models/index.ts";
 import { withTempDir } from "./harness.ts";
 
@@ -912,6 +916,153 @@ test("ModelRuntime.reload() preserves healthy state transactionally on invalid J
     assert.ok(runtime.resolveModel({ provider: "p3", modelId: "m3" }));
     assert.deepEqual(Object.keys(runtime.config().providers), ["p3"]);
     assert.deepEqual(runtime.configDiagnostics(), []);
+  });
+});
+
+test("ModelRuntime.applyPreparedConfig reuses prepared providers without re-reading models.json and hydrates stored catalogs", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "models.json");
+    await writeFile(file, JSON.stringify({ providers: {} }));
+    const runtime = await ModelRuntime.open({ dir, env: {} });
+    const prepared = await writeModelsJsonFile(file, {
+      providers: {
+        imported: {
+          baseUrl: "http://localhost:2/v1",
+          api: "openai-completions",
+          models: [{ id: "m2" }],
+        },
+      },
+    });
+    await writeFile(file, '{"providers": {"broken": ');
+    await runtime.applyPreparedConfig(prepared);
+    const importedProvider = runtime.models().getProvider("imported");
+    assert.ok(importedProvider);
+    assert.equal(
+      importedProvider,
+      prepared.providers.find((provider) => provider.id === "imported"),
+    );
+    assert.deepEqual(Object.keys(runtime.config().providers), ["imported"]);
+    assert.deepEqual(runtime.configDiagnostics(), []);
+    assert.ok(runtime.resolveModel({ provider: "imported", modelId: "m2" }));
+
+    await runtime.modelsStore.write("radius", {
+      models: [modelForStore("radius", "stored-radius")],
+      checkedAt: Date.now(),
+    });
+    const radiusPrepared = prepareModelsConfig(
+      parseModelsConfig(
+        JSON.stringify({
+          providers: { radius: { oauth: "radius", baseUrl: "https://radius.test" } },
+        }),
+      ),
+      { env: {} },
+    );
+    await runtime.applyPreparedConfig(radiusPrepared);
+    assert.equal(
+      runtime.models().getProvider("radius"),
+      radiusPrepared.providers.find((provider) => provider.id === "radius"),
+    );
+    assert.ok(runtime.resolveModel({ provider: "radius", modelId: "stored-radius" }));
+  });
+});
+
+test("model edits share the runtime queue and environment without reloading the file", async () => {
+  await withTempDir(async (dir) => {
+    const runtime = await runtimeFor(dir, {}, { LOCAL_KEY: "local-value" });
+    runtime.reload = async () => {
+      throw new Error("Unexpected reload");
+    };
+    const local = upsertProviderConfig("local", {
+      baseUrl: "http://localhost:9/v1",
+      api: "openai-completions",
+      apiKey: "$LOCAL_KEY",
+    });
+    const [, imported] = await Promise.all([
+      runtime.editConfig(local),
+      runtime.editConfig(importCustomModels("local", [{ id: "m" }])),
+    ]);
+    assert.equal(imported, 1);
+    assert.equal((await authFor(runtime, "local", "m"))?.auth.apiKey, "local-value");
+    assert.deepEqual(
+      parseModelsConfig(await readFile(join(dir, "models.json"), "utf8")),
+      runtime.config(),
+    );
+  });
+});
+
+test("writeModelsJsonFile prepares providers with the supplied environment for runtime reuse", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "models.json");
+    await writeFile(file, JSON.stringify({ providers: {} }));
+    const runtime = await ModelRuntime.open({ dir, env: {} });
+    const prepared = await writeModelsJsonFile(
+      file,
+      {
+        providers: {
+          local: {
+            baseUrl: "http://localhost:9/v1",
+            api: "openai-completions",
+            apiKey: "$IMPORT_KEY",
+            models: [{ id: "m" }],
+          },
+        },
+      },
+      { env: { IMPORT_KEY: "import-secret" } },
+    );
+    await runtime.applyPreparedConfig(prepared);
+    assert.equal((await authFor(runtime, "local", "m"))?.auth.apiKey, "import-secret");
+  });
+});
+
+test("ModelRuntime.applyPreparedConfig preserves previous state when catalog hydration fails", async () => {
+  await withTempDir(async (dir) => {
+    await writeFile(join(dir, "models.json"), JSON.stringify({ providers: {} }));
+    const runtime = await ModelRuntime.open({ dir, env: {} });
+    const firstPrepared = prepareModelsConfig(
+      parseModelsConfig(
+        JSON.stringify({
+          providers: {
+            p1: {
+              baseUrl: "http://localhost:1/v1",
+              api: "openai-completions",
+              models: [{ id: "m1" }],
+            },
+          },
+        }),
+      ),
+      { env: {} },
+    );
+    await runtime.applyPreparedConfig(firstPrepared);
+    const firstProvider = runtime.models().getProvider("p1");
+    assert.ok(firstProvider);
+
+    const nextPrepared = prepareModelsConfig(
+      parseModelsConfig(
+        JSON.stringify({
+          providers: {
+            p2: {
+              baseUrl: "http://localhost:2/v1",
+              api: "openai-completions",
+              models: [{ id: "m2" }],
+            },
+          },
+        }),
+      ),
+      { env: {} },
+    );
+    const originalHydrate = runtime.hydrateStoredCatalogs.bind(runtime);
+    runtime.hydrateStoredCatalogs = async () => {
+      throw new Error("simulated hydration failure");
+    };
+    await assert.rejects(runtime.applyPreparedConfig(nextPrepared), /simulated hydration failure/);
+    assert.equal(runtime.models().getProvider("p1"), firstProvider);
+    assert.deepEqual(Object.keys(runtime.config().providers), ["p1"]);
+    assert.deepEqual(runtime.configDiagnostics(), []);
+
+    runtime.hydrateStoredCatalogs = originalHydrate;
+    await runtime.applyPreparedConfig(nextPrepared);
+    assert.ok(runtime.resolveModel({ provider: "p2", modelId: "m2" }));
+    assert.equal(runtime.models().getProvider("p1"), undefined);
   });
 });
 

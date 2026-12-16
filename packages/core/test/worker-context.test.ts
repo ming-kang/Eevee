@@ -349,7 +349,7 @@ for (const native of [false, true]) {
   });
 }
 
-test("1M respects both 400K defaults and propagates Worker budget updates", async () => {
+test("finished Workers keep their original budget until manual compaction", async () => {
   const f = await openTestProject({
     faux: fauxProvider({ models: [{ id: "faux-1", contextWindow: 1_048_576 }] }),
     responses: fauxResponses(() => reply("OK")),
@@ -373,6 +373,8 @@ test("1M respects both 400K defaults and propagates Worker budget updates", asyn
       limits: { ...current.limits, workerContextTokens: 200_000 },
     }));
     await project.configApplied();
+    assert.deepEqual(await policy(), expected);
+    await project.tickets.compact(t.id, t.conversationId);
     assert.deepEqual(await policy(), {
       reserveTokens: 848_576,
       backgroundTokens: 10_000,

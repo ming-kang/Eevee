@@ -165,6 +165,7 @@ export {
   type ModelRuntimeOptions,
   type ModelsConfig,
   ModelsConfigError,
+  type PreparedModelsConfig,
   type ProviderConfig,
   parseModelsConfig,
   patchCustomModel,

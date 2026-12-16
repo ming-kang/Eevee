@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import * as ai from "@earendil-works/pi-ai";
 import { type ConversationId, createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { parseNoticeData, ticketReportHeading, ticketReportParts } from "@eevee/protocol";
+import { extractContentText, parseNoticeData, type TicketReportNoticeData } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, TicketsDoc, WorkerRunDoc } from "../src/docs.ts";
 import { RouterOutboxDoc } from "../src/events.ts";
 import { openProject, type ProjectHandle, sendTicket, WorkerLauncher } from "../src/index.ts";
@@ -48,7 +48,6 @@ type Fixture = Awaited<ReturnType<typeof createFixture>>;
 type Seeded = { id: string; a: number; b: number; entryA: number; entryB: number; c?: number };
 type Run = 1 | 2 | 3;
 type Buffered = { h: Harness; s: Seeded; launcher: WorkerLauncher };
-type Noticed = ReturnType<typeof ticketReportParts>[number];
 type Gate = ReturnType<typeof Promise.withResolvers<void>>;
 
 async function seed(h: Harness, id: string): Promise<Seeded> {
@@ -105,10 +104,16 @@ const RUNS = {
   2: { outcome: "review", text: DELIVERED, edited: ["src/b.ts"] },
   3: { outcome: "review", text: A3_TEXT, edited: [WRITE.path] },
 } as const;
-function noticeParts(data: unknown, content: unknown): Noticed[] {
+function noticeParts(data: unknown, content: unknown): TicketReportNoticeData[] {
   const notice = parseNoticeData(data);
-  if (notice?.type === "ticket_report") return ticketReportParts([notice], content);
-  return notice?.type === "ticket_reports" ? ticketReportParts(notice.reports, content) : [];
+  if (notice?.type !== "ticket_reports") return [];
+  const text = extractContentText(content);
+  for (const report of notice.reports) {
+    assert.ok(text.includes(`Ticket ${report.ticketId} [${report.status}] ${report.title}`), text);
+    assert.ok(text.includes(report.body));
+    assert.ok(text.includes(formatEditedPaths(report.editedPaths)));
+  }
+  return notice.reports;
 }
 
 async function queuedBatch(project: ProjectHandle) {
@@ -126,14 +131,14 @@ async function expectReports(
   project: ProjectHandle,
   seed: Seeded,
   runs: readonly Run[],
-  parts: Noticed[],
+  parts: TicketReportNoticeData[],
 ) {
   const ticket = await project.tickets.get(seed.id);
-  assert.deepEqual(parts.map((p) => p.report.run).sort(), [...runs]);
+  assert.deepEqual(parts.map((p) => p.run).sort(), [...runs]);
   for (const run of runs) {
-    const part = parts.find((p) => p.report.run === run);
-    assert.ok(part);
-    const { report, text } = part;
+    const report = parts.find((p) => p.run === run);
+    assert.ok(report);
+    const text = report.body;
     const expected = RUNS[run];
     const result = await project.tickets.result(seed.id, run);
     const conversationId = run === 1 ? seed.a : run === 2 ? seed.b : seed.c;
@@ -145,7 +150,7 @@ async function expectReports(
     assert.equal(result.entryRef?.conversationId, conversationId);
     if (run !== 3) assert.equal(result.entryRef?.entryId, run === 1 ? seed.entryA : seed.entryB);
     assert.deepEqual(report, {
-      type: "ticket_report",
+      body: text,
       ticketId: seed.id,
       run,
       conversationId,
@@ -156,9 +161,8 @@ async function expectReports(
       answerEntryId: result.entryRef?.entryId,
       editedPaths: expected.edited,
     });
-    assert.ok(text.startsWith(ticketReportHeading(report)), text);
-    assert.ok(text.includes(expected.text));
-    assert.ok(text.includes(formatEditedPaths(result.editedPaths)));
+    assert.ok(text.startsWith(expected.text), text);
+    assert.ok(!text.includes(formatEditedPaths(result.editedPaths)));
     assert.ok(!text.includes(run === 1 ? DELIVERED : BLOCKED));
     if (run === 1) {
       assert.ok(text.includes("Open to-dos (2/2)"));
@@ -177,16 +181,16 @@ async function expectDelivery(project: ProjectHandle, seed: Seeded, followUp = f
   );
   await expectReports(project, seed, followUp ? [1, 2, 3] : [1, 2], parts);
   assert.deepEqual(await outbox(project.harness), []);
-  const { report } = await project.tickets.get(seed.id);
+  const report = await project.tickets.result(seed.id, followUp ? 3 : 2);
   if (followUp) {
     const prior = await project.tickets.result(seed.id, 1);
     assert.equal(prior.text, BLOCKED);
     assert.deepEqual(prior.entryRef, { conversationId: seed.a, entryId: seed.entryA });
-    assert.equal(report?.text, A3_TEXT);
+    assert.equal(report.text, A3_TEXT);
   } else {
     assert.equal(entries.length, 1);
-    assert.equal(report?.text, DELIVERED);
-    assert.equal(report?.entryRef.entryId, seed.entryB);
+    assert.equal(report.text, DELIVERED);
+    assert.equal(report.entryRef?.entryId, seed.entryB);
   }
 }
 
@@ -255,7 +259,7 @@ test("a fresh A preserves queued reports until an explicit stop withdraws them",
   assert.equal(a3.run, 3);
   assert.notEqual(a3.conversationId, s.a);
   await expectReports(p, s, [1, 2], await queuedBatch(p));
-  assert.equal((await p.tickets.get(id)).report, undefined);
+  assert.equal((await p.tickets.get(id)).workers.at(-1)?.status, "running");
   await p.tickets.update(id, { status: "stopped", allWorkers: true });
   assert.deepEqual(await queuedBatch(p), []);
   assert.deepEqual(await outbox(p.harness), [`${a3.conversationId}:3:stopped`]);
@@ -273,7 +277,7 @@ test("a fresh A preserves queued reports until an explicit stop withdraws them",
     noticeParts(entry.data, entry.model?.find((message) => message.role === "user")?.content),
   );
   assert.deepEqual(
-    parts.map((part) => [part.report.run, part.report.status]),
+    parts.map((part) => [part.run, part.status]),
     [[3, "stopped"]],
   );
   assert.deepEqual(await outbox(p.harness), []);

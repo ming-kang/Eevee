@@ -1,4 +1,3 @@
-import { formatReportId } from "./report-id.ts";
 import type {
   ModelChoice,
   RunFailureSummary,
@@ -13,7 +12,6 @@ import {
   parseLiveDocPayload,
   parseSubmissionQueuePayload,
   parseUsageDocPayload,
-  type TicketReportNoticeData,
 } from "./schemas/conversation-docs.ts";
 
 export type ExtractedToolCall = {
@@ -111,48 +109,11 @@ export function extractContentText(content: unknown): string {
   return parts.join("\n");
 }
 
-export const REPORT_BLOCK_SEPARATOR = "\n\n---\n";
-
 export function reportSpecLabel(specVersion: number, currentSpecVersion?: number): string {
   const version = `spec v${specVersion}`;
   return currentSpecVersion === undefined || specVersion === currentSpecVersion
     ? version
     : `${version}, current v${currentSpecVersion} — recheck against the current requirements`;
-}
-
-export function ticketReportHeading(
-  report: Pick<
-    TicketReportNoticeData,
-    | "ticketId"
-    | "answerEntryId"
-    | "status"
-    | "title"
-    | "run"
-    | "conversationId"
-    | "specVersion"
-    | "currentSpecVersion"
-  >,
-): string {
-  const spec =
-    report.specVersion === undefined
-      ? ""
-      : `; ${reportSpecLabel(report.specVersion, report.currentSpecVersion)}`;
-  const id = report.answerEntryId === undefined ? "" : `, ${formatReportId(report.run)}`;
-  return `Ticket ${report.ticketId} [${report.status}]${report.title === undefined ? "" : ` ${report.title}`} (Worker ${report.conversationId}, run ${report.run}${id}${spec}):`;
-}
-
-export function ticketReportParts(reports: readonly TicketReportNoticeData[], content: unknown) {
-  const blocks = Array.isArray(content)
-    ? content.map((block) => extractContentText([block]))
-    : [extractContentText(content)];
-  return reports.map((report, index) => {
-    const block = blocks.length === reports.length ? (blocks[index] ?? "") : "";
-    const text =
-      index < reports.length - 1 && block.endsWith(REPORT_BLOCK_SEPARATOR)
-        ? block.slice(0, -REPORT_BLOCK_SEPARATOR.length)
-        : block;
-    return { report, text };
-  });
 }
 
 export function extractContentThinking(content: unknown): string {

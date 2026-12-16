@@ -44,9 +44,9 @@ export type ComposeOptions = {
   readonly env?: ComposeEnvironment;
 };
 
-export type LenientComposeResult = {
+export type PreparedModelsConfig = {
   readonly providers: Provider[];
-  readonly validConfig: ModelsConfig;
+  readonly config: ModelsConfig;
   readonly diagnostics: readonly ModelsConfigDiagnostic[];
 };
 
@@ -295,11 +295,11 @@ function composeSingleProvider(
   return createCustomProvider(providerId, providerConfig, env);
 }
 
-function planComposedProviders(
+export function prepareModelsConfig(
   config: ModelsConfig,
-  options: ComposeOptions | undefined,
-  lenient: boolean,
-): LenientComposeResult {
+  options?: ComposeOptions & { readonly lenient?: boolean },
+): PreparedModelsConfig {
+  const lenient = options?.lenient ?? false;
   const builtins = new Map(builtinProviders().map((provider) => [provider.id, provider]));
   const configured = new Map<string, Provider>();
   const validEntries: [string, ProviderConfig][] = [];
@@ -310,7 +310,7 @@ function planComposedProviders(
     try {
       const composed = composeSingleProvider(providerId, providerConfig, builtin, options?.env);
       configured.set(providerId, composed);
-      validEntries.push([providerId, providerConfig]);
+      if (lenient) validEntries.push([providerId, providerConfig]);
       if (builtin !== undefined) builtins.delete(providerId);
     } catch (error) {
       if (!lenient) throw error;
@@ -320,22 +320,11 @@ function planComposedProviders(
 
   return {
     providers: [...builtins.values(), ...configured.values()],
-    validConfig: { providers: Object.fromEntries(validEntries) },
+    config: lenient ? { providers: Object.fromEntries(validEntries) } : config,
     diagnostics,
   };
 }
 
-export function validateComposedModelsConfig(config: ModelsConfig): void {
-  planComposedProviders(config, undefined, false);
-}
-
 export function composeProviders(config: ModelsConfig, options?: ComposeOptions): Provider[] {
-  return planComposedProviders(config, options, false).providers;
-}
-
-export function composeProvidersLenient(
-  config: ModelsConfig,
-  options?: ComposeOptions,
-): LenientComposeResult {
-  return planComposedProviders(config, options, true);
+  return prepareModelsConfig(config, options).providers;
 }

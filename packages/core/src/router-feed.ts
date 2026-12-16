@@ -4,18 +4,13 @@ import {
   type Harness,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import {
-  progressSummary,
-  type TicketReportNoticeData,
-  type TicketResult,
-  ticketReportHeading,
-} from "@eevee/protocol";
+import { progressSummary, type TicketReportNoticeData, type TicketResult } from "@eevee/protocol";
 import { type StoredTicket, TicketsDoc } from "./docs.ts";
 import { appendEvents, RouterOutboxDoc } from "./events.ts";
 import { admitNotice, ticketReportNotice } from "./notice.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { ticketResultInTx } from "./ticket-results.ts";
-import { formatEditedPaths, formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
+import { formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
 
 export const REPORT_WINDOW_MS = 350;
 export const MAX_REPORTS_PER_NOTICE = 8;
@@ -26,11 +21,10 @@ function reportBody(ticket: StoredTicket, result: TicketResult): string {
   const { outcome } = result;
   if (outcome === "failed") {
     const { reason = "failed", detail } = result.failure ?? {};
-    return ` ${(reason + (detail === undefined ? "" : ` (${detail})`))
-      .replace(/\s+/g, " ")
-      .slice(0, 500)}`;
+    const message = detail === undefined ? reason : `${reason} (${detail})`;
+    return message.replace(/\s+/g, " ").slice(0, 500);
   }
-  if (outcome === "stopped") return " stopped by the user from the board.";
+  if (outcome === "stopped") return "";
   const report = result.text ?? "(Original report unavailable.)";
   const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
   const suffix =
@@ -48,8 +42,7 @@ function reportBody(ticket: StoredTicket, result: TicketResult): string {
   if (progress !== undefined && !text.replace(/\s+/g, " ").includes(progress)) {
     parts.push(`Progress: ${progress}`);
   }
-  parts.push(formatEditedPaths(result.editedPaths));
-  return `\n\n${parts.filter(Boolean).join("\n\n")}`;
+  return parts.filter(Boolean).join("\n\n");
 }
 
 export class RouterFeed {
@@ -132,14 +125,15 @@ export class RouterFeed {
       if (head === undefined) return;
       doc.pending.splice(0, batch.length);
       const { tickets } = await tx.doc(TicketsDoc);
-      const parts = [];
+      const reports: TicketReportNoticeData[] = [];
+      const eventSeqs: number[] = [];
       for (const { ticketId, conversationId, run, seq } of batch) {
         const ticket = tickets.find((item) => item.id === ticketId);
         if (!ticket) continue;
         const result = await ticketResultInTx(tx, ticketId, run);
         if (!result || result.conversationId !== conversationId) continue;
-        const report: TicketReportNoticeData = {
-          type: "ticket_report",
+        reports.push({
+          body: reportBody(ticket, result),
           ticketId,
           run,
           status: result.outcome,
@@ -151,19 +145,16 @@ export class RouterFeed {
               specVersion: result.specVersion,
               currentSpecVersion: ticket.specVersion,
             }),
-          ...(result.editedPaths.length && { editedPaths: result.editedPaths }),
-        };
-        const text = ticketReportHeading(report) + reportBody(ticket, result);
-        parts.push({ report, text, seq });
+          editedPaths: result.editedPaths,
+        });
+        eventSeqs.push(seq);
       }
-      if (parts.length === 0) return;
+      if (!reports.length) return;
       await admitNotice(tx, root, {
-        ...ticketReportNotice(parts),
+        ...ticketReportNotice(reports),
         requestId: `eevee.ticket.ended:${head.seq}`,
       });
-      await appendEvents(tx, [
-        { type: "router.notified", data: { eventSeqs: parts.map((part) => part.seq) } },
-      ]);
+      await appendEvents(tx, [{ type: "router.notified", data: { eventSeqs } }]);
     }, this.#context);
   }
 }

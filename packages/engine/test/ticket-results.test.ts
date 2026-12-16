@@ -97,12 +97,11 @@ test("Ticket results keep each run addressable during later work, after compacti
         });
         assert.equal(firstSend.ticket.workers[0]?.title, "Deliveries");
         await waitFor(
-          async () =>
-            (await client.getTicket(projectId, ticketId)).ticket.report?.text === "Report A",
+          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
           "first report",
         );
-        const { ticket: overview } = await client.getTicketOverview(projectId, ticketId);
-        assert.equal(overview.report, undefined);
+        const { ticket: overview } = await client.getTicket(projectId, ticketId);
+        assert.ok(!("report" in overview) && !("run" in overview));
         assert.equal(overview.workers[0]?.conversationId, firstSend.conversationId);
         assert.equal((await readFirstResult(client)).result.text, "Report A");
         await client.sendRouterMessage(projectId, { text: "Describe A" });
@@ -143,8 +142,7 @@ test("Ticket results keep each run addressable during later work, after compacti
         }
 
         await waitFor(
-          async () =>
-            (await client.getTicket(projectId, ticketId)).ticket.report?.text === "Report B",
+          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
           "second report",
         );
         const latestPage = await client.listTicketResults(projectId, ticketId, { limit: 1 });
@@ -269,7 +267,7 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
       });
       await waitFor(
         async () =>
-          (await client.getTicket(projectId, ticketId)).ticket.report?.text === "Report 1",
+          (await client.getTicket(projectId, ticketId)).ticket.workers[0]?.status === "review",
         "first report",
       );
       assert.equal(
@@ -282,7 +280,7 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
       });
       await waitFor(
         async () =>
-          (await client.getTicket(projectId, ticketId)).ticket.report?.text === "Report 2",
+          (await client.getTicket(projectId, ticketId)).ticket.workers[1]?.status === "review",
         "second report",
       );
       await client.sendTicket(projectId, ticketId, {

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import { applyEvent, parseNoticeData, ticketReportHeading } from "@eevee/protocol";
+import { applyEvent, parseNoticeData } from "@eevee/protocol";
 import { routerOpening } from "../src/router-opening.ts";
 import { SPEC_CHANGED_NOTE } from "../src/worker-input.ts";
 import {
@@ -205,7 +205,7 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   assert.doesNotMatch(partialRead, /Use sample V2/);
   assert.equal(current.status, "review");
   assert.equal(current.specVersion, 2);
-  assert.equal(current.report?.specVersion, 2);
+  assert.equal(current.workers.at(-1)?.reportSpecVersion, 2);
   assert.equal((await p.tickets.result(ticketId, 1)).specVersion, 1);
   assert.equal((await p.tickets.result(ticketId, 2)).specVersion, 2);
   assert.deepEqual(await p.inbox.list(), []);
@@ -274,14 +274,17 @@ test("queued notices keep the original report and warn the Router when the spec 
     (e) => e.kind === "eevee.notice",
   );
   assert.equal(entries.length, 1);
-  const report = parseNoticeData(entries[0]?.data);
-  assert.ok(report?.type === "ticket_report");
+  const notice = parseNoticeData(entries[0]?.data);
+  assert.ok(notice?.type === "ticket_reports" && notice.reports.length === 1);
+  const report = notice.reports[0];
+  assert.ok(report);
+  assert.equal(report.body, "Original evidence.");
   assert.equal(report.specVersion, 1);
   assert.equal(report.currentSpecVersion, 3);
   const content = entries[0]?.model?.map(messageText).join("\n") ?? "";
-  assert.ok(content.startsWith(ticketReportHeading(report)));
+  assert.ok(content.startsWith(`Ticket ${report.ticketId} [review]`));
   assert.match(content, /spec v1.*current v3.*recheck/i);
   assert.doesNotMatch(content, /current v2/);
   assert.match(content, /Original evidence\./);
-  assert.equal((await p.tickets.get(id)).report?.specVersion, 1);
+  assert.equal((await p.tickets.result(id, 1)).specVersion, 1);
 });

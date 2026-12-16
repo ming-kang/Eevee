@@ -1,4 +1,4 @@
-import { isRecord, isStringRecord } from "@eevee/agent";
+import { isRecord } from "@eevee/agent";
 import {
   type McpServerSnapshot,
   normalizeMcpServerMap,
@@ -107,6 +107,54 @@ const NULLABLE_SCALAR_FIELDS = [
   "url",
 ] as const;
 
+function applyRecordPatch<T>(
+  target: Record<string, unknown>,
+  field: "toolExposure" | "roles" | "env" | "headers",
+  patch: Readonly<Record<string, T | null | undefined>> | null | undefined,
+  resolve?: (updates: Readonly<Record<string, T>>) => Readonly<Record<string, T>> | undefined,
+): void {
+  if (patch === undefined) return;
+  if (patch === null) {
+    delete target[field];
+    return;
+  }
+  const existing = target[field];
+  const merged = isRecord(existing) ? { ...existing } : {};
+  const remove = (key: string) => {
+    if (field !== "headers") {
+      delete merged[key];
+      return;
+    }
+    const lower = key.toLowerCase();
+    for (const name of Object.keys(merged)) if (name.toLowerCase() === lower) delete merged[name];
+  };
+  const updates: Record<string, T> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) remove(key);
+    else if (value !== undefined) updates[key] = value;
+  }
+  const resolved = resolve ? resolve(updates) : updates;
+  for (const key of Object.keys(updates)) {
+    if (field === "headers" || resolved?.[key] === undefined) remove(key);
+    if (resolved?.[key] !== undefined) merged[key] = resolved[key];
+  }
+  if (Object.keys(merged).length === 0) delete target[field];
+  else target[field] = merged;
+}
+
+function inheritedSecretSource(
+  current: McpServerEntryInput | undefined,
+  fallback: McpServerEntryInput | undefined,
+  field: "env" | "headers",
+): Record<string, string> | undefined {
+  if (field === "env") {
+    if (current !== undefined && "env" in current) return current.env;
+    return fallback !== undefined && "env" in fallback ? fallback.env : undefined;
+  }
+  if (current !== undefined && "headers" in current) return current.headers;
+  return fallback !== undefined && "headers" in fallback ? fallback.headers : undefined;
+}
+
 function applyMcpServerPatch(
   current: McpServerEntryInput | undefined,
   patch: PatchMcpServerRequest,
@@ -146,125 +194,14 @@ function applyMcpServerPatch(
     next.args = [...patch.args];
   }
 
-  if (patch.toolExposure === null) {
-    delete next.toolExposure;
-  } else if (patch.toolExposure !== undefined) {
-    const merged: Record<string, unknown> = isRecord(next.toolExposure)
-      ? { ...next.toolExposure }
-      : {};
-    for (const [toolName, exposure] of Object.entries(patch.toolExposure)) {
-      if (exposure === null) {
-        delete merged[toolName];
-      } else {
-        merged[toolName] = exposure;
-      }
-    }
-    if (Object.keys(merged).length === 0) {
-      delete next.toolExposure;
-    } else {
-      next.toolExposure = merged;
-    }
-  }
-
-  if (patch.roles === null) {
-    delete next.roles;
-  } else if (patch.roles !== undefined) {
-    const merged: Record<string, boolean> = {};
-    if (isRecord(next.roles)) {
-      if (typeof next.roles.router === "boolean") merged.router = next.roles.router;
-      if (typeof next.roles.worker === "boolean") merged.worker = next.roles.worker;
-    }
-    if (patch.roles.router === null) {
-      delete merged.router;
-    } else if (patch.roles.router !== undefined) {
-      merged.router = patch.roles.router;
-    }
-    if (patch.roles.worker === null) {
-      delete merged.worker;
-    } else if (patch.roles.worker !== undefined) {
-      merged.worker = patch.roles.worker;
-    }
-    if (Object.keys(merged).length === 0) {
-      delete next.roles;
-    } else {
-      next.roles = merged;
-    }
-  }
-
-  if (patch.env === null) {
-    delete next.env;
-  } else if (patch.env !== undefined) {
-    const secretSource =
-      current !== undefined && "env" in current
-        ? current.env
-        : fallback !== undefined && "env" in fallback
-          ? fallback.env
-          : undefined;
-    const merged: Record<string, string> = isStringRecord(next.env) ? { ...next.env } : {};
-    const updates: Record<string, string> = {};
-    for (const [key, value] of Object.entries(patch.env)) {
-      if (value === null) {
-        delete merged[key];
-      } else {
-        updates[key] = value;
-      }
-    }
-    const resolved = mergeRedactedRecord(updates, secretSource) ?? {};
-    for (const key of Object.keys(updates)) {
-      const value = resolved[key];
-      if (value !== undefined) {
-        merged[key] = value;
-      } else {
-        delete merged[key];
-      }
-    }
-    if (Object.keys(merged).length === 0) {
-      delete next.env;
-    } else {
-      next.env = merged;
-    }
-  }
-
-  if (patch.headers === null) {
-    delete next.headers;
-  } else if (patch.headers !== undefined) {
-    const secretSource =
-      current !== undefined && "headers" in current
-        ? current.headers
-        : fallback !== undefined && "headers" in fallback
-          ? fallback.headers
-          : undefined;
-    const merged: Record<string, string> = isStringRecord(next.headers) ? { ...next.headers } : {};
-    const updates: Record<string, string> = {};
-    const deleteCaseInsensitive = (targetKey: string) => {
-      const lower = targetKey.toLowerCase();
-      for (const existingKey of Object.keys(merged)) {
-        if (existingKey.toLowerCase() === lower) {
-          delete merged[existingKey];
-        }
-      }
-    };
-    for (const [key, value] of Object.entries(patch.headers)) {
-      if (value === null) {
-        deleteCaseInsensitive(key);
-      } else {
-        updates[key] = value;
-      }
-    }
-    const resolved = mergeRedactedHeaders(updates, secretSource) ?? {};
-    for (const key of Object.keys(updates)) {
-      deleteCaseInsensitive(key);
-      const value = resolved[key];
-      if (value !== undefined) {
-        merged[key] = value;
-      }
-    }
-    if (Object.keys(merged).length === 0) {
-      delete next.headers;
-    } else {
-      next.headers = merged;
-    }
-  }
+  applyRecordPatch(next, "toolExposure", patch.toolExposure);
+  applyRecordPatch(next, "roles", patch.roles);
+  applyRecordPatch(next, "env", patch.env, (updates) =>
+    mergeRedactedRecord(updates, inheritedSecretSource(current, fallback, "env")),
+  );
+  applyRecordPatch(next, "headers", patch.headers, (updates) =>
+    mergeRedactedHeaders(updates, inheritedSecretSource(current, fallback, "headers")),
+  );
 
   return next;
 }

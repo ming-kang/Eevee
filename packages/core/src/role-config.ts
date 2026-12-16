@@ -14,30 +14,23 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
 import { effectiveContextTokens } from "@eevee/protocol";
+import type { StoredWorker } from "./docs.ts";
+import { ProjectError } from "./errors.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import { historyBudget } from "./memory/view.ts";
-import {
-  buildRouterAgent,
-  type RoleSelection,
-  resolveRoleExtensions,
-  resolveRoleToolFilters,
-  type ToolPolicy,
-  type WorkerRole,
-} from "./roles.ts";
+import { buildRoleAgent, type RoleSelection, roleTools, type ToolPolicy } from "./roles.ts";
 import { listStoredTickets } from "./ticket-ops.ts";
+import { hasActiveRun } from "./ticket-workers.ts";
 import type { WorkerLauncher } from "./worker-launcher.ts";
 
-export function sameExtensionOrder(
-  current: readonly Extension[],
-  desired: readonly Extension[],
-): boolean {
+function sameExtensionOrder(current: readonly Extension[], desired: readonly Extension[]): boolean {
   return (
     current.length === desired.length &&
     current.every((extension, idx) => extension.name === desired[idx]?.name)
   );
 }
 
-export function sameToolNames(
+function sameToolNames(
   current: readonly string[],
   desired: readonly { readonly name: string }[],
 ): boolean {
@@ -49,25 +42,15 @@ export function sameToolNames(
   );
 }
 
-export function hasModelToolsRemoveFilter(state: Readonly<AgentState> | undefined): boolean {
+function hasModelToolsRemoveFilter(state: Readonly<AgentState> | undefined): boolean {
   const filter = state?.modelTools;
   return filter !== undefined && !Array.isArray(filter) && Object.hasOwn(filter, "remove");
 }
 
-export function roleToolFilterChanges(
-  role: WorkerRole,
-  extensions: readonly Extension[],
+function roleToolFilterChanges(
+  desired: ReturnType<typeof roleTools>,
   state: Readonly<AgentState> | undefined,
-  policy: ToolPolicy | undefined,
-  prepared?: {
-    readonly desired: ReturnType<typeof resolveRoleToolFilters>;
-    readonly registrations: ReadonlyMap<string, NonNullable<Extension["tools"]>[number]>;
-  },
-): {
-  readonly tools: AgentChange["tools"];
-  readonly modelTools: AgentChange["modelTools"];
-} {
-  const desired = prepared?.desired ?? resolveRoleToolFilters(role, extensions, policy);
+) {
   const currentTools = state?.tools;
   const toolsUnchanged =
     desired.tools === null
@@ -83,14 +66,7 @@ export function roleToolFilterChanges(
     currentModelTools !== undefined && !Array.isArray(currentModelTools)
       ? (currentModelTools.add ?? [])
       : [];
-  const registrations =
-    prepared?.registrations ??
-    new Map(
-      extensions.flatMap((extension) =>
-        (extension.tools ?? []).map((tool) => [tool.name, tool] as const),
-      ),
-    );
-  const add = discovered.flatMap((name) => registrations.get(name) ?? []);
+  const add = discovered.flatMap((name) => desired.registered.get(name) ?? []);
   if (desired.modelTools === null) {
     modelTools = hasModelToolsRemoveFilter(state) ? (add.length > 0 ? { add } : null) : undefined;
   } else {
@@ -107,80 +83,58 @@ export function roleToolFilterChanges(
   };
 }
 
-function prepareRoleToolConfig(
-  role: WorkerRole,
-  extensions: readonly Extension[],
-  policy: ToolPolicy | undefined,
-) {
-  const registrations = new Map<string, NonNullable<Extension["tools"]>[number]>();
-  for (const extension of extensions) {
-    for (const tool of extension.tools ?? []) {
-      registrations.set(tool.name, tool);
-    }
-  }
-  return {
-    desired: resolveRoleToolFilters(role, extensions, policy),
-    registrations,
-  };
-}
-
-export async function configureRoleConversation(
+async function configureConversation(
   harness: Harness,
   conversation: Conversation,
-  role: WorkerRole,
-  selection: RoleSelection,
   context: Context,
-  precomputed?: {
-    readonly extensions: readonly Extension[];
-    readonly prepared: ReturnType<typeof prepareRoleToolConfig>;
-  },
+  desired: ReturnType<typeof roleTools>,
+  compaction?: CompactionSettings | null,
 ): Promise<void> {
-  const extensions = precomputed?.extensions ?? resolveRoleExtensions(role, selection);
   const [current, state] = await Promise.all([
     conversation.agent(context),
     harness.snapshot(AgentDoc, conversation.id, context),
   ]);
-  const filters = roleToolFilterChanges(
-    role,
-    extensions,
-    state,
-    selection.toolPolicy,
-    precomputed?.prepared,
-  );
+  const { tools, modelTools } = roleToolFilterChanges(desired, state);
   const change: AgentChange = {
-    ...(sameExtensionOrder(current.extensions, extensions) ? {} : { extensions }),
-    ...(filters.tools === undefined ? {} : { tools: filters.tools }),
-    ...(filters.modelTools === undefined ? {} : { modelTools: filters.modelTools }),
+    ...(sameExtensionOrder(current.extensions, desired.extensions)
+      ? {}
+      : { extensions: desired.extensions }),
+    ...(tools === undefined ? {} : { tools }),
+    ...(modelTools === undefined ? {} : { modelTools }),
+    ...(compaction !== undefined &&
+      !sameCompactionSettings(state?.compaction, compaction) && { compaction }),
   };
-  if (Object.keys(change).length > 0) await conversation.configure(change, context);
+  if (Object.keys(change).length) await conversation.configure(change, context);
 }
 
 export async function reconfigureRoles(
   harness: Harness,
   root: Conversation,
   selection: RoleSelection,
+  launcher: WorkerLauncher,
   context: Context,
+  openingWorkers?: readonly StoredWorker[],
 ): Promise<void> {
-  const workerExtensions = resolveRoleExtensions("worker", selection);
-  const workerPrepared = prepareRoleToolConfig("worker", workerExtensions, selection.toolPolicy);
+  const workers =
+    openingWorkers ??
+    (await listStoredTickets(harness, context)).flatMap((ticket) =>
+      ticket.workers.filter(hasActiveRun),
+    );
+  const router =
+    !openingWorkers || selection.mcp
+      ? configureConversation(harness, root, context, roleTools("router", selection))
+      : undefined;
+  if (!workers.length) return router;
+  const tools = roleTools("worker", selection);
   await Promise.all([
-    configureRoleConversation(harness, root, "router", selection, context),
-    listStoredTickets(harness, context).then((tickets) =>
-      Promise.all(
-        tickets.flatMap((ticket) =>
-          ticket.workers.map(async (worker) => {
-            const convId = worker.conversationId as ConversationId;
-            const conversation = await harness.conversation(convId, context);
-            if (conversation !== undefined) {
-              await configureRoleConversation(harness, conversation, "worker", selection, context, {
-                extensions: workerExtensions,
-                prepared: workerPrepared,
-              });
-            }
-          }),
-        ),
-      ),
-    ),
+    router,
+    ...workers.map(async (worker) => {
+      const id = worker.conversationId as ConversationId;
+      const conversation = await harness.conversation(id, context);
+      if (!conversation) throw new ProjectError("invalid_action", `Missing active Worker ${id}.`);
+      const compaction = launcher.workerCompaction(worker.model ?? launcher.defaultWorkerModel());
+      await configureConversation(harness, conversation, context, tools, compaction);
+    }),
   ]);
 }
 
@@ -237,29 +191,17 @@ function sameCompactionSettings(
   );
 }
 
-export async function reconfigureWorkerCompactions(
+export async function prepareWorkerCompaction(
   harness: Harness,
-  launcher: WorkerLauncher,
+  conversation: Conversation,
+  compaction: CompactionSettings | null | undefined,
   context: Context,
-): Promise<void> {
-  const tickets = await listStoredTickets(harness, context);
-  await Promise.all(
-    tickets.flatMap((ticket) =>
-      ticket.workers.map(async (worker) => {
-        const compaction = launcher.workerCompaction(worker.model ?? launcher.defaultWorkerModel());
-        if (compaction === undefined) return;
-        const convId = worker.conversationId as ConversationId;
-        const [conversation, state] = await Promise.all([
-          harness.conversation(convId, context),
-          harness.snapshot(AgentDoc, convId, context),
-        ]);
-        if (conversation === undefined) return;
-        if (!sameCompactionSettings(state?.compaction, compaction)) {
-          await conversation.configure({ compaction }, context);
-        }
-      }),
-    ),
-  );
+) {
+  if (compaction === undefined) return;
+  const state = await harness.snapshot(AgentDoc, conversation.id, context);
+  if (!sameCompactionSettings(state?.compaction, compaction)) {
+    await conversation.configure({ compaction }, context);
+  }
 }
 
 export async function openRootConversation(options: {
@@ -279,8 +221,8 @@ export async function openRootConversation(options: {
     toolPolicy: options.toolPolicy,
     mcp: options.mcp,
   };
-  const routerAgent = buildRouterAgent({
-    ...selection,
+  const desired = roleTools("router", selection);
+  const routerAgent = buildRoleAgent(desired, {
     ...(options.routerModel === undefined ? {} : { model: options.routerModel }),
     cwd: options.cwd,
     ...(compaction == null ? {} : { compaction }),
@@ -297,14 +239,8 @@ export async function openRootConversation(options: {
         : options.routerModel.thinkingLevel === undefined
           ? ({ thinkingLevel: null } as const)
           : {};
-    const routerExtensions = resolveRoleExtensions("router", selection);
     const routerState = await options.harness.snapshot(AgentDoc, root.id, options.context);
-    const filters = roleToolFilterChanges(
-      "router",
-      routerExtensions,
-      routerState,
-      options.toolPolicy,
-    );
+    const filters = roleToolFilterChanges(desired, routerState);
     await root.configure(
       {
         ...routerAgent,

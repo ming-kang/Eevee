@@ -74,7 +74,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
   assert.equal(late.reportId, "R-00001");
   assert.equal(late.run, 1);
   assert.deepEqual(late.ticket, before);
-  assert.equal(before.report?.text, "Tested Edge.");
+  assert.equal((await p.tickets.result(id, 1)).text, "Tested Edge.");
   assert.equal(questions, 1);
   assert.equal(answers, 1);
   assert.equal(receipt, "Reply received.");
@@ -123,7 +123,7 @@ test("a follow-up admitted before the report replaces the draft, but a late send
   gate.resolve();
   await waitFor(() => isProjectQuiet(f.project), "one report with both checks");
   const ticket = await tickets.get(id);
-  assert.equal(ticket.report?.text, "Edge and Safari.");
+  assert.equal((await tickets.result(id, 1)).text, "Edge and Safari.");
   assert.equal(deliveries, 1);
   assert.equal((await send("before")).reportId, undefined);
   const late = await send("after");
@@ -317,14 +317,14 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
     assert.equal(premature, false);
     assert.deepEqual(order, ["user", "worker"]);
     const t = await p.tickets.get(id);
-    assert.equal(t.run?.n, 1);
-    assert.equal(t.report?.text, "Kept API.");
+    assert.equal(t.workers[0]?.n, 1);
+    assert.equal((await p.tickets.result(id, 1)).text, "Kept API.");
     const entries = await p.router.entries({ order: "ascending" }, 100);
     assert.deepEqual(
       entries.items
         .filter((e) => e.kind === "eevee.notice")
         .map((e) => parseNoticeData(e.data)?.type),
-      ["ticket_message", "ticket_report"],
+      ["ticket_message", "ticket_reports"],
     );
   } finally {
     chat.resolve();
@@ -375,7 +375,7 @@ test("a blank Worker message is rejected and a pending one is withdrawn when the
     await p.tickets.update(id, {
       status: "stopped",
       conversationId: b.conversationId,
-      run: b.run.n,
+      run: b.worker.n,
     });
     chat.resolve();
     await waitFor(() => isProjectQuiet(p), "settled");
@@ -385,7 +385,7 @@ test("a blank Worker message is rejected and a pending one is withdrawn when the
       .filter((e) => e.kind === "eevee.notice")
       .map((e) => parseNoticeData(e.data)?.type);
     assert.ok(!types.includes("ticket_message"));
-    assert.ok(types.includes("ticket_report"));
+    assert.ok(types.includes("ticket_reports"));
     assert.ok(
       !entries.items.some((e) => e.model?.some((x) => messageText(x).includes("Old question"))),
     );

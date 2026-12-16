@@ -5,8 +5,8 @@ import { api, useAction, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { useProjectSignal } from "./project-events.tsx";
 import { type TimelineTarget, ticketEventsTouchTasks } from "./project-events-core.ts";
+import { useTaskList } from "./task-list.ts";
 import {
-  activeTicketTasks,
   affectedStopWorkers,
   groupTicketTasks,
   stopImpactChanged,
@@ -23,8 +23,8 @@ import { workerDisplayName } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 async function requestActiveTicketTasks(projectId: string, ticketId: string, signal?: AbortSignal) {
-  const result = await api.listProjectTasks(projectId, { status: "active", signal });
-  return activeTicketTasks(result.tasks, ticketId);
+  const result = await api.listProjectTasks(projectId, { ticketId, status: "active", signal });
+  return result.tasks;
 }
 
 function useTaskRefresh(ticketId: string) {
@@ -42,7 +42,7 @@ function useTicketStopImpact(projectId: string, ticket: Ticket) {
   const load = useCallback(
     async (signal?: AbortSignal): Promise<TicketStopImpact> => {
       const [detail, tasks] = await Promise.all([
-        api.getTicketOverview(projectId, ticketId, signal),
+        api.getTicket(projectId, ticketId, signal),
         requestActiveTicketTasks(projectId, ticketId, signal),
       ]);
       return { ticket: detail.ticket, tasks };
@@ -69,6 +69,7 @@ function OwnedRunTasks({
     () => ticketTaskOwner(ticketId, { conversationId }),
     [ticketId, conversationId],
   );
+  const taskList = useTaskList({ projectId, owner, providedTasks: group.tasks });
   const openTask = useCallback(
     (task: BackgroundTaskRecord) => open({ kind: "task", taskId: task.id, conversationId }),
     [open, conversationId],
@@ -78,7 +79,7 @@ function OwnedRunTasks({
       <RunTasks
         projectId={projectId}
         owner={owner}
-        providedTasks={group.tasks}
+        taskList={taskList}
         label={group.worker ? workerDisplayName(group.worker) : `Worker-${group.conversationId}`}
         onOpenTask={openTask}
         liveOutput={false}
@@ -132,7 +133,7 @@ export function TicketTasks({
       ) : (
         groups?.map((group) => (
           <OwnedRunTasks
-            key={group.conversationId}
+            key={`${projectId}:${group.conversationId}`}
             projectId={projectId}
             ticketId={ticket.id}
             group={group}

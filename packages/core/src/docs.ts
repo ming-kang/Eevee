@@ -37,8 +37,7 @@ export const RouterDispatchEntry = defineEntry<{
 }>("eevee.router-dispatch");
 
 export type ProjectIndexState = {
-  inboxOrder: InboxId[];
-  pendingInboxIds?: InboxId[];
+  pendingInboxIds: InboxId[];
   nextInboxSeq: number;
   nextTicketQueueSeq?: number;
   routerInputDate?: string;
@@ -48,9 +47,9 @@ export type ProjectIndexState = {
 
 export type InboxItemDocState = InboxItem;
 
-export type StoredWorker = TicketWorker & { activeTasks?: number };
+export type StoredWorker = TicketWorker & { activeTasks: number };
 
-export type StoredTicket = Omit<Ticket, "run" | "workers"> & {
+export type StoredTicket = Omit<Ticket, "workers"> & {
   workers: StoredWorker[];
   wholeStopRequested?: true;
   lastCloseRevision?: number;
@@ -76,7 +75,7 @@ export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   kind: "eevee.project-index",
   version: 1,
   scope: "session",
-  initial: () => ({ inboxOrder: [], nextInboxSeq: 1 }),
+  initial: () => ({ pendingInboxIds: [], nextInboxSeq: 1 }),
   checkpointWhen: () => true,
 });
 
@@ -243,25 +242,8 @@ export function cloneInboxItemDoc(item: Readonly<InboxItemDocState>): InboxItem 
   };
 }
 
-export async function readProjectIndex(
-  reader: DocumentReader,
-  context: Context,
-): Promise<ProjectIndexState | undefined> {
-  const index = await reader.snapshot(ProjectIndexDoc, context);
-  if (index === undefined) return undefined;
-  return {
-    inboxOrder: [...index.inboxOrder],
-    ...(index.pendingInboxIds === undefined ? {} : { pendingInboxIds: [...index.pendingInboxIds] }),
-    nextInboxSeq: index.nextInboxSeq,
-    ...(index.nextTicketQueueSeq === undefined
-      ? {}
-      : { nextTicketQueueSeq: index.nextTicketQueueSeq }),
-    ...(index.routerInputDate === undefined ? {} : { routerInputDate: index.routerInputDate }),
-    ...(index.todayDates === undefined ? {} : { todayDates: [...index.todayDates] }),
-    ...(index.routerTodayRead === undefined
-      ? {}
-      : { routerTodayRead: { ...index.routerTodayRead } }),
-  };
+export function readProjectIndex(reader: DocumentReader, context: Context) {
+  return reader.snapshot(ProjectIndexDoc, context);
 }
 
 export async function readInboxItem(
@@ -276,11 +258,14 @@ export async function readInboxItem(
 export async function readInboxItems(
   reader: DocumentReader,
   context: Context,
-  index?: ProjectIndexState,
+  scope: "all" | "pending" = "all",
 ): Promise<InboxItemDocState[]> {
-  const resolved = index ?? (await readProjectIndex(reader, context));
-  const order = resolved?.inboxOrder;
-  if (order === undefined || order.length === 0) return [];
+  const index = await readProjectIndex(reader, context);
+  if (!index) return [];
+  const order =
+    scope === "pending"
+      ? index.pendingInboxIds
+      : Array.from({ length: index.nextInboxSeq - 1 }, (_, i) => `inb-${i + 1}`);
   const items = await Promise.all(order.map((inboxId) => readInboxItem(reader, inboxId, context)));
   return items.filter((item): item is InboxItemDocState => item !== undefined);
 }

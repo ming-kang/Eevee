@@ -21,7 +21,7 @@ import {
   SystemEntry,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import type { Ticket, TicketRun } from "@eevee/protocol";
+import type { Ticket, TicketWorker } from "@eevee/protocol";
 import { RouterOutboxDoc } from "../src/events.ts";
 import {
   type OpenProjectDeps,
@@ -87,7 +87,10 @@ export function createProjectConfigCell(initial: TestProjectConfigInput): Projec
   };
 }
 
-export type StartedTicket = Ticket & { readonly run: TicketRun; readonly conversationId: number };
+export type StartedTicket = Ticket & {
+  readonly worker: TicketWorker;
+  readonly conversationId: number;
+};
 
 export async function startTicket(
   project: Pick<ProjectHandle, "tickets">,
@@ -112,8 +115,9 @@ export async function startTicket(
     },
     input.prompt,
   );
-  assert.ok(sent.run, "sending a Ticket starts its run");
-  return { ...sent, run: sent.run, conversationId: sent.run.conversationId };
+  const worker = sent.workers[0];
+  assert.ok(worker, "sending a Ticket starts its Worker");
+  return { ...sent, worker, conversationId: worker.conversationId };
 }
 
 export async function isProjectQuiet(

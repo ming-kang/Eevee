@@ -1,6 +1,11 @@
 import { bool, int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { TASK_FILTER_MAX_CONTEXT_LINES } from "../tasks.ts";
-import { ScanOrderSchema, TaskListStatusFilterSchema, TaskReadModeSchema } from "./common.ts";
+import {
+  ScanOrderSchema,
+  TaskListStatusFilterSchema,
+  TaskReadModeSchema,
+  TicketIdSchema,
+} from "./common.ts";
 import { TodayTodoStateSchema } from "./today.ts";
 
 export const EntriesQuerySchema = obj({
@@ -12,11 +17,19 @@ export const EntriesQuerySchema = obj({
 });
 export type EntriesQuery = Static<typeof EntriesQuerySchema>;
 
-export const ListTasksQuerySchema = obj({
+const listTasksQueryFields = {
   status: opt(TaskListStatusFilterSchema),
   limit: opt(int({ minimum: 1, maximum: 100 })),
-});
+};
+
+export const ListTasksQuerySchema = obj(listTasksQueryFields);
 export type ListTasksQuery = Static<typeof ListTasksQuerySchema>;
+
+export const ListProjectTasksQuerySchema = obj({
+  ...listTasksQueryFields,
+  ticketId: opt(TicketIdSchema),
+});
+export type ListProjectTasksQuery = Static<typeof ListProjectTasksQuerySchema>;
 
 const ticketPage = {
   before: opt(int({ minimum: 1 })),

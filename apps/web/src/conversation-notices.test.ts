@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ticketReportHeading } from "@eevee/protocol";
+import { parseNoticeData } from "@eevee/protocol";
 import { contextMeterState } from "./context-meter.ts";
 import { translate } from "./i18n-core.ts";
-import { inboxNoticeOf, parseInboxNotice } from "./inbox-notice.ts";
+import { inboxNoticeOf } from "./inbox-notice.ts";
 import { classifyFailure, formatRunError, retryCountdown } from "./run-feedback.ts";
-import { ticketReports } from "./ticket-report.ts";
 import { estimateTokens, settledTps, TpsTracker } from "./tps.ts";
 import type { ToolStep, TranscriptItem, WorkedStep } from "./transcript.ts";
 import { turnPreviews } from "./turn-rail-core.ts";
@@ -76,68 +75,39 @@ test("stepHeading keeps the operand in the verb and adds only what it leaves out
   });
 });
 
-test("ticket reports use structured identity, titles and paths rather than parsing model text", () => {
+test("structured notices keep the report, version and file list separate from presentation", () => {
   const report = {
-    type: "ticket_report",
     ticketId: "tk-12345678",
     status: "review",
     title: "Merge: env",
     conversationId: 4,
     run: 2,
     editedPaths: ["src/env, dev.js", "src/env.js"],
+    body: "Done.\n\n---\n\nStill part.",
+    specVersion: 1,
+    currentSpecVersion: 2,
   };
-  const content =
-    "Ticket tk-12345678 [review] Merge: env (Worker 4, run 2):\n\nDone.\n\n---\n\nStill part.\n\nEdited (edit/write): src/env, dev.js (+1 more)";
-  assert.deepEqual(ticketReports(report, content), [
-    {
-      ticketId: report.ticketId,
-      run: 2,
-      status: "review",
-      title: "Merge: env",
-      body: "Done.\n\n---\n\nStill part.",
-      edited: report.editedPaths,
-    },
-  ]);
-  assert.equal(
-    ticketReports(
-      { ...report, status: "failed" },
-      "Ticket tk-12345678 [failed] Merge: env (Worker 4, run 2): model_error (rate limited)",
-    )[0]?.body,
-    "model_error (rate limited)",
-  );
-  const stopped = ticketReports(
-    { ...report, status: "stopped" },
-    "Ticket tk-12345678 [stopped] Merge: env (Worker 4, run 2): stopped by the user from the board.",
-  )[0];
-  assert.equal(stopped?.body, "");
-  assert.deepEqual(stopped?.edited, report.editedPaths);
-  const old = { ...report, status: "review" as const, specVersion: 1, currentSpecVersion: 2 };
-  const delivered = ticketReports(old, `${ticketReportHeading(old)}\n\nDone.`)[0];
-  assert.equal(delivered?.body, "Done.");
-  assert.equal(delivered?.specVersion, 1);
-  assert.equal(delivered?.currentSpecVersion, 2);
-  assert.deepEqual(ticketReports(undefined, content), []);
-});
-
-test("parseInboxNotice reads answers/responses/dismissals; inboxNoticeOf builds from structured data", () => {
+  const data = {
+    type: "ticket_reports",
+    reports: [
+      report,
+      { ...report, run: 3, status: "failed", body: "rate limited" },
+      { ...report, run: 4, status: "stopped", body: "" },
+    ],
+  };
+  const parsed = parseNoticeData(data);
+  assert.deepEqual(parsed, data);
+  assert.equal(inboxNoticeOf(parsed), undefined);
   assert.deepEqual(
-    parseInboxNotice("User answered inbox item inb-1 (t3):\n1. Which layout?\n   Answer: Sections"),
-    {
-      status: "answered",
+    inboxNoticeOf({
+      type: "inbox_answered",
+      inboxId: "inb-1",
       kind: "question",
-      pairs: [{ question: "Which layout?", answer: "Sections" }],
-    },
-  );
-  assert.deepEqual(parseInboxNotice("User dismissed failure inbox item inb-3 (t1)."), {
-    status: "dismissed",
-    kind: "failure",
-  });
-  assert.equal(parseInboxNotice("Ticket t1 [done]: finished"), undefined);
-  assert.deepEqual(
-    inboxNoticeOf({ type: "inbox_answered", kind: "question", questions: ["Q?"], answers: ["A"] }),
+      questions: ["Q?"],
+      answers: ["A"],
+    }),
     { status: "answered", kind: "question", pairs: [{ question: "Q?", answer: "A" }] },
   );
-  assert.equal(inboxNoticeOf({ type: "ticket_report", kind: "question" }), undefined);
 });
 
 test("tps estimates density, deducts the opening burst, and reconciles settled tokens", () => {

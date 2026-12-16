@@ -56,6 +56,7 @@ export function summarizeWorkerProgress(
 export function summarizeTicket(ticket: Ticket, last?: EeveeEvent): TicketSummary {
   const preview = ticketPreview(ticket.body);
   const workerProgress = summarizeWorkerProgress(ticket.workers);
+  const latest = ticket.workers.at(-1);
   return {
     id: ticket.id,
     specVersion: ticket.specVersion,
@@ -66,14 +67,9 @@ export function summarizeTicket(ticket: Ticket, last?: EeveeEvent): TicketSummar
     ...(workerProgress === undefined ? {} : { workerProgress }),
     ...(preview === undefined ? {} : { preview }),
     todos: ticket.todos.map((todo) => ({ ...todo })),
-    ...(ticket.run === undefined
-      ? {}
-      : {
-          run: {
-            n: ticket.run.n,
-            ...(ticket.run.failure === undefined ? {} : { failure: { ...ticket.run.failure } }),
-          },
-        }),
+    ...(latest && {
+      run: { n: latest.n, ...(latest.failure && { failure: { ...latest.failure } }) },
+    }),
     activeTasks: ticket.activeTasks,
     failedTasks: ticket.failedTasks,
     createdAt: ticket.createdAt,

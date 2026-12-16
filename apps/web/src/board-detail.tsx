@@ -62,8 +62,7 @@ type BoardDetailProps = {
 
 function useTicketDetail(projectId: string, summary: TicketSummary) {
   const load = useCallback(
-    async (signal: AbortSignal) =>
-      (await api.getTicketOverview(projectId, summary.id, signal)).ticket,
+    async (signal: AbortSignal) => (await api.getTicket(projectId, summary.id, signal)).ticket,
     [projectId, summary.id],
   );
   const [refresh, setRefresh] = useState(0);

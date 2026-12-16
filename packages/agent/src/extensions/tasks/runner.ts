@@ -21,7 +21,7 @@ import {
   type OutputReadOptions,
   type OutputSlice,
   readOutputFileSlice,
-  sliceRetainedOutput,
+  sliceCapturedOutput,
   TaskLogUnavailableError,
   validateOutputReadOptions,
 } from "./output.ts";
@@ -753,7 +753,7 @@ export class TaskManager {
           return await readOutputFileSlice(record.logPath, options);
         } catch {}
       }
-      return sliceRetainedOutput(output.bytes, output.droppedBytes, output.totalBytes, options);
+      return sliceCapturedOutput(output, options);
     }
     if (record.status === "queued") {
       return { text: "", totalBytes: 0, truncated: false, fromByte: 0, endByte: 0 };
@@ -763,26 +763,13 @@ export class TaskManager {
       try {
         return await readOutputFileSlice(record.logPath, options);
       } catch (error) {
-        if (memoryLog !== undefined) {
-          return sliceRetainedOutput(
-            memoryLog.bytes,
-            memoryLog.droppedBytes,
-            memoryLog.totalBytes,
-            options,
-          );
-        }
+        if (memoryLog !== undefined) return sliceCapturedOutput(memoryLog, options);
         throw new TaskLogUnavailableError(taskId, record.logPath, { cause: error });
       }
     }
-    if (memoryLog !== undefined) {
-      return sliceRetainedOutput(
-        memoryLog.bytes,
-        memoryLog.droppedBytes,
-        memoryLog.totalBytes,
-        options,
-      );
-    }
-    return { text: "", totalBytes: 0, truncated: false, fromByte: 0, endByte: 0 };
+    return memoryLog === undefined
+      ? { text: "", totalBytes: 0, truncated: false, fromByte: 0, endByte: 0 }
+      : sliceCapturedOutput(memoryLog, options);
   }
 
   killAll(): void {

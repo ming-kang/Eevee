@@ -38,9 +38,9 @@ export function workerStopRequest(
     : undefined;
 }
 
-export function ticketStopRequest(ticket: Ticket): UpdateTicketRequest | undefined {
+export function ticketStopRequest(ticket: Ticket) {
   return ticket.status === "running" || (ticket.activeTasks > 0 && ticket.status !== "stopping")
-    ? { status: "stopped", allWorkers: true, expectedRevision: ticket.revision }
+    ? ({ status: "stopped", allWorkers: true, expectedRevision: ticket.revision } as const)
     : undefined;
 }
 

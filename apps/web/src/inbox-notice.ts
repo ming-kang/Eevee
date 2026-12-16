@@ -1,4 +1,4 @@
-import type { InboxItem } from "@eevee/protocol";
+import type { InboxItem, NoticeData } from "@eevee/protocol";
 
 export type InboxNotice =
   | { status: "answered"; kind: "question"; pairs: { question: string; answer: string }[] }
@@ -38,62 +38,30 @@ export function resolvedNotice({ status, payload }: InboxItem): InboxNotice {
     : { status: "answered", ...content, response: payload.response ?? "" };
 }
 
-const ITEM = String.raw`inbox item \S+(?: \([^)\n]*\))?`;
-const ANSWERED = new RegExp(String.raw`^User answered ${ITEM}:\n([\s\S]+)$`);
-const RESPONDED = new RegExp(
-  String.raw`^User responded to (review|failure) ${ITEM}:\n(?:Summary|Failure): ([\s\S]*?)\nResponse: ([\s\S]*)$`,
-);
-const DISMISSED = new RegExp(String.raw`^User dismissed (\w+) ${ITEM}\.$`);
-const PAIR = /(?:^|\n)\d+\. ([\s\S]*?)\n {3}Answer: ?([\s\S]*?)(?=\n\d+\. |$)/g;
-
-export function parseInboxNotice(text: string): InboxNotice | undefined {
-  const source = text.trim().replace(/\r\n/g, "\n");
-  const dismissed = DISMISSED.exec(source);
-  if (dismissed?.[1]) return { status: "dismissed", kind: dismissed[1] };
-  const responded = RESPONDED.exec(source);
-  if (responded?.[1] === "review" || responded?.[1] === "failure")
+export function inboxNoticeOf(notice: NoticeData | undefined): InboxNotice | undefined {
+  if (notice?.type === "inbox_answered") {
+    if (notice.kind === "question") {
+      return {
+        status: "answered",
+        kind: notice.kind,
+        pairs: notice.questions.map((question, index) => ({
+          question,
+          answer: notice.answers[index] ?? "",
+        })),
+      };
+    }
     return {
       status: "answered",
-      kind: responded[1],
-      subject: responded[2]?.trim() ?? "",
-      response: responded[3]?.trim() ?? "",
+      kind: notice.kind,
+      subject: notice.subject,
+      response: notice.response,
     };
-  const body = ANSWERED.exec(source)?.[1];
-  if (!body) return undefined;
-  const pairs = [...body.matchAll(PAIR)].map(([, question = "", answer = ""]) => ({
-    question: question.trim(),
-    answer: answer.trim(),
-  }));
-  return pairs.length ? { status: "answered", kind: "question", pairs } : undefined;
-}
-
-const record = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
-const strings = (value: unknown) =>
-  Array.isArray(value) && value.every((item) => typeof item === "string") ? value : undefined;
-
-export function inboxNoticeOf(data: unknown): InboxNotice | undefined {
-  const { type, kind, questions, answers, subject, response } = record(data);
-  if (typeof kind !== "string") return undefined;
-  if (type === "inbox_dismissed") return { status: "dismissed", kind };
-  if (type !== "inbox_answered") return undefined;
-  if (kind === "question") {
-    const asked = strings(questions);
-    const given = strings(answers) ?? [];
-    return asked
-      ? {
-          status: "answered",
-          kind,
-          pairs: asked.map((question, index) => ({ question, answer: given[index] ?? "" })),
-        }
-      : undefined;
   }
-  if ((kind === "review" || kind === "failure") && typeof subject === "string")
-    return {
-      status: "answered",
-      kind,
-      subject,
-      response: typeof response === "string" ? response : "",
-    };
-  return undefined;
+  if (notice?.type !== "inbox_dismissed") return undefined;
+  const subject = notice.kind === "question" ? notice.questions.join("\n") : notice.subject;
+  return {
+    status: "dismissed",
+    kind: notice.kind,
+    subject,
+  };
 }

@@ -52,6 +52,7 @@ export {
 export { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
 export {
   createTasksClient,
+  type ListProjectTasksOptions,
   type ListTasksOptions,
   type ReadTaskOptions,
   type StreamTaskOptions,

@@ -161,7 +161,10 @@ test("HTTP stops only the targeted concurrent Worker; SSE attributes both runs a
   await p.checkProjection();
   const stop = { status: "stopped", conversationId: a.conversationId, run: a.run } as const;
   await assert.rejects(p.update({ status: "done" }), apiError(409, "ticket_busy"));
-  await assert.rejects(p.update({ status: "stopped" }), apiError(400, "invalid_request"));
+  await assert.rejects(
+    p.update({ status: "stopped" } as UpdateTicketRequest),
+    apiError(400, "invalid_request"),
+  );
   await assert.rejects(
     p.update({ ...stop, conversationId: 999999 }),
     apiError(404, "ticket_not_found"),
@@ -255,7 +258,7 @@ test("the SDK merges concurrent to-do checks, and SSE keeps Worker progress unti
   assert.equal("progress" in revised, false);
   const revisedSummary = (await p.client.getProjectState(p.projectId)).tickets[0];
   assert.equal(revisedSummary?.workerProgress, undefined);
-  assert.equal(revised.report?.specVersion, brief.specVersion);
+  assert.equal(revised.workers.at(-1)?.reportSpecVersion, brief.specVersion);
   for (const { run } of [a, b]) assert.equal((await p.result(run)).specVersion, brief.specVersion);
   await p.checkProjection();
 });
@@ -289,7 +292,7 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   );
   const before = await p.ticket();
   assert.equal(before.activeTasks, 1);
-  assert.equal(before.run?.n, c.run);
+  assert.equal(before.workers.at(-1)?.n, c.run);
   assert.deepEqual(
     before.workers.map((w) => w.status),
     ["review", "running", "running"],

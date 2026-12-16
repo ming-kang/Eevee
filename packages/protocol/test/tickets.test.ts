@@ -137,6 +137,24 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   });
 
   ok(UpdateTicketRequestSchema, { body: "New body", expectedRevision: 1 });
+  ok(UpdateTicketRequestSchema, {
+    status: "stopped",
+    conversationId: 12,
+    run: 3,
+    body: "Saved edit",
+  });
+  ok(UpdateTicketRequestSchema, { status: "stopped", allWorkers: true });
+  ok(UpdateTicketRequestSchema, { status: "done", acceptance: { runs: [3] }, expectedRevision: 5 });
+  bad(UpdateTicketRequestSchema, { status: "stopped" });
+  bad(UpdateTicketRequestSchema, {
+    status: "stopped",
+    allWorkers: true,
+    conversationId: 12,
+    run: 3,
+  });
+  bad(UpdateTicketRequestSchema, { status: "done", title: "Cannot change at acceptance" });
+  bad(UpdateTicketRequestSchema, { acceptance: { runs: [1] } });
+  bad(UpdateTicketRequestSchema, { run: 3 });
   bad(UpdateTicketRequestSchema, { progress: "Overall" });
   bad(UpdateTicketRequestSchema, { description: "Internal Router write only" });
   bad(UpdateTicketRequestSchema, { accepted: true });
@@ -374,19 +392,12 @@ test("Ticket worker progress folds overlapping workers, stale events and summary
   const folded = state.tickets[0];
   assert.ok(folded);
   const expectedWorkers = [
-    worker({ conversationId: 30, n: 4, title: "Check", status: "stopping", progress: "C" }),
-    worker({ conversationId: 10, n: 3, title: "Input", status: "running", progress: "New A" }),
     worker({ conversationId: 20, n: 2, title: "Search", status: "running", progress: "B" }),
+    worker({ conversationId: 10, n: 3, title: "Input", status: "running", progress: "New A" }),
+    worker({ conversationId: 30, n: 4, title: "Check", status: "stopping", progress: "C" }),
   ];
   const snapshotTicket = ticket({
     status: "running",
-    run: {
-      n: 4,
-      conversationId: 30,
-      cwd: "/workspace",
-      startedAt: 1,
-      updatedAt: 2,
-    },
     workers: expectedWorkers,
   });
   assert.deepEqual(folded, summarizeTicket(snapshotTicket, finalEvent));
@@ -405,9 +416,7 @@ test("Ticket worker progress folds overlapping workers, stale events and summary
   );
   assert.equal("progress" in folded, false);
 
-  const reordered = summarizeTicket(
-    ticket({ run: snapshotTicket.run, workers: [...expectedWorkers].reverse() }),
-  );
+  const reordered = summarizeTicket(ticket({ workers: [...expectedWorkers].reverse() }));
   assert.deepEqual(reordered.workerProgress, folded.workerProgress);
 
   const staleProgress = fold(
@@ -475,7 +484,6 @@ test("Ticket worker progress folds overlapping workers, stale events and summary
   assert.equal(clippedEntry?.progress, "x".repeat(PROGRESS_CHARS));
   const clippedSummary = summarizeTicket(
     ticket({
-      run: snapshotTicket.run,
       workers: expectedWorkers.map((item) =>
         item.conversationId === 10 ? { ...item, progress: "x".repeat(PROGRESS_CHARS + 50) } : item,
       ),

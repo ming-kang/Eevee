@@ -19,15 +19,13 @@ import {
   parseModelsConfig,
   parseModelsConfigValue,
 } from "./model-config.ts";
-import { validateComposedModelsConfig } from "./provider-composer.ts";
+import {
+  type ComposeOptions,
+  type PreparedModelsConfig,
+  prepareModelsConfig,
+} from "./provider-composer.ts";
 
-export type Mutable<T> = {
-  -readonly [K in keyof T]: T[K] extends readonly (infer Item)[]
-    ? Mutable<Item>[]
-    : T[K] extends object
-      ? Mutable<T[K]>
-      : T[K];
-};
+export type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;
 
 export type MutableModelsConfig = Mutable<ModelsConfig>;
 export type ProviderConfigPatch = {
@@ -169,43 +167,40 @@ async function backupExists(filePath: string): Promise<boolean> {
   return (await readOptionalRawText(`${filePath}.bak`)) !== undefined;
 }
 
-function validateModelsConfig(config: unknown): ModelsConfig {
-  const candidate = parseModelsConfigValue(config);
-  validateComposedModelsConfig(candidate);
-  return candidate;
-}
-
-async function commitModelsJson(
+async function commitModelsJson<T>(
   filePath: string,
   build: () => Promise<{
-    readonly candidate: ModelsConfig;
+    readonly result: T;
     readonly nextText?: string;
     readonly existingRawText?: string;
   }>,
-): Promise<ModelsConfig> {
+): Promise<T> {
   return withFileLock(filePath, async () => {
-    const { candidate, nextText, existingRawText } = await build();
-    if (nextText === undefined) return candidate;
+    const { result, nextText, existingRawText } = await build();
+    if (nextText === undefined) return result;
     if (existingRawText !== undefined && !(await backupExists(filePath))) {
       await writeFileAtomic(`${filePath}.bak`, existingRawText, 0o600);
     }
     await writeFileAtomic(filePath, nextText, 0o600);
-    return candidate;
+    return result;
   });
 }
 
-export async function mutateModelsJson(
+export type ModelsMutation<T = void> = (draft: MutableModelsConfig) => T;
+
+export async function mutateModelsJson<T>(
   filePath: string,
-  mutator: (draft: MutableModelsConfig) => void,
-): Promise<ModelsConfig> {
+  mutator: ModelsMutation<T>,
+  options?: ComposeOptions,
+): Promise<{ prepared: PreparedModelsConfig; value: T }> {
   return commitModelsJson(filePath, async () => {
     const document = await readModelsJsonDocument(filePath);
     const draft = structuredClone(document.config) as MutableModelsConfig;
-    mutator(draft);
+    const value = mutator(draft);
     pruneDraft(draft);
-    const candidate = validateModelsConfig(draft);
-
-    if (isDeepStrictEqual(document.config, candidate)) return { candidate };
+    const candidate = parseModelsConfigValue(draft);
+    const result = { prepared: prepareModelsConfig(candidate, options), value };
+    if (isDeepStrictEqual(document.config, candidate)) return { result };
 
     let nextText: string;
     if (!document.exists || document.rawText.trim().length === 0) {
@@ -229,7 +224,7 @@ export async function mutateModelsJson(
     }
 
     return {
-      candidate,
+      result,
       nextText,
       existingRawText: document.exists ? document.rawText : undefined,
     };
@@ -239,13 +234,14 @@ export async function mutateModelsJson(
 export async function writeModelsJsonFile(
   filePath: string,
   config: ModelsConfig,
-): Promise<ModelsConfig> {
+  options?: ComposeOptions,
+): Promise<PreparedModelsConfig> {
   return commitModelsJson(filePath, async () => {
-    const candidate = validateModelsConfig(config);
+    const prepared = prepareModelsConfig(parseModelsConfigValue(config), options);
     const existingRawText = await readOptionalRawText(filePath);
     return {
-      candidate,
-      nextText: `${JSON.stringify(candidate, null, 2)}\n`,
+      result: prepared,
+      nextText: `${JSON.stringify(prepared.config, null, 2)}\n`,
       existingRawText,
     };
   });
@@ -265,138 +261,102 @@ function applyPatch<T extends object>(
   }
 }
 
-export async function upsertProviderConfig(
-  filePath: string,
+function draftProvider(draft: MutableModelsConfig, id: string) {
+  draft.providers[id] ??= {};
+  return draft.providers[id];
+}
+
+function draftModels(draft: MutableModelsConfig, providerId: string) {
+  const provider = draftProvider(draft, providerId);
+  provider.models ??= [];
+  return provider.models;
+}
+
+export function upsertProviderConfig(
   providerId: string,
   patch: ProviderConfigPatch,
-): Promise<ModelsConfig> {
-  return mutateModelsJson(filePath, (draft) => {
-    const provider = (draft.providers[providerId] ?? {}) as Mutable<ProviderConfig>;
-    applyPatch(provider, patch);
-    draft.providers[providerId] = provider;
-  });
+): ModelsMutation {
+  return (draft) => {
+    applyPatch<ProviderConfig>(draftProvider(draft, providerId), patch);
+  };
 }
 
-export async function deleteProviderConfig(
-  filePath: string,
-  providerId: string,
-): Promise<ModelsConfig> {
-  return mutateModelsJson(filePath, (draft) => {
+export function deleteProviderConfig(providerId: string): ModelsMutation {
+  return (draft) => {
     delete draft.providers[providerId];
-  });
+  };
 }
 
-export async function upsertCustomModel(
-  filePath: string,
-  providerId: string,
-  model: ModelEntryConfig,
-): Promise<ModelsConfig> {
-  return mutateModelsJson(filePath, (draft) => {
-    const provider = (draft.providers[providerId] ?? {}) as Mutable<ProviderConfig>;
-    const models = [...(provider.models ?? [])];
-    const next = structuredClone(model) as Mutable<ModelEntryConfig>;
+export function upsertCustomModel(providerId: string, model: ModelEntryConfig): ModelsMutation {
+  return (draft) => {
+    const models = draftModels(draft, providerId);
     const index = models.findIndex((entry) => entry.id === model.id);
-    if (index < 0) {
-      models.push(next);
-    } else {
-      models[index] = next;
-    }
-    provider.models = models;
-    draft.providers[providerId] = provider;
-  });
+    models[index === -1 ? models.length : index] = structuredClone(
+      model,
+    ) as Mutable<ModelEntryConfig>;
+  };
 }
 
-export async function patchCustomModel(
-  filePath: string,
+export function patchCustomModel(
   providerId: string,
   modelId: string,
   patch: ModelEntryPatch,
-): Promise<ModelsConfig> {
-  return mutateModelsJson(filePath, (draft) => {
-    const provider = (draft.providers[providerId] ?? {}) as Mutable<ProviderConfig>;
-    const models = [...(provider.models ?? [])];
-    const index = models.findIndex((entry) => entry.id === modelId);
-    const current =
-      index < 0
-        ? ({ id: modelId } as Mutable<ModelEntryConfig>)
-        : (structuredClone(models[index]) as Mutable<ModelEntryConfig>);
-    applyPatch(current, patch);
-    if (index < 0) {
-      models.push(current);
-    } else {
-      models[index] = current;
+): ModelsMutation {
+  return (draft) => {
+    const models = draftModels(draft, providerId);
+    let model = models.find((entry) => entry.id === modelId);
+    if (!model) {
+      model = { id: modelId };
+      models.push(model);
     }
-    provider.models = models;
-    draft.providers[providerId] = provider;
-  });
+    applyPatch<ModelEntryConfig>(model, patch);
+  };
 }
 
-export async function importCustomModels(
-  filePath: string,
+export function importCustomModels(
   providerId: string,
   models: readonly ModelEntryConfig[],
-): Promise<{ readonly config: ModelsConfig; readonly imported: number }> {
-  let imported = 0;
-  const config = await mutateModelsJson(filePath, (draft) => {
-    const provider = (draft.providers[providerId] ?? {}) as Mutable<ProviderConfig>;
-    const nextModels = [...(provider.models ?? [])];
-    const existingIds = new Set(nextModels.map((entry) => entry.id));
-    imported = 0;
+): ModelsMutation<number> {
+  return (draft) => {
+    const entries = draftModels(draft, providerId);
+    const ids = new Set(entries.map((entry) => entry.id));
+    const before = entries.length;
     for (const model of models) {
-      if (existingIds.has(model.id)) continue;
-      existingIds.add(model.id);
-      nextModels.push(structuredClone(model) as Mutable<ModelEntryConfig>);
-      imported += 1;
+      if (ids.has(model.id)) continue;
+      ids.add(model.id);
+      entries.push(structuredClone(model) as Mutable<ModelEntryConfig>);
     }
-    provider.models = nextModels;
-    draft.providers[providerId] = provider;
-  });
-  return { config, imported };
+    return entries.length - before;
+  };
 }
 
-export async function deleteCustomModel(
-  filePath: string,
-  providerId: string,
-  modelId: string,
-): Promise<ModelsConfig> {
-  return mutateModelsJson(filePath, (draft) => {
+export function deleteCustomModel(providerId: string, modelId: string): ModelsMutation {
+  return (draft) => {
     const provider = draft.providers[providerId];
     if (!provider?.models) return;
     provider.models = provider.models.filter((model) => model.id !== modelId);
-  });
+  };
 }
 
-export async function upsertModelOverride(
-  filePath: string,
+export function upsertModelOverride(
   providerId: string,
   modelId: string,
   override: ModelOverridePatch,
-): Promise<ModelsConfig> {
-  return mutateModelsJson(filePath, (draft) => {
-    const provider = (draft.providers[providerId] ?? {}) as Mutable<ProviderConfig>;
-    const overrides: Record<string, Mutable<ModelOverrideConfig>> = {
-      ...(provider.modelOverrides ?? {}),
-    };
-    const current = (overrides[modelId] ?? {}) as Mutable<ModelOverrideConfig>;
-    applyPatch(current, override);
-    if (Object.keys(current).length === 0) {
-      delete overrides[modelId];
-    } else {
-      overrides[modelId] = current;
-    }
-    provider.modelOverrides = overrides;
-    draft.providers[providerId] = provider;
-  });
+): ModelsMutation {
+  return (draft) => {
+    const provider = draftProvider(draft, providerId);
+    provider.modelOverrides ??= {};
+    const overrides = provider.modelOverrides;
+    overrides[modelId] ??= {};
+    const current = overrides[modelId];
+    applyPatch<ModelOverrideConfig>(current, override);
+    if (!Object.keys(current).length) delete overrides[modelId];
+  };
 }
 
-export async function deleteModelOverride(
-  filePath: string,
-  providerId: string,
-  modelId: string,
-): Promise<ModelsConfig> {
-  return mutateModelsJson(filePath, (draft) => {
+export function deleteModelOverride(providerId: string, modelId: string): ModelsMutation {
+  return (draft) => {
     const provider = draft.providers[providerId];
-    if (!provider?.modelOverrides) return;
-    delete (provider.modelOverrides as Record<string, ModelOverrideConfig>)[modelId];
-  });
+    delete provider?.modelOverrides?.[modelId];
+  };
 }

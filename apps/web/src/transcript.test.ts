@@ -53,18 +53,18 @@ const stepsOf = (item?: TranscriptItem): ToolStep[] =>
 const u0 = u("Check the release", { timestamp: 1000 });
 const reply = a("Release is ready. Release notes follow.", { timestamp: 5500 });
 
-test("report cards keep their own run even when the report body contains another heading", () => {
+test("report cards use the structured body even when it contains a model heading or an edited-path marker", () => {
+  const body =
+    "Same answer.\n\n---\n\nTicket tk-12345678 [review] (run 7):\n\nExample.\n\nEdited (edit/write): not metadata";
   const card = {
-    type: "ticket_report",
     ticketId: "tk-12345678",
+    title: "Sample",
     status: "review",
     conversationId: 3,
+    editedPaths: ["src/env, dev.js"],
+    body,
   };
-  const body = "Same answer.\n\n---\n\nTicket tk-12345678 [review] (run 7):\n\nExample.";
-  const content = [2, 1].map((run) => ({
-    type: "text",
-    text: `Ticket tk-12345678 [review] (Worker 3, run ${run}):\n\n${body}${run === 2 ? "\n\n---\n" : ""}`,
-  }));
+  const content = "A completely different model-facing format.";
   const [notice] = reduce([
     {
       ...e(1, [u(content)], "eevee.notice"),
@@ -193,7 +193,13 @@ test("collaboration messages retain their sender and link, not model-only header
     e(1, [u("[Router]\nKeep it.")], "eevee.router-message"),
     {
       ...e(2, [u("Worker 7 on Ticket tk-12345678 (run 2):\n\nWhich version?")], "eevee.notice"),
-      data: { type: "ticket_message", ticketId: "tk-12345678", conversationId: 7, run: 2 },
+      data: {
+        type: "ticket_message",
+        body: "Which version?",
+        ticketId: "tk-12345678",
+        conversationId: 7,
+        run: 2,
+      },
     },
     e(3, [u("[Router]\nUser text")], "pi.user"),
   ]);

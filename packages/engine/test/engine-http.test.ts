@@ -594,7 +594,7 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
           "Ticket failure",
         );
         assert.equal((await client.listInbox(projectId)).inbox.length, 0);
-        assert.ok((await client.getTicket(projectId, draft.id)).ticket.run?.failure);
+        assert.ok((await client.getTicket(projectId, draft.id)).ticket.workers.at(-1)?.failure);
         await waitFor(
           async () =>
             JSON.stringify((await client.listRouterEntries(projectId)).entries).includes(
@@ -616,10 +616,12 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
         });
         assert.notEqual(recovered.conversationId, failed.conversationId);
         await waitFor(
-          async () =>
-            (await client.getTicket(projectId, draft.id)).ticket.report?.text ===
-            "recovered report",
+          async () => (await client.getTicket(projectId, draft.id)).ticket.status === "review",
           "new Worker report",
+        );
+        assert.equal(
+          (await client.getTicketResult(projectId, draft.id, 2)).result.text,
+          "recovered report",
         );
         const failedTranscript = JSON.stringify(
           (await client.listTicketRunEntries(projectId, draft.id, failed.conversationId)).entries,
@@ -680,10 +682,12 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
         });
         assert.notEqual(afterStop.conversationId, interrupted.conversationId);
         await waitFor(
-          async () =>
-            (await client.getTicket(projectId, draft.id)).ticket.report?.text ===
-            "post-stop report",
+          async () => (await client.getTicket(projectId, draft.id)).ticket.status === "review",
           "report from a new Worker after stop",
+        );
+        assert.equal(
+          (await client.getTicketResult(projectId, draft.id, 4)).result.text,
+          "post-stop report",
         );
         assert.equal((await client.listInbox(projectId)).inbox.length, 0);
       },
@@ -755,7 +759,7 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
           content: "Do work",
           target: { kind: "start", title: "Do work", profile: "Balanced" },
         });
-        assert.equal(profiled.run?.profile, "Balanced");
+        assert.equal(profiled.workers[0]?.profile, "Balanced");
         const reasoning = { ...model, modelId: "reasoning" };
         await client.patchSettings({ models: { worker: reasoning } });
         assert.deepEqual(

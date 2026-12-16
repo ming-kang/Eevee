@@ -13,9 +13,9 @@ import {
   describeEvent,
   foldProjectFrame,
   mergeTicketDetail,
-  pruneStripTasks,
   RECENT_TASK_MS,
-  routerStripTasks,
+  recentTasks,
+  routerTaskEvent,
   shortAge,
   stripSummary,
   taskLabel,
@@ -24,13 +24,16 @@ import {
 } from "./project-events-core.ts";
 import {
   appendTaskOutput,
+  applyTaskEvent,
   isActiveTask,
   isFailedTask,
   lastOutputLine,
   mergeTaskList,
   orderTasks,
+  replaceTaskList,
   TASK_TAIL_LIMIT,
   taskElapsed,
+  updateTaskList,
 } from "./worker-tasks-core.ts";
 
 const TICKET = "tk-0a1b2c3d";
@@ -172,7 +175,7 @@ test("a Worker finishing refreshes its tasks and the ticket's newly detached ser
   assert.equal(ticketEventsTouchTasks(reported, "another-ticket"), false);
 });
 
-test("router strip tracks only router tasks, drops ended after a while, and summarizes", () => {
+test("recent task strip derives from authoritative records and summarizes", () => {
   const started = event(1, {
     type: "task.started",
     data: { taskId: "r1", owner: "router", command: "git fetch" },
@@ -184,57 +187,120 @@ test("router strip tracks only router tasks, drops ended after a while, and summ
     conversationId: 11,
     data: { taskId: "t1", owner: "ticket", command: "npm test" },
   });
-  let tasks = routerStripTasks(routerStripTasks([], started, 1000), ticketTask, 1000);
-  assert.deepEqual(
-    tasks.map(({ taskId }) => taskId),
-    ["r1"],
-  );
+  assert.equal(routerTaskEvent(started), true);
+  assert.equal(routerTaskEvent(ticketTask), false);
+  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET, 11), true);
+  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET, 22), false);
+  const active = applyTaskEvent([], started);
+  assert.deepEqual(active, [
+    { id: "r1", command: "git fetch", status: "running", startedAt: 1000 },
+  ]);
   const ended = event(3, {
     type: "task.ended",
     data: { taskId: "r1", owner: "router", status: "completed", exitCode: 0, durationMs: 2000 },
   });
-  tasks = routerStripTasks(tasks, ended, 3000);
-  assert.deepEqual(tasks[0]?.ended, { at: 3000, status: "completed", exitCode: 0 });
-  assert.deepEqual(pruneStripTasks(tasks, 3000 + RECENT_TASK_MS), []);
-  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET, 11), true);
-  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET, 22), false);
-  const running = { taskId: "a", command: "sleep 9", startedAt: 1 };
-  const failed = { ...running, taskId: "c", ended: { at: 3, status: "failed", exitCode: 2 } };
+  const finished = applyTaskEvent(active, ended);
+  assert.deepEqual(finished, [
+    {
+      id: "r1",
+      command: "git fetch",
+      status: "completed",
+      startedAt: 1000,
+      endedAt: 3000,
+      exitCode: 0,
+    },
+  ]);
+  assert.deepEqual(recentTasks(finished, 3000), finished);
+  assert.deepEqual(recentTasks(finished, 3000 + RECENT_TASK_MS), []);
+  assert.deepEqual(recentTasks(active, 3000 + RECENT_TASK_MS), active);
+  const running = { id: "run", command: "sleep 9", status: "running", startedAt: 1 } as const;
+  const failed = {
+    id: "fail",
+    command: "npm test",
+    status: "failed",
+    startedAt: 2,
+    endedAt: 4,
+  } as const;
+  const done = {
+    id: "done",
+    command: "ls",
+    status: "completed",
+    startedAt: 3,
+    endedAt: 5,
+  } as const;
+  assert.deepEqual(
+    recentTasks([done, running, failed], 1000).map(({ id }) => id),
+    ["run", "fail", "done"],
+  );
   assert.deepEqual(stripSummary([running, failed]), { label: "{count} failed", count: 1 });
+  assert.deepEqual(stripSummary([running, done]), { label: "{count} running", count: 1 });
+  assert.deepEqual(stripSummary([done]), { label: "{count} finished", count: 1 });
 });
 
-test("ticket detail merges current status and revision without reassigning Workers or reports", () => {
-  const a = {
+test("live task events survive snapshot gaps and never un-end", () => {
+  const endedBeforeSnapshot = event(5, {
+    type: "task.ended",
+    data: { taskId: "late", owner: "router", status: "failed", exitCode: 2, durationMs: 2000 },
+  });
+  const ended = applyTaskEvent([], endedBeforeSnapshot);
+  assert.deepEqual(ended, [
+    {
+      id: "late",
+      command: "late",
+      status: "failed",
+      startedAt: 3000,
+      endedAt: 5000,
+      exitCode: 2,
+    },
+  ]);
+  const stale = { id: "late", command: "late", status: "running", startedAt: 3000 } as const;
+  assert.deepEqual(mergeTaskList(ended, [stale]), ended);
+  assert.deepEqual(mergeTaskList(ended, []), ended);
+  assert.deepEqual(replaceTaskList(ended, [stale]), ended);
+  assert.deepEqual(replaceTaskList(ended, []), []);
+  const duplicateStart = event(6, {
+    type: "task.started",
+    data: { taskId: "late", owner: "router", command: "late" },
+  });
+  assert.equal(applyTaskEvent(ended, duplicateStart), ended);
+});
+
+test("ticket detail merges current status and revision without reassigning Workers or acceptance", () => {
+  const a: Ticket["workers"][number] = {
     n: 1,
     conversationId: 11,
+    cwd: "/work",
     title: "A title",
     status: "review",
     progress: "A",
+    startedAt: 1,
+    updatedAt: 1,
   };
-  const b = {
+  const b: Ticket["workers"][number] = {
     n: 2,
     conversationId: 22,
+    cwd: "/work",
     title: "B title",
     status: "running",
     progress: "B",
+    startedAt: 2,
+    updatedAt: 2,
   };
-  const detail = {
+  const detail: Ticket = {
     id: TICKET,
     title: "Old title",
+    body: "",
+    todos: [],
     status: "review",
     revision: 3,
     activeTasks: 0,
     failedTasks: 1,
     acceptance: { by: "router", at: 2, specVersion: 1, revision: 3, runs: [1] },
     workers: [a, b],
-    run: { n: 1, conversationId: 11 },
     specVersion: 2,
-    report: {
-      text: "A report",
-      entryRef: { conversationId: 11, entryId: 4 },
-      specVersion: 1,
-    },
-  } as Ticket;
+    createdAt: 1,
+    updatedAt: 1,
+  };
   const summary = {
     ...base.tickets[0],
     title: "Current title",
@@ -243,7 +309,6 @@ test("ticket detail merges current status and revision without reassigning Worke
     revision: 4,
     activeTasks: 2,
     failedTasks: 0,
-    run: { n: 2 },
   } as TicketSummary;
   const merged = mergeTicketDetail(summary, detail);
   assert.equal(merged.title, "Current title");
@@ -252,7 +317,6 @@ test("ticket detail merges current status and revision without reassigning Worke
   assert.equal(merged.activeTasks, 2);
   assert.equal(merged.failedTasks, 0);
   assert.equal(merged.specVersion, 3);
-  assert.equal(merged.report?.specVersion, 1);
   assert.equal(merged.acceptance, undefined);
   assert.equal(
     mergeTicketDetail({ ...summary, status: "done", acceptance: detail.acceptance }, merged)
@@ -260,8 +324,6 @@ test("ticket detail merges current status and revision without reassigning Worke
     detail.acceptance,
   );
   assert.equal(merged.workers, detail.workers);
-  assert.equal(merged.report, detail.report);
-  assert.equal(merged.run, detail.run);
 });
 
 test("report description events describe live updates without touching the original text", () => {
@@ -308,6 +370,11 @@ test("worker tasks: timers, bounded tail, failed-first ordering, and refresh nev
   const ended = { id: "a", command: "x", status: "completed", startedAt: 1, endedAt: 2 } as const;
   const stale = { id: "a", command: "x", status: "running", startedAt: 1 } as const;
   assert.deepEqual(mergeTaskList([ended], [stale]), [ended]);
+  assert.deepEqual(replaceTaskList([ended], [stale]), [ended]);
+  assert.deepEqual(replaceTaskList([ended], []), []);
+  assert.deepEqual(updateTaskList([ended], stale), [ended]);
+  const running = { id: "a", command: "x", status: "running", startedAt: 1 } as const;
+  assert.deepEqual(updateTaskList([running], ended), [ended]);
 });
 
 test("timeline task and run targets retain their actual Worker identity", () => {

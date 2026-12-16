@@ -1,16 +1,10 @@
 import type { TaskOwner } from "@eevee/protocol/client";
 import { ChevronRight, SquareTerminal } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
-import { api } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
-import { useNow, useProjectSignal } from "./project-events.tsx";
-import {
-  pruneStripTasks,
-  routerStripTasks,
-  type StripTask,
-  seedStripTasks,
-  stripSummary,
-} from "./project-events-core.ts";
+import { useNow } from "./project-events.tsx";
+import { recentTasks, stripSummary } from "./project-events-core.ts";
+import { useTaskList } from "./task-list.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 const ROUTER_OWNER: TaskOwner = { kind: "router" };
@@ -24,31 +18,14 @@ export function RouterTaskStrip({
   focus?: { readonly taskId: string; readonly at: number };
 }) {
   const { t } = useI18n();
-  const [tasks, setTasks] = useState<StripTask[]>([]);
   const [open, setOpen] = useState(false);
   const now = useNow(PRUNE_TICK_MS);
   const listId = useId();
-  useEffect(() => {
-    const controller = new AbortController();
-    api.listTasks(projectId, ROUTER_OWNER, { signal: controller.signal }).then(
-      (result) => {
-        if (!controller.signal.aborted)
-          setTasks((current) => seedStripTasks(current, result.tasks, Date.now()));
-      },
-      () => {},
-    );
-    return () => controller.abort();
-  }, [projectId]);
-  useProjectSignal((signal) => {
-    if (signal.type === "event") {
-      const { event } = signal;
-      setTasks((current) => routerStripTasks(current, event, Date.now()));
-    }
-  });
+  const taskList = useTaskList({ projectId, owner: ROUTER_OWNER });
   useEffect(() => {
     if (focus) setOpen(true);
   }, [focus]);
-  const visible = useMemo(() => pruneStripTasks(tasks, now), [tasks, now]);
+  const visible = useMemo(() => recentTasks(taskList.tasks, now), [taskList.tasks, now]);
   if (!visible.length && !focus) return null;
   const summary = stripSummary(visible);
   const latest = visible.at(-1);
@@ -73,7 +50,12 @@ export function RouterTaskStrip({
       </button>
       {open && (
         <div id={listId}>
-          <RunTasks projectId={projectId} owner={ROUTER_OWNER} focusTask={focus} />
+          <RunTasks
+            projectId={projectId}
+            owner={ROUTER_OWNER}
+            focusTask={focus}
+            taskList={taskList}
+          />
         </div>
       )}
     </section>

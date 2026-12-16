@@ -26,11 +26,12 @@ export const ticketLabel = (ticket: Ticket) => {
     ticket.activeTasks > 0
       ? ` | ${ticket.activeTasks} task${ticket.activeTasks === 1 ? "" : "s"} running`
       : "";
+  const worker = ticket.workers[0];
   const run =
     ticket.workers.length > 1
       ? ` | ${ticket.workers.length} Workers`
-      : ticket.run
-        ? ` | Worker ${ticket.run.conversationId} · run ${ticket.run.n}`
+      : worker
+        ? ` | Worker ${worker.conversationId} · run ${worker.n}`
         : "";
   const unresolved = ticket.workers.filter(
     (w) =>

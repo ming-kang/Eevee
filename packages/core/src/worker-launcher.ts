@@ -6,7 +6,7 @@ import { ProjectError } from "./errors.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
 import { resolveWorkerCompactionSettings } from "./role-config.ts";
-import { buildWorkerAgent } from "./roles.ts";
+import { buildRoleAgent, roleTools } from "./roles.ts";
 import { resolveWorkerModelChoice, type WorkerModelChoice } from "./worker-profile.ts";
 
 export type AssertReadyFn = (
@@ -83,17 +83,19 @@ export class WorkerLauncher {
       ...(choice.model === undefined ? {} : { model: choice.model }),
     });
     const compaction = this.workerCompaction(choice.model);
+    const tools = roleTools("worker", {
+      snapshot: this.#deps.registry.snapshot(),
+      mcp: this.#deps.mcp,
+      toolPolicy: config.toolPolicy,
+    });
     return {
       cwd,
       ...(choice.profileId === undefined ? {} : { profileId: choice.profileId }),
       ...(choice.model === undefined ? {} : { model: choice.model }),
-      agent: buildWorkerAgent({
-        snapshot: this.#deps.registry.snapshot(),
-        mcp: this.#deps.mcp,
+      agent: buildRoleAgent(tools, {
         ...(choice.model === undefined ? {} : { model: choice.model }),
         ...(compaction == null ? {} : { compaction }),
         cwd,
-        ...(config.toolPolicy === undefined ? {} : { toolPolicy: config.toolPolicy }),
       }),
     };
   }

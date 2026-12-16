@@ -2,7 +2,6 @@ import { readFile, rm } from "node:fs/promises";
 import { clampThinkingLevel, type Models } from "@earendil-works/pi-ai";
 import { isEnoent, withFileLock, writeFileAtomic } from "@eevee/agent";
 import {
-  composeProviders,
   type ModelRuntime,
   ModelsConfigError,
   parseModelsConfig,
@@ -343,14 +342,6 @@ export async function importEngineConfig(
         }
       }
       restoredModelsConfig = restoreModelsConfig(bundle.modelsConfig, existingModelsConfig);
-      try {
-        composeProviders(restoredModelsConfig, { env: deps.env });
-      } catch (error) {
-        if (error instanceof ModelsConfigError || error instanceof Error) {
-          throw new EngineError(400, "invalid_models_config", error.message);
-        }
-        throw error;
-      }
     }
 
     let modelsWritten = false;
@@ -368,12 +359,16 @@ export async function importEngineConfig(
 
     try {
       if (restoredModelsConfig !== undefined) {
-        await writeModelsJsonFile(deps.layout.modelsFile, restoredModelsConfig);
+        const prepared = await writeModelsJsonFile(deps.layout.modelsFile, restoredModelsConfig, {
+          env: deps.env,
+        });
         modelsWritten = true;
-        await deps.modelRuntime.reload();
+        await deps.modelRuntime.applyPreparedConfig(prepared);
       }
     } catch (error) {
       await rollbackModels().catch(() => undefined);
+      if (error instanceof ModelsConfigError)
+        throw new EngineError(400, "invalid_models_config", error.message);
       throw error;
     }
 

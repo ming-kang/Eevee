@@ -134,7 +134,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     runs: [1],
     conclusion: "Checked the final copy.",
   });
-  assert.equal(first.report?.text, "Layout notes.");
+  assert.equal((await p.tickets.result(ticketId, 2)).text, "Layout notes.");
   await assert.rejects(p.tickets.update(ticketId, { body: "Different work." }), /Continue/);
   const inspection = await ask("Inspect.");
   assert.match(inspection, /Accepted by router.*spec v1.*runs? 1.*Checked the final copy/i);
@@ -154,7 +154,8 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   assert.equal(current.specVersion, 2);
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
   assert.match(opening, /spec v1.*current v2/);
-  assert.match(opening, /run 2, review, history/);
+  assert.doesNotMatch(opening, /run [12],/);
+  assert.match(opening, /run 3, review/);
   assert.match(await ask("Inspect."), /Previous acceptance.*runs? 1.*Checked the final copy/i);
   const accept = (runs: number[], rechecked?: boolean) =>
     p.tickets.update(ticketId, {
@@ -208,7 +209,7 @@ test("completion checks the exact revision and readable evidence before touching
   const before = await p.tickets.get(id);
   const done = { status: "done", expectedRevision: before.revision } as const;
   const close = { ...done, acceptance: { runs: [1] } };
-  const invalid: UpdateTicketRequest[] = [
+  const invalid = [
     { status: "done", acceptance: { runs: [1] } },
     done,
     { acceptance: { runs: [1] } },
@@ -219,7 +220,9 @@ test("completion checks the exact revision and readable evidence before touching
     { ...done, acceptance: { runs: [1], conclusion: "x".repeat(501) } },
   ];
   for (const input of invalid)
-    await assert.rejects(p.tickets.update(id, input), { code: "invalid_message" });
+    await assert.rejects(p.tickets.update(id, input as UpdateTicketRequest), {
+      code: "invalid_message",
+    });
   assert.deepEqual(await p.tickets.get(id), before);
   await p.tickets.send(id, { kind: "start", title: "Revision" }, "Another run.");
   await waitFor(() => isProjectQuiet(p), "second");

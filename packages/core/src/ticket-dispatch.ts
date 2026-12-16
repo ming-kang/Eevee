@@ -114,6 +114,7 @@ async function startWorker(
   const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
   await configure(tx, conversation.id, plan.agent);
   const worker: StoredWorker = {
+    activeTasks: 0,
     n: (latestDispatch(ticket)?.n ?? 0) + 1,
     status: "running",
     title: target.title,
@@ -128,7 +129,6 @@ async function startWorker(
   ticket.workers.push(worker);
   ticket.status = "running";
   delete ticket.wholeStopRequested;
-  delete ticket.report;
   delete ticket.acceptance;
   return worker;
 }

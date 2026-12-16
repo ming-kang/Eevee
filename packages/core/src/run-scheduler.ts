@@ -109,6 +109,7 @@ export class RunScheduler {
     const board = await this.#harness.snapshot(TicketsDoc, this.#context);
     const runs: ScheduledRun[] = [];
     for (const ticket of board?.tickets ?? []) {
+      if (ticket.status !== "running" && ticket.status !== "stopping") continue;
       if (
         ticket.status === "stopping" &&
         ticket.wholeStopRequested &&

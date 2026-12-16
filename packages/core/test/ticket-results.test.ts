@@ -54,8 +54,10 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
     prompt: "write a.ts",
   });
   await waitFor(() => isProjectQuiet(project), "report A");
-  const first = (await project.tickets.get(id)).report;
-  assert.equal(first?.text, "Finished A.");
+  const ticket = await project.tickets.get(id);
+  assert.ok(!("report" in ticket) && !("run" in ticket));
+  const first = await project.tickets.result(id, 1);
+  assert.equal(first.text, "Finished A.");
   await project.tickets.send(id, { kind: "start", title: "Phase B" }, "write b.ts");
   assert.equal((await project.tickets.result(id, 1)).text, first.text);
   await waitFor(() => isProjectQuiet(project), "report B");
@@ -73,7 +75,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
       {
         type: "run.ended",
         ticketId: id,
-        conversationId: first.entryRef.conversationId,
+        conversationId: reportRef.conversationId,
         run: 1,
         data: { outcome: "review", durationMs: 1, reportRef },
       },
@@ -156,7 +158,7 @@ test("an unavailable or mismatched original never substitutes another report", a
     const result = await project.tickets.result(first.id, 1);
     assert.equal(result.text, undefined);
     assert.equal(result.outcome, "review");
-    assert.equal((await project.tickets.get(first.id)).report?.text, "Delivered.");
+    assert.equal("report" in (await project.tickets.get(first.id)), false);
   }
 });
 
@@ -274,7 +276,7 @@ test("accepting active work is refused and explicit stops record interruptions o
   await project.tickets.update(other.id, {
     status: "stopped",
     conversationId: other.conversationId,
-    run: other.run.n,
+    run: other.worker.n,
   });
   await assert.rejects(project.tickets.update(first.id, { status: "done" }), {
     code: "ticket_busy",

@@ -10,13 +10,7 @@ import {
   ResetEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import {
-  parseFilePart,
-  parseNoticeData,
-  ticketReportHeading,
-  ticketReportParts,
-  workerMessagePrefix,
-} from "@eevee/protocol";
+import { parseFilePart, parseNoticeData } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND, RouterDispatchEntry } from "../docs.ts";
 import type { MemoryEvent, MemoryIndex } from "./records.ts";
 
@@ -43,8 +37,6 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
   const notice = parseNoticeData(entry.data);
   if (!notice) return [];
   if (notice.type === "ticket_message") {
-    const text = userText(message.content);
-    const prefix = workerMessagePrefix(notice.ticketId, notice.conversationId, notice.run);
     return [
       {
         ...base,
@@ -52,7 +44,7 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
         ticketId: notice.ticketId,
         conversationId: notice.conversationId,
         run: notice.run,
-        text: text.startsWith(prefix) ? text.slice(prefix.length) : text,
+        text: notice.body,
       },
     ];
   }
@@ -67,8 +59,7 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
       },
     ];
   }
-  const reports = notice.type === "ticket_report" ? [notice] : notice.reports;
-  return ticketReportParts(reports, message.content).map(({ report, text }) => {
+  return notice.reports.map((report) => {
     const { status, conversationId, answerEntryId, ticketId } = report;
     return {
       ...base,
@@ -77,7 +68,7 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
       conversationId,
       run: report.run,
       report: { status, conversationId, answerEntryId },
-      text: text || `${ticketReportHeading(report)} (report unavailable)`,
+      text: report.body || status,
     };
   });
 }

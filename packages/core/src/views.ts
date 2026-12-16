@@ -17,7 +17,7 @@ import {
   type RunFailureSummary,
   summarizeTicket,
 } from "@eevee/protocol";
-import { readInboxItems, readProjectIndex } from "./docs.ts";
+import { readInboxItems } from "./docs.ts";
 import { EventsDoc, readLatestSeq } from "./events.ts";
 import { listTickets } from "./ticket-ops.ts";
 import { listTodaySummaries } from "./today-ops.ts";
@@ -78,12 +78,11 @@ export async function readProjectSnapshot(
 ): Promise<ProjectState> {
   for (let attempt = 1; ; attempt++) {
     const seq = await readLatestSeq(reader, context);
-    const index = await readProjectIndex(reader, context);
     const [router, today, tickets, inbox] = await Promise.all([
       readRouterSummary(reader, context),
       listTodaySummaries(reader, context),
       listTickets(reader, context),
-      readInboxItems(reader, context, index),
+      readInboxItems(reader, context),
     ]);
     const streams = await Promise.all(
       tickets.map((ticket) => reader.snapshot(EventsDoc, `ticket:${ticket.id}`, context)),

@@ -11,46 +11,41 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
+  formatReportId,
   type NoticeData,
   parseNoticeData,
-  REPORT_BLOCK_SEPARATOR,
-  ticketReportHeading,
-  ticketReportParts,
+  reportSpecLabel,
+  type TicketReportNoticeData,
 } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "./docs.ts";
 import { RouterOutboxDoc } from "./events.ts";
 
-export function ticketReportContent(parts: readonly string[]): UserMessage["content"] {
-  return parts.length === 1
-    ? (parts[0] ?? "")
-    : parts.map((text, index) => ({
-        type: "text",
-        text: index === parts.length - 1 ? text : text + REPORT_BLOCK_SEPARATOR,
-      }));
-}
+import { formatEditedPaths } from "./worker-report.ts";
 
-type ReportPart = ReturnType<typeof ticketReportParts>[number];
-type WorkerSource = { ticketId: string; conversationId: number; run: number };
+type WorkerSource = Pick<TicketReportNoticeData, "ticketId" | "conversationId" | "run">;
 export type TicketNoticeScope = "all" | "deleted" | Pick<WorkerSource, "conversationId" | "run">;
 
-export function ticketReportNotice(parts: readonly ReportPart[]) {
-  const first = parts[0];
-  if (!first) throw new Error("A report notice needs at least one result.");
-  const data =
-    parts.length === 1
-      ? first.report
-      : { type: "ticket_reports" as const, reports: parts.map((part) => part.report) };
-  const content = ticketReportContent(
-    parts.map(
-      ({ report, text }) => text || `${ticketReportHeading(report)} See the Ticket for its report.`,
-    ),
-  );
-  return { data, content };
+function formatReport(report: TicketReportNoticeData): string {
+  const { ticketId, status, title, conversationId, run, specVersion, body } = report;
+  const spec =
+    specVersion === undefined ? "" : `; ${reportSpecLabel(specVersion, report.currentSpecVersion)}`;
+  const id = report.answerEntryId === undefined ? "" : `, ${formatReportId(run)}`;
+  const heading = `Ticket ${ticketId} [${status}] ${title} (Worker ${conversationId}, run ${run}${id}${spec}):`;
+  if (status === "stopped") return `${heading} stopped by the user from the board.`;
+  if (status === "failed") return `${heading} ${body}`;
+  return [heading, body, formatEditedPaths(report.editedPaths)].filter(Boolean).join("\n\n");
+}
+
+export function ticketReportNotice(reports: TicketReportNoticeData[]) {
+  return {
+    data: { type: "ticket_reports" as const, reports },
+    content: reports.map(formatReport).join("\n\n---\n\n"),
+  };
 }
 
 async function editQueuedNotices(
   tx: Tx,
-  edit: (part: ReportPart) => ReportPart | undefined,
+  edit: (report: TicketReportNoticeData) => TicketReportNoticeData | undefined,
   withdrawMessage?: (source: WorkerSource) => boolean,
 ): Promise<SubmissionId[]> {
   const queued = await tx.doc(InboxDoc, ROOT_CONVERSATION_ID);
@@ -62,12 +57,10 @@ async function editQueuedNotices(
     const notice = parseNoticeData(item.entry.data);
     if (notice?.type === "ticket_message") {
       if (!withdrawMessage?.(notice)) continue;
-    } else if (notice?.type === "ticket_report" || notice?.type === "ticket_reports") {
-      const reports = notice.type === "ticket_report" ? [notice] : notice.reports;
-      const parts = ticketReportParts(reports, item.content);
-      const updated = parts.map(edit);
-      if (updated.every((part, index) => part === parts[index])) continue;
-      const kept = updated.filter((part) => part !== undefined);
+    } else if (notice?.type === "ticket_reports") {
+      const updated = notice.reports.map(edit);
+      if (updated.every((report, index) => report === notice.reports[index])) continue;
+      const kept = updated.filter((report) => report !== undefined);
       if (kept.length) {
         const { data, content } = ticketReportNotice(kept);
         item.entry.data = data;
@@ -95,7 +88,7 @@ export async function invalidateTicketReportsInTx(
     const item = buffered.pending[i];
     if (item && matches(item)) buffered.pending.splice(i, 1);
   }
-  return editQueuedNotices(tx, (part) => (matches(part.report) ? undefined : part), matches);
+  return editQueuedNotices(tx, (report) => (matches(report) ? undefined : report), matches);
 }
 
 export async function refreshQueuedReportSpecs(
@@ -103,29 +96,19 @@ export async function refreshQueuedReportSpecs(
   ticketId: string,
   currentSpecVersion: number,
 ): Promise<void> {
-  await editQueuedNotices(tx, (part) => {
-    const { report, text } = part;
-    if (
-      report.ticketId !== ticketId ||
-      report.specVersion === undefined ||
-      report.currentSpecVersion === currentSpecVersion
-    )
-      return part;
-    const next = { ...report, currentSpecVersion };
-    const header = ticketReportHeading(report);
-    const body = text.startsWith(header)
-      ? text.slice(header.length)
-      : " See the Ticket for its report.";
-    return { report: next, text: ticketReportHeading(next) + body };
-  });
+  await editQueuedNotices(tx, (report) =>
+    report.ticketId === ticketId &&
+    report.specVersion !== undefined &&
+    report.currentSpecVersion !== currentSpecVersion
+      ? { ...report, currentSpecVersion }
+      : report,
+  );
 }
 
 function backgroundNotice(data: NoticeData | undefined): boolean {
   switch (data?.type) {
     case "ticket_message":
       return true;
-    case "ticket_report":
-      return data.status !== "stopped";
     case "ticket_reports":
       return data.reports.every((report) => report.status !== "stopped");
     default:

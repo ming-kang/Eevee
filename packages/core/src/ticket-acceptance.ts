@@ -1,10 +1,8 @@
 import type { Tx } from "@earendil-works/pi-durable";
-import {
-  type TicketAcceptance,
-  type TicketAcceptanceInput,
-  TicketAcceptanceInputSchema,
-  type UpdateTicketRequest,
-  validateWithSchema,
+import type {
+  CompleteTicketRequest,
+  TicketAcceptance,
+  TicketAcceptanceInput,
 } from "@eevee/protocol";
 import type { StoredTicket, TicketCloser } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -12,24 +10,11 @@ import type { TicketEventDraft } from "./events.ts";
 import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
 
-export function checkCompletionRequest(
+export function isCompletionReplay(
   ticket: StoredTicket,
-  input: UpdateTicketRequest,
+  { status, expectedRevision, acceptance }: CompleteTicketRequest,
   by: TicketCloser,
 ): boolean {
-  if (input.status !== "done") {
-    if (input.acceptance !== undefined)
-      throw new ProjectError("invalid_message", "acceptance requires status=done.");
-    return false;
-  }
-  const { status, expectedRevision, acceptance, ...edits } = input;
-  if (Object.values(edits).some((value) => value !== undefined))
-    throw new ProjectError("invalid_message", "Update the Ticket separately before accepting it.");
-  if (acceptance !== undefined && !validateWithSchema(TicketAcceptanceInputSchema, acceptance).ok)
-    throw new ProjectError(
-      "invalid_message",
-      "Provide 1–100 report runs and at most 500 characters of conclusion.",
-    );
   if (
     ticket.status !== status ||
     expectedRevision !== ticket.revision - 1 ||
@@ -82,7 +67,7 @@ async function verifyEvidence(
 export async function completeTicketInTx(
   tx: Tx,
   ticket: StoredTicket,
-  input: UpdateTicketRequest,
+  input: CompleteTicketRequest,
   by: TicketCloser,
   now: number,
 ): Promise<TicketEventDraft[]> {

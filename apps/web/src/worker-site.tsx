@@ -7,6 +7,7 @@ import { isStopShortcut } from "./composer-gates.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
+import { useTaskList } from "./task-list.ts";
 import { TicketComposer } from "./ticket-composer.tsx";
 import { RunProfile, TicketProfilePicker } from "./ticket-profile.tsx";
 import { reportRecordView } from "./ticket-results-core.ts";
@@ -52,6 +53,7 @@ function Execution({
     [attempt, projectId, ticketId, conversationId],
   );
   const live = useConversation(connect, !inactive && !record);
+  const taskList = useTaskList({ projectId, owner, enabled: !inactive && !record });
   const entries = useCallback(
     (maxEntryId: number, signal?: AbortSignal) =>
       api.listTicketRunEntries(projectId, ticketId, conversationId, {
@@ -91,7 +93,13 @@ function Execution({
           </button>
         )}
         {!record && (
-          <RunTasks projectId={projectId} owner={owner} focusTask={task} enabled={!inactive} />
+          <RunTasks
+            projectId={projectId}
+            owner={owner}
+            taskList={taskList}
+            focusTask={task}
+            enabled={!inactive}
+          />
         )}
         {view === null ? (
           <p className="ticket-result-unavailable">
@@ -269,7 +277,7 @@ export function TicketSession(props: SessionProps) {
       ) : worker ? (
         <PanelBoundary resetKeys={[worker.conversationId, record]}>
           <Execution
-            key={`${worker.conversationId}:${record}`}
+            key={`${projectId}:${worker.conversationId}:${record}`}
             {...props}
             worker={worker}
             defaultWorkerModel={profile?.model ?? defaultWorkerModel}

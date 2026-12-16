@@ -40,18 +40,20 @@ const worker = (
     updatedAt: conversationId,
   }) as TicketWorker;
 
-const ticket = (workers: TicketWorker[], status: Ticket["status"], recent = 22) =>
-  ({
-    workers,
-    status,
-    specVersion: 1,
-    run: {
-      n: workers.find((item) => item.conversationId === recent)?.n ?? 2,
-      conversationId: recent,
-    },
-    activeTasks: 0,
-    revision: 7,
-  }) as Ticket;
+const ticket = (workers: TicketWorker[], status: Ticket["status"]): Ticket => ({
+  id: "tk-00000001",
+  title: "Ticket",
+  body: "",
+  todos: [],
+  workers,
+  status,
+  specVersion: 1,
+  activeTasks: 0,
+  failedTasks: 0,
+  revision: 7,
+  createdAt: 1,
+  updatedAt: 1,
+});
 
 function storage() {
   const values = new Map<string, string>();
@@ -93,7 +95,7 @@ test("concurrent Workers can be started, steered, and stopped independently", ()
   const a = worker(11, "Input stability", "review", 1);
   const b = worker(22, "Narrow screens", "running", 2);
   const c = worker(33, "Protocol checks", "running", 3);
-  const current = ticket([a, b, c], "running", 33);
+  const current = ticket([a, b, c], "running");
   assert.equal(selectedTicketWorker(current.workers, { kind: "worker", conversationId: 11 }), a);
   assert.equal(selectedTicketWorker(current.workers, { kind: "worker", conversationId: 22 }), b);
   assert.equal(selectedTicketWorker(current.workers, { kind: "router" }), undefined);
@@ -120,13 +122,13 @@ test("only running Workers accept messages; missing, stopping, and ended Workers
   const stopping = worker(11, "Stopping", "stopping", 1);
   const idle = worker(22, "Idle", "failed", 2);
   const running = worker(33, "Running", "running", 3);
-  const current = ticket([stopping, idle, running], "running", 33);
+  const current = ticket([stopping, idle, running], "running");
   assert.equal(workerSendBlock(current, { kind: "router" }), undefined);
   assert.equal(workerSendBlock(current, { kind: "new" }), undefined);
   assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 11 }), "worker-stopping");
   assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 22 }), "worker-ended");
   assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 33 }), undefined);
-  const wholeTicket = ticket([stopping, idle, running], "stopping", 33);
+  const wholeTicket = ticket([stopping, idle, running], "stopping");
   assert.equal(workerSendBlock(wholeTicket, { kind: "router" }), undefined);
   assert.equal(workerSendBlock(wholeTicket, { kind: "new" }), "ticket-stopping");
   assert.equal(
@@ -154,7 +156,7 @@ test("finished and already stopping Workers cannot be stopped again", () => {
 
 test("a stale summary cannot retarget stops or reopen a finished Worker", () => {
   const old = worker(11, "First", "review", 1);
-  const stale = ticket([old], "running", 11);
+  const stale = ticket([old], "running");
   const recipient = { kind: "worker", conversationId: 11 } as const;
   assert.equal(stoppableTicketWorker(stale, recipient), undefined);
   assert.equal(workerStopRequest(stale, recipient), undefined);
@@ -166,7 +168,7 @@ test("overall details list only active Workers with their own progress or status
   const a = { ...worker(11, "Input", "review", 1), progress: "A progress" };
   const b = { ...worker(22, "Narrow screens", "running", 2), progress: "B progress" };
   const c = worker(33, "Stopping", "stopping", 3);
-  const current = ticket([a, b, c], "running", 22);
+  const current = ticket([a, b, c], "running");
   const progress = [
     { run: 2, conversationId: 22, title: b.title, progress: "B progress" },
     { run: 3, conversationId: 33, title: c.title },
@@ -186,7 +188,7 @@ test("overall details list only active Workers with their own progress or status
 });
 
 test("whole Ticket stops carry the displayed revision and never reuse a Worker target", () => {
-  const current = ticket([worker(11, "A", "running", 1)], "running", 11);
+  const current = ticket([worker(11, "A", "running", 1)], "running");
   assert.deepEqual(ticketStopRequest(current), {
     status: "stopped",
     allWorkers: true,

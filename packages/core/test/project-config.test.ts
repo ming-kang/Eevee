@@ -117,7 +117,7 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
     await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(secondSystem.includes("dir2-workspace-instructions-marker"));
     const started = await startTicket(fixture.project, { title: "mover", prompt: "mover-task" });
-    assert.equal(started.run.cwd, resolve(dir2));
+    assert.equal(started.worker.cwd, resolve(dir2));
     await waitFor(
       async () => (await fixture.project.tickets.get(started.id)).status === "review",
       "Worker report",
@@ -143,9 +143,10 @@ async function renderAgentSections(project: ProjectHandle, conversation: Convers
 
 const toolNames = (agent: Agent): string[] => agent.tools.map((tool) => tool.name);
 
-test("live tool policy reconfigures existing Workers, prompts, and newly dispatched Workers", async () => {
+test("live tool policy reconfigures queued Workers, prompts, and newly dispatched Workers", async () => {
   const fixture = await openTestProject({
     prefix: "eevee-core-tool-policy-",
+    config: { limits: { maxActiveWorkers: 0 } },
     setup: async (dir) => {
       await mkdir(join(dir, ".agents", "skills", "demo"), { recursive: true });
       await writeFile(

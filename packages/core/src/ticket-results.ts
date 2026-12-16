@@ -15,12 +15,11 @@ import {
   REPORT_DESCRIPTION_CHARS,
   REPORT_PREVIEW_CHARS,
   ReportDescriptionSchema,
-  type RunOutcome,
+  type RunFailureSummary,
   TICKET_RESULT_PAGE_SIZE,
   type TicketAcceptance,
   type TicketAcceptancesQuery,
   type TicketAcceptancesResponse,
-  type TicketReport,
   type TicketResult,
   type TicketResultSummary,
   type TicketResultsQuery,
@@ -31,7 +30,6 @@ import { type StoredTicket, type StoredWorker, TicketsDoc, type WorkerRunState }
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type TicketEventDraft } from "./events.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
-import { latestDispatch } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
 type StoredResult = Omit<TicketResult, "text" | "editedCount" | "reportId">;
@@ -48,27 +46,40 @@ export const TicketResultsDoc = defineDocFamily<
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
 });
 
+export type WorkerResult =
+  | { outcome: "review" | "blocked"; text: string; entryId: number }
+  | { outcome: "failed"; failure: RunFailureSummary }
+  | { outcome: "stopped" };
+
 export async function settleTicketRunInTx(
   tx: Tx,
   ticket: StoredTicket,
   run: StoredWorker,
   state: WorkerRunState,
   at: number,
-  outcome: RunOutcome,
-  report?: TicketReport,
+  result: WorkerResult,
 ): Promise<TicketEventDraft> {
   const by = state.stopBy;
   const doc = await tx.doc(TicketResultsDoc, ticket.id, null);
   if (run.status !== "running" && run.status !== "stopping")
     throw new ProjectError("ticket_busy", "Worker already settled.");
   const conversationId = run.conversationId as ConversationId;
-  let editedPaths = report?.editedPaths ?? state.editedPaths ?? [];
-  if (!report && state.runStartedAt !== undefined) {
+  const { outcome } = result;
+  const delivered = "text" in result;
+  if (delivered) {
+    if (state.specVersionRead === undefined)
+      throw new Error("A Worker cannot report before receiving a Ticket brief.");
+    run.reportSpecVersion = state.specVersionRead;
+  }
+  if (outcome === "failed") run.failure = { ...result.failure };
+  const entryRef = delivered ? { conversationId, entryId: result.entryId } : undefined;
+  const preview = delivered ? clipText(result.text, REPORT_PREVIEW_CHARS) : undefined;
+  let editedPaths = state.editedPaths ?? [];
+  if (!delivered && state.runStartedAt !== undefined) {
     editedPaths = await readWorkerEdits((cursor) =>
       tx.scanEntries({ conversationId, order: "ascending" }, 64, cursor),
     );
   }
-  const preview = report && clipText(report.text, REPORT_PREVIEW_CHARS);
   const durationMs = Math.max(0, at - (state.runStartedAt ?? at));
   const next = doc.results.findLastIndex((row) => row.run < run.n) + 1;
   doc.results.splice(next, 0, {
@@ -78,15 +89,11 @@ export async function settleTicketRunInTx(
     at,
     outcome,
     editedPaths: [...editedPaths],
-    ...((report || state.runStartedAt !== undefined) &&
+    ...((delivered || state.runStartedAt !== undefined) &&
       state.specVersionRead !== undefined && { specVersion: state.specVersionRead }),
-    ...(report && { entryRef: { ...report.entryRef }, preview }),
+    ...(entryRef && { entryRef, preview }),
     ...(run.failure && { failure: { ...run.failure } }),
   });
-  if (report) {
-    run.reportSpecVersion = report.specVersion;
-    if (latestDispatch(ticket)?.n === run.n) ticket.report = report;
-  }
   run.updatedAt = at;
   run.status = outcome;
   delete state.pendingPrompt;
@@ -106,7 +113,7 @@ export async function settleTicketRunInTx(
       durationMs,
       editedCount: editedPaths.length,
       ...(outcome === "stopped" && by !== undefined && { by }),
-      ...(report && { preview, reportRef: { ...report.entryRef } }),
+      ...(entryRef && { preview, reportRef: { ...entryRef } }),
       ...run.failure,
     },
   };

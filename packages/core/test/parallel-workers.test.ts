@@ -93,14 +93,13 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
   const first = await tickets.result(id, a.run);
   const second = await tickets.result(id, b.run);
   assert.equal(first.text, "Report: Only A");
-  assert.equal((await tickets.get(id)).report?.text, "Report: B");
+  assert.equal((await tickets.get(id)).workers.at(-1)?.conversationId, b.conversationId);
   assert.deepEqual(first.editedPaths, ["A.ts"]);
   assert.deepEqual(second.editedPaths, ["B.ts"]);
   const entries = await project.router.entries({ order: "ascending" }, 100);
   const reports = entries.items.flatMap((entry) => {
     const notice = parseNoticeData(entry.data);
-    if (notice?.type === "ticket_reports") return notice.reports;
-    return notice?.type === "ticket_report" ? [notice] : [];
+    return notice?.type === "ticket_reports" ? notice.reports : [];
   });
   assert.deepEqual(
     reports.map((r) => [r.run, r.conversationId, r.answerEntryId, r.editedPaths]),
@@ -253,7 +252,9 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
   );
   assert.deepEqual(started, ["A"]);
   await assert.rejects(tickets.update(id, { status: "done" }), { code: "ticket_busy" });
-  await assert.rejects(tickets.update(id, { status: "stopped" }), { code: "invalid_message" });
+  await assert.rejects(tickets.update(id, { status: "stopped" } as never), {
+    code: "invalid_message",
+  });
   await assert.rejects(
     tickets.update(id, { status: "stopped", conversationId: a.conversationId, run: b.run }),
     { code: "ticket_busy" },
@@ -341,7 +342,7 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
   assert.deepEqual(startedIds, new Set(split.workers.map((worker) => worker.conversationId)));
   layoutId = split.workers.find((worker) => worker.title === "Check layout")?.conversationId ?? 0;
   const steered = await request("Steer the layout check.");
-  assert.equal(steered.run?.n, 2);
+  assert.equal(steered.workers.at(-1)?.n, 2);
   assert.equal(steered.workers.length, 2);
   const partial = await request("Stop the copy check.");
   assert.match(listing, /\[running\] Check layout/);

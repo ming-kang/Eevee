@@ -10,6 +10,7 @@ import {
   opt,
   type Static,
   str,
+  union,
 } from "@earendil-works/pi-schema";
 import {
   ActorSchema,
@@ -36,9 +37,6 @@ export const TICKET_STATUSES = [
 ] as const;
 export const TicketStatusSchema = oneOf(TICKET_STATUSES);
 export type TicketStatus = Static<typeof TicketStatusSchema>;
-
-export const TicketCloseStatusSchema = oneOf(["stopped", "done"]);
-export type TicketCloseStatus = Static<typeof TicketCloseStatusSchema>;
 
 export const TicketTodoIdSchema = str({ pattern: "^t[1-9][0-9]*$" });
 export type TicketTodoId = Static<typeof TicketTodoIdSchema>;
@@ -96,15 +94,6 @@ export const TicketAcceptancesResponseSchema = obj({
 });
 export type TicketAcceptancesResponse = Static<typeof TicketAcceptancesResponseSchema>;
 
-export const TicketReportSchema = obj({
-  specVersion: int({ minimum: 1 }),
-  text: str(),
-  editedPaths: arr(str()),
-  entryRef: EntryRefSchema,
-  at: num(),
-});
-export type TicketReport = Static<typeof TicketReportSchema>;
-
 export const REPORT_DESCRIPTION_CHARS = 280;
 export const ReportDescriptionSchema = str({
   maxLength: REPORT_DESCRIPTION_CHARS,
@@ -148,7 +137,7 @@ export type TicketResultsResponse = Static<typeof TicketResultsResponseSchema>;
 export const TicketResultResponseSchema = obj({ result: TicketResultSchema });
 export type TicketResultResponse = Static<typeof TicketResultResponseSchema>;
 
-const ticketRunFields = {
+export const TicketWorkerSchema = obj({
   n: int({ minimum: 1 }),
   conversationId: int({ minimum: 1 }),
   cwd: str({ minLength: 1 }),
@@ -157,12 +146,6 @@ const ticketRunFields = {
   failure: opt(RunFailureSummarySchema),
   startedAt: num(),
   updatedAt: num(),
-};
-export const TicketRunSchema = obj(ticketRunFields);
-export type TicketRun = Static<typeof TicketRunSchema>;
-
-export const TicketWorkerSchema = obj({
-  ...ticketRunFields,
   title: WorkerTitleSchema,
   history: opt(WorkerHistorySchema),
   progress: opt(str()),
@@ -189,10 +172,8 @@ export const TicketSchema = obj({
   specVersion: int({ minimum: 1 }),
   profile: opt(str({ minLength: 1 })),
   status: TicketStatusSchema,
-  report: opt(TicketReportSchema),
   acceptance: opt(TicketAcceptanceSchema),
   closedThrough: opt(int({ minimum: 1 })),
-  run: opt(TicketRunSchema),
   workers: arr(TicketWorkerSchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),
@@ -210,20 +191,36 @@ export const CreateTicketRequestSchema = obj({
 });
 export type CreateTicketRequest = Static<typeof CreateTicketRequestSchema>;
 
-export const UpdateTicketRequestSchema = obj({
+const ticketEdits = {
   title: opt(str({ minLength: 1 })),
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),
   check: opt(arr(TicketTodoIdSchema)),
   uncheck: opt(arr(TicketTodoIdSchema)),
   profile: opt(nullable(str())),
-  status: opt(TicketCloseStatusSchema),
-  acceptance: opt(TicketAcceptanceInputSchema),
-  conversationId: opt(int({ minimum: 1 })),
-  run: opt(int({ minimum: 1 })),
-  allWorkers: opt(lit(true)),
   expectedRevision: opt(int({ minimum: 1 })),
+};
+const TicketEditSchema = obj(ticketEdits);
+export type TicketEdit = Static<typeof TicketEditSchema>;
+
+const CompleteTicketRequestSchema = obj({
+  status: lit("done"),
+  acceptance: opt(TicketAcceptanceInputSchema),
+  expectedRevision: ticketEdits.expectedRevision,
 });
+export type CompleteTicketRequest = Static<typeof CompleteTicketRequestSchema>;
+
+export const UpdateTicketRequestSchema = union([
+  TicketEditSchema,
+  CompleteTicketRequestSchema,
+  obj({ ...ticketEdits, status: lit("stopped"), allWorkers: lit(true) }),
+  obj({
+    ...ticketEdits,
+    status: lit("stopped"),
+    conversationId: int({ minimum: 1 }),
+    run: int({ minimum: 1 }),
+  }),
+]);
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
 
 export { type SendTicketRequest, SendTicketRequestSchema } from "./conversation.ts";

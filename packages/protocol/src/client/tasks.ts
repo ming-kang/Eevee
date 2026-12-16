@@ -1,10 +1,10 @@
 import {
   type StreamEndEvent,
   StreamEndEventSchema,
-  type TaskListStatusFilter,
   type TaskReadMode,
   type TicketId,
 } from "../schemas/common.ts";
+import type { ListProjectTasksQuery, ListTasksQuery } from "../schemas/queries.ts";
 import {
   type BackgroundTaskRecord,
   type KillTaskResponse,
@@ -22,11 +22,8 @@ import {
 } from "../schemas/tasks.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
-export type ListTasksOptions = {
-  readonly status?: TaskListStatusFilter;
-  readonly limit?: number;
-  readonly signal?: AbortSignal;
-};
+export type ListTasksOptions = ListTasksQuery & { readonly signal?: AbortSignal };
+export type ListProjectTasksOptions = ListProjectTasksQuery & { readonly signal?: AbortSignal };
 
 export type ReadTaskOptions = {
   readonly mode?: TaskReadMode;
@@ -191,9 +188,13 @@ export function createTasksClient(transport: HttpTransport) {
 
     listProjectTasks(
       projectId: string,
-      opts?: ListTasksOptions,
+      opts?: ListProjectTasksOptions,
     ): Promise<ListProjectTasksResponse> {
-      const query = buildQuery({ status: opts?.status, limit: opts?.limit });
+      const query = buildQuery({
+        status: opts?.status,
+        limit: opts?.limit,
+        ticketId: opts?.ticketId,
+      });
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/tasks${query}`,
         ListProjectTasksResponseSchema,

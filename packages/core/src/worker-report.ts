@@ -1,10 +1,10 @@
 import type { ConversationId, Tx } from "@earendil-works/pi-durable";
 import { pendingTasksInTx } from "@eevee/agent";
-import { clipText, type RunFailureSummary, type TicketTodo } from "@eevee/protocol";
+import { clipText, type TicketTodo } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker, WorkerRunState } from "./docs.ts";
 import { appendEvents, ticketEvent } from "./events.ts";
 import { bumpRevision } from "./revision.ts";
-import { settleTicketRunInTx } from "./ticket-results.ts";
+import { settleTicketRunInTx, type WorkerResult } from "./ticket-results.ts";
 import { syncTicketActivity } from "./ticket-workers.ts";
 
 export const MAX_REPORT_CHARS = 4000;
@@ -48,13 +48,7 @@ type ReplyEnd = {
   entryId: number;
   truncated: boolean;
 };
-type WorkerEnd =
-  | ReplyEnd
-  | { outcome: "failed"; failure: RunFailureSummary }
-  | { outcome: "stopped" };
-type WorkerResult =
-  | { outcome: "review" | "blocked"; text: string; entryId: number }
-  | Exclude<WorkerEnd, ReplyEnd>;
+type WorkerEnd = ReplyEnd | Exclude<WorkerResult, { text: string }>;
 
 function classifyReply(input: ReplyEnd, outcome: WorkerRunState["outcome"]): WorkerResult {
   if (input.truncated) {
@@ -79,12 +73,6 @@ function classifyReply(input: ReplyEnd, outcome: WorkerRunState["outcome"]): Wor
   };
 }
 
-function requireReadSpec(state: WorkerRunState): number {
-  if (state.specVersionRead === undefined)
-    throw new Error("A Worker cannot report before receiving a Ticket brief.");
-  return state.specVersionRead;
-}
-
 export async function finishWorkerRunInTx(
   tx: Tx,
   ticket: StoredTicket,
@@ -94,27 +82,12 @@ export async function finishWorkerRunInTx(
 ): Promise<void> {
   if (run.status !== "running" && !(run.status === "stopping" && end.outcome === "stopped")) return;
   const active =
-    (ticket.activeTasks ?? 0) > 0
-      ? await pendingTasksInTx(tx, run.conversationId as ConversationId)
-      : [];
+    run.activeTasks > 0 ? await pendingTasksInTx(tx, run.conversationId as ConversationId) : [];
   if (active.length > 0 && state.outcome === undefined && end.outcome === "reply") return;
   for (const task of active) task.detached = true;
   const result = end.outcome === "reply" ? classifyReply(end, state.outcome) : end;
   const now = Date.now();
-  const report =
-    "text" in result
-      ? {
-          specVersion: requireReadSpec(state),
-          text: result.text,
-          editedPaths: [...(state.editedPaths ?? [])],
-          entryRef: { conversationId: run.conversationId, entryId: result.entryId },
-          at: now,
-        }
-      : undefined;
-  if (result.outcome === "failed") {
-    run.failure = { ...result.failure };
-  }
-  const ended = await settleTicketRunInTx(tx, ticket, run, state, now, result.outcome, report);
+  const ended = await settleTicketRunInTx(tx, ticket, run, state, now, result);
   const events = [...syncTicketActivity(ticket, run), ended];
   bumpRevision(ticket, now);
   await appendEvents(

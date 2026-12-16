@@ -9,6 +9,7 @@ import {
   type ModelEntryConfig,
   type ModelEntryPatch,
   type ModelOverridePatch,
+  type ModelsMutation,
   type ProviderConfig,
   type ProviderConfigPatch,
   patchCustomModel,
@@ -57,14 +58,6 @@ import type { KeyedSerialQueue } from "./serial-queue.ts";
 export type { ProvidersHandle } from "./engine-providers.ts";
 
 type MutablePatch<T> = { -readonly [K in keyof T]: T[K] };
-
-function modelsFile(deps: ProviderDeps): string {
-  const value = deps.modelsFile?.();
-  if (value === undefined) {
-    throw new EngineError(503, "models_runtime_unavailable", "Models file is unavailable");
-  }
-  return value;
-}
 
 function validateProviderInput(input: UpsertProviderRequest): void {
   if (typeof input.baseUrl === "string") {
@@ -214,7 +207,6 @@ async function finishProviderMutation(
   providerId: string,
   affectedAction?: { readonly action: AffectedRoleAction; readonly modelId?: string },
 ): Promise<ProviderDetailResponse> {
-  await requireModelRuntime(deps).reload();
   const detail = await getProviderDetail(deps, providerId);
   if (affectedAction === undefined) return detail;
   const affectedRoles = findAffectedModelRoles(
@@ -235,6 +227,8 @@ export type ProvidersHandleDeps = {
 
 export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandle {
   const { providerDeps, loginSessions, mutationQueue, assertOpen } = deps;
+  const edit = <T>(mutation: ModelsMutation<T>) =>
+    requireModelRuntime(providerDeps).editConfig(mutation);
   const inGlobalMutation = <T>(fn: () => Promise<T>): Promise<T> =>
     mutationQueue.enqueue("global", async () => {
       assertOpen();
@@ -265,7 +259,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
           throw new EngineError(409, "provider_exists", `Provider ${id} already exists`);
         }
         validateProviderInput(input);
-        await upsertProviderConfig(modelsFile(providerDeps), id, buildProviderPatch(input));
+        await edit(upsertProviderConfig(id, buildProviderPatch(input)));
         return finishProviderMutation(providerDeps, id);
       }),
     ),
@@ -278,11 +272,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
         }
         validateProviderInput(input);
         const existing = requireModelRuntime(providerDeps).config().providers[providerId];
-        await upsertProviderConfig(
-          modelsFile(providerDeps),
-          providerId,
-          buildProviderPatch(input, existing),
-        );
+        await edit(upsertProviderConfig(providerId, buildProviderPatch(input, existing)));
         return finishProviderMutation(providerDeps, providerId, { action: "provider_updated" });
       }),
     ),
@@ -290,8 +280,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
     delete: guardAsync(assertOpen, (providerId) =>
       inGlobalMutation(async () => {
         providerOrThrow(providerDeps, providerId);
-        await deleteProviderConfig(modelsFile(providerDeps), providerId);
-        await requireModelRuntime(providerDeps).reload();
+        await edit(deleteProviderConfig(providerId));
         const affectedRoles = findAffectedModelRoles(providerDeps, providerId, "provider_deleted");
         return { ok: true, ...(affectedRoles.length === 0 ? {} : { affectedRoles }) };
       }),
@@ -311,7 +300,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
         }
         const config = requireModelRuntime(providerDeps).config().providers[providerId];
         const patch = buildCustomModelPatch(input, undefined, input.api ?? config?.api);
-        await patchCustomModel(modelsFile(providerDeps), providerId, modelId, patch);
+        await edit(patchCustomModel(providerId, modelId, patch));
         return finishProviderMutation(providerDeps, providerId);
       }),
     ),
@@ -330,22 +319,23 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
             custom.headers,
             input.api ?? config?.api ?? currentModel.api,
           );
-          await patchCustomModel(modelsFile(providerDeps), providerId, modelId, patch);
+          await edit(patchCustomModel(providerId, modelId, patch));
         } else {
           const reference = getBuiltinProviderInfo(providerId)?.models.find(
             (candidate) => candidate.id === modelId,
           );
           const existingHeaders =
             config?.modelOverrides?.[modelId]?.headers ?? currentModel.headers;
-          await upsertModelOverride(
-            modelsFile(providerDeps),
-            providerId,
-            modelId,
-            buildModelOverridePatch(
-              input,
-              reference?.thinkingLevelMap,
-              currentModel.api,
-              existingHeaders,
+          await edit(
+            upsertModelOverride(
+              providerId,
+              modelId,
+              buildModelOverridePatch(
+                input,
+                reference?.thinkingLevelMap,
+                currentModel.api,
+                existingHeaders,
+              ),
             ),
           );
         }
@@ -361,9 +351,9 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
         modelOrThrow(providerDeps, providerId, modelId);
         const config = requireModelRuntime(providerDeps).config().providers[providerId];
         if (config?.models?.some((entry) => entry.id === modelId)) {
-          await deleteCustomModel(modelsFile(providerDeps), providerId, modelId);
+          await edit(deleteCustomModel(providerId, modelId));
         } else {
-          await deleteModelOverride(modelsFile(providerDeps), providerId, modelId);
+          await edit(deleteModelOverride(providerId, modelId));
         }
         return finishProviderMutation(providerDeps, providerId, {
           action: "model_deleted",
@@ -382,12 +372,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
     importModels: guardAsync(assertOpen, (providerId, input) =>
       inGlobalMutation(async () => {
         providerOrThrow(providerDeps, providerId);
-        const { imported } = await importCustomModels(
-          modelsFile(providerDeps),
-          providerId,
-          input.models,
-        );
-        await requireModelRuntime(providerDeps).reload();
+        const imported = await edit(importCustomModels(providerId, input.models));
         return {
           imported,
           provider: (await getProviderDetail(providerDeps, providerId)).provider,

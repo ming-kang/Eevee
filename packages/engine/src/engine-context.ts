@@ -1,8 +1,7 @@
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
-import { MODELS_FILE, ModelRuntime } from "@eevee/agent/models";
+import { ModelRuntime } from "@eevee/agent/models";
 import type { ModelSlots } from "@eevee/core";
 import type { McpTransportFactory } from "@eevee/mcp";
 import type { ProjectDetail } from "@eevee/protocol";
@@ -194,9 +193,7 @@ export async function openEngineContext(
       models,
       store: () => store,
       ...(options.env === undefined ? {} : { env: options.env }),
-      ...(options.models === undefined
-        ? { runtime: () => modelRuntime, modelsFile: () => join(layout.root, MODELS_FILE) }
-        : {}),
+      ...(options.models === undefined ? { runtime: () => modelRuntime } : {}),
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
       credentials: () => {
         if (options.credentials !== undefined) return options.credentials;

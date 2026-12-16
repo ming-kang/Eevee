@@ -1,10 +1,10 @@
 import {
   progressSummary,
+  type TicketEdit,
   type TicketEditedField,
   type TicketTodo,
   type TicketTodoInput,
   ticketPreview,
-  type UpdateTicketRequest,
 } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker, TicketCloser } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -93,7 +93,7 @@ export function setProgress(worker: StoredWorker, value: string): TicketEventDra
 
 function editTodos(
   ticket: StoredTicket,
-  input: UpdateTicketRequest,
+  input: TicketEdit,
   by: TicketCloser,
   fields: TicketEditedField[],
 ): TicketEventDraft[] {
@@ -120,7 +120,7 @@ function editTodos(
 
 export function editTicket(
   ticket: StoredTicket,
-  input: UpdateTicketRequest,
+  input: TicketEdit,
   by: TicketCloser,
 ): TicketEventDraft[] {
   const fields: TicketEditedField[] = [];

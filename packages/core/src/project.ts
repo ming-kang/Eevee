@@ -35,6 +35,8 @@ import type {
   EditTodayRequest,
   InboxId,
   InboxItem,
+  ListProjectTasksQuery,
+  ListTasksQuery,
   ProjectId,
   ProjectState,
   ProjectTaskItem,
@@ -57,12 +59,7 @@ import type {
 } from "@eevee/protocol";
 import { type RouterSubmissionReceipt, readInboxItems } from "./docs.ts";
 import type { ProjectEventListener } from "./event-feed.ts";
-import {
-  answerInboxItem,
-  type CreateInboxItemInput,
-  createInboxItem,
-  dismissInboxItem,
-} from "./inbox-ops.ts";
+import { type CreateInboxItemInput, createInboxItem, resolveInboxItem } from "./inbox-ops.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
 import {
@@ -83,7 +80,6 @@ import type { MemoryIndex } from "./memory/records.ts";
 import type { MessageSendOptions, SubmissionRequest } from "./submissions.ts";
 import {
   killTask,
-  type ListTasksOptions,
   listProjectTasks,
   listTasks,
   readTaskOutput,
@@ -116,7 +112,6 @@ export type {
 } from "@eevee/agent";
 export type { CreateInboxItemInput } from "./inbox-ops.ts";
 export type {
-  ListTasksOptions,
   ResolvedTask,
   TaskOwner,
 } from "./task-ops.ts";
@@ -245,10 +240,13 @@ export type ProjectTicketsHandle = {
 export type ProjectTasksHandle = {
   list(
     owner: TaskOwner,
-    options?: ListTasksOptions,
+    options?: ListTasksQuery,
     context?: Context,
   ): Promise<readonly BackgroundTaskRecord[]>;
-  listProject(options?: ListTasksOptions, context?: Context): Promise<readonly ProjectTaskItem[]>;
+  listProject(
+    options?: ListProjectTasksQuery,
+    context?: Context,
+  ): Promise<readonly ProjectTaskItem[]>;
   read(
     owner: TaskOwner,
     taskId: string,
@@ -356,7 +354,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       submittedTicket(harness, ticketId, target, request, context),
     compact: async (ticketId, conversationId, instructions, context = BACKGROUND_CONTEXT) =>
       compact(
-        await runtime.resolveTicketConversation(ticketId, conversationId, context),
+        await runtime.resolveTicketConversation(ticketId, conversationId, context, "compact"),
         instructions,
         context,
       ),
@@ -405,8 +403,9 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     list: (context = BACKGROUND_CONTEXT) => readInboxItems(harness, context),
     create: (input, context = BACKGROUND_CONTEXT) => createInboxItem(harness, input, context),
     answer: (inboxId, input, context = BACKGROUND_CONTEXT) =>
-      answerInboxItem(harness, inboxId, input, context),
-    dismiss: (inboxId, context = BACKGROUND_CONTEXT) => dismissInboxItem(harness, inboxId, context),
+      resolveInboxItem(harness, inboxId, { ...input, action: "answer" }, context),
+    dismiss: (inboxId, context = BACKGROUND_CONTEXT) =>
+      resolveInboxItem(harness, inboxId, { action: "dismiss" }, context),
   };
 
   return {

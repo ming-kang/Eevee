@@ -38,6 +38,7 @@ export {
   type ModelEntryPatch,
   type ModelOverridePatch,
   type ModelsJsonDocument,
+  type ModelsMutation,
   type Mutable,
   type MutableModelsConfig,
   mutateModelsJson,
@@ -65,8 +66,8 @@ export {
 export {
   type ComposeOptions,
   composeProviders,
-  composeProvidersLenient,
-  type LenientComposeResult,
+  type PreparedModelsConfig,
+  prepareModelsConfig,
 } from "./provider-composer.ts";
 export {
   AUTH_FILE,
