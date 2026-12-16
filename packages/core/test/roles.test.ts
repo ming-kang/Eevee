@@ -71,7 +71,7 @@ test("Role extension candidates preserve prompt-cache order before tool policy",
   ]);
   assert.equal(new Set<string>(WORKER_EXTENSIONS).has(AGENT_EXTENSIONS.readonlyTools), false);
   assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "today", "ask_user", "memory"]);
-  assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket"]);
+  assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket", "history"]);
 });
 
 test("role preambles define identity concisely and default instructions omit redundant identity", () => {

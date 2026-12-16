@@ -8,6 +8,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Several Workers can work on the same Ticket in parallel. Message the Router about the whole Ticket or continue one Worker's conversation. Drafts, attachments, queues and task logs stay with their recipient.
 - The Board shows each active Worker’s title and progress. Starting a new run clears that Worker’s last update. The Router maintains the checklist; Workers and the Board can read it.
 - Find reports by stable ID (e.g. `R-00003` for run 3) and open the original from the Ticket. The Router can revise descriptions without changing reports or acceptance decisions. Reports based on earlier requirements are flagged for review.
+- Workers can search and read the original messages, tool calls and output behind a report, even after compaction. They can also revisit their own interrupted work. Independent reviewers can only look up their own records.
 - Continuing one Worker withdraws only pending reviews of its previous run, not questions about the whole Ticket or another Worker’s report.
 - Stop one Worker without interrupting the others, or explicitly stop the entire Ticket and its background services. Marking a Ticket done no longer terminates active work.
 - When you or the Router accept a Ticket, the Board shows the decision and the reports it relied on instead of the last Worker’s reply. The timeline keeps earlier decisions when work resumes. You can still close work manually if there’s no delivery.

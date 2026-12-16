@@ -139,6 +139,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.ok(routerBaseline.sections?.tools?.includes("- today:"));
     assert.equal(routerBaseline.sections?.tools?.includes("- note:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
+    assert.equal(routerBaseline.sections?.tools?.includes("- history:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ask_user:"));
     for (const name of ["write", "edit", "bash", "powershell", "tasks", "codemode"]) {
       assert.equal(
@@ -171,6 +172,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "mcp_servers",
     ]);
     assert.equal(workerKeys.at(-1), "mcp_servers");
+    assert.ok(workerBaseline.sections?.tools?.includes("- history:"));
     assert.ok(workerBaseline.sections?.codemode?.includes("Tools scripts can call:"));
     assert.ok(workerBaseline.sections?.codemode?.includes("ls"));
     assert.ok(workerBaseline.sections?.codemode?.includes("find"));

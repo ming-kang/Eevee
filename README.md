@@ -10,7 +10,7 @@ Eevee is built on [Pi Durable](https://github.com/earendil-works/pi).
 
 - **Collaboration**: The Router can assign independent parts of one Ticket to several Workers in parallel. Each keeps its own conversation, so you can pick up where you left off.
 - **Progress**: The Router maintains the checklist. The Board shows each active Worker’s assignment title and progress. Select a Worker to see its logs or send it instructions, screenshots or files. You can stop one Worker or the entire Ticket, including its background services.
-- **Reports**: Find a report by ID or description, then open the original and see which files changed. The Router can revise the description without changing the report. Eevee flags reports based on earlier requirements. For an independent check, the Router can start a Worker without showing it other Workers’ reports or progress.
+- **Reports**: Find a report by ID or description, then open the original and see which files changed. The Router can revise the description without changing the report. Eevee flags reports based on earlier requirements. A Worker can follow a report back to the messages, tool calls and output from that run. For an independent check, the Router can limit a new Worker to its own history and progress.
 - **Acceptance**: You or the Router can mark the whole Ticket done and choose which reports support that decision. If you reopen it, the timeline keeps each previous decision and its original reports.
 - **Today**: Jot down ideas and to-dos in a daily outline. Pick any line to discuss with the Router.
 - **Projects**: Group related directories, conversations, and daily outlines. Write project memory in project settings to share guidance with the Router and Workers.

@@ -29,6 +29,7 @@ import { readWorkerEdits } from "../worker-edits.ts";
 import { finishWorkerRunInTx } from "../worker-report.ts";
 import { readTicketSection, sectionResults, ticketSectionFields } from "./ticket-sections.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
+import { workerHistoryTool } from "./worker-history.ts";
 
 export function createWorkerExtension(deps: {
   readonly config: () => ProjectConfig;
@@ -181,7 +182,7 @@ export function createWorkerExtension(deps: {
 
   return defineExtension({
     name: WORKER_EXTENSION,
-    tools: [ticketTool],
+    tools: [ticketTool, workerHistoryTool],
     sections: [
       section("project", () => {
         const { title, workspaces } = deps.config();

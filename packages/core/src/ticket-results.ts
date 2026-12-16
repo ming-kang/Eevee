@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
 import {
+  AssistantEntry,
   type ConversationId,
   type DocumentReader,
   defineDocFamily,
@@ -33,7 +34,9 @@ import { assertExpectedRevision, bumpRevision } from "./revision.ts";
 import { latestDispatch } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
-type StoredResult = Omit<TicketResult, "text" | "editedCount" | "reportId">;
+type StoredResult = Omit<TicketResult, "text" | "editedCount" | "reportId"> & {
+  entryRange?: { first: number; last: number };
+};
 
 export const TicketResultsDoc = defineDocFamily<
   { results: StoredResult[]; acceptances: TicketAcceptance[] },
@@ -68,6 +71,8 @@ export async function settleTicketRunInTx(
       tx.scanEntries({ conversationId, minEntryId, order: "ascending" }, 64, cursor),
     );
   }
+  const first = state.minEntryId;
+  const last = report?.entryRef.entryId ?? (await tx.latestEntryId(conversationId));
   const preview = report && clipText(report.text, REPORT_PREVIEW_CHARS);
   const durationMs = Math.max(0, at - (state.runStartedAt ?? at));
   const next = doc.results.findLastIndex((row) => row.run < run.n) + 1;
@@ -75,6 +80,9 @@ export async function settleTicketRunInTx(
     run: run.n,
     conversationId,
     workerTitle: run.title,
+    ...(first !== undefined &&
+      last !== undefined &&
+      first <= last && { entryRange: { first, last } }),
     at,
     outcome,
     editedPaths: [...editedPaths],
@@ -153,8 +161,28 @@ function visibleReport(row: StoredResult, viewer?: StoredWorker): boolean {
   );
 }
 
+export async function reportTranscriptInTx(
+  tx: Tx,
+  ticket: StoredTicket,
+  viewer: StoredWorker,
+  run: number,
+) {
+  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const row = results.find((result) => result.run === run);
+  if (!row?.entryRange || !visibleReport(row, viewer)) return;
+  const { first, last } = row.entryRange;
+  if (
+    row.entryRef?.entryId !== last ||
+    !ticket.workers.some((w) => w.conversationId === row.conversationId)
+  )
+    return;
+  const report = await tx.entry(AssistantEntry, last as EntryId);
+  if (report?.conversationId !== row.conversationId) return;
+  return { conversationId: report.conversationId, first, last };
+}
+
 function summarizeResult(row: StoredResult, reportsOnly = false): TicketResultSummary {
-  const { editedPaths, preview, ...summary } = row;
+  const { editedPaths, preview, entryRange: _range, ...summary } = row;
   return {
     ...summary,
     editedCount: editedPaths.length,
