@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { CommitObserver, ConversationId, DocumentId, Seq } from "@earendil-works/pi-durable";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
   describeTaskOutcome,
@@ -11,16 +10,20 @@ import {
   isTaskTerminalStatus,
   MAX_FILTER_SCAN_BYTES,
   needsDiskFallback,
-  observeConversationTask,
+  type OutputReadOptions,
   readOutputFileSlice,
   resolveTaskId,
-  sliceOutputText,
   sliceRetainedOutput,
   TaskManager,
-  TaskRecordDoc,
   taskStatusPhase,
   utf8TailBytes,
 } from "../src/extensions/tasks/index.ts";
+import {
+  clampReadBytes,
+  TASK_READ_DEFAULT_BYTES,
+  TASK_READ_MAX_BYTES,
+  TASK_READ_MIN_BYTES,
+} from "../src/extensions/tasks/output.ts";
 import { commandWithText, makeRunningCommand, withTempDir } from "./harness.ts";
 
 test("task status predicates and describeTaskOutcome handle all 8 statuses", () => {
@@ -78,6 +81,54 @@ test("resolveTaskId resolves exact, case-insensitive, prefix, suffix, ambiguous,
   assert.equal(resolveTaskId(records, "task-").kind, "ambiguous");
   assert.deepEqual(resolveTaskId(records, "task-99"), { kind: "not_found" });
   assert.deepEqual(resolveTaskId(records, "  "), { kind: "not_found" });
+});
+
+function sliceOutputText(text: string, options?: OutputReadOptions) {
+  const bytes = Buffer.from(text);
+  return sliceRetainedOutput(bytes, 0, bytes.length, options);
+}
+
+test("retained output clamps byte windows and resumes at the previous end cursor", () => {
+  assert.equal(clampReadBytes(undefined), TASK_READ_DEFAULT_BYTES);
+  assert.equal(clampReadBytes(Number.NaN), TASK_READ_DEFAULT_BYTES);
+  assert.equal(clampReadBytes(5), TASK_READ_MIN_BYTES);
+  assert.equal(clampReadBytes(100_000), TASK_READ_MAX_BYTES);
+  assert.equal(clampReadBytes(1000), 1000);
+
+  const text = "x".repeat(1000);
+  assert.deepEqual(sliceOutputText(text), {
+    text,
+    totalBytes: 1000,
+    truncated: false,
+    fromByte: 0,
+    endByte: 1000,
+  });
+  const head = sliceOutputText(text, { mode: "head", bytes: 300 });
+  assert.deepEqual(
+    [head.text, head.fromByte, head.endByte, head.truncated],
+    ["x".repeat(300), 0, 300, true],
+  );
+  const tailSlice = sliceOutputText(text, { mode: "tail", bytes: 300 });
+  assert.deepEqual([tailSlice.fromByte, tailSlice.endByte, tailSlice.truncated], [700, 1000, true]);
+
+  const y = "y".repeat(600);
+  const first = sliceOutputText(y, { mode: "head", bytes: 256 });
+  const second = sliceOutputText(y, { mode: "tail", sinceBytes: first.endByte });
+  assert.deepEqual(
+    [second.fromByte, second.endByte, second.text, second.truncated],
+    [256, 600, "y".repeat(344), false],
+  );
+  assert.deepEqual(sliceOutputText(y, { mode: "tail", sinceBytes: second.endByte }), {
+    text: "",
+    totalBytes: 600,
+    truncated: false,
+    fromByte: 600,
+    endByte: 600,
+  });
+  assert.equal(
+    sliceOutputText(y, { mode: "head", bytes: 256, sinceBytes: Number.NaN }).fromByte,
+    0,
+  );
 });
 
 test("endByte backward paging walks multi-byte UTF-8 file cleanly without splitting codepoints", async () => {
@@ -241,7 +292,7 @@ test("readOutputFileSlice caps filtered scan at maxFilterScanBytes and sets scan
   });
 });
 
-test("needsDiskFallback, utf8TailBytes, taskStatusPhase, and observeConversationTask behave consistently", () => {
+test("needsDiskFallback, utf8TailBytes, and taskStatusPhase behave consistently", () => {
   const cases: Array<[Parameters<typeof needsDiskFallback>, boolean]> = [
     [[0, 1000, { mode: "head" }], false],
     [[500, 1000, { mode: "head" }], true],
@@ -259,87 +310,27 @@ test("needsDiskFallback, utf8TailBytes, taskStatusPhase, and observeConversation
   assert.ok(taskStatusPhase("running") < taskStatusPhase("stopping"));
   assert.ok(taskStatusPhase("stopping") < taskStatusPhase("completed"));
   assert.equal(taskStatusPhase("completed"), taskStatusPhase("failed"));
-
-  const observers = new Set<CommitObserver>();
-  const seen: BackgroundTaskRecord[] = [];
-  const detach = observeConversationTask(
-    {
-      observeCommits: (observer) => {
-        observers.add(observer);
-        return {
-          detach: () => {
-            observers.delete(observer);
-          },
-        };
-      },
-    },
-    3 as ConversationId,
-    "task-2",
-    (record) => seen.push(record),
-  );
-  const doc = (key: string, value: BackgroundTaskRecord) => ({
-    type: "document" as const,
-    kind: "change" as const,
-    conversationId: 3 as ConversationId,
-    version: 1,
-    ops: [],
-    record: {
-      id: 1 as DocumentId,
-      kind: TaskRecordDoc.definition.kind,
-      key,
-      createdAt: 1 as Seq,
-      scope: { kind: "conversation" as const, conversationId: 3 as ConversationId },
-      history: "latest" as const,
-      fork: "initial" as const,
-    },
-    value,
-  });
-  for (const observer of observers) {
-    observer.advance(
-      {
-        seq: 1 as Seq,
-        changes: [
-          doc("task-1", { id: "task-1", command: "other", status: "completed", startedAt: 1 }),
-          doc("task-2", { id: "task-2", command: "target", status: "stopping", startedAt: 2 }),
-        ],
-      },
-      BACKGROUND_CONTEXT,
-    );
-  }
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0]?.id, "task-2");
-  assert.equal(seen[0]?.status, "stopping");
-  detach();
-  assert.equal(observers.size, 0);
 });
 
-test("TaskManager.openStream returns terminal snapshot immediately for finished tasks", async () => {
+test("a finished task streams its saved output without subscribing to updates", async () => {
   await withTempDir(async (dir) => {
     const logPath = join(dir, "done.log");
-    await writeFile(logPath, "done output\n", "utf8");
-    const manager = new TaskManager();
+    await writeFile(logPath, "done\n");
     const record: BackgroundTaskRecord = {
-      id: "task-done",
+      id: "done",
       command: "echo done",
       status: "completed",
-      exitCode: 0,
       startedAt: 1,
-      endedAt: 2,
       logPath,
     };
-    let observed = false;
-    const stream = await manager.openStream({
+    const stream = await new TaskManager().openStream({
       conversationId: 1 as ConversationId,
       record,
       readTask: async () => record,
-      observeTask: () => {
-        observed = true;
-        return () => {};
-      },
+      observeTask: () => assert.fail("subscribed to a finished task"),
     });
     assert.equal(stream.terminal, true);
-    assert.equal(observed, false);
-    assert.equal(stream.snapshot.output.text, "done output\n");
+    assert.equal(stream.snapshot.output.text, "done\n");
   });
 });
 

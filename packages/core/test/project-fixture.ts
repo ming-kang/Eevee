@@ -11,7 +11,6 @@ import {
   fauxProvider,
   type Message,
   type Models,
-  type SystemMessage,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import {
@@ -49,12 +48,12 @@ export async function reviewReport(
   }, BACKGROUND_CONTEXT);
 }
 
-export type TestProjectConfigInput = Omit<ProjectConfig, "title" | "limits"> & {
+type TestProjectConfigInput = Omit<ProjectConfig, "title" | "limits"> & {
   readonly title?: string;
   readonly limits?: Partial<ProjectLimits>;
 };
 
-export type ProjectConfigCell = ProjectConfigSource & {
+type ProjectConfigCell = ProjectConfigSource & {
   set(next: TestProjectConfigInput): void;
   update(change: (current: ProjectConfig) => TestProjectConfigInput): void;
 };
@@ -67,7 +66,7 @@ function resolveTestConfig(input: TestProjectConfigInput): ProjectConfig {
   };
 }
 
-export function createProjectConfigCell(initial: TestProjectConfigInput): ProjectConfigCell {
+function createProjectConfigCell(initial: TestProjectConfigInput): ProjectConfigCell {
   let current = resolveTestConfig(initial);
   const listeners = new Set<() => void>();
   const set = (next: TestProjectConfigInput): void => {
@@ -182,83 +181,67 @@ export async function systemEntries(conversation: Conversation): Promise<readonl
   return (await conversationEntries(conversation)).filter((entry) => SystemEntry.is(entry));
 }
 
-export async function systemText(conversation: Conversation): Promise<string> {
-  const entry = (await systemEntries(conversation))[0];
-  const message = entry?.model?.[0] as SystemMessage | undefined;
-  return message?.sections?.project ?? "";
-}
+export type ProjectFixture = Awaited<ReturnType<typeof openTestProject>>;
 
-export type ProjectFixture = {
-  readonly dir: string;
-  readonly faux: FauxProviderHandle;
-  readonly models: Models;
-  readonly storage: Storage;
-  readonly config: ProjectConfigCell;
-  readonly project: ProjectHandle;
-  close(): Promise<void>;
-};
-
-export type OpenTestProjectOptions = {
-  readonly dir?: string;
+type OpenTestProjectOptions = {
   readonly prefix?: string;
   readonly setup?: (dir: string) => Promise<void>;
-  readonly storage?: Storage;
   readonly faux?: FauxProviderHandle;
-  readonly fauxProviders?: readonly FauxProviderHandle[];
-  readonly modelId?: string;
-  readonly models?: Models;
   readonly config?:
     | Partial<TestProjectConfigInput>
     | ((dir: string) => Partial<TestProjectConfigInput>);
-  readonly configCell?: ProjectConfigCell;
   readonly projectId?: string;
   readonly responses?: Parameters<FauxProviderHandle["setResponses"]>[0];
   readonly project?: Omit<OpenProjectDeps, "projectId" | "config" | "models">;
 };
 
-export async function openTestProject(
-  options: OpenTestProjectOptions = {},
-): Promise<ProjectFixture> {
-  const ownsDir = options.dir === undefined;
-  const dir = options.dir ?? (await mkdtemp(join(tmpdir(), options.prefix ?? "eevee-core-test-")));
+export async function openTestProject(options: OpenTestProjectOptions = {}) {
+  const dir = await mkdtemp(join(tmpdir(), options.prefix ?? "eevee-core-test-"));
   await options.setup?.(dir);
-  const faux = options.faux ?? fauxProvider({ models: [{ id: options.modelId ?? "faux-1" }] });
-  let models: Models;
-  if (options.models === undefined) {
-    const created = createModels();
-    for (const provider of options.fauxProviders ?? [faux]) created.setProvider(provider.provider);
-    models = created;
-  } else {
-    models = options.models;
-  }
+  const modelId = "faux-1";
+  const faux = options.faux ?? fauxProvider({ models: [{ id: modelId }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
   if (options.responses !== undefined) faux.setResponses(options.responses);
-  const storage = options.storage ?? new MemoryStorage();
-  const modelId = options.modelId ?? "faux-1";
+  const storage = new MemoryStorage();
   const slot = { provider: faux.provider.id, modelId };
-  const config =
-    options.configCell ??
-    createProjectConfigCell({
-      workspaces: [dir] as [string, ...string[]],
-      modelSlots: { router: slot, worker: slot },
-      ...(typeof options.config === "function" ? options.config(dir) : options.config),
-    });
-  const project = await openProject(storage, {
-    projectId: options.projectId ?? "test-project",
-    config,
-    models: () => models,
-    contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
-    ...options.project,
+  const config = createProjectConfigCell({
+    workspaces: [dir] as [string, ...string[]],
+    modelSlots: { router: slot, worker: slot },
+    ...(typeof options.config === "function" ? options.config(dir) : options.config),
   });
+  const open = () =>
+    openProject(storage, {
+      projectId: options.projectId ?? "test-project",
+      config,
+      models: () => models,
+      contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
+      ...options.project,
+    });
+  let project = await open();
   return {
     dir,
     faux,
-    models,
-    storage,
     config,
-    project,
-    close: async () => {
-      await project.close().catch(() => undefined);
-      if (ownsDir) {
+    get project() {
+      return project;
+    },
+    async restart(whileClosed?: (storage: Storage, models: Models) => void | Promise<void>) {
+      const close = storage.close;
+      storage.close = async () => {};
+      try {
+        await project.close();
+        await whileClosed?.(storage, models);
+      } finally {
+        storage.close = close;
+      }
+      project = await open();
+      return project;
+    },
+    async close() {
+      try {
+        await project.close();
+      } finally {
         await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       }
     },

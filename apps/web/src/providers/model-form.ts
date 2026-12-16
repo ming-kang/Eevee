@@ -91,10 +91,7 @@ export function emptyThinkingLevels(): ThinkingLevelConfig {
   ) as ThinkingLevelConfig;
 }
 
-export function thinkingLevelsFromMap(
-  map: unknown,
-  base?: ThinkingLevelConfig,
-): ThinkingLevelConfig {
+function thinkingLevelsFromMap(map: unknown, base?: ThinkingLevelConfig): ThinkingLevelConfig {
   const source = (map ?? {}) as Partial<Record<keyof ThinkingLevelConfig, unknown>>;
   const levels = base ?? emptyThinkingLevels();
   return Object.fromEntries(

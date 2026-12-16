@@ -1,4 +1,4 @@
-import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
+import { createEeveeClient, EeveeApiError } from "@eevee/protocol/client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatRunError } from "./run-feedback.ts";
 
@@ -31,7 +31,7 @@ export const workspaceFetch: typeof fetch = async (input, init) => {
   }
 };
 
-export const api = new EeveeClient({ baseUrl: "", fetch: workspaceFetch });
+export const api = createEeveeClient({ baseUrl: "", fetch: workspaceFetch });
 
 function abortWorkspaceRequests(projectId: string) {
   for (const request of workspaceRequests.get(projectId) ?? []) request.abort();
@@ -229,7 +229,7 @@ export function useQuery<T>(
   const generation = useSyncExternalStore(subscribe, getGeneration, getGeneration);
   const [result, setResult] = useState<{ data?: T; error?: string }>(() => {
     if (cacheKey) {
-      const cached = queryCache.get(cacheKey);
+      const cached = readQueryCache(cacheKey);
       if (cached) return { data: cached.data as T };
     }
     return {};
@@ -242,13 +242,13 @@ export function useQuery<T>(
     if (loadChanged || keyChanged) {
       lastLoad.current = load;
       lastCacheKey.current = cacheKey;
-      const cached = cacheKey ? queryCache.get(cacheKey) : undefined;
+      const cached = cacheKey ? readQueryCache(cacheKey) : undefined;
       setResult(cached ? { data: cached.data as T } : {});
     }
     if (!enabled || generation !== getGeneration()) return;
 
     if (cacheKey && revision === 0 && staleTimeMs !== undefined) {
-      const cached = queryCache.get(cacheKey);
+      const cached = readQueryCache(cacheKey);
       if (cached && Date.now() - cached.at < staleTimeMs) {
         setResult((previous) =>
           previous.data === cached.data && !previous.error ? previous : { data: cached.data as T },
@@ -275,7 +275,7 @@ export function useQuery<T>(
     };
   }, [load, revision, enabled, cacheKey, staleTimeMs, generation, getGeneration]);
   if (lastLoad.current === load && lastCacheKey.current === cacheKey) return result;
-  const cached = cacheKey ? queryCache.get(cacheKey) : undefined;
+  const cached = cacheKey ? readQueryCache(cacheKey) : undefined;
   return cached ? { data: cached.data as T } : {};
 }
 

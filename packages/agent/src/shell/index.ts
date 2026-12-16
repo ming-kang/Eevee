@@ -1,24 +1,11 @@
 export {
   isLegacyWslBashPath,
-  POSIX_POWERSHELL_ARGS,
   POWERSHELL_UTF8_PREAMBLE,
-  type PowerShellKind,
   type ResolvedPowerShell,
-  type ResolvePowerShellOptions,
-  type ResolveWindowsBashOptions,
   resolvePowerShell,
   resolveWindowsBash,
-  WINDOWS_POWERSHELL_ARGS,
   WINDOWS_POWERSHELL_EXIT_SUFFIX,
 } from "./discovery.ts";
-export { createManagedExecutionEnv, type ManagedExecutionEnvOptions } from "./env.ts";
-export {
-  createMountLoader,
-  type Mount,
-  type MountLoaderOptions,
-  parseMounts,
-  readMounts,
-  rewriteDrivePath,
-  rewriteMsysPath,
-} from "./mounts.ts";
-export { type NormalizeCommandResult, normalizePosixBashCommand } from "./normalize.ts";
+export { createManagedExecutionEnv } from "./env.ts";
+export { createMountLoader, parseMounts, rewriteMsysPath } from "./mounts.ts";
+export { normalizePosixBashCommand } from "./normalize.ts";

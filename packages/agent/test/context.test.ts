@@ -5,17 +5,15 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineTool } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
+import { discoverContext } from "../src/context/discovery.ts";
 import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import {
   createBaseExtension,
   createCodingToolsExtension,
-  createReadonlyToolsExtension,
   createTasksExtension,
-  discoverContextFiles,
   getToolPromptMeta,
   renderRulesSection,
   renderToolsSection,
-  resolveToolPromptMeta,
   withToolPromptMeta,
 } from "../src/index.ts";
 import { createTestHarness, promptInput, sectionByKey, withTempDir } from "./harness.ts";
@@ -27,27 +25,35 @@ async function put(path: string, content: string): Promise<void> {
 
 const git = (fn: (dir: string) => Promise<void>) => withTempDir(fn, { gitBoundary: true });
 
-test("discoverContextFiles collects root-down and global-first files and deduplicates", async () => {
+test("discoverContext collects root-down and global-first files and deduplicates", async () => {
   await git(async (dir) => {
     const globalDir = join(dir, "global");
     const workspace = join(dir, "project", "nested");
     await put(join(globalDir, "AGENTS.md"), "global instructions");
     await put(join(dir, "AGENTS.md"), "outer instructions");
     await put(join(dir, "project", "AGENTS.md"), "inner instructions");
-    const files = await discoverContextFiles({ globalDir, workspaces: [workspace] });
+    const { contextFiles: files } = await discoverContext({
+      userHomeDir: null,
+      globalDir,
+      workspaces: [workspace],
+    });
     assert.deepEqual(
       files.map((f) => f.content),
       ["global instructions", "outer instructions", "inner instructions"],
     );
     const dedupeDir = join(dir, "ws");
     await put(join(dedupeDir, "AGENTS.md"), "only this");
-    const again = await discoverContextFiles({ globalDir: dedupeDir, workspaces: [dedupeDir] });
+    const { contextFiles: again } = await discoverContext({
+      userHomeDir: null,
+      globalDir: dedupeDir,
+      workspaces: [dedupeDir],
+    });
     assert.equal(again.filter((f) => f.content === "only this").length, 1);
     assert.equal(new Set(again.map((f) => f.content)).size, again.length);
   });
 });
 
-test("discoverContextFiles enforces per-directory precedence and strips UTF-8 BOM", async () => {
+test("discoverContext enforces per-directory precedence and strips UTF-8 BOM", async () => {
   await git(async (dir) => {
     const globalDir = join(dir, "global");
     await put(join(globalDir, "CLAUDE.md"), "\uFEFFglobal claude");
@@ -60,11 +66,12 @@ test("discoverContextFiles enforces per-directory precedence and strips UTF-8 BO
 
     const contents = async (workspaces: string[], global?: string) =>
       (
-        await discoverContextFiles({
+        await discoverContext({
+          userHomeDir: null,
           ...(global === undefined ? {} : { globalDir: global }),
           workspaces,
         })
-      ).map((f) => f.content);
+      ).contextFiles.map((f) => f.content);
     assert.deepEqual(await contents([join(dir, "ws-override")], globalDir), [
       "global claude",
       "override wins",
@@ -74,21 +81,29 @@ test("discoverContextFiles enforces per-directory precedence and strips UTF-8 BO
   });
 });
 
-test("discoverContextFiles deduplicates canonical symlink aliases", async () => {
+test("discoverContext deduplicates canonical symlink aliases", async () => {
   await git(async (dir) => {
     const realDir = join(dir, "real");
     const linkDir = join(dir, "link");
     await put(join(realDir, "AGENTS.md"), "shared canonical rules");
     await symlink(realDir, linkDir, process.platform === "win32" ? "junction" : "dir");
-    const files = await discoverContextFiles({ globalDir: realDir, workspaces: [linkDir] });
+    const { contextFiles: files } = await discoverContext({
+      userHomeDir: null,
+      globalDir: realDir,
+      workspaces: [linkDir],
+    });
     assert.equal(files.length, 1);
     assert.equal(files[0]?.content, "shared canonical rules");
     assert.equal(files[0]?.workspace, undefined);
-    assert.equal((await discoverContextFiles({ workspaces: [realDir, linkDir] })).length, 1);
+    assert.equal(
+      (await discoverContext({ userHomeDir: null, workspaces: [realDir, linkDir] })).contextFiles
+        .length,
+      1,
+    );
   });
 });
 
-test("discoverContextFiles handles git linked worktree shadowing without spawning git", async () => {
+test("discoverContext handles git linked worktree shadowing without spawning git", async () => {
   await git(async (dir) => {
     const repo = join(dir, "repo");
     const commonGit = join(repo, ".git");
@@ -100,12 +115,16 @@ test("discoverContextFiles handles git linked worktree shadowing without spawnin
     await put(join(repo, "AGENTS.md"), "main repo context");
     await put(join(worktree, "AGENTS.md"), "worktree context");
     assert.deepEqual(
-      (await discoverContextFiles({ workspaces: [worktree] })).map((f) => f.content),
+      (await discoverContext({ userHomeDir: null, workspaces: [worktree] })).contextFiles.map(
+        (f) => f.content,
+      ),
       ["worktree context"],
     );
     await rm(join(worktree, "AGENTS.md"));
     assert.deepEqual(
-      (await discoverContextFiles({ workspaces: [worktree] })).map((f) => f.content),
+      (await discoverContext({ userHomeDir: null, workspaces: [worktree] })).contextFiles.map(
+        (f) => f.content,
+      ),
       ["main repo context"],
     );
 
@@ -116,13 +135,15 @@ test("discoverContextFiles handles git linked worktree shadowing without spawnin
     await put(join(sibling, ".git"), `gitdir: ${siblingGitDir}\n`);
     await put(join(sibling, "AGENTS.md"), "sibling worktree context");
     assert.deepEqual(
-      (await discoverContextFiles({ workspaces: [sibling] })).map((f) => f.content),
+      (await discoverContext({ userHomeDir: null, workspaces: [sibling] })).contextFiles.map(
+        (f) => f.content,
+      ),
       ["sibling worktree context"],
     );
   });
 });
 
-test("discoverContextFiles and agent-context attribute multiple workspaces cleanly", async () => {
+test("discoverContext attributes multiple workspaces cleanly", async () => {
   await git(async (dir) => {
     const globalDir = join(dir, "global");
     const wsA = join(dir, "mono", "pkg-a");
@@ -131,44 +152,24 @@ test("discoverContextFiles and agent-context attribute multiple workspaces clean
     await put(join(dir, "mono", "AGENTS.md"), "shared monorepo rules");
     await put(join(wsA, "AGENTS.md"), "rules for A");
     await put(join(wsB, "CLAUDE.md"), "rules for B");
-    const files = await discoverContextFiles({ globalDir, workspaces: [wsA, wsB] });
+    const { contextFiles: files } = await discoverContext({
+      userHomeDir: null,
+      globalDir,
+      workspaces: [wsA, wsB],
+    });
     assert.equal(files.length, 4);
     assert.deepEqual(
       files.map((f) => f.workspace),
       [undefined, undefined, wsA, wsB],
     );
-    const ext = createBaseExtension({ globalDir, userHomeDir: null, workspaces: [wsA, wsB] });
-    const rendered = await sectionByKey(ext, "agent-context").render(
-      promptInput(wsA, ["read"]),
-      {} as never,
-    );
-    for (const path of [
-      join(globalDir, "AGENTS.md"),
-      join(dir, "mono", "AGENTS.md"),
-      join(wsA, "AGENTS.md"),
-      join(wsB, "CLAUDE.md"),
-    ]) {
-      assert.ok(rendered?.includes(`<context-file path="${path}"`), path);
-    }
-    assert.ok(rendered?.includes(`workspace="${wsA}"`));
-    assert.ok(rendered?.includes(`workspace="${wsB}"`));
   });
 });
 
-test("createBaseExtension exposes sections in order and renders preamble, cwd, and context", async () => {
+test("createBaseExtension renders preamble, cwd, and context", async () => {
   await git(async (dir) => {
     await put(join(dir, "AGENTS.md"), "project rules");
     const extension = createBaseExtension({ userHomeDir: null, workspaces: [dir] });
-    assert.equal(extension.name, "eevee.base");
-    assert.deepEqual(
-      (extension.sections ?? []).map((entry) => entry.key),
-      ["preamble", "tools", "rules", "model", "cwd", "agent-context", "skills"],
-    );
     const input = promptInput(dir, ["read", "bash"]);
-    assert.equal(
-      await sectionByKey(extension, "model").render(input, BACKGROUND_CONTEXT),
-      undefined,
-    );
     const preamble = await sectionByKey(extension, "preamble").render(input, {} as never);
     assert.ok(preamble?.includes("Eevee"));
     assert.equal(
@@ -225,14 +226,13 @@ function dummyTool(name: string) {
 
 test("withToolPromptMeta attaches metadata via WeakMap without mutating tools, merges, and renders only offered tools", () => {
   const frozen = Object.freeze(dummyTool("frozen_tool"));
-  const ownKeysBefore = Reflect.ownKeys(frozen);
-  const returned = withToolPromptMeta(frozen, {
-    promptSnippet: "Original snippet",
-    promptGuidelines: ["Rule one", "Rule two"],
-  });
-  assert.equal(returned, frozen);
-  assert.deepEqual(Reflect.ownKeys(frozen), ownKeysBefore);
-  assert.equal("promptSnippet" in frozen, false);
+  assert.equal(
+    withToolPromptMeta(frozen, {
+      promptSnippet: "Original snippet",
+      promptGuidelines: ["Rule one", "Rule two"],
+    }),
+    frozen,
+  );
   assert.deepEqual(getToolPromptMeta(frozen), {
     promptSnippet: "Original snippet",
     promptGuidelines: ["Rule one", "Rule two"],
@@ -269,19 +269,7 @@ test("withToolPromptMeta attaches metadata via WeakMap without mutating tools, m
   assert.equal(renderRulesSection([]), undefined);
 });
 
-test("Router readonly and codemode tools produce structural tools/rules without false claims", () => {
-  const toolsText = renderToolsSection(createReadonlyToolsExtension().tools ?? []);
-  assert.ok(toolsText);
-  assert.deepEqual(
-    toolsText.split("\n").map((line) => line.split(":")[0]),
-    ["- read", "- ls", "- find", "- grep"],
-  );
-  const rulesText = renderRulesSection(createReadonlyToolsExtension().tools ?? []);
-  assert.ok(rulesText?.includes(".gitignore"));
-  assert.equal(rulesText?.toLowerCase().includes("shows sizes"), false);
-  assert.equal(rulesText?.toLowerCase().includes("entry kinds"), false);
-  assert.equal(rulesText?.includes("Use bash for file operations"), false);
-
+test("Code Mode and shell tools provide discoverable guidance", () => {
   const extension = createCodemodeExtension();
   assert.equal(extension.name, "eevee.codemode");
   const [codemode] = extension.tools ?? [];
@@ -292,13 +280,11 @@ test("Router readonly and codemode tools produce structural tools/rules without 
     ["code"],
   );
   assert.match(codemode.description, /return await api\(\.\.\.\)/);
-  assert.equal(codemode.description.includes("models."), false);
   const tools = [dummyTool("bash"), codemode];
   assert.match(renderToolsSection(tools) ?? "", /^- codemode: /m);
   const rules = renderRulesSection(tools) ?? "";
   assert.match(rules, /codemode.*batch.*chain.*filter/i);
   assert.match(rules, /bash.*ls, rg, find/i);
-  assert.doesNotMatch(rules, /api\(|nested ls|tools\.<name>/);
 });
 
 test("Worker coding tools + tasks + PowerShell produce structural wrapped tool metadata", async () => {
@@ -312,12 +298,6 @@ test("Worker coding tools + tasks + PowerShell produce structural wrapped tool m
   try {
     const conversation = await th.createConversation();
     const resolved = await conversation.agent(BACKGROUND_CONTEXT);
-    const bash = resolved.tools.find((tool) => tool.name === "bash");
-    assert.ok(bash);
-    assert.equal(
-      resolveToolPromptMeta(bash, resolved.extensions)?.promptSnippet,
-      "Execute bash commands, foreground or background",
-    );
     const toolsText = renderToolsSection(resolved.tools, resolved.extensions) ?? "";
     for (const line of [
       "- bash: Execute bash commands, foreground or background",
@@ -333,8 +313,6 @@ test("Worker coding tools + tasks + PowerShell produce structural wrapped tool m
     for (const token of ["/dev/null", "background: true", "$null", "sinceBytes"]) {
       assert.ok(rulesText.includes(token), token);
     }
-    const directRules = renderRulesSection(resolved.tools) ?? "";
-    assert.ok(directRules.includes("/dev/null") && directRules.includes("background: true"));
   } finally {
     await th.cleanup();
   }

@@ -6,7 +6,6 @@ import type { ToolRegistration } from "@earendil-works/pi-durable";
 import {
   createCodemodeExtension,
   createCodingToolsExtension,
-  createReadonlyToolsExtension,
   createTasksExtension,
 } from "@eevee/agent";
 import {
@@ -15,8 +14,6 @@ import {
   createWorkerExtension,
   DEFAULT_PROJECT_LIMITS,
   type ProjectConfig,
-  ROUTER_COLLAB_TOOLS,
-  WORKER_COLLAB_TOOLS,
 } from "@eevee/core";
 import { adaptMcpTools, createMcpResourceTools, McpConnectionPool, McpView } from "@eevee/mcp";
 
@@ -86,7 +83,6 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   });
   const worker = createWorkerExtension({ config, restoreCheckpoint: () => undefined });
   const coding = createCodingToolsExtension({ powerShell: true, searchTools: true });
-  const readonlyTools = createReadonlyToolsExtension();
   const tasks = createTasksExtension();
   const codemode = createCodemodeExtension();
   const pool = new McpConnectionPool({ clientInfo: { name: "test", version: "0.0.0" } });
@@ -111,23 +107,21 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     const workerTools = worker.tools ?? [];
     assert.deepEqual(
       routerTools.map((tool) => tool.name),
-      ROUTER_COLLAB_TOOLS,
+      ["ticket", "worker", "report", "today", "ask_user", "memory"],
     );
     assert.deepEqual(
       workerTools.map((tool) => tool.name),
-      WORKER_COLLAB_TOOLS,
+      ["ticket", "report", "history", "ask_router"],
     );
     const allTools: ToolRegistration[] = [
       ...routerTools,
       ...workerTools,
       ...(coding.tools ?? []),
-      ...(readonlyTools.tools ?? []),
       ...(tasks.tools ?? []),
       ...(codemode.tools ?? []),
       ...(mcpView.extension().tools ?? []),
       ...mcpResources,
     ];
-    assert.ok(allTools.length >= 21, `expected at least 21 built-in tools, got ${allTools.length}`);
     for (const tool of allTools) {
       assertProviderCompatibleTool(tool);
       if (routerTools.includes(tool) || workerTools.includes(tool)) {

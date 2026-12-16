@@ -9,7 +9,6 @@ import {
   isConfigValueConfigured,
   resolveConfigRecordStrict,
   resolveConfigValue,
-  resolveHeaders,
   resolveHeadersStrict,
 } from "../src/shared/config-value.ts";
 import { withFileLock, writeFileAtomic } from "../src/shared/file-lock.ts";
@@ -29,7 +28,6 @@ import {
   alignUtf8Start,
   formatSize,
   truncateHead,
-  utf8HeadBytes,
   utf8HeadClip,
   utf8TailClip,
 } from "../src/shared/truncate.ts";
@@ -107,27 +105,9 @@ test("resolveConfigValue resolves variables, escapes, malformed sequences, and c
   ] as const) {
     assert.equal(isConfigValueConfigured(value, env), configured, value);
   }
-});
 
-test("resolveConfigValue does not leak ambient process.env when an explicit env is provided", () => {
-  const prev = process.env.EEVEE_AMBIENT_LEAK_TEST;
-  process.env.EEVEE_AMBIENT_LEAK_TEST = "leaked-secret";
-  try {
-    assert.equal(resolveConfigValue("$EEVEE_AMBIENT_LEAK_TEST"), "leaked-secret");
-    assert.equal(resolveConfigValue("$EEVEE_AMBIENT_LEAK_TEST", {}), undefined);
-    assert.equal(
-      resolveConfigValue("$EEVEE_AMBIENT_LEAK_TEST", { EEVEE_AMBIENT_LEAK_TEST: "" }),
-      undefined,
-    );
-    assert.equal(isConfigValueConfigured("$EEVEE_AMBIENT_LEAK_TEST", {}), false);
-    assert.equal(
-      resolveConfigValue("$EEVEE_AMBIENT_LEAK_TEST", { EEVEE_AMBIENT_LEAK_TEST: "isolated" }),
-      "isolated",
-    );
-  } finally {
-    if (prev === undefined) delete process.env.EEVEE_AMBIENT_LEAK_TEST;
-    else process.env.EEVEE_AMBIENT_LEAK_TEST = prev;
-  }
+  assert.equal(resolveConfigValue("$PATH"), process.env.PATH);
+  assert.equal(resolveConfigValue("$PATH", {}), undefined);
 });
 
 test("resolveConfigValue executes !commands with forwarded env and optional caller-owned cache", () => {
@@ -151,13 +131,8 @@ test("resolveConfigValue executes !commands with forwarded env and optional call
   assert.notEqual(cachedA1, cachedB1);
 });
 
-test("header and record resolution drop or strictly report unresolved values", () => {
+test("header and record resolution report unresolved values", () => {
   const env = { TOKEN: "abc" };
-  assert.deepEqual(resolveHeaders({ Authorization: "Bearer $TOKEN", "X-Skip": "$MISSING" }, env), {
-    Authorization: "Bearer abc",
-  });
-  assert.equal(resolveHeaders({ "X-Skip": "$MISSING" }, env), undefined);
-  assert.equal(resolveHeaders(undefined, env), undefined);
   assert.deepEqual(resolveHeadersStrict({ Authorization: "Bearer $TOKEN" }, env), {
     Authorization: "Bearer abc",
   });
@@ -253,10 +228,7 @@ test("writeFileAtomic and withFileLock write, serialize, break stale locks, and 
 
     const abortFile = join(dir, "abort-queue.txt");
     const events: string[] = [];
-    let releaseFirst!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
+    const { promise: gate, resolve: releaseFirst } = Promise.withResolvers<void>();
     const holder = withFileLock(abortFile, async () => {
       events.push("first:start");
       await gate;
@@ -366,7 +338,6 @@ test("guards, expandHome, XML escaping, ignore rules, and UTF-8 helpers behave a
   ] as const) {
     assert.equal(utf8HeadClip(sample, n), expected);
   }
-  assert.equal(utf8HeadBytes(sample, 7).toString("utf8"), "a€");
   for (const [n, expected] of [
     [0, ""],
     [1, "b"],

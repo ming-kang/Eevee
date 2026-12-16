@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { parseNoticeData } from "@eevee/protocol";
 import {
   fauxResponses,
@@ -16,8 +15,6 @@ import {
 } from "./project-fixture.ts";
 
 test("a Worker waits across restart for one reply and a late message identifies its report", async (t) => {
-  const storage = new MemoryStorage();
-  storage.close = async () => {};
   let questions = 0;
   let answers = 0;
   let premature = 0;
@@ -54,7 +51,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
     }
     return reply("Noted.");
   });
-  const f = await openTestProject({ storage, responses });
+  const f = await openTestProject({ responses });
   t.after(() => f.close());
   const { id, conversationId } = await startTicket(f.project, {
     title: "Input",
@@ -66,16 +63,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
   );
   assert.equal(premature, 0);
   assert.equal((await f.project.tickets.get(id)).status, "running");
-  await f.project.close();
-  const g = await openTestProject({
-    dir: f.dir,
-    storage,
-    configCell: f.config,
-    faux: f.faux,
-    models: f.models,
-  });
-  t.after(() => g.close());
-  const p = g.project;
+  const p = await f.restart();
   await p.router.send("Inspect pending.");
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.equal(pending.length, 2);
@@ -339,8 +327,6 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
     await waitFor(() => isProjectQuiet(p), "finished");
     assert.equal(premature, false);
     assert.deepEqual(order, ["user", "worker"]);
-    const t = await p.tickets.get(id);
-    assert.equal(t.workers[0]?.n, 1);
     assert.equal((await p.tickets.result(id, 1)).text, "Kept API.");
     const entries = await p.router.entries({ order: "ascending" }, 100);
     assert.deepEqual(

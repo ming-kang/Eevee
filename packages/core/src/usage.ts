@@ -265,15 +265,6 @@ export function mergeDailyUsageBuckets(scan: DailyUsageScan): DailyUsageBucket[]
   return formatDailyUsageBuckets(merged);
 }
 
-export async function readDailyUsage(
-  reader: DailyUsageReader,
-  routerConversationId: ConversationId,
-  context: Context,
-): Promise<DailyUsageBucket[]> {
-  const scan = await scanDailyUsageDeltas(reader, routerConversationId, context);
-  return mergeDailyUsageBuckets(scan);
-}
-
 export async function persistDailyUsageDeltas(
   writer: DailyUsageWriter,
   deltas: readonly ConversationUsageDelta[],

@@ -9,13 +9,13 @@ import {
   stripSkillFrontmatter,
 } from "./skills-discovery.ts";
 
-export type InvokedSkill = {
+type InvokedSkill = {
   readonly name: string;
   readonly path: string;
   readonly mode: SkillTriggerMode;
 };
 
-export type ExpandSkillsResult = {
+type ExpandSkillsResult = {
   readonly text: string;
   readonly invoked: readonly InvokedSkill[];
   readonly blocked: readonly { readonly name: string; readonly reason: string }[];
@@ -25,8 +25,6 @@ export type ExpandSkillsResult = {
     readonly message: string;
   }[];
 };
-
-export type SkillInvocationResult = ExpandSkillsResult;
 
 type CodeRange = {
   readonly start: number;

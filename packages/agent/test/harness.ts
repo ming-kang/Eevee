@@ -66,24 +66,6 @@ export async function withTempDir(
   }
 }
 
-export type HarnessFixture = {
-  readonly dir: string;
-  readonly env: NodeExecutionEnv;
-  cleanup(): Promise<void>;
-};
-
-export async function createHarnessFixture(): Promise<HarnessFixture> {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-tools-test-"));
-  const env = new NodeExecutionEnv({ cwd: dir });
-  return {
-    dir,
-    env,
-    cleanup: async () => {
-      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    },
-  };
-}
-
 export async function createTestHarness(options: TestHarnessOptions = {}): Promise<TestHarness> {
   const ownsDir = options.env === undefined;
   const dir = options.env?.cwd ?? (await mkdtemp(join(tmpdir(), "eevee-harness-test-")));

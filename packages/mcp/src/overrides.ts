@@ -8,8 +8,6 @@ import {
 } from "./config.ts";
 import { buildOfflineMcpSnapshot, type McpServerSnapshot } from "./snapshot.ts";
 
-export { isMcpOverrideEntry, isMcpOverrideEntry as isMcpServerOverride };
-
 export function normalizeMcpServerMap(
   servers: readonly McpServerEntry[],
 ): Record<string, Record<string, unknown>> {
@@ -18,7 +16,7 @@ export function normalizeMcpServerMap(
   );
 }
 
-export function mergeMcpServerOverride(
+function mergeMcpServerOverride(
   globalEntry: Readonly<Record<string, unknown>>,
   override: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
@@ -38,11 +36,11 @@ export function mergeMcpServerOverride(
   };
 }
 
-export type ResolveEffectiveMcpServersOptions = {
+type ResolveEffectiveMcpServersOptions = {
   readonly fallbackOnInvalidOverride?: boolean;
 };
 
-export type ResolvedEffectiveMcpServers = {
+type ResolvedEffectiveMcpServers = {
   readonly entries: McpServerEntry[];
   readonly effectiveServers: Record<string, Record<string, unknown>>;
   readonly normalizedProjectServers: Record<string, Record<string, unknown>>;

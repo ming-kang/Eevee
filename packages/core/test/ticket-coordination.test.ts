@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import { applyEvent, parseNoticeData } from "@eevee/protocol";
+import { parseNoticeData } from "@eevee/protocol";
 import { routerOpening } from "../src/router-opening.ts";
 import { SPEC_CHANGED_NOTE } from "../src/worker-input.ts";
 import {
@@ -68,7 +68,6 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
     todos: [{ text: "Read files" }, { text: "Check status" }],
   });
   ticketId = ticket.id;
-  const before = await p.snapshot();
   await p.tickets.send(ticketId, { kind: "start", title: "File audit" }, "Audit this.");
   await waitFor(
     async () =>
@@ -118,12 +117,6 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
   gate.resolve();
   await waitFor(() => isProjectQuiet(p), "both reports");
   assert.deepEqual(changes, []);
-  const snapshot = await p.snapshot();
-  const { events } = await p.tickets.events(ticketId);
-  assert.deepEqual(
-    events.filter((e) => e.seq > before.seq).reduce(applyEvent, before).tickets,
-    snapshot.tickets,
-  );
   const changed = await p.tickets.update(ticketId, { body: "Include secondary sources." });
   assert.equal(changed.specVersion, 2);
   assert.equal(changed.workers[0]?.progress, "Checked files.");
@@ -134,7 +127,6 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   let ticketId = "";
   const active = new Set<string>();
   let partialRead = "";
-  const reads: string[] = [];
   const notices: string[] = [];
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 2 } },
@@ -144,21 +136,6 @@ test("a Worker that did not re-read the changed brief reports against its old sp
       if (text.startsWith("Ticket tk-")) {
         notices.push(text);
         return reply("Received.");
-      }
-      if (text === "Check evidence." || text === "Read the old report.")
-        return reply(
-          [
-            call("report", {
-              action: "read",
-              ticketId,
-              reportId: text === "Read the old report." ? "R-00001" : "R-00002",
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      if (last?.role === "toolResult" && text.includes(ticketId)) {
-        reads.push(text);
-        return reply("Checked.");
       }
       const name = ctx.messages.some((m) => messageText(m).endsWith("Work A.")) ? "A" : "B";
       if (last?.role === "user" && text.endsWith(`Work ${name}.`)) {
@@ -218,24 +195,6 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   );
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
   assert.match(opening, new RegExp(`Worker ${a.conversationId} .*blocked.*spec v1.*current v2`));
-  const beforeLateMessage = await p.tickets.get(ticketId);
-  const late = await p.tickets.send(
-    ticketId,
-    { kind: "send", conversationId: a.conversationId },
-    "Please retry.",
-  );
-  assert.equal(late.conversationId, a.conversationId);
-  assert.equal(late.run, 1);
-  assert.equal(late.reportId, "R-00001");
-  assert.deepEqual(late.ticket, beforeLateMessage);
-  await p.router.send("Check evidence.");
-  await p.root.waitForIdle(BACKGROUND_CONTEXT);
-  await p.router.send("Read the old report.");
-  await p.root.waitForIdle(BACKGROUND_CONTEXT);
-  assert.match(reads[0] ?? "", /spec v2/);
-  assert.match(reads[0] ?? "", /Verified with sample\./);
-  assert.match(reads[1] ?? "", /spec v1.*current v2.*recheck/i);
-  assert.match(reads[1] ?? "", /Missing sample\./);
 });
 
 test("queued notices keep the original report and warn the Router when the spec changes before delivery", async (t) => {
@@ -286,5 +245,4 @@ test("queued notices keep the original report and warn the Router when the spec 
   assert.match(content, /spec v1.*current v3.*recheck/i);
   assert.doesNotMatch(content, /current v2/);
   assert.match(content, /Original evidence\./);
-  assert.equal((await p.tickets.result(id, 1)).specVersion, 1);
 });

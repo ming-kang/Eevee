@@ -754,24 +754,12 @@ export function splitLiveTranscript(
   return { prefix: settled.prefixItems, tail: tailItems };
 }
 
-export function applyLiveTranscript(
-  settled: SettledTranscript,
-  live?: Live,
-): readonly TranscriptItem[] {
-  const { prefix, tail } = splitLiveTranscript(settled, live);
+export function reduceTranscript(entries: readonly EntryRecordPayload[], live?: Live) {
+  const { prefix, tail } = splitLiveTranscript(reduceSettledTranscript(entries), live);
   return tail.length ? [...prefix, ...tail] : prefix;
 }
 
-export function reduceTranscript(
-  entries: readonly EntryRecordPayload[],
-  live?: Live,
-): TranscriptItem[] {
-  const settled = reduceSettledTranscript(entries);
-  const result = applyLiveTranscript(settled, live);
-  return result === settled.finalItems ? [...result] : (result as TranscriptItem[]);
-}
-
-export function usageTokens(
+function usageTokens(
   usage:
     | {
         readonly totalTokens?: number;

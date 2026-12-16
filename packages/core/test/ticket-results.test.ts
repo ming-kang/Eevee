@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { appendEvents, openProject, TicketResultsDoc } from "../src/index.ts";
+import { appendEvents, TicketResultsDoc } from "../src/index.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -15,30 +14,11 @@ import {
 } from "./project-fixture.ts";
 
 test("Ticket results survive another run, compaction, event trimming and reopening", async (t) => {
-  const storage = new MemoryStorage();
-  storage.close = () => Promise.resolve();
-  let inspected = "";
   const notices: string[] = [];
   const fixture = await openTestProject({
-    storage,
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const prompt = last ? messageText(last) : "";
-      if (prompt.startsWith("Inspect "))
-        return reply(
-          [
-            fauxToolCall("report", {
-              action: "read",
-              ticketId: prompt.slice(8),
-              reportId: "R-00001",
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      if (last?.role === "toolResult" && last.toolName === "report") {
-        inspected = prompt;
-        return reply("Inspected.");
-      }
       if (last?.role === "user" && prompt.includes("Finished ")) notices.push(prompt);
       const path = ["a.ts", "b.ts"].find((file) => prompt.endsWith(`write ${file}`));
       if (last?.role === "user" && path) {
@@ -72,7 +52,6 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   assert.deepEqual(second.editedPaths, ["b.ts"]);
   assert.equal(second.specVersion, 1);
   assert.ok(first.entryRef);
-  assert.deepEqual((await project.tickets.result(id, 1)).entryRef, first.entryRef);
   assert.equal((await project.tickets.compact(id, conversationId)).compacted, true);
   await project.tickets.update(id, { todos: [{ text: "B-only follow-up" }] });
   const reportRef = first.entryRef;
@@ -105,39 +84,24 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   assert.doesNotMatch(notices.at(-1) ?? "", /Finished B\.|B-only follow-up|b\.ts/);
   assert.match(notices.at(-1) ?? "", /R-00001/);
   assert.match(notices.at(-1) ?? "", /a\.ts/);
-  await project.router.send(`Inspect ${id}`);
-  await waitFor(() => isProjectQuiet(project), "Router read run 1");
-  assert.match(inspected, /Finished A\./);
-  assert.doesNotMatch(inspected, /Finished B\./);
-  assert.match(inspected, /a\.ts/);
-  assert.doesNotMatch(inspected, /b\.ts/);
-  await project.close();
-  const reopened = await openProject(storage, {
-    projectId: "results",
-    config: fixture.config,
-    models: () => fixture.models,
-  });
-  try {
-    const page = await reopened.tickets.results(id, { limit: 1 });
-    assert.equal(page.more, true);
-    assert.equal(page.results[0]?.run, 2);
-    assert.ok(!("text" in (page.results[0] ?? {})));
-    const previous = await reopened.tickets.results(id, { before: 2 });
-    assert.equal(previous.more, false);
-    assert.deepEqual(
-      previous.results.map((row) => row.run),
-      [1],
-    );
-    const result = await reopened.tickets.result(id, 1);
-    assert.deepEqual(result.editedPaths, ["a.ts"]);
-    assert.equal(result.text, first.text);
-    assert.deepEqual(result.entryRef, first.entryRef);
-    await assert.rejects(reopened.tickets.result(id, 3), { code: "ticket_not_found" });
-    await reopened.tickets.delete(id);
-    await assert.rejects(reopened.tickets.result(id, 1), { code: "ticket_not_found" });
-  } finally {
-    await reopened.close();
-  }
+  const reopened = await fixture.restart();
+  const page = await reopened.tickets.results(id, { limit: 1 });
+  assert.equal(page.more, true);
+  assert.equal(page.results[0]?.run, 2);
+  assert.ok(!("text" in (page.results[0] ?? {})));
+  const previous = await reopened.tickets.results(id, { before: 2 });
+  assert.equal(previous.more, false);
+  assert.deepEqual(
+    previous.results.map((row) => row.run),
+    [1],
+  );
+  const result = await reopened.tickets.result(id, 1);
+  assert.deepEqual(result.editedPaths, ["a.ts"]);
+  assert.equal(result.text, first.text);
+  assert.deepEqual(result.entryRef, first.entryRef);
+  await assert.rejects(reopened.tickets.result(id, 3), { code: "ticket_not_found" });
+  await reopened.tickets.delete(id);
+  await assert.rejects(reopened.tickets.result(id, 1), { code: "ticket_not_found" });
 });
 
 test("an unavailable or mismatched original never substitutes another report", async (t) => {

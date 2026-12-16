@@ -4,8 +4,6 @@ import { useI18n } from "./i18n.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { filterSelectOptions, nextSelectIndex, type SelectOption } from "./select-core.ts";
 
-export type { SelectOption };
-
 export function Select<T extends string>({
   options,
   value,

@@ -47,17 +47,6 @@ export function readMcpScope(deps: McpScopeDeps, scope: McpScope): McpScopeState
   };
 }
 
-export function findMcpScope(
-  deps: McpScopeDeps & Pick<EngineMcpDeps, "isClosed" | "findProject">,
-  scope: McpScope,
-): McpScopeState | undefined {
-  if (deps.isClosed()) return undefined;
-  if (scope.kind === "project" && deps.findProject(scope.projectId) === undefined) {
-    return undefined;
-  }
-  return readMcpScope(deps, scope);
-}
-
 export function findMcpServer(
   state: McpScopeState,
   serverName: string,

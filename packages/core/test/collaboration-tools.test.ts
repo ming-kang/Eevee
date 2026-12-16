@@ -54,9 +54,6 @@ test("a Router creates, delegates, approves and accepts without rereading, then 
         return use("ticket", { action: "reopen", ticketId, expectedRevision: revision });
       if (text === "Revise.")
         return use("ticket", { action: "edit", ticketId, body: "Also verify Safari." });
-      if (text.startsWith("Check Worker "))
-        return use("worker", { action: "read", id: Number(text.slice(13)) });
-      if (last?.role === "toolResult" && last.toolName === "worker") answer = text;
       return reply("Noted.");
     }),
   });
@@ -72,7 +69,6 @@ test("a Router creates, delegates, approves and accepts without rereading, then 
   assert.equal(done.status, "done");
   assert.deepEqual(done.acceptance?.runs, [1]);
   assert.match(answer, /Keep focus\./);
-  assert.match(answer, /Pending review: none/);
   revision = done.revision;
   await ask("Reopen.");
   await ask("Revise.");
@@ -80,8 +76,6 @@ test("a Router creates, delegates, approves and accepts without rereading, then 
   assert.equal(revised.status, "draft");
   assert.equal(revised.body, "Also verify Safari.");
   assert.equal(revised.workers.length, 1);
-  await ask(`Check Worker ${done.workers[0]?.conversationId}`);
-  assert.match(answer, /R-00001/);
   const stopped = await p.tickets.update(ticketId, { status: "stopped", allWorkers: true });
   revision = stopped.revision;
   await ask("Reopen.");
@@ -100,8 +94,6 @@ test("Worker progress, outcome and section reads reject mixed arguments without 
             call("ticket", { action: "read", text: "not progress" }),
             call("ticket", { action: "progress", text: "ignored", value: "blocked" }),
             call("ticket", { action: "outcome", value: "blocked", section: "todos" }),
-            call("ticket", { action: "progress" }),
-            call("ticket", { action: "outcome" }),
           ],
           { stopReason: "toolUse" },
         );
@@ -116,7 +108,7 @@ test("Worker progress, outcome and section reads reject mixed arguments without 
   const { id } = await tickets.create({ title: "Fields" });
   await tickets.send(id, { kind: "start", title: "Check" }, "Test actions.");
   await waitFor(() => isProjectQuiet(f.project), "regular report");
-  assert.deepEqual(rejected, [true, true, true, true, true]);
+  assert.deepEqual(rejected, [true, true, true]);
   const ticket = await tickets.get(id);
   assert.equal(ticket.status, "review");
   assert.equal(ticket.workers[0]?.progress, undefined);

@@ -10,21 +10,20 @@ import {
   str,
 } from "@earendil-works/pi-schema";
 
-export const SkillTriggerModeSchema = oneOf(["model", "user", "disabled"]);
+const SkillTriggerModeSchema = oneOf(["model", "user", "disabled"]);
 export type SkillTriggerMode = Static<typeof SkillTriggerModeSchema>;
 
 export const SkillPolicyMapSchema = map(SkillTriggerModeSchema);
 export type SkillPolicyMap = Static<typeof SkillPolicyMapSchema>;
 
-export const SkillDiagnosticSchema = obj({
+const SkillDiagnosticSchema = obj({
   type: oneOf(["warning", "collision", "error"]),
   message: str(),
   path: str(),
   skillName: opt(str()),
 });
-export type SkillDiagnostic = Static<typeof SkillDiagnosticSchema>;
 
-export const SkillEntrySchema = obj({
+const SkillEntrySchema = obj({
   name: str(),
   description: str(),
   path: str(),

@@ -1,5 +1,4 @@
 import { map } from "@earendil-works/pi-schema";
-import { isRecord } from "@eevee/agent";
 import { type McpServerEntry, parseMcpConfig, resolveEffectiveMcpServers } from "@eevee/mcp";
 import {
   isMcpOverrideEntry,
@@ -58,15 +57,6 @@ export function projectMcpEntries(store: EngineStore, projectId: string): McpSer
     getMcpServersRecord(store),
     store.getProjectMcpServers(projectId) ?? {},
   ).entries;
-}
-
-function _httpUrlOfMcpRecord(raw: unknown): string | undefined {
-  if (!isRecord(raw)) return undefined;
-  if (typeof raw.url !== "string" || !URL.canParse(raw.url)) return undefined;
-  if (raw.type !== undefined && raw.type !== "http" && raw.type !== "streamable-http") {
-    return undefined;
-  }
-  return raw.url;
 }
 
 export function pruneOrphanProjectMcpOverrides(

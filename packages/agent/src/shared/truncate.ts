@@ -110,13 +110,6 @@ export function alignUtf8End(bytes: Uint8Array, index: number): number {
   return lead + utf8SequenceLength(bytes[lead] ?? 0) <= bound ? bound : lead;
 }
 
-export function utf8HeadBytes(text: string, maxBytes: number): Buffer {
-  if (!(maxBytes > 0)) return Buffer.alloc(0);
-  const buf = Buffer.from(text, "utf8");
-  if (buf.length <= maxBytes) return buf;
-  return buf.subarray(0, alignUtf8End(buf, maxBytes));
-}
-
 export function utf8HeadClip(text: string, maxBytes: number): string {
   if (!(maxBytes > 0)) return "";
   const buf = Buffer.from(text, "utf8");

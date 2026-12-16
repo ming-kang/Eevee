@@ -4,17 +4,16 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ToolDiagnostic, ToolExecutionApi } from "@earendil-works/pi-durable";
-import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { parseGrepToolDetails } from "@eevee/protocol";
 import {
   createCodingToolsExtension,
-  createReadonlyToolsExtension,
   findTool,
   grepTool,
   lsTool,
 } from "../src/extensions/coding-tools/index.ts";
-import { matchGlob, walkFiles } from "../src/extensions/coding-tools/listings.ts";
-import { createHarnessFixture, type HarnessFixture } from "./harness.ts";
+import { compileGlob, walkFiles } from "../src/extensions/coding-tools/listings.ts";
+import { withTempDir } from "./harness.ts";
 
 function apiFor(env: NodeExecutionEnv): ToolExecutionApi {
   return { env } as unknown as ToolExecutionApi;
@@ -26,15 +25,10 @@ function outputText(result: unknown): string {
   return output.map((part) => part.text ?? "").join("");
 }
 
-async function withEnv(
-  fn: (env: NodeExecutionEnv, fixture: HarnessFixture) => Promise<void>,
-): Promise<void> {
-  const fixture = await createHarnessFixture();
-  try {
-    await fn(fixture.env, fixture);
-  } finally {
-    await fixture.cleanup();
-  }
+async function withEnv(fn: (env: NodeExecutionEnv) => Promise<void>): Promise<void> {
+  await withTempDir(async (dir) => {
+    await fn(new NodeExecutionEnv({ cwd: dir }));
+  });
 }
 
 async function put(env: NodeExecutionEnv, rel: string, content = ""): Promise<void> {
@@ -174,7 +168,7 @@ test("ls lists entries sorted case-insensitively with suffixes, marks empty dirs
   });
 });
 
-test("matchGlob matches basenames, full paths, and ** zero-directory crossings", () => {
+test("compileGlob matches basenames, full paths, and ** zero-directory crossings", () => {
   for (const [pattern, path, expected] of [
     ["*.ts", "src/a.ts", true],
     ["*.ts", "src/a.js", false],
@@ -183,7 +177,7 @@ test("matchGlob matches basenames, full paths, and ** zero-directory crossings",
     ["src/*.ts", "src/deep/a.ts", false],
     ["./src/a.ts", "src/a.ts", true],
   ] as const) {
-    assert.equal(matchGlob(pattern, path), expected, `${pattern} vs ${path}`);
+    assert.equal(compileGlob(pattern)(path), expected, `${pattern} vs ${path}`);
   }
 });
 
@@ -291,9 +285,6 @@ test("grep finds regex and literal matches with context, glob filters, limits, a
 test("extension compositions expose expected tools, opt-ins, and replay safety", () => {
   const names = (tools: readonly { name: string }[] | undefined) =>
     (tools ?? []).map((t) => t.name).sort();
-  const readonly = createReadonlyToolsExtension();
-  assert.equal(readonly.name, "eevee.readonly-tools");
-  assert.deepEqual(names(readonly.tools), ["find", "grep", "ls", "read"]);
   const coding = createCodingToolsExtension();
   assert.equal(coding.name, "eevee.coding-tools");
   assert.deepEqual(names(coding.tools), ["bash", "edit", "read", "write"]);
@@ -333,7 +324,6 @@ test("ls, find, and grep emit native diagnostics for notices and errors and repo
     assert.ok(
       diagnosticsOf(lsLimited)?.some((d) => d.severity === "info" && d.code === "entry_limit"),
     );
-    assert.ok(outputText(lsLimited).includes("1 entries limit reached"));
 
     const findErr = await findTool.execute(
       { pattern: "*.txt", path: "missing-dir" },

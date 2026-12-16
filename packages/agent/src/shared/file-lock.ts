@@ -84,10 +84,7 @@ export async function withFileLock<T>(
   signal?.throwIfAborted();
   const lockPath = `${filePath}.lock`;
   const previous = inProcessQueues.get(filePath) ?? Promise.resolve();
-  let releaseQueue!: () => void;
-  const current = new Promise<void>((resolve) => {
-    releaseQueue = resolve;
-  });
+  const { promise: current, resolve: releaseQueue } = Promise.withResolvers<void>();
   const chained = previous.then(() => current);
   inProcessQueues.set(filePath, chained);
 

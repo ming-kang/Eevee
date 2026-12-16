@@ -191,18 +191,6 @@ export async function readTaskOutput(
   }
 }
 
-export async function subscribeTaskOutput(
-  reader: DocumentReader,
-  taskManager: TaskManager,
-  owner: TaskOwner,
-  taskId: string,
-  listener: (chunk: string) => void,
-  context: Context = BACKGROUND_CONTEXT,
-): Promise<(() => void) | undefined> {
-  const { conversationId, record } = await resolveTask(reader, owner, taskId, context);
-  return taskManager.subscribeOutput(conversationId, record.id, listener);
-}
-
 export async function subscribeTaskStream(
   source: TaskCommitSource,
   taskManager: TaskManager,

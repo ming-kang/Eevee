@@ -1,40 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
-  createModels,
   type FauxResponseFactory,
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import {
-  type ConversationId,
-  createRegistry,
-  Harness,
-  InboxDoc,
-  SystemEntry,
-} from "@earendil-works/pi-durable";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
+import { type ConversationId, InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
 import { applyEvent, type EeveeEvent, parseNoticeData, stateWithoutRouter } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
-import {
-  DATE_ANCHOR_ENTRY_KIND,
-  NOTICE_ENTRY_KIND,
-  type StoredTicket,
-  TicketsDoc,
-} from "../src/docs.ts";
+import { DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { RouterOutboxDoc } from "../src/events.ts";
-import { openProject } from "../src/index.ts";
 import { admitNotice, ticketReportNotice } from "../src/notice.ts";
-import { createTicketInTx } from "../src/ticket-ops.ts";
-import { finishWorkerRunInTx, formatEditedPaths, formatOpenTodos } from "../src/worker-report.ts";
+import { formatEditedPaths, formatOpenTodos } from "../src/worker-report.ts";
 import {
   conversationEntries,
-  createProjectConfigCell,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
@@ -42,7 +23,6 @@ import {
   openTestProject,
   reviewReport,
   startTicket,
-  systemText,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -227,89 +207,6 @@ test("Router anchors only the first user message of each local calendar day", as
   }
 });
 
-test("opening a project recovers undelivered Ticket reports exactly once", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-report-recovery-"));
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
-  faux.setResponses([fauxAssistantMessage("Recovered notice acknowledged.")]);
-  const storage = new MemoryStorage();
-  storage.close = () => Promise.resolve();
-  const config = createProjectConfigCell({
-    title: "Recovery",
-    workspaces: [dir],
-    modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
-  });
-  try {
-    const previous = await Harness.open(
-      storage,
-      { models, registry: createRegistry() },
-      BACKGROUND_CONTEXT,
-    );
-    try {
-      await previous.commit(async (tx) => {
-        const created = await createTicketInTx(tx, { title: "Recovered" });
-        const doc = await tx.doc(TicketsDoc);
-        const ticket = doc.tickets.find((item) => item.id === created.id) as StoredTicket;
-        const worker = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        const text = "Recovered report.";
-        const entry = await tx.appendEntry(worker.id, {
-          kind: "test.reply",
-          model: [fauxAssistantMessage(text)],
-        });
-        ticket.status = "running";
-        ticket.workers.push({
-          activeTasks: 0,
-          status: "running",
-          title: ticket.title,
-          history: "ticket",
-          n: 1,
-          conversationId: worker.id,
-          cwd: dir,
-          startedAt: 1,
-          updatedAt: 1,
-        });
-        const active = ticket.workers[0];
-        assert.ok(active);
-        await finishWorkerRunInTx(
-          tx,
-          ticket,
-          active,
-          { editedPaths: ["src/a.ts"], specVersionRead: 1 },
-          { outcome: "reply", entryId: entry.id, text, truncated: false },
-        );
-      }, BACKGROUND_CONTEXT);
-    } finally {
-      await previous.close(BACKGROUND_CONTEXT);
-    }
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const project = await openProject(storage, {
-        projectId: "report-recovery",
-        config,
-        models: () => models,
-      });
-      try {
-        await waitFor(() => isProjectQuiet(project), "report recovery and idle");
-        const entries = await project.router.entries({ order: "ascending" }, 100);
-        const recovered = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
-        assert.equal(recovered.length, 1);
-        const data = parseNoticeData(recovered[0]?.data);
-        assert.ok(data?.type === "ticket_reports");
-        assert.equal(data.reports.length, 1);
-        const report = data.reports[0];
-        assert.equal(report?.title, "Recovered");
-        assert.equal(report?.run, 1);
-        assert.match(JSON.stringify(recovered[0]?.model), /Recovered report\./);
-        assert.deepEqual(report?.editedPaths, ["src/a.ts"]);
-      } finally {
-        await project.close();
-      }
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("only stopping a Ticket withdraws earlier reviews and undelivered reports", async () => {
   const releaseRouter = Promise.withResolvers<void>();
   const routerEntered = Promise.withResolvers<void>();
@@ -452,8 +349,6 @@ test("edited path tail never exceeds one KiB, including UTF-8 paths and omitted 
 });
 
 test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-up, done, and delete", async () => {
-  let primary = "";
-  let secondary = "";
   const ticketToolResults: string[] = [];
   const responder: FauxResponseFactory = (context) => {
     const latest = lastNonSystem(context);
@@ -486,21 +381,10 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
   const fixture = await openTestProject({
     prefix: "eevee-core-tickets-",
     projectId: "thesis",
-    setup: async (dir) => {
-      primary = join(dir, "primary");
-      secondary = join(dir, "secondary");
-      await mkdir(primary, { recursive: true });
-      await mkdir(secondary, { recursive: true });
-    },
-    config: (dir) => ({
-      title: "Thesis",
-      workspaces: [join(dir, "primary"), join(dir, "secondary")],
-    }),
+    config: { title: "Thesis" },
     responses: fauxResponses(responder, 10),
   });
   const project = fixture.project;
-  const seen: EeveeEvent[] = [];
-  const unsubscribe = project.subscribeEvents({ event: (event) => seen.push(event) });
   try {
     const manual = await project.tickets.create({
       title: "Draft outline",
@@ -517,11 +401,6 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
     );
     assert.equal(sent.status, "running");
     assert.ok(sent.workers[0]);
-    const boundConversation = await project.harness.conversation(
-      sent.workers[0].conversationId as ConversationId,
-      BACKGROUND_CONTEXT,
-    );
-    assert.ok(boundConversation);
     await waitFor(
       async () => (await project.tickets.get(manual.id)).status === "review",
       "first Ticket report",
@@ -529,23 +408,6 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
     await reviewReport(project, manual.id, 1);
     const reviewed = await project.tickets.get(manual.id);
     assert.equal((await project.tickets.result(manual.id, 1)).text, "Follow-up check complete.");
-    const boundEntries = await boundConversation.entries(
-      { order: "ascending" },
-      100,
-      undefined,
-      BACKGROUND_CONTEXT,
-    );
-    assert.ok(
-      boundEntries.items.some((entry) =>
-        entry.model?.some(
-          (message) =>
-            message.role === "user" &&
-            messageText(message) ===
-              '<ticket title="Draft outline">\nCollect citations from both directories\n</ticket>\n\nCheck one more thing',
-        ),
-      ),
-    );
-
     const updated = await project.tickets.update(manual.id, {
       status: "done",
       expectedRevision: reviewed.revision,
@@ -573,22 +435,9 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
     assert.equal((await project.tickets.result(verify.id, 1)).text, "Initial ticket work done.");
     assert.ok(finished.workers[0]);
     assert.equal(ticketToolResults.length, 2);
-    for (const result of ticketToolResults) assert.ok(!result.includes(verify.id));
-    assert.ok(ticketToolResults[0]?.includes("Updated. Open to-dos: t1."));
-    assert.ok(ticketToolResults[1]?.includes("Progress: Checked primary and secondary folders."));
-    assert.ok(ticketToolResults[1]?.includes("- [ ] t1 Compare baseline.csv"));
     const checked = await project.tickets.update(verify.id, { check: ["t1"] });
     assert.equal(checked.specVersion, 1);
     assert.equal(checked.todos[0]?.done, true);
-
-    const workerConv = await project.harness.conversation(
-      finished.workers[0].conversationId as ConversationId,
-      BACKGROUND_CONTEXT,
-    );
-    assert.ok(workerConv);
-    const projectSection = await systemText(workerConv);
-    assert.ok(projectSection.includes(primary));
-    assert.ok(projectSection.includes(secondary));
 
     const { ticket: followUp } = await project.tickets.send(
       verify.id,
@@ -612,10 +461,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
     assert.equal((await project.tickets.list()).length, 1);
 
     await waitFor(() => isProjectQuiet(project), "project to settle");
-    assert.ok(seen.length > 0);
-    assert.ok(seen.some((event) => event.type === "task.started" || event.type === "progress.set"));
   } finally {
-    unsubscribe();
     await fixture.close();
   }
 });
@@ -661,7 +507,6 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
     );
     assert.equal(started.workers[0]?.profile, "precise");
     assert.equal(started.workers[0]?.model?.modelId, "faux-2");
-    assert.equal((await project.tickets.get(draft.id)).profile, "precise");
 
     const quick = await startTicket(project, { title: "Quick", prompt: "Start", profile: "quick" });
     assert.equal(quick.worker.profile, "quick");

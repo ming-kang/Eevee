@@ -287,16 +287,6 @@ export function deleteProviderConfig(providerId: string): ModelsMutation {
   };
 }
 
-export function upsertCustomModel(providerId: string, model: ModelEntryConfig): ModelsMutation {
-  return (draft) => {
-    const models = draftModels(draft, providerId);
-    const index = models.findIndex((entry) => entry.id === model.id);
-    models[index === -1 ? models.length : index] = structuredClone(
-      model,
-    ) as Mutable<ModelEntryConfig>;
-  };
-}
-
 export function patchCustomModel(
   providerId: string,
   modelId: string,

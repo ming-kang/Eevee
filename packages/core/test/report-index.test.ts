@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { openProject } from "../src/index.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -14,11 +12,8 @@ import {
 } from "./project-fixture.ts";
 
 test("the Router edits a report's index entry, not its source, acceptance or requirements", async (t) => {
-  const storage = new MemoryStorage();
-  storage.close = () => Promise.resolve();
   const replies: { text: string; error: boolean }[] = [];
   const fixture = await openTestProject({
-    storage,
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
@@ -119,26 +114,17 @@ test("the Router edits a report's index entry, not its source, acceptance or req
       [1, undefined],
     ],
   );
-  await p.close();
-  const reopened = await openProject(storage, {
-    projectId: "test-project",
-    config: fixture.config,
-    models: () => fixture.models,
+  const reopened = await fixture.restart();
+  assert.deepEqual(await reopened.tickets.result(id, 1), {
+    ...original,
+    accepted: true,
+    description: "Safari not tested",
   });
-  try {
-    assert.deepEqual(await reopened.tickets.result(id, 1), {
-      ...original,
-      accepted: true,
-      description: "Safari not tested",
-    });
-    assert.equal((await reopened.tickets.result(id, 2)).description, "Search works");
-    const page = await reopened.tickets.results(id, { reportsOnly: true, before: 2 });
-    assert.equal(page.results[0]?.reportId, "R-00001");
-    assert.equal(page.results[0]?.description, "Safari not tested");
-    assert.equal(page.results[0]?.preview, undefined);
-  } finally {
-    await reopened.close();
-  }
+  assert.equal((await reopened.tickets.result(id, 2)).description, "Search works");
+  const page = await reopened.tickets.results(id, { reportsOnly: true, before: 2 });
+  assert.equal(page.results[0]?.reportId, "R-00001");
+  assert.equal(page.results[0]?.description, "Safari not tested");
+  assert.equal(page.results[0]?.preview, undefined);
 });
 
 test("the opening index, report list and direct report lookup honor a Worker's history scope", async (t) => {

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  dictionaries,
   LOCALE_STORAGE_KEY,
+  type LocaleKey,
   readLocale,
   translate,
   writeLocale,
+  zhCN,
 } from "./i18n-core.ts";
 
 test("resolves locale from a valid preference or the browser language, tolerating blocked storage", () => {
@@ -39,16 +40,22 @@ test("persists and restores the chosen language", () => {
   assert.equal(readLocale(storage, "zh"), "en");
 });
 
-test("both locales share keys and interpolation placeholders; interpolation leaves missing params", () => {
-  assert.deepEqual(Object.keys(dictionaries.en).sort(), Object.keys(dictionaries["zh-CN"]).sort());
-  for (const key of Object.keys(dictionaries.en) as (keyof typeof dictionaries.en)[]) {
+test("translations preserve placeholders and leave missing params intact", () => {
+  for (const key of Object.keys(zhCN) as LocaleKey[]) {
     assert.deepEqual(
-      dictionaries.en[key].match(/\{\w+\}/g)?.sort(),
-      dictionaries["zh-CN"][key].match(/\{\w+\}/g)?.sort(),
+      translate("en", key)
+        .match(/\{\w+\}/g)
+        ?.sort(),
+      translate("zh-CN", key)
+        .match(/\{\w+\}/g)
+        ?.sort(),
       key,
     );
   }
   assert.equal(translate("en", "{count} tools", { count: 5 }), "5 tools");
   assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
-  assert.equal(translate("zh-CN", "Dreamer"), "Dreamer");
+  assert.equal(
+    translate("zh-CN", "{count} tools", { count: 5 }),
+    zhCN["{count} tools"].replace("{count}", "5"),
+  );
 });

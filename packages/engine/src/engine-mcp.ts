@@ -53,8 +53,6 @@ import {
 } from "./mcp-scope.ts";
 import type { LoginSseFrame } from "./provider-login.ts";
 
-export type { EngineMcpDeps };
-
 export type ScopedMcpHandle<
   TState extends McpStateResponse | ProjectMcpStateResponse =
     | McpStateResponse
@@ -80,13 +78,13 @@ export type ScopedMcpHandle<
   logout(serverName: string): Promise<OkResponse>;
 };
 
-export type GlobalMcpHandle = ScopedMcpHandle<
+type GlobalMcpHandle = ScopedMcpHandle<
   McpStateResponse,
   PutGlobalMcpConfigRequest,
   UpsertGlobalMcpServerRequest
 >;
 
-export type ProjectMcpHandle = ScopedMcpHandle<
+type ProjectMcpHandle = ScopedMcpHandle<
   ProjectMcpStateResponse,
   PutMcpConfigRequest,
   UpsertMcpServerRequest

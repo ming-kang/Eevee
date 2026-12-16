@@ -18,5 +18,3 @@ export function createScopedSkillsClient(transport: HttpTransport, projectId?: s
     },
   };
 }
-
-export type ScopedSkillsClient = ReturnType<typeof createScopedSkillsClient>;

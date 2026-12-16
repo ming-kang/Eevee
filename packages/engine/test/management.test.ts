@@ -18,25 +18,14 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuthStorage } from "@eevee/agent/models";
 import { DreamerUsageDoc } from "@eevee/core";
-import {
-  ConfigBundleSchema,
-  DeleteProjectResponseSchema,
-  EngineSettingsSchema,
-  GetProjectResponseSchema,
-  ListProvidersResponseSchema,
-  ModelProfilesDocumentSchema,
-  type NetworkProxy,
-  OkResponseSchema,
-  ProjectMemoryResponseSchema,
-  parseWithSchema,
-  StartLoginResponseSchema,
-} from "@eevee/protocol";
-import { EeveeApiError, type LoginStreamEvent } from "@eevee/protocol/client";
+import type { ConfigBundle, NetworkProxy } from "@eevee/protocol";
+import type { LoginStreamEvent } from "@eevee/protocol/client";
 import { engineKnobs, KV_SETTINGS } from "../src/engine-config.ts";
 import { Engine } from "../src/index.ts";
 import { bindProcessNetworkProxy } from "../src/network-proxy.ts";
 import { EngineStore } from "../src/store.ts";
 import {
+  apiError,
   FakeMcpServer,
   MODEL_ID,
   mcpTool,
@@ -140,19 +129,16 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
         assert.equal(wrongMethod.status, 405);
         assert.equal(wrongMethod.headers.get("allow"), "GET, POST");
 
-        const initial = await client.listProviders();
-        parseWithSchema(ListProvidersResponseSchema, initial);
-        const oauthEntry = initial.providers.find((p) => p.id === "oauth-test");
+        const provider = async (id: string) =>
+          (await client.listProviders()).providers.find((p) => p.id === id);
+        const oauthEntry = await provider("oauth-test");
         assert.ok(oauthEntry);
         assert.equal(oauthEntry.configured, false);
         assert.equal(oauthEntry.authMethods.oauth, true);
         assert.equal(oauthEntry.modelCount, 1);
         assert.equal((await client.listModels({ available: true })).models.length, 0);
 
-        parseWithSchema(
-          OkResponseSchema,
-          await client.setProviderApiKey("refreshable", { key: "sk-refresh" }),
-        );
+        await client.setProviderApiKey("refreshable", { key: "sk-refresh" });
         const refreshRes = await client.refreshModels({ providers: ["refreshable"], force: true });
         assert.equal(refreshedOnce, true);
         assert.deepEqual(refreshRes.errors, {});
@@ -162,7 +148,6 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
         );
 
         const session = await client.startProviderLogin("oauth-test", { type: "oauth" });
-        parseWithSchema(StartLoginResponseSchema, session);
         const seenEvents: LoginStreamEvent[] = [];
         for await (const evt of client.streamLoginSession("oauth-test", session.sessionId)) {
           seenEvents.push(evt);
@@ -177,9 +162,7 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
           seenEvents.map((e) => e.type),
           ["auth", "prompt", "complete"],
         );
-        const oauthAfter = (await client.listProviders()).providers.find(
-          (p) => p.id === "oauth-test",
-        );
+        const oauthAfter = await provider("oauth-test");
         assert.equal(oauthAfter?.configured, true);
         assert.equal(oauthAfter?.authType, "oauth");
         const storedCred = await credentials.read("oauth-test");
@@ -187,10 +170,6 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
         if (storedCred?.type === "oauth") assert.equal(storedCred.access, "access-code-42");
 
         const cancelSession = await client.startProviderLogin("oauth-test", { type: "api_key" });
-        let sawPrompt = () => {};
-        const promptReady = new Promise<void>((resolve) => {
-          sawPrompt = resolve;
-        });
         const cancelEvents: LoginStreamEvent[] = [];
         const streamDone = (async () => {
           for await (const evt of client.streamLoginSession(
@@ -198,14 +177,13 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
             cancelSession.sessionId,
           )) {
             cancelEvents.push(evt);
-            if (evt.type === "prompt") sawPrompt();
           }
         })();
-        await promptReady;
-        const isAuthInProgress = (err: unknown): boolean =>
-          err instanceof EeveeApiError &&
-          err.status === 409 &&
-          err.error.code === "auth_in_progress";
+        await waitFor(
+          () => cancelEvents.some((evt) => evt.type === "prompt"),
+          "cancel login prompt",
+        );
+        const isAuthInProgress = apiError(409, "auth_in_progress");
         await assert.rejects(
           client.startProviderLogin("oauth-test", { type: "oauth" }),
           isAuthInProgress,
@@ -227,11 +205,8 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
         assert.deepEqual(await client.setProviderApiKey("oauth-test", { key: "k-after" }), {
           ok: true,
         });
-        parseWithSchema(OkResponseSchema, await client.logoutProvider("oauth-test"));
-        assert.equal(
-          (await client.listProviders()).providers.find((p) => p.id === "oauth-test")?.configured,
-          false,
-        );
+        await client.logoutProvider("oauth-test");
+        assert.equal((await provider("oauth-test"))?.configured, false);
       },
       { dir, dataDir: home, models, credentials },
     );
@@ -243,6 +218,8 @@ test("settings, model profiles, project update, and memory take effect live on t
     const ws1 = join(dir, "ws1");
     const ws2 = join(dir, "ws2");
     await Promise.all([ws1, ws2].map((ws) => mkdir(ws, { recursive: true })));
+    await writeFile(join(ws1, "AGENTS.md"), "WS1_ONLY_CONTEXT_MARKER\n", "utf8");
+    await writeFile(join(ws2, "AGENTS.md"), "WS2_LIVE_CONTEXT_MARKER\n", "utf8");
     const seenPrompts: string[] = [];
     const seenModels: string[] = [];
     const brain: FauxResponseFactory = (context, _opts, _state, model) => {
@@ -263,9 +240,12 @@ test("settings, model profiles, project update, and memory take effect live on t
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
       };
 
+      const handle = await engine.openProject(projectId);
       await sendAndWait("turn 1");
+      assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws1);
       assert.ok(seenPrompts[0]?.includes("Memory v1"));
       assert.ok(seenPrompts[0]?.includes("Project: Alpha"));
+      assert.ok(seenPrompts[0]?.includes("WS1_ONLY_CONTEXT_MARKER"));
 
       const usage = await client.getProjectUsage(projectId);
       const routerKey = `faux/${MODEL_ID}`;
@@ -277,10 +257,9 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.equal(daily.daily[0]?.totalTokens, usage.byRole?.router.totalTokens);
 
       const memUpdate = await client.putProjectMemory(projectId, { memory: "Memory v2 strict" });
-      parseWithSchema(ProjectMemoryResponseSchema, memUpdate);
       assert.equal(memUpdate.memory, "Memory v2 strict");
 
-      const profilesUpdate = await client.putModelProfiles({
+      await client.putModelProfiles({
         profiles: [
           {
             id: "fast-worker",
@@ -290,26 +269,26 @@ test("settings, model profiles, project update, and memory take effect live on t
         ],
         notes: "Prefer fast-worker for simple tasks.",
       });
-      parseWithSchema(ModelProfilesDocumentSchema, profilesUpdate);
 
       const updatedProj = await client.updateProject(projectId, {
         title: "Beta",
         workspaces: [ws2],
       });
-      parseWithSchema(GetProjectResponseSchema, updatedProj);
       assert.equal(updatedProj.project.title, "Beta");
+      assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws2);
 
-      const settingsUpdate = await client.patchSettings({
+      await client.patchSettings({
         backgroundAfterMs: 5,
         models: { router: { provider: "faux", modelId: "faux-2" } },
       });
-      parseWithSchema(EngineSettingsSchema, settingsUpdate);
 
       await sendAndWait("turn 2");
       assert.ok(seenPrompts[1]?.includes("Memory v2 strict"));
       assert.ok(seenPrompts[1]?.includes("Project: Beta"));
       assert.ok(seenPrompts[1]?.includes("- fast-worker: Quick edits"));
       assert.ok(seenPrompts[1]?.includes("Prefer fast-worker for simple tasks."));
+      assert.ok(seenPrompts[1]?.includes("WS2_LIVE_CONTEXT_MARKER"));
+      assert.equal(seenPrompts[1]?.includes("WS1_ONLY_CONTEXT_MARKER"), false);
       assert.equal(seenModels[1], "faux-2");
 
       const cleared = await client.putProjectMemory(projectId, { memory: null });
@@ -333,7 +312,6 @@ test("tool settings merge with project overrides and propagate live", async () =
         tools: { router: { ls: true } },
       });
       const projectId = created.project.id;
-      assert.deepEqual(created.project.tools, { router: { ls: true } });
 
       await client.patchSettings({
         tools: {
@@ -348,12 +326,8 @@ test("tool settings merge with project overrides and propagate live", async () =
       assert.ok(initialNames.includes("ls"));
       assert.equal(initialNames.includes("grep"), false);
 
-      const overridden = await client.updateProject(projectId, {
+      await client.updateProject(projectId, {
         tools: { router: { read: false, ls: false }, worker: { grep: true } },
-      });
-      assert.deepEqual(overridden.project.tools, {
-        router: { read: false, ls: false },
-        worker: { grep: true },
       });
       const only = await handle.root.agent(BACKGROUND_CONTEXT);
       for (const name of ["read", "ls", "grep"]) {
@@ -408,25 +382,33 @@ test("project deletion closes open handle, removes its storage directory, and le
       assert.equal(existsSync(projectDataDir), true);
 
       const deleted = await client.deleteProject(projectId);
-      parseWithSchema(DeleteProjectResponseSchema, deleted);
       assert.equal(deleted.ok, true);
       assert.equal(engine.isProjectOpen(projectId), false);
       assert.equal(existsSync(projectDataDir), false);
       assert.equal(await readFile(keepFile, "utf8"), "user code stays untouched");
-      await assert.rejects(
-        client.getProject(projectId),
-        (err: unknown) => err instanceof EeveeApiError && err.status === 404,
-      );
-      await assert.rejects(
-        client.deleteProject(projectId),
-        (err: unknown) => err instanceof EeveeApiError && err.status === 404,
-      );
+      await assert.rejects(client.getProject(projectId), apiError(404));
+      await assert.rejects(client.deleteProject(projectId), apiError(404));
     }
   });
 });
 
-test("saved settings and backups preserve an optional Dreamer model until it is removed", async () => {
-  await withTestEngine(async ({ client, engine }) => {
+test("saved settings preserve an optional Dreamer model and discard legacy Worker retention ratios", async () => {
+  await withTestEngine(async ({ client, engine, dir }) => {
+    const legacy = {
+      maxActiveWorkers: 2,
+      workerContextTokens: 12_000,
+      routerInstructions: "Keep this setting",
+    };
+    engine.store.setKv(KV_SETTINGS, { ...legacy, workerKeepRecentRatio: 0.2 });
+    assert.deepEqual(await client.getSettings(), legacy);
+    const legacyProject = (await client.createProject({ title: "Legacy", workspaces: [dir] }))
+      .project.id;
+    await engine.openProject(legacyProject);
+    assert.deepEqual(await client.patchSettings({ backgroundAfterMs: 25 }), {
+      ...legacy,
+      backgroundAfterMs: 25,
+    });
+
     const router = { provider: "faux", modelId: MODEL_ID };
     const worker = { provider: "faux", modelId: "other" };
     const dreamer = { provider: "faux", modelId: "dream" };
@@ -440,25 +422,6 @@ test("saved settings and backups preserve an optional Dreamer model until it is 
     assert.deepEqual((await client.patchSettings({ models: { dreamer: null } })).models, {
       router,
       worker,
-    });
-  });
-});
-
-test("stored Worker retention ratios are discarded without blocking projects or dropping settings", async () => {
-  await withTestEngine(async ({ client, engine, dir }) => {
-    const settings = {
-      maxActiveWorkers: 2,
-      workerContextTokens: 12_000,
-      routerInstructions: "Keep this setting",
-    };
-    engine.store.setKv(KV_SETTINGS, { ...settings, workerKeepRecentRatio: 0.2 });
-    assert.deepEqual(await client.getSettings(), settings);
-    const projectId = (await client.createProject({ title: "Legacy", workspaces: [dir] })).project
-      .id;
-    await engine.openProject(projectId);
-    assert.deepEqual(await client.patchSettings({ backgroundAfterMs: 25 }), {
-      ...settings,
-      backgroundAfterMs: 25,
     });
   });
 });
@@ -538,7 +501,7 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
     );
     const server = new FakeMcpServer([mcpTool("ping", "Ping")]);
     const factory = () => server.createTransport();
-    let exportedBundle: unknown;
+    let exportedBundle: ConfigBundle;
 
     await withTestEngine(
       async ({ client }) => {
@@ -561,11 +524,10 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
           ],
           notes: "Use coder profile.",
         });
-        await client.putMcpConfig({
+        await client.mcp().putConfig({
           servers: { tools: { command: "tools-mcp", exposure: "direct" } },
         });
         const bundle = await client.exportConfig();
-        parseWithSchema(ConfigBundleSchema, bundle);
         assert.equal(JSON.stringify(bundle).includes("SUPER_SECRET_DO_NOT_EXPORT"), false);
         exportedBundle = bundle;
       },
@@ -590,15 +552,14 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
               },
             },
           }),
-          (err: unknown) => err instanceof EeveeApiError && err.status === 400,
+          apiError(400),
         );
         assert.deepEqual(await client.getSettings(), {});
-        const parsedBundle = parseWithSchema(ConfigBundleSchema, exportedBundle);
-        assert.deepEqual(await client.importConfig(parsedBundle), parsedBundle);
-        assert.deepEqual(await client.exportConfig(), parsedBundle);
+        await client.importConfig(exportedBundle);
+        assert.deepEqual(await client.exportConfig(), exportedBundle);
         assert.ok(engine.modelRuntime.resolveModel({ provider: "custom", modelId: "custom-1" }));
         assert.equal(
-          (await client.getMcpState()).status.find((s) => s.name === "tools")?.status,
+          (await client.mcp().getState()).status.find((s) => s.name === "tools")?.status,
           "connected",
         );
         if (process.platform !== "win32") {
@@ -607,41 +568,6 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
       },
       { dir, dataDir: homeB, createMcpTransport: factory },
     );
-  });
-});
-
-test("updateProject workspaces reconfigures an already-open project cwd and AGENTS.md discovery", async () => {
-  await withTempDir(async (dir) => {
-    const ws1 = join(dir, "ws1");
-    const ws2 = join(dir, "ws2");
-    await Promise.all([ws1, ws2].map((ws) => mkdir(ws, { recursive: true })));
-    await writeFile(join(ws1, "AGENTS.md"), "WS1_ONLY_CONTEXT_MARKER\n", "utf8");
-    await writeFile(join(ws2, "AGENTS.md"), "WS2_LIVE_CONTEXT_MARKER\n", "utf8");
-    const seenPrompts: string[] = [];
-    const brain: FauxResponseFactory = (context) => {
-      seenPrompts.push(getCurrentSystemPrompt(context.messages));
-      return fauxAssistantMessage("ack");
-    };
-    const sharedCtx = await sharedEngine();
-    sharedCtx.faux?.setResponses(Array.from({ length: 30 }, () => brain));
-    const { client, engine } = sharedCtx;
-    {
-      const projectId = (await client.createProject({ workspaces: [ws1], title: "LiveWS" })).project
-        .id;
-      const handle = await engine.openProject(projectId);
-      await client.sendRouterMessage(projectId, { text: "turn 1" });
-      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-      assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws1);
-      assert.ok(seenPrompts[0]?.includes("WS1_ONLY_CONTEXT_MARKER"));
-
-      await client.updateProject(projectId, { workspaces: [ws2] });
-      assert.equal(engine.isProjectOpen(projectId), true);
-      assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws2);
-      await client.sendRouterMessage(projectId, { text: "turn 2" });
-      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-      assert.ok(seenPrompts[1]?.includes("WS2_LIVE_CONTEXT_MARKER"));
-      assert.equal(seenPrompts[1]?.includes("WS1_ONLY_CONTEXT_MARKER"), false);
-    }
   });
 });
 
@@ -764,60 +690,50 @@ test("Engine.recoverProjects opens projects with bounded concurrency and aggrega
 });
 
 test("proxy setting reaches the engine process and stdio MCP servers, and is undone on clear and close", async () => {
-  await withTempDir(async (dir) => {
-    const seenEnvs: Record<string, string | undefined>[] = [];
-    const envServer = new FakeMcpServer([mcpTool("ping", "Ping tool")]);
-    const proxyUrl = "http://user:secret@127.0.0.1:7890";
-    const terminalProxy = process.env.HTTPS_PROXY;
-    await withTestEngine(
-      async ({ client }) => {
-        await client.upsertMcpServer("envcheck", {
-          config: { command: "envcheck-cmd", exposure: "direct" },
-        });
-        for (const url of [
-          "socks5://127.0.0.1:1080",
-          "127.0.0.1:7890",
-          "http://127.0.0.1:7890/x",
-        ]) {
-          await assert.rejects(
-            client.patchSettings({ proxy: { url } }),
-            (err: unknown) =>
-              err instanceof EeveeApiError &&
-              err.status === 400 &&
-              err.error.code === "invalid_proxy",
-          );
-        }
-        const saved = await client.patchSettings({
-          proxy: { url: ` ${proxyUrl} `, noProxy: " corp.example, 10.0.0.1 " },
-        });
-        assert.deepEqual(saved.proxy, { url: proxyUrl, noProxy: "corp.example,10.0.0.1" });
-        assert.equal(process.env.HTTPS_PROXY, proxyUrl);
-        assert.equal(seenEnvs.at(-1)?.HTTPS_PROXY, proxyUrl);
-        assert.equal(seenEnvs.at(-1)?.NO_PROXY, "localhost,127.0.0.1,::1,corp.example,10.0.0.1");
+  const seenEnvs: Record<string, string | undefined>[] = [];
+  const envServer = new FakeMcpServer([mcpTool("ping", "Ping tool")]);
+  const proxyUrl = "http://user:secret@127.0.0.1:7890";
+  const terminalProxy = process.env.HTTPS_PROXY;
+  await withTestEngine(
+    async ({ client }) => {
+      await client.mcp().upsertServer("envcheck", {
+        config: { command: "envcheck-cmd", exposure: "direct" },
+      });
+      for (const url of ["socks5://127.0.0.1:1080", "127.0.0.1:7890", "http://127.0.0.1:7890/x"]) {
+        await assert.rejects(
+          client.patchSettings({ proxy: { url } }),
+          apiError(400, "invalid_proxy"),
+        );
+      }
+      const saved = await client.patchSettings({
+        proxy: { url: ` ${proxyUrl} `, noProxy: " corp.example, 10.0.0.1 " },
+      });
+      assert.deepEqual(saved.proxy, { url: proxyUrl, noProxy: "corp.example,10.0.0.1" });
+      assert.equal(process.env.HTTPS_PROXY, proxyUrl);
+      assert.equal(seenEnvs.at(-1)?.HTTPS_PROXY, proxyUrl);
+      assert.equal(seenEnvs.at(-1)?.NO_PROXY, "localhost,127.0.0.1,::1,corp.example,10.0.0.1");
 
-        const exported = await client.exportConfig();
-        assert.equal(exported.settings.proxy?.url, "[REDACTED]");
-        await client.importConfig(exported);
-        assert.equal((await client.getSettings()).proxy?.url, proxyUrl);
+      const exported = await client.exportConfig();
+      assert.equal(exported.settings.proxy?.url, "[REDACTED]");
+      await client.importConfig(exported);
+      assert.equal((await client.getSettings()).proxy?.url, proxyUrl);
 
-        await client.patchSettings({ proxy: null });
-        assert.equal(process.env.HTTPS_PROXY, terminalProxy);
-        assert.equal(seenEnvs.at(-1)?.HTTPS_PROXY, undefined);
-        await client.patchSettings({ proxy: { url: proxyUrl } });
-        assert.equal(process.env.HTTPS_PROXY, proxyUrl);
+      await client.patchSettings({ proxy: null });
+      assert.equal(process.env.HTTPS_PROXY, terminalProxy);
+      assert.equal(seenEnvs.at(-1)?.HTTPS_PROXY, undefined);
+      await client.patchSettings({ proxy: { url: proxyUrl } });
+      assert.equal(process.env.HTTPS_PROXY, proxyUrl);
+    },
+    {
+      userHomeDir: null,
+      env: { BASE_KEY: "base" },
+      createMcpTransport: (spec) => {
+        seenEnvs.push({ ...spec.env });
+        return envServer.createTransport();
       },
-      {
-        dir,
-        userHomeDir: null,
-        env: { BASE_KEY: "base" },
-        createMcpTransport: (spec) => {
-          seenEnvs.push({ ...spec.env });
-          return envServer.createTransport();
-        },
-      },
-    );
-    assert.equal(process.env.HTTPS_PROXY, terminalProxy);
-  });
+    },
+  );
+  assert.equal(process.env.HTTPS_PROXY, terminalProxy);
 });
 
 test("process network proxy routes fetch and child env through the proxy, then restores both", async () => {

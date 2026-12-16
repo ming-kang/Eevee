@@ -10,11 +10,9 @@ import {
   pathsEqual,
   type ResolvedWorkspace,
   readTextFile,
-  resolveWorkspaces,
 } from "./git-worktree.ts";
 
-export const CONTEXT_FILE = "AGENTS.md";
-export const CONTEXT_FILENAMES = [
+const CONTEXT_FILENAMES = [
   "AGENTS.override.md",
   "AGENTS.md",
   "AGENTS.MD",
@@ -146,9 +144,4 @@ export async function discoverContextFilesForWorkspaces(
   }
 
   return found;
-}
-
-export async function discoverContextFiles(options: PromptContextOptions): Promise<ContextFile[]> {
-  const workspaces = await resolveWorkspaces(options.workspaces);
-  return discoverContextFilesForWorkspaces(options, workspaces);
 }

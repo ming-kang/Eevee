@@ -11,7 +11,7 @@ import type {
   EntryRecord,
   Page,
 } from "@earendil-works/pi-durable";
-import { discoverPromptTemplates, expandPromptTemplate } from "@eevee/agent";
+import { discoverPromptTemplates, expandPromptTemplate, type TaskStream } from "@eevee/agent";
 import {
   deduplicatedReceipt,
   type OutputReadOptions,
@@ -34,7 +34,6 @@ import {
   type GetProjectResponse,
   type InboxId,
   type InboxItemResponse,
-  type KillTaskResponse,
   type ListEntriesResponse,
   type ListInboxResponse,
   type ListProjectFilesResponse,
@@ -70,6 +69,7 @@ import {
   type SendRouterMessageResponse,
   type SendTicketRequest,
   type SendTicketResponse,
+  type TaskResponse,
   type TicketAcceptancesQuery,
   type TicketAcceptancesResponse,
   type TicketEventsQuery,
@@ -101,7 +101,6 @@ import {
 } from "./engine-error.ts";
 import { getProjectMemory, putProjectMemory } from "./engine-memory.ts";
 import { expandMessageSkills } from "./engine-skills.ts";
-import { type OwnedTaskStream, subscribeTaskStream } from "./engine-task-stream.ts";
 import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
 import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
@@ -234,8 +233,8 @@ export type ProjectsHandle = {
     owner: TaskOwner,
     taskId: string,
     options?: OutputReadOptions,
-  ): Promise<OwnedTaskStream>;
-  killTask(projectId: string, owner: TaskOwner, taskId: string): Promise<KillTaskResponse>;
+  ): Promise<TaskStream>;
+  killTask(projectId: string, owner: TaskOwner, taskId: string): Promise<TaskResponse>;
 
   answerInbox(
     projectId: string,
@@ -756,7 +755,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     subscribeTaskStream: guardAsync(assertOpen, async (projectId, owner, taskId, options) => {
       validateTaskReadOptions(options);
       return inProject(deps, projectId, (handle) =>
-        subscribeTaskStream(handle, owner, taskId, options),
+        handle.backgroundTasks.subscribeStream(owner, taskId, options, BACKGROUND_CONTEXT),
       );
     }),
 

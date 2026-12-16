@@ -80,39 +80,16 @@ export class KeyedSessionRegistry<TSession extends ManagedSessionEntry<TFrame>, 
     return false;
   }
 
-  async cancelWhere(
-    predicate: (session: TSession) => boolean,
-    cancelFn: (session: TSession) => void,
-    waitFor: (session: TSession) => Promise<void> = (session) => session.stream.done,
-  ): Promise<void> {
-    const pending: Promise<void>[] = [];
-    for (const session of this.#sessions.values()) {
-      if (predicate(session) && !session.stream.terminal) {
-        cancelFn(session);
-        pending.push(waitFor(session));
-      }
-    }
-    if (pending.length > 0) {
-      await Promise.allSettled(pending);
-    }
-  }
-
   async close(cancelFn: (session: TSession) => void): Promise<void> {
     this.#closed = true;
-    for (const session of this.#sessions.values()) {
+    const cancel = (session: TSession) => {
       session.stream.cancelCleanup();
-      if (!session.stream.terminal) {
-        cancelFn(session);
-      }
-    }
+      if (!session.stream.terminal) cancelFn(session);
+    };
+    for (const session of this.#sessions.values()) cancel(session);
     await this.#startQueue.drainAll();
     const sessions = [...this.#sessions.values()];
-    for (const session of sessions) {
-      session.stream.cancelCleanup();
-      if (!session.stream.terminal) {
-        cancelFn(session);
-      }
-    }
+    for (const session of sessions) cancel(session);
     await Promise.allSettled(sessions.map((session) => session.stream.done));
     for (const session of sessions) {
       session.stream.dispose();

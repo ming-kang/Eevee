@@ -101,5 +101,3 @@ export function createSettingsClient(transport: HttpTransport) {
     },
   };
 }
-
-export type SettingsClient = ReturnType<typeof createSettingsClient>;

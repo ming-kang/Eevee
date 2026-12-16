@@ -90,11 +90,7 @@ export class McpServerLog {
 
   recordNotification(server: string, params: unknown): void {
     const { level, message } = formatNotificationMessage(params);
-    if (message === "") return;
-    for (const line of message.split(/\r?\n/)) {
-      if (line === "") continue;
-      this.appendEntry(server, `mcp:${level}`, line);
-    }
+    this.recordDiagnostic(server, `mcp:${level}`, message);
   }
 
   recordDiagnostic(server: string, level: string, message: string): void {
@@ -109,10 +105,6 @@ export class McpServerLog {
     const ring = this.rings.get(server);
     if (ring === undefined) return [];
     return [...ring.lines];
-  }
-
-  clearServerLogs(server: string): void {
-    this.rings.delete(server);
   }
 
   flush(): Promise<void> {

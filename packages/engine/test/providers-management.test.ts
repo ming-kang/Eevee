@@ -9,13 +9,10 @@ import {
   getBuiltinProviderInfo,
   type ModelRuntime,
 } from "@eevee/agent/models";
-import { REDACTED_SECRET, type ThinkingLevelConfig } from "@eevee/protocol";
-import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
-import { Engine } from "../src/engine.ts";
+import { type AffectedModelReference, REDACTED_SECRET } from "@eevee/protocol";
 import type { ProviderDeps } from "../src/engine-providers.ts";
 import { getProviderDetail } from "../src/engine-providers-read.ts";
-import { startEngineHttpServer } from "../src/http.ts";
-import { startTestEngine, type TestEngineContext, withTempDir } from "./helpers.ts";
+import { apiError, startTestEngine, type TestEngineContext, withTestEngine } from "./helpers.ts";
 
 let shared: TestEngineContext;
 before(async () => {
@@ -25,33 +22,8 @@ after(async () => {
   await shared.close();
 });
 
-function thinkingLevels(overrides: Partial<ThinkingLevelConfig> = {}): ThinkingLevelConfig {
-  const off = {
-    off: { enabled: false },
-    minimal: { enabled: false },
-    low: { enabled: false },
-    medium: { enabled: false },
-    high: { enabled: false },
-    xhigh: { enabled: false },
-    max: { enabled: false },
-  } as ThinkingLevelConfig;
-  return { ...off, ...overrides };
-}
-
-async function withEngine(
-  run: (context: { client: EeveeClient; engine: Engine; dir: string }) => Promise<void>,
-  env: Readonly<Record<string, string | undefined>> = {},
-): Promise<void> {
-  await withTempDir(async (dir) => {
-    const engine = await Engine.open({ dataDir: dir, env, userHomeDir: null });
-    const server = await startEngineHttpServer(engine, { port: 0, webDistDir: false });
-    try {
-      await run({ client: new EeveeClient({ baseUrl: server.url }), engine, dir });
-    } finally {
-      await server.close();
-      await engine.close();
-    }
-  });
+function modelsJson(providers: Record<string, unknown>): string {
+  return `${JSON.stringify({ providers }, null, 2)}\n`;
 }
 
 async function listen(server: Server): Promise<string> {
@@ -89,12 +61,6 @@ test("custom provider HTTP CRUD redacts secrets, round-trips thinking levels, an
   assert.equal(created.provider.config?.hasApiKey, true);
   assert.equal(JSON.stringify(created).includes("literal-secret"), false);
 
-  const levels = thinkingLevels({
-    off: { enabled: true, mappedTo: "off" },
-    high: { enabled: true },
-    xhigh: { enabled: true },
-    max: { enabled: true },
-  });
   const withModel = await client.createProviderModel("custom", {
     id: "vendor/model",
     name: "Vendor Model",
@@ -102,7 +68,15 @@ test("custom provider HTTP CRUD redacts secrets, round-trips thinking levels, an
     input: ["text", "image"],
     contextWindow: 64_000,
     maxTokens: 4096,
-    thinkingLevels: levels,
+    thinkingLevels: {
+      off: { enabled: true, mappedTo: "off" },
+      minimal: { enabled: false },
+      low: { enabled: false },
+      medium: { enabled: false },
+      high: { enabled: true },
+      xhigh: { enabled: true },
+      max: { enabled: true },
+    },
   });
   const model = withModel.provider.models[0];
   assert.equal(model?.id, "vendor/model");
@@ -127,17 +101,13 @@ test("custom provider HTTP CRUD redacts secrets, round-trips thinking levels, an
   const listed = await client.listModels({ provider: "custom" });
   assert.equal(listed.models[0]?.isCustom, true);
 
-  await assert.rejects(client.updateProvider("custom", { api: "unsupported-api" }), (error) => {
-    return error instanceof EeveeApiError && error.status === 400;
-  });
+  await assert.rejects(client.updateProvider("custom", { api: "unsupported-api" }), apiError(400));
   assert.equal(
     (await client.deleteProviderModel("custom", "vendor/model")).provider.models.length,
     0,
   );
   assert.deepEqual(await client.deleteProvider("custom"), { ok: true });
-  await assert.rejects(client.getProviderDetail("custom"), (error) => {
-    return error instanceof EeveeApiError && error.status === 404;
-  });
+  await assert.rejects(client.getProviderDetail("custom"), apiError(404));
 });
 
 test("builtin model overrides and builtin matching are manageable without replacing the catalog", async () => {
@@ -158,7 +128,7 @@ test("builtin model overrides and builtin matching are manageable without replac
   assert.equal(overridden?.isBuiltin, true);
 
   const matches = await client.matchBuiltinModel(providerId, modelId, { query: modelId, limit: 3 });
-  assert.ok(matches.candidates.length > 0);
+  assert.equal(matches.candidates[0]?.tier, "exact");
   assert.ok(matches.candidates[0]?.diffs.every((diff) => "value" in diff));
 
   const restored = await client.deleteProviderModel(providerId, modelId);
@@ -260,10 +230,12 @@ test("provider and model update/delete report affectedRoles across settings slot
     baseUrl: "http://127.0.0.1:1/v1",
     api: "openai-responses",
     apiKey: "role-key",
+    models: [
+      { id: "m-main", name: "Main" },
+      { id: "m-side", name: "Side" },
+      { id: "m-unused", name: "Unused" },
+    ],
   });
-  await client.createProviderModel("role-provider", { id: "m-main", name: "Main" });
-  await client.createProviderModel("role-provider", { id: "m-side", name: "Side" });
-  await client.createProviderModel("role-provider", { id: "m-unused", name: "Unused" });
   await client.putSettings({
     models: {
       router: { provider: "role-provider", modelId: "m-main" },
@@ -281,6 +253,8 @@ test("provider and model update/delete report affectedRoles across settings slot
     ],
   });
 
+  const rolesOf = (result: { affectedRoles?: AffectedModelReference[] }) =>
+    result.affectedRoles?.map(({ role, target, modelId }) => ({ role, target, modelId }));
   assert.equal(
     (await client.updateProviderModel("role-provider", "m-unused", { name: "Still Unused" }))
       .affectedRoles,
@@ -289,45 +263,29 @@ test("provider and model update/delete report affectedRoles across settings slot
   const mainUpdated = await client.updateProviderModel("role-provider", "m-main", {
     name: "Main v2",
   });
-  assert.deepEqual(
-    mainUpdated.affectedRoles?.map((r) => ({ role: r.role, target: r.target, modelId: r.modelId })),
-    [
-      { role: "router", target: "settings.models.router", modelId: "m-main" },
-      { role: "worker", target: "settings.models.worker", modelId: "m-main" },
-    ],
-  );
+  assert.deepEqual(rolesOf(mainUpdated), [
+    { role: "router", target: "settings.models.router", modelId: "m-main" },
+    { role: "worker", target: "settings.models.worker", modelId: "m-main" },
+  ]);
+  const providerRoles = [
+    { role: "router", target: "settings.models.router", modelId: "m-main" },
+    { role: "worker", target: "settings.models.worker", modelId: "m-main" },
+    { role: "dreamer", target: "settings.models.dreamer", modelId: "m-side" },
+    { role: "profile", target: "profile:fast", modelId: "m-side" },
+  ];
   const providerUpdated = await client.updateProvider("role-provider", {
     name: "Role Provider v2",
   });
-  assert.deepEqual(
-    providerUpdated.affectedRoles?.map((r) => ({ role: r.role, target: r.target })),
-    [
-      { role: "router", target: "settings.models.router" },
-      { role: "worker", target: "settings.models.worker" },
-      { role: "dreamer", target: "settings.models.dreamer" },
-      { role: "profile", target: "profile:fast" },
-    ],
-  );
+  assert.deepEqual(rolesOf(providerUpdated), providerRoles);
   const sideDeleted = await client.deleteProviderModel("role-provider", "m-side");
-  assert.deepEqual(
-    sideDeleted.affectedRoles?.map((r) => ({ role: r.role, target: r.target, modelId: r.modelId })),
-    [
-      { role: "dreamer", target: "settings.models.dreamer", modelId: "m-side" },
-      { role: "profile", target: "profile:fast", modelId: "m-side" },
-    ],
-  );
+  assert.deepEqual(rolesOf(sideDeleted), [
+    { role: "dreamer", target: "settings.models.dreamer", modelId: "m-side" },
+    { role: "profile", target: "profile:fast", modelId: "m-side" },
+  ]);
   assert.ok(sideDeleted.affectedRoles?.every((r) => r.message.includes("no longer available")));
 
   const providerDeleted = await client.deleteProvider("role-provider");
-  assert.deepEqual(
-    providerDeleted.affectedRoles?.map((r) => ({ role: r.role, target: r.target })),
-    [
-      { role: "router", target: "settings.models.router" },
-      { role: "worker", target: "settings.models.worker" },
-      { role: "dreamer", target: "settings.models.dreamer" },
-      { role: "profile", target: "profile:fast" },
-    ],
-  );
+  assert.deepEqual(rolesOf(providerDeleted), providerRoles);
   await client.patchSettings({ models: { router: null, worker: null, dreamer: null } });
   await client.putModelProfiles({ profiles: [] });
 });
@@ -443,13 +401,16 @@ test("provider detail and config export redact secrets by default while preservi
     "Bearer builtin-override-secret",
   );
 
-  await withEngine(async ({ client: freshClient, dir: freshDir }) => {
-    await freshClient.importConfig(redactedExport);
-    assert.equal(
-      (await readFile(join(freshDir, "models.json"), "utf8")).includes(REDACTED_SECRET),
-      false,
-    );
-  });
+  await withTestEngine(
+    async ({ client: freshClient, home: freshDir }) => {
+      await freshClient.importConfig(redactedExport);
+      assert.equal(
+        (await readFile(join(freshDir, "models.json"), "utf8")).includes(REDACTED_SECRET),
+        false,
+      );
+    },
+    { faux: false, userHomeDir: null },
+  );
 });
 
 test("models reload reports malformed models.json diagnostics and recovers on the next reload", async () => {
@@ -480,144 +441,138 @@ test("models reload reports malformed models.json diagnostics and recovers on th
 });
 
 test("importConfig applies prepared models config on success and rejects invalid models config without touching disk or runtime", async () => {
-  await withEngine(async ({ client, engine, dir }) => {
-    const file = join(dir, "models.json");
-    const original = `${JSON.stringify(
-      {
-        providers: {
-          original: {
-            baseUrl: "http://127.0.0.1:1/v1",
-            api: "openai-completions",
-            models: [{ id: "orig-model" }],
-          },
+  await withTestEngine(
+    async ({ client, engine, home: dir }) => {
+      const file = join(dir, "models.json");
+      const original = modelsJson({
+        original: {
+          baseUrl: "http://127.0.0.1:1/v1",
+          api: "openai-completions",
+          models: [{ id: "orig-model" }],
         },
-      },
-      null,
-      2,
-    )}\n`;
-    await writeFile(file, original);
-    await client.reloadModels();
-    assert.ok(engine.models().getModel("original", "orig-model"));
+      });
+      await writeFile(file, original);
+      await client.reloadModels();
+      assert.ok(engine.models().getModel("original", "orig-model"));
 
-    await assert.rejects(
-      client.importConfig({
-        version: 1,
-        settings: { backgroundAfterMs: 11 },
-        modelProfiles: { profiles: [] },
-        mcpServers: {},
-        modelsConfig: {
-          providers: {
-            broken: {
-              baseUrl: "http://127.0.0.1:2/v1",
-              api: "unknown-api",
-              models: [{ id: "bad-model" }],
+      await assert.rejects(
+        client.importConfig({
+          version: 1,
+          settings: { backgroundAfterMs: 11 },
+          modelProfiles: { profiles: [] },
+          mcpServers: {},
+          modelsConfig: {
+            providers: {
+              broken: {
+                baseUrl: "http://127.0.0.1:2/v1",
+                api: "unknown-api",
+                models: [{ id: "bad-model" }],
+              },
             },
           },
-        },
-      }),
-      (error: unknown) =>
-        error instanceof EeveeApiError &&
-        error.status === 400 &&
-        error.error.code === "invalid_models_config",
-    );
-    assert.equal(await readFile(file, "utf8"), original);
-    await assert.rejects(readFile(`${file}.bak`));
-    assert.deepEqual(await client.getSettings(), {});
-    assert.ok(engine.models().getModel("original", "orig-model"));
-    assert.equal(engine.modelRuntime.configDiagnostics().length, 0);
+        }),
+        apiError(400, "invalid_models_config"),
+      );
+      assert.equal(await readFile(file, "utf8"), original);
+      await assert.rejects(readFile(`${file}.bak`));
+      assert.deepEqual(await client.getSettings(), {});
+      assert.ok(engine.models().getModel("original", "orig-model"));
+      assert.equal(engine.modelRuntime.configDiagnostics().length, 0);
 
-    const imported = await client.importConfig({
-      version: 1,
-      settings: { backgroundAfterMs: 12 },
-      modelProfiles: { profiles: [] },
-      mcpServers: {},
-      modelsConfig: {
-        providers: {
-          imported: {
-            baseUrl: "http://127.0.0.1:3/v1",
-            api: "openai-completions",
-            models: [{ id: "imp-model", name: "Imported" }],
-          },
-        },
-      },
-    });
-    const exportedProviders = (
-      imported.modelsConfig as { providers: Record<string, Record<string, unknown>> }
-    ).providers;
-    assert.equal(exportedProviders.imported?.baseUrl, "http://127.0.0.1:3/v1");
-    const onDisk = JSON.parse(await readFile(file, "utf8")) as {
-      providers: Record<string, { baseUrl?: string; models?: { id: string; name?: string }[] }>;
-    };
-    assert.equal(onDisk.providers.imported?.baseUrl, "http://127.0.0.1:3/v1");
-    assert.deepEqual(onDisk.providers.imported?.models, [{ id: "imp-model", name: "Imported" }]);
-    assert.equal(await readFile(`${file}.bak`, "utf8"), original);
-    assert.deepEqual(await client.getSettings(), { backgroundAfterMs: 12 });
-    assert.equal(engine.models().getModel("imported", "imp-model")?.name, "Imported");
-    assert.equal(
-      engine.modelRuntime.resolveModel({ provider: "original", modelId: "orig-model" }),
-      undefined,
-    );
-    assert.equal(engine.modelRuntime.config().providers.imported?.baseUrl, "http://127.0.0.1:3/v1");
-    assert.equal(engine.modelRuntime.configDiagnostics().length, 0);
-  });
-});
-
-test("importConfig rolls back models.json and model runtime when prepared catalog hydration fails", async () => {
-  await withEngine(async ({ engine, dir }) => {
-    const file = join(dir, "models.json");
-    const original = `${JSON.stringify(
-      {
-        providers: {
-          original: {
-            baseUrl: "http://127.0.0.1:1/v1",
-            api: "openai-completions",
-            models: [{ id: "orig-model" }],
-          },
-        },
-      },
-      null,
-      2,
-    )}\n`;
-    await writeFile(file, original);
-    await engine.modelRuntime.reload();
-    assert.ok(engine.models().getModel("original", "orig-model"));
-
-    const originalHydrate = engine.modelRuntime.hydrateStoredCatalogs.bind(engine.modelRuntime);
-    let failOnce = true;
-    engine.modelRuntime.hydrateStoredCatalogs = async () => {
-      if (failOnce) {
-        failOnce = false;
-        throw new Error("simulated hydration failure");
-      }
-      return originalHydrate();
-    };
-    await assert.rejects(
-      engine.settings.importConfig({
+      const imported = await client.importConfig({
         version: 1,
-        settings: { backgroundAfterMs: 21 },
+        settings: { backgroundAfterMs: 12 },
         modelProfiles: { profiles: [] },
         mcpServers: {},
         modelsConfig: {
           providers: {
             imported: {
-              baseUrl: "http://127.0.0.1:4/v1",
+              baseUrl: "http://127.0.0.1:3/v1",
               api: "openai-completions",
-              models: [{ id: "imp-model" }],
+              models: [{ id: "imp-model", name: "Imported" }],
             },
           },
         },
-      }),
-      /simulated hydration failure/,
-    );
-    assert.equal(await readFile(file, "utf8"), original);
-    assert.deepEqual(engine.settings.get(), {});
-    assert.ok(engine.models().getModel("original", "orig-model"));
-    assert.equal(
-      engine.modelRuntime.resolveModel({ provider: "imported", modelId: "imp-model" }),
-      undefined,
-    );
-    assert.deepEqual(engine.modelRuntime.configDiagnostics(), []);
-  });
+      });
+      const exportedProviders = (
+        imported.modelsConfig as { providers: Record<string, Record<string, unknown>> }
+      ).providers;
+      assert.equal(exportedProviders.imported?.baseUrl, "http://127.0.0.1:3/v1");
+      const onDisk = JSON.parse(await readFile(file, "utf8")) as {
+        providers: Record<string, { baseUrl?: string; models?: { id: string; name?: string }[] }>;
+      };
+      assert.equal(onDisk.providers.imported?.baseUrl, "http://127.0.0.1:3/v1");
+      assert.deepEqual(onDisk.providers.imported?.models, [{ id: "imp-model", name: "Imported" }]);
+      assert.equal(await readFile(`${file}.bak`, "utf8"), original);
+      assert.deepEqual(await client.getSettings(), { backgroundAfterMs: 12 });
+      assert.equal(engine.models().getModel("imported", "imp-model")?.name, "Imported");
+      assert.equal(
+        engine.modelRuntime.resolveModel({ provider: "original", modelId: "orig-model" }),
+        undefined,
+      );
+      assert.equal(
+        engine.modelRuntime.config().providers.imported?.baseUrl,
+        "http://127.0.0.1:3/v1",
+      );
+      assert.equal(engine.modelRuntime.configDiagnostics().length, 0);
+    },
+    { faux: false, userHomeDir: null },
+  );
+});
+
+test("importConfig rolls back models.json and model runtime when prepared catalog hydration fails", async () => {
+  await withTestEngine(
+    async ({ engine, home: dir }) => {
+      const file = join(dir, "models.json");
+      const original = modelsJson({
+        original: {
+          baseUrl: "http://127.0.0.1:1/v1",
+          api: "openai-completions",
+          models: [{ id: "orig-model" }],
+        },
+      });
+      await writeFile(file, original);
+      await engine.modelRuntime.reload();
+      assert.ok(engine.models().getModel("original", "orig-model"));
+
+      const originalHydrate = engine.modelRuntime.hydrateStoredCatalogs.bind(engine.modelRuntime);
+      let failOnce = true;
+      engine.modelRuntime.hydrateStoredCatalogs = async (models) => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("simulated hydration failure");
+        }
+        return originalHydrate(models);
+      };
+      await assert.rejects(
+        engine.settings.importConfig({
+          version: 1,
+          settings: { backgroundAfterMs: 21 },
+          modelProfiles: { profiles: [] },
+          mcpServers: {},
+          modelsConfig: {
+            providers: {
+              imported: {
+                baseUrl: "http://127.0.0.1:4/v1",
+                api: "openai-completions",
+                models: [{ id: "imp-model" }],
+              },
+            },
+          },
+        }),
+        /simulated hydration failure/,
+      );
+      assert.equal(await readFile(file, "utf8"), original);
+      assert.deepEqual(engine.settings.get(), {});
+      assert.ok(engine.models().getModel("original", "orig-model"));
+      assert.equal(
+        engine.modelRuntime.resolveModel({ provider: "imported", modelId: "imp-model" }),
+        undefined,
+      );
+      assert.deepEqual(engine.modelRuntime.configDiagnostics(), []);
+    },
+    { faux: false, userHomeDir: null },
+  );
 });
 
 test("updateProviderModel clears null optional fields on custom models without resurrecting old values", async () => {
@@ -742,97 +697,100 @@ test("getProviderDetail only inspects the requested provider without scanning un
 });
 
 test("global mutation queue serializes provider, model profile, and global skills writes after importConfig rollback", async () => {
-  await withEngine(async ({ engine, dir }) => {
-    await engine.settings.putModelProfiles({
-      profiles: [
-        {
-          id: "initial-prof",
-          model: { provider: "init-p", modelId: "init-1" },
-          description: "Initial profile",
-        },
-      ],
-    });
-    await engine.skills.putPolicy({ policy: { baseSkill: "disabled" } });
-    const workspace = join(dir, "workspace");
-    await mkdir(workspace, { recursive: true });
-    const project = await engine.projects.create({ workspaces: [workspace], title: "Apply" });
-    const handle = await engine.openProject(project.id);
+  await withTestEngine(
+    async ({ engine, dir, home }) => {
+      await engine.settings.putModelProfiles({
+        profiles: [
+          {
+            id: "initial-prof",
+            model: { provider: "init-p", modelId: "init-1" },
+            description: "Initial profile",
+          },
+        ],
+      });
+      await engine.skills.putPolicy({ policy: { baseSkill: "disabled" } });
+      const workspace = join(dir, "workspace");
+      await mkdir(workspace, { recursive: true });
+      const project = await engine.projects.create({ workspaces: [workspace], title: "Apply" });
+      const handle = await engine.openProject(project.id);
 
-    let resolveApplyEntered = () => {};
-    const applyEntered = new Promise<void>((resolve) => {
-      resolveApplyEntered = resolve;
-    });
-    let rejectApply: (error: Error) => void = () => {};
-    const applyGate = new Promise<void>((_, reject) => {
-      rejectApply = reject;
-    });
-    const originalConfigApplied = handle.configApplied.bind(handle);
-    let blockNext = true;
-    handle.configApplied = async () => {
-      if (blockNext) {
-        blockNext = false;
-        resolveApplyEntered();
-        await applyGate;
-      }
-      return originalConfigApplied();
-    };
+      let resolveApplyEntered = () => {};
+      const applyEntered = new Promise<void>((resolve) => {
+        resolveApplyEntered = resolve;
+      });
+      let rejectApply: (error: Error) => void = () => {};
+      const applyGate = new Promise<void>((_, reject) => {
+        rejectApply = reject;
+      });
+      const originalConfigApplied = handle.configApplied.bind(handle);
+      let blockNext = true;
+      handle.configApplied = async () => {
+        if (blockNext) {
+          blockNext = false;
+          resolveApplyEntered();
+          await applyGate;
+        }
+        return originalConfigApplied();
+      };
 
-    const importPromise = engine.settings.importConfig({
-      version: 1,
-      settings: { backgroundAfterMs: 9 },
-      modelProfiles: { profiles: [] },
-      skillsPolicy: { importedSkill: "model" },
-      mcpServers: { bad: { command: "bad-cmd", exposure: "direct" } },
-      modelsConfig: {
-        providers: {
-          imported: {
-            baseUrl: "http://127.0.0.1:2/v1",
-            api: "openai-responses",
-            apiKey: "imp-key",
-            models: [{ id: "imp-1", name: "Imported Model" }],
+      const importPromise = engine.settings.importConfig({
+        version: 1,
+        settings: { backgroundAfterMs: 9 },
+        modelProfiles: { profiles: [] },
+        skillsPolicy: { importedSkill: "model" },
+        mcpServers: { bad: { command: "bad-cmd", exposure: "direct" } },
+        modelsConfig: {
+          providers: {
+            imported: {
+              baseUrl: "http://127.0.0.1:2/v1",
+              api: "openai-responses",
+              apiKey: "imp-key",
+              models: [{ id: "imp-1", name: "Imported Model" }],
+            },
           },
         },
-      },
-    });
-    await Promise.race([applyEntered, importPromise]);
+      });
+      await Promise.race([applyEntered, importPromise]);
 
-    const createProviderPromise = engine.providers.create({
-      id: "concurrent-p",
-      name: "Concurrent Provider",
-      baseUrl: "http://127.0.0.1:3/v1",
-      api: "openai-responses",
-      apiKey: "conc-key",
-      models: [{ id: "conc-1", name: "Concurrent Model" }],
-    });
-    const putProfilesPromise = engine.settings.putModelProfiles({
-      profiles: [
-        {
-          id: "conc-prof",
-          model: { provider: "concurrent-p", modelId: "conc-1" },
-          description: "Concurrent profile",
-        },
-      ],
-    });
-    const putSkillsPromise = engine.skills.putPolicy({ policy: { concurrentSkill: "user" } });
-    rejectApply(new Error("simulated apply failure"));
+      const createProviderPromise = engine.providers.create({
+        id: "concurrent-p",
+        name: "Concurrent Provider",
+        baseUrl: "http://127.0.0.1:3/v1",
+        api: "openai-responses",
+        apiKey: "conc-key",
+        models: [{ id: "conc-1", name: "Concurrent Model" }],
+      });
+      const putProfilesPromise = engine.settings.putModelProfiles({
+        profiles: [
+          {
+            id: "conc-prof",
+            model: { provider: "concurrent-p", modelId: "conc-1" },
+            description: "Concurrent profile",
+          },
+        ],
+      });
+      const putSkillsPromise = engine.skills.putPolicy({ policy: { concurrentSkill: "user" } });
+      rejectApply(new Error("simulated apply failure"));
 
-    await assert.rejects(importPromise, /simulated apply failure/);
-    const [createdProvider, updatedProfiles, updatedSkills] = await Promise.all([
-      createProviderPromise,
-      putProfilesPromise,
-      putSkillsPromise,
-    ]);
-    assert.equal(createdProvider.provider.id, "concurrent-p");
-    assert.equal(engine.models().getProvider("imported"), undefined);
-    assert.ok(engine.models().getModel("concurrent-p", "conc-1") !== undefined);
-    const diskModels = JSON.parse(await readFile(join(dir, "models.json"), "utf8")) as {
-      providers: Record<string, unknown>;
-    };
-    assert.equal(Object.hasOwn(diskModels.providers, "imported"), false);
-    assert.equal(Object.hasOwn(diskModels.providers, "concurrent-p"), true);
-    assert.deepEqual(engine.settings.get(), {});
-    assert.deepEqual(updatedProfiles, engine.settings.getModelProfiles());
-    assert.deepEqual(updatedSkills.globalPolicy, { concurrentSkill: "user" });
-    assert.deepEqual((await engine.skills.list()).globalPolicy, { concurrentSkill: "user" });
-  });
+      await assert.rejects(importPromise, /simulated apply failure/);
+      const [createdProvider, updatedProfiles, updatedSkills] = await Promise.all([
+        createProviderPromise,
+        putProfilesPromise,
+        putSkillsPromise,
+      ]);
+      assert.equal(createdProvider.provider.id, "concurrent-p");
+      assert.equal(engine.models().getProvider("imported"), undefined);
+      assert.ok(engine.models().getModel("concurrent-p", "conc-1") !== undefined);
+      const diskModels = JSON.parse(await readFile(join(home, "models.json"), "utf8")) as {
+        providers: Record<string, unknown>;
+      };
+      assert.equal(Object.hasOwn(diskModels.providers, "imported"), false);
+      assert.equal(Object.hasOwn(diskModels.providers, "concurrent-p"), true);
+      assert.deepEqual(engine.settings.get(), {});
+      assert.deepEqual(updatedProfiles, engine.settings.getModelProfiles());
+      assert.deepEqual(updatedSkills.globalPolicy, { concurrentSkill: "user" });
+      assert.deepEqual((await engine.skills.list()).globalPolicy, { concurrentSkill: "user" });
+    },
+    { faux: false, userHomeDir: null },
+  );
 });

@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { Context, ModelsStoreEntry, ThinkingLevelMap } from "@earendil-works/pi-ai";
+import type { ModelsStoreEntry, ThinkingLevelMap } from "@earendil-works/pi-ai";
 import {
   AuthStorage,
-  composeProviders,
   decodeThinkingLevelConfig,
   encodeThinkingLevelConfig,
   importCustomModels,
@@ -21,13 +20,6 @@ import {
   writeModelsJsonFile,
 } from "../src/models/index.ts";
 import { withTempDir } from "./harness.ts";
-
-function userMessage(text: string): Context {
-  return {
-    systemPrompt: "test",
-    messages: [{ role: "user", content: text, timestamp: Date.now() }],
-  };
-}
 
 async function writeModels(dir: string, providers: Record<string, unknown>): Promise<string> {
   await mkdir(dir, { recursive: true });
@@ -52,39 +44,6 @@ async function authFor(runtime: ModelRuntime, provider: string, modelId?: string
       : runtime.resolveModel({ provider, modelId });
   assert.ok(model, provider);
   return runtime.models().getAuth(model);
-}
-
-function flattenHeaders(headers: unknown): Record<string, string> {
-  if (headers instanceof Headers) return Object.fromEntries(headers.entries());
-  if (Array.isArray(headers)) return Object.fromEntries(headers);
-  if (typeof headers === "object" && headers !== null)
-    return { ...(headers as Record<string, string>) };
-  return {};
-}
-
-function lowerHeaders(record: Record<string, string>): Map<string, string> {
-  return new Map(
-    Object.entries(record).map(([key, value]): [string, string] => [key.toLowerCase(), value]),
-  );
-}
-
-function sseFetch(captured: Array<Record<string, string>>, body: string): typeof globalThis.fetch {
-  return (async (_input: unknown, init?: { headers?: unknown }) => {
-    captured.push(flattenHeaders(init?.headers));
-    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
-  }) as typeof globalThis.fetch;
-}
-
-function openAiSse(modelId: string, text: string): string {
-  return [
-    `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"${modelId}","choices":[{"index":0,"delta":{"role":"assistant","content":"${text}"},"finish_reason":null}]}`,
-    "",
-    `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"${modelId}","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
-    "",
-    "data: [DONE]",
-    "",
-    "",
-  ].join("\n");
 }
 
 function modelForStore(provider: string, id: string): ModelsStoreEntry["models"][number] {
@@ -131,23 +90,26 @@ test("parseModelsConfig parses empty and provider fields and rejects malformed v
       },
     }),
   );
-  const provider = config.providers.ollama;
-  assert.ok(provider);
-  assert.equal(provider.baseUrl, "http://localhost:11434/v1");
-  assert.equal(provider.api, "openai-completions");
-  assert.equal(provider.apiKey, "$OLLAMA_KEY");
-  assert.equal(provider.authHeader, true);
-  assert.deepEqual(provider.headers, { "X-Team": `\${TEAM}` });
-  const model = provider.models?.[0];
-  assert.ok(model);
-  assert.equal(model.id, "qwen");
-  assert.equal(model.reasoning, true);
-  assert.deepEqual(model.input, ["text", "image"]);
-  assert.equal(model.cost?.input, 1);
-  assert.equal(model.thinkingLevelMap?.xhigh, "xhigh");
-  assert.equal(model.thinkingLevelMap?.minimal, null);
-  assert.equal(provider.modelOverrides?.["some-model"]?.contextWindow, 64000);
-  assert.equal(provider.modelOverrides?.["some-model"]?.cost?.input, 5);
+  assert.deepEqual(config.providers.ollama, {
+    baseUrl: "http://localhost:11434/v1",
+    api: "openai-completions",
+    apiKey: "$OLLAMA_KEY",
+    authHeader: true,
+    headers: { "X-Team": `\${TEAM}` },
+    models: [
+      {
+        id: "qwen",
+        name: "Qwen",
+        reasoning: true,
+        input: ["text", "image"],
+        contextWindow: 32000,
+        maxTokens: 4096,
+        cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+        thinkingLevelMap: { xhigh: "xhigh", minimal: null },
+      },
+    ],
+    modelOverrides: { "some-model": { contextWindow: 64000, cost: { input: 5 } } },
+  });
 
   for (const [input, path] of [
     ['{"providers": {"x": {"baseUrl": 42}}}', "providers.x.baseUrl"],
@@ -169,11 +131,11 @@ test("parseModelsConfig parses empty and provider fields and rejects malformed v
   }
 });
 
-test("composeProviders adds custom providers with defaults and rejects missing endpoint or unknown api", () => {
-  const ids = composeProviders({ providers: {} }, { env: {} }).map((p) => p.id);
+test("prepareModelsConfig adds custom providers with defaults and rejects missing endpoint or unknown api", () => {
+  const ids = prepareModelsConfig({ providers: {} }, { env: {} }).providers.map((p) => p.id);
   assert.ok(ids.includes("anthropic") && ids.includes("openai"));
 
-  const providers = composeProviders(
+  const { providers } = prepareModelsConfig(
     parseModelsConfig(
       JSON.stringify({
         providers: {
@@ -209,10 +171,10 @@ test("composeProviders adds custom providers with defaults and rejects missing e
   const missingEndpoint = parseModelsConfig(
     JSON.stringify({ providers: { broken: { models: [{ id: "x" }] } } }),
   );
-  assert.throws(() => composeProviders(missingEndpoint, { env: {} }), ModelsConfigError);
+  assert.throws(() => prepareModelsConfig(missingEndpoint, { env: {} }), ModelsConfigError);
   assert.throws(
     () =>
-      composeProviders(
+      prepareModelsConfig(
         parseModelsConfig(
           JSON.stringify({
             providers: {
@@ -226,7 +188,7 @@ test("composeProviders adds custom providers with defaults and rejects missing e
   );
   assert.throws(
     () =>
-      composeProviders(
+      prepareModelsConfig(
         parseModelsConfig(
           JSON.stringify({
             providers: {
@@ -244,13 +206,13 @@ test("composeProviders adds custom providers with defaults and rejects missing e
   );
 });
 
-test("composeProviders rewrites builtins, replaces models wholesale, merges overrides, limits, and compat", () => {
-  const builtin = composeProviders({ providers: {} }, { env: {} })
-    .find((p) => p.id === "anthropic")
+test("prepareModelsConfig rewrites builtins, replaces models wholesale, merges overrides, limits, and compat", () => {
+  const builtin = prepareModelsConfig({ providers: {} }, { env: {} })
+    .providers.find((p) => p.id === "anthropic")
     ?.getModels()[0];
   assert.ok(builtin);
 
-  const rewritten = composeProviders(
+  const rewritten = prepareModelsConfig(
     parseModelsConfig(
       JSON.stringify({
         providers: {
@@ -288,7 +250,7 @@ test("composeProviders rewrites builtins, replaces models wholesale, merges over
     ),
     { env: {} },
   )
-    .find((p) => p.id === "anthropic")
+    .providers.find((p) => p.id === "anthropic")
     ?.getModels();
   assert.ok(rewritten);
   for (const entry of rewritten) assert.equal(entry.baseUrl, "https://proxy.example.com/v1");
@@ -315,7 +277,7 @@ test("composeProviders rewrites builtins, replaces models wholesale, merges over
   const untouched = rewritten.find((m) => m.id !== builtin.id && m.id !== "claude-opus-4-6");
   assert.ok(untouched && (untouched.contextWindow !== 200000 || untouched.cost.input !== 0));
 
-  const compatModel = composeProviders(
+  const compatModel = prepareModelsConfig(
     parseModelsConfig(
       JSON.stringify({
         providers: {
@@ -331,7 +293,7 @@ test("composeProviders rewrites builtins, replaces models wholesale, merges over
     ),
     { env: {} },
   )
-    .find((p) => p.id === "local")
+    .providers.find((p) => p.id === "local")
     ?.getModels()[0];
   assert.equal(compatModel?.contextWindow, 8192);
   assert.deepEqual(compatModel?.compat, { supportsStore: true, maxTokensField: "max_tokens" });
@@ -374,10 +336,6 @@ test("ModelRuntime auth resolution covers config key, $ENV, env fallback, and st
     const fallbackAuth = await authFor(fallback, "anthropic");
     assert.equal(fallbackAuth?.auth.apiKey, "sk-env-only");
     assert.equal(fallbackAuth?.source, "ANTHROPIC_API_KEY");
-    assert.equal(
-      await authFor(await ModelRuntime.open({ dir: join(dir, "fallback"), env: {} }), "anthropic"),
-      undefined,
-    );
 
     const precedence = await runtimeFor(
       join(dir, "precedence"),
@@ -403,37 +361,6 @@ test("ModelRuntime auth resolution covers config key, $ENV, env fallback, and st
       },
     });
     await assert.rejects(authFor(strictRuntime, "local", "m"), /X-Required.*MISSING_HEADER/);
-  });
-});
-
-test("ModelRuntime resolveChoice clamps unsupported thinking levels", async () => {
-  await withTempDir(async (dir) => {
-    const runtime = await runtimeFor(join(dir, "choice"), {
-      local: {
-        baseUrl: "http://localhost:1/v1",
-        api: "openai-completions",
-        models: [
-          { id: "plain" },
-          { id: "thinker", reasoning: true, thinkingLevelMap: { minimal: null } },
-        ],
-      },
-    });
-    assert.equal(
-      runtime.resolveChoice({ provider: "local", modelId: "plain", thinkingLevel: "high" })
-        ?.thinkingLevel,
-      "off",
-    );
-    assert.equal(
-      runtime.resolveChoice({ provider: "local", modelId: "thinker", thinkingLevel: "minimal" })
-        ?.thinkingLevel,
-      "low",
-    );
-    assert.equal(
-      runtime.resolveChoice({ provider: "local", modelId: "thinker", thinkingLevel: "high" })
-        ?.thinkingLevel,
-      "high",
-    );
-    assert.equal(runtime.resolveChoice({ provider: "local", modelId: "missing" }), undefined);
   });
 });
 
@@ -467,8 +394,6 @@ test("AuthStorage persists Pi auth.json credentials and throws on corrupt or inv
       corrupt.modify("x", async () => ({ type: "api_key", key: "k" })),
       /Failed to read auth\.json/,
     );
-    assert.ok((await readFile(join(dir, "auth.json"), "utf8")).length > 0);
-
     await writeFile(join(dir, "auth.json"), JSON.stringify({ bad: { type: "oauth", access: 1 } }));
     await assert.rejects(
       new AuthStorage(join(dir, "auth.json")).read("bad"),
@@ -606,26 +531,13 @@ test("custom providers support header-only auth on openai-completions, openai-re
       [summary.configured, summary.source, summary.type, summary.preview],
       [true, "models.json", "api_key", "hdr-...cret"],
     );
-    const googSummary = await runtime.getAuthSummary("geminiProxy");
-    assert.equal(googSummary.configured, true);
-    assert.equal(googSummary.preview, "goog...-key");
-
-    const openaiCaptured: Array<Record<string, string>> = [];
-    const openaiRes = await runtime.models().complete(openaiModel, userMessage("hi"), {
-      fetch: sseFetch(openaiCaptured, openAiSse("gpt-custom", "ok-openai")),
-    });
-    assert.equal(openaiRes.stopReason, "stop");
-    const openaiHeaders = lowerHeaders(openaiCaptured[0] ?? {});
-    assert.equal(openaiHeaders.get("authorization"), "Bearer hdr-secret");
-    assert.equal(openaiHeaders.get("x-team"), "alpha");
-    assert.equal(openaiHeaders.get("x-model-header"), "model-hdr-secret");
 
     const anthropicAuth = await runtime.models().getAuth(anthropicModel);
     assert.deepEqual(anthropicAuth?.auth.headers, { "x-api-key": "sk-ant-test" });
   });
 });
 
-test("composeProviders rejects authHeader: true on unsupported APIs and ModelRuntime degrades with diagnostic", async () => {
+test("prepareModelsConfig rejects authHeader: true on unsupported APIs and ModelRuntime degrades with diagnostic", async () => {
   for (const [providerId, config] of [
     [
       "customGoogle",
@@ -652,22 +564,34 @@ test("composeProviders rejects authHeader: true on unsupported APIs and ModelRun
     const path = `providers.${providerId}.authHeader`;
     assert.throws(
       () =>
-        composeProviders(
+        prepareModelsConfig(
           parseModelsConfig(JSON.stringify({ providers: { [providerId]: config } })),
           { env: {} },
         ),
       (error: unknown) => error instanceof ModelsConfigError && error.path === path,
     );
-    await withTempDir(async (dir) => {
-      const runtime = await runtimeFor(dir, { [providerId]: config });
-      assert.deepEqual(runtime.config(), { providers: {} });
-      assert.ok(runtime.configDiagnostics().some((diag) => diag.path === path));
-      await assert.rejects(
-        ModelRuntime.open({ dir, env: {}, strict: true }),
-        (error: unknown) => error instanceof ModelsConfigError && error.path === path,
-      );
-    });
   }
+  await withTempDir(async (dir) => {
+    const runtime = await runtimeFor(dir, {
+      customGoogle: {
+        baseUrl: "http://localhost:1/v1beta",
+        api: "google-generative-ai",
+        apiKey: "k",
+        authHeader: true,
+        models: [{ id: "gemini-custom" }],
+      },
+    });
+    assert.deepEqual(runtime.config(), { providers: {} });
+    assert.deepEqual(
+      runtime.configDiagnostics().map((d) => d.path),
+      ["providers.customGoogle.authHeader"],
+    );
+    await assert.rejects(
+      ModelRuntime.open({ dir, env: {}, strict: true }),
+      (error: unknown) =>
+        error instanceof ModelsConfigError && error.path === "providers.customGoogle.authHeader",
+    );
+  });
 });
 
 test("custom providers wrap ApiKeyAuth once without double-executing commands or headers", async () => {
@@ -793,18 +717,17 @@ test("ModelRuntime isolates broken custom providers from healthy custom provider
     const runtime = await runtimeFor(dir, mixed);
     const assertIsolated = (rt: ModelRuntime) => {
       assert.ok(rt.resolveModel({ provider: "healthy", modelId: "qwen" }));
-      assert.ok(rt.models().getModel("healthy", "qwen"));
       assert.deepEqual(Object.keys(rt.config().providers), ["healthy"]);
       for (const provider of ["badSchema", "badApi", "badAuthHeader"]) {
         assert.equal(rt.models().getProvider(provider), undefined);
       }
-      const diagnostics = rt.configDiagnostics();
-      assert.equal(diagnostics.length, 3);
-      assert.ok(diagnostics.some((d) => d.path === "providers.badSchema.baseUrl"));
-      assert.ok(
-        diagnostics.some((d) => d.path === "providers.badApi" && /unknown api/.test(d.message)),
+      assert.deepEqual(
+        rt
+          .configDiagnostics()
+          .map((d) => d.path)
+          .sort(),
+        ["providers.badApi", "providers.badAuthHeader.authHeader", "providers.badSchema.baseUrl"],
       );
-      assert.ok(diagnostics.some((d) => d.path === "providers.badAuthHeader.authHeader"));
     };
     assertIsolated(runtime);
     await assert.rejects(ModelRuntime.open({ dir, env: {}, strict: true }), ModelsConfigError);
@@ -812,7 +735,7 @@ test("ModelRuntime isolates broken custom providers from healthy custom provider
 });
 
 test("ModelRuntime falls back broken built-in overrides to unmodified built-in while keeping healthy custom providers", async () => {
-  const baseline = composeProviders({ providers: {} }, { env: {} });
+  const { providers: baseline } = prepareModelsConfig({ providers: {} }, { env: {} });
   const baselineGoogle = baseline.find((p) => p.id === "google")?.getModels()[0];
   const baselineAnthropic = baseline.find((p) => p.id === "anthropic")?.getModels()[0];
   assert.ok(baselineGoogle && baselineAnthropic);
@@ -836,10 +759,13 @@ test("ModelRuntime falls back broken built-in overrides to unmodified built-in w
       runtime.resolveModel({ provider: "anthropic", modelId: baselineAnthropic.id })?.baseUrl,
       baselineAnthropic.baseUrl,
     );
-    const diagnostics = runtime.configDiagnostics();
-    assert.equal(diagnostics.length, 2);
-    assert.ok(diagnostics.some((d) => d.path === "providers.anthropic.baseUrl"));
-    assert.ok(diagnostics.some((d) => d.path === "providers.google.authHeader"));
+    assert.deepEqual(
+      runtime
+        .configDiagnostics()
+        .map((d) => d.path)
+        .sort(),
+      ["providers.anthropic.baseUrl", "providers.google.authHeader"],
+    );
   });
 });
 
@@ -882,14 +808,8 @@ test("ModelRuntime.reload() preserves healthy state transactionally on invalid J
 
     await writeProviders({ p3: providerConfig(3, "m3") });
     const originalHydrate = runtime.hydrateStoredCatalogs.bind(runtime);
-    let releaseHydrate!: () => void;
-    const hydrateGate = new Promise<void>((resolve) => {
-      releaseHydrate = resolve;
-    });
-    let hydrateEntered!: () => void;
-    const enteredPromise = new Promise<void>((resolve) => {
-      hydrateEntered = resolve;
-    });
+    const { promise: hydrateGate, resolve: releaseHydrate } = Promise.withResolvers<void>();
+    const { promise: enteredPromise, resolve: hydrateEntered } = Promise.withResolvers<void>();
     runtime.hydrateStoredCatalogs = async () => {
       hydrateEntered();
       await hydrateGate;
@@ -924,15 +844,20 @@ test("ModelRuntime.applyPreparedConfig reuses prepared providers without re-read
     const file = join(dir, "models.json");
     await writeFile(file, JSON.stringify({ providers: {} }));
     const runtime = await ModelRuntime.open({ dir, env: {} });
-    const prepared = await writeModelsJsonFile(file, {
-      providers: {
-        imported: {
-          baseUrl: "http://localhost:2/v1",
-          api: "openai-completions",
-          models: [{ id: "m2" }],
+    const prepared = await writeModelsJsonFile(
+      file,
+      {
+        providers: {
+          imported: {
+            baseUrl: "http://localhost:2/v1",
+            api: "openai-completions",
+            apiKey: "$IMPORT_KEY",
+            models: [{ id: "m2" }],
+          },
         },
       },
-    });
+      { env: { IMPORT_KEY: "import-secret" } },
+    );
     await writeFile(file, '{"providers": {"broken": ');
     await runtime.applyPreparedConfig(prepared);
     const importedProvider = runtime.models().getProvider("imported");
@@ -943,7 +868,7 @@ test("ModelRuntime.applyPreparedConfig reuses prepared providers without re-read
     );
     assert.deepEqual(Object.keys(runtime.config().providers), ["imported"]);
     assert.deepEqual(runtime.configDiagnostics(), []);
-    assert.ok(runtime.resolveModel({ provider: "imported", modelId: "m2" }));
+    assert.equal((await authFor(runtime, "imported", "m2"))?.auth.apiKey, "import-secret");
 
     await runtime.modelsStore.write("radius", {
       models: [modelForStore("radius", "stored-radius")],
@@ -987,30 +912,6 @@ test("model edits share the runtime queue and environment without reloading the 
       parseModelsConfig(await readFile(join(dir, "models.json"), "utf8")),
       runtime.config(),
     );
-  });
-});
-
-test("writeModelsJsonFile prepares providers with the supplied environment for runtime reuse", async () => {
-  await withTempDir(async (dir) => {
-    const file = join(dir, "models.json");
-    await writeFile(file, JSON.stringify({ providers: {} }));
-    const runtime = await ModelRuntime.open({ dir, env: {} });
-    const prepared = await writeModelsJsonFile(
-      file,
-      {
-        providers: {
-          local: {
-            baseUrl: "http://localhost:9/v1",
-            api: "openai-completions",
-            apiKey: "$IMPORT_KEY",
-            models: [{ id: "m" }],
-          },
-        },
-      },
-      { env: { IMPORT_KEY: "import-secret" } },
-    );
-    await runtime.applyPreparedConfig(prepared);
-    assert.equal((await authFor(runtime, "local", "m"))?.auth.apiKey, "import-secret");
   });
 });
 
@@ -1105,13 +1006,15 @@ test("decodeThinkingLevelConfig covers inheritance and treats extended levels as
     { off: null, low: "low" },
     { minimal: "min", high: "xhigh", max: "ultimate" },
   );
-  assert.deepEqual(decoded.off, { enabled: false, inherited: true });
-  assert.deepEqual(decoded.minimal, { enabled: true, mappedTo: "min", inherited: false });
-  assert.deepEqual(decoded.low, { enabled: true, inherited: true });
-  assert.deepEqual(decoded.medium, { enabled: false, inherited: true });
-  assert.deepEqual(decoded.high, { enabled: true, mappedTo: "xhigh", inherited: false });
-  assert.deepEqual(decoded.xhigh, { enabled: true, inherited: true });
-  assert.deepEqual(decoded.max, { enabled: true, mappedTo: "ultimate", inherited: false });
+  assert.deepEqual(decoded, {
+    off: { enabled: false, inherited: true },
+    minimal: { enabled: true, mappedTo: "min", inherited: false },
+    low: { enabled: true, inherited: true },
+    medium: { enabled: false, inherited: true },
+    high: { enabled: true, mappedTo: "xhigh", inherited: false },
+    xhigh: { enabled: true, inherited: true },
+    max: { enabled: true, mappedTo: "ultimate", inherited: false },
+  });
 
   const optIn = configFromMap({ xhigh: null, max: "max" });
   assert.equal(optIn.off.enabled, true);

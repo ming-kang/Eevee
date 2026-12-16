@@ -3,7 +3,7 @@ import { plainText } from "./markdown-text.ts";
 
 const SUBJECT_CHARACTERS = 160;
 
-export type InboxIndexGroups = {
+type InboxIndexGroups = {
   readonly waiting: readonly InboxItem[];
   readonly attention: readonly InboxItem[];
   readonly resolved: readonly InboxItem[];

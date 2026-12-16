@@ -23,9 +23,7 @@ import {
   WorkerTitleSchema,
 } from "./common.ts";
 
-export { type TicketId, TicketIdSchema } from "./common.ts";
-
-export const TICKET_STATUSES = [
+const TICKET_STATUSES = [
   "draft",
   "running",
   "stopping",
@@ -38,8 +36,7 @@ export const TICKET_STATUSES = [
 export const TicketStatusSchema = oneOf(TICKET_STATUSES);
 export type TicketStatus = Static<typeof TicketStatusSchema>;
 
-export const TicketTodoIdSchema = str({ pattern: "^t[1-9][0-9]*$" });
-export type TicketTodoId = Static<typeof TicketTodoIdSchema>;
+const TicketTodoIdSchema = str({ pattern: "^t[1-9][0-9]*$" });
 
 export const TicketTodoSchema = obj({
   id: TicketTodoIdSchema,
@@ -64,7 +61,7 @@ const evidence = {
   }),
   conclusion: opt(str({ maxLength: 500, description: "Optional brief outcome for the user." })),
 };
-export const TicketAcceptanceInputSchema = obj(
+const TicketAcceptanceInputSchema = obj(
   {
     ...evidence,
     rechecked: opt(
@@ -101,7 +98,6 @@ export const ReportDescriptionSchema = str({
   pattern: "^.*\\S.*$",
   description: "Short single-line report description, up to 280 characters.",
 });
-export type ReportDescription = Static<typeof ReportDescriptionSchema>;
 
 const ticketResultSummaryFields = {
   run: int({ minimum: 1 }),
@@ -227,8 +223,6 @@ export const UpdateTicketRequestSchema = union([
   }),
 ]);
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
-
-export { type SendTicketRequest, SendTicketRequestSchema } from "./conversation.ts";
 
 export const SendTicketResponseSchema = obj({
   ticket: TicketSchema,

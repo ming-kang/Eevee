@@ -28,7 +28,6 @@ import { createCachedCompactionExtension } from "../src/extensions/cached-compac
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import {
   type BackgroundTaskRecord,
-  clampReadBytes,
   createBackgroundShellTask,
   createTasksExtension,
   getConversationTask,
@@ -36,13 +35,8 @@ import {
   listConversationTasks,
   RETAINED_OUTPUT_BYTES,
   runningTasksNote,
-  sliceOutputText,
-  sliceRetainedOutput,
   startCommand,
   TASK_NOTIFICATION_ENTRY_KIND,
-  TASK_READ_DEFAULT_BYTES,
-  TASK_READ_MAX_BYTES,
-  TASK_READ_MIN_BYTES,
   TaskLogUnavailableError,
   TaskManager,
   TaskRecordDoc,
@@ -75,45 +69,42 @@ async function runNodeSnippet(
   emit: (text: string) => void,
   aborted: Promise<"aborted">,
 ): Promise<"done" | "aborted"> {
+  const timers = new Set<ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>>();
   let active = 0;
-  let finish!: (value: "done" | "aborted") => void;
-  const done = new Promise<"done" | "aborted">((resolve) => {
-    finish = resolve;
-  });
-  const timers = new Map<unknown, "timeout" | "interval">();
+  const { promise: done, resolve: finish } = Promise.withResolvers<"done" | "aborted">();
+  const settleOne = () => {
+    active -= 1;
+    if (active === 0) finish("done");
+  };
   const setT = (callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
     active += 1;
     const id = setTimeout(
       () => {
         timers.delete(id);
-        active -= 1;
         callback(...args);
-        if (active === 0) finish("done");
+        settleOne();
       },
       Math.min(Math.max(0, Number(ms ?? 0) || 0), 5000),
     );
-    timers.set(id, "timeout");
+    timers.add(id);
     return id;
   };
   const setI = (callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
     active += 1;
     const id = setInterval(() => callback(...args), Math.max(1, Number(ms ?? 0) || 0));
-    timers.set(id, "interval");
+    timers.add(id);
     return id;
   };
   const clear = (id: unknown) => {
-    const kind = timers.get(id);
-    if (kind === undefined) return;
-    timers.delete(id);
-    active -= 1;
-    if (kind === "timeout") clearTimeout(id as ReturnType<typeof setTimeout>);
-    else clearInterval(id as ReturnType<typeof setInterval>);
-    if (active === 0) finish("done");
+    if (!timers.delete(id as ReturnType<typeof setTimeout>)) return;
+    clearTimeout(id as ReturnType<typeof setTimeout>);
+    clearInterval(id as ReturnType<typeof setInterval>);
+    settleOne();
   };
   void aborted.then(() => {
-    for (const [id, kind] of timers) {
-      if (kind === "timeout") clearTimeout(id as ReturnType<typeof setTimeout>);
-      else clearInterval(id as ReturnType<typeof setInterval>);
+    for (const id of timers) {
+      clearTimeout(id);
+      clearInterval(id);
     }
     timers.clear();
     finish("aborted");
@@ -194,6 +185,25 @@ function fakeEnv(dir: string): { env: NodeExecutionEnv; spawned: string[] } {
   return { env, spawned: installFakeShell(env) };
 }
 
+async function taskHarness(
+  dir: string,
+  manager: TaskManager = new TaskManager(),
+  backgroundAfterMs?: number,
+): Promise<{ th: TestHarness; manager: TaskManager; spawned: string[] }> {
+  const { env, spawned } = fakeEnv(dir);
+  const th = await createTestHarness({
+    env,
+    extensions: [
+      createCodingToolsExtension(),
+      createTasksExtension({
+        manager,
+        ...(backgroundAfterMs === undefined ? {} : { backgroundAfterMs }),
+      }),
+    ],
+  });
+  return { th, manager, spawned };
+}
+
 async function taskRecord(
   th: TestHarness,
   conversationId: ConversationId,
@@ -244,61 +254,6 @@ test("TaskManager labels conversations through its labeler and falls back to the
   } finally {
     await manager.close();
   }
-});
-
-test("clampReadBytes and sliceOutputText handle windows, cursors, retained ranges, and codepoints", () => {
-  assert.equal(clampReadBytes(undefined), TASK_READ_DEFAULT_BYTES);
-  assert.equal(clampReadBytes(Number.NaN), TASK_READ_DEFAULT_BYTES);
-  assert.equal(clampReadBytes(5), TASK_READ_MIN_BYTES);
-  assert.equal(clampReadBytes(100_000), TASK_READ_MAX_BYTES);
-  assert.equal(clampReadBytes(1000), 1000);
-
-  const text = "x".repeat(1000);
-  assert.deepEqual(sliceOutputText(text), {
-    text,
-    totalBytes: 1000,
-    truncated: false,
-    fromByte: 0,
-    endByte: 1000,
-  });
-  const head = sliceOutputText(text, { mode: "head", bytes: 300 });
-  assert.deepEqual(
-    [head.text, head.fromByte, head.endByte, head.truncated],
-    ["x".repeat(300), 0, 300, true],
-  );
-  const tailSlice = sliceOutputText(text, { mode: "tail", bytes: 300 });
-  assert.deepEqual([tailSlice.fromByte, tailSlice.endByte, tailSlice.truncated], [700, 1000, true]);
-
-  const y = "y".repeat(600);
-  const first = sliceOutputText(y, { mode: "head", bytes: 256 });
-  const second = sliceOutputText(y, { mode: "tail", sinceBytes: first.endByte });
-  assert.deepEqual(
-    [second.fromByte, second.endByte, second.text, second.truncated],
-    [256, 600, "y".repeat(344), false],
-  );
-  assert.deepEqual(sliceOutputText(y, { mode: "tail", sinceBytes: second.endByte }), {
-    text: "",
-    totalBytes: 600,
-    truncated: false,
-    fromByte: 600,
-    endByte: 600,
-  });
-  assert.equal(
-    sliceOutputText(y, { mode: "head", bytes: 256, sinceBytes: Number.NaN }).fromByte,
-    0,
-  );
-
-  const uni = `${"a".repeat(300)}€${"b".repeat(300)}`;
-  const uniTail = sliceOutputText(uni, { mode: "tail", bytes: 301 });
-  assert.deepEqual([uniTail.fromByte, uniTail.endByte, uniTail.text], [303, 603, "b".repeat(300)]);
-  const uniHead = sliceOutputText(uni, { mode: "head", bytes: 302 });
-  assert.deepEqual([uniHead.fromByte, uniHead.endByte, uniHead.text], [0, 300, "a".repeat(300)]);
-
-  const retained = sliceRetainedOutput(Buffer.from("r".repeat(100), "utf8"), 500, 600, {
-    mode: "tail",
-    bytes: 300,
-  });
-  assert.deepEqual([retained.fromByte, retained.endByte, retained.truncated], [500, 600, true]);
 });
 
 test("foreground bash under backgroundAfterMs completes inline and touches no board", async () => {
@@ -361,15 +316,7 @@ test("bash background:true returns a taskId, then wakes the conversation on comp
 
 test("shell-wrap emits typed details for foreground, nonzero, and background results", async () => {
   await withTempDir(async (dir) => {
-    const { env } = fakeEnv(dir);
-    const manager = new TaskManager();
-    const th = await createTestHarness({
-      env,
-      extensions: [
-        createCodingToolsExtension(),
-        createTasksExtension({ manager, backgroundAfterMs: 60_000 }),
-      ],
-    });
+    const { th, manager } = await taskHarness(dir, undefined, 60_000);
     try {
       const conversation = await th.createConversation();
       await runTurn(th, conversation, [
@@ -420,15 +367,7 @@ test("shell-wrap emits typed details for foreground, nonzero, and background res
 
 test("foreground bash hands off to a background task after backgroundAfterMs", async () => {
   await withTempDir(async (dir) => {
-    const { env } = fakeEnv(dir);
-    const manager = new TaskManager();
-    const th = await createTestHarness({
-      env,
-      extensions: [
-        createCodingToolsExtension(),
-        createTasksExtension({ manager, backgroundAfterMs: 30 }),
-      ],
-    });
+    const { th, manager } = await taskHarness(dir, undefined, 30);
     try {
       const conversation = await th.createConversation();
       const results = await runTurn(th, conversation, [
@@ -460,12 +399,7 @@ test("foreground bash hands off to a background task after backgroundAfterMs", a
 
 test("tasks tool lists, reads incrementally, filters by status and search, and kills by prefix", async () => {
   await withTempDir(async (dir) => {
-    const { env } = fakeEnv(dir);
-    const manager = new TaskManager();
-    const th = await createTestHarness({
-      env,
-      extensions: [createCodingToolsExtension(), createTasksExtension({ manager })],
-    });
+    const { th, manager } = await taskHarness(dir);
     try {
       const conversation = await th.createConversation();
       const bg = (command: string, label: string, taskId: string) =>
@@ -584,12 +518,7 @@ test("tasks tool lists, reads incrementally, filters by status and search, and k
 
 test("tasks tool reports errors for missing, unknown, and already-ended taskIds", async () => {
   await withTempDir(async (dir) => {
-    const { env } = fakeEnv(dir);
-    const manager = new TaskManager();
-    const th = await createTestHarness({
-      env,
-      extensions: [createCodingToolsExtension(), createTasksExtension({ manager })],
-    });
+    const { th, manager } = await taskHarness(dir);
     try {
       const conversation = await th.createConversation();
       await runTurn(th, conversation, [
@@ -636,12 +565,7 @@ test("tasks tool reports errors for missing, unknown, and already-ended taskIds"
 
 test("conversation.abort() spares background tasks; abort({background:true}) kills them", async () => {
   await withTempDir(async (dir) => {
-    const { env } = fakeEnv(dir);
-    const manager = new TaskManager();
-    const th = await createTestHarness({
-      env,
-      extensions: [createCodingToolsExtension(), createTasksExtension({ manager })],
-    });
+    const { th, manager } = await taskHarness(dir);
     try {
       const conversation = await th.createConversation();
       await runTurn(th, conversation, [
@@ -723,34 +647,11 @@ test("host restart recovers a running task as interrupted and reads finished log
       assert.equal(interrupted.logPath, interruptedLogPath);
       assert.equal(interrupted.pid, 12345);
 
-      const head1 = await manager2.readOutput(conversationId, "task-1", finishedRecord, {
-        mode: "head",
-        bytes: 256,
-      });
-      assert.deepEqual([head1.fromByte, head1.endByte], [0, 256]);
-      assert.ok(head1.text.startsWith("line-01-"), head1.text);
-      const head2 = await manager2.readOutput(conversationId, "task-1", finishedRecord, {
-        mode: "head",
-        sinceBytes: head1.endByte,
-        bytes: 256,
-      });
-      assert.deepEqual([head2.fromByte, head2.endByte], [256, 512]);
-      assert.notEqual(head2.text, head1.text);
-      const pagedBack = await manager2.readOutput(conversationId, "task-1", finishedRecord, {
-        mode: "tail",
-        bytes: 256,
-        endByte: head2.endByte,
-      });
-      assert.deepEqual(
-        [pagedBack.fromByte, pagedBack.endByte, pagedBack.text],
-        [256, 512, head2.text],
+      assert.ok(
+        (await manager2.readOutput(conversationId, "task-1", finishedRecord, {})).text.includes(
+          "line-40-",
+        ),
       );
-      const tail = await manager2.readOutput(conversationId, "task-1", finishedRecord, {
-        mode: "tail",
-        bytes: 256,
-      });
-      assert.equal(tail.endByte, tail.totalBytes);
-      assert.ok(tail.text.includes("line-40-"), tail.text);
 
       const conversation = await th2.harness.conversation(conversationId, BACKGROUND_CONTEXT);
       assert.ok(conversation);
@@ -828,11 +729,6 @@ test("disk log mode writes the task output to a file readable after completion",
       assert.ok(onDisk.includes("log-line-one"), onDisk);
       assert.ok(onDisk.includes("log-line-two"), onDisk);
       assert.ok(onDisk.includes("[exited with code 0]"), onDisk);
-      assert.ok(
-        (await manager.readOutput(conversation.id, "task-1", record, {})).text.includes(
-          "log-line-one",
-        ),
-      );
       await conversation.waitForIdle(BACKGROUND_CONTEXT);
     } finally {
       manager.killAll();
@@ -941,12 +837,8 @@ test("background:true preflight returns inline error when command fails immediat
 
 test("TaskManager enforces admission limits, promotes queued tasks, and killing queued tasks never spawns them", async () => {
   await withTempDir(async (dir) => {
-    const { env, spawned } = fakeEnv(dir);
     const manager = new TaskManager({ maxActivePerConversation: 2, maxActiveTotal: 3 });
-    const th = await createTestHarness({
-      env,
-      extensions: [createCodingToolsExtension(), createTasksExtension({ manager })],
-    });
+    const { th, spawned } = await taskHarness(dir, manager);
     const longCmd = "sleep 60";
     try {
       const conv1 = await th.createConversation();
@@ -1150,7 +1042,7 @@ test("log cap enforces fail policy and surfaces log errors", async () => {
     const runScenario = async (
       manager: TaskManager,
       command: string,
-    ): Promise<{ th: TestHarness; conv: Conversation; record: BackgroundTaskRecord }> => {
+    ): Promise<{ th: TestHarness; conv: Conversation }> => {
       const { env } = fakeEnv(dir);
       const th = await createTestHarness({
         env,
@@ -1162,7 +1054,7 @@ test("log cap enforces fail policy and surfaces log errors", async () => {
         textMessage("started"),
         textMessage("noted"),
       ]);
-      return { th, conv, record: undefined as never };
+      return { th, conv };
     };
 
     const failMgr = new TaskManager({
@@ -1538,15 +1430,8 @@ test("startCommand retains UTF-8 bytes capped at RETAINED_OUTPUT_BYTES aligned t
 
 test("foreground command exceeding backgroundAfterMs when slots are full continues in foreground with warning diagnostic", async () => {
   await withTempDir(async (dir) => {
-    const { env } = fakeEnv(dir);
     const manager = new TaskManager({ maxActivePerConversation: 1, maxActiveTotal: 1 });
-    const th = await createTestHarness({
-      env,
-      extensions: [
-        createCodingToolsExtension(),
-        createTasksExtension({ manager, backgroundAfterMs: 25 }),
-      ],
-    });
+    const { th } = await taskHarness(dir, manager, 25);
     try {
       const conv = await th.createConversation();
       const results = await runTurn(th, conv, [

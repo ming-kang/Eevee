@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, unlink, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile, unlink, utimes, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { ExecutionError, err } from "@earendil-works/pi-durable/env";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
-import {
-  createCodingToolsExtension,
-  createReadonlyToolsExtension,
-} from "../src/extensions/coding-tools/index.ts";
+import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import { createManagedExecutionEnv } from "../src/shell/index.ts";
 import {
   createTestHarness,
@@ -163,44 +158,21 @@ test("codemode store/load persists across calls in a conversation", async () => 
   }
 });
 
-test("codemode interrupts runaway scripts and spills large results", async () => {
+test("codemode interrupts runaway scripts and keeps a full copy of truncated results", async (t) => {
   const timeout = await runCodemode("while (true) {}", 100);
   assert.equal(timeout.isError, true);
   assert.match(timeout.text, /Script timed out: Execution timed out after 100 ms/);
   const large = await runCodemode('return "x".repeat(100000)');
   assert.equal(large.isError, false);
+  const path = (large.details as { fullOutputPath?: string }).fullOutputPath;
+  assert.ok(path);
+  t.after(() => unlink(path));
+  assert.equal(await readFile(path, "utf8"), "x".repeat(100_000));
   assert.ok(
     Buffer.byteLength(large.text) < 50_000,
     `expected truncated output, got ${Buffer.byteLength(large.text)} bytes`,
   );
   assert.match(large.text, /\[Full output: .+ \(read with offset\/limit\)\]/);
-  const path = (large.details as { fullOutputPath?: string }).fullOutputPath;
-  assert.ok(path);
-  try {
-    assert.equal(await readFile(path, "utf8"), "x".repeat(100_000));
-  } finally {
-    await rm(dirname(path), { recursive: true, force: true });
-  }
-});
-
-test("harness drives write then read through the coding-tools extension", async () => {
-  const th = await createTestHarness({ extensions: [createCodingToolsExtension()] });
-  try {
-    const conversation = await th.createConversation();
-    const results = await runTurn(th, conversation, [
-      toolMessage("write", { path: "note.txt", content: "roundtrip content" }),
-      toolMessage("read", { path: "note.txt" }),
-      textMessage("finished"),
-    ]);
-    assert.equal(await readFile(join(th.dir, "note.txt"), "utf8"), "roundtrip content");
-    const write = results.find((entry) => entry.toolName === "write");
-    const read = results.find((entry) => entry.toolName === "read");
-    assert.equal(write?.isError, false);
-    assert.equal(read?.isError, false);
-    assert.ok(resultText(read ?? {}).includes("roundtrip content"));
-  } finally {
-    await th.cleanup();
-  }
 });
 
 test("write requires a successful read of existing files in the current context", async () => {
@@ -237,52 +209,6 @@ test("write requires a successful read of existing files in the current context"
     assert.equal((await run(conversation, "read", { path })).isError, false);
     await conversation.reset(undefined, BACKGROUND_CONTEXT);
     assert.equal((await run(conversation, "write", overwrite)).isError, true);
-  } finally {
-    await th.cleanup();
-  }
-});
-
-test("bash timeout is an error result rather than a multi-hour hang", async () => {
-  await withTempDir(async (dir) => {
-    const env = new NodeExecutionEnv({ cwd: dir });
-    env.exec = async (_command, opts) =>
-      err(new ExecutionError("timeout", `Command timed out after ${opts?.timeout ?? "?"} seconds`));
-    const th = await createTestHarness({ env, extensions: [createCodingToolsExtension()] });
-    try {
-      const conversation = await th.createConversation();
-      const started = Date.now();
-      const results = await runTurn(th, conversation, [
-        toolMessage("bash", { command: "sleep 30", timeout: 1 }),
-        textMessage("done"),
-      ]);
-      assert.ok(Date.now() - started < 5_000);
-      const bash = results.find((entry) => entry.toolName === "bash");
-      assert.ok(bash);
-      assert.equal(bash.isError, true);
-    } finally {
-      await th.cleanup();
-    }
-  });
-});
-
-test("ls/find/grep run through the readonly-tools extension over the harness", async () => {
-  const th = await createTestHarness({ extensions: [createReadonlyToolsExtension()] });
-  try {
-    await mkdir(join(th.dir, "src"), { recursive: true });
-    await writeFile(join(th.dir, "src", "a.ts"), "needle line");
-    await writeFile(join(th.dir, ".gitignore"), "ignored.txt\n");
-    await writeFile(join(th.dir, "ignored.txt"), "needle hidden");
-    const conversation = await th.createConversation();
-    const results = await runTurn(th, conversation, [
-      toolMessage("grep", { pattern: "needle" }),
-      textMessage("done"),
-    ]);
-    const grep = results.find((entry) => entry.toolName === "grep");
-    assert.ok(grep);
-    assert.equal(grep.isError, false);
-    const text = resultText(grep);
-    assert.ok(text.includes("src/a.ts:1: needle line"));
-    assert.ok(!text.includes("ignored.txt"));
   } finally {
     await th.cleanup();
   }

@@ -13,7 +13,6 @@ import {
   type HarnessSettings,
   UsageDoc,
 } from "@earendil-works/pi-durable";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { CompactionUsageDoc, DailyUsageDoc, projectDailyUsage } from "../src/index.ts";
 import {
   conversationEntries,
@@ -34,8 +33,6 @@ function entryText(entry: EntryRecord): string {
 }
 
 test("worker cached-compaction usage persists in CompactionUsageDoc and project.usage()", async () => {
-  const storage = new MemoryStorage();
-  storage.close = () => Promise.resolve();
   const settings: HarnessSettings = {
     compaction: {
       enabled: true,
@@ -44,7 +41,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
       backgroundTokens: 0,
     },
   };
-  const fixture = await openTestProject({ storage, project: { settings } });
+  const fixture = await openTestProject({ project: { settings } });
   try {
     const pad = "detailed compaction context padding ".repeat(12);
     const brain: FauxResponseFactory = (context) => {
@@ -123,35 +120,19 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     const afterCost = usageAfter.models[key]?.cost.total ?? 0;
     assert.equal(afterCost - beforeCost, recorded.cost.total);
 
-    await fixture.project.close();
-
-    const reopened = await openTestProject({
-      dir: fixture.dir,
-      storage,
-      configCell: fixture.config,
-      responses: fauxResponses(() => fauxAssistantMessage("idle")),
-      project: { settings },
-    });
-    try {
-      const reopenedDoc = await reopened.project.harness.snapshot(
-        CompactionUsageDoc,
-        BACKGROUND_CONTEXT,
-      );
-      assert.equal(reopenedDoc?.models[key]?.totalTokens, recorded.totalTokens);
-      const reopenedUsage = await reopened.project.usage();
-      assert.ok((reopenedUsage.models[key]?.totalTokens ?? 0) >= afterTokens);
-    } finally {
-      await reopened.close();
-    }
+    fixture.faux.setResponses(fauxResponses(() => fauxAssistantMessage("idle")));
+    const reopened = await fixture.restart();
+    const reopenedDoc = await reopened.harness.snapshot(CompactionUsageDoc, BACKGROUND_CONTEXT);
+    assert.equal(reopenedDoc?.models[key]?.totalTokens, recorded.totalTokens);
+    const reopenedUsage = await reopened.usage();
+    assert.ok((reopenedUsage.models[key]?.totalTokens ?? 0) >= afterTokens);
   } finally {
     await fixture.close();
   }
 });
 
 test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen entries across multi-page logs, and is idempotent under concurrency", async () => {
-  const storage = new MemoryStorage();
-  const fixture = await openTestProject({ storage });
-  storage.close = () => Promise.resolve();
+  const fixture = await openTestProject();
 
   const day1 = Date.UTC(2026, 3, 10, 12, 0, 0);
   const day2 = Date.UTC(2026, 3, 11, 15, 30, 0);
@@ -302,19 +283,10 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
       assert.equal(buckets[2]?.turns, 1);
     }
 
-    await fixture.project.close();
-    const reopened = await openTestProject({
-      dir: fixture.dir,
-      storage,
-      configCell: fixture.config,
-      responses: fauxResponses(() => fauxAssistantMessage("idle")),
-    });
-    try {
-      const afterReopen = await reopened.project.dailyUsage();
-      assert.deepEqual(afterReopen, concurrentResults[0]);
-    } finally {
-      await reopened.close();
-    }
+    fixture.faux.setResponses(fauxResponses(() => fauxAssistantMessage("idle")));
+    const reopened = await fixture.restart();
+    const afterReopen = await reopened.dailyUsage();
+    assert.deepEqual(afterReopen, concurrentResults[0]);
   } finally {
     await fixture.close();
   }

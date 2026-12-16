@@ -2,7 +2,7 @@ export type Locale = "zh-CN" | "en";
 
 export const LOCALE_STORAGE_KEY = "eevee:locale";
 
-const zhCN = {
+export const zhCN = {
   Router: "Router",
   Inbox: "收件箱",
   "Project settings": "项目设置",
@@ -92,7 +92,6 @@ const zhCN = {
   "Acceptance history": "历次验收",
   "Newer acceptances": "较新的验收",
   "Earlier acceptances": "更早的验收",
-  Delivery: "交付",
   "Earlier requirements": "旧版要求",
   "No report preview": "没有报告预览",
   "I checked the earlier reports against the current requirements.":
@@ -126,7 +125,6 @@ const zhCN = {
   "Send message": "发送消息",
   "Context usage": "上下文用量",
   "Context used {percent}%": "上下文已用 {percent}%",
-  Later: "较新",
   "Preview {name}": "预览 {name}",
   "Remove {name}": "移除 {name}",
   "Pasted text": "粘贴的文本",
@@ -174,7 +172,6 @@ const zhCN = {
   "No files found.": "找不到文件。",
   "Loading…": "正在加载…",
   "Board detail": "黑板详情",
-  "Ticket context": "任务背景",
   "Back to Router": "返回 Router",
   "Back to Board": "返回黑板",
   "Dock to right": "停靠到右侧",
@@ -348,7 +345,6 @@ const zhCN = {
   "Reveal API key": "显示 API 密钥",
   "Signed out": "已退出登录",
   "Sign out": "退出登录",
-  Report: "报告",
   "New ticket": "新建任务",
   "New ticket…": "新建任务…",
   Draft: "草稿",
@@ -538,10 +534,8 @@ const zhCN = {
   "Failure details": "查看详情",
   "Additional note…": "补充说明…",
   Recommended: "推荐",
-  "You answered": "你的回答",
   "You replied": "你的回复",
   "You dismissed an Inbox item": "你忽略了一条收件箱消息",
-  "Other…": "其他…",
   Answered: "已回答",
   Acknowledged: "已确认",
   Dismissed: "已忽略",
@@ -550,8 +544,6 @@ const zhCN = {
   "Choose one or more options": "可选择一项或多项",
   Preview: "预览",
   "Pending messages": "待发送消息",
-  Pending: "待发送",
-  "Withdraw and edit": "撤回并编辑",
   "Slash commands": "斜杠命令",
   "Compact conversation": "压缩对话",
   "[focus]": "[重点]",
@@ -614,7 +606,6 @@ const zhCN = {
   Worker: "Worker",
   Dreamer: "Dreamer",
   "Worker profiles": "Worker 配置",
-  "Custom Profiles": "自定义配置",
   "Add profile": "添加配置",
   "Save profiles": "保存配置",
   "Not set": "未设置",
@@ -656,7 +647,6 @@ const zhCN = {
   "Open Documents": "打开右栏文档",
   "Open Board": "打开右栏黑板",
   "Focus composer": "聚焦输入框",
-  Model: "模型",
   Reasoning: "推理",
   Default: "默认",
   "Choose model": "选择模型",
@@ -717,10 +707,8 @@ const zhCN = {
   Configuration: "配置",
   "Command palette": "命令面板",
   "Quick open": "快速打开",
-  "Quick open file or note": "快速打开文件或笔记",
   File: "文件",
   Ticket: "任务",
-  Note: "笔记",
   "Search commands": "搜索命令",
   "Search projects or commands…": "搜索项目或命令…",
   "No matching commands.": "没有匹配的命令。",
@@ -860,14 +848,11 @@ const zhCN = {
   "Ready for review": "待审阅",
   Blocked: "受阻",
   Stopping: "正在停止",
-  "Closed tickets": "已关闭的任务",
   "Ticket closed": "任务已关闭",
   draft: "草稿",
   review: "待审阅",
   blocked: "受阻",
   done: "已完成",
-  "Send to ticket": "发送给任务",
-  "Send ticket": "发出任务",
   "Worker composer": "Worker 消息输入区",
   "Unavailable Worker": "不可用的 Worker",
   "In progress": "正在进行",
@@ -932,7 +917,6 @@ const zhCN = {
   "Message Worker…": "给 Worker 发消息…",
   "Send after this turn": "本轮结束后发送",
   "Stop active conversation": "停止当前对话",
-  "Instructions to start…": "写下开始的说明…",
   "To-dos": "清单",
   Progress: "进展",
   "Load earlier reports": "加载更早的报告",
@@ -1001,7 +985,6 @@ const zhCN = {
   "Today {date} updated": "今日 {date} 已更新",
   "Mentioned in Today {date}": "在今日 {date} 中被提及",
   Timeline: "时间线",
-  "Back to timeline": "返回时间线",
   "Run {run}": "第 {run} 次运行",
   "No events yet.": "还没有事件。",
   "Load earlier events": "加载更早的事件",
@@ -1044,15 +1027,7 @@ export type Translate = (
   params?: Readonly<Record<string, string | number>>,
 ) => string;
 
-const en = Object.fromEntries(Object.keys(zhCN).map((key) => [key, key])) as Record<
-  LocaleKey,
-  string
->;
-en["Regenerate reply"] = "Retry";
-export const dictionaries: Readonly<Record<Locale, Readonly<Record<LocaleKey, string>>>> = {
-  en,
-  "zh-CN": zhCN,
-};
+const englishLabels: Partial<Record<LocaleKey, string>> = { "Regenerate reply": "Retry" };
 
 export function readLocale(
   storage: Pick<Storage, "getItem"> | undefined,
@@ -1076,7 +1051,8 @@ export function translate(
   key: LocaleKey,
   params?: Readonly<Record<string, string | number>>,
 ) {
-  return dictionaries[locale][key].replace(/\{(\w+)\}/g, (match, name: string) =>
+  const label = locale === "zh-CN" ? zhCN[key] : (englishLabels[key] ?? key);
+  return label.replace(/\{(\w+)\}/g, (match, name: string) =>
     params && Object.hasOwn(params, name) ? String(params[name]) : match,
   );
 }

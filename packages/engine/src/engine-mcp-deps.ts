@@ -10,9 +10,7 @@ export type EngineMcpDeps = {
   readonly runtime: EngineMcpRuntime;
   readonly mutationQueue: KeyedSerialQueue;
   readonly assertOpen: () => void;
-  readonly isClosed: () => boolean;
   readonly requireProject: (projectId: string) => ProjectSummary;
-  readonly findProject: (projectId: string) => ProjectSummary | undefined;
   readonly openProject: (projectId: string) => Promise<unknown>;
   readonly projectView: (projectId: string) => McpView | undefined;
   readonly projectSnapshot: (projectId: string) => EngineProjectSnapshot;

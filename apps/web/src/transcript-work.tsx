@@ -228,13 +228,7 @@ function stepStatusLabel(step: ToolStep, exit: unknown): string | undefined {
   return step.status.charAt(0).toUpperCase() + step.status.slice(1);
 }
 
-export const ToolView = memo(function ToolView({
-  step,
-  matchKey,
-}: {
-  step: ToolStep;
-  matchKey?: string;
-}) {
+const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; matchKey?: string }) {
   const { locale } = useI18n();
   const reveal = matchKey === step.key;
   const action = toolAction(step.name, step, locale);

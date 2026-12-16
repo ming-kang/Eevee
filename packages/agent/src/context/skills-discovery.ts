@@ -80,7 +80,7 @@ type ParsedSkillDocument = {
   readonly error?: string;
 };
 
-function parseSkillDocument(text: string): ParsedSkillDocument {
+export function parseSkillDocument(text: string): ParsedSkillDocument {
   const { hasFrontmatter, yamlText } = extractSkillFrontmatter(text);
   if (!hasFrontmatter) return { frontmatter: {} };
 
@@ -118,14 +118,6 @@ function parseSkillDocument(text: string): ParsedSkillDocument {
       ...(disableModelInvocation === undefined ? {} : { disableModelInvocation }),
     },
   };
-}
-
-export function parseSkillFrontmatter(text: string): {
-  name?: string;
-  description?: string;
-  disableModelInvocation?: boolean;
-} {
-  return { ...parseSkillDocument(text).frontmatter };
 }
 
 export function resolveSkillTriggerMode(
@@ -449,9 +441,4 @@ export async function discoverSkillsWithDiagnostics(options: PromptContextOption
 }> {
   const workspaces = await resolveWorkspaces(options.workspaces);
   return discoverSkillsWithDiagnosticsForWorkspaces(options, workspaces);
-}
-
-export async function discoverSkills(options: PromptContextOptions): Promise<SkillInfo[]> {
-  const result = await discoverSkillsWithDiagnostics(options);
-  return [...result.skills];
 }

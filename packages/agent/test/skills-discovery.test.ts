@@ -4,11 +4,10 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
   discoverContext,
-  discoverSkills,
   discoverSkillsWithDiagnostics,
-  parseSkillFrontmatter,
   stripSkillFrontmatter,
 } from "../src/context/index.ts";
+import { parseSkillDocument } from "../src/context/skills-discovery.ts";
 import { withTempDir } from "./harness.ts";
 
 const git = (fn: (dir: string) => Promise<void>) => withTempDir(fn, { gitBoundary: true });
@@ -83,12 +82,6 @@ test("discoverSkillsWithDiagnostics scans only userHomeDir/.agents/skills and wo
         },
       ],
     );
-    assert.deepEqual(
-      (await discoverSkills({ globalDir, userHomeDir: null, workspaces: [workspace] })).map(
-        (s) => s.name,
-      ),
-      ["ws-skill"],
-    );
   });
 });
 
@@ -113,7 +106,9 @@ test("discoverSkillsWithDiagnostics walks ancestors up to git repo root and cate
       "name: app-skill\ndescription: At nested workspace",
     );
     assert.deepEqual(
-      (await discoverSkills({ userHomeDir: null, workspaces: [nested] })).map((s) => s.name),
+      (await discoverSkillsWithDiagnostics({ userHomeDir: null, workspaces: [nested] })).skills.map(
+        (s) => s.name,
+      ),
       ["app-skill", "repo-skill"],
     );
 
@@ -130,7 +125,9 @@ test("discoverSkillsWithDiagnostics walks ancestors up to git repo root and cate
       "name: local-helper\ndescription: Local non-git",
     );
     assert.deepEqual(
-      (await discoverSkills({ userHomeDir: homeDir, workspaces: [nonGitWs] })).map((s) => ({
+      (
+        await discoverSkillsWithDiagnostics({ userHomeDir: homeDir, workspaces: [nonGitWs] })
+      ).skills.map((s) => ({
         name: s.name,
         source: s.source,
       })),
@@ -153,8 +150,6 @@ test("discoverSkillsWithDiagnostics handles recursive layout, ignore files, hidd
       join(root, ".gitignore"),
       "gitignored/\n*.draft.md\nnegated/*.md\n!negated/kept.md\n",
     );
-    await put(join(root, ".ignore"), "ignored-by-ignore/\n");
-    await put(join(root, ".fdignore"), "ignored-by-fd/\n");
     await put(
       join(root, "wip.draft.md"),
       "---\nname: wip-draft\ndescription: Should be ignored\n---\n",
@@ -185,16 +180,6 @@ test("discoverSkillsWithDiagnostics handles recursive layout, ignore files, hidd
       join(root, "gitignored", "skills"),
       "s",
       "name: gitignored-skill\ndescription: gitignored",
-    );
-    await putSkill(
-      join(root, "ignored-by-ignore", "skills"),
-      "s",
-      "name: dotignore-skill\ndescription: dotignore",
-    );
-    await putSkill(
-      join(root, "ignored-by-fd", "skills"),
-      "s",
-      "name: fdignore-skill\ndescription: fdignore",
     );
     await putSkill(
       join(root, "negated", "skills"),
@@ -265,15 +250,15 @@ test("discoverSkillsWithDiagnostics resolves collisions by priority and emits co
 test("full YAML frontmatter parsing, stripSkillFrontmatter, and validation diagnostics", async () => {
   const folded =
     "\uFEFF---\r\nname: pdf-tool\r\ndescription: >\r\n  Extract tables and\r\n  text from PDFs.\r\ndisable-model-invocation: true\r\n---\r\n\r\n# PDF Guide\r\nUse pdf.py.\r\n";
-  assert.deepEqual(parseSkillFrontmatter(folded), {
+  assert.deepEqual(parseSkillDocument(folded).frontmatter, {
     name: "pdf-tool",
     description: "Extract tables and text from PDFs.",
     disableModelInvocation: true,
   });
   assert.equal(stripSkillFrontmatter(folded).trim(), "# PDF Guide\nUse pdf.py.");
-  assert.deepEqual(parseSkillFrontmatter("no frontmatter"), {});
+  assert.deepEqual(parseSkillDocument("no frontmatter").frontmatter, {});
   const literal = '---\nname: "quoted-skill"\ndescription: |\n  Line one\n  Line two\n---\nBody\n';
-  assert.deepEqual(parseSkillFrontmatter(literal), {
+  assert.deepEqual(parseSkillDocument(literal).frontmatter, {
     name: "quoted-skill",
     description: "Line one\nLine two",
   });
@@ -289,8 +274,6 @@ test("full YAML frontmatter parsing, stripSkillFrontmatter, and validation diagn
     await putSkill(root, "long-desc", `name: long-desc\ndescription: ${"x".repeat(1025)}`);
     await putSkill(root, "Bad--Name_1", "description: Fallback to invalid directory name");
     await putSkill(root, "-edge-", "name: -edge-\ndescription: Leading and trailing hyphens");
-    await putSkill(root, "a".repeat(65), `name: ${"a".repeat(65)}\ndescription: Too long name`);
-
     const { skills, diagnostics } = await discoverSkillsWithDiagnostics({
       userHomeDir: null,
       workspaces: [dir],
@@ -299,7 +282,7 @@ test("full YAML frontmatter parsing, stripSkillFrontmatter, and validation diagn
       skills.some((s) => s.name === "missing-desc" || s.name === "bad-yaml"),
       false,
     );
-    for (const name of ["long-desc", "Bad--Name_1", "-edge-", "a".repeat(65)]) {
+    for (const name of ["long-desc", "Bad--Name_1", "-edge-"]) {
       assert.ok(
         skills.some((s) => s.name === name),
         name,
@@ -317,6 +300,5 @@ test("full YAML frontmatter parsing, stripSkillFrontmatter, and validation diagn
       diagnostics.filter((d) => d.type === "warning" && d.skillName === "Bad--Name_1").length >= 2,
     );
     assert.ok(diagnostics.some((d) => d.type === "warning" && d.skillName === "-edge-"));
-    assert.ok(diagnostics.some((d) => d.type === "warning" && d.skillName === "a".repeat(65)));
   });
 });

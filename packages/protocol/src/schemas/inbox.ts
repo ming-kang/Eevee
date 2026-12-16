@@ -12,14 +12,11 @@ import {
 } from "@earendil-works/pi-schema";
 import { InboxIdSchema, InboxKindSchema, InboxStatusSchema, TicketIdSchema } from "./common.ts";
 
-export { type EntryRef, EntryRefSchema } from "./common.ts";
-
-export const QuestionOptionSchema = obj({
+const QuestionOptionSchema = obj({
   label: str({ minLength: 1 }),
   description: opt(str()),
   preview: opt(str()),
 });
-export type QuestionOption = Static<typeof QuestionOptionSchema>;
 
 export const QuestionItemSchema = obj({
   question: str({ minLength: 1 }),
@@ -31,7 +28,7 @@ export const QuestionItemSchema = obj({
 });
 export type QuestionItem = Static<typeof QuestionItemSchema>;
 
-export const InboxPayloadSchema = union([
+const InboxPayloadSchema = union([
   obj({
     kind: lit("question"),
     items: arr(QuestionItemSchema, { minItems: 1 }),

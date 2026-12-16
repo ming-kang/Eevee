@@ -25,6 +25,7 @@ import {
   type ModelRef,
   ProviderDoc,
 } from "@earendil-works/pi-durable";
+import { AGENT_EXTENSIONS } from "../index.ts";
 import {
   blockTag,
   checkpointSummary,
@@ -34,8 +35,6 @@ import {
   keptStart,
   summaryInstruction,
 } from "./summary.ts";
-
-export const CACHED_COMPACTION_EXTENSION = "eevee.cached-compaction";
 
 export type CachedCompactionEvent = {
   readonly conversationId: ConversationId;
@@ -215,19 +214,15 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
   };
 
   return defineExtension({
-    name: CACHED_COMPACTION_EXTENSION,
+    name: AGENT_EXTENSIONS.cachedCompaction,
     hooks: [hook(CompactionTask, { beforeCompact })],
   });
 }
 
 export {
-  type CompactionFileLists,
   checkpointSummary,
   computeFileLists,
   extractFileOps,
-  type FileOperations,
-  formatFileOperations,
-  type KeptStart,
   keptStart,
   summaryInstruction,
 } from "./summary.ts";

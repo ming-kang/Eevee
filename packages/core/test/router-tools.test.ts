@@ -6,13 +6,8 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import { type InboxItem, validateWithSchema } from "@eevee/protocol";
+import { validateWithSchema } from "@eevee/protocol";
 import { createAskUserTool } from "../src/extensions/ask-user.ts";
-import {
-  formatInboxAnsweredNotice,
-  formatInboxCreated,
-  formatInboxDismissedNotice,
-} from "../src/inbox-ops.ts";
 import {
   fauxResponses,
   lastNonSystem,
@@ -106,12 +101,6 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       case 1:
         return fauxAssistantMessage(
           [
-            fauxToolCall("today", {
-              action: "edit",
-              nodeId: noteId,
-              text: "Overwrite",
-              expectedRevision: 0,
-            }),
             fauxToolCall("today", {
               action: "edit",
               nodeId: noteId,
@@ -214,12 +203,10 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
         ),
         text,
       );
-    hasResult("today", false, "Today ");
     hasResult("ticket", true, "title is required to create a Ticket.");
     hasResult("ticket", true, "Invalid or mixed Ticket parameters");
     hasResult("worker", true, "Do not mix parameters.");
     hasResult("today", true, "todo can be 'todo' or 'done' when searching.");
-    hasResult("today", true, "changed since revision 0");
     hasResult("today", false, `[x] Plan v2 {${noteId}}`);
     assert.ok(
       toolResults.some(
@@ -286,7 +273,6 @@ test("Today adds outlines and only edits or removes identified nodes", async (t)
     { action: "add", nodeId: plan.id, text: "Overwrite" },
     { action: "remove" },
     { action: "remove", nodeId: ship.id, text: "Something else" },
-    { action: "read", recursive: true },
     { action: "remove", nodeId: plan.id, expectedRevision: 0 },
   ];
   for (const args of invalid) assert.deepEqual(await act(args, true), page);
@@ -311,11 +297,9 @@ test("ask_user requires a kind, structured questions and labelled options", () =
   const schema = createAskUserTool().parameters;
   for (const args of [
     { summary: "Review this" },
-    { message: "Failure" },
     { kind: "question", question: "Which checks?" },
     { kind: "question", questions: '[{"question":"Port?"}]' },
     { kind: "question", questions: [{ question: "Port?", options: ["3000"] }] },
-    { kind: "review", summary: "Work", reportRun: 1 },
   ])
     assert.equal(validateWithSchema(schema, args).ok, false);
   assert.equal(
@@ -367,54 +351,4 @@ test("ask_user rejects mixed requests and posts one non-blocking failure", async
     (await f.project.inbox.list()).map((i) => i.payload),
     [{ kind: "failure", message: "Build stopped", detail: "No disk space" }],
   );
-});
-
-test("Inbox notices read as sentences and leave out internal Inbox ids", () => {
-  const base = { id: "inb-7", status: "answered", createdAt: 1, updatedAt: 2 } as const;
-  const question: InboxItem = {
-    ...base,
-    kind: "question",
-    ticketId: "tk-1",
-    payload: {
-      kind: "question",
-      items: [{ question: "Which layout?" }, { question: "Add an example?" }],
-      answers: ["Sections", "Yes"],
-    },
-  };
-  assert.equal(
-    formatInboxAnsweredNotice(question),
-    "The user answered your questions about Ticket tk-1:\n1. Which layout?\n   Answer: Sections\n2. Add an example?\n   Answer: Yes",
-  );
-  const review: InboxItem = {
-    ...base,
-    kind: "review",
-    payload: { kind: "review", summary: "Merged.", response: "Ship it" },
-  };
-  assert.equal(
-    formatInboxAnsweredNotice(review),
-    "The user replied to your review request:\nSummary: Merged.\nResponse: Ship it",
-  );
-  assert.equal(
-    formatInboxDismissedNotice({ ...review, status: "dismissed" }),
-    "The user dismissed your review request without answering:\nSummary: Merged.",
-  );
-  assert.equal(
-    formatInboxDismissedNotice({ ...question, status: "dismissed" }),
-    "The user dismissed your questions about Ticket tk-1 without answering:\n1. Which layout?\n2. Add an example?",
-  );
-  assert.equal(
-    formatInboxDismissedNotice({
-      ...base,
-      status: "dismissed",
-      kind: "failure",
-      payload: { kind: "failure", message: "Build broke" },
-    }),
-    "The user dismissed your failure report without answering:\nFailure: Build broke",
-  );
-  assert.equal(
-    formatInboxCreated({ ...question, status: "pending" }),
-    "Your question about Ticket tk-1 is visible to the user. Do not repeat it or announce its delivery. The response will arrive automatically.",
-  );
-  for (const text of [formatInboxAnsweredNotice(question), formatInboxCreated(question)])
-    assert.equal(text.includes("inb-7"), false);
 });

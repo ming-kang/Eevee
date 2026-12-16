@@ -119,5 +119,3 @@ export function createRouterClient(transport: HttpTransport) {
     },
   };
 }
-
-export type RouterClient = ReturnType<typeof createRouterClient>;

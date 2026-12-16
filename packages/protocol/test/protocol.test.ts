@@ -5,7 +5,6 @@ import {
   type ConversationStreamEvent,
   createEeveeClient,
   EeveeApiError,
-  EeveeClient,
   type ProjectEventsStreamEvent,
 } from "../src/client.ts";
 import {
@@ -15,11 +14,9 @@ import {
   buildTaskLineMatcher,
   ConfigBundleSchema,
   DEFAULT_DISABLED_TOOLS,
-  DEFAULT_MCP_EXPOSURE,
   DeltaOpSchema,
   deepEqualJson,
   describeProviderConnectionNote,
-  describeProviderConnectionUrl,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
   EntriesQuerySchema,
@@ -33,24 +30,18 @@ import {
   InboxKindSchema,
   InboxStatusSchema,
   isActiveTaskStatus,
-  isMcpHttpConfig,
   isMcpOverrideEntry,
-  isMcpStdioConfig,
   isSecretReference,
   isSensitiveHeaderName,
   isTerminalTaskStatus,
-  MCP_SERVER_NAME_RE,
   McpHttpServerConfigSchema,
   McpServerConfigSchema,
   McpServerRolesPatchSchema,
   McpServerStatusSchema,
   McpStdioServerConfigSchema,
-  mcpConnectionFieldsMatch,
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
-  NoticeDataSchema,
-  normalizeMcpExposure,
   PatchMcpServerRequestSchema,
   PatchSkillsPolicyRequestSchema,
   PROTOCOL_VERSION,
@@ -69,8 +60,6 @@ import {
   parseShellToolDetails,
   parseSseStream,
   parseSubmissionQueuePayload,
-  parseTaskNotificationData,
-  parseToolResultDiagnostics,
   providerBaseUrlPlaceholder,
   REDACTED_SECRET,
   ReadinessAreaSchema,
@@ -82,11 +71,9 @@ import {
   redactSecretValue,
   resolveRedactedSecret,
   SchemaValidationError,
-  TASK_FILTER_MAX_CONTEXT_LINES,
   TicketIdSchema,
   TicketStatusSchema,
   TOGGLEABLE_TOOLS,
-  ToolResultEntryDataSchema,
   ToolsSettingsSchema,
   UpsertGlobalMcpServerRequestSchema,
   validateProviderBaseUrl,
@@ -381,7 +368,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     retryable: false,
     detail: "missing",
   };
-  const client = new EeveeClient({
+  const client = createEeveeClient({
     baseUrl: "http://127.0.0.1:4173/",
     fetch: async (input, init) => {
       const url = String(input);
@@ -512,7 +499,7 @@ test("model methods URL-encode slash model ids", async () => {
       authMethods: { apiKey: true, apiKeyLogin: true, oauth: false },
     },
   };
-  const client = new EeveeClient({
+  const client = createEeveeClient({
     baseUrl: "http://localhost:4173",
     fetch: async (input) => {
       const url = new URL(String(input));
@@ -537,58 +524,27 @@ test("model methods URL-encode slash model ids", async () => {
   assert.deepEqual(paths, [enc, enc, `${enc}/builtin-match`, `${enc}/test`]);
 });
 
-test("createEeveeClient flat surface and scoped mcp()/skills() dispatch routes", async () => {
-  const skillsList = { skills: [], diagnostics: [], globalPolicy: {} };
-  const globalMcp = { servers: { docs: { command: "docs-mcp" } }, status: [] };
-  const projectMcp = { globalServers: {}, projectServers: {}, effectiveServers: {}, status: [] };
-  const options = {
-    baseUrl: "http://127.0.0.1:4173",
-    fetch: async (input: string | URL | Request) => {
-      const apiPath = new URL(String(input)).pathname.slice(4);
-      if (apiPath === "/health")
-        return Response.json({ ok: true, protocolVersion: PROTOCOL_VERSION, engineVersion: "1" });
-      if (apiPath === "/ready") return Response.json({ ready: true, issues: [] });
-      if (apiPath === "/projects") return Response.json({ projects: [] });
-      if (apiPath === "/providers") return Response.json({ providers: [] });
-      if (apiPath === "/projects/demo/router/entries") return Response.json({ entries: [] });
-      if (apiPath === "/projects/demo/inbox/inb-1/dismiss")
-        return Response.json({ item: makeSampleInboxItem("inb-1", "dismissed") });
-      if (apiPath === "/mcp") return Response.json(globalMcp);
-      if (apiPath === "/projects/proj%201/mcp") return Response.json(projectMcp);
-      if (apiPath.endsWith("/logs"))
-        return Response.json({
-          server: "srv a",
-          lines: [apiPath.includes("/projects/") ? "p1" : "g1"],
-        });
-      if (apiPath.includes("/skills")) return Response.json(skillsList);
-      return Response.json({ code: "not_found", message: "missing" }, { status: 404 });
+test("MCP and skills requests use the selected scope and encode project and server names", async () => {
+  const paths: string[] = [];
+  const client = createEeveeClient({
+    baseUrl: "http://localhost",
+    fetch: async (input) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path.endsWith("/logs")) return Response.json({ server: "srv a", lines: [] });
+      return Response.json({ skills: [], diagnostics: [], globalPolicy: {} });
     },
-  };
-  assert.equal(new EeveeClient(options) instanceof EeveeClient, true);
-  assert.equal(createEeveeClient(options) instanceof EeveeClient, false);
-  for (const client of [new EeveeClient(options), createEeveeClient(options)]) {
-    for (const removed of "settings projects router tickets inbox providers".split(" "))
-      assert.equal(removed in client, false);
-    assert.equal(client.listSkills, client.skills().list);
-    assert.equal(client.putSkillsPolicy, client.skills().putPolicy);
-    assert.equal(client.getMcpState, client.mcp().getState);
-    const { health, ready, listProjects, listRouterEntries, dismissInbox, listProviders } = client;
-    assert.equal((await health()).ok, true);
-    assert.deepEqual(await ready(), { ready: true, issues: [] });
-    assert.deepEqual(await listProjects(), { projects: [] });
-    assert.deepEqual(await listRouterEntries("demo"), { entries: [] });
-    assert.equal((await dismissInbox("demo", "inb-1")).item.status, "dismissed");
-    assert.deepEqual(await listProviders(), { providers: [] });
-    assert.deepEqual(await client.mcp().getState(), globalMcp);
-    assert.deepEqual(await client.mcp().getLogs("srv a"), { server: "srv a", lines: ["g1"] });
-    assert.deepEqual(await client.mcp("proj 1").getState(), projectMcp);
-    assert.deepEqual(await client.mcp("proj 1").getLogs("srv a"), {
-      server: "srv a",
-      lines: ["p1"],
-    });
-    assert.deepEqual(await client.skills().list(), skillsList);
-    assert.deepEqual(await client.skills("proj 1").putPolicy({ policy: null }), skillsList);
-  }
+  });
+  await client.mcp().getLogs("srv a");
+  await client.mcp("proj 1").getLogs("srv a");
+  await client.skills().list();
+  await client.skills("proj 1").putPolicy({ policy: null });
+  assert.deepEqual(paths, [
+    "/api/mcp/servers/srv%20a/logs",
+    "/api/projects/proj%201/mcp/servers/srv%20a/logs",
+    "/api/skills",
+    "/api/projects/proj%201/skills/policy",
+  ]);
 });
 
 test("doc and Worker notice parsers, task helpers, and MCP config schemas", () => {
@@ -630,7 +586,6 @@ test("doc and Worker notice parsers, task helpers, and MCP config schemas", () =
     { type: "inbox_dismissed", inboxId: "inb-2", kind: "failure", subject: "Broke" },
   ];
   for (const notice of notices) {
-    ok(NoticeDataSchema, notice);
     assert.deepEqual(parseNoticeData(notice), notice);
   }
   assert.equal(parseNoticeData({ type: "ticket_reports", reports: [] }), undefined);
@@ -640,9 +595,6 @@ test("doc and Worker notice parsers, task helpers, and MCP config schemas", () =
     { type: "ticket_report", ticketId: "tk-0a1b2c3d", conversationId: 3 },
   ])
     assert.equal(parseNoticeData(legacy), undefined);
-  const taskNote = { taskId: "task-1", status: "completed", command: "npm test", exitCode: 0 };
-  assert.deepEqual(parseTaskNotificationData(taskNote), taskNote);
-  assert.equal(TASK_FILTER_MAX_CONTEXT_LINES, 5);
   for (const s of ["queued", "running", "stopping"] as const) {
     assert.equal(isActiveTaskStatus(s), true);
     assert.equal(isTerminalTaskStatus(s), false);
@@ -694,24 +646,12 @@ test("DeltaOp, query bounds, validateTaskReadOptions, mcp-codec, provider-codec"
   );
   assert.throws(() => validateTaskReadOptions({ contextLines: 1 }), /requires filter/);
   assert.throws(() => validateTaskReadOptions({ filter: "ok", contextLines: 6 }), /Invalid/);
-  assert.equal(MCP_SERVER_NAME_RE.test("my-mcp_1"), true);
-  assert.equal(DEFAULT_MCP_EXPOSURE, "direct");
-  assert.equal(normalizeMcpExposure("bogus"), "direct");
   assert.equal(isMcpOverrideEntry({ enabled: false }), true);
-  assert.equal(isMcpHttpConfig({ url: "https://x.test/mcp" }), true);
-  assert.equal(isMcpStdioConfig({ command: "npx" }), true);
-  const matchA = { command: "npx", args: ["-y", "srv"], env: { B: "2", A: "1" }, enabled: false };
-  const matchB = { command: "npx", args: ["-y", "srv"], env: { A: "1", B: "2" }, enabled: true };
-  assert.equal(mcpConnectionFieldsMatch(matchA, matchB), true);
   assert.equal(validateProviderBaseUrl("https://x.test/v1"), undefined);
   assert.equal(validateProviderBaseUrl("file:///tmp/x"), "Base URL must use http or https");
   assert.equal(providerBaseUrlPlaceholder("anthropic-messages"), "https://api.anthropic.com");
   assert.equal(
     modelCatalogUrl(new URL("https://a.com"), "anthropic-messages").toString(),
-    "https://a.com/v1/models",
-  );
-  assert.equal(
-    describeProviderConnectionUrl("https://a.com", "anthropic-messages"),
     "https://a.com/v1/models",
   );
   assert.deepEqual(describeProviderConnectionNote("https://x.test/v1/v1", "openai-completions"), {
@@ -720,7 +660,7 @@ test("DeltaOp, query bounds, validateTaskReadOptions, mcp-codec, provider-codec"
   });
 });
 
-test("tool details parsers and diagnostics", () => {
+test("tool details parsers", () => {
   const grep = { kind: "grep", matches: [{ file: "a.ts", line: 1, text: "x" }], truncated: true };
   assert.deepEqual(parseGrepToolDetails(grep), grep);
   for (const v of [
@@ -740,20 +680,6 @@ test("tool details parsers and diagnostics", () => {
   assert.deepEqual(parseAskUserToolDetails(ask), ask);
   assert.equal(parseAskUserToolDetails({ kind: "ask_user", item: { id: "bad" } }), undefined);
   assert.equal(parseAskUserToolDetails(undefined), undefined);
-  const diagnostics = [{ severity: "warning", message: "Truncated", code: "output_truncated" }];
-  const validData = { diagnostics, exitCode: 0 };
-  ok(ToolResultEntryDataSchema, validData);
-  assert.deepEqual(parseToolResultDiagnostics(validData), diagnostics);
-  for (const v of [
-    { diagnostics: [] },
-    {},
-    undefined,
-    null,
-    "x",
-    { diagnostics: "no" },
-    { diagnostics: [{ severity: 1 }] },
-  ])
-    assert.equal(parseToolResultDiagnostics(v), undefined);
 });
 
 test("redaction classification, redacting, and non-destructive merge", () => {
@@ -907,7 +833,7 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
     },
   ];
   const calls: { method: string; url: string; signal?: AbortSignal | null }[] = [];
-  const client = new EeveeClient({
+  const client = createEeveeClient({
     baseUrl: "http://127.0.0.1:4173",
     fetch: async (input, init) => {
       const url = String(input);

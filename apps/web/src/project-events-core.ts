@@ -11,7 +11,7 @@ import {
   type TicketSummary,
 } from "@eevee/protocol";
 import type { ProjectEventsStreamEvent } from "@eevee/protocol/client";
-import type { LocaleKey, Translate } from "./i18n-core.ts";
+import type { Translate } from "./i18n-core.ts";
 
 export const VERIFY_EVERY_EVENTS = 50;
 export const RECENT_TASK_MS = 5 * 60 * 1000;
@@ -174,10 +174,6 @@ export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
     .sort((left, right) => (right.run ?? 0) - (left.run ?? 0));
 }
 
-function statusLabel(t: Translate, status: string): string {
-  return t(status as LocaleKey);
-}
-
 export function describeEvent(event: EeveeEvent, t: Translate): string {
   switch (event.type) {
     case "ticket.created":
@@ -186,8 +182,8 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       return t("Ticket edited");
     case "ticket.status":
       return t("{from} → {to}", {
-        from: statusLabel(t, event.data.from),
-        to: statusLabel(t, event.data.to),
+        from: t(event.data.from),
+        to: t(event.data.to),
       });
     case "ticket.seen":
       return t("Failures seen");
@@ -218,9 +214,9 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       return t("Task started: {command}", { command: event.data.command });
     case "task.ended":
       return event.data.exitCode === undefined
-        ? t("Task {status}", { status: statusLabel(t, event.data.status) })
+        ? t("Task {status}", { status: t(event.data.status) })
         : t("Task {status}, exit code {code}", {
-            status: statusLabel(t, event.data.status),
+            status: t(event.data.status),
             code: event.data.exitCode,
           });
     case "run.ended":
@@ -238,7 +234,7 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
     case "inbox.created":
       return t("Inbox item added");
     case "inbox.resolved":
-      return t("Inbox item {how}", { how: statusLabel(t, event.data.how) });
+      return t("Inbox item {how}", { how: t(event.data.how) });
     case "router.run.started":
       return t("Router started");
     case "router.run.ended":
@@ -255,7 +251,7 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
 export function taskLabel(item: Extract<TimelineItem, { kind: "task" }>, t: Translate): string {
   const command = item.started?.data.command ?? item.taskId;
   if (item.ended === undefined) return t("Task started: {command}", { command });
-  const status = statusLabel(t, item.ended.data.status);
+  const status = t(item.ended.data.status);
   return item.ended.data.exitCode === undefined
     ? t("{command} · {status}", { command, status })
     : t("{command} · {status}, exit code {code}", {

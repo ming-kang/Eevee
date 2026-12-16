@@ -17,7 +17,7 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
-import { EeveeClient } from "@eevee/protocol/client";
+import { createEeveeClient, EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
 import {
   type ForegroundEngineHandle,
   type StartForegroundEngineOptions,
@@ -25,6 +25,13 @@ import {
 } from "../src/index.ts";
 
 export const MODEL_ID = "faux-1";
+
+export function apiError(status: number, code?: string): (error: unknown) => boolean {
+  return (error) =>
+    error instanceof EeveeApiError &&
+    error.status === status &&
+    (code === undefined || error.error.code === code);
+}
 
 export function messageText(message: Message): string {
   if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
@@ -325,7 +332,7 @@ export async function startTestEngine(options: TestEngineOptions = {}): Promise<
   return {
     foreground,
     engine: foreground.engine,
-    client: new EeveeClient({ baseUrl: foreground.url }),
+    client: createEeveeClient({ baseUrl: foreground.url }),
     url: foreground.url,
     dir,
     home,

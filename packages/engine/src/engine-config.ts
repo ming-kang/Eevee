@@ -12,8 +12,6 @@ import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
   type ConfigBundle,
   DEFAULT_MODEL_PROFILE_PRESETS,
-  DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_WORKER_CONTEXT_TOKENS,
   deepEqualJson,
   type EngineSettings,
   type EngineSettingsPatch,
@@ -51,14 +49,11 @@ import { normalizeNetworkProxy } from "./network-proxy.ts";
 import type { KeyedSerialQueue } from "./serial-queue.ts";
 import { type EngineStore, mergeModelSlots, mergeToolsSettings } from "./store.ts";
 
-export { mergeModelSlots, mergeToolsSettings } from "./store.ts";
-export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
-
 export const KV_SETTINGS = "settings";
-export const KV_MODEL_PROFILES = "model_profiles";
+const KV_MODEL_PROFILES = "model_profiles";
 export const KV_SKILLS_POLICY = "skills_policy";
 
-export type EngineDefaults = {
+type EngineDefaults = {
   readonly defaultModelSlots?: ModelSlots;
   readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
@@ -87,7 +82,7 @@ export function effectiveSkillsPolicy(store: EngineStore, projectId: string): Sk
   return { ...globalPolicy, ...projectPolicy };
 }
 
-export function mergeEngineSettings(
+function mergeEngineSettings(
   current: EngineSettings,
   validated: EngineSettingsPatch,
 ): EngineSettings {
@@ -145,16 +140,13 @@ function normalizeEngineSettings(settings: EngineSettings): EngineSettings {
     : { ...settings, proxy: normalizeNetworkProxy(settings.proxy) };
 }
 
-export function putModelProfiles(
-  store: EngineStore,
-  doc: ModelProfilesDocument,
-): ModelProfilesDocument {
+function putModelProfiles(store: EngineStore, doc: ModelProfilesDocument): ModelProfilesDocument {
   const validated = parseWithSchema(ModelProfilesDocumentSchema, doc, "ModelProfilesDocument");
   store.setKv(KV_MODEL_PROFILES, validated);
   return validated;
 }
 
-export async function patchEngineSettings(
+async function patchEngineSettings(
   store: EngineStore,
   patch: EngineSettingsPatch,
   configApplied: () => Promise<void>,
@@ -166,7 +158,7 @@ export async function patchEngineSettings(
   return next;
 }
 
-export async function putEngineSettings(
+async function putEngineSettings(
   store: EngineStore,
   next: EngineSettings,
   configApplied: () => Promise<void>,
@@ -179,7 +171,7 @@ export async function putEngineSettings(
   return validated;
 }
 
-export type EngineKnobsSnapshot = {
+type EngineKnobsSnapshot = {
   readonly modelSlots: ModelSlots;
   readonly limits: ProjectLimits;
 };
@@ -255,16 +247,16 @@ export function engineKnobs(
   };
 }
 
-export type ExportConfigOptions = {
+type ExportConfigOptions = {
   readonly includeSecrets?: boolean;
 };
 
-export type ExportConfigDeps = {
+type ExportConfigDeps = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
 };
 
-export async function exportEngineConfig(
+async function exportEngineConfig(
   deps: ExportConfigDeps,
   opts?: ExportConfigOptions,
 ): Promise<ConfigBundle> {
@@ -300,7 +292,7 @@ async function readOptionalFileText(filePath: string): Promise<string | undefine
   }
 }
 
-export type ImportConfigDeps = ExportConfigDeps & {
+type ImportConfigDeps = ExportConfigDeps & {
   readonly modelRuntime: ModelRuntime;
   readonly mutationQueue: KeyedSerialQueue;
   readonly assertOpen: () => void;
@@ -308,7 +300,7 @@ export type ImportConfigDeps = ExportConfigDeps & {
   readonly configApplied: () => Promise<void>;
 };
 
-export async function importEngineConfig(
+async function importEngineConfig(
   deps: ImportConfigDeps,
   input: ConfigBundle,
 ): Promise<ConfigBundle> {

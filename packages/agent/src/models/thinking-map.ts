@@ -1,17 +1,15 @@
 import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { THINKING_LEVELS, type ThinkingLevelConfig, type ThinkingLevelRule } from "@eevee/protocol";
 
-export const ALL_THINKING_LEVELS = THINKING_LEVELS;
-export { THINKING_LEVELS, type ThinkingLevelConfig, type ThinkingLevelRule };
+export type { ThinkingLevelConfig };
 
-export const DEFAULT_ENABLED_LEVELS = new Set(["off", "minimal", "low", "medium", "high"]);
-export const OPENAI_RESPONSES_APIS = new Set([
+const OPENAI_RESPONSES_APIS = new Set([
   "openai-responses",
   "azure-openai-responses",
   "openai-codex-responses",
 ]);
 
-export type EncodeThinkingLevelOptions = {
+type EncodeThinkingLevelOptions = {
   readonly builtinMap?: ThinkingLevelMap;
   readonly api?: string;
 };
@@ -22,7 +20,7 @@ export function decodeThinkingLevelConfig(
   ownMap?: ThinkingLevelMap,
 ): ThinkingLevelConfig {
   const config = {} as ThinkingLevelConfig;
-  for (const level of ALL_THINKING_LEVELS) {
+  for (const level of THINKING_LEVELS) {
     const value = effectiveMap?.[level];
     const extended = level === "xhigh" || level === "max";
     const rule: ThinkingLevelRule = {
@@ -44,7 +42,7 @@ export function encodeThinkingLevelConfig(
   const encoded: Record<string, string | null> = {};
   const hasBaseline = opts?.builtinMap !== undefined;
 
-  for (const level of ALL_THINKING_LEVELS) {
+  for (const level of THINKING_LEVELS) {
     const rule = config[level];
     const builtinValue = opts?.builtinMap?.[level];
     const extended = level === "xhigh" || level === "max";

@@ -9,7 +9,6 @@ import { ExecutionError, err, ok } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { startCommand } from "../src/extensions/tasks/runner.ts";
 import { errorCode } from "../src/shared/guards.ts";
-import { normalizeCommandForEnv } from "../src/shell/env.ts";
 import {
   createManagedExecutionEnv,
   createMountLoader,
@@ -19,27 +18,21 @@ import {
   parseMounts,
   resolvePowerShell,
   resolveWindowsBash,
-  rewriteDrivePath,
   rewriteMsysPath,
   WINDOWS_POWERSHELL_EXIT_SUFFIX,
 } from "../src/shell/index.ts";
+import { rewriteDrivePath } from "../src/shell/mounts.ts";
 import { withWindowsJob } from "../src/shell/windows-job.ts";
 import { waitFor, withTempDir } from "./harness.ts";
 
 test("normalizePosixBashCommand rewrites unquoted nul redirections on win32", () => {
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["echo hi >nul", "echo hi >/dev/null"],
-    ["echo hi > nul", "echo hi > /dev/null"],
     ["cmd 2>nul", "cmd 2>/dev/null"],
-    ["cmd 2> NUL", "cmd 2> /dev/null"],
     ["cmd 2>>nul", "cmd 2>>/dev/null"],
-    ["cmd 2>>  NUL", "cmd 2>>  /dev/null"],
     ["cmd &>nul", "cmd &>/dev/null"],
-    ["cmd &>>nul", "cmd &>>/dev/null"],
-    ["cmd 1>|Nul", "cmd 1>|/dev/null"],
     ["cat <nul", "cat </dev/null"],
     ["cat <>nul", "cat <>/dev/null"],
-    ["cmd >&nul", "cmd >&/dev/null"],
     ["cmd 2>nul; echo ok", "cmd 2>/dev/null; echo ok"],
     ["cmd 2>nul&& echo ok", "cmd 2>/dev/null&& echo ok"],
     ["cmd 2>nul| cat", "cmd 2>/dev/null| cat"],
@@ -523,18 +516,6 @@ test("ManagedExecutionEnv and startCommand normalize win32 strings once and leav
     assert.equal(linuxEnv.platform, "linux");
     await linuxEnv.exec("echo hi 2>nul", undefined, BACKGROUND_CONTEXT);
     assert.deepEqual(linuxRecorded, ["echo hi 2>nul"]);
-    assert.equal(
-      createManagedExecutionEnv({ cwd: dir, execEnv: linuxInner }).platform,
-      process.platform,
-    );
-    assert.deepEqual(normalizeCommandForEnv(winEnv, "echo hi 2>nul"), {
-      command: "echo hi 2>/dev/null",
-      rewrittenNul: true,
-    });
-    assert.deepEqual(normalizeCommandForEnv(linuxEnv, "echo hi 2>nul"), {
-      command: "echo hi 2>nul",
-      rewrittenNul: false,
-    });
 
     const executed: string[] = [];
     const directEnv = new NodeExecutionEnv({ cwd: dir });

@@ -41,14 +41,12 @@ export const TASK_COMMAND_CHARS = 200;
 export const TICKET_PREVIEW_CHARS = 200;
 export const TODAY_NODE_IDS_LIMIT = 20;
 
-export const TicketEditedFieldSchema = oneOf(["title", "body", "todos", "profile"]);
+const TicketEditedFieldSchema = oneOf(["title", "body", "todos", "profile"]);
 export type TicketEditedField = Static<typeof TicketEditedFieldSchema>;
 
-export const TaskOwnerKindSchema = oneOf(["ticket", "router"]);
-export type TaskOwnerKind = Static<typeof TaskOwnerKindSchema>;
+const TaskOwnerKindSchema = oneOf(["ticket", "router"]);
 
-export const InboxResolutionSchema = oneOf(["answered", "dismissed", "withdrawn"]);
-export type InboxResolution = Static<typeof InboxResolutionSchema>;
+const InboxResolutionSchema = oneOf(["answered", "dismissed", "withdrawn"]);
 
 const ENVELOPE = {
   seq: int({ minimum: 1 }),
@@ -64,14 +62,14 @@ const ENVELOPE = {
 const event = <T extends string, D extends Parameters<typeof obj>[0]>(type: T, data: D) =>
   obj({ ...ENVELOPE, type: lit(type), data: obj(data) });
 
-export const TicketCreatedEventSchema = event("ticket.created", {
+const TicketCreatedEventSchema = event("ticket.created", {
   specVersion: int({ minimum: 1 }),
   title: str(),
   todos: arr(TicketTodoSchema),
   profile: opt(str()),
   preview: opt(str()),
 });
-export const TicketEditedEventSchema = event("ticket.edited", {
+const TicketEditedEventSchema = event("ticket.edited", {
   specVersion: int({ minimum: 1 }),
   fields: arr(TicketEditedFieldSchema),
   title: opt(str()),
@@ -79,40 +77,40 @@ export const TicketEditedEventSchema = event("ticket.edited", {
   profile: opt(nullable(str())),
   preview: opt(nullable(str())),
 });
-export const TicketStatusEventSchema = event("ticket.status", {
+const TicketStatusEventSchema = event("ticket.status", {
   from: TicketStatusSchema,
   to: TicketStatusSchema,
   acceptance: opt(TicketAcceptanceSchema),
   workerTitle: opt(WorkerTitleSchema),
 });
-export const TicketSeenEventSchema = event("ticket.seen", {});
-export const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketIdSchema });
-export const RunQueuedEventSchema = event("run.queued", { position: int({ minimum: 1 }) });
-export const RunStartedEventSchema = event("run.started", {
+const TicketSeenEventSchema = event("ticket.seen", {});
+const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketIdSchema });
+const RunQueuedEventSchema = event("run.queued", { position: int({ minimum: 1 }) });
+const RunStartedEventSchema = event("run.started", {
   model: opt(ModelChoiceSchema),
   profile: opt(str()),
 });
-export const RunSteeredEventSchema = event("run.steered", { preview: str(), by: ActorSchema });
-export const ProgressSetEventSchema = event("progress.set", { text: str() });
+const RunSteeredEventSchema = event("run.steered", { preview: str(), by: ActorSchema });
+const ProgressSetEventSchema = event("progress.set", { text: str() });
 export const TodoCheckedEventSchema = event("todo.checked", {
   todoId: str(),
   text: str(),
   done: bool(),
   by: ActorSchema,
 });
-export const TaskStartedEventSchema = event("task.started", {
+const TaskStartedEventSchema = event("task.started", {
   taskId: str(),
   owner: TaskOwnerKindSchema,
   command: str(),
 });
-export const TaskEndedEventSchema = event("task.ended", {
+const TaskEndedEventSchema = event("task.ended", {
   taskId: str(),
   owner: TaskOwnerKindSchema,
   status: BackgroundTaskStatusSchema,
   exitCode: opt(int()),
   durationMs: num({ minimum: 0 }),
 });
-export const RunEndedEventSchema = event("run.ended", {
+const RunEndedEventSchema = event("run.ended", {
   outcome: RunOutcomeSchema,
   by: opt(ActorSchema),
   reason: opt(str()),
@@ -130,25 +128,25 @@ export const ReportDescribedEventSchema = obj({
   conversationId: int({ minimum: 1 }),
   data: obj({ description: ReportDescriptionSchema, accepted: opt(bool()) }),
 });
-export const InboxCreatedEventSchema = event("inbox.created", {
+const InboxCreatedEventSchema = event("inbox.created", {
   inboxId: InboxIdSchema,
   kind: InboxKindSchema,
   item: InboxItemSchema,
 });
-export const InboxResolvedEventSchema = event("inbox.resolved", {
+const InboxResolvedEventSchema = event("inbox.resolved", {
   inboxId: InboxIdSchema,
   how: InboxResolutionSchema,
   item: InboxItemSchema,
 });
-export const RouterRunStartedEventSchema = event("router.run.started", {});
-export const RouterRunEndedEventSchema = event("router.run.ended", {
+const RouterRunStartedEventSchema = event("router.run.started", {});
+const RouterRunEndedEventSchema = event("router.run.ended", {
   outcome: oneOf(["completed", "failed", "aborted"]),
   reason: opt(str()),
 });
-export const RouterNotifiedEventSchema = event("router.notified", {
+const RouterNotifiedEventSchema = event("router.notified", {
   eventSeqs: arr(int({ minimum: 1 })),
 });
-export const TodayChangedEventSchema = event("today.changed", {
+const TodayChangedEventSchema = event("today.changed", {
   date: TodayDateSchema,
   revision: int({ minimum: 0 }),
   nodeIds: arr(str()),
@@ -157,7 +155,7 @@ export const TodayChangedEventSchema = event("today.changed", {
   openTodos: int({ minimum: 0 }),
   updatedAt: num(),
 });
-export const TicketMentionedEventSchema = event("ticket.mentioned", {
+const TicketMentionedEventSchema = event("ticket.mentioned", {
   date: TodayDateSchema,
   nodeId: str(),
 });
@@ -213,11 +211,10 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "ticket.mentioned": 1,
 };
 
-export const TicketRunSummarySchema = obj({
+const TicketRunSummarySchema = obj({
   n: int({ minimum: 1 }),
   failure: opt(RunFailureSummarySchema),
 });
-export type TicketRunSummary = Static<typeof TicketRunSummarySchema>;
 
 export const TicketWorkerProgressSchema = obj({
   conversationId: int({ minimum: 1 }),

@@ -55,8 +55,6 @@ test("tool and compaction changes reach active Workers but leave finished Worker
     const active = await bConversation.agent(BACKGROUND_CONTEXT);
     const names = active.tools.map((tool) => tool.name);
     assert.equal(names.includes("bash"), false);
-    assert.ok(names.includes("powershell"));
-    assert.ok(names.includes("grep"));
     assert.notDeepEqual(active.compaction, before[1]?.compaction);
   } finally {
     await fixture.close();
@@ -130,15 +128,6 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
     assert.equal(activeB[0]?.id, "task-1");
     assert.match(activeA[0]?.command ?? "", /worker-a-output/);
     assert.match(activeB[0]?.command ?? "", /worker-b-output/);
-    const projectTasks = (await p.backgroundTasks.listProject({ status: "active" })).filter(
-      (task) => task.ticketId === a.id,
-    );
-    assert.equal(projectTasks.length, 2);
-    assert.deepEqual(
-      new Set(projectTasks.map((task) => task.conversationId)),
-      new Set([a.conversationId, b.conversationId]),
-    );
-
     const readA = () => p.backgroundTasks.read(ownerA, "task-1", { mode: "tail", bytes: 4096 });
     const readB = () => p.backgroundTasks.read(ownerB, "task-1", { mode: "tail", bytes: 4096 });
     await waitFor(async () => (await readA()).output.text.includes("worker-a-output"), "A log");

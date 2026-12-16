@@ -14,10 +14,8 @@ import {
   unknown,
 } from "@earendil-works/pi-schema";
 import {
-  BackgroundTaskStatusSchema,
   InboxIdSchema,
   RunOutcomeSchema,
-  TaskCancelReasonSchema,
   ThinkingLevelSchema,
   TicketIdSchema,
   type UsageStatePayload,
@@ -25,13 +23,12 @@ import {
   validateWithSchema,
 } from "./common.ts";
 
-export const TextContentBlockSchema = obj(
+const TextContentBlockSchema = obj(
   { type: lit("text"), text: str(), textSignature: opt(str()) },
   { open: true },
 );
-export type TextContentBlock = Static<typeof TextContentBlockSchema>;
 
-export const ThinkingContentBlockSchema = obj(
+const ThinkingContentBlockSchema = obj(
   {
     type: lit("thinking"),
     thinking: str(),
@@ -40,12 +37,11 @@ export const ThinkingContentBlockSchema = obj(
   },
   { open: true },
 );
-export type ThinkingContentBlock = Static<typeof ThinkingContentBlockSchema>;
 
 export const BLOB_ID_PATTERN = "^[a-f0-9]{64}$";
-export const BlobIdSchema = str({ pattern: BLOB_ID_PATTERN });
+const BlobIdSchema = str({ pattern: BLOB_ID_PATTERN });
 
-export const ImageContentBlockSchema = obj(
+const ImageContentBlockSchema = obj(
   {
     type: lit("image"),
     mimeType: str(),
@@ -56,9 +52,8 @@ export const ImageContentBlockSchema = obj(
   },
   { open: true },
 );
-export type ImageContentBlock = Static<typeof ImageContentBlockSchema>;
 
-export const ToolCallContentBlockSchema = obj(
+const ToolCallContentBlockSchema = obj(
   {
     type: lit("toolCall"),
     id: str(),
@@ -70,38 +65,22 @@ export const ToolCallContentBlockSchema = obj(
   },
   { open: true },
 );
-export type ToolCallContentBlock = Static<typeof ToolCallContentBlockSchema>;
 
-export const ContentBlockSchema = union([
+const ContentBlockSchema = union([
   TextContentBlockSchema,
   ThinkingContentBlockSchema,
   ImageContentBlockSchema,
   ToolCallContentBlockSchema,
 ]);
-export type ContentBlock = Static<typeof ContentBlockSchema>;
 
-export const LiveToolSlotStatusSchema = oneOf([
-  "pending",
-  "running",
-  "sleeping",
-  "waiting",
-  "done",
-]);
-export type LiveToolSlotStatus = Static<typeof LiveToolSlotStatusSchema>;
+const LiveToolSlotStatusSchema = oneOf(["pending", "running", "sleeping", "waiting", "done"]);
 
-export const LiveToolDiagnosticSchema = obj(
+const LiveToolDiagnosticSchema = obj(
   { severity: str(), message: str(), code: opt(str()) },
   { open: true },
 );
-export type LiveToolDiagnostic = Static<typeof LiveToolDiagnosticSchema>;
 
-export const ToolResultEntryDataSchema = obj(
-  { diagnostics: opt(arr(LiveToolDiagnosticSchema)) },
-  { open: true },
-);
-export type ToolResultEntryData = Static<typeof ToolResultEntryDataSchema>;
-
-export const LiveToolSlotSchema = obj(
+const LiveToolSlotSchema = obj(
   {
     callId: str(),
     name: str(),
@@ -119,7 +98,7 @@ export const LiveToolSlotSchema = obj(
 );
 export type LiveToolSlot = Static<typeof LiveToolSlotSchema>;
 
-export const LiveNestedToolSummarySchema = obj(
+const LiveNestedToolSummarySchema = obj(
   {
     isError: bool(),
     durationMs: opt(num()),
@@ -127,9 +106,8 @@ export const LiveNestedToolSummarySchema = obj(
   },
   { open: true },
 );
-export type LiveNestedToolSummary = Static<typeof LiveNestedToolSummarySchema>;
 
-export const LiveNestedToolSlotSchema = obj(
+const LiveNestedToolSlotSchema = obj(
   {
     callId: str(),
     parentCallId: str(),
@@ -149,7 +127,7 @@ export const LiveNestedToolSlotSchema = obj(
 );
 export type LiveNestedToolSlot = Static<typeof LiveNestedToolSlotSchema>;
 
-export const LiveRunFailureSchema = obj(
+const LiveRunFailureSchema = obj(
   {
     taskId: opt(num()),
     inputs: opt(arr(num())),
@@ -159,9 +137,8 @@ export const LiveRunFailureSchema = obj(
   },
   { open: true },
 );
-export type LiveRunFailure = Static<typeof LiveRunFailureSchema>;
 
-export const LiveDocPayloadSchema = obj(
+const LiveDocPayloadSchema = obj(
   {
     run: opt(
       obj(
@@ -201,9 +178,9 @@ export const LiveDocPayloadSchema = obj(
   },
   { open: true },
 );
-export type LiveDocPayload = Static<typeof LiveDocPayloadSchema>;
+type LiveDocPayload = Static<typeof LiveDocPayloadSchema>;
 
-export const QueuedSubmissionInputItemSchema = obj(
+const QueuedSubmissionInputItemSchema = obj(
   {
     id: num(),
     mode: oneOf(["steer", "followUp"]),
@@ -213,27 +190,24 @@ export const QueuedSubmissionInputItemSchema = obj(
   },
   { open: true },
 );
-export type QueuedSubmissionInputItem = Static<typeof QueuedSubmissionInputItemSchema>;
 
-export const QueuedSubmissionWriteItemSchema = obj(
+const QueuedSubmissionWriteItemSchema = obj(
   { id: num(), mode: lit("write"), entry: obj({}, { open: true }) },
   { open: true },
 );
-export type QueuedSubmissionWriteItem = Static<typeof QueuedSubmissionWriteItemSchema>;
 
-export const QueuedSubmissionItemSchema = union([
+const QueuedSubmissionItemSchema = union([
   QueuedSubmissionInputItemSchema,
   QueuedSubmissionWriteItemSchema,
 ]);
-export type QueuedSubmissionItem = Static<typeof QueuedSubmissionItemSchema>;
 
-export const SubmissionQueuePayloadSchema = obj(
+const SubmissionQueuePayloadSchema = obj(
   { items: opt(arr(QueuedSubmissionItemSchema)) },
   { open: true },
 );
-export type SubmissionQueuePayload = Static<typeof SubmissionQueuePayloadSchema>;
+type SubmissionQueuePayload = Static<typeof SubmissionQueuePayloadSchema>;
 
-export const AgentDocPayloadSchema = obj(
+const AgentDocPayloadSchema = obj(
   {
     model: opt(obj({ provider: str({ minLength: 1 }), modelId: str({ minLength: 1 }) })),
     thinkingLevel: opt(ThinkingLevelSchema),
@@ -251,9 +225,9 @@ export const AgentDocPayloadSchema = obj(
   },
   { open: true },
 );
-export type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
+type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 
-export const TicketReportNoticeDataSchema = obj({
+const TicketReportNoticeDataSchema = obj({
   body: str(),
   ticketId: TicketIdSchema,
   run: int({ minimum: 1 }),
@@ -275,13 +249,13 @@ const questionNotice = {
 };
 const subjectNotice = { ...inboxNotice, kind: oneOf(["review", "failure"]), subject: str() };
 
-export const InboxAnsweredNoticeDataSchema = union([
+const InboxAnsweredNoticeDataSchema = union([
   obj({ ...questionNotice, type: lit("inbox_answered"), answers: arr(str(), { minItems: 1 }) }),
   obj({ ...subjectNotice, type: lit("inbox_answered"), response: str() }),
 ]);
 export type InboxAnsweredNoticeData = Static<typeof InboxAnsweredNoticeDataSchema>;
 
-export const InboxDismissedNoticeDataSchema = union([
+const InboxDismissedNoticeDataSchema = union([
   obj({ ...questionNotice, type: lit("inbox_dismissed") }),
   obj({ ...subjectNotice, type: lit("inbox_dismissed") }),
 ]);
@@ -290,7 +264,7 @@ export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSch
 export const REPLY_RECOVERY_ENTRY_KIND = "eevee.reply-recovery";
 export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
 
-export const NoticeDataSchema = union([
+const NoticeDataSchema = union([
   obj({
     type: lit("ticket_message"),
     body: str(),
@@ -303,22 +277,6 @@ export const NoticeDataSchema = union([
   InboxDismissedNoticeDataSchema,
 ]);
 export type NoticeData = Static<typeof NoticeDataSchema>;
-
-export const TaskNotificationDataSchema = obj(
-  {
-    taskId: str({ minLength: 1 }),
-    status: BackgroundTaskStatusSchema,
-    command: str(),
-    pid: opt(int({ minimum: 1 })),
-    logPath: opt(str()),
-    logBytes: opt(int({ minimum: 0 })),
-    exitCode: opt(int()),
-    error: opt(str()),
-    cancelReason: opt(TaskCancelReasonSchema),
-  },
-  { open: true },
-);
-export type TaskNotificationData = Static<typeof TaskNotificationDataSchema>;
 
 export function parseOptionalWithSchema<S extends Schema>(
   schema: S,
@@ -346,15 +304,4 @@ export function parseUsageDocPayload(raw: unknown): UsageStatePayload | undefine
 
 export function parseNoticeData(raw: unknown): NoticeData | undefined {
   return parseOptionalWithSchema(NoticeDataSchema, raw);
-}
-
-export function parseTaskNotificationData(raw: unknown): TaskNotificationData | undefined {
-  return parseOptionalWithSchema(TaskNotificationDataSchema, raw);
-}
-
-export function parseToolResultDiagnostics(
-  raw: unknown,
-): readonly LiveToolDiagnostic[] | undefined {
-  const parsed = parseOptionalWithSchema(ToolResultEntryDataSchema, raw);
-  return parsed?.diagnostics && parsed.diagnostics.length > 0 ? parsed.diagnostics : undefined;
 }

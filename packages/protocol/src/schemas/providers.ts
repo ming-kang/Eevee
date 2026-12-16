@@ -25,19 +25,18 @@ import {
 
 export * from "./models.ts";
 
-export const AuthTypeSchema = oneOf(["api_key", "oauth"]);
+const AuthTypeSchema = oneOf(["api_key", "oauth"]);
 export type AuthType = Static<typeof AuthTypeSchema>;
 
-export const ProviderAuthMethodsSchema = obj({
+const ProviderAuthMethodsSchema = obj({
   apiKey: bool(),
   apiKeyLogin: bool(),
   oauth: bool(),
   oauthName: opt(str()),
   oauthLabel: opt(str()),
 });
-export type ProviderAuthMethods = Static<typeof ProviderAuthMethodsSchema>;
 
-export const PROVIDER_SUMMARY_FIELDS = {
+const PROVIDER_SUMMARY_FIELDS = {
   id: str({ minLength: 1 }),
   name: str({ minLength: 1 }),
   baseUrl: opt(str()),
@@ -56,7 +55,7 @@ export const PROVIDER_SUMMARY_FIELDS = {
   authExpiresAt: opt(num()),
 } as const;
 
-export const ProviderSummarySchema = obj(PROVIDER_SUMMARY_FIELDS);
+const ProviderSummarySchema = obj(PROVIDER_SUMMARY_FIELDS);
 export type ProviderSummary = Static<typeof ProviderSummarySchema>;
 
 export const ListProvidersResponseSchema = obj({
@@ -84,8 +83,7 @@ export const LoginInputRequestSchema = obj({
 });
 export type LoginInputRequest = Static<typeof LoginInputRequestSchema>;
 
-export const LoginAuthInfoLinkSchema = obj({ url: str(), label: opt(str()) });
-export type LoginAuthInfoLink = Static<typeof LoginAuthInfoLinkSchema>;
+const LoginAuthInfoLinkSchema = obj({ url: str(), label: opt(str()) });
 
 export const LoginAuthEventSchema = union([
   obj({ type: lit("info"), message: str(), links: opt(arr(LoginAuthInfoLinkSchema)) }),
@@ -103,12 +101,11 @@ export const LoginAuthEventSchema = union([
 ]);
 export type LoginAuthEvent = Static<typeof LoginAuthEventSchema>;
 
-export const LoginPromptOptionSchema = obj({
+const LoginPromptOptionSchema = obj({
   id: str(),
   label: str(),
   description: opt(str()),
 });
-export type LoginPromptOption = Static<typeof LoginPromptOptionSchema>;
 
 export const LoginPromptEventSchema = union([
   obj({
@@ -150,7 +147,7 @@ export const LoginErrorEventSchema = obj({
 });
 export type LoginErrorEvent = Static<typeof LoginErrorEventSchema>;
 
-export const BuiltinProviderCatalogItemSchema = obj({
+const BuiltinProviderCatalogItemSchema = obj({
   id: str({ minLength: 1 }),
   name: str({ minLength: 1 }),
   baseUrl: opt(str()),
@@ -160,7 +157,6 @@ export const BuiltinProviderCatalogItemSchema = obj({
   hasConfigOverride: bool(),
   authMethods: ProviderAuthMethodsSchema,
 });
-export type BuiltinProviderCatalogItem = Static<typeof BuiltinProviderCatalogItemSchema>;
 
 export const ProviderCatalogResponseSchema = obj({
   providers: arr(BuiltinProviderCatalogItemSchema),
@@ -169,7 +165,7 @@ export const ProviderCatalogResponseSchema = obj({
 });
 export type ProviderCatalogResponse = Static<typeof ProviderCatalogResponseSchema>;
 
-export const ProviderDetailSchema = obj({
+const ProviderDetailSchema = obj({
   ...PROVIDER_SUMMARY_FIELDS,
   config: opt(
     obj({
@@ -256,7 +252,7 @@ export const ProbeProviderRequestSchema = obj({
 });
 export type ProbeProviderRequest = Static<typeof ProbeProviderRequestSchema>;
 
-export const ProbedModelSchema = obj({
+const ProbedModelSchema = obj({
   id: str({ minLength: 1 }),
   name: opt(str()),
   contextWindow: opt(num({ minimum: 0 })),
@@ -265,7 +261,6 @@ export const ProbedModelSchema = obj({
   reasoning: opt(bool()),
   exists: bool(),
 });
-export type ProbedModel = Static<typeof ProbedModelSchema>;
 
 export const ProbeProviderResponseSchema = obj({
   ok: bool(),

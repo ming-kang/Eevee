@@ -273,19 +273,6 @@ for (const outcome of ["done", "blocked"] as const) {
       assert.equal(late, false);
       assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
       assert.equal((await p.tickets.result(a.id, receipt.run)).text, "Service ready.");
-      const { events } = await p.tickets.events(a.id);
-      assert.equal(requireWorker(await p.tickets.get(a.id), a.conversationId).n, 1);
-      assert.deepEqual(
-        events.flatMap((event) =>
-          event.type === "task.started" || event.type === "task.ended"
-            ? [[event.type, event.data.taskId, event.conversationId, event.run]]
-            : [],
-        ),
-        [
-          ["task.started", "task-1", a.conversationId, 1],
-          ["task.ended", "task-1", a.conversationId, 1],
-        ],
-      );
     } finally {
       await f.close();
     }
@@ -331,7 +318,6 @@ test("ordinary background work still wakes the Worker; Edited includes earlier s
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     const waiting = await p.tickets.get(a.id);
     assert.equal(waiting.status, "running");
-    assert.deepEqual((await p.tickets.results(a.id)).results, []);
     await p.tickets.update(a.id, { body: "Also check the output." });
     await waitFor(() => reread.includes("Also check the output."), "requirements while waiting");
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);

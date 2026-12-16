@@ -19,17 +19,15 @@ import {
   fauxProvider,
   type Message,
 } from "@earendil-works/pi-ai";
-import { filePartInner, MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
-import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
+import { MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
+import { createEeveeClient, EeveeApiError } from "@eevee/protocol/client";
 import { imageHeaderIssue } from "../src/image-header.ts";
 import {
   buildUserMessageContent,
   Engine,
   EngineError,
-  listWorkspaceTree,
   resolveFileMentions,
   resolveInsideWorkspace,
-  searchWorkspaceFiles,
   startEngineHttpServer,
 } from "../src/index.ts";
 import { WorkspaceFileIndex } from "../src/workspace-files.ts";
@@ -117,7 +115,7 @@ test("tree snapshots mark paths omitted by the depth limit", async () => {
     const deep = join(workspace, ...Array.from({ length: 13 }, () => "dir"));
     await mkdir(deep, { recursive: true });
     await writeFile(join(deep, "hidden.txt"), "");
-    const { workspaces } = await listWorkspaceTree([workspace]);
+    const { workspaces } = await new WorkspaceFileIndex().listTree([workspace]);
     assert.equal(workspaces[0]?.truncated, true);
     assert.deepEqual(workspaces[0]?.paths, []);
   });
@@ -152,7 +150,7 @@ test("symlink resolution is bounded across directory workers", {
     });
     syncBuiltinESMExports();
     try {
-      const { workspaces } = await listWorkspaceTree([workspace]);
+      const { workspaces } = await new WorkspaceFileIndex().listTree([workspace]);
       assert.equal(workspaces[0]?.total, 41);
       assert.ok(peak <= 2, `resolved ${peak} links at once with two directory workers`);
     } finally {
@@ -193,7 +191,7 @@ test("writeWorkspaceFile replaces the file atomically and only one matching writ
   });
 });
 
-test("searchWorkspaceFiles respects ignore rules, skips vendor dirs, and ranks matches", async () => {
+test("WorkspaceFileIndex.search respects ignore rules, skips vendor dirs, and ranks matches", async () => {
   await withTempDir(async (dir) => {
     const ws1 = join(dir, "app");
     const ws2 = join(dir, "lib");
@@ -210,7 +208,8 @@ test("searchWorkspaceFiles respects ignore rules, skips vendor dirs, and ranks m
     await writeFile(join(ws1, "ignored-dir", "router.ts"), "ignored", "utf8");
     await writeFile(join(ws2, "src", "utils.ts"), "export const u = 3;\n", "utf8");
 
-    const single = await searchWorkspaceFiles([ws1], "router", 10);
+    const index = new WorkspaceFileIndex();
+    const single = await index.search([ws1], "router", 10);
     assert.deepEqual(
       single.map((f) => f.path),
       ["src/router.ts", "src/my-router-helper.ts"],
@@ -218,19 +217,19 @@ test("searchWorkspaceFiles respects ignore rules, skips vendor dirs, and ranks m
     assert.equal(single[0]?.label, "src/router.ts");
     assert.ok((single[0]?.size ?? 0) > 0);
 
-    const multi = await searchWorkspaceFiles([ws1, ws2], "", 10);
+    const multi = await index.search([ws1, ws2], "", 10);
     const labels = multi.map((f) => f.label);
     assert.ok(labels.includes("app/src/router.ts"));
     assert.ok(labels.includes("lib/src/utils.ts"));
     assert.ok(!labels.some((label) => label.includes("secret") || label.includes("ignored-dir")));
 
-    const fuzzy = await searchWorkspaceFiles([ws1], "mrh", 10);
+    const fuzzy = await index.search([ws1], "mrh", 10);
     assert.equal(fuzzy[0]?.path, "src/my-router-helper.ts");
 
-    const top = await searchWorkspaceFiles([ws1], "router", 1);
+    const top = await index.search([ws1], "router", 1);
     assert.deepEqual(top, single.slice(0, 1));
 
-    const multiToken = await searchWorkspaceFiles([ws1, ws2], "lib ut", 10);
+    const multiToken = await index.search([ws1, ws2], "lib ut", 10);
     assert.equal(multiToken[0]?.label, "lib/src/utils.ts");
   });
 });
@@ -363,18 +362,12 @@ test("buildUserMessageContent handles inline images, text files, workspace files
     assert.equal(parts.length, 4);
     assert.deepEqual(parts[0], { type: "image", data: pngBase64, mimeType: "image/png" });
 
-    assert.equal(parts[1]?.type, "text");
-    const noteMeta = parseFilePart(parts[1]?.type === "text" ? parts[1].text : "");
-    assert.equal(noteMeta?.name, "note.txt");
-    assert.equal(filePartInner(parts[1]?.type === "text" ? parts[1].text : ""), "note content");
-
-    assert.equal(parts[2]?.type, "text");
-    const wsMeta = parseFilePart(parts[2]?.type === "text" ? parts[2].text : "");
-    assert.equal(wsMeta?.path, "src/a.ts");
-    assert.equal(
-      filePartInner(parts[2]?.type === "text" ? parts[2].text : ""),
-      "export const a = 1;\n",
-    );
+    const [, note, source] = parts;
+    assert.ok(note?.type === "text" && source?.type === "text");
+    assert.equal(parseFilePart(note.text)?.name, "note.txt");
+    assert.ok(note.text.endsWith("\nnote content\n</file>"));
+    assert.equal(parseFilePart(source.text)?.path, "src/a.ts");
+    assert.ok(source.text.endsWith("\nexport const a = 1;\n\n</file>"));
 
     assert.deepEqual(parts[3], { type: "text", text: "Look at @src/a.ts" });
 
@@ -425,7 +418,7 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
       webDistDir: false,
     });
     try {
-      const client = new EeveeClient({ baseUrl: server.url });
+      const client = createEeveeClient({ baseUrl: server.url });
       const { project } = await client.createProject({ title: "Demo", workspaces: [ws, docs] });
 
       const listed = await client.listProjectFiles(project.id, { q: "app", limit: 10 });
@@ -464,19 +457,20 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
   });
 });
 
-test("searchWorkspaceFiles, resolveInsideWorkspace, and GET /api/projects/:id/files return workspace_unreadable for missing or unreadable roots", async () => {
+test("WorkspaceFileIndex.search, resolveInsideWorkspace, and GET /api/projects/:id/files return workspace_unreadable for missing or unreadable roots", async () => {
   await withTempDir(async (dir) => {
+    const index = new WorkspaceFileIndex();
     const missingRoot = join(dir, "does-not-exist");
     const fileAsRoot = join(dir, "not-a-dir.txt");
     await writeFile(fileAsRoot, "plain file", "utf8");
 
     await assert.rejects(
-      () => searchWorkspaceFiles([missingRoot]),
+      () => index.search([missingRoot]),
       (err: unknown) =>
         err instanceof EngineError && err.status === 422 && err.code === "workspace_unreadable",
     );
     await assert.rejects(
-      () => searchWorkspaceFiles([fileAsRoot]),
+      () => index.search([fileAsRoot]),
       (err: unknown) =>
         err instanceof EngineError && err.status === 422 && err.code === "workspace_unreadable",
     );
@@ -505,7 +499,7 @@ test("searchWorkspaceFiles, resolveInsideWorkspace, and GET /api/projects/:id/fi
       webDistDir: false,
     });
     try {
-      const client = new EeveeClient({ baseUrl: server.url });
+      const client = createEeveeClient({ baseUrl: server.url });
       const { project } = await client.createProject({ title: "Vanishing", workspaces: [ws] });
       assert.equal((await client.listProjectFiles(project.id)).files.length, 1);
 
@@ -524,7 +518,7 @@ test("searchWorkspaceFiles, resolveInsideWorkspace, and GET /api/projects/:id/fi
         await chmod(lockedRoot, 0o000);
         try {
           await assert.rejects(
-            () => searchWorkspaceFiles([lockedRoot]),
+            () => index.search([lockedRoot]),
             (err: unknown) =>
               err instanceof EngineError &&
               err.status === 403 &&
@@ -576,7 +570,7 @@ test("WorkspaceFileIndex is scoped per Engine instance and cleared on close", as
   });
 });
 
-test("listWorkspaceTree returns path-first snapshots with dotfiles, empty dirs, ignore rules, and refresh", async () => {
+test("WorkspaceFileIndex.listTree returns path-first snapshots with dotfiles, empty dirs, ignore rules, and refresh", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "repo");
     const docs = join(dir, "docs");
@@ -597,7 +591,8 @@ test("listWorkspaceTree returns path-first snapshots with dotfiles, empty dirs, 
     await writeFile(join(docs, "guide.md"), "# Guide\n", "utf8");
     await writeFile(join(outside, "secret.txt"), "nope", "utf8");
 
-    const tree = await listWorkspaceTree([ws, docs]);
+    const index = new WorkspaceFileIndex();
+    const tree = await index.listTree([ws, docs]);
     assert.equal(tree.workspaces.length, 2);
     const repoSnap = tree.workspaces[0];
     assert.ok(repoSnap);
@@ -612,24 +607,18 @@ test("listWorkspaceTree returns path-first snapshots with dotfiles, empty dirs, 
       "src/nested/deep.ts",
     ]);
     assert.equal(repoSnap.total, repoSnap.paths.length);
-    assert.equal(
-      repoSnap.paths.some(
-        (p) => p.includes(".git/") || p.includes("dist") || p.includes("debug.log"),
-      ),
-      false,
-    );
 
-    const scoped = await listWorkspaceTree([ws, docs], { workspace: 1 });
+    const scoped = await index.listTree([ws, docs], { workspace: 1 });
     assert.equal(scoped.workspaces.length, 1);
     assert.deepEqual(scoped.workspaces[0]?.paths, ["guide.md"]);
 
     await assert.rejects(
-      () => listWorkspaceTree([ws, docs], { workspace: 2 }),
+      () => index.listTree([ws, docs], { workspace: 2 }),
       (err: unknown) => err instanceof EngineError && err.code === "invalid_workspace",
     );
 
     await writeFile(join(ws, "src", "added.ts"), "export const y = 2;\n", "utf8");
-    const refreshed = await listWorkspaceTree([ws, docs], { workspace: 0, refresh: true });
+    const refreshed = await index.listTree([ws, docs], { workspace: 0, refresh: true });
     assert.ok(refreshed.workspaces[0]?.paths.includes("src/added.ts"));
   });
 });

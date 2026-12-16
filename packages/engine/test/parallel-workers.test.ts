@@ -7,15 +7,7 @@ import {
   type ProjectState,
   type UpdateTicketRequest,
 } from "@eevee/protocol";
-import { EeveeApiError } from "@eevee/protocol/client";
-import { lastMessage, messageText, startTestEngine, waitFor } from "./helpers.ts";
-
-function apiError(status: number, code?: string) {
-  return (error: unknown) =>
-    error instanceof EeveeApiError &&
-    error.status === status &&
-    (!code || error.error.code === code);
-}
+import { apiError, lastMessage, messageText, startTestEngine, waitFor } from "./helpers.ts";
 
 async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
   let reviewTicketId = "";

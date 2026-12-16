@@ -38,8 +38,6 @@ import {
   wrapOAuthAuth,
 } from "./provider-auth.ts";
 
-export type { ComposeEnvironment };
-
 export type ComposeOptions = {
   readonly env?: ComposeEnvironment;
 };
@@ -323,8 +321,4 @@ export function prepareModelsConfig(
     config: lenient ? { providers: Object.fromEntries(validEntries) } : config,
     diagnostics,
   };
-}
-
-export function composeProviders(config: ModelsConfig, options?: ComposeOptions): Provider[] {
-  return prepareModelsConfig(config, options).providers;
 }

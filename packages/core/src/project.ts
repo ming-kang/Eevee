@@ -68,12 +68,7 @@ import {
   type RouterSendResult,
 } from "./project-runtime.ts";
 
-export {
-  deduplicatedReceipt,
-  type RouterSendOptions,
-  type RouterSendResult,
-  type RouterSubmissionResult,
-} from "./project-runtime.ts";
+export { deduplicatedReceipt, type RouterSubmissionResult } from "./project-runtime.ts";
 
 import { readTicketEvents } from "./events.ts";
 import type { MemoryIndex } from "./memory/records.ts";
@@ -93,30 +88,11 @@ import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./tod
 import type { DailyUsageBucket, TicketUsageTotals } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
 
-export type {
-  Cursor,
-  EntryQuery,
-  EntryRecord,
-  Page,
-  ScanOrder,
-  UserInput,
-} from "@earendil-works/pi-durable";
-export type {
-  BackgroundTaskRecord,
-  BackgroundTaskStatus,
-  OutputReadOptions,
-  OutputSlice,
-  TaskStream,
-  TaskStreamCallbacks,
-  TaskStreamSnapshot,
-} from "@eevee/agent";
-export type { CreateInboxItemInput } from "./inbox-ops.ts";
-export type {
-  ResolvedTask,
-  TaskOwner,
-} from "./task-ops.ts";
+export type { UserInput } from "@earendil-works/pi-durable";
+export type { OutputReadOptions } from "@eevee/agent";
+export type { TaskOwner } from "./task-ops.ts";
 
-export type ProjectContextDirs = {
+type ProjectContextDirs = {
   readonly globalDir?: string;
   readonly userHomeDir?: string | null;
 };
@@ -137,7 +113,7 @@ export type OpenProjectDeps = {
   readonly onError?: (error: unknown) => void;
 };
 
-export type ProjectRouterHandle = {
+type ProjectRouterHandle = {
   send(
     content: UserInput,
     context?: Context,
@@ -162,7 +138,7 @@ export type ProjectRouterHandle = {
   ): Promise<Observation<ConversationView>>;
 };
 
-export type ProjectTodayHandle = {
+type ProjectTodayHandle = {
   list(context?: Context): Promise<TodaySummary[]>;
   get(date?: string, context?: Context): Promise<TodayPage>;
   edit(date: string | undefined, input: EditTodayRequest, context?: Context): Promise<TodayPage>;
@@ -172,7 +148,7 @@ export type ProjectTodayHandle = {
   ): Promise<TodaySearchMatch[]>;
 };
 
-export type ProjectTicketsHandle = {
+type ProjectTicketsHandle = {
   list(context?: Context): Promise<Ticket[]>;
   get(ticketId: string, context?: Context): Promise<Ticket>;
   results(
@@ -237,7 +213,7 @@ export type ProjectTicketsHandle = {
   ): Promise<Observation<ConversationView>>;
 };
 
-export type ProjectTasksHandle = {
+type ProjectTasksHandle = {
   list(
     owner: TaskOwner,
     options?: ListTasksQuery,
@@ -262,7 +238,7 @@ export type ProjectTasksHandle = {
   kill(owner: TaskOwner, taskId: string, context?: Context): Promise<BackgroundTaskRecord>;
 };
 
-export type ProjectInboxHandle = {
+type ProjectInboxHandle = {
   list(context?: Context): Promise<InboxItem[]>;
   create(input: CreateInboxItemInput, context?: Context): Promise<InboxItem>;
   answer(inboxId: InboxId, input: AnswerInboxRequest, context?: Context): Promise<InboxItem>;

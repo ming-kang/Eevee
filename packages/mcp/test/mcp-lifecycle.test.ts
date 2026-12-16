@@ -286,10 +286,8 @@ test("roles config validation and degraded refresh transitions", async () => {
 test("concurrent reconnect and reload replacing server config does not reconnect retired runtime", async () => {
   const oldServer = new FakeMcpServer([fakeTool("old_tool", "Old")]);
   const newServer = new FakeMcpServer([fakeTool("new_tool", "New")]);
-  let releaseClose!: () => void;
-  oldServer.closeDelay = new Promise<void>((resolve) => {
-    releaseClose = resolve;
-  });
+  const { promise: closeDelay, resolve: releaseClose } = Promise.withResolvers<void>();
+  oldServer.closeDelay = closeDelay;
   let closeStarted = false;
   oldServer.onCloseStart = () => {
     closeStarted = true;
@@ -334,10 +332,7 @@ test("McpServerConnection epoch isolation ignores stale connect failures and clo
   const log = new McpServerLog();
   let stateChanges = 0;
   let attempt = 0;
-  let releaseHangingInit!: () => void;
-  const hangingInit = new Promise<void>((resolve) => {
-    releaseHangingInit = resolve;
-  });
+  const { promise: hangingInit, resolve: releaseHangingInit } = Promise.withResolvers<void>();
   const conn = new McpServerConnection({
     spec: resolveTransportSpec(
       { name: "epoch-srv", config: { command: "fake", exposure: "direct" } },
@@ -371,24 +366,19 @@ test("McpServerConnection epoch isolation ignores stale connect failures and clo
     },
   });
   try {
-    assert.equal(conn.currentEpoch, 0);
     const staleConnect = conn.connect(true);
     staleConnect.catch(() => undefined);
     await waitFor(() => attempt === 1, "first attempt started");
-    assert.equal(conn.currentEpoch, 1);
     const reconnectPromise = conn.reconnect();
-    assert.equal(conn.currentEpoch, 2);
     releaseHangingInit();
     await reconnectPromise;
     await assert.rejects(staleConnect);
     assert.equal(conn.status, "connected");
-    assert.equal(conn.currentEpoch, 2);
     assert.equal(srv.openCount, 2);
     assert.equal(srv.closeCount, 1);
     assert.ok(stateChanges >= 2);
     const closePromise = conn.close();
     assert.equal(conn.status, "closed");
-    assert.equal(conn.currentEpoch, 3);
     await closePromise;
     await assert.rejects(conn.connect(true), /is closed/);
     await conn.reconnect();

@@ -43,5 +43,3 @@ export function createInboxClient(transport: HttpTransport) {
     },
   };
 }
-
-export type InboxClient = ReturnType<typeof createInboxClient>;

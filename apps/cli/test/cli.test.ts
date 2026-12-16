@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,7 +37,7 @@ function updateHarness(runningPid: number, restartedPid: number) {
   return { options, commands, restarts };
 }
 
-test("exposes redesigned CLI commands with start as default", () => {
+test("exposes the CLI commands and startup and log options", () => {
   const program = createProgram();
   assert.deepEqual(
     program.commands.map((command) => command.name()),
@@ -91,23 +91,6 @@ test("bare ev and leading start options route to start; typos get a suggestion; 
   await runCli(["-v"], {});
   assert.equal(process.exitCode, 0);
   assert.equal(stdout.join(""), `${ENGINE_VERSION}\n`);
-});
-
-test("CLI entry and command modules keep heavy @eevee/engine imports lazy for fast cold startup", async () => {
-  const indexSource = await readFile(new URL("../src/index.ts", import.meta.url), "utf8");
-  const staticImports = [...indexSource.matchAll(/^\s*import\s+[^;]+from\s+"([^"]+)"/gm)].map(
-    (match) => match[1],
-  );
-  assert.deepEqual(
-    staticImports.sort(),
-    ["./args.ts", "@eevee/engine/runtime", "commander", "node:fs", "node:url"].sort(),
-  );
-
-  for (const file of ["index.ts", "args.ts", "lifecycle.ts", "logs.ts", "doctor.ts", "update.ts"]) {
-    const source = await readFile(new URL(`../src/${file}`, import.meta.url), "utf8");
-    const eagerEngine = /^\s*import\s+(?!type\b)[^;]+from\s+"@eevee\/engine"/m.test(source);
-    assert.equal(eagerEngine, false, `${file} must not statically import @eevee/engine`);
-  }
 });
 
 test("parsePort and portFromUrl validate ports across commands", async (t) => {

@@ -4,12 +4,10 @@ import {
   type Api,
   type AuthContext,
   type ClientIdentity,
-  clampThinkingLevel,
   createModels,
   type Model,
   type Models,
   type ModelsRefreshResult,
-  type ModelThinkingLevel,
   type MutableModels,
   type Provider,
 } from "@earendil-works/pi-ai";
@@ -29,26 +27,20 @@ import { type ModelsMutation, mutateModelsJson } from "./models-json-store.ts";
 import { FileModelsStore } from "./models-store.ts";
 import { type PreparedModelsConfig, prepareModelsConfig } from "./provider-composer.ts";
 
-export const AUTH_FILE = "auth.json";
-export const MODELS_FILE = "models.json";
-export const MODELS_STORE_FILE = "models-store.json";
+const AUTH_FILE = "auth.json";
+const MODELS_FILE = "models.json";
+const MODELS_STORE_FILE = "models-store.json";
 
 export type ModelChoice = Readonly<ProtocolModelChoice>;
-export type { ModelsConfigDiagnostic };
 
-export type ModelRuntimeOptions = {
+type ModelRuntimeOptions = {
   readonly dir: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly identity?: ClientIdentity;
   readonly strict?: boolean;
 };
 
-export type ResolvedModelChoice = {
-  readonly model: Model<Api>;
-  readonly thinkingLevel?: ModelThinkingLevel;
-};
-
-export type ProviderAuthSummary = {
+type ProviderAuthSummary = {
   readonly configured: boolean;
   readonly source?: string;
   readonly type?: "api_key" | "oauth";
@@ -120,7 +112,6 @@ export class ModelRuntime {
   readonly #strict: boolean;
   #config: ModelsConfig;
   #models: MutableModels;
-  #pendingModels?: MutableModels;
   #diagnostics: readonly ModelsConfigDiagnostic[];
   #reloadChain: Promise<void> = Promise.resolve();
 
@@ -194,19 +185,14 @@ export class ModelRuntime {
 
   async #install(prepared: PreparedModelsConfig): Promise<void> {
     const models = this.buildModels(prepared.providers);
-    this.#pendingModels = models;
-    try {
-      await this.hydrateStoredCatalogs();
-    } finally {
-      this.#pendingModels = undefined;
-    }
+    await this.hydrateStoredCatalogs(models);
     this.#config = prepared.config;
     this.#models = models;
     this.#diagnostics = prepared.diagnostics;
   }
 
-  async hydrateStoredCatalogs(): Promise<ModelsRefreshResult> {
-    return (this.#pendingModels ?? this.#models).refresh({ allowNetwork: false });
+  async hydrateStoredCatalogs(models = this.#models): Promise<ModelsRefreshResult> {
+    return models.refresh({ allowNetwork: false });
   }
 
   async getAuthSummary(providerId: string): Promise<ProviderAuthSummary> {
@@ -245,13 +231,6 @@ export class ModelRuntime {
 
   resolveModel(ref: ModelRef): Model<Api> | undefined {
     return this.#models.getModel(ref.provider, ref.modelId);
-  }
-
-  resolveChoice(choice: ModelChoice): ResolvedModelChoice | undefined {
-    const model = this.resolveModel(choice);
-    if (!model) return undefined;
-    if (choice.thinkingLevel === undefined) return { model };
-    return { model, thinkingLevel: clampThinkingLevel(model, choice.thinkingLevel) };
   }
 
   private buildModels(providers: readonly Provider[]): MutableModels {

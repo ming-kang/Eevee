@@ -82,10 +82,7 @@ async function readBoundedBody(
   const reader = response.body.getReader();
   const readNext = async (): ReturnType<typeof reader.read> => {
     signal.throwIfAborted();
-    let rejectAbort!: (reason?: unknown) => void;
-    const aborted = new Promise<never>((_resolve, reject) => {
-      rejectAbort = reject;
-    });
+    const { promise: aborted, reject: rejectAbort } = Promise.withResolvers<never>();
     const abort = () => {
       void reader.cancel().catch(() => {});
       rejectAbort(signal.reason);

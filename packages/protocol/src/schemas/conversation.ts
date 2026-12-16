@@ -24,19 +24,14 @@ import { TicketIdSchema, WorkerHistorySchema, WorkerTitleSchema } from "./common
 
 export * from "./conversation-docs.ts";
 
-export const JsonValueSchema = recursive<JsonValue>("EeveeJsonValue", (json) =>
+const JsonValueSchema = recursive<JsonValue>("EeveeJsonValue", (json) =>
   union([nul(), bool(), num(), str(), arr(json), map(json)]),
 );
 
 const SAFE_SEGMENT_PATTERN = "^(?!(?:__proto__|constructor|prototype)$)";
-export const DeltaPathSegmentSchema = union([
-  str({ pattern: SAFE_SEGMENT_PATTERN }),
-  int({ minimum: 0 }),
-]);
-export const DeltaPathSchema = arr(DeltaPathSegmentSchema);
-export const NonEmptyDeltaPathSchema = unsafe<NonEmptyPath>(
-  arr(DeltaPathSegmentSchema, { minItems: 1 }),
-);
+const DeltaPathSegmentSchema = union([str({ pattern: SAFE_SEGMENT_PATTERN }), int({ minimum: 0 })]);
+const DeltaPathSchema = arr(DeltaPathSegmentSchema);
+const NonEmptyDeltaPathSchema = unsafe<NonEmptyPath>(arr(DeltaPathSegmentSchema, { minItems: 1 }));
 
 export const DeltaOpSchema = union([
   tuple([lit("r"), JsonValueSchema]),
@@ -53,9 +48,8 @@ export const DeltaOpSchema = union([
   ]),
   tuple([lit("m"), DeltaPathSchema, arr(int({ minimum: 0 }), { uniqueItems: true })]),
 ]);
-export type DeltaOp = Static<typeof DeltaOpSchema>;
 
-export const ConversationRecordSchema = obj(
+const ConversationRecordSchema = obj(
   {
     id: int({ minimum: 1 }),
     parent: opt(obj({ conversationId: int({ minimum: 1 }), at: int({ minimum: 1 }) })),
@@ -63,9 +57,8 @@ export const ConversationRecordSchema = obj(
   },
   { open: true },
 );
-export type ConversationRecordPayload = Static<typeof ConversationRecordSchema>;
 
-export const EntryModelMessageSchema = obj(
+const EntryModelMessageSchema = obj(
   {
     role: str({ minLength: 1 }),
     content: opt(unknown()),
@@ -106,7 +99,7 @@ export const EntryModelMessageSchema = obj(
 );
 export type EntryModelMessagePayload = Static<typeof EntryModelMessageSchema>;
 
-export const EntryRecordSchema = obj(
+const EntryRecordSchema = obj(
   {
     id: int({ minimum: 1 }),
     conversationId: int({ minimum: 1 }),
@@ -130,13 +123,11 @@ export const ConversationViewPayloadSchema = obj({
 export type ConversationViewPayload = Static<typeof ConversationViewPayloadSchema>;
 
 export const ConversationSnapshotEventSchema = obj({ view: ConversationViewPayloadSchema });
-export type ConversationSnapshotEvent = Static<typeof ConversationSnapshotEventSchema>;
 
 export const ConversationPatchEventSchema = obj({ ops: arr(DeltaOpSchema), retired: bool() });
 export type ConversationPatchEvent = Static<typeof ConversationPatchEventSchema>;
 
 export const ConversationFailedEventSchema = obj({ message: str({ minLength: 1 }) });
-export type ConversationFailedEvent = Static<typeof ConversationFailedEventSchema>;
 
 export const ListEntriesResponseSchema = obj({
   entries: arr(EntryRecordSchema),
@@ -144,24 +135,22 @@ export const ListEntriesResponseSchema = obj({
 });
 export type ListEntriesResponse = Static<typeof ListEntriesResponseSchema>;
 
-export const InlineMessageAttachmentSchema = obj({
+const InlineMessageAttachmentSchema = obj({
   kind: lit("inline"),
   name: opt(str({ minLength: 1 })),
   mimeType: str({ minLength: 1 }),
   data: str({ minLength: 1 }),
 });
-export type InlineMessageAttachment = Static<typeof InlineMessageAttachmentSchema>;
 
-export const WorkspaceMessageAttachmentSchema = obj({
+const WorkspaceMessageAttachmentSchema = obj({
   kind: lit("workspace"),
   workspace: int({ minimum: 0 }),
   path: str({ minLength: 1 }),
   name: opt(str({ minLength: 1 })),
   mimeType: opt(str({ minLength: 1 })),
 });
-export type WorkspaceMessageAttachment = Static<typeof WorkspaceMessageAttachmentSchema>;
 
-export const MessageAttachmentSchema = union([
+const MessageAttachmentSchema = union([
   InlineMessageAttachmentSchema,
   WorkspaceMessageAttachmentSchema,
 ]);
@@ -192,12 +181,10 @@ export const ListPromptTemplatesResponseSchema = obj({
 });
 export type ListPromptTemplatesResponse = Static<typeof ListPromptTemplatesResponseSchema>;
 
-export const InputModeSchema = oneOf(["steer", "followUp"]);
+const InputModeSchema = oneOf(["steer", "followUp"]);
 export type InputMode = Static<typeof InputModeSchema>;
-export const RouterInputModeSchema = InputModeSchema;
-export type RouterInputMode = InputMode;
 
-export const RequestIdSchema = str({ pattern: "^[A-Za-z0-9._:-]{1,128}$" });
+const RequestIdSchema = str({ pattern: "^[A-Za-z0-9._:-]{1,128}$" });
 
 const submission = { requestId: opt(RequestIdSchema), mode: opt(InputModeSchema) } as const;
 const withText = {
@@ -237,7 +224,7 @@ export const SendRouterMessageResponseSchema = obj({
   ok: lit(true),
   requestId: opt(RequestIdSchema),
   submissionId: opt(int({ minimum: 1 })),
-  mode: opt(RouterInputModeSchema),
+  mode: opt(InputModeSchema),
   deduplicated: opt(bool()),
 });
 export type SendRouterMessageResponse = Static<typeof SendRouterMessageResponseSchema>;

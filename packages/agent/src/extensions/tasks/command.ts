@@ -203,10 +203,7 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
     }
   };
 
-  let resolveReady!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    resolveReady = resolve;
-  });
+  const { promise: ready, resolve: resolveReady } = Promise.withResolvers<void>();
 
   const normalized =
     shell === "bash"

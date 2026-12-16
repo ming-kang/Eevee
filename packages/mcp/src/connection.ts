@@ -111,10 +111,6 @@ export class McpServerConnection {
     return this.state.kind;
   }
 
-  get currentEpoch(): number {
-    return this.epoch;
-  }
-
   get hasResources(): boolean {
     return isLiveState(this.state) && Boolean(this.state.client.serverCapabilities?.resources);
   }
@@ -271,11 +267,10 @@ export class McpServerConnection {
 
   private async teardownResources(prev: ConnectionState, extra?: Promise<void>): Promise<void> {
     const clients = collectClients(prev);
-    const prevConnecting = prev.kind === "connecting" ? prev.promise : undefined;
-    await Promise.all([
-      ...clients.map((client) => client.close().catch(() => undefined)),
-      ...(prevConnecting === undefined ? [] : [prevConnecting.catch(() => undefined)]),
-      ...(extra === undefined ? [] : [extra.catch(() => undefined)]),
+    await Promise.allSettled([
+      ...clients.map((client) => client.close()),
+      prev.kind === "connecting" ? prev.promise : undefined,
+      extra,
     ]);
     this.options.log.flushStderr(this.entry.name);
   }
@@ -287,13 +282,7 @@ export class McpServerConnection {
   }): Promise<McpClient> {
     const epoch = ++this.epoch;
     const abortRetry = new AbortController();
-    let resolvePromise!: (client: McpClient) => void;
-    let rejectPromise!: (error: unknown) => void;
-    const promise = new Promise<McpClient>((resolve, reject) => {
-      resolvePromise = resolve;
-      rejectPromise = reject;
-    });
-    // Prevent unhandled rejection when callers time out or reconnect swallows failures.
+    const { promise, resolve, reject } = Promise.withResolvers<McpClient>();
     promise.catch(() => undefined);
 
     this.state = {
@@ -311,7 +300,7 @@ export class McpServerConnection {
           await config.beforeOpen();
           if (this.epoch !== epoch) throw new Error(`MCP server "${this.entry.name}" is closed`);
         }
-        resolvePromise(await this.openWithRetry(epoch, abortRetry.signal));
+        resolve(await this.openWithRetry(epoch, abortRetry.signal));
       } catch (error) {
         if (this.epoch === epoch) {
           const message = errorMessage(error);
@@ -324,7 +313,7 @@ export class McpServerConnection {
           this.options.log.recordDiagnostic(this.entry.name, "error", message);
           this.options.onStateChange();
         }
-        rejectPromise(error);
+        reject(error);
       }
     })();
 
@@ -371,8 +360,6 @@ export class McpServerConnection {
     if (this.state.kind === "connecting") this.state.pendingClient = client;
 
     try {
-      if (this.state.kind === "connecting" && this.epoch === epoch) {
-      }
       client.onNotification("notifications/tools/list_changed", () => {
         void this.refreshTools(epoch, client);
       });

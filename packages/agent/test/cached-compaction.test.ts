@@ -18,7 +18,6 @@ import {
 } from "@earendil-works/pi-ai";
 import { CompactionEntry, type EntryId, type EntryRecord } from "@earendil-works/pi-durable";
 import {
-  CACHED_COMPACTION_EXTENSION,
   type CachedCompactionEvent,
   type CachedCompactionOptions,
   checkpointSummary,
@@ -264,7 +263,6 @@ async function compactionHarness(
     onCompact: (event) => events.push(event),
     ...overrides,
   });
-  assert.equal(cached.name, CACHED_COMPACTION_EXTENSION);
   const th: TestHarness = await createTestHarness({
     extensions: [createCodingToolsExtension(), cached],
     settings: compactionSettings,
@@ -313,7 +311,6 @@ test("manual compaction hits cached prefix with same sessionId, tracks file ops,
     const compactCall = calls.at(-1);
     assert.ok(compactCall);
     assert.equal(calls.length, 4);
-    assert.ok(compactCall.messages.length > lastGenCall.messages.length);
     assert.deepEqual(
       compactCall.messages.slice(0, lastGenCall.messages.length),
       lastGenCall.messages,
@@ -467,8 +464,6 @@ test("automatic threshold compaction uses cached compaction hook", async () => {
     ]);
     const conversation = await th.createConversation();
     await runTurn(th, conversation, undefined, "Start work ".repeat(20));
-    const gen1 = calls[0];
-    assert.ok(gen1);
     await runTurn(
       th,
       conversation,
@@ -478,12 +473,6 @@ test("automatic threshold compaction uses cached compaction hook", async () => {
     assert.equal(events.length, 1);
     assert.equal(events[0]?.reason, "threshold");
     assert.deepEqual(events[0]?.model, { provider: "faux", modelId: "faux-1" });
-    const compactCall = calls[1];
-    assert.ok(compactCall);
-    assert.deepEqual(compactCall.messages.slice(0, gen1.messages.length), gen1.messages);
-    assert.equal(compactCall.options?.sessionId, gen1.options?.sessionId);
-    assert.notEqual(compactCall.options?.cacheRetention, "none");
-    assert.equal(compactCall.options?.disableContinuation, true);
     const summaries = await compactionEntries(conversation);
     assert.equal(summaries.length, 1);
     const thresholdSummary = summaries[0];

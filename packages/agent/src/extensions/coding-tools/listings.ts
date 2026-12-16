@@ -140,7 +140,7 @@ export async function walkFiles(
   return { ok: true, entries, truncated };
 }
 
-export function globToRegExp(pattern: string): RegExp {
+function globToRegExp(pattern: string): RegExp {
   let source = "";
   let index = 0;
   while (index < pattern.length) {
@@ -178,8 +178,4 @@ export function compileGlob(pattern: string): (path: string) => boolean {
     };
   }
   return (path: string) => expression.test(path);
-}
-
-export function matchGlob(pattern: string, path: string): boolean {
-  return compileGlob(pattern)(path);
 }

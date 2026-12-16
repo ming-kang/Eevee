@@ -15,7 +15,6 @@ export const EntriesQuerySchema = obj({
   maxEntryId: opt(int({ minimum: 1 })),
   cursor: opt(str()),
 });
-export type EntriesQuery = Static<typeof EntriesQuerySchema>;
 
 const listTasksQueryFields = {
   status: opt(TaskListStatusFilterSchema),
@@ -50,13 +49,11 @@ export type TicketResultsQuery = Static<typeof TicketResultsQuerySchema>;
 export const ProjectEventsQuerySchema = obj({
   after: opt(int({ minimum: 0 })),
 });
-export type ProjectEventsQuery = Static<typeof ProjectEventsQuerySchema>;
 
 export const SearchTodayQuerySchema = obj({
   query: opt(str()),
   todo: opt(TodayTodoStateSchema),
 });
-export type SearchTodayQuery = Static<typeof SearchTodayQuerySchema>;
 
 const TASK_STREAM_QUERY_PROPERTIES = {
   mode: opt(TaskReadModeSchema),
@@ -73,20 +70,17 @@ export const ReadTaskQuerySchema = obj({
   filter: opt(str({ minLength: 1 })),
   contextLines: opt(int({ minimum: 0, maximum: TASK_FILTER_MAX_CONTEXT_LINES })),
 });
-export type ReadTaskQuery = Static<typeof ReadTaskQuerySchema>;
 
 export const ModelsQuerySchema = obj({
   provider: opt(str({ minLength: 1 })),
   available: opt(bool()),
 });
-export type ModelsQuery = Static<typeof ModelsQuerySchema>;
 
 export const WindowQuerySchema = obj({
   from: opt(int({ minimum: 1 })),
   min: opt(int({ minimum: 1 })),
   max: opt(int({ minimum: 1 })),
 });
-export type WindowQuery = Static<typeof WindowQuerySchema>;
 
 export const ProjectFilesQuerySchema = obj({
   q: opt(str()),

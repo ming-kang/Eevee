@@ -102,7 +102,7 @@ function renderHastNodes(nodes: HighlightNodes, out: string[]) {
   }
 }
 
-export function highlightCode(text: string, language?: string) {
+function highlightCode(text: string, language?: string) {
   if (!language || !highlighter?.registered(language)) return escapeHtml(text);
   const cacheKey = `${language}\0${text}`;
   const cached = highlightCache.get(cacheKey);

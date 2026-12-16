@@ -30,7 +30,7 @@ export const PROVIDER_BASE_URL_ERRORS: Readonly<Record<ProviderBaseUrlErrorCode,
   query_or_fragment: "Base URL must not contain a query string or fragment",
 };
 
-export function validateProviderBaseUrlCode(raw: string): ProviderBaseUrlErrorCode | undefined {
+function parseProviderBaseUrl(raw: string): URL | ProviderBaseUrlErrorCode {
   if (raw.trim().length === 0) return "required";
   if (raw !== raw.trim()) return "whitespace";
   let url: URL;
@@ -42,7 +42,12 @@ export function validateProviderBaseUrlCode(raw: string): ProviderBaseUrlErrorCo
   if (url.protocol !== "http:" && url.protocol !== "https:") return "protocol";
   if (url.username || url.password) return "credentials";
   if (url.search || url.hash) return "query_or_fragment";
-  return undefined;
+  return url;
+}
+
+export function validateProviderBaseUrlCode(raw: string): ProviderBaseUrlErrorCode | undefined {
+  const parsed = parseProviderBaseUrl(raw);
+  return typeof parsed === "string" ? parsed : undefined;
 }
 
 export function validateProviderBaseUrl(raw: string): string | undefined {
@@ -67,33 +72,13 @@ export function providerBaseUrlPlaceholder(api?: string): string {
   }
 }
 
-function parseValidatedBaseUrl(raw: string): URL | undefined {
-  if (raw.trim().length === 0 || raw !== raw.trim()) return undefined;
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return undefined;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
-  if (url.username || url.password) return undefined;
-  if (url.search || url.hash) return undefined;
-  return url;
-}
-
-export function describeProviderConnectionUrl(baseUrl: string, api?: string): string | undefined {
-  const parsed = parseValidatedBaseUrl(baseUrl);
-  if (parsed === undefined) return undefined;
-  return modelCatalogUrl(parsed, api).toString();
-}
-
 export function describeProviderConnectionNote(
   baseUrl: string | undefined,
   api?: string,
 ): ConnectionNote | undefined {
   if (baseUrl === undefined) return undefined;
-  const parsed = parseValidatedBaseUrl(baseUrl);
-  if (parsed === undefined) return undefined;
+  const parsed = parseProviderBaseUrl(baseUrl);
+  if (typeof parsed === "string") return undefined;
   const catalogUrl = modelCatalogUrl(parsed, api);
   const doubledV1 = /\/v1\/v1(?:\/|$)/i.test(catalogUrl.pathname);
   return {

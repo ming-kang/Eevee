@@ -1,14 +1,9 @@
 import { open } from "node:fs/promises";
-import {
-  TASK_FILTER_MAX_CONTEXT_LINES,
-  type TaskOutputSlice,
-  type TaskReadMode,
-  validateTaskReadOptions,
-} from "@eevee/protocol";
+import { type TaskOutputSlice, type TaskReadMode, validateTaskReadOptions } from "@eevee/protocol";
 import { alignUtf8End, alignUtf8Start, utf8HeadClip, utf8TailClip } from "../../shared/truncate.ts";
 import type { CommandOutputBytes } from "./command.ts";
 
-export { TASK_FILTER_MAX_CONTEXT_LINES, validateTaskReadOptions as validateOutputReadOptions };
+export { validateTaskReadOptions as validateOutputReadOptions };
 
 export const TASK_READ_MIN_BYTES = 256;
 export const TASK_READ_DEFAULT_BYTES = 8 * 1024;
@@ -293,7 +288,7 @@ function filterBounds(
   };
 }
 
-export type ByteRangeSource = {
+type ByteRangeSource = {
   readonly totalBytes: number;
   readonly availableStart?: number;
   readonly availableEnd?: number;
@@ -475,11 +470,6 @@ export function sliceCapturedOutput(
   return sliceRetainedOutput(output.bytes, output.droppedBytes, output.totalBytes, options);
 }
 
-export function sliceOutputText(text: string, options: OutputReadOptions = {}): OutputSlice {
-  const bytes = Buffer.from(text, "utf8");
-  return sliceRetainedOutput(bytes, 0, bytes.length, options);
-}
-
 export function utf8TailBytes(
   bytes: Uint8Array,
   maxBytes: number,
@@ -490,13 +480,7 @@ export function utf8TailBytes(
   return { text: Buffer.from(bytes.subarray(start)).toString("utf8"), fromByte: start };
 }
 
-export function utf8Tail(text: string, maxBytes: number): { text: string; fromByte: number } {
-  const bytes = Buffer.from(text, "utf8");
-  if (bytes.length <= maxBytes) return { text, fromByte: 0 };
-  return utf8TailBytes(bytes, maxBytes);
-}
-
-export async function sliceByteRange(
+async function sliceByteRange(
   source: ByteRangeSource,
   options: OutputReadOptions = {},
 ): Promise<OutputSlice> {

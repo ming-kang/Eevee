@@ -16,17 +16,17 @@ import {
 import { ModelChoiceSchema, ThinkingLevelSchema } from "./common.ts";
 
 export const InputModalitiesSchema = arr(oneOf(["text", "image"]));
-export type ModelInputModalityPayload = Static<typeof InputModalitiesSchema>[number];
+type ModelInputModalityPayload = Static<typeof InputModalitiesSchema>[number];
 
-export const CompatConfigSchema = map(unknown());
+const CompatConfigSchema = map(unknown());
 export type CompatConfig = Static<typeof CompatConfigSchema>;
 
-export const SamplingParamsSchema = map(unknown());
-export type SamplingParamsPayload = Static<typeof SamplingParamsSchema>;
+const SamplingParamsSchema = map(unknown());
+type SamplingParamsPayload = Static<typeof SamplingParamsSchema>;
 
 const ThinkingLevelTargetSchema = nullable(str());
 
-export const ThinkingLevelMapSchema = obj({
+const ThinkingLevelMapSchema = obj({
   off: opt(ThinkingLevelTargetSchema),
   minimal: opt(ThinkingLevelTargetSchema),
   low: opt(ThinkingLevelTargetSchema),
@@ -35,7 +35,7 @@ export const ThinkingLevelMapSchema = obj({
   xhigh: opt(ThinkingLevelTargetSchema),
   max: opt(ThinkingLevelTargetSchema),
 });
-export type ThinkingLevelMapPayload = Static<typeof ThinkingLevelMapSchema>;
+type ThinkingLevelMapPayload = Static<typeof ThinkingLevelMapSchema>;
 
 export const SamplingParamsByThinkingLevelSchema = obj({
   off: opt(SamplingParamsSchema),
@@ -46,9 +46,7 @@ export const SamplingParamsByThinkingLevelSchema = obj({
   xhigh: opt(SamplingParamsSchema),
   max: opt(SamplingParamsSchema),
 });
-export type SamplingParamsByThinkingLevelPayload = Static<
-  typeof SamplingParamsByThinkingLevelSchema
->;
+type SamplingParamsByThinkingLevelPayload = Static<typeof SamplingParamsByThinkingLevelSchema>;
 
 export const ModelPromptCacheSchema = obj(
   {
@@ -57,9 +55,9 @@ export const ModelPromptCacheSchema = obj(
   },
   { open: true },
 );
-export type ModelPromptCachePayload = Static<typeof ModelPromptCacheSchema>;
+type ModelPromptCachePayload = Static<typeof ModelPromptCacheSchema>;
 
-export const ModelImageResizeOptionsSchema = obj(
+const ModelImageResizeOptionsSchema = obj(
   {
     maxWidth: opt(num()),
     maxHeight: opt(num()),
@@ -68,9 +66,8 @@ export const ModelImageResizeOptionsSchema = obj(
   },
   { open: true },
 );
-export type ModelImageResizeOptionsPayload = Static<typeof ModelImageResizeOptionsSchema>;
 
-export const ModelImageInputLimitsSchema = obj(
+const ModelImageInputLimitsSchema = obj(
   {
     resize: opt(ModelImageResizeOptionsSchema),
     maxPerMessage: opt(num()),
@@ -78,7 +75,6 @@ export const ModelImageInputLimitsSchema = obj(
   },
   { open: true },
 );
-export type ModelImageInputLimitsPayload = Static<typeof ModelImageInputLimitsSchema>;
 
 export const ModelInputLimitsSchema = obj(
   {
@@ -87,9 +83,9 @@ export const ModelInputLimitsSchema = obj(
   },
   { open: true },
 );
-export type ModelInputLimitsPayload = Static<typeof ModelInputLimitsSchema>;
+type ModelInputLimitsPayload = Static<typeof ModelInputLimitsSchema>;
 
-export const ThinkingLevelRuleSchema = obj({
+const ThinkingLevelRuleSchema = obj({
   enabled: bool(),
   mappedTo: opt(str()),
   inherited: opt(bool()),
@@ -130,18 +126,17 @@ const MODEL_COST_RATE_FIELDS = {
   cacheWrite: num(),
 } as const;
 
-export const ModelCostTierSchema = obj({
+const ModelCostTierSchema = obj({
   ...MODEL_COST_RATE_FIELDS,
   inputTokensAbove: num(),
 });
-export type ModelCostTier = Static<typeof ModelCostTierSchema>;
 
 export const ModelCostSchema = obj({
   ...MODEL_COST_RATE_FIELDS,
   imageOutput: opt(num()),
   tiers: opt(arr(ModelCostTierSchema)),
 });
-export type ModelCostPayload = Static<typeof ModelCostSchema>;
+type ModelCostPayload = Static<typeof ModelCostSchema>;
 
 export const PartialModelCostSchema = obj({
   input: opt(MODEL_COST_RATE_FIELDS.input),
@@ -180,7 +175,7 @@ export const ModelEntryConfigSchema = obj(
 );
 export type ModelEntryConfigPayload = Static<typeof ModelEntryConfigSchema>;
 
-export const ModelOverrideConfigSchema = obj(
+const ModelOverrideConfigSchema = obj(
   {
     ...MODEL_COMMON_CONFIG_FIELDS,
     cost: opt(PartialModelCostSchema),
@@ -189,7 +184,7 @@ export const ModelOverrideConfigSchema = obj(
 );
 export type ModelOverrideConfigPayload = Static<typeof ModelOverrideConfigSchema>;
 
-export const ProviderConfigSchema = obj(
+const ProviderConfigSchema = obj(
   {
     name: opt(str()),
     baseUrl: opt(str()),
@@ -213,14 +208,6 @@ export const ModelsConfigInputSchema = obj(
   { open: true },
 );
 export type ModelsConfigInput = Static<typeof ModelsConfigInputSchema>;
-
-export const ModelsConfigSchema = obj(
-  {
-    providers: map(ProviderConfigSchema),
-  },
-  { open: true },
-);
-export type ModelsConfigPayload = Static<typeof ModelsConfigSchema>;
 
 export type ModelEntryConfig = {
   readonly id: string;
@@ -262,7 +249,7 @@ export type ModelsConfig = {
   readonly providers: Readonly<Record<string, ProviderConfig>>;
 };
 
-export const ModelInfoSchema = obj({
+const ModelInfoSchema = obj({
   provider: str({ minLength: 1 }),
   id: str({ minLength: 1 }),
   name: str({ minLength: 1 }),
@@ -330,7 +317,7 @@ export const BuiltinModelMatchRequestSchema = obj({
 });
 export type BuiltinModelMatchRequest = Static<typeof BuiltinModelMatchRequestSchema>;
 
-export const BuiltinFieldDiffSchema = obj({
+const BuiltinFieldDiffSchema = obj({
   field: str(),
   applicable: bool(),
   checked: bool(),
@@ -341,7 +328,7 @@ export const BuiltinFieldDiffSchema = obj({
 });
 export type BuiltinFieldDiff = Static<typeof BuiltinFieldDiffSchema>;
 
-export const BuiltinModelCandidateSchema = obj({
+const BuiltinModelCandidateSchema = obj({
   providerId: str({ minLength: 1 }),
   modelId: str({ minLength: 1 }),
   name: str({ minLength: 1 }),
@@ -393,7 +380,7 @@ export const ReloadModelsResponseSchema = obj({
 });
 export type ReloadModelsResponse = Static<typeof ReloadModelsResponseSchema>;
 
-export const ModelProfileSchema = obj({
+const ModelProfileSchema = obj({
   id: str({ minLength: 1 }),
   model: ModelChoiceSchema,
   description: str({ minLength: 1 }),
@@ -406,7 +393,7 @@ export const ModelProfilesDocumentSchema = obj({
 });
 export type ModelProfilesDocument = Static<typeof ModelProfilesDocumentSchema>;
 
-export type ModelProfilePreset = {
+type ModelProfilePreset = {
   readonly id: string;
   readonly description: string;
 };

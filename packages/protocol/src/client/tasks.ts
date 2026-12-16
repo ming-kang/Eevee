@@ -6,19 +6,16 @@ import {
 } from "../schemas/common.ts";
 import type { ListProjectTasksQuery, ListTasksQuery } from "../schemas/queries.ts";
 import {
-  type BackgroundTaskRecord,
-  type KillTaskResponse,
-  KillTaskResponseSchema,
   type ListProjectTasksResponse,
   ListProjectTasksResponseSchema,
   type ListTasksResponse,
   ListTasksResponseSchema,
-  type OutputSlice,
   type ReadTaskResponse,
   ReadTaskResponseSchema,
+  type TaskResponse,
+  TaskResponseSchema,
+  type TaskStreamChunkEvent,
   TaskStreamChunkEventSchema,
-  TaskStreamSnapshotEventSchema,
-  TaskStreamStatusEventSchema,
 } from "../schemas/tasks.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
@@ -43,30 +40,16 @@ export type StreamTaskOptions = {
 };
 
 export type TaskStreamEvent =
-  | {
-      readonly type: "snapshot";
-      readonly task: BackgroundTaskRecord;
-      readonly output: OutputSlice;
-    }
-  | {
-      readonly type: "chunk";
-      readonly text: string;
-      readonly fromByte: number;
-      readonly endByte: number;
-      readonly totalBytes: number;
-    }
-  | { readonly type: "status"; readonly task: BackgroundTaskRecord }
-  | {
-      readonly type: "end";
-      readonly reason: StreamEndEvent["reason"];
-      readonly message?: string;
-    };
+  | ({ readonly type: "snapshot" } & ReadTaskResponse)
+  | ({ readonly type: "chunk" } & TaskStreamChunkEvent)
+  | ({ readonly type: "status" } & TaskResponse)
+  | ({ readonly type: "end" } & StreamEndEvent);
 
 export type TaskOwner =
   | { readonly kind: "router" }
   | { readonly kind: "ticket"; readonly ticketId: TicketId; readonly conversationId: number };
 
-export function taskOwnerPath(projectId: string, owner: TaskOwner): string {
+function taskOwnerPath(projectId: string, owner: TaskOwner): string {
   const project = `/projects/${encodeURIComponent(projectId)}`;
   return owner.kind === "router"
     ? `${project}/router/tasks`
@@ -126,45 +109,31 @@ export function createTasksClient(transport: HttpTransport) {
         { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
         (sse) => {
           if (sse.event === "snapshot") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              TaskStreamSnapshotEventSchema,
-              "task snapshot SSE payload",
-            );
-            return { type: "snapshot", task: parsed.task, output: parsed.output };
+            return {
+              type: "snapshot",
+              ...transport.decodeSseEvent(sse, ReadTaskResponseSchema, "task snapshot SSE payload"),
+            };
           }
           if (sse.event === "chunk") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              TaskStreamChunkEventSchema,
-              "task chunk SSE payload",
-            );
             return {
               type: "chunk",
-              text: parsed.text,
-              fromByte: parsed.fromByte,
-              endByte: parsed.endByte,
-              totalBytes: parsed.totalBytes,
+              ...transport.decodeSseEvent(
+                sse,
+                TaskStreamChunkEventSchema,
+                "task chunk SSE payload",
+              ),
             };
           }
           if (sse.event === "status") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              TaskStreamStatusEventSchema,
-              "task status SSE payload",
-            );
-            return { type: "status", task: parsed.task };
+            return {
+              type: "status",
+              ...transport.decodeSseEvent(sse, TaskResponseSchema, "task status SSE payload"),
+            };
           }
           if (sse.event === "end") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              StreamEndEventSchema,
-              "task end SSE payload",
-            );
             return {
               type: "end",
-              reason: parsed.reason,
-              ...(parsed.message === undefined ? {} : { message: parsed.message }),
+              ...transport.decodeSseEvent(sse, StreamEndEventSchema, "task end SSE payload"),
             };
           }
           return undefined;
@@ -177,10 +146,10 @@ export function createTasksClient(transport: HttpTransport) {
       owner: TaskOwner,
       taskId: string,
       signal?: AbortSignal,
-    ): Promise<KillTaskResponse> {
+    ): Promise<TaskResponse> {
       return transport.post(
         `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/kill`,
-        KillTaskResponseSchema,
+        TaskResponseSchema,
         undefined,
         signal,
       );
@@ -203,5 +172,3 @@ export function createTasksClient(transport: HttpTransport) {
     },
   };
 }
-
-export type TasksClient = ReturnType<typeof createTasksClient>;

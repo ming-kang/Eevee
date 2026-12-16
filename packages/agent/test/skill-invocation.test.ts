@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
   createBaseExtension,
-  discoverSkills,
+  discoverSkillsWithDiagnostics,
   expandSkillReferences,
   resolveSkillTriggerMode,
   type SkillInfo,
@@ -39,7 +39,10 @@ test("resolveSkillTriggerMode and base-extension <available_skills> apply 3-mode
     );
     await putSkill(root, "to-disable", "name: to-disable\ndescription: Will be disabled by policy");
 
-    const skills = await discoverSkills({ userHomeDir: null, workspaces: [dir] });
+    const { skills } = await discoverSkillsWithDiagnostics({
+      userHomeDir: null,
+      workspaces: [dir],
+    });
     const byName = new Map(skills.map((s) => [s.name, s]));
     const modelSkill = byName.get("model-default");
     const userSkill = byName.get("user-default");
@@ -70,12 +73,6 @@ test("resolveSkillTriggerMode and base-extension <available_skills> apply 3-mode
     assert.ok(rendered1?.includes("<name>user-default</name>"));
     assert.equal(rendered1?.includes("<name>model-default</name>"), false);
     assert.equal(rendered1?.includes("<name>to-disable</name>"), false);
-    assert.ok(
-      (await section.render(promptInput(dir, ["bash"]), {} as never))?.includes(
-        "<available_skills>",
-      ),
-    );
-
     policy = { "model-default": "model", "user-default": "disabled" };
     const rendered2 = await section.render(promptInput(dir), {} as never);
     assert.ok(rendered2?.includes("<name>model-default</name>"));
@@ -113,7 +110,10 @@ test("expandSkillReferences handles leading prefixes, multiple skills, prose, co
       "Should never appear.\n",
     );
 
-    const skills = await discoverSkills({ userHomeDir: null, workspaces: [dir] });
+    const { skills } = await discoverSkillsWithDiagnostics({
+      userHomeDir: null,
+      workspaces: [dir],
+    });
     const policy: SkillPolicyMap = { blocked: "disabled" };
     const expand = (text: string) => expandSkillReferences(text, skills, { policy });
     const names = (result: Awaited<ReturnType<typeof expand>>) => result.invoked.map((i) => i.name);
@@ -125,12 +125,6 @@ test("expandSkillReferences handles leading prefixes, multiple skills, prose, co
     );
     assert.deepEqual(leading.invoked, [{ name: "pdf", path: pdfPath, mode: "model" }]);
     assert.deepEqual([leading.blocked, leading.errors], [[], []]);
-
-    const solo = await expand("/skill:pdf");
-    assert.equal(
-      solo.text,
-      `<skill name="pdf" location="${pdfPath}">\nReferences are relative to ${pdfBaseDir}.\n\n# PDF\nRun scripts/parse.py\n</skill>`,
-    );
 
     const multiLead = await expand("/skill:pdf-extract /skill:manual inspect doc");
     assert.deepEqual(multiLead.invoked, [
@@ -147,8 +141,6 @@ test("expandSkillReferences handles leading prefixes, multiple skills, prose, co
     assert.ok(
       prose.text.endsWith("</skill>\n\nPlease run /skill:pdf and then /skill:manual carefully."),
     );
-    const mixedProse = await expand("/skill:pdf and then /skill:manual finish");
-    assert.ok(mixedProse.text.endsWith("</skill>\n\n/skill:pdf and then /skill:manual finish"));
 
     const codeOnly = await expand(
       [

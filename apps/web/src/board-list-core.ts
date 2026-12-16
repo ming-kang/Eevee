@@ -4,7 +4,7 @@ import { type BoardOrder, sortDoneTickets, sortOpenTickets } from "./board-order
 import { inboxSubject } from "./inbox-index.ts";
 import { plainText } from "./markdown-text.ts";
 
-export const RECENT_DELIVERY_LIMIT = 5;
+const RECENT_DELIVERY_LIMIT = 5;
 
 export type BoardListAction =
   | { readonly kind: "inbox"; readonly item: InboxItem }
@@ -25,7 +25,7 @@ export type BoardListMessage =
   | { readonly kind: "failure"; readonly text?: string }
   | { readonly kind: "preview"; readonly text?: string };
 
-export type BoardListContent = {
+type BoardListContent = {
   readonly message: BoardListMessage;
   readonly actions: readonly BoardListAction[];
 };
@@ -54,10 +54,7 @@ function inboxPriority(item: InboxItem): number {
   return 2;
 }
 
-export function pendingBoardInbox(
-  ticketId: string,
-  inbox: readonly InboxItem[],
-): InboxItem | undefined {
+function pendingBoardInbox(ticketId: string, inbox: readonly InboxItem[]): InboxItem | undefined {
   return inbox
     .filter((item) => item.ticketId === ticketId && item.status === "pending")
     .sort(

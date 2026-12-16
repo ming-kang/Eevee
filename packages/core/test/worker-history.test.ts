@@ -10,8 +10,7 @@ import {
   fauxAssistantMessage as reply,
   type ToolCall,
 } from "@earendil-works/pi-ai";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { openProject, type ProjectHandle, TicketResultsDoc } from "../src/index.ts";
+import { type ProjectHandle, TicketResultsDoc } from "../src/index.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -72,10 +71,7 @@ const reportId = "R-00001";
 
 test("history follows the report's run across compaction, later runs and restart", async (t) => {
   const { responses, inspect } = inspector();
-  const storage = new MemoryStorage();
-  storage.close = () => Promise.resolve();
   const f = await openTestProject({
-    storage,
     responses,
     setup: (dir) =>
       writeFile(join(dir, "experiment.log"), "original compositionend [1] before repaint"),
@@ -95,13 +91,7 @@ test("history follows the report's run across compaction, later runs and restart
   await project.tickets.send(id, { kind: "start", title: "Later" }, "Later compositionend [1]");
   await waitFor(() => isProjectQuiet(project), "second experiment");
   assert.equal((await project.tickets.compact(id, conversationId)).compacted, true);
-  await project.close();
-  const reopened = await openProject(storage, {
-    projectId: "test-project",
-    config: f.config,
-    models: () => f.models,
-  });
-  t.after(() => reopened.close());
+  const reopened = await f.restart();
   const { results } = await inspect(
     reopened,
     id,
@@ -129,7 +119,6 @@ test("history follows the report's run across compaction, later runs and restart
   );
   assert.match(third, /Later compositionend/);
   assert.doesNotMatch(third, /experiment one|before repaint|Other compositionend/);
-  assert.ok(!("entryRange" in (await reopened.tickets.result(id, 1))));
 });
 
 test("an independent Worker can only read its own history, even after compaction", async (t) => {

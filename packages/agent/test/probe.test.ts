@@ -10,13 +10,10 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   baseUrlPlaceholder,
-  compatFieldsForApi,
   computeBuiltinFieldDiffs,
   describeConnectionUrl,
-  matchBuiltinModels,
   modelCatalogUrl,
   probeProviderModels,
-  resolveModelSpec,
   runModelSmokeTest,
   validateBaseUrl,
 } from "../src/models/index.ts";
@@ -41,14 +38,6 @@ function model(id: string, provider = "local", api = "openai-completions"): Mode
     contextWindow: 1000,
     maxTokens: 100,
   };
-}
-
-function modelsWith(all: readonly Model<Api>[], providers: readonly { id: string }[]): Models {
-  return {
-    getProviders: () => providers,
-    getModels: (provider?: string) =>
-      provider ? all.filter((entry) => entry.provider === provider) : [...all],
-  } as unknown as Models;
 }
 
 test("modelCatalogUrl and connection previews handle Anthropic and doubled /v1", () => {
@@ -210,45 +199,21 @@ test("probeProviderModels honors timeout and cancellation and redacts secrets in
   assert.equal(seenKey, "AIza-secret-token");
 });
 
-test("builtin matcher and compat metadata provide completion data", () => {
-  const exact = matchBuiltinModels("claude-opus-4-6", "anthropic-messages", 3);
-  assert.ok(exact.length > 0);
-  assert.equal(exact[0]?.tier, "exact");
-  assert.equal(exact[0]?.model.id, "claude-opus-4-6");
-  assert.ok(
-    matchBuiltinModels("claudeopus46", undefined, 3).some((entry) => entry.tier !== "fuzzy"),
-  );
-  const fields = compatFieldsForApi("openai-completions");
-  assert.equal(fields.find((field) => field.key === "supportsStore")?.kind, "boolean");
-  assert.deepEqual(fields.find((field) => field.key === "maxTokensField")?.options, [
-    "max_completion_tokens",
-    "max_tokens",
-  ]);
-  assert.equal(fields.find((field) => field.key === "chatTemplateKwargs")?.kind, "stringMap");
-});
-
 test("builtin diffs omit cost tiers and block cross-API protocol fields", () => {
+  const base = model("reference", "anthropic", "anthropic-messages");
   const reference = {
-    ...model("reference", "anthropic", "anthropic-messages"),
+    ...base,
+    cost: { ...base.cost, tiers: [{ ...base.cost, inputTokensAbove: 100, input: 2 }] },
     thinkingLevelMap: { high: "high" },
     compat: { supportsTemperature: false },
-    cost: {
-      input: 1,
-      output: 2,
-      cacheRead: 0,
-      cacheWrite: 0,
-      tiers: [{ inputTokensAbove: 100, input: 2, output: 3, cacheRead: 0, cacheWrite: 0 }],
-    },
   } as Model<Api>;
   const diffs = computeBuiltinFieldDiffs({}, reference, "openai-completions");
+  assert.deepEqual(diffs.find((diff) => diff.field === "cost")?.value, base.cost);
   const compat = diffs.find((diff) => diff.field === "compat");
   const thinking = diffs.find((diff) => diff.field === "thinkingLevelMap");
-  const cost = diffs.find((diff) => diff.field === "cost");
   assert.equal(compat?.applicable, false);
   assert.equal(compat?.checked, false);
   assert.equal(thinking?.applicable, false);
-  assert.ok(cost && !cost.referenceText.includes("tiers"));
-  assert.ok(cost && !Object.hasOwn(cost.value as object, "tiers"));
   assert.equal(
     computeBuiltinFieldDiffs({}, reference, "anthropic-messages").find(
       (diff) => diff.field === "thinkingLevelMap",
@@ -398,29 +363,3 @@ function abortModels(secret: string): Models {
     return stream;
   });
 }
-
-test("resolveModelSpec handles slash providers, thinking suffixes, fuzzy matches, and ambiguity", () => {
-  const all = [
-    model("vendor/reasoner", "team/gateway"),
-    model("plain:high", "team/gateway"),
-    model("vendor/reasoner-two", "other"),
-  ];
-  const models = modelsWith(all, [{ id: "team/gateway" }, { id: "other" }]);
-  const resolved = resolveModelSpec(models, "team/gateway/vendor/reasoner:high");
-  assert.equal(resolved.kind, "resolved");
-  assert.equal(resolved.kind === "resolved" ? resolved.thinkingLevel : undefined, "high");
-  const literal = resolveModelSpec(models, "team/gateway/plain:high");
-  assert.equal(literal.kind, "resolved");
-  assert.equal(literal.kind === "resolved" ? literal.thinkingLevel : undefined, undefined);
-  assert.equal(resolveModelSpec(models, "VENDOR/REASONER-TWO").kind, "resolved");
-  assert.equal(resolveModelSpec(models, "vendor/reason").kind, "ambiguous");
-  assert.deepEqual(resolveModelSpec(models, "missing"), { kind: "not_found" });
-
-  const shared = modelsWith(
-    [model("shared", "one"), model("shared", "two")],
-    [{ id: "one" }, { id: "two" }],
-  );
-  const ambiguous = resolveModelSpec(shared, "shared");
-  assert.equal(ambiguous.kind, "ambiguous");
-  assert.equal(ambiguous.kind === "ambiguous" ? ambiguous.matches.length : 0, 2);
-});

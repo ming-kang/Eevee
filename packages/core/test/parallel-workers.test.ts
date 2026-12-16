@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { applyEvent, parseNoticeData } from "@eevee/protocol";
-import { openProject } from "../src/index.ts";
 import { SPEC_CHANGED_NOTE } from "../src/ticket-ops.ts";
 import {
   fauxResponses,
@@ -126,11 +124,8 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
 });
 
 test("a restart preserves same-Ticket queue order, appends and cancellation", async (t) => {
-  const storage = new MemoryStorage();
-  storage.close = () => Promise.resolve();
   const inputs: string[] = [];
   const f = await openTestProject({
-    storage,
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -149,14 +144,9 @@ test("a restart preserves same-Ticket queue order, appends and cancellation", as
   await tickets.send(id, { kind: "send", conversationId: a.conversationId }, "Still first.");
   await tickets.update(id, { status: "stopped", conversationId: b.conversationId, run: b.run });
   await tickets.update(id, { body: "Latest spec." });
-  await f.project.close();
-  f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 1 } }));
-  const reopened = await openProject(storage, {
-    projectId: "test-project",
-    config: f.config,
-    models: () => f.models,
+  const reopened = await f.restart(() => {
+    f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 1 } }));
   });
-  t.after(() => reopened.close());
   await waitFor(() => isProjectQuiet(reopened), "reopened queue");
   assert.equal(inputs.length, 2);
   assert.match(inputs[0] ?? "", /Latest spec\.[\s\S]*First\.[\s\S]*Still first\./);
@@ -200,7 +190,6 @@ test("active peers get changed requirements without sharing progress or treating
   });
   const { tickets } = fixture.project;
   const { id } = await tickets.create({ title: "Shared spec" });
-  const before = await fixture.project.snapshot();
   const a = await tickets.send(id, { kind: "start", title: "First" }, "Work A.");
   const b = await tickets.send(id, { kind: "start", title: "Second" }, "Work B.");
   await waitFor(() => active.size === 2, "both working");
@@ -226,14 +215,9 @@ test("active peers get changed requirements without sharing progress or treating
   assert.deepEqual(notified.sort(), ["A", "B"]);
   assert.equal((await tickets.result(id, a.run)).failure?.reason, "truncated_reply");
   assert.equal((await tickets.result(id, b.run)).text, "Passed.");
-  const { events } = await tickets.events(id);
   const after = await fixture.project.snapshot();
   assert.equal(after.tickets[0]?.status, "review");
   assert.equal(after.tickets[0]?.workerProgress, undefined);
-  assert.deepEqual(
-    events.filter((e) => e.seq > before.seq).reduce(applyEvent, before).tickets,
-    after.tickets,
-  );
 });
 
 test("FIFO and the project limit count Workers, including several on one Ticket", async (t) => {

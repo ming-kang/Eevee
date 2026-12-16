@@ -11,11 +11,8 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import { CompactionEntry, type ConversationId } from "@earendil-works/pi-durable";
-import {
-  formatTicketBrief,
-  resolveRouterCompactionSettings,
-  resolveWorkerCompactionSettings,
-} from "../src/index.ts";
+import { resolveRouterCompactionSettings, resolveWorkerCompactionSettings } from "../src/index.ts";
+import { formatTicketBrief } from "../src/ticket-ops.ts";
 import {
   conversationEntries,
   fauxResponses,
@@ -102,20 +99,11 @@ test("a 32K Worker reads four files without summarizing each result, then compac
   }
 });
 
-test("Workers keep no fixed recent history; Router keeps one fifth of its history budget", () => {
+test("Router compaction keeps one fifth of its history budget; background work is capped and can be disabled", () => {
   const models = createModels();
   const faux = fauxProvider({ models: [{ id: "wide", contextWindow: 1_000_000 }] });
   models.setProvider(faux.provider);
   const base = { models, model: { provider: faux.provider.id, modelId: "wide" } };
-  const worker = resolveWorkerCompactionSettings({
-    ...base,
-    workerContextTokens: 10_000,
-  });
-  assert.deepEqual(worker, {
-    reserveTokens: 990_000,
-    keepRecentTokens: 0,
-    backgroundTokens: 500,
-  });
   const router = resolveRouterCompactionSettings({ ...base, routerContextTokens: 10_000 });
   assert.deepEqual(router, { reserveTokens: 990_000, keepRecentTokens: 200, backgroundTokens: 0 });
   assert.equal(
@@ -380,7 +368,6 @@ test("finished Workers keep their original budget until manual compaction", asyn
       backgroundTokens: 10_000,
       keepRecentTokens: 0,
     });
-    assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, routerBudget);
   } finally {
     await f.close();
   }

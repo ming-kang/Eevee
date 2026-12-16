@@ -25,18 +25,16 @@ export const API_PREFIX = "/api" as const;
 export const ActorSchema = oneOf(["user", "router"]);
 export type Actor = Static<typeof ActorSchema>;
 
-export const WORKER_TITLE_MAX_CHARS = 120;
+const WORKER_TITLE_MAX_CHARS = 120;
 export const WorkerTitleSchema = str({
   minLength: 1,
   maxLength: WORKER_TITLE_MAX_CHARS,
   pattern: "^.*\\S.*$",
   description: "Short Worker title shown on the board and report index.",
 });
-export type WorkerTitle = Static<typeof WorkerTitleSchema>;
 
 export const WORKER_HISTORIES = ["own", "ticket"] as const;
 export const WorkerHistorySchema = oneOf(WORKER_HISTORIES);
-export type WorkerHistory = Static<typeof WorkerHistorySchema>;
 
 export const ProjectIdSchema = str({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" });
 export type ProjectId = Static<typeof ProjectIdSchema>;
@@ -48,9 +46,8 @@ export const EntryRefSchema = obj({
   conversationId: int({ minimum: 1 }),
   entryId: int({ minimum: 1 }),
 });
-export type EntryRef = Static<typeof EntryRefSchema>;
 
-export const RevisionSchema = int({ minimum: 1 });
+const RevisionSchema = int({ minimum: 1 });
 
 export const DeleteRequestSchema = obj({ expectedRevision: opt(RevisionSchema) });
 export type DeleteRequest = Static<typeof DeleteRequestSchema>;
@@ -59,10 +56,8 @@ export const InboxIdSchema = str({ pattern: "^inb-[1-9][0-9]*$" });
 export type InboxId = Static<typeof InboxIdSchema>;
 
 export const InboxKindSchema = oneOf(["question", "review", "failure"]);
-export type InboxKind = Static<typeof InboxKindSchema>;
 
 export const InboxStatusSchema = oneOf(["pending", "answered", "dismissed"]);
-export type InboxStatus = Static<typeof InboxStatusSchema>;
 
 export const RouterActivitySchema = oneOf(["idle", "running", "failed"]);
 export type RouterActivity = Static<typeof RouterActivitySchema>;
@@ -120,7 +115,7 @@ export const ModelSlotsPatchSchema = obj({
 });
 export type ModelSlotsPatch = Static<typeof ModelSlotsPatchSchema>;
 
-export const UsageCostSchema = obj({
+const UsageCostSchema = obj({
   input: num({ minimum: 0 }),
   output: num({ minimum: 0 }),
   cacheRead: num({ minimum: 0 }),
@@ -128,9 +123,8 @@ export const UsageCostSchema = obj({
   total: num({ minimum: 0 }),
   totalFromProvider: opt(bool()),
 });
-export type UsageCostPayload = Static<typeof UsageCostSchema>;
 
-export const UsageMetricsSchema = obj({
+const UsageMetricsSchema = obj({
   input: num({ minimum: 0 }),
   output: num({ minimum: 0 }),
   cacheRead: num({ minimum: 0 }),
@@ -140,7 +134,6 @@ export const UsageMetricsSchema = obj({
   totalTokens: num({ minimum: 0 }),
   cost: UsageCostSchema,
 });
-export type UsageMetricsPayload = Static<typeof UsageMetricsSchema>;
 
 export const UsageStateSchema = obj({
   models: map(UsageMetricsSchema),
@@ -187,7 +180,7 @@ export const ReadinessAreaSchema = oneOf([
 ]);
 export type ReadinessArea = Static<typeof ReadinessAreaSchema>;
 
-export const ReadinessIssueSchema = obj({
+const ReadinessIssueSchema = obj({
   code: str({ minLength: 1 }),
   message: str({ minLength: 1 }),
   area: ReadinessAreaSchema,

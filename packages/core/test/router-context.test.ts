@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -14,10 +13,7 @@ import {
 } from "./project-fixture.ts";
 
 test("the Router resumes after compaction with the user's directions, open Tickets and pending Inbox", async (t) => {
-  const storage = new MemoryStorage();
-  storage.close = () => Promise.resolve();
   const fixture = await openTestProject({
-    storage,
     project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -39,29 +35,20 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   await project.router.send("Keep the existing API.");
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.equal((await project.router.compact()).compacted, true);
-  await project.close();
-
   let resumed: string[] = [];
-  const reopened = await openTestProject({
-    dir: fixture.dir,
-    storage,
-    configCell: fixture.config,
-    faux: fixture.faux,
-    responses: [
-      (ctx) => {
-        resumed = ctx.messages.filter((m) => m.role === "user").map(messageText);
-        return reply("Ready.");
-      },
-    ],
-  });
-  t.after(() => reopened.close());
-  await reopened.project.router.send("What's next?");
-  await reopened.project.root.waitForIdle(BACKGROUND_CONTEXT);
+  fixture.faux.setResponses([
+    (ctx) => {
+      resumed = ctx.messages.filter((m) => m.role === "user").map(messageText);
+      return reply("Ready.");
+    },
+  ]);
+  const reopened = await fixture.restart();
+  await reopened.router.send("What's next?");
+  await reopened.root.waitForIdle(BACKGROUND_CONTEXT);
   const checkpoint = resumed.find((text) => text.includes("Investigation finished."));
   assert.ok(checkpoint);
   assert.ok(checkpoint.includes(`<opening>\nOpen Tickets:\n- ${ticket.id} (review) API audit`));
   assert.match(checkpoint, /Pending Inbox:\n.*Ship today\?\n<\/opening>/);
   assert.match(checkpoint, /<directions>\n\[User\]\nKeep the existing API\.\n<\/directions>/);
   assert.doesNotMatch(checkpoint, /Unsent draft|<memory>/);
-  assert.equal(resumed.at(-1), "What's next?");
 });

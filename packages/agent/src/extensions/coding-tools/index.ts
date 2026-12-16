@@ -11,15 +11,13 @@ import {
   type PowerShellToolOptions,
 } from "@earendil-works/pi-durable/tools";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
+import { AGENT_EXTENSIONS } from "../index.ts";
 import { findTool } from "./find.ts";
 import { grepTool } from "./grep.ts";
 import { lsTool } from "./ls.ts";
 import { createWriteGuard } from "./write-guard.ts";
 
-export const CODING_TOOLS_EXTENSION = "eevee.coding-tools";
-export const READONLY_TOOLS_EXTENSION = "eevee.readonly-tools";
-
-export type CodingToolsOptions = {
+type CodingToolsOptions = {
   readonly images?: ImageProcessor;
   readonly bash?: BashToolOptions;
   readonly powerShell?: boolean | PowerShellToolOptions;
@@ -37,23 +35,13 @@ function lazyPhotonImages(): ImageProcessor {
   };
 }
 
-function readTool(images: ImageProcessor | undefined, guard?: ReturnType<typeof createWriteGuard>) {
-  const read = createReadTool({ images: images ?? lazyPhotonImages() });
-  return withToolPromptMeta(guard?.read(read) ?? read, {
+export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
+  const guard = createWriteGuard();
+  const read = createReadTool({ images: options.images ?? lazyPhotonImages() });
+  const readTool = withToolPromptMeta(guard.read(read), {
     promptSnippet: "Read file contents",
     promptGuidelines: ["Use read for file contents, with offset and limit for large files."],
   });
-}
-
-export function createReadonlyToolsExtension(options?: { images?: ImageProcessor }) {
-  return defineExtension({
-    name: READONLY_TOOLS_EXTENSION,
-    tools: [readTool(options?.images), lsTool, findTool, grepTool],
-  });
-}
-
-export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
-  const guard = createWriteGuard();
   const writeTool = withToolPromptMeta(guard.write(createWriteTool()), {
     promptSnippet: "Create or overwrite files",
     promptGuidelines: ["Use write for new files or complete rewrites of files you have read."],
@@ -71,12 +59,7 @@ export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
       "Use bash for builds, tests, and system commands. Quote paths with spaces, prefer non-interactive commands, and use POSIX shell syntax (/dev/null, not NUL or $null).",
     ],
   });
-  const tools: ToolRegistration[] = [
-    readTool(options.images, guard),
-    writeTool,
-    editTool,
-    bashTool,
-  ];
+  const tools: ToolRegistration[] = [readTool, writeTool, editTool, bashTool];
   if (options.powerShell !== undefined && options.powerShell !== false) {
     const powerShellTool = withToolPromptMeta(
       createPowerShellTool(options.powerShell === true ? {} : options.powerShell) as never,
@@ -92,11 +75,10 @@ export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
   }
   if (options.searchTools === true) tools.push(lsTool, findTool, grepTool);
   return defineExtension({
-    name: CODING_TOOLS_EXTENSION,
+    name: AGENT_EXTENSIONS.codingTools,
     tools,
     hooks: [guard.hook],
   });
 }
 
-export { matchGlob, walkFiles } from "./listings.ts";
 export { findTool, grepTool, lsTool };

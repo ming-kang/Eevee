@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxProvider, fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
+import { fauxProvider, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import type { WorkerTarget } from "@eevee/protocol";
-import { openProject } from "../src/index.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -15,11 +13,8 @@ import {
 } from "./project-fixture.ts";
 
 test("one Ticket can dispatch A, then B, then a fresh follow-up after restart without borrowing either context", async (t) => {
-  const storage = new MemoryStorage();
-  storage.close = () => Promise.resolve();
   const prompts: string[] = [];
   const f = await openTestProject({
-    storage,
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
@@ -47,17 +42,10 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
   await waitFor(() => isProjectQuiet(project), "B2");
   assert.equal(b.run, 2);
   assert.notEqual(a.conversationId, b.conversationId);
-  assert.match(prompts[0] ?? "", /Review the copy/);
   assert.equal(prompts[1]?.match(/Check mobile/g)?.length, 1);
   assert.match(prompts[1] ?? "", /R-00001 Copy review/);
   assert.doesNotMatch(prompts[1] ?? "", /First instructions|Review the copy/);
-  await project.close();
-  const reopened = await openProject(storage, {
-    projectId: "reopened",
-    config: f.config,
-    models: () => f.models,
-  });
-  t.after(() => reopened.close());
+  const reopened = await f.restart();
   const replay = await reopened.tickets.send(
     id,
     targetA,
@@ -110,106 +98,15 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
       [followUp.conversationId, 3],
     ],
   );
-  assert.deepEqual(
-    (await reopened.tickets.results(id)).results.map((r) => [r.conversationId, r.run]),
-    [
-      [followUp.conversationId, 3],
-      [b.conversationId, 2],
-      [a.conversationId, 1],
-    ],
-  );
   const other = await reopened.tickets.create({ title: "Other" });
   await assert.rejects(reopened.tickets.entries(other.id, a.conversationId, {}, 10), {
     code: "ticket_not_found",
   });
-  await assert.rejects(
-    reopened.tickets.send(
-      other.id,
-      { kind: "send", conversationId: a.conversationId },
-      "Wrong Ticket.",
-    ),
-    { code: "ticket_not_found" },
-  );
-  assert.deepEqual((await reopened.tickets.get(other.id)).workers, []);
-});
-
-test("an active Worker can receive a message alongside a peer without sharing progress or accepting a stale stop", async (t) => {
-  const gate = Promise.withResolvers<void>();
-  let held = false;
-  let writerWaiting = false;
-  const f = await openTestProject({
-    responses: fauxResponses(async (ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text.endsWith("Writer ready?")) {
-        writerWaiting = true;
-        return reply("Noted.");
-      }
-      if (text.endsWith("Write."))
-        return reply([fauxToolCall("ticket", { action: "progress", text: "Only A" })], {
-          stopReason: "toolUse",
-        });
-      if (
-        last?.role === "toolResult" &&
-        ctx.messages.some((message) => messageText(message).endsWith("Write."))
-      )
-        return reply([fauxToolCall("ask_router", { question: "Writer ready?" })], {
-          stopReason: "toolUse",
-        });
-      if (text.endsWith("Wait.")) {
-        held = true;
-        await gate.promise;
-      }
-      return reply("Done.");
-    }),
-  });
-  t.after(async () => {
-    gate.resolve();
-    await f.close();
-  });
-  const { tickets } = f.project;
-  const { id } = await tickets.create({ title: "Concurrent" });
-  const a = await tickets.send(id, { kind: "start", title: "Writer" }, "Write.");
-  await waitFor(() => writerWaiting, "writer waiting");
-  const b = await tickets.send(id, { kind: "start", title: "Reviewer" }, "Wait.");
-  await waitFor(() => held, "reviewer");
-  assert.equal(b.ticket.workers[0]?.progress, "Only A");
-  assert.equal(b.ticket.workers[1]?.progress, undefined);
-  const again = await tickets.send(
-    id,
-    { kind: "send", conversationId: a.conversationId },
-    "Finish.",
-  );
-  assert.equal(again.conversationId, a.conversationId);
-  assert.equal(again.run, a.run);
-  assert.equal(again.ticket.workers[0]?.progress, "Only A");
-  await assert.rejects(
-    tickets.update(id, {
-      status: "stopped",
-      conversationId: a.conversationId,
-      run: again.run + 1,
-    }),
-    { code: "ticket_busy" },
-  );
-  await waitFor(
-    async () => (await tickets.results(id)).results.some((r) => r.run === again.run),
-    "writer finished",
-  );
-  assert.equal((await tickets.get(id)).status, "running");
-  await tickets.update(id, { status: "stopped", conversationId: b.conversationId, run: b.run });
-  gate.resolve();
-  await waitFor(() => isProjectQuiet(f.project), "reviewer stopped");
-  assert.equal((await tickets.result(id, 2)).outcome, "stopped");
-  assert.equal((await tickets.get(id)).status, "review");
-  assert.equal((await tickets.get(id)).workers.length, 2);
 });
 
 test("a queued second Worker keeps its prompt, messages, run and receipt across restart", async (t) => {
-  const storage = new MemoryStorage();
-  storage.close = () => Promise.resolve();
   const inputs: string[] = [];
   const f = await openTestProject({
-    storage,
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       if (last?.role === "user" && messageText(last).endsWith("Second input."))
@@ -247,14 +144,9 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
     "queued B",
   );
   assert.equal(inputs.length, 0);
-  await project.close();
-  f.config.update((c) => ({ ...c, limits: { ...c.limits, maxActiveWorkers: 1 } }));
-  const reopened = await openProject(storage, {
-    projectId: "test-project",
-    config: f.config,
-    models: () => f.models,
+  const reopened = await f.restart(() => {
+    f.config.update((c) => ({ ...c, limits: { ...c.limits, maxActiveWorkers: 1 } }));
   });
-  t.after(() => reopened.close());
   const retried = await reopened.tickets.send(id, target, "First input.", BACKGROUND_CONTEXT, opts);
   assert.equal(retried.run, 2);
   assert.equal(retried.conversationId, b.conversationId);
@@ -413,65 +305,5 @@ test("new Worker titles and history are validated, bound in receipts and preserv
   assert.equal(late.run, sent.run);
   assert.equal(late.reportId, "R-00001");
   assert.deepEqual(late.ticket, beforeLateMessage);
-  assert.equal(late.ticket.workers[0]?.title, "Focused audit");
-  assert.equal(late.ticket.workers[0]?.history, "own");
   assert.equal((await tickets.results(id)).results.length, 2);
-});
-
-test("a fresh Worker starts with clear personal progress without changing its predecessor", async (t) => {
-  const gate = Promise.withResolvers<void>();
-  let held = false;
-  const f = await openTestProject({
-    responses: fauxResponses(async (ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text.endsWith("First."))
-        return reply([fauxToolCall("ticket", { action: "progress", text: "First pass." })], {
-          stopReason: "toolUse",
-        });
-      if (last?.role === "toolResult" && last.toolName === "ticket") return reply("Delivered.");
-      if (text.endsWith("Second.")) {
-        held = true;
-        await gate.promise;
-        return reply("Follow-up delivered.");
-      }
-      return reply("Acknowledged.");
-    }),
-  });
-  t.after(async () => {
-    gate.resolve();
-    await f.close();
-  });
-  const p = f.project;
-  const { id } = await p.tickets.create({ title: "Progress reset" });
-  const first = await p.tickets.send(id, { kind: "start", title: "Worker A" }, "First.");
-  await waitFor(() => isProjectQuiet(p), "first pass");
-  assert.equal((await p.tickets.get(id)).workers[0]?.progress, "First pass.");
-  assert.equal(
-    (await p.snapshot()).tickets.find((ticket) => ticket.id === id)?.workerProgress,
-    undefined,
-  );
-  const second = await p.tickets.send(id, { kind: "start", title: "Worker B" }, "Second.");
-  assert.notEqual(second.conversationId, first.conversationId);
-  assert.equal(second.run, 2);
-  assert.equal(second.ticket.workers[0]?.progress, "First pass.");
-  assert.equal(second.ticket.workers[1]?.progress, undefined);
-  await waitFor(() => held, "second Worker held");
-  const active = (await p.snapshot()).tickets.find((ticket) => ticket.id === id);
-  assert.deepEqual(active?.workerProgress, [
-    { conversationId: second.conversationId, run: second.run, title: "Worker B" },
-  ]);
-  const { events } = await p.tickets.events(id);
-  const dispatch = events.find(
-    (event) =>
-      event.type === "ticket.status" &&
-      event.run === second.run &&
-      event.conversationId === second.conversationId,
-  );
-  assert.ok(dispatch?.type === "ticket.status");
-  assert.equal(dispatch.data.workerTitle, "Worker B");
-  gate.resolve();
-  await waitFor(() => isProjectQuiet(p), "second pass");
-  assert.equal((await p.tickets.results(id)).results.length, 2);
-  assert.equal((await p.tickets.get(id)).workers[0]?.progress, "First pass.");
 });

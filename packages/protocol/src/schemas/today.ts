@@ -12,17 +12,15 @@ import {
 } from "@earendil-works/pi-schema";
 
 export const TodayDateSchema = str({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" });
-export type TodayDate = Static<typeof TodayDateSchema>;
 
-export const TodayRevisionSchema = int({ minimum: 0 });
+const TodayRevisionSchema = int({ minimum: 0 });
 
-export const TodayNodeIdSchema = str({ pattern: "^n-[a-z0-9]{8}$" });
-export type TodayNodeId = Static<typeof TodayNodeIdSchema>;
+const TodayNodeIdSchema = str({ pattern: "^n-[a-z0-9]{8}$" });
 
 export const TodayTodoStateSchema = oneOf(["todo", "done"]);
 export type TodayTodoState = Static<typeof TodayTodoStateSchema>;
 
-export const TodayNodeSchema = obj({
+const TodayNodeSchema = obj({
   id: TodayNodeIdSchema,
   parentId: opt(TodayNodeIdSchema),
   text: str(),
@@ -31,7 +29,7 @@ export const TodayNodeSchema = obj({
 });
 export type TodayNode = Static<typeof TodayNodeSchema>;
 
-export const TodayPageSchema = obj({
+const TodayPageSchema = obj({
   date: TodayDateSchema,
   nodes: arr(TodayNodeSchema),
   revision: TodayRevisionSchema,
@@ -69,7 +67,7 @@ export type TodayPageResponse = Static<typeof TodayPageResponseSchema>;
 export const ListTodayResponseSchema = obj({ pages: arr(TodaySummarySchema) });
 export type ListTodayResponse = Static<typeof ListTodayResponseSchema>;
 
-export const TodaySearchMatchSchema = obj({ date: TodayDateSchema, node: TodayNodeSchema });
+const TodaySearchMatchSchema = obj({ date: TodayDateSchema, node: TodayNodeSchema });
 export type TodaySearchMatch = Static<typeof TodaySearchMatchSchema>;
 
 export const SearchTodayResponseSchema = obj({ matches: arr(TodaySearchMatchSchema) });

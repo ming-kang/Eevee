@@ -3,7 +3,7 @@ import { TaskShellSchema } from "./common.ts";
 import { parseOptionalWithSchema } from "./conversation-docs.ts";
 import { InboxItemSchema } from "./inbox.ts";
 
-export const GrepMatchDetailSchema = obj({
+const GrepMatchDetailSchema = obj({
   file: str(),
   line: int({ minimum: 1 }),
   text: str(),
@@ -11,7 +11,7 @@ export const GrepMatchDetailSchema = obj({
 });
 export type GrepMatchDetail = Static<typeof GrepMatchDetailSchema>;
 
-export const GrepToolDetailsSchema = obj(
+const GrepToolDetailsSchema = obj(
   {
     kind: lit("grep"),
     matches: arr(GrepMatchDetailSchema),
@@ -23,7 +23,7 @@ export const GrepToolDetailsSchema = obj(
 );
 export type GrepToolDetails = Static<typeof GrepToolDetailsSchema>;
 
-export const ShellToolDetailsSchema = obj(
+const ShellToolDetailsSchema = obj(
   {
     kind: lit("shell"),
     shell: TaskShellSchema,
@@ -41,7 +41,7 @@ export const ShellToolDetailsSchema = obj(
 );
 export type ShellToolDetails = Static<typeof ShellToolDetailsSchema>;
 
-export const AskUserToolDetailsSchema = obj(
+const AskUserToolDetailsSchema = obj(
   {
     kind: lit("ask_user"),
     item: InboxItemSchema,

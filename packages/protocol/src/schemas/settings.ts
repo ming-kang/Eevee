@@ -23,7 +23,7 @@ import { ModelsConfigInputSchema } from "./models.ts";
 import { ModelProfilesDocumentSchema } from "./providers.ts";
 import { SkillPolicyMapSchema } from "./skills.ts";
 
-export const NetworkProxySchema = obj({
+const NetworkProxySchema = obj({
   url: str({ minLength: 1 }),
   noProxy: opt(str()),
 });

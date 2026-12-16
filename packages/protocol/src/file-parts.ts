@@ -31,13 +31,6 @@ export function parseFilePart(text: string): FilePartRef | undefined {
   };
 }
 
-export function filePartInner(text: string): string | undefined {
-  const match = FILE_PART_HEAD.exec(text);
-  if (match === null || !text.endsWith("</file>")) return undefined;
-  const inner = text.slice(match[0].length, -"</file>".length);
-  return inner.startsWith("\n") && inner.endsWith("\n") ? inner.slice(1, -1) : inner;
-}
-
 export function filePartText(part: FilePartSource): string {
   const path = part.path === undefined ? "" : ` path="${cleanAttr(part.path)}"`;
   const head = `<file name="${cleanAttr(part.name)}"${path} type="${cleanAttr(part.mimeType)}" size="${part.size}">`;

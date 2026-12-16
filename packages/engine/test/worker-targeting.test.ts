@@ -6,20 +6,8 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import type { SendTicketRequest } from "@eevee/protocol";
-import {
-  type ConversationStreamEvent,
-  EeveeApiError,
-  type EeveeClient,
-  type TaskOwner,
-} from "@eevee/protocol/client";
-import { lastMessage, messageText, waitFor, withTestEngine } from "./helpers.ts";
-
-function isApiError(status: number, code?: string): (error: unknown) => boolean {
-  return (error) =>
-    error instanceof EeveeApiError &&
-    error.status === status &&
-    (code === undefined || error.error.code === code);
-}
+import type { ConversationStreamEvent, EeveeClient, TaskOwner } from "@eevee/protocol/client";
+import { apiError, lastMessage, messageText, waitFor, withTestEngine } from "./helpers.ts";
 
 test("Ticket-level messages address the Router, preserve the reference on retry and never dispatch a Worker", async () => {
   const inputs: string[] = [];
@@ -45,7 +33,7 @@ test("Ticket-level messages address the Router, preserve the reference on retry 
       assert.equal(replay.deduplicated, true);
       await assert.rejects(
         client.sendRouterMessage(id, { ...message, ticket: { ticketId: "tk-aaaaaaaa" } }),
-        isApiError(422, "idempotency_mismatch"),
+        apiError(422, "idempotency_mismatch"),
       );
       await assert.rejects(
         client.sendRouterMessage(id, {
@@ -53,7 +41,7 @@ test("Ticket-level messages address the Router, preserve the reference on retry 
           requestId: "missing-ticket",
           ticket: { ticketId: "tk-aaaaaaaa" },
         }),
-        isApiError(404, "ticket_not_found"),
+        apiError(404, "ticket_not_found"),
       );
       assert.deepEqual((await client.getTicket(id, ticket.id)).ticket.workers, []);
       assert.equal(inputs.length, 1);
@@ -126,7 +114,7 @@ test("identical Worker ids in two projects do not share cursors, receipts or mes
       assert.ok(page.nextCursor);
       await assert.rejects(
         client.listTicketRunEntries(...b, { limit: 1, cursor: page.nextCursor }),
-        isApiError(400, "invalid_query"),
+        apiError(400, "invalid_query"),
       );
       const text = await readAllEntries(client, ...b);
       assert.match(text, /Only in Bob/);
@@ -290,14 +278,14 @@ test("HTTP Worker start/send preserve bindings, retries, streams, cursors, tasks
             ...aInput,
             target: { kind: "send", conversationId: bId },
           }),
-          isApiError(422, "idempotency_mismatch"),
+          apiError(422, "idempotency_mismatch"),
         );
         await assert.rejects(
           client.sendTicket(projectId, ticketId, {
             content: "missing Worker",
             target: { kind: "send", conversationId: 999999 },
           }),
-          isApiError(404, "ticket_not_found"),
+          apiError(404, "ticket_not_found"),
         );
 
         const aEntries = await readAllEntries(client, projectId, ticketId, aId);
@@ -320,7 +308,7 @@ test("HTTP Worker start/send preserve bindings, retries, streams, cursors, tasks
             limit: 1,
             cursor: aFirstPage.nextCursor,
           }),
-          isApiError(400),
+          apiError(400),
         );
 
         loops.push(
@@ -350,21 +338,21 @@ test("HTTP Worker start/send preserve bindings, retries, streams, cursors, tasks
         const otherTicketId = (await client.createTicket(projectId, { title: "Other" })).ticket.id;
         await assert.rejects(
           client.listTicketRunEntries(projectId, otherTicketId, aId),
-          isApiError(404, "ticket_not_found"),
+          apiError(404, "ticket_not_found"),
         );
         await assert.rejects(
           client.sendTicket(projectId, otherTicketId, {
             content: "wrong Ticket",
             target: { kind: "send", conversationId: aId },
           }),
-          isApiError(404, "ticket_not_found"),
+          apiError(404, "ticket_not_found"),
         );
         await assert.rejects(
           async () => {
             for await (const _event of client.streamTicketRun(projectId, otherTicketId, aId)) {
             }
           },
-          isApiError(404, "ticket_not_found"),
+          apiError(404, "ticket_not_found"),
         );
 
         const aOwner = owner(ticketId, cId);
@@ -382,18 +370,18 @@ test("HTTP Worker start/send preserve bindings, retries, streams, cursors, tasks
         );
         await assert.rejects(
           client.readTask(projectId, bOwner, "task-1"),
-          isApiError(404, "task_not_found"),
+          apiError(404, "task_not_found"),
         );
         await assert.rejects(
           client.killTask(projectId, bOwner, "task-1"),
-          isApiError(404, "task_not_found"),
+          apiError(404, "task_not_found"),
         );
         await assert.rejects(
           async () => {
             for await (const _event of client.streamTask(projectId, bOwner, "task-1")) {
             }
           },
-          isApiError(404, "task_not_found"),
+          apiError(404, "task_not_found"),
         );
 
         const a4 = await client.sendTicket(projectId, ticketId, {
@@ -410,7 +398,7 @@ test("HTTP Worker start/send preserve bindings, retries, streams, cursors, tasks
               status: "stopped",
               conversationId: dId,
             } as never),
-            isApiError(400, "invalid_request"),
+            apiError(400, "invalid_request"),
           );
           await assert.rejects(
             client.updateTicket(projectId, ticketId, {
@@ -418,7 +406,7 @@ test("HTTP Worker start/send preserve bindings, retries, streams, cursors, tasks
               conversationId: dId,
               run: a3.run,
             }),
-            isApiError(409, "ticket_busy"),
+            apiError(409, "ticket_busy"),
           );
           await assert.rejects(
             client.updateTicket(projectId, ticketId, {
@@ -426,7 +414,7 @@ test("HTTP Worker start/send preserve bindings, retries, streams, cursors, tasks
               conversationId: bId,
               run: b2.run,
             }),
-            isApiError(409, "ticket_busy"),
+            apiError(409, "ticket_busy"),
           );
           assert.equal(
             (

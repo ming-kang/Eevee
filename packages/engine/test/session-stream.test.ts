@@ -113,10 +113,7 @@ test("KeyedSerialQueue serializes same-key tasks across failures and runs distin
     return 3;
   });
 
-  let releaseSlow!: () => void;
-  const slowGate = new Promise<void>((resolve) => {
-    releaseSlow = resolve;
-  });
+  const { promise: slowGate, resolve: releaseSlow } = Promise.withResolvers<void>();
   const slow = queue.enqueue("b", async () => {
     events.push("start:b");
     await slowGate;
@@ -149,7 +146,7 @@ test("KeyedSerialQueue serializes same-key tasks across failures and runs distin
   assert.equal(events.includes("end:b"), true);
 });
 
-test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized starts, cancelWhere, and close", async () => {
+test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized starts, and close", async () => {
   type TestSession = ManagedSessionEntry<string> & {
     readonly scope: string;
     cancelled: boolean;
@@ -159,10 +156,7 @@ test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized s
   const registry = new KeyedSessionRegistry<TestSession, string>({ retentionMs: 25 });
   const events: string[] = [];
 
-  let resolveGate!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    resolveGate = resolve;
-  });
+  const { promise: gate, resolve: resolveGate } = Promise.withResolvers<void>();
 
   const makeSession = (
     sessionId: string,
@@ -170,10 +164,7 @@ test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized s
     opts?: { autoComplete?: boolean },
   ): TestSession => {
     const stream = registry.createStream(() => sessionId);
-    let resolveDone!: () => void;
-    const done = new Promise<void>((resolve) => {
-      resolveDone = resolve;
-    });
+    const { promise: done, resolve: resolveDone } = Promise.withResolvers<void>();
     stream.track(done);
     const entry: TestSession = {
       sessionId,
@@ -246,25 +237,10 @@ test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized s
     /expired/,
   );
 
-  await registry.cancelWhere(
-    (entry) => entry.sessionId === "s1",
-    (entry) => {
-      entry.cancelled = true;
-      entry.finish("cancelled");
-    },
-  );
-  assert.equal(s1.cancelled, true);
-  assert.equal(s2.cancelled, false);
-  assert.equal(sOther.cancelled, false);
+  s1.finish("complete");
 
-  let enteredClosingStart!: () => void;
-  const entered = new Promise<void>((resolve) => {
-    enteredClosingStart = resolve;
-  });
-  let releaseClosingStart!: () => void;
-  const closingStartGate = new Promise<void>((resolve) => {
-    releaseClosingStart = resolve;
-  });
+  const { promise: entered, resolve: enteredClosingStart } = Promise.withResolvers<void>();
+  const { promise: closingStartGate, resolve: releaseClosingStart } = Promise.withResolvers<void>();
   const inFlightStart = registry.start("key-c", async () => {
     enteredClosingStart();
     await closingStartGate;
@@ -286,6 +262,7 @@ test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized s
     (err: unknown) =>
       err instanceof EngineError && err.status === 503 && err.code === "engine_closed",
   );
+  assert.equal(s1.cancelled, false);
   assert.equal(s2.cancelled, true);
   assert.equal(sOther.cancelled, true);
   assert.equal(inflight.cancelled, true);

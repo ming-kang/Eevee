@@ -25,7 +25,7 @@ export const McpServerStatusSchema = oneOf([
   "disabled",
   "closed",
 ]);
-export type McpServerStatusPayload = Static<typeof McpServerStatusSchema>;
+type McpServerStatusPayload = Static<typeof McpServerStatusSchema>;
 export type McpServerStatus = McpServerStatusPayload;
 
 export const MCP_EXPOSURES = ["direct", "deferred", "hidden"] as const;
@@ -33,7 +33,7 @@ export const MCP_EXPOSURES = ["direct", "deferred", "hidden"] as const;
 export const McpExposureSchema = oneOf(MCP_EXPOSURES);
 export type McpExposure = Static<typeof McpExposureSchema>;
 
-export const McpServerRolesSchema = obj({
+const McpServerRolesSchema = obj({
   router: bool(),
   worker: bool(),
 });
@@ -49,16 +49,15 @@ export const McpServerRolesPatchSchema = obj({
   router: opt(nullable(bool())),
   worker: opt(nullable(bool())),
 });
-export type McpServerRolesPatch = Static<typeof McpServerRolesPatchSchema>;
 
-export const McpServerToolSummarySchema = obj({
+const McpServerToolSummarySchema = obj({
   name: str(),
   description: opt(str()),
   exposure: McpExposureSchema,
 });
 export type McpServerToolSummary = Static<typeof McpServerToolSummarySchema>;
 
-export const McpServerSnapshotSchema = obj({
+const McpServerSnapshotSchema = obj({
   name: str({ minLength: 1 }),
   status: McpServerStatusSchema,
   enabled: bool(),
@@ -95,7 +94,6 @@ export const McpStdioServerConfigSchema = obj({
   env: opt(map(str())),
   cwd: opt(str()),
 });
-export type McpStdioServerConfigPayload = Static<typeof McpStdioServerConfigSchema>;
 
 export const McpHttpServerConfigSchema = obj({
   ...MCP_CONFIG_BASE_FIELDS,
@@ -103,15 +101,13 @@ export const McpHttpServerConfigSchema = obj({
   url: str({ minLength: 1 }),
   headers: opt(map(str())),
 });
-export type McpHttpServerConfigPayload = Static<typeof McpHttpServerConfigSchema>;
 
 export const McpServerConfigSchema = union([McpStdioServerConfigSchema, McpHttpServerConfigSchema]);
 export type McpServerConfigPayload = Static<typeof McpServerConfigSchema>;
 
-export const McpServerOverrideSchema = obj({
+const McpServerOverrideSchema = obj({
   ...MCP_CONFIG_BASE_FIELDS,
 });
-export type McpServerOverridePayload = Static<typeof McpServerOverrideSchema>;
 
 export const McpServerEntryInputSchema = union([
   McpStdioServerConfigSchema,

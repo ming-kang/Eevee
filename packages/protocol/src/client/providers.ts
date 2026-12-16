@@ -349,5 +349,3 @@ export function createProvidersClient(transport: HttpTransport) {
     },
   };
 }
-
-export type ProvidersClient = ReturnType<typeof createProvidersClient>;

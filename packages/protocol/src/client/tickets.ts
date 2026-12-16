@@ -145,5 +145,3 @@ export function createTicketsClient(transport: HttpTransport) {
       ),
   };
 }
-
-export type TicketsClient = ReturnType<typeof createTicketsClient>;

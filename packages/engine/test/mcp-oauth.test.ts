@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { EeveeClient } from "@eevee/protocol/client";
+import { createEeveeClient } from "@eevee/protocol/client";
 import { startForegroundEngine } from "../src/index.ts";
 
 test("MCP OAuth login uses PKCE, stores credentials privately, reconnects, and logs out", async () => {
@@ -90,7 +90,7 @@ test("MCP OAuth login uses PKCE, stores credentials privately, reconnects, and l
   let foreground: Awaited<ReturnType<typeof startForegroundEngine>> | undefined;
   try {
     foreground = await startForegroundEngine({ dataDir: home, port: 0, userHomeDir: null });
-    const client = new EeveeClient({ baseUrl: foreground.url });
+    const client = createEeveeClient({ baseUrl: foreground.url });
     const mcp = client.mcp();
     const status = await mcp.upsertServer("secure", {
       config: { type: "http", url: `${origin}/mcp`, exposure: "deferred" },

@@ -13,12 +13,9 @@ import {
 } from "@earendil-works/pi-ai";
 import type { TransportSpec } from "@eevee/mcp";
 import {
-  ConfigBundleSchema,
-  McpLogsResponseSchema,
   McpStateResponseSchema,
   type PatchMcpServerRequest,
   ProjectMcpStateResponseSchema,
-  parseWithSchema,
   REDACTED_SECRET,
   SkillsListResponseSchema,
 } from "@eevee/protocol";
@@ -28,6 +25,7 @@ import { ENGINE_VERSION, Engine } from "../src/index.ts";
 import { getMcpServersRecord, KV_MCP_SERVERS } from "../src/mcp-config.ts";
 import { EngineStore } from "../src/store.ts";
 import {
+  apiError,
   FakeMcpServer,
   lastMessage,
   mcpTool,
@@ -110,8 +108,7 @@ test("Skills discovery, global & project policy overrides, config export/import,
         const projectId = (await client.createProject({ workspaces: [ws], title: "SkillsDemo" }))
           .project.id;
 
-        const globalSkills = await client.listSkills();
-        parseWithSchema(SkillsListResponseSchema, globalSkills);
+        const globalSkills = await client.skills().list();
         assert.deepEqual(
           globalSkills.skills.map((s) => [s.name, s.source, s.defaultMode, s.effectiveMode]),
           [
@@ -127,7 +124,7 @@ test("Skills discovery, global & project policy overrides, config export/import,
           projSkills.diagnostics.some((d) => d.type === "error" && d.skillName === "broken-skill"),
         );
 
-        const afterGlobal = await client.putSkillsPolicy({
+        const afterGlobal = await client.skills().putPolicy({
           policy: { "shared-skill": "disabled", "global-manual": "model" },
         });
         assert.deepEqual(afterGlobal.globalPolicy, {
@@ -139,7 +136,6 @@ test("Skills discovery, global & project policy overrides, config export/import,
           "disabled",
         );
         const exportedBundle = await client.exportConfig();
-        parseWithSchema(ConfigBundleSchema, exportedBundle);
         assert.deepEqual(exportedBundle.skillsPolicy, {
           "shared-skill": "disabled",
           "global-manual": "model",
@@ -182,10 +178,9 @@ test("Skills discovery, global & project policy overrides, config export/import,
         );
         await assert.rejects(
           client.sendRouterMessage(projectId, { text: "/skill:shared-skill retry" }),
-          (err: unknown) => err instanceof EeveeApiError && err.error.code === "skill_disabled",
+          apiError(400, "skill_disabled"),
         );
-        const clearedGlobal = await client.putSkillsPolicy({ policy: {} });
-        assert.deepEqual(clearedGlobal.globalPolicy, {});
+        await client.skills().putPolicy({ policy: {} });
         assert.equal((await client.exportConfig()).skillsPolicy, undefined);
       },
       { dir, dataDir: join(dir, "home-a"), userHomeDir: userHome, responseFactory: brain },
@@ -236,15 +231,15 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
       async ({ client, engine }) => {
         assert.ok(Date.now() - openStartedAt < 2000, "Engine.open blocked");
         await waitFor(async () => {
-          const state = await client.getMcpState();
+          const state = await client.mcp().getState();
           return (
             state.status.find((s) => s.name === "routeronly")?.status === "connected" &&
             state.status.find((s) => s.name === "workeronly")?.status === "connected"
           );
         }, "fast sibling MCP servers connected while slow stays connecting");
-        const state = await client.getMcpState();
-        parseWithSchema(McpStateResponseSchema, state);
+        const state = await client.mcp().getState();
         assert.equal(state.status.find((s) => s.name === "slow")?.status, "connecting");
+        assert.deepEqual(routerOnly.clientInfo, { name: "eevee", version: ENGINE_VERSION });
         assert.deepEqual(state.status.find((s) => s.name === "routeronly")?.roles, {
           router: true,
           worker: false,
@@ -252,18 +247,14 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
 
         routerOnly.pushLog("info", "router-logger", "hello from router MCP");
         await waitFor(async () =>
-          (await client.getMcpLogs("routeronly")).lines.some((line) =>
+          (await client.mcp().getLogs("routeronly")).lines.some((line) =>
             line.includes("router-logger: hello from router MCP"),
           ),
         );
-        const logsResp = await client.getMcpLogs("routeronly");
-        parseWithSchema(McpLogsResponseSchema, logsResp);
+        const logsResp = await client.mcp().getLogs("routeronly");
         assert.equal(logsResp.server, "routeronly");
         assert.ok(logsResp.logPath?.endsWith("mcp.log"));
-        await assert.rejects(
-          client.getMcpLogs("nonexistent"),
-          (err: unknown) => err instanceof EeveeApiError && err.status === 404,
-        );
+        await assert.rejects(client.mcp().getLogs("nonexistent"), apiError(404));
 
         const projectId = (await client.createProject({ workspaces: [ws], title: "Roles" })).project
           .id;
@@ -298,26 +289,6 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
   });
 });
 
-test("Engine MCP clients introduce themselves with the Engine version", async () => {
-  await withTempDir(async (dir) => {
-    const store = EngineStore.open(join(dir, "engine.sqlite"));
-    store.setKv(KV_MCP_SERVERS, { docs: { command: "docs-cmd" } });
-    store.close();
-    const server = new FakeMcpServer();
-    const engine = await Engine.open({
-      dataDir: dir,
-      userHomeDir: null,
-      createMcpTransport: () => server.createTransport(),
-    });
-    try {
-      await waitFor(() => server.clientInfo !== undefined, "MCP initialize");
-      assert.deepEqual(server.clientInfo, { name: "eevee", version: ENGINE_VERSION });
-    } finally {
-      await engine.close();
-    }
-  });
-});
-
 test("project-level MCP overrides, project-only server with multi-workspace roots, and reopen persistence", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
@@ -339,7 +310,7 @@ test("project-level MCP overrides, project-only server with multi-workspace root
 
     await withTestEngine(
       async ({ client, engine }) => {
-        await client.putMcpConfig({
+        await client.mcp().putConfig({
           servers: {
             shared: { command: "shared-cmd", exposure: "direct" },
             todisable: { command: "todisable-cmd", exposure: "direct" },
@@ -363,7 +334,6 @@ test("project-level MCP overrides, project-only server with multi-workspace root
             projonly: { command: "projonly-cmd", exposure: "direct" },
           },
         });
-        parseWithSchema(ProjectMcpStateResponseSchema, projState);
         assert.equal(sharedSrv.openCount, openCountBefore, "roles-only override keeps connection");
         assert.equal(projState.status.find((s) => s.name === "todisable")?.scope, "override");
         assert.equal(projState.status.find((s) => s.name === "todisable")?.status, "disabled");
@@ -375,22 +345,15 @@ test("project-level MCP overrides, project-only server with multi-workspace root
         assert.equal(afterTools.includes("mcp__todisable__disabled_tool"), false);
         assert.equal(afterTools.includes("mcp__shared__shared_tool"), false);
 
-        assert.deepEqual(await projOnlySrv.requestRoots(), {
-          roots: [
-            { uri: pathToFileURL(ws1).href, name: basename(ws1) },
-            { uri: pathToFileURL(ws2).href, name: basename(ws2) },
-          ],
+        const rootsFor = (...workspaces: string[]) => ({
+          roots: workspaces.map((ws) => ({ uri: pathToFileURL(ws).href, name: basename(ws) })),
         });
+        assert.deepEqual(await projOnlySrv.requestRoots(), rootsFor(ws1, ws2));
         const opensBeforeRoots = projOnlySrv.openCount;
         await client.updateProject(projectId, { workspaces: [ws1, ws3] });
         await waitFor(() => projOnlySrv.rootsChangedCount === 1, "project roots list_changed");
         assert.equal(projOnlySrv.openCount, opensBeforeRoots);
-        assert.deepEqual(await projOnlySrv.requestRoots(), {
-          roots: [
-            { uri: pathToFileURL(ws1).href, name: basename(ws1) },
-            { uri: pathToFileURL(ws3).href, name: basename(ws3) },
-          ],
-        });
+        assert.deepEqual(await projOnlySrv.requestRoots(), rootsFor(ws1, ws3));
       },
       { dir, dataDir: home, userHomeDir: null, createMcpTransport: factory },
     );
@@ -456,38 +419,34 @@ test("global MCP config changes propagate live to multiple open projects and sup
       await sendAndWait(p2, "warmup-2");
 
       await assert.rejects(
-        client.putMcpConfig({
+        client.mcp().putConfig({
           servers: { "foo-bar": { command: "one" }, foo_bar: { command: "two" } },
         }),
-        (err: unknown) => err instanceof EeveeApiError && err.status === 400,
+        apiError(400),
       );
-      assert.deepEqual((await client.getMcpState()).servers, {});
+      assert.deepEqual((await client.mcp().getState()).servers, {});
 
-      const added = await client.upsertMcpServer("alpha", {
+      const added = await client.mcp().upsertServer("alpha", {
         config: { command: "alpha-cmd", exposure: "direct" },
       });
-      parseWithSchema(McpStateResponseSchema, added);
       assert.equal(added.status[0]?.status, "connected");
       await sendAndWait(p1, "call-alpha-p1");
       await sendAndWait(p2, "call-alpha-p2");
       assert.equal(alphaServer.calls.length, 2);
 
-      await client.upsertMcpServer("flaky", {
+      await client.mcp().upsertServer("flaky", {
         config: { command: "flaky-cmd", exposure: "direct" },
       });
       assert.equal(
-        (await client.getMcpState()).status.find((s) => s.name === "flaky")?.status,
+        (await client.mcp().getState()).status.find((s) => s.name === "flaky")?.status,
         "failed",
       );
-      await assert.rejects(
-        client.reconnectMcp({ server: "unknown-srv" }),
-        (err: unknown) => err instanceof EeveeApiError && err.status === 404,
-      );
+      await assert.rejects(client.mcp().reconnect({ server: "unknown-srv" }), apiError(404));
       flakyServer.failInitialize = false;
-      const reconnected = await client.reconnectMcp({ server: "flaky" });
+      const reconnected = await client.mcp().reconnect({ server: "flaky" });
       assert.equal(reconnected.status.find((s) => s.name === "flaky")?.status, "connected");
 
-      await client.deleteMcpServer("alpha");
+      await client.mcp().deleteServer("alpha");
       await sendAndWait(p1, "after-delete");
       assert.equal(observedTools.at(-1)?.includes("mcp__alpha__ping"), false);
     }
@@ -504,7 +463,7 @@ test("project.env reaches project stdio MCP servers and restarts them on project
     const sharedCtx = await sharedEngine();
     const { client, engine } = sharedCtx;
     {
-      await client.upsertMcpServer("envcheck", {
+      await client.mcp().upsertServer("envcheck", {
         config: { command: "envcheck-cmd", exposure: "direct" },
       });
       seenEnvs.length = 0;
@@ -589,7 +548,7 @@ test("global MCP delete, putMcpConfig, and importConfig prune orphan project par
     const sharedCtx = await sharedEngine();
     const { client, engine } = sharedCtx;
     {
-      await client.putMcpConfig({
+      await client.mcp().putConfig({
         servers: {
           s1: { command: "s1-cmd", exposure: "direct" },
           s2: { command: "s2-cmd", exposure: "direct" },
@@ -604,14 +563,14 @@ test("global MCP delete, putMcpConfig, and importConfig prune orphan project par
           projfull: { command: "pf-cmd", exposure: "direct" },
         },
       });
-      await client.deleteMcpServer("s1");
+      await client.mcp().deleteServer("s1");
       const afterDelete = await client.mcp(projectId).getState();
       assert.equal(Object.hasOwn(afterDelete.projectServers, "s1"), false);
       assert.equal(Object.hasOwn(afterDelete.projectServers, "projfull"), true);
 
       await client.mcp(projectId).upsertServer("s2", { config: { enabled: false } });
       await client.mcp(projectId).deleteServer("projfull");
-      await client.putMcpConfig({ servers: { s3: { command: "s3-cmd", exposure: "direct" } } });
+      await client.mcp().putConfig({ servers: { s3: { command: "s3-cmd", exposure: "direct" } } });
       assert.deepEqual((await client.mcp(projectId).getState()).projectServers, {});
 
       await waitFor(async () => {
@@ -709,16 +668,6 @@ test("importConfig rolls back SQLite KV, pruned project overrides, models.json, 
     });
     try {
       await engine.settings.put({ backgroundAfterMs: 4 });
-      await engine.settings.putModelProfiles({
-        profiles: [
-          {
-            id: "orig",
-            model: { provider: "orig-p", modelId: "orig-1" },
-            description: "Original profile",
-          },
-        ],
-      });
-      await engine.skills.putPolicy({ policy: { myskill: "disabled" } });
       await engine.mcp().putConfig({
         servers: { g1: { type: "http", url: g1Url, exposure: "direct" } },
       });
@@ -812,7 +761,7 @@ test("MCP state redacts secrets by default, restores redacted writes, and PATCH 
       const projectId = (await client.createProject({ workspaces: [ws], title: "RedactMcp" }))
         .project.id;
 
-      const globalState = await client.putMcpConfig({
+      const globalState = await client.mcp().putConfig({
         servers: {
           localstdio: {
             command: "stdio-mcp",
@@ -838,7 +787,7 @@ test("MCP state redacts secrets by default, restores redacted writes, and PATCH 
       assert.equal(httpOut.headers?.["X-Public"], "plain-header");
       assert.equal(JSON.stringify(globalState).includes("global-http-secret"), false);
 
-      await client.upsertMcpServer("remotehttp", {
+      await client.mcp().upsertServer("remotehttp", {
         config: {
           type: "http",
           url: "http://127.0.0.1:9111/mcp",
@@ -849,7 +798,7 @@ test("MCP state redacts secrets by default, restores redacted writes, and PATCH 
           },
         },
       });
-      await client.putMcpConfig({
+      await client.mcp().putConfig({
         servers: {
           localstdio: {
             command: "stdio-mcp",

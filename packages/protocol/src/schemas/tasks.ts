@@ -27,17 +27,16 @@ const BACKGROUND_TASK_RECORD_PROPERTIES = {
 } as const;
 
 export const BackgroundTaskRecordSchema = obj(BACKGROUND_TASK_RECORD_PROPERTIES);
-export type BackgroundTaskRecordPayload = Static<typeof BackgroundTaskRecordSchema>;
-export type BackgroundTaskRecord = BackgroundTaskRecordPayload;
+export type BackgroundTaskRecord = Static<typeof BackgroundTaskRecordSchema>;
 
-export const ProjectTaskItemSchema = obj({
+const ProjectTaskItemSchema = obj({
   ...BACKGROUND_TASK_RECORD_PROPERTIES,
   ticketId: opt(TicketIdSchema),
   conversationId: int({ minimum: 1 }),
 });
 export type ProjectTaskItem = Static<typeof ProjectTaskItemSchema>;
 
-export const TaskOutputSliceSchema = obj({
+const TaskOutputSliceSchema = obj({
   text: str(),
   totalBytes: int({ minimum: 0 }),
   truncated: bool(),
@@ -48,14 +47,6 @@ export const TaskOutputSliceSchema = obj({
   scanTruncated: opt(bool()),
 });
 export type TaskOutputSlice = Static<typeof TaskOutputSliceSchema>;
-export const OutputSliceSchema = TaskOutputSliceSchema;
-export type OutputSlice = TaskOutputSlice;
-
-export const TaskStreamSnapshotEventSchema = obj({
-  task: BackgroundTaskRecordSchema,
-  output: OutputSliceSchema,
-});
-export type TaskStreamSnapshotEvent = Static<typeof TaskStreamSnapshotEventSchema>;
 
 export const TaskStreamChunkEventSchema = obj({
   text: str(),
@@ -64,11 +55,6 @@ export const TaskStreamChunkEventSchema = obj({
   totalBytes: int({ minimum: 0 }),
 });
 export type TaskStreamChunkEvent = Static<typeof TaskStreamChunkEventSchema>;
-
-export const TaskStreamStatusEventSchema = obj({
-  task: BackgroundTaskRecordSchema,
-});
-export type TaskStreamStatusEvent = Static<typeof TaskStreamStatusEventSchema>;
 
 export const ListProjectTasksResponseSchema = obj({
   tasks: arr(ProjectTaskItemSchema),
@@ -86,7 +72,7 @@ export const ReadTaskResponseSchema = obj({
 });
 export type ReadTaskResponse = Static<typeof ReadTaskResponseSchema>;
 
-export const KillTaskResponseSchema = obj({
+export const TaskResponseSchema = obj({
   task: BackgroundTaskRecordSchema,
 });
-export type KillTaskResponse = Static<typeof KillTaskResponseSchema>;
+export type TaskResponse = Static<typeof TaskResponseSchema>;

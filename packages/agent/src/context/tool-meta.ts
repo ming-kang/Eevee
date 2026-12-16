@@ -89,13 +89,6 @@ function resolveWithIndex(
   return mergePromptMeta(getToolPromptMeta(original), own);
 }
 
-export function resolveToolPromptMeta(
-  tool: ToolRegistration,
-  extensions?: readonly Extension[],
-): ToolPromptMeta | undefined {
-  return resolveWithIndex(tool, indexExtensionTools(extensions));
-}
-
 export function renderToolsSection(
   tools: readonly ToolRegistration[],
   extensions?: readonly Extension[],

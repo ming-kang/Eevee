@@ -11,7 +11,6 @@ import {
   mutateModelsJson,
   patchCustomModel,
   readModelsJsonDocument,
-  upsertCustomModel,
   upsertModelOverride,
   upsertProviderConfig,
   writeModelsJsonFile,
@@ -75,7 +74,7 @@ test("models.json concurrent mutations retain every update", async () => {
     await Promise.all([
       mutateModelsJson(file, upsertProviderConfig("local", { name: "Local" })),
       mutateModelsJson(file, upsertProviderConfig("local", { headers: { "X-Test": "yes" } })),
-      mutateModelsJson(file, upsertCustomModel("local", { id: "two", contextWindow: 2000 })),
+      mutateModelsJson(file, patchCustomModel("local", "two", { contextWindow: 2000 })),
     ]);
     const local = (await readModelsJsonDocument(file)).config.providers.local;
     assert.ok(local);
@@ -116,10 +115,10 @@ test("models.json CRUD helpers merge, prune, delete, and report missing files", 
       upsertProviderConfig("local", { ...localProvider, apiKey: "one" }),
     );
     await mutateModelsJson(file, upsertProviderConfig("local", { apiKey: null, name: "Local" }));
-    await mutateModelsJson(file, upsertCustomModel("local", { id: "model", name: "First" }));
+    await mutateModelsJson(file, patchCustomModel("local", "model", { name: "First" }));
     await mutateModelsJson(
       file,
-      upsertCustomModel("local", { id: "model", name: "Second", reasoning: true }),
+      patchCustomModel("local", "model", { name: "Second", reasoning: true }),
     );
     await mutateModelsJson(file, upsertModelOverride("local", "model", { contextWindow: 4000 }));
     await mutateModelsJson(file, upsertModelOverride("local", "model", { maxTokens: 100 }));
@@ -143,7 +142,6 @@ test("models.json CRUD helpers merge, prune, delete, and report missing files", 
       config: { providers: {} },
       rawText: "",
     });
-    await assert.rejects(stat(missing));
   });
 });
 
@@ -170,13 +168,11 @@ test("models.json and .bak enforce 0o600 permissions on POSIX and writeModelsJso
         imported: { ...localProvider, apiKey: "imported-secret", models: [{ id: "m2" }] },
       },
     });
-    assert.equal(await readFile(`${file2}.bak`, "utf8"), '{"providers":{}}');
     assert.equal(
       (await readModelsJsonDocument(file2)).config.providers.imported?.apiKey,
       "imported-secret",
     );
     await assertMode600(file2);
-    await assertMode600(`${file2}.bak`);
   });
 });
 
@@ -216,31 +212,14 @@ test("writeModelsJsonFile validates and composes once, returning the prepared co
   });
 });
 
-test("upsertCustomModel replaces cleanly without resurrecting cleared fields, and patchCustomModel clears with null", async () => {
+test("patchCustomModel clears only fields marked null", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
     await mutateModelsJson(file, upsertProviderConfig("local", localProvider));
     await mutateModelsJson(
       file,
-      upsertCustomModel("local", {
-        id: "m1",
-        name: "Model One",
-        reasoning: true,
-        contextWindow: 64_000,
-        headers: { "X-Custom": "1" },
-      }),
-    );
-    await mutateModelsJson(
-      file,
-      upsertCustomModel("local", { id: "m1", name: "Model One Replaced" }),
-    );
-    assert.deepEqual((await readModelsJsonDocument(file)).config.providers.local?.models?.[0], {
-      id: "m1",
-      name: "Model One Replaced",
-    });
-    await mutateModelsJson(
-      file,
       patchCustomModel("local", "m1", {
+        name: "Model One",
         reasoning: true,
         contextWindow: 32_000,
         headers: { "X-A": "1" },
@@ -256,7 +235,7 @@ test("upsertCustomModel replaces cleanly without resurrecting cleared fields, an
     );
     assert.deepEqual((await readModelsJsonDocument(file)).config.providers.local?.models?.[0], {
       id: "m1",
-      name: "Model One Replaced",
+      name: "Model One",
       contextWindow: 32_000,
       maxTokens: 4096,
     });

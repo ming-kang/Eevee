@@ -29,27 +29,9 @@ import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts
 import type { EngineStore } from "./store.ts";
 import type { WorkspaceFileIndex } from "./workspace-files.ts";
 
-export type {
-  ExportConfigOptions,
-  SettingsHandle,
-} from "./engine-config.ts";
-export type { EngineOptions } from "./engine-context.ts";
-export { EngineError, type EngineErrorOptions, StoreValidationError } from "./engine-error.ts";
-export type {
-  EngineMcpAccessor,
-  GlobalMcpHandle,
-  ProjectMcpHandle,
-  ScopedMcpHandle,
-} from "./engine-mcp.ts";
-export type { ListEntriesParams, ProjectsHandle } from "./engine-projects.ts";
-export type { ProvidersHandle } from "./engine-providers-manage.ts";
-export type { SkillsHandle } from "./engine-skills.ts";
-export {
-  type OwnedTaskStream,
-  type OwnedTaskStreamCallbacks,
-  type TaskOwner,
-  taskStatusPhase,
-} from "./engine-task-stream.ts";
+export { EngineError, StoreValidationError } from "./engine-error.ts";
+export type { ScopedMcpHandle } from "./engine-mcp.ts";
+export type { ListEntriesParams } from "./engine-projects.ts";
 export type { PoolStateEvent, ProjectFrame } from "./event-hub.ts";
 export type { OpenProjectStorage } from "./project-pool.ts";
 export type { LoginSseFrame } from "./provider-login.ts";

@@ -372,5 +372,3 @@ export function createProjectsClient(transport: HttpTransport) {
     },
   };
 }
-
-export type ProjectsClient = ReturnType<typeof createProjectsClient>;

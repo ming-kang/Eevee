@@ -20,10 +20,10 @@ export class EeveeApiError extends Error {
   }
 }
 
-export type SseRequestOptions<T = unknown> = {
+type SseRequestOptions<T> = {
   readonly signal?: AbortSignal;
   readonly headers?: Record<string, string>;
-  readonly isTerminal?: (event: T) => boolean;
+  readonly isTerminal: (event: T) => boolean;
 };
 
 export type EeveeClientOptions = {
@@ -134,11 +134,10 @@ export class HttpTransport {
   ): Promise<Static<S>> {
     const response = await this.#fetch(this.#url(path), {
       method,
-      headers: this.#headers(
-        "application/json",
-        false,
-        body === undefined ? undefined : { "Content-Type": contentType },
-      ),
+      headers: {
+        Accept: "application/json",
+        ...(body === undefined ? {} : { "Content-Type": contentType }),
+      },
       ...(body === undefined ? {} : { body }),
       ...(signal === undefined ? {} : { signal }),
     });
@@ -152,60 +151,28 @@ export class HttpTransport {
     return parseWithSchema(schema, raw, `${method} ${path} response`);
   }
 
-  async requestSse(
-    path: string,
-    signal?: AbortSignal,
-    extraHeaders?: Record<string, string>,
-  ): Promise<Response> {
-    const response = await this.#fetch(this.#url(path), {
-      method: "GET",
-      headers: this.#headers("text/event-stream", false, extraHeaders),
-      ...(signal === undefined ? {} : { signal }),
-    });
-
-    if (!response.ok) {
-      throw await this.#readApiError(response);
-    }
-    if (response.body === null) {
-      throw new Error(`Expected SSE response body from GET ${path}`);
-    }
-    return response;
-  }
-
-  async *streamSse(
-    path: string,
-    signal?: AbortSignal,
-    extraHeaders?: Record<string, string>,
-  ): AsyncGenerator<SseEvent> {
-    const response = await this.requestSse(path, signal, extraHeaders);
-    yield* parseSseStream(response.body, signal);
-  }
-
   async *streamDecodedSse<T>(
     path: string,
-    options: SseRequestOptions<T> | undefined,
+    options: SseRequestOptions<T>,
     decode: (frame: SseEvent) => T | undefined,
   ): AsyncGenerator<T> {
-    for await (const sse of this.streamSse(path, options?.signal, options?.headers)) {
+    const response = await this.#fetch(this.#url(path), {
+      method: "GET",
+      headers: { Accept: "text/event-stream", ...options.headers },
+      signal: options.signal,
+    });
+    if (!response.ok) throw await this.#readApiError(response);
+    if (response.body === null) throw new Error(`Expected SSE response body from GET ${path}`);
+    for await (const sse of parseSseStream(response.body, options.signal)) {
       const decoded = decode(sse);
       if (decoded === undefined) continue;
       yield decoded;
-      if (options?.isTerminal?.(decoded)) return;
+      if (options.isTerminal(decoded)) return;
     }
   }
 
   decodeSseEvent<S extends Schema>(sse: SseEvent, schema: S, label: string): Static<S> {
     return parseWithSchema(schema, parseJsonString(sse.data, label), label);
-  }
-
-  #headers(
-    accept: string,
-    hasBody: boolean,
-    extra?: Record<string, string>,
-  ): Record<string, string> {
-    const headers: Record<string, string> = { Accept: accept, ...extra };
-    if (hasBody) headers["Content-Type"] = "application/json";
-    return headers;
   }
 
   async #readApiError(response: Response): Promise<EeveeApiError> {

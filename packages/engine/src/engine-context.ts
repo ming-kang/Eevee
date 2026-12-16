@@ -134,7 +134,6 @@ export async function openEngineContext(
       models,
     );
 
-    const isClosed = () => state.closed;
     const assertOpen = () => {
       if (state.closed) {
         throw new EngineError(503, "engine_closed", "Engine is closing");
@@ -144,17 +143,6 @@ export async function openEngineContext(
     const loginSessions = new LoginSessionManager();
     const mutationQueue = new KeyedSerialQueue();
     const workspaceIndex = new WorkspaceFileIndex();
-
-    let poolRef: ProjectPool | undefined;
-    const findProject = (projectId: string): ProjectDetail | undefined =>
-      poolRef?.isDeleting(projectId) ? undefined : store.getProject(projectId);
-    const requireProject = (projectId: string): ProjectDetail => {
-      const project = findProject(projectId);
-      if (project === undefined) {
-        throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
-      }
-      return project;
-    };
 
     const pool = new ProjectPool({
       layout,
@@ -167,7 +155,13 @@ export async function openEngineContext(
       onReport: options.onReport,
       onPumpError: options.onPumpError,
     });
-    poolRef = pool;
+    const requireProject = (projectId: string): ProjectDetail => {
+      const project = pool.isDeleting(projectId) ? undefined : store.getProject(projectId);
+      if (project === undefined) {
+        throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+      }
+      return project;
+    };
 
     const configApplied = (projectId?: string): Promise<void> =>
       Promise.all([
@@ -180,9 +174,7 @@ export async function openEngineContext(
       runtime: mcpRuntimeRef,
       mutationQueue,
       assertOpen,
-      isClosed,
       requireProject,
-      findProject,
       openProject: (projectId) => pool.openProject(projectId),
       projectView: (projectId) => pool.getOpenMcpView(projectId),
       projectSnapshot: (projectId) => pool.projectSnapshot(projectId),

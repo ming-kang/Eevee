@@ -172,20 +172,6 @@ export function resolveConfigValue(
   return resolved;
 }
 
-export function resolveHeaders(
-  headers: Readonly<Record<string, string>> | undefined,
-  env?: Readonly<Record<string, string | undefined>>,
-  options?: ResolveConfigValueOptions,
-): Record<string, string> | undefined {
-  if (!headers) return undefined;
-  const resolved: Record<string, string> = {};
-  for (const [key, raw] of Object.entries(headers)) {
-    const value = resolveConfigValue(raw, env, options);
-    if (value !== undefined) resolved[key] = value;
-  }
-  return Object.keys(resolved).length > 0 ? resolved : undefined;
-}
-
 export function resolveConfigRecordStrict(
   record: Readonly<Record<string, string>> | undefined,
   env?: Readonly<Record<string, string | undefined>>,

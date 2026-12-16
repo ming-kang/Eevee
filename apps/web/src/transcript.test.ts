@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EntryModelMessagePayload } from "@eevee/protocol";
 import {
-  applyLiveTranscript as applyLive,
   diffStats,
   formatMessageTime,
   isGroupedMessage,
@@ -10,6 +9,7 @@ import {
   reduceTranscript as reduce,
   latestRouterRetryKey as retryKey,
   reduceSettledTranscript as settledOf,
+  splitLiveTranscript,
   type ToolStep,
   type TranscriptItem,
   toolAction,
@@ -740,13 +740,14 @@ test("timestamps format, same-sender turns group, quoted replies locate their ta
 test("live frames preserve settled prefix identities and share the prefix array", () => {
   const entries = [e(1, [u0]), e(2, [reply]), e(3, [u("Next question", { timestamp: 6000 })])];
   const settled = settledOf(entries);
-  const f1 = applyLive(settled, live({ partialText: "Drafting" }));
-  const f2 = applyLive(settled, live({ partialText: "Drafting reply…" }));
-  for (let i = 0; i < 3; i++) {
-    assert.equal(f1[i], settled.finalItems[i]);
-    assert.equal(f2[i], f1[i]);
-  }
-  assert.deepEqual(f2, reduce(entries, live({ partialText: "Drafting reply…" })));
+  const f1 = splitLiveTranscript(settled, live({ partialText: "Drafting" }));
+  const f2 = splitLiveTranscript(settled, live({ partialText: "Drafting reply…" }));
+  assert.equal(f1.prefix, f2.prefix);
+  assert.equal(f1.prefix.length, 3);
+  for (const [i, item] of f1.prefix.entries()) assert.equal(item, settled.finalItems[i]);
+  const latest = f2.tail.at(-1);
+  assert.ok(latest?.kind === "assistant");
+  assert.equal(latest.text, "Drafting reply…");
 });
 
 test("the Router opening displays the Ticket reference and only its actual instruction", () => {

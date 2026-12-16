@@ -6,9 +6,7 @@ import { errorMessage } from "../../shared/guards.ts";
 import { alignUtf8End, alignUtf8Start, formatSize } from "../../shared/truncate.ts";
 import {
   type CommandOutcome,
-  type CommandOutput,
   type CommandOutputBytes,
-  RETAINED_OUTPUT_BYTES,
   type RunningCommand,
   type StartCommandOptions,
   startCommand,
@@ -29,25 +27,23 @@ import { openTaskStream, type TaskManagerStreamOptions, type TaskStream } from "
 
 const MEMORY_LOG_BYTES = 256 * 1024;
 
-export const DEFAULT_MAX_LOG_BYTES = 20 * 1024 * 1024;
-export const DEFAULT_MAX_ACTIVE_PER_CONVERSATION = 8;
-export const DEFAULT_MAX_ACTIVE_TOTAL = 32;
-export const DEFAULT_MAX_FINISHED_PER_CONVERSATION = 32;
+const DEFAULT_MAX_LOG_BYTES = 20 * 1024 * 1024;
+const DEFAULT_MAX_ACTIVE_PER_CONVERSATION = 8;
+const DEFAULT_MAX_ACTIVE_TOTAL = 32;
+const DEFAULT_MAX_FINISHED_PER_CONVERSATION = 32;
 
 export {
   type CommandOutcome,
-  type CommandOutput,
-  type CommandOutputBytes,
-  RETAINED_OUTPUT_BYTES,
   type RunningCommand,
   type StartCommandOptions,
   startCommand,
   type TaskKillReason,
   type TaskShell,
 };
-export type LogOverflowPolicy = "truncate" | "fail";
 
-export async function cleanupLog(logPath: string): Promise<void> {
+type LogOverflowPolicy = "truncate" | "fail";
+
+async function cleanupLog(logPath: string): Promise<void> {
   await rm(logPath, { force: true }).catch(() => undefined);
 }
 
@@ -57,13 +53,13 @@ export type TaskLogStatus = {
   readonly overflowFailed?: boolean;
 };
 
-export type ActiveTaskEntry = {
+type ActiveTaskEntry = {
   readonly conversationId: ConversationId;
   readonly taskId: string;
   readonly command: RunningCommand;
 };
 
-export type TaskManagerOptions = {
+type TaskManagerOptions = {
   readonly logPath?: (conversationId: ConversationId, taskId: string) => string;
   readonly maxLogBytes?: number;
   readonly logOverflowPolicy?: LogOverflowPolicy;
@@ -73,7 +69,7 @@ export type TaskManagerOptions = {
   readonly describeConversation?: ConversationLabeler;
 };
 
-export type TaskTransition =
+type TaskTransition =
   | {
       readonly kind: "started";
       readonly conversationId: ConversationId;
@@ -93,7 +89,7 @@ export type TaskTransition =
 
 export type TaskTransitionHook = (tx: Tx, transition: TaskTransition) => void | Promise<void>;
 
-export type ConversationLabeler = (
+type ConversationLabeler = (
   conversationId: ConversationId,
 ) => string | undefined | Promise<string | undefined>;
 
@@ -361,10 +357,7 @@ export class TaskManager {
   }
 
   async withAdoption<T>(conversationId: ConversationId, fn: () => Promise<T>): Promise<T> {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     let gates = this.#pendingAdoptions.get(conversationId);
     if (gates === undefined) {
       gates = new Set();
@@ -433,15 +426,12 @@ export class TaskManager {
     launch: () => RunningCommand,
   ): Promise<RunningCommand | undefined> {
     const key = this.#key(conversationId, taskId);
-    let resolveQueued!: (running: RunningCommand | undefined) => void;
-    const promise = new Promise<RunningCommand | undefined>((resolve) => {
-      resolveQueued = resolve;
-    });
+    const { promise, resolve } = Promise.withResolvers<RunningCommand | undefined>();
     const queued: QueuedTaskEntry = {
       conversationId,
       taskId,
       launch,
-      resolve: resolveQueued,
+      resolve,
     };
     this.#entries.set(key, {
       conversationId,
@@ -667,15 +657,6 @@ export class TaskManager {
     return false;
   }
 
-  subscribeOutput(
-    conversationId: ConversationId,
-    taskId: string,
-    listener: (chunk: string) => void,
-  ): (() => void) | undefined {
-    const running = this.get(conversationId, taskId);
-    return running?.onOutput(listener);
-  }
-
   openStream(options: TaskManagerStreamOptions): Promise<TaskStream> {
     return openTaskStream(this, options);
   }
@@ -817,8 +798,4 @@ export class TaskManager {
     await Promise.all(writers.map((writer) => writer.close({ timeoutMs: 500 })));
     this.#entries.clear();
   }
-}
-
-export function createTaskManager(options: TaskManagerOptions = {}): TaskManager {
-  return new TaskManager(options);
 }

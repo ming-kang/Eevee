@@ -13,7 +13,6 @@ import {
   isTerminalTaskStatus as isTaskTerminalStatus,
 } from "@eevee/protocol";
 
-export const TASKS_EXTENSION = "eevee.tasks";
 export const TASKS_TOOL_NAME = "tasks";
 export const TASK_NOTIFICATION_ENTRY_KIND = "eevee.task-notification";
 export const LOST_TASK_HANDLE_DETAIL =
@@ -98,15 +97,6 @@ export async function getConversationTask(
 ): Promise<BackgroundTaskRecord | undefined> {
   const record = await reader.snapshot(TaskRecordDoc, conversationId, taskId, context);
   return record === undefined ? undefined : { ...record };
-}
-
-export async function hasActiveTasks(
-  reader: DocumentReader,
-  conversationId: ConversationId,
-  context: Context,
-): Promise<boolean> {
-  const records = await listConversationTasks(reader, conversationId, context);
-  return records.some((record) => isTaskActiveStatus(record.status));
 }
 
 export function describeTaskOutcome(record: BackgroundTaskRecord): string {

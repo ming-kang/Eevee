@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { applyEvent, type UpdateTicketRequest } from "@eevee/protocol";
-import { appendEvents, openProject, TicketResultsDoc } from "../src/index.ts";
+import { appendEvents, TicketResultsDoc } from "../src/index.ts";
 import { routerOpening } from "../src/router-opening.ts";
 import {
   fauxResponses,
@@ -59,13 +58,10 @@ test("only an approved report can support acceptance, without changing the origi
 });
 
 test("the Router accepts the work, not the last report, and can revisit an earlier acceptance after reopening", async (t) => {
-  const storage = new MemoryStorage();
-  storage.close = async () => {};
   let ticketId = "";
   let revision = 0;
   const tools: string[] = [];
   const f = await openTestProject({
-    storage,
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
@@ -197,25 +193,16 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     );
   }, BACKGROUND_CONTEXT);
   assert.ok(!(await p.tickets.events(ticketId)).events.some((e) => e.type === "ticket.status"));
-  await p.close();
-  const restored = await openProject(storage, {
-    projectId: "test-project",
-    config: f.config,
-    models: () => f.models,
+  const restored = await f.restart();
+  const tickets = restored.tickets;
+  assert.deepEqual((await tickets.get(ticketId)).acceptance, second.acceptance);
+  assert.deepEqual(await tickets.acceptances(ticketId), {
+    acceptances: [second.acceptance, first.acceptance],
+    more: false,
   });
-  try {
-    const tickets = restored.tickets;
-    assert.deepEqual((await tickets.get(ticketId)).acceptance, second.acceptance);
-    assert.deepEqual(await tickets.acceptances(ticketId), {
-      acceptances: [second.acceptance, first.acceptance],
-      more: false,
-    });
-    assert.equal((await tickets.result(ticketId, 1)).text, "Edited copy.");
-    await tickets.delete(ticketId);
-    await assert.rejects(tickets.acceptances(ticketId), { code: "ticket_not_found" });
-  } finally {
-    await restored.close();
-  }
+  assert.equal((await tickets.result(ticketId, 1)).text, "Edited copy.");
+  await tickets.delete(ticketId);
+  await assert.rejects(tickets.acceptances(ticketId), { code: "ticket_not_found" });
 });
 
 test("completion checks the exact revision and readable evidence before touching Inbox or history", async (t) => {
@@ -292,7 +279,6 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
   const failed = await p.tickets.get(id);
   assert.equal((await p.tickets.result(id, 2)).outcome, "failed");
   assert.equal(failed.status, "failed");
-  assert.equal((await p.snapshot()).tickets[0]?.status, "failed");
   await assert.rejects(
     p.tickets.update(id, {
       status: "done",

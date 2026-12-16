@@ -641,18 +641,3 @@ export class WorkspaceFileIndex {
     });
   }
 }
-
-export async function searchWorkspaceFiles(
-  workspaces: readonly string[],
-  query = "",
-  limit = DEFAULT_SEARCH_LIMIT,
-): Promise<WorkspaceFile[]> {
-  return new WorkspaceFileIndex().search(workspaces, query, limit);
-}
-
-export async function listWorkspaceTree(
-  workspaces: readonly string[],
-  opts?: { readonly workspace?: number; readonly refresh?: boolean },
-): Promise<ProjectFileTreeResponse> {
-  return new WorkspaceFileIndex().listTree(workspaces, opts);
-}

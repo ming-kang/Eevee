@@ -26,8 +26,6 @@ import { TicketSummarySchema } from "./events.ts";
 import { InboxItemSchema } from "./inbox.ts";
 import { TodaySummarySchema } from "./today.ts";
 
-export * from "./conversation.ts";
-
 export const ProjectEnvSchema = unsafe<Record<string, string>>({
   ...map(str()),
   propertyNames: str({ pattern: ENV_VAR_NAME_PATTERN }),
@@ -44,10 +42,10 @@ const PROJECT_SUMMARY_PROPERTIES = {
   createdAt: num({ minimum: 0 }),
   updatedAt: num({ minimum: 0 }),
 };
-export const ProjectSummarySchema = obj(PROJECT_SUMMARY_PROPERTIES);
+const ProjectSummarySchema = obj(PROJECT_SUMMARY_PROPERTIES);
 export type ProjectSummary = Static<typeof ProjectSummarySchema>;
 
-export const ProjectDetailSchema = obj({
+const ProjectDetailSchema = obj({
   ...PROJECT_SUMMARY_PROPERTIES,
   env: opt(ProjectEnvSchema),
 });
@@ -86,7 +84,7 @@ export type UpdateProjectRequest = Static<typeof UpdateProjectRequestSchema>;
 export const DeleteProjectResponseSchema = obj({ ok: lit(true), id: ProjectIdSchema });
 export type DeleteProjectResponse = Static<typeof DeleteProjectResponseSchema>;
 
-export const RouterSummarySchema = obj({
+const RouterSummarySchema = obj({
   activity: RouterActivitySchema,
   model: opt(ModelChoiceSchema),
   runFailure: opt(RunFailureSummarySchema),
@@ -107,17 +105,14 @@ export const ProjectSnapshotFrameSchema = obj({
   seq: int({ minimum: 0 }),
   state: ProjectStateSchema,
 });
-export type ProjectSnapshotFrame = Static<typeof ProjectSnapshotFrameSchema>;
 
 export const ProjectLiveFrameSchema = obj({ router: RouterSummarySchema });
-export type ProjectLiveFrame = Static<typeof ProjectLiveFrameSchema>;
 
 export const ProjectStateRemovedEventSchema = obj({
   projectId: ProjectIdSchema,
 });
-export type ProjectStateRemovedEvent = Static<typeof ProjectStateRemovedEventSchema>;
 
-export const ProjectActivitySummarySchema = obj({
+const ProjectActivitySummarySchema = obj({
   projectId: ProjectIdSchema,
   routerActivity: RouterActivitySchema,
   runningTicketCount: int({ minimum: 0 }),
@@ -129,18 +124,15 @@ export type ProjectActivitySummary = Static<typeof ProjectActivitySummarySchema>
 export const ProjectSummariesSnapshotEventSchema = obj({
   summaries: map(ProjectActivitySummarySchema),
 });
-export type ProjectSummariesSnapshotEvent = Static<typeof ProjectSummariesSnapshotEventSchema>;
 
 export const ProjectSummaryUpdateEventSchema = obj({
   projectId: ProjectIdSchema,
   summary: ProjectActivitySummarySchema,
 });
-export type ProjectSummaryUpdateEvent = Static<typeof ProjectSummaryUpdateEventSchema>;
 
 export const ProjectSummaryRemovedEventSchema = obj({
   projectId: ProjectIdSchema,
 });
-export type ProjectSummaryRemovedEvent = Static<typeof ProjectSummaryRemovedEventSchema>;
 
 export const ProjectMemoryResponseSchema = obj({
   projectId: ProjectIdSchema,
@@ -151,7 +143,7 @@ export type ProjectMemoryResponse = Static<typeof ProjectMemoryResponseSchema>;
 export const PutProjectMemoryRequestSchema = obj({ memory: nullable(str()) });
 export type PutProjectMemoryRequest = Static<typeof PutProjectMemoryRequestSchema>;
 
-export const DailyUsageBucketSchema = obj({
+const DailyUsageBucketSchema = obj({
   date: str({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
   input: num({ minimum: 0 }),
   output: num({ minimum: 0 }),
@@ -164,7 +156,7 @@ export const DailyUsageBucketSchema = obj({
 export type DailyUsageBucket = Static<typeof DailyUsageBucketSchema>;
 
 const UsageRoleTotalsSchema = obj({ totalTokens: num({ minimum: 0 }), cost: num({ minimum: 0 }) });
-export const ProjectUsageRolesSchema = obj({
+const ProjectUsageRolesSchema = obj({
   router: UsageRoleTotalsSchema,
   worker: UsageRoleTotalsSchema,
   compaction: UsageRoleTotalsSchema,
@@ -180,7 +172,7 @@ export const ProjectUsageResponseSchema = obj({
 });
 export type ProjectUsageResponse = Static<typeof ProjectUsageResponseSchema>;
 
-export const TicketUsageSchema = obj({
+const TicketUsageSchema = obj({
   input: num({ minimum: 0 }),
   output: num({ minimum: 0 }),
   cacheRead: num({ minimum: 0 }),
@@ -202,7 +194,7 @@ export const ProjectDailyUsageResponseSchema = obj({
 });
 export type ProjectDailyUsageResponse = Static<typeof ProjectDailyUsageResponseSchema>;
 
-export const WorkspaceFileSchema = obj({
+const WorkspaceFileSchema = obj({
   workspace: int({ minimum: 0 }),
   path: str({ minLength: 1 }),
   name: str({ minLength: 1 }),
@@ -226,7 +218,7 @@ export const ListProjectFilesResponseSchema = obj({
 });
 export type ListProjectFilesResponse = Static<typeof ListProjectFilesResponseSchema>;
 
-export const WorkspaceTreeSnapshotSchema = obj({
+const WorkspaceTreeSnapshotSchema = obj({
   workspace: int({ minimum: 0 }),
   rootName: str({ minLength: 1 }),
   paths: arr(str({ minLength: 1 })),
@@ -240,17 +232,17 @@ export const ProjectFileTreeResponseSchema = obj({
 });
 export type ProjectFileTreeResponse = Static<typeof ProjectFileTreeResponseSchema>;
 
-export const GitFileStatusCodeSchema = oneOf(["M", "A", "D", "R", "U"]);
+const GitFileStatusCodeSchema = oneOf(["M", "A", "D", "R", "U"]);
 export type GitFileStatusCode = Static<typeof GitFileStatusCodeSchema>;
 
-export const WorkspaceGitEntrySchema = obj({
+const WorkspaceGitEntrySchema = obj({
   relPath: str({ minLength: 1 }),
   prevRelPath: opt(str({ minLength: 1 })),
   status: GitFileStatusCodeSchema,
 });
 export type WorkspaceGitEntry = Static<typeof WorkspaceGitEntrySchema>;
 
-export const WorkspaceGitStatusSchema = obj({
+const WorkspaceGitStatusSchema = obj({
   workspace: int({ minimum: 0 }),
   isGitRepo: bool(),
   entries: arr(WorkspaceGitEntrySchema),

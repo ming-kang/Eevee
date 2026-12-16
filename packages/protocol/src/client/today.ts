@@ -47,5 +47,3 @@ export function createTodayClient(transport: HttpTransport) {
       ),
   };
 }
-
-export type TodayClient = ReturnType<typeof createTodayClient>;

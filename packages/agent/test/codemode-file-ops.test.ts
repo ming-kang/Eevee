@@ -3,17 +3,10 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { getToolPromptMeta } from "../src/context/tool-meta.ts";
 import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import { recordedFileOps } from "../src/shared/file-ops.ts";
 import { createTestHarness, resultText, runTurn, textMessage, toolMessage } from "./harness.ts";
-
-test("recording file operations preserves Code Mode guidance", () => {
-  const tool = createCodemodeExtension().tools?.find((tool) => tool.name === "codemode");
-  assert.ok(tool);
-  assert.ok(getToolPromptMeta(tool)?.promptGuidelines?.length);
-});
 
 test("codemode records real successful file paths despite previews, failures, and script errors", async () => {
   const th = await createTestHarness({

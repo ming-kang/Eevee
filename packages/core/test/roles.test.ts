@@ -5,20 +5,14 @@ import { createRegistry, defineExtension, defineTool } from "@earendil-works/pi-
 import { obj } from "@earendil-works/pi-schema";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, createCodemodeExtension } from "@eevee/agent";
 import {
-  DEFAULT_ROUTER_INSTRUCTIONS,
-  DEFAULT_WORKER_INSTRUCTIONS,
   parseModelSpec,
-  ROUTER_COLLAB_TOOLS,
   ROUTER_EXTENSION,
   ROUTER_EXTENSIONS,
   ROUTER_MEMORY_EXTENSION,
-  ROUTER_PREAMBLE,
   resolveRoleExtensions,
   resolveRoleToolFilters,
-  WORKER_COLLAB_TOOLS,
   WORKER_EXTENSION,
   WORKER_EXTENSIONS,
-  WORKER_PREAMBLE,
 } from "../src/index.ts";
 
 function dummyTool(name: string) {
@@ -33,12 +27,6 @@ function dummyTool(name: string) {
 function policyRegistry() {
   const registry = createRegistry();
   registry.install(defineExtension({ name: BASE_EXTENSION }));
-  registry.install(
-    defineExtension({
-      name: AGENT_EXTENSIONS.readonlyTools,
-      tools: ["read", "ls", "find", "grep"].map(dummyTool),
-    }),
-  );
   registry.install(
     defineExtension({
       name: AGENT_EXTENSIONS.codingTools,
@@ -61,7 +49,6 @@ test("Role extension candidates preserve prompt-cache order before tool policy",
     AGENT_EXTENSIONS.cachedCompaction,
     ROUTER_EXTENSION,
   ]);
-  assert.equal(new Set<string>(ROUTER_EXTENSIONS).has(AGENT_EXTENSIONS.readonlyTools), false);
   assert.deepEqual(WORKER_EXTENSIONS, [
     AGENT_EXTENSIONS.codingTools,
     AGENT_EXTENSIONS.codemode,
@@ -69,37 +56,6 @@ test("Role extension candidates preserve prompt-cache order before tool policy",
     AGENT_EXTENSIONS.cachedCompaction,
     WORKER_EXTENSION,
   ]);
-  assert.equal(new Set<string>(WORKER_EXTENSIONS).has(AGENT_EXTENSIONS.readonlyTools), false);
-  assert.deepEqual(ROUTER_COLLAB_TOOLS, [
-    "ticket",
-    "worker",
-    "report",
-    "today",
-    "ask_user",
-    "memory",
-  ]);
-  assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket", "report", "history", "ask_router"]);
-});
-
-test("role preambles define identity concisely and default instructions omit redundant identity", () => {
-  assert.ok(ROUTER_PREAMBLE.startsWith("You are Router,"));
-  assert.match(WORKER_PREAMBLE, /coding agent.*Worker.*one Ticket/);
-  assert.match(WORKER_PREAMBLE, /Direct user instructions take priority/);
-  assert.equal(DEFAULT_ROUTER_INSTRUCTIONS.includes("You are"), false);
-  assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("You are"), false);
-  assert.doesNotMatch(DEFAULT_ROUTER_INSTRUCTIONS, /\b(?:note|ticket|worker)\(/);
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("Use ticket create"));
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("Use worker start"));
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("Review each report separately"));
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("Report review is not overall Ticket acceptance"));
-  assert.ok(
-    DEFAULT_ROUTER_INSTRUCTIONS.includes("pending or rejected reports cannot support acceptance"),
-  );
-  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Use ask_router"));
-  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("then wait for its answer"));
-  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Do not poll"));
-  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("one report for this delegation"));
-  assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("message_router"), false);
 });
 
 test("parseModelSpec splits provider from model id and validates the catalog", () => {
