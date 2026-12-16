@@ -32,9 +32,6 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     if (last?.role === "user" && messageText(last).includes("worker-job")) {
       return fauxAssistantMessage("worker-complete");
     }
-    if (last?.role === "user" && messageText(last).includes("ping")) {
-      return fauxAssistantMessage("pong");
-    }
     for (const message of context.messages) {
       if (message.role !== "toolResult" || message.isError) continue;
       const text = messageText(message);
@@ -48,6 +45,46 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       }
     }
     if (last?.role === "user" && messageText(last).includes("worker-complete")) {
+      const worker = /^Started Worker (\d+)/m.exec(
+        context.messages
+          .filter((message) => message.role === "toolResult" && message.toolName === "worker")
+          .map(messageText)
+          .join("\n"),
+      )?.[1];
+      return fauxAssistantMessage(
+        [
+          fauxToolCall("worker", {
+            action: "send",
+            id: Number(worker),
+            message: "too late",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    }
+    if (
+      last?.role === "toolResult" &&
+      last.toolName === "worker" &&
+      messageText(last).includes("message was not sent")
+    ) {
+      return fauxAssistantMessage(
+        [
+          fauxToolCall("ticket", {
+            action: "review",
+            ticketId: createdTicketId,
+            reportId: "R-00001",
+            accepted: false,
+            description: "Still needs Safari verification",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    }
+    if (
+      last?.role === "toolResult" &&
+      last.toolName === "ticket" &&
+      messageText(last).includes("as rejected")
+    ) {
       return fauxAssistantMessage("router-saw-report");
     }
 
@@ -57,9 +94,9 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
           [
             fauxToolCall("today", { action: "read" }),
             fauxToolCall("today", { action: "edit", text: "- [ ] Plan v1" }),
-            fauxToolCall("ticket", { action: "update" }),
+            fauxToolCall("ticket", { action: "create" }),
             fauxToolCall("ticket", {
-              action: "update",
+              action: "create",
               title: "Audit",
               profile: "Quick",
               body: "Private ticket body",
@@ -78,13 +115,16 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
               todo: "done",
               expectedRevision: revision,
             }),
-            fauxToolCall("ticket", { action: "update", ticketId: createdTicketId, profile: "" }),
-            fauxToolCall("ticket", { action: "send", ticketId: createdTicketId }),
-            fauxToolCall("ticket", {
-              action: "send",
+            fauxToolCall("ticket", { action: "update", ticketId: createdTicketId, profile: null }),
+            fauxToolCall("ticket", { action: "update", title: "Legacy implicit create" }),
+            fauxToolCall("worker", { action: "send", ticketId: createdTicketId }),
+            fauxToolCall("worker", {
+              action: "start",
               ticketId: createdTicketId,
+              title: "Audit",
+              prompt: "ambiguous",
+              id: 2,
               message: "ambiguous",
-              target: { kind: "new", title: "Audit", assignment: "Audit", conversationId: 2 },
             }),
           ],
           { stopReason: "toolUse" },
@@ -92,11 +132,11 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       case 2:
         return fauxAssistantMessage(
           [
-            fauxToolCall("ticket", {
-              action: "send",
+            fauxToolCall("worker", {
+              action: "start",
               ticketId: createdTicketId,
-              target: { kind: "new", title: "Audit", assignment: "Audit" },
-              message: "worker-job",
+              title: "Audit",
+              prompt: "worker-job",
             }),
           ],
           { stopReason: "toolUse" },
@@ -172,8 +212,8 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       );
     hasResult("today", false, "Today ");
     hasResult("ticket", true, "title is required to create a Ticket.");
-    hasResult("ticket", true, "Choose exactly one target");
-    hasResult("ticket", true, "message is required when action='send'.");
+    hasResult("ticket", true, "Invalid or mixed Ticket parameters");
+    hasResult("worker", true, "Do not mix parameters.");
     hasResult("today", true, "todo can be 'todo' or 'done' when searching.");
     hasResult("today", true, "changed since revision 0");
     hasResult("today", false, `[x] Plan v2 {${noteId}}`);
@@ -192,16 +232,14 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
 
     const worker = tickets[0]?.workers[0];
     assert.ok(worker);
-    hasResult("ticket", false, `Sent to Worker ${worker.conversationId}`);
-    await project.tickets.send(
-      createdTicketId,
-      { kind: "continue", conversationId: worker.conversationId },
-      "ping",
-    );
-    await waitFor(
-      async () => (await project.tickets.get(createdTicketId)).report?.text === "pong",
-      "resumed Ticket report",
-    );
+    assert.equal(tickets[0]?.workers.length, 1);
+    hasResult("worker", false, `Started Worker ${worker.conversationId}`);
+    hasResult("worker", false, "already submitted R-00001");
+    hasResult("worker", false, "message was not sent");
+    hasResult("ticket", false, "as rejected");
+    const reviewed = await project.tickets.result(createdTicketId, worker.n);
+    assert.equal(reviewed.accepted, false);
+    assert.equal(reviewed.description, "Still needs Safari verification");
     const stopped = await project.tickets.update(createdTicketId, {
       status: "stopped",
       allWorkers: true,

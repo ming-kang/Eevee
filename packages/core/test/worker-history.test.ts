@@ -51,16 +51,14 @@ function inspector() {
   async function inspect(
     project: ProjectHandle,
     ticketId: string,
-    viewer: "own" | "ticket" | number,
+    viewer: "own" | "ticket",
     ...tools: ToolCall[]
   ) {
     results.length = 0;
     calls = tools;
     const { conversationId } = await project.tickets.send(
       ticketId,
-      typeof viewer === "number"
-        ? { kind: "continue", conversationId: viewer }
-        : { kind: "new", title: "Inspector", assignment: "Check records", history: viewer },
+      { kind: "start", title: "Inspector", history: viewer },
       "Inspect records.",
     );
     await waitFor(() => isProjectQuiet(project), "history results");
@@ -92,13 +90,9 @@ test("history follows the report's run across compaction, later runs and restart
   const { items } = await project.tickets.entries(id, conversationId, { order: "ascending" }, 20);
   const log = items.find((entry) => entry.model?.[0]?.role === "toolResult");
   assert.ok(log);
-  await project.tickets.send(
-    id,
-    { kind: "new", title: "Keyboard", assignment: "Check keyboard" },
-    "Other compositionend [1]",
-  );
+  await project.tickets.send(id, { kind: "start", title: "Keyboard" }, "Other compositionend [1]");
   await waitFor(() => isProjectQuiet(project), "other Worker");
-  await project.tickets.send(id, { kind: "continue", conversationId }, "Later compositionend [1]");
+  await project.tickets.send(id, { kind: "start", title: "Later" }, "Later compositionend [1]");
   await waitFor(() => isProjectQuiet(project), "second experiment");
   assert.equal((await project.tickets.compact(id, conversationId)).compacted, true);
   await project.close();
@@ -151,31 +145,32 @@ test("an independent Worker can only read its own history, even after compaction
   await waitFor(() => isProjectQuiet(p), "original");
   const own = await p.tickets.send(
     id,
-    { kind: "new", title: "Blind", assignment: "Independent", history: "own" },
+    { kind: "start", title: "Blind", history: "own" },
     "Personal observation.",
   );
   await waitFor(() => isProjectQuiet(p), "independent report");
   assert.equal((await p.tickets.compact(id, own.conversationId)).compacted, true);
-  const { results } = await inspect(
+  const { results, conversationId } = await inspect(
     p,
     id,
-    own.conversationId,
+    "own",
     call("history", { action: "search", reportId, query: "Peer" }),
     call("history", { action: "read", reportId }),
     call("history", { action: "read", reportId: "R-00999" }),
     call("history", { action: "read", reportId: "R-00002" }),
-    call("history", { action: "search", query: "Personal observation" }),
+    call("history", { action: "search", query: "Inspect records" }),
     call("history", { action: "read" }),
   );
   assert.deepEqual(
     results.map((r) => r.error),
-    [true, true, true, false, false, false],
+    [true, true, true, true, false, false],
   );
   assert.deepEqual(results[0], results[2]);
   assert.deepEqual(results[1], results[2]);
-  for (const result of results.slice(3)) assert.match(result.text, /Personal observation/);
-  const { items } = await p.tickets.entries(id, own.conversationId, { order: "ascending" }, 50);
-  assert.doesNotMatch(JSON.stringify(items), /Peer experiment|Peer title/);
+  assert.deepEqual(results[3], results[2]);
+  for (const result of results.slice(4)) assert.match(result.text, /Inspect records/);
+  const { items } = await p.tickets.entries(id, conversationId, { order: "ascending" }, 50);
+  assert.doesNotMatch(JSON.stringify(items), /Peer experiment|Peer title|Personal observation/);
 });
 
 test("long tool output can be read in order without splitting Unicode characters", async (t) => {
@@ -208,7 +203,7 @@ test("long tool output can be read in order without splitting Unicode characters
   const next = await inspect(
     p,
     id,
-    first.conversationId,
+    "ticket",
     call("history", { ...args, offset: Number(match[3]) }),
     call("history", { ...args, offset: 999999 }),
   );
@@ -219,25 +214,36 @@ test("long tool output can be read in order without splitting Unicode characters
   assert.equal((page + tail).match(/🧪/gu)?.length, 9500);
 });
 
-test("an interrupted Worker can page through its own records without a report", async (t) => {
-  const { responses, inspect } = inspector();
-  const gate = Promise.withResolvers<void>();
-  let started = false;
+test("a Worker can page through its own records before it submits its report", async (t) => {
+  const search = { action: "search", query: "instruction 36." };
+  const pages: string[] = [];
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 0 } },
-    responses: [
-      async () => {
-        started = true;
-        await gate.promise;
-        return reply("Cancelled.");
-      },
-      ...responses,
-    ],
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last?.role === "user" && messageText(last) === "Instruction 36.") {
+        return reply([call("history", search)], { stopReason: "toolUse" });
+      }
+      if (last?.role === "toolResult") {
+        pages.push(messageText(last));
+        const continuation = /from=(\d+) to=(\d+)/.exec(messageText(last));
+        if (continuation) {
+          const range = { from: Number(continuation[1]), to: Number(continuation[2]) };
+          return reply(
+            [
+              call("history", { ...search, ...range }),
+              call("history", { action: "read", ...range }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        }
+        const prior = ctx.messages.at(-2);
+        if (prior?.role === "toolResult") pages.push(messageText(prior));
+      }
+      return reply("Finished.");
+    }),
   });
-  t.after(async () => {
-    gate.resolve();
-    await f.close();
-  });
+  t.after(() => f.close());
   const p = f.project;
   const { id, conversationId } = await startTicket(p, {
     title: "Review",
@@ -245,38 +251,15 @@ test("an interrupted Worker can page through its own records without a report", 
     history: "own",
   });
   for (let n = 1; n <= 36; n++) {
-    await p.tickets.send(id, { kind: "continue", conversationId }, `Instruction ${n}.`);
+    await p.tickets.send(id, { kind: "send", conversationId }, `Instruction ${n}.`);
   }
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 1 } }));
-  await waitFor(() => started, "queued instructions");
-  await p.tickets.update(id, { status: "stopped", conversationId, run: 1 });
-  gate.resolve();
-  await waitFor(() => isProjectQuiet(p), "stopped Worker");
-  assert.equal((await p.tickets.result(id, 1)).outcome, "stopped");
-  const search = { action: "search", query: "instruction 36." };
-  const { results } = await inspect(
-    p,
-    id,
-    conversationId,
-    call("history", search),
-    call("history", { action: "read", reportId }),
-  );
-  assert.equal(results[1]?.error, true);
-  const page = results[0]?.text ?? "";
-  assert.match(page, /No matches on this page/);
-  const continuation = /from=(\d+) to=(\d+)/.exec(page);
-  assert.ok(continuation);
-  const range = { from: Number(continuation[1]), to: Number(continuation[2]) };
-  const next = await inspect(
-    p,
-    id,
-    conversationId,
-    call("history", { ...search, ...range }),
-    call("history", { action: "read", ...range }),
-  );
-  for (const result of next.results) {
-    assert.match(result.text, /Instruction 36\./);
-    assert.doesNotMatch(result.text, /First instruction|Continue with|Finished\./);
+  await waitFor(() => isProjectQuiet(p), "history pages");
+  assert.equal(pages.length, 3);
+  assert.match(pages[0] ?? "", /No matches on this page/);
+  for (const page of pages.slice(1)) {
+    assert.match(page, /Instruction 36\./);
+    assert.doesNotMatch(page, /First instruction|Continue with|Finished\./);
   }
 });
 

@@ -56,7 +56,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   await waitFor(() => isProjectQuiet(project), "report A");
   const first = (await project.tickets.get(id)).report;
   assert.equal(first?.text, "Finished A.");
-  await project.tickets.send(id, { kind: "continue", conversationId }, "write b.ts");
+  await project.tickets.send(id, { kind: "start", title: "Phase B" }, "write b.ts");
   assert.equal((await project.tickets.result(id, 1)).text, first.text);
   await waitFor(() => isProjectQuiet(project), "report B");
   const second = await project.tickets.result(id, 2);
@@ -183,6 +183,11 @@ test("a failed run keeps its actual edits without publishing a report", async (t
   assert.equal(result.entryRef, undefined);
   assert.deepEqual(result.editedPaths, ["partial.ts"]);
   assert.equal(result.editedCount, 1);
+  await assert.rejects(
+    f.project.tickets.send(id, { kind: "send", conversationId: result.conversationId }, "Retry."),
+    { code: "ticket_busy" },
+  );
+  assert.equal((await f.project.tickets.results(id)).results.length, 1);
 });
 
 test("a stopped run keeps only its own completed file operations, even without a final reply", async (t) => {
@@ -193,14 +198,19 @@ test("a stopped run keeps only its own completed file operations, even without a
       const last = lastNonSystem(ctx);
       const input = last ? messageText(last) : "";
       if (last?.role === "user" && input.endsWith("Write.")) {
-        const path = input === "Write." ? "second.ts" : "first.ts";
+        const path = input.endsWith("First Write.") ? "first.ts" : "second.ts";
         return reply([fauxToolCall("write", { path, content: "export {};\n" })], {
           stopReason: "toolUse",
         });
       }
       if (
         last?.role === "toolResult" &&
-        ctx.messages.some((message) => message.role === "user" && messageText(message) === "Write.")
+        ctx.messages.some(
+          (message) =>
+            message.role === "user" &&
+            messageText(message).endsWith("Write.") &&
+            !messageText(message).endsWith("First Write."),
+        )
       ) {
         afterWrite = true;
         await gate.promise;
@@ -213,21 +223,30 @@ test("a stopped run keeps only its own completed file operations, even without a
     await f.close();
   });
   const { project } = f;
-  const { id, conversationId } = await startTicket(project, {
+  const { id } = await startTicket(project, {
     title: "Interrupt",
     prompt: "First Write.",
   });
   await waitFor(() => isProjectQuiet(project), "first write");
   assert.deepEqual((await project.tickets.result(id, 1)).editedPaths, ["first.ts"]);
-  await project.tickets.send(id, { kind: "continue", conversationId }, "Write.");
+  const next = await project.tickets.send(id, { kind: "start", title: "Second write" }, "Write.");
   await waitFor(() => afterWrite, "second write");
-  await project.tickets.update(id, { status: "stopped", conversationId, run: 2 });
+  await project.tickets.update(id, {
+    status: "stopped",
+    conversationId: next.conversationId,
+    run: next.run,
+  });
   gate.resolve();
   await waitFor(() => isProjectQuiet(project), "interruption");
   const result = await project.tickets.result(id, 2);
   assert.equal(result.outcome, "stopped");
   assert.equal(result.text, undefined);
   assert.deepEqual(result.editedPaths, ["second.ts"]);
+  await assert.rejects(
+    project.tickets.send(id, { kind: "send", conversationId: next.conversationId }, "Retry."),
+    { code: "ticket_busy" },
+  );
+  assert.equal((await project.tickets.results(id)).results.length, 2);
 });
 
 test("accepting active work is refused and explicit stops record interruptions only once", async (t) => {

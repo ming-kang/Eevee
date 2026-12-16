@@ -161,15 +161,38 @@ test("live description changes patch loaded results and ignore unrelated runs", 
     applyReportDescription(updated, { run: 9, conversationId: 1, description: "Missing" }),
     updated,
   );
+
+  const accepted = applyReportDescription(updated, {
+    run: 2,
+    conversationId: 1,
+    description: "Verified fix",
+    accepted: true,
+  });
+  assert.equal(accepted[1]?.description, "Verified fix");
+  assert.equal(accepted[1]?.accepted, true);
+  const describedAgain = applyReportDescription(accepted, {
+    run: 2,
+    conversationId: 1,
+    description: "Verified in Edge",
+  });
+  assert.equal(describedAgain[1]?.accepted, true);
+  const rejected = applyReportDescription(describedAgain, {
+    run: 2,
+    conversationId: 1,
+    description: "Safari is missing",
+    accepted: false,
+  });
+  assert.equal(rejected[1]?.accepted, false);
 });
 
-test("description updates received while loading win over an old response", () => {
-  const stale = { ...summary(1), description: "Old" };
+test("description and review updates received while loading win over an old response", () => {
+  const stale = { ...summary(1), description: "Old", accepted: false };
   const page = mergeTicketResultPage({ results: [] }, { results: [stale], more: false }, [
-    { run: 1, conversationId: 1, description: "Recent" },
+    { run: 1, conversationId: 1, description: "Recent", accepted: true },
     { run: 1, conversationId: 1, description: "Latest" },
   ]);
   assert.equal(page.results[0]?.description, "Latest");
+  assert.equal(page.results[0]?.accepted, true);
 });
 
 test("refreshing loaded result pages keeps late reports and only fetches the displayed range", async () => {

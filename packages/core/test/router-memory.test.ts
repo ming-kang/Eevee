@@ -26,9 +26,14 @@ import { ticketReportContent } from "../src/notice.ts";
 const now = Date.parse("2026-12-14T12:00:00Z");
 const ticketId = "tk-abcd1234";
 const user = (content: string): Message => ({ role: "user", content, timestamp: now });
-const result = (toolCallId: string, text: string, isError = false): Message => ({
+const result = (
+  toolCallId: string,
+  text: string,
+  isError = false,
+  toolName = "ticket",
+): Message => ({
   role: "toolResult",
-  toolName: "ticket",
+  toolName,
   toolCallId,
   content: [fauxText(text)],
   isError,
@@ -55,12 +60,12 @@ test("the six exchange types preserve attribution without tool noise, failed dis
         fauxThinking("irrelevant"),
         fauxText("I will check."),
         fauxToolCall(
-          "ticket",
+          "worker",
           {
-            action: "send",
+            action: "start",
             ticketId,
-            target: { kind: "new", title: "Wrong", assignment: "Wrong" },
-            message: "wrong",
+            title: "Wrong",
+            prompt: "wrong",
           },
           { id: "failed" },
         ),
@@ -68,19 +73,19 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       { stopReason: "toolUse" },
     ),
   );
-  send(ToolResultEntry.kind, result("failed", "error details", true));
+  send(ToolResultEntry.kind, result("failed", "error details", true, "worker"));
   send(
     AssistantEntry.kind,
     fauxAssistantMessage(
       [
         fauxText("Handing it off."),
         fauxToolCall(
-          "ticket",
+          "worker",
           {
-            action: "send",
+            action: "start",
             ticketId,
-            target: { kind: "new", title: "Toolbar", assignment: "Inspect the toolbar" },
-            message: "Inspect the toolbar",
+            title: "Toolbar",
+            prompt: "Inspect the toolbar",
           },
           { id: "ok" },
         ),
@@ -101,7 +106,7 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       at: now,
     },
   });
-  send(ToolResultEntry.kind, result("ok", "tool output"));
+  send(ToolResultEntry.kind, result("ok", "tool output", false, "worker"));
   send(NOTICE_ENTRY_KIND, user(`${workerMessagePrefix(ticketId, 2, 1)}Which screen?`), {
     type: "ticket_message",
     conversationId: 2,

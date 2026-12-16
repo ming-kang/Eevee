@@ -194,7 +194,6 @@ test("ticket detail merges current status and revision without reassigning Worke
     n: 1,
     conversationId: 11,
     title: "A title",
-    assignment: "A",
     status: "review",
     progress: "A",
   };
@@ -202,7 +201,6 @@ test("ticket detail merges current status and revision without reassigning Worke
     n: 2,
     conversationId: 22,
     title: "B title",
-    assignment: "B",
     status: "running",
     progress: "B",
   };
@@ -256,6 +254,17 @@ test("report description events describe live updates without touching the origi
   const described = tev(9, "report.described", { description: "Kept input" }, 1);
   described.conversationId = 11;
   assert.equal(describeEvent(described, en), "Report described: Kept input");
+  assert.equal(
+    describeEvent(tev(10, "report.described", { description: "Verified", accepted: true }, 1), en),
+    "Report accepted: Verified",
+  );
+  assert.equal(
+    describeEvent(
+      tev(11, "report.described", { description: "Needs Safari", accepted: false }, 1),
+      en,
+    ),
+    "Report not accepted: Needs Safari",
+  );
 });
 
 test("short ages", () => {

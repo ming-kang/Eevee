@@ -51,12 +51,13 @@ export function ticketStopRequest(ticket: Ticket): UpdateTicketRequest | undefin
 export function workerSendBlock(
   ticket: Ticket,
   recipient: TicketRecipient,
-): "missing" | "ticket-stopping" | "worker-stopping" | undefined {
+): "missing" | "ticket-stopping" | "worker-stopping" | "worker-ended" | undefined {
   if (recipient.kind === "router") return undefined;
   const selected = selectedTicketWorker(ticket.workers, recipient);
   if (recipient.kind === "worker" && !selected) return "missing";
   if (ticket.status === "stopping") return "ticket-stopping";
-  return selected?.status === "stopping" ? "worker-stopping" : undefined;
+  if (selected?.status === "stopping") return "worker-stopping";
+  return selected && selected.status !== "running" ? "worker-ended" : undefined;
 }
 
 export function ticketProgressRows(
@@ -99,10 +100,6 @@ function conciseWorkerTitle(line: string): string {
     .trimEnd()}…`;
 }
 
-export function newWorkerAssignment(instructions: string): string {
-  return instructions.trim();
-}
-
 export function newWorkerTitle(instructions: string): string {
   const firstLine = instructions.trim().split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
   return conciseWorkerTitle(firstLine);
@@ -114,13 +111,19 @@ export function ticketWorkerTarget(
   profile?: string,
 ) {
   if (recipient.kind === "worker")
-    return { kind: "continue" as const, conversationId: recipient.conversationId };
+    return { kind: "send" as const, conversationId: recipient.conversationId };
   return {
-    kind: "new" as const,
+    kind: "start" as const,
     title: newWorkerTitle(instructions),
-    assignment: newWorkerAssignment(instructions),
     ...(profile ? { profile } : {}),
   };
+}
+
+export function ensureTicketMessageSent(
+  response: { readonly reportId?: string },
+  reportSubmitted: (reportId: string) => Error,
+) {
+  if (response.reportId) throw reportSubmitted(response.reportId);
 }
 
 export function routerTicketMessage(ticketId: string, input: SendMessageRequest) {

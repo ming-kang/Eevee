@@ -7,7 +7,7 @@ import {
   type TicketWorker,
 } from "@eevee/protocol";
 import { singleLine } from "./extensions/tool-result.ts";
-import { formatReportIndex, formatTicketBody } from "./ticket-ops.ts";
+import { formatReportIndex, formatTicketBody, reportReviewLabel } from "./ticket-ops.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
 export function workerReportSpec(worker: TicketWorker, specVersion: number): string {
@@ -70,7 +70,7 @@ export function formatTicketText(
   if (body) lines.push("", body);
   for (const worker of ticket.workers) {
     lines.push(
-      `Worker ${worker.conversationId} · run ${worker.n} [${worker.status}] ${worker.title} · ${singleLine(worker.assignment)}${worker.profile ? ` · ${worker.profile}` : ""}${workerReportSpec(worker, ticket.specVersion)}`,
+      `Worker ${worker.conversationId} · run ${worker.n} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${workerReportSpec(worker, ticket.specVersion)}`,
     );
     if ((worker.status === "running" || worker.status === "stopping") && worker.progress)
       lines.push(`  Worker progress: ${worker.progress}`);
@@ -98,7 +98,7 @@ export function formatHistoricalResult(
   return [
     `Historical run ${result.run} (${result.outcome}) · Worker ${result.conversationId} · ${ticketId}${spec}`,
     result.reportId &&
-      `${result.reportId} · ${result.description ?? result.workerTitle ?? "Report"}`,
+      `${result.reportId} ${reportReviewLabel(result.accepted)} · ${result.description ?? result.workerTitle ?? "Report"}`,
     result.text ?? result.failure?.detail ?? result.failure?.reason ?? "No report available.",
     formatEditedPaths(result.editedPaths),
   ]

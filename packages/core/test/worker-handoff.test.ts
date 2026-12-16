@@ -44,6 +44,7 @@ test("successful Code Mode writes reach both the Worker report and the handoff",
 for (const native of [false, true]) {
   test(`a truncated Worker handoff retains the Ticket and signed guidance after ${native ? "native" : "short-input"} fallback`, async (t) => {
     const attempts: string[] = [];
+    let asked = false;
     let resumed = "";
     const fixture = await openTestProject({
       responses: fauxResponses((ctx) => {
@@ -63,6 +64,11 @@ for (const native of [false, true]) {
           attempts.push("native");
           return reply("Changes need review.");
         }
+        if (last?.role === "toolResult" && last.toolName === "write")
+          return reply([fauxToolCall("ticket", { action: "send", message: "Review now?" })], {
+            stopReason: "toolUse",
+          });
+        if (text.endsWith("Review now?")) asked = true;
         if (text === "Continue here") {
           resumed = ctx.messages.map(messageText).join("\n");
         }
@@ -83,17 +89,17 @@ for (const native of [false, true]) {
     });
     const { conversationId } = await project.tickets.send(
       id,
-      { kind: "new", title: "Small screen", assignment: "Small screen" },
+      { kind: "start", title: "Small screen" },
       "Only edit documentation.",
     );
-    await waitFor(() => isProjectQuiet(project), "initial Worker report");
+    await waitFor(() => asked, "waiting for review");
     const cachedTokens = async () =>
       Object.values((await project.usage()).models).reduce((n, model) => n + model.cacheRead, 0);
     const before = await cachedTokens();
     assert.equal((await project.tickets.compact(id, conversationId)).compacted, true);
     assert.ok((await cachedTokens()) > before, "count the truncated cache hit even after fallback");
-    await project.tickets.send(id, { kind: "continue", conversationId }, "Continue here");
-    await waitFor(() => isProjectQuiet(project), "resumed Worker report");
+    await project.tickets.send(id, { kind: "send", conversationId }, "Continue here");
+    await waitFor(() => isProjectQuiet(project), "Worker report after reply");
     assert.match(resumed, /<ticket title="Small screen">\nKeep the list visible\./);
     assert.match(resumed, /<directions>\n\[User\]\nOnly edit documentation\.\n<\/directions>/);
     assert.match(resumed, /Changes need review\./);

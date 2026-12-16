@@ -10,11 +10,7 @@ import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
 
 export function latestDispatch(ticket: Readonly<StoredTicket>): StoredWorker | undefined {
-  let current: StoredWorker | undefined;
-  for (const worker of ticket.workers) {
-    if (!current || worker.n > current.n) current = worker;
-  }
-  return current;
+  return ticket.workers.at(-1);
 }
 
 export function hasActiveRun(
@@ -84,7 +80,6 @@ export function toWorker(worker: StoredWorker): TicketWorker {
   return {
     ...workerRun(worker),
     title: worker.title,
-    assignment: worker.assignment,
     ...(worker.history === undefined ? {} : { history: worker.history }),
     ...(worker.progress && { progress: worker.progress }),
     ...(worker.reportSpecVersion !== undefined && { reportSpecVersion: worker.reportSpecVersion }),
@@ -96,12 +91,12 @@ export async function verifyWorkerBindings(harness: Harness, context: Context): 
   const board = await harness.snapshot(TicketsDoc, context);
   const seen = new Set<number>([ROOT_CONVERSATION_ID]);
   for (const ticket of board?.tickets ?? []) {
-    const runs = new Set<number>();
+    let lastRun = 0;
     for (const worker of ticket.workers) {
       const { conversationId, n } = worker;
       if (
         seen.has(conversationId) ||
-        runs.has(n) ||
+        n <= lastRun ||
         !(await harness.conversation(conversationId as ConversationId, context))
       )
         throw new ProjectError(
@@ -109,7 +104,7 @@ export async function verifyWorkerBindings(harness: Harness, context: Context): 
           `Invalid Worker ${conversationId} on Ticket ${ticket.id}.`,
         );
       seen.add(conversationId);
-      runs.add(n);
+      lastRun = n;
     }
     const running = ticket.workers.some((w) => w.status === "running");
     const stopping = ticket.workers.some((w) => w.status === "stopping");

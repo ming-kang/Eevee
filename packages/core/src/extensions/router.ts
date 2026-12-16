@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool, section, wrapSection } from "@earendil-works/pi-durable";
-import { arr, bool, int, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import { arr, bool, int, lit, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   type CreateTicketRequest,
@@ -9,18 +9,15 @@ import {
   ReportDescriptionSchema,
   SearchTodayResponseSchema,
   type SendTicketResponse,
-  SendTicketResponseSchema,
   type Ticket,
   TicketAcceptanceInputSchema,
   TicketResultsResponseSchema,
   TicketSchema,
+  TicketTodoInputSchema,
   TodayPageResponseSchema,
   type UpdateTicketRequest,
   validateWithSchema,
-  WORKER_HISTORIES,
   type WorkerTarget,
-  WorkerTargetSchema,
-  WorkerTitleSchema,
 } from "@eevee/protocol";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
@@ -36,16 +33,17 @@ import {
   searchToday,
 } from "../today-ops.ts";
 import { createAskUserTool } from "./ask-user.ts";
+import { createRouterWorkerTool } from "./router-worker.ts";
 import {
-  describeReport,
+  editReport,
   readTicketSection,
+  reportEdits,
   sectionResults,
   ticketSectionFields,
 } from "./ticket-sections.ts";
 import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
 
-const SEND_HINT =
-  'Use action="send" with target={kind:"new",title:"...",assignment:"..."} and a message.';
+const CREATE_HINT = "Use worker start with ticketId, title and prompt to assign work.";
 
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
@@ -64,168 +62,118 @@ export type RouterTicketDeps = {
 export function createRouterExtension(deps: RouterTicketDeps) {
   const { config } = deps;
   const ticketParameters = obj({
-    action: StringEnum(["list", "read", "update", "send"] as const, {
-      description:
-        "list Tickets, read one, update one (or create a draft when ticketId is omitted), or send a message to its Worker",
+    action: StringEnum(["list", "create", "read", "update", "review"] as const, {
+      description: "List, explicitly create, read, update or review a Ticket",
     }),
-    ticketId: opt(
-      str({
-        minLength: 1,
-        description: "Ticket id (required for read and send; omit on update to create)",
-      }),
-    ),
-    target: opt(
-      obj(
-        {
-          kind: StringEnum(["new", "continue"] as const),
-          title: opt(WorkerTitleSchema),
-          history: opt(
-            StringEnum(WORKER_HISTORIES, {
-              description:
-                "New Worker only: read this Ticket's reports and progress (default) or only its own.",
-            }),
-          ),
-          assignment: opt(
-            str({ minLength: 1, description: "new only: self-contained assignment" }),
-          ),
-          profile: opt(str({ minLength: 1, description: "new only: model profile" })),
-          conversationId: opt(
-            int({
-              minimum: 1,
-              description: "continue only: Worker from ticket read or a send receipt",
-            }),
-          ),
-        },
-        { description: "send only: start a new Worker or continue one by conversationId" },
-      ),
-    ),
-    conversationId: opt(
-      int({ minimum: 1, description: "Worker to stop with update status=stopped" }),
-    ),
-    allWorkers: opt(
-      bool({
-        description:
-          "Set true with status=stopped to stop the entire Ticket, including all Workers and services, instead of selecting one Worker.",
-      }),
-    ),
-    run: opt(
-      int({
-        minimum: 1,
-        description: "Run number to read, or to stop together with its conversationId",
-      }),
-    ),
-    title: opt(str({ minLength: 1, description: "Ticket title (required when creating)" })),
-    body: opt(str({ description: "Markdown specification" })),
+    ticketId: opt(str({ minLength: 1, description: "Ticket id (not used by list or create)" })),
+    run: opt(int({ minimum: 1, description: "Read only: inspect this run's result" })),
+    title: opt(str({ minLength: 1, description: "Create or update: Ticket title" })),
+    body: opt(str({ description: "Create or update: Markdown specification" })),
     ...ticketSectionFields,
     description: opt(ReportDescriptionSchema),
+    accepted: opt(bool({ description: "Review only: whether this report passed review" })),
     check: opt(
       arr(str({ minLength: 1 }), {
-        description: "Tick these to-do ids without replacing the list.",
+        description: "Update only: tick these to-do ids without replacing the list",
       }),
     ),
-    uncheck: opt(arr(str({ minLength: 1 }), { description: "Untick these to-do ids." })),
+    uncheck: opt(
+      arr(str({ minLength: 1 }), { description: "Update only: untick these to-do ids" }),
+    ),
     expectedRevision: opt(
       int({
         minimum: 1,
         description:
-          "Update only: guard against changes since read. Required for done or replacing existing to-dos.",
+          "Update only: guard against changes since read; required for done or replacing to-dos",
       }),
     ),
     todos: opt(
-      arr(
-        obj({
-          id: opt(str({ description: "Existing to-do id such as t1; omit to add a new to-do" })),
-          text: str({ minLength: 1, description: "To-do text" }),
-          done: opt(bool({ description: "Whether the to-do is done" })),
-        }),
-        {
-          description:
-            "The whole to-do list: items with an id are kept and edited, items without one are added, and missing items are removed",
-        },
-      ),
+      arr(TicketTodoInputSchema, {
+        description:
+          "Create: initial to-do list. Update: replace it with expectedRevision, without check or uncheck",
+      }),
     ),
-    profile: opt(
-      str({ description: 'Model profile name for the Worker; pass "" on update to clear' }),
-    ),
+    profile: opt(str({ description: 'Create or update: model profile; "" clears it on update' })),
     acceptance: opt(TicketAcceptanceInputSchema),
     status: opt(
       StringEnum(["stopped", "done"] as const, {
         description:
-          "stopped requires conversationId and run, or allWorkers=true. done requires expectedRevision and acceptance.runs after verifying idle work",
+          "Update only: stopped requires allWorkers=true; done requires expectedRevision and acceptance",
       }),
     ),
-    message: opt(
-      str({
-        minLength: 1,
-        description:
-          "Message for the Worker (send only): starts a draft, steers a running Worker, or resumes a finished one",
+    allWorkers: opt(
+      bool({
+        description: "Update only: true with status=stopped stops the Ticket and all its Workers",
       }),
     ),
   });
+
+  const ticketId = str({ minLength: 1 });
+  const read = { action: lit("read"), ticketId };
+  const update = { action: lit("update"), ticketId };
+  const edits = { ...update, title: opt(str({ minLength: 1 })), body: opt(str()) };
+  const revision = int({ minimum: 1 });
+  const ticketInput = union([
+    obj({ action: lit("list") }),
+    obj({
+      action: lit("create"),
+      title: str({ minLength: 1 }),
+      body: opt(str()),
+      todos: opt(arr(TicketTodoInputSchema)),
+      profile: opt(str({ minLength: 1 })),
+    }),
+    obj({ ...read, ...ticketSectionFields }),
+    obj({ ...read, run: int({ minimum: 1 }) }),
+    obj({
+      ...edits,
+      expectedRevision: opt(revision),
+      profile: opt(str()),
+      check: opt(arr(str({ minLength: 1 }))),
+      uncheck: opt(arr(str({ minLength: 1 }))),
+    }),
+    obj({ ...edits, expectedRevision: revision, todos: arr(TicketTodoInputSchema) }),
+    ...reportEdits,
+    obj({ ...update, status: lit("stopped"), allWorkers: lit(true) }),
+    obj({
+      ...update,
+      status: lit("done"),
+      expectedRevision: revision,
+      acceptance: TicketAcceptanceInputSchema,
+    }),
+  ]);
 
   const ticketTool = withToolPromptMeta(
     defineTool({
       name: "ticket",
       description:
-        'List, read or update Tickets. Update section=report with reportId and a one-line description. Send to {kind:"new",title,assignment,profile?,history?} or {kind:"continue",conversationId}. Set history="own" on a new Worker for independent review.',
+        "List, create, read or update Tickets, and review individual reports. Creating requires action=create. Use worker to start, message or stop one Worker. Review reports separately before accepting the whole Ticket with status=done.",
       parameters: ticketParameters,
-      prepareArguments: (raw): Static<typeof ticketParameters> => {
-        if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-          const record = raw as Record<string, unknown>;
-          if (record.profile === null) {
-            return { ...record, profile: "" } as Static<typeof ticketParameters>;
-          }
-        }
-        return raw as Static<typeof ticketParameters>;
+      prepareArguments: (raw) => {
+        const args = raw as Static<typeof ticketParameters>;
+        return args?.profile === null ? { ...args, profile: "" } : args;
       },
       structuredOutputSchema: union([
         ListTicketsResponseSchema,
         obj({ ticket: TicketSchema, reportIndex: opt(TicketResultsResponseSchema) }),
         obj({ reportId: str(), revision: int() }),
         ...sectionResults,
-        SendTicketResponseSchema,
       ]),
       execute: async (args, api, context) => {
         try {
-          if (
-            args.section !== undefined ||
-            args.reportId !== undefined ||
-            args.before !== undefined ||
-            args.description !== undefined
-          ) {
-            if (args.action === "read") return await readTicketSection(args, api, context);
-            if (args.action === "update") return await describeReport(args, api, context);
-            return toolErrorResult("Use read or update for a Ticket section.");
+          if (args.action === "create" && args.title === undefined) {
+            return toolErrorResult("title is required to create a Ticket.");
           }
-          if (args.target !== undefined && args.action !== "send")
-            return toolErrorResult("target is only valid for send.");
-          if (
-            args.conversationId !== undefined &&
-            !(args.action === "update" && args.status === "stopped")
-          )
+          if (args.action === "read" && args.ticketId === undefined) {
+            return toolErrorResult("ticketId is required when action='read'.");
+          }
+          const parsed = validateWithSchema(ticketInput, args);
+          if (!parsed.ok) {
             return toolErrorResult(
-              "conversationId is only valid for stopping. Use target to send.",
+              "Invalid or mixed Ticket parameters. Use only the fields documented for list, create, read, update or review; use worker for Worker operations.",
             );
-          if (
-            args.acceptance !== undefined &&
-            (args.action !== "update" || args.status !== "done" || args.ticketId === undefined)
-          )
-            return toolErrorResult("acceptance requires update with ticketId and status=done.");
-          const stopping = args.action === "update" && args.status === "stopped";
-          if (args.allWorkers !== undefined && (!stopping || !args.allWorkers))
-            return toolErrorResult("allWorkers must be true and is only valid for stopping.");
-          if (args.run !== undefined && args.action !== "read" && !stopping)
-            return toolErrorResult("run is only valid for reading or stopping a specific run.");
-          if (
-            (args.check !== undefined ||
-              args.uncheck !== undefined ||
-              args.expectedRevision !== undefined) &&
-            (args.action !== "update" || args.ticketId === undefined)
-          )
-            return toolErrorResult(
-              "check, uncheck and expectedRevision require update with a ticketId.",
-            );
-          switch (args.action) {
+          }
+          const input = parsed.value;
+          switch (input.action) {
             case "list": {
               const tickets = await listTickets(api, context);
               for (const ticket of tickets) delete ticket.report;
@@ -234,23 +182,31 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                 { tickets },
               );
             }
+            case "create": {
+              const { action: _, ...request } = input;
+              const ticket = await deps.create(request, context);
+              return toolResult(`Created draft ${ticketLabel(ticket)}. ${CREATE_HINT}`, { ticket });
+            }
             case "read": {
-              if (args.ticketId === undefined) {
-                return toolErrorResult("ticketId is required when action='read'.");
-              }
-              if (args.run !== undefined) {
+              if ("run" in input) {
                 const { result, currentSpecVersion } = await readTicketEvidence(
                   api,
-                  args.ticketId,
-                  args.run,
+                  input.ticketId,
+                  input.run,
                   context,
                 );
                 return toolResult(
-                  formatHistoricalResult(args.ticketId, result, currentSpecVersion),
+                  formatHistoricalResult(input.ticketId, result, currentSpecVersion),
                   { result },
                 );
               }
-              const ticketId = args.ticketId;
+              if (
+                input.section !== undefined ||
+                input.before !== undefined ||
+                input.reportId !== undefined
+              )
+                return await readTicketSection(input, api, context);
+              const ticketId = input.ticketId;
               const { ticket, reportIndex } = await api.commit(async (tx) => {
                 const ticket = toTicket(await requireTicketInTx(tx, ticketId));
                 delete ticket.report;
@@ -272,81 +228,13 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                 reportIndex,
               });
             }
+            case "review":
+              return await editReport(input, api, context);
             case "update": {
-              const todos = args.todos?.map((todo) => ({
-                ...(todo.id === undefined ? {} : { id: todo.id }),
-                text: todo.text,
-                ...(todo.done === undefined ? {} : { done: todo.done }),
-              }));
-              if (args.ticketId === undefined) {
-                if (args.title === undefined) {
-                  return toolErrorResult("title is required to create a Ticket.");
-                }
-                if (args.status !== undefined) {
-                  return toolErrorResult(
-                    "status needs a ticketId; a new Ticket starts as a draft.",
-                  );
-                }
-                const profile = args.profile?.trim() || undefined;
-                const ticket = await deps.create(
-                  {
-                    title: args.title,
-                    ...(args.body === undefined ? {} : { body: args.body }),
-                    ...(todos === undefined ? {} : { todos }),
-                    ...(profile === undefined ? {} : { profile }),
-                  },
-                  context,
-                );
-                return toolResult(`Created draft ${ticketLabel(ticket)}. ${SEND_HINT}`, { ticket });
-              }
-              const ticket = await deps.update(
-                args.ticketId,
-                {
-                  ...(args.title === undefined ? {} : { title: args.title }),
-                  ...(args.body === undefined ? {} : { body: args.body }),
-                  ...(todos === undefined ? {} : { todos }),
-                  ...(args.profile === undefined ? {} : { profile: args.profile || null }),
-                  ...(args.check !== undefined && { check: args.check }),
-                  ...(args.uncheck !== undefined && { uncheck: args.uncheck }),
-                  ...(args.expectedRevision !== undefined && {
-                    expectedRevision: args.expectedRevision,
-                  }),
-                  ...(args.status === undefined ? {} : { status: args.status }),
-                  ...(args.acceptance && { acceptance: args.acceptance }),
-                  ...(args.conversationId !== undefined && { conversationId: args.conversationId }),
-                  ...(args.run !== undefined && { run: args.run }),
-                  ...(args.allWorkers && { allWorkers: true }),
-                },
-                context,
-              );
+              if ("section" in input) return await editReport(input, api, context);
+              const { action: _, ticketId, ...request } = input;
+              const ticket = await deps.update(ticketId, request, context);
               return toolResult(`Updated ${ticketLabel(ticket)}`, { ticket });
-            }
-            case "send": {
-              if (args.ticketId === undefined) {
-                return toolErrorResult("ticketId is required when action='send'.");
-              }
-              if (args.message === undefined) {
-                return toolErrorResult("message is required when action='send'.");
-              }
-              const target = validateWithSchema(WorkerTargetSchema, args.target);
-              if (!target.ok)
-                return toolErrorResult(
-                  'Choose exactly one target: {kind:"new",title,assignment,profile?,history?} or {kind:"continue",conversationId}.',
-                );
-              if (args.profile !== undefined)
-                return toolErrorResult("Select a profile inside the new Worker target.");
-              const sent = await deps.send(
-                args.ticketId,
-                target.value,
-                args.message,
-                api.callId,
-                api.taskId,
-                context,
-              );
-              return toolResult(
-                `Sent to Worker ${sent.conversationId} on ${args.ticketId} (run ${sent.run}).`,
-                sent,
-              );
             }
           }
         } catch (error) {
@@ -354,7 +242,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
         }
       },
     }),
-    { promptSnippet: "List, read, create, update or send Tickets" },
+    { promptSnippet: "List, read, create, update or review Tickets" },
   );
 
   const todayTool = withToolPromptMeta(
@@ -475,7 +363,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
 
   return defineExtension({
     name: ROUTER_EXTENSION,
-    tools: [ticketTool, todayTool, createAskUserTool()],
+    tools: [ticketTool, createRouterWorkerTool(deps), todayTool, createAskUserTool()],
     sections: [
       section("project", () => {
         const { title, workspaces } = config();

@@ -12,7 +12,7 @@ import {
   section,
   wrapSection,
 } from "@earendil-works/pi-durable";
-import { obj, opt, str, union } from "@earendil-works/pi-schema";
+import { lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { TicketContentSchema } from "@eevee/protocol";
 import { TicketsDoc, WorkerRunDoc } from "../docs.ts";
@@ -20,6 +20,7 @@ import type { ProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import {
   formatTicketBrief,
+  WorkerReply,
   workerReadTicket,
   workerSendMessage,
   workerUpdateTicket,
@@ -38,8 +39,9 @@ export function createWorkerExtension(deps: {
   const ticketTool = withToolPromptMeta(
     defineTool({
       name: "ticket",
+      replay: "safe",
       description:
-        "Read your Ticket or a report, update your own progress or outcome, or send the Router a question or finding. Only the Router maintains the checklist.",
+        "Read your Ticket or a report, update your own progress or outcome, or ask the Router a question and wait for a reply. Only the Router maintains the checklist.",
       parameters: obj({
         action: StringEnum(["read", "update", "send"] as const, {
           description: "read or update your Ticket, or send a message to the Router",
@@ -58,7 +60,11 @@ export function createWorkerExtension(deps: {
           }),
         ),
       }),
-      structuredOutputSchema: union([obj({ ticket: TicketContentSchema }), ...sectionResults]),
+      structuredOutputSchema: union([
+        obj({ ticket: TicketContentSchema }),
+        obj({ sent: lit(true) }),
+        ...sectionResults,
+      ]),
       execute: async (args, api, context) => {
         try {
           const updating = args.progress !== undefined || args.outcome !== undefined;
@@ -68,13 +74,7 @@ export function createWorkerExtension(deps: {
             args.reportId !== undefined
           ) {
             if (args.action === "read") return await readTicketSection(args, api, context);
-            if (
-              args.action !== "update" ||
-              args.section !== "progress" ||
-              args.before !== undefined ||
-              args.reportId !== undefined
-            )
-              return toolErrorResult("Workers can only update their own progress and outcome.");
+            return toolErrorResult("Use section, before and reportId only when reading.");
           }
           if (args.action === "send") {
             const message = args.message?.trim();
@@ -82,13 +82,15 @@ export function createWorkerExtension(deps: {
             if (updating) {
               return toolErrorResult("Use action='update' for progress and outcome.");
             }
-            const ticket = await workerSendMessage(api, message, context);
-            return toolResult("Sent to Router.", { ticket });
+            if (api.wake?.reason === "signal") return toolResult("Reply received.", { sent: true });
+            await workerSendMessage(api, message, context);
+            return { kind: "sleep" as const, signals: [WorkerReply.key("answer")] };
           }
           if (args.message !== undefined) {
             return toolErrorResult("message is only valid for action='send'.");
           }
           if (args.action === "read") {
+            if (updating) return toolErrorResult("Use action='update' for progress and outcome.");
             const ticket = await workerReadTicket(api, api.conversationId, context);
             return toolResult(formatTicketBrief(ticket), { ticket });
           }
@@ -149,8 +151,6 @@ export function createWorkerExtension(deps: {
           if (owner?.worker.status !== "running") return completed;
           const { ticket, worker } = owner;
           const state = await tx.doc(WorkerRunDoc, runtime.conversationId);
-          if (state.minEntryId !== undefined && task.input.answer < state.minEntryId)
-            return completed;
           if (editedPaths.length) {
             state.editedPaths = [...new Set([...(state.editedPaths ?? []), ...editedPaths])].sort();
           }

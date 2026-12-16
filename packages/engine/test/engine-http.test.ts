@@ -191,7 +191,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
         await assert.rejects(
           client.sendTicket(projectId, draft.id, {
             content: "work",
-            target: { kind: "new", title: "Work", assignment: "work" },
+            target: { kind: "start", title: "Work" },
           }),
           notReady,
         );
@@ -212,7 +212,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
         await assert.rejects(
           client.sendTicket(projectId, draft.id, {
             content: "work",
-            target: { kind: "new", title: "Work", assignment: "work" },
+            target: { kind: "start", title: "Work" },
           }),
           notReady,
         );
@@ -225,7 +225,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
           (
             await client.sendTicket(projectId, draft.id, {
               content: "work",
-              target: { kind: "new", title: "Work", assignment: "work" },
+              target: { kind: "start", title: "Work" },
             })
           ).ticket.status,
           "running",
@@ -347,7 +347,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
         const { ticket } = await client.createTicket(projectId, { title: "Help out" });
         await client.sendTicket(projectId, ticket.id, {
           content: "helper job",
-          target: { kind: "new", title: "Helper", assignment: "helper job" },
+          target: { kind: "start", title: "Helper" },
         });
         ticketId = ticket.id;
         await waitFor(() => {
@@ -550,11 +550,13 @@ test("Today pages persist across restarts, workspace previews and write-back sta
   });
 });
 
-test("failed and stopped Tickets resume their run transcript, and failure reaches the Router", async () => {
+test("failed and stopped Workers reject messages, and new delegations preserve their transcripts", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "workspace");
     await mkdir(ws);
     let entered = false;
+    const busy = (error: unknown) =>
+      error instanceof EeveeApiError && error.status === 409 && error.error.code === "ticket_busy";
     const brain: FauxResponseFactory = async (context, options) => {
       const last = lastMessage(context);
       const prompt = last === undefined ? "" : messageText(last);
@@ -583,17 +585,16 @@ test("failed and stopped Tickets resume their run transcript, and failure reache
         const projectId = (await client.createProject({ workspaces: [ws], title: "Worker status" }))
           .project.id;
         const { ticket: draft } = await client.createTicket(projectId, { title: "Flaky" });
-        const { ticket: worker } = await client.sendTicket(projectId, draft.id, {
+        const failed = await client.sendTicket(projectId, draft.id, {
           content: "first attempt",
-          target: { kind: "new", title: "First attempt", assignment: "first attempt" },
+          target: { kind: "start", title: "First attempt" },
         });
-        assert.ok(worker.run);
         await waitFor(
-          async () => (await client.getTicket(projectId, worker.id)).ticket.status === "failed",
+          async () => (await client.getTicket(projectId, draft.id)).ticket.status === "failed",
           "Ticket failure",
         );
         assert.equal((await client.listInbox(projectId)).inbox.length, 0);
-        assert.ok((await client.getTicket(projectId, worker.id)).ticket.run?.failure);
+        assert.ok((await client.getTicket(projectId, draft.id)).ticket.run?.failure);
         await waitFor(
           async () =>
             JSON.stringify((await client.listRouterEntries(projectId)).entries).includes(
@@ -601,66 +602,88 @@ test("failed and stopped Tickets resume their run transcript, and failure reache
             ),
           "Router receives the failure notice",
         );
-        const resumed = await client.sendTicket(projectId, worker.id, {
-          content: "follow up",
-          target: { kind: "continue", conversationId: worker.run.conversationId },
-        });
-        assert.equal(resumed.ticket.run?.conversationId, worker.run.conversationId);
-        await waitFor(
-          async () => (await client.getTicket(projectId, worker.id)).ticket.status === "review",
-          "resumed Ticket report",
+        await assert.rejects(
+          client.sendTicket(projectId, draft.id, {
+            content: "cannot resume failure",
+            target: { kind: "send", conversationId: failed.conversationId },
+          }),
+          busy,
         );
-        const transcript = JSON.stringify(
-          (await client.listTicketRunEntries(projectId, worker.id, worker.run.conversationId))
+
+        const recovered = await client.sendTicket(projectId, draft.id, {
+          content: "follow up",
+          target: { kind: "start", title: "Recovered attempt" },
+        });
+        assert.notEqual(recovered.conversationId, failed.conversationId);
+        await waitFor(
+          async () =>
+            (await client.getTicket(projectId, draft.id)).ticket.report?.text ===
+            "recovered report",
+          "new Worker report",
+        );
+        const failedTranscript = JSON.stringify(
+          (await client.listTicketRunEntries(projectId, draft.id, failed.conversationId)).entries,
+        );
+        assert.match(failedTranscript, /first attempt/);
+        assert.doesNotMatch(failedTranscript, /recovered report/);
+        const recoveredTranscript = JSON.stringify(
+          (await client.listTicketRunEntries(projectId, draft.id, recovered.conversationId))
             .entries,
         );
-        assert.match(transcript, /first attempt/);
-        assert.match(transcript, /recovered report/);
+        assert.match(recoveredTranscript, /follow up/);
+        assert.match(recoveredTranscript, /recovered report/);
+        assert.doesNotMatch(recoveredTranscript, /first attempt/);
         await waitFor(
           async () =>
             JSON.stringify((await client.listRouterEntries(projectId)).entries).includes(
               "recovered report",
             ),
-          "Router receives the resumed Ticket report",
+          "Router receives the new Worker report",
         );
         assert.doesNotMatch(
           JSON.stringify((await client.listRouterEntries(projectId)).entries),
           /first attempt/,
         );
 
-        const interrupted = await client.sendTicket(projectId, worker.id, {
+        const interrupted = await client.sendTicket(projectId, draft.id, {
           content: "interrupt me",
-          target: { kind: "continue", conversationId: worker.run.conversationId },
+          target: { kind: "start", title: "Interruptible attempt" },
         });
         await waitFor(() => entered, "interruptible Worker turn");
         assert.equal(
           (
-            await client.updateTicket(projectId, worker.id, {
+            await client.updateTicket(projectId, draft.id, {
               status: "stopped",
-              conversationId: worker.run.conversationId,
+              conversationId: interrupted.conversationId,
               run: interrupted.run,
             })
           ).ticket.status,
           "stopping",
         );
         await waitFor(
-          async () => (await client.getTicket(projectId, worker.id)).ticket.status === "stopped",
-          "Ticket stopped",
+          async () =>
+            (await client.getTicket(projectId, draft.id)).ticket.workers.find(
+              (worker) => worker.conversationId === interrupted.conversationId,
+            )?.status === "stopped",
+          "Worker stopped",
         );
-        assert.equal(
-          (await client.getTicket(projectId, worker.id)).ticket.workers[0]?.status,
-          "stopped",
+        await assert.rejects(
+          client.sendTicket(projectId, draft.id, {
+            content: "cannot resume stop",
+            target: { kind: "send", conversationId: interrupted.conversationId },
+          }),
+          busy,
         );
-        const afterStop = await client.sendTicket(projectId, worker.id, {
+        const afterStop = await client.sendTicket(projectId, draft.id, {
           content: "after stop",
-          target: { kind: "continue", conversationId: worker.run.conversationId },
+          target: { kind: "start", title: "Post-stop attempt" },
         });
-        assert.equal(afterStop.ticket.run?.conversationId, worker.run.conversationId);
+        assert.notEqual(afterStop.conversationId, interrupted.conversationId);
         await waitFor(
           async () =>
-            (await client.getTicket(projectId, worker.id)).ticket.report?.text ===
+            (await client.getTicket(projectId, draft.id)).ticket.report?.text ===
             "post-stop report",
-          "report after resuming stopped Ticket",
+          "report from a new Worker after stop",
         );
         assert.equal((await client.listInbox(projectId)).inbox.length, 0);
       },
@@ -730,7 +753,7 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
         });
         const { ticket: profiled } = await client.sendTicket(projectId, draft.id, {
           content: "Do work",
-          target: { kind: "new", title: "Do work", assignment: "Do work", profile: "Balanced" },
+          target: { kind: "start", title: "Do work", profile: "Balanced" },
         });
         assert.equal(profiled.run?.profile, "Balanced");
         const reasoning = { ...model, modelId: "reasoning" };
@@ -749,9 +772,8 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
             await client.sendTicket(projectId, ticket.id, {
               content: "Do more work",
               target: {
-                kind: "new",
+                kind: "start",
                 title: "Do more work",
-                assignment: "Do more work",
                 profile: "Balanced",
               },
             });
@@ -867,7 +889,7 @@ test("HTTP controls: settings patch, project merge and context settings, env val
         const { ticket: worker } = await client.createTicket(projectId, { title: "Work item" });
         await client.sendTicket(projectId, worker.id, {
           content: "Work item",
-          target: { kind: "new", title: "Work item", assignment: "Work item" },
+          target: { kind: "start", title: "Work item" },
         });
         await waitFor(async () => {
           const state = await client.getProjectState(projectId);
@@ -1131,7 +1153,7 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
           return (
             await client.sendTicket(projectId, ticket.id, {
               content,
-              target: { kind: "new", title: `Worker: ${title}`, assignment: content },
+              target: { kind: "start", title: `Worker: ${title}` },
             })
           ).ticket;
         };

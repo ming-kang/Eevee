@@ -11,6 +11,8 @@ import {
   type ProjectState,
   parseReportId,
   ReportDescribedEventSchema,
+  SendTicketRequestSchema,
+  SendTicketResponseSchema,
   summarizeTicket,
   type Ticket,
   TicketContentSchema,
@@ -37,7 +39,6 @@ function worker(overrides: Partial<TicketWorker> = {}): TicketWorker {
     conversationId: 3,
     cwd: "/workspace",
     title: "Input",
-    assignment: "Fix composition",
     status: "running",
     startedAt: 1,
     updatedAt: 2,
@@ -63,30 +64,42 @@ function ticket(overrides: Partial<Ticket> = {}): Ticket {
   };
 }
 
-test("Worker targets, workers, ticket summaries and requests enforce the P3a contract", () => {
+test("Worker targets, workers, ticket summaries and requests enforce the P4 contract", () => {
   const target = {
-    kind: "new" as const,
+    kind: "start" as const,
     title: "Input",
-    assignment: "Fix composition",
     profile: "Balanced",
     history: "own" as const,
   };
   ok(WorkerTargetSchema, target);
-  ok(WorkerTargetSchema, { kind: "new", title: "x", assignment: "Do it" });
-  ok(WorkerTargetSchema, { kind: "new", title: "x".repeat(120), assignment: "Do it" });
-  ok(WorkerTargetSchema, { kind: "new", title: "Input", assignment: "Do it", history: "ticket" });
-  ok(WorkerTargetSchema, { kind: "continue", conversationId: 2 });
-  bad(WorkerTargetSchema, { kind: "new", assignment: "Do it" });
-  bad(WorkerTargetSchema, { kind: "new", title: "", assignment: "Do it" });
-  bad(WorkerTargetSchema, { kind: "new", title: "Input\nSearch", assignment: "Do it" });
-  bad(WorkerTargetSchema, { kind: "new", title: "   ", assignment: "Do it" });
-  bad(WorkerTargetSchema, { kind: "new", title: "x".repeat(121), assignment: "Do it" });
-  bad(WorkerTargetSchema, { kind: "new", title: "Input" });
-  bad(WorkerTargetSchema, { kind: "new", title: "Input", assignment: "Do it", history: "all" });
+  ok(WorkerTargetSchema, { kind: "start", title: "x" });
+  ok(WorkerTargetSchema, { kind: "start", title: "x".repeat(120) });
+  ok(WorkerTargetSchema, { kind: "start", title: "Input", history: "ticket" });
+  ok(WorkerTargetSchema, { kind: "send", conversationId: 2 });
+  bad(WorkerTargetSchema, { kind: "start", title: "Input", assignment: "Removed" });
+  bad(WorkerTargetSchema, { kind: "new", title: "Input", assignment: "Removed" });
+  bad(WorkerTargetSchema, { kind: "continue", conversationId: 2 });
+  bad(WorkerTargetSchema, { kind: "start" });
+  bad(WorkerTargetSchema, { kind: "start", title: "" });
+  bad(WorkerTargetSchema, { kind: "start", title: "Input\nSearch" });
+  bad(WorkerTargetSchema, { kind: "start", title: "   " });
+  bad(WorkerTargetSchema, { kind: "start", title: "x".repeat(121) });
+  bad(WorkerTargetSchema, { kind: "start", title: "Input", history: "all" });
+  bad(WorkerTargetSchema, { kind: "send", conversationId: 0 });
+  bad(WorkerTargetSchema, { kind: "send", conversationId: 2, title: "Input" });
+
+  ok(SendTicketRequestSchema, { target, content: "Fix composition" });
+  ok(SendTicketRequestSchema, {
+    target: { kind: "send", conversationId: 2 },
+    content: "Inspect this image",
+    attachments: [{ kind: "inline", data: "abc", mimeType: "image/png" }],
+  });
+  bad(SendTicketRequestSchema, { target, assignment: "Fix composition" });
 
   ok(TicketWorkerSchema, worker());
   ok(TicketWorkerSchema, worker({ title: "Input", history: "own" }));
   ok(TicketWorkerSchema, worker({ title: "Input", history: "ticket" }));
+  bad(TicketWorkerSchema, { ...worker(), assignment: "Removed" });
   bad(TicketWorkerSchema, worker({ title: "" }));
   bad(TicketWorkerSchema, worker({ title: "   " }));
   bad(TicketWorkerSchema, worker({ title: "x".repeat(121) }));
@@ -99,7 +112,6 @@ test("Worker targets, workers, ticket summaries and requests enforce the P3a con
     title: "Overlap",
     body: "",
     todos: [],
-    assignment: "Fix composition",
     progress: "My personal progress",
     reportIndex: {
       results: [
@@ -117,6 +129,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the P3a con
     },
   };
   ok(TicketContentSchema, content);
+  bad(TicketContentSchema, { ...content, assignment: "Removed" });
   bad(TicketContentSchema, { ...content, progress: 1 });
   bad(TicketContentSchema, {
     ...content,
@@ -126,6 +139,12 @@ test("Worker targets, workers, ticket summaries and requests enforce the P3a con
   ok(UpdateTicketRequestSchema, { body: "New body", expectedRevision: 1 });
   bad(UpdateTicketRequestSchema, { progress: "Overall" });
   bad(UpdateTicketRequestSchema, { description: "Internal Router write only" });
+  bad(UpdateTicketRequestSchema, { accepted: true });
+
+  const sendResponse = { ticket: ticket(), conversationId: 3, run: 1 };
+  ok(SendTicketResponseSchema, sendResponse);
+  ok(SendTicketResponseSchema, { ...sendResponse, reportId: "R-00001" });
+  bad(SendTicketResponseSchema, { ...sendResponse, reportId: "1" });
 
   const todoChecked = {
     seq: 1,
@@ -227,6 +246,10 @@ test("report ids and P3b report metadata follow canonical bounds", () => {
     outcome: "failed",
     editedCount: 0,
   });
+  ok(TicketResultSummarySchema, { ...resultSummary, accepted: true });
+  ok(TicketResultSummarySchema, { ...resultSummary, accepted: false });
+  ok(TicketResultSchema, { ...resultSummary, accepted: true, text: "Report", editedPaths: [] });
+  bad(TicketResultSummarySchema, { ...resultSummary, accepted: "yes" });
   ok(TicketResultSummarySchema, { ...resultSummary, description: "x".repeat(280) });
   bad(TicketResultSummarySchema, { ...resultSummary, description: "x".repeat(281) });
   bad(TicketResultSummarySchema, { ...resultSummary, description: "  " });
@@ -250,6 +273,18 @@ test("report ids and P3b report metadata follow canonical bounds", () => {
   };
   ok(ReportDescribedEventSchema, described);
   ok(EeveeEventSchema, described);
+  ok(ReportDescribedEventSchema, {
+    ...described,
+    data: { ...described.data, accepted: false },
+  });
+  ok(EeveeEventSchema, {
+    ...described,
+    data: { ...described.data, accepted: true },
+  });
+  bad(ReportDescribedEventSchema, {
+    ...described,
+    data: { ...described.data, accepted: "yes" },
+  });
   bad(ReportDescribedEventSchema, { ...described, run: undefined });
   bad(ReportDescribedEventSchema, { ...described, conversationId: undefined });
   assert.equal(EVENT_VERSIONS["report.described"], 1);

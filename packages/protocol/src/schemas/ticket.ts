@@ -124,6 +124,7 @@ const ticketResultSummaryFields = {
   reportId: opt(str({ pattern: "^R-[0-9]{5,}$" })),
   preview: opt(str()),
   description: opt(ReportDescriptionSchema),
+  accepted: opt(bool()),
   workerTitle: opt(WorkerTitleSchema),
   failure: opt(RunFailureSummarySchema),
   editedCount: int({ minimum: 0 }),
@@ -163,7 +164,6 @@ export type TicketRun = Static<typeof TicketRunSchema>;
 export const TicketWorkerSchema = obj({
   ...ticketRunFields,
   title: WorkerTitleSchema,
-  assignment: str({ minLength: 1 }),
   history: opt(WorkerHistorySchema),
   progress: opt(str()),
   reportSpecVersion: opt(int({ minimum: 1 })),
@@ -178,7 +178,6 @@ const ticketContentFields = {
 };
 export const TicketContentSchema = obj({
   ...ticketContentFields,
-  assignment: opt(str()),
   progress: opt(str()),
   reportIndex: opt(TicketResultsResponseSchema),
 });
@@ -233,6 +232,7 @@ export const SendTicketResponseSchema = obj({
   ticket: TicketSchema,
   conversationId: int({ minimum: 1 }),
   run: int({ minimum: 1 }),
+  reportId: opt(str({ pattern: "^R-[0-9]{5,}$" })),
 });
 export type SendTicketResponse = Static<typeof SendTicketResponseSchema>;
 

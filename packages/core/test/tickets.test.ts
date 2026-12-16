@@ -46,6 +46,7 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  reviewReport,
   startTicket,
   systemText,
   waitFor,
@@ -266,7 +267,6 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
         ticket.workers.push({
           status: "running",
           title: ticket.title,
-          assignment: ticket.title,
           history: "ticket",
           n: 1,
           conversationId: worker.id,
@@ -313,7 +313,7 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
   }
 });
 
-test("sending and stopping Tickets invalidate linked Inbox items and undelivered reports", async () => {
+test("only stopping a Ticket withdraws earlier reviews and undelivered reports", async () => {
   const releaseRouter = Promise.withResolvers<void>();
   const routerEntered = Promise.withResolvers<void>();
   const releaseWorker = Promise.withResolvers<void>();
@@ -324,7 +324,7 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
       routerEntered.resolve();
       await releaseRouter.promise;
     }
-    if (last?.role === "user" && messageText(last) === "hold worker") {
+    if (last?.role === "user" && messageText(last).endsWith("hold worker")) {
       workerEntered.resolve();
       await releaseWorker.promise;
     }
@@ -338,20 +338,16 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
   });
   const project = fixture.project;
   try {
-    const resume = await startTicket(project, { title: "Resume", prompt: "initial resume worker" });
+    const followUp = await startTicket(project, { title: "Follow-up", prompt: "initial work" });
     const stop = await startTicket(project, { title: "Stop", prompt: "initial stop worker" });
     const keep = await startTicket(project, { title: "Keep", prompt: "unrelated worker" });
     await waitFor(() => isProjectQuiet(project), "initial reports delivered");
-    await project.tickets.send(
-      stop.id,
-      { kind: "continue", conversationId: stop.conversationId },
-      "hold worker",
-    );
+    await project.tickets.send(stop.id, { kind: "start", title: "Held" }, "hold worker");
     await workerEntered.promise;
     await project.router.send("hold router");
     await routerEntered.promise;
     const reviews = await Promise.all(
-      [resume, stop, keep].map((ticket) =>
+      [followUp, stop, keep].map((ticket) =>
         project.inbox.create({
           kind: "review",
           ticketId: ticket.id,
@@ -367,22 +363,22 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
       conversationId,
       answerEntryId,
     });
-    const heading = (ticket: typeof resume) =>
+    const heading = (ticket: typeof followUp) =>
       ticketReportHeading({
         ticketId: ticket.id,
         conversationId: ticket.conversationId,
         run: 1,
         status: "review",
       });
-    const resumedData = reportData(resume.id, resume.conversationId, 9001);
+    const earlierData = reportData(followUp.id, followUp.conversationId, 9001);
     const stoppedData = reportData(stop.id, stop.conversationId, 9002);
     const keptData = reportData(keep.id, keep.conversationId, 9003);
     const batchId = await project.harness.commit(
       (tx) =>
         admitNotice(tx, project.root, {
-          data: { type: "ticket_reports", reports: [resumedData, keptData] },
+          data: { type: "ticket_reports", reports: [earlierData, keptData] },
           content: ticketReportContent([
-            `${heading(resume)}\n\nstale resume report`,
+            `${heading(followUp)}\n\nearlier report`,
             `${heading(keep)}\n\nkeep this report`,
           ]),
         }),
@@ -407,9 +403,9 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
     );
 
     await project.tickets.send(
-      resume.id,
-      { kind: "continue", conversationId: resume.conversationId },
-      "resume with new work",
+      followUp.id,
+      { kind: "start", title: "Follow-up" },
+      "check the earlier result",
     );
     assert.equal(
       (
@@ -440,16 +436,17 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
       .map(messageText)
       .join("\n");
     assert.match(reportTranscript, /keep this report/);
-    const oldReview = inbox.find((item) => item.ticketId === resume.id);
+    const oldReview = inbox.find((item) => item.ticketId === followUp.id);
     assert.ok(oldReview?.payload.kind === "review");
     assert.equal(oldReview.payload.reportRun, undefined);
-    const historical = await project.tickets.result(resume.id, 1);
+    const historical = await project.tickets.result(followUp.id, 1);
     assert.equal(historical.run, 1);
     assert.equal(historical.text, "Acknowledged.");
     const stopped = await project.tickets.result(stop.id, 2);
     assert.equal(stopped.outcome, "stopped");
     assert.equal(stopped.text, undefined);
-    assert.doesNotMatch(reportTranscript, /stale (resume|stop) report/);
+    assert.match(reportTranscript, /earlier report/);
+    assert.doesNotMatch(reportTranscript, /stale stop report/);
   } finally {
     releaseRouter.resolve();
     releaseWorker.resolve();
@@ -463,7 +460,7 @@ test("edited path tail never exceeds one KiB, including UTF-8 paths and omitted 
   assert.ok(Buffer.byteLength(tail) <= 1024);
 });
 
-test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume, done, and delete", async () => {
+test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-up, done, and delete", async () => {
   let primary = "";
   let secondary = "";
   const ticketToolResults: string[] = [];
@@ -524,7 +521,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
 
     const { ticket: sent } = await project.tickets.send(
       manual.id,
-      { kind: "new", title: manual.title, assignment: manual.title },
+      { kind: "start", title: manual.title },
       "Check one more thing",
     );
     assert.equal(sent.status, "running");
@@ -538,6 +535,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
       async () => (await project.tickets.get(manual.id)).status === "review",
       "first Ticket report",
     );
+    await reviewReport(project, manual.id, 1);
     const reviewed = await project.tickets.get(manual.id);
     assert.equal(reviewed.report?.text, "Follow-up check complete.");
     const boundEntries = await boundConversation.entries(
@@ -571,7 +569,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     assert.equal(verify.todos[0]?.id, "t1");
     await project.tickets.send(
       verify.id,
-      { kind: "new", title: verify.title, assignment: verify.title },
+      { kind: "start", title: verify.title },
       "Verify baseline.csv against table 3.2",
     );
     await waitFor(
@@ -601,17 +599,17 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     assert.ok(projectSection.includes(primary));
     assert.ok(projectSection.includes(secondary));
 
-    const { ticket: woken } = await project.tickets.send(
+    const { ticket: followUp } = await project.tickets.send(
       verify.id,
-      { kind: "continue", conversationId: finished.run.conversationId },
+      { kind: "start", title: "Extra check" },
       "Check one more thing",
     );
-    assert.equal(woken.status, "running");
-    assert.equal(woken.run?.conversationId, finished.run.conversationId);
+    assert.equal(followUp.status, "running");
+    assert.notEqual(followUp.run?.conversationId, finished.run.conversationId);
     await waitFor(
       async () =>
         (await project.tickets.get(verify.id)).report?.text === "Follow-up check complete.",
-      "resumed Ticket report",
+      "follow-up Ticket report",
     );
 
     await assert.rejects(
@@ -667,7 +665,7 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
 
     const { ticket: started } = await project.tickets.send(
       draft.id,
-      { kind: "new", title: draft.title, assignment: draft.title },
+      { kind: "start", title: draft.title },
       "Start",
     );
     assert.equal(started.run?.profile, "precise");
@@ -779,11 +777,7 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
       title: "Need key",
       todos: [{ text: "Get the key" }],
     });
-    await project.tickets.send(
-      first.id,
-      { kind: "new", title: first.title, assignment: first.title },
-      "go",
-    );
+    await project.tickets.send(first.id, { kind: "start", title: first.title }, "go");
     await waitFor(
       async () => (await project.tickets.get(first.id)).status === "blocked",
       "first blocked",
@@ -792,11 +786,7 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
       title: "Need key, second",
       todos: [{ text: "Get credentials" }],
     });
-    await project.tickets.send(
-      second.id,
-      { kind: "new", title: second.title, assignment: second.title },
-      "go",
-    );
+    await project.tickets.send(second.id, { kind: "start", title: second.title }, "go");
     await waitFor(
       async () => (await project.tickets.get(second.id)).status === "blocked",
       "second blocked",

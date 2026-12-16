@@ -201,7 +201,14 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
     case "progress.set":
       return event.data.text;
     case "report.described":
-      return t("Report described: {description}", { description: event.data.description });
+      return t(
+        event.data.accepted === true
+          ? "Report accepted: {description}"
+          : event.data.accepted === false
+            ? "Report not accepted: {description}"
+            : "Report described: {description}",
+        { description: event.data.description },
+      );
     case "todo.checked":
       return t(event.data.done ? "Checked: {text}" : "Unchecked: {text}", {
         text: event.data.text,

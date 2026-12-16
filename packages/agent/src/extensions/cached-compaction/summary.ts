@@ -106,7 +106,7 @@ export function summaryInstruction(
       ? ` The ${carried.map((tag) => `<${tag}>`).join(", ")} blocks are added before your summary verbatim; do not restate them.`
       : "";
   const goal = carried.includes("ticket")
-    ? "The next Worker will resume this Ticket."
+    ? "Preserve what you need to finish this delegation."
     : "Preserve the current goal and outstanding requests.";
   return `Stop working on the current task. Do not call any tools.
 

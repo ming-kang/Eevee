@@ -128,7 +128,7 @@ export const ReportDescribedEventSchema = obj({
   ticketId: TicketIdSchema,
   run: int({ minimum: 1 }),
   conversationId: int({ minimum: 1 }),
-  data: obj({ description: ReportDescriptionSchema }),
+  data: obj({ description: ReportDescriptionSchema, accepted: opt(bool()) }),
 });
 export const InboxCreatedEventSchema = event("inbox.created", {
   inboxId: InboxIdSchema,

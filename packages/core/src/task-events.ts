@@ -12,7 +12,7 @@ export const recordTaskTransition: TaskTransitionHook = async (tx, transition) =
   const worker = found?.worker;
   if (found === undefined && transition.conversationId !== ROOT_CONVERSATION_ID) return;
   const owner = found === undefined ? "router" : "ticket";
-  const run = worker?.activeTaskRuns?.[transition.taskId] ?? worker?.n;
+  const run = worker?.n;
   const envelope = {
     conversationId: transition.conversationId,
     ...(ticket === undefined ? {} : { ticketId: ticket.id }),
@@ -20,11 +20,9 @@ export const recordTaskTransition: TaskTransitionHook = async (tx, transition) =
   };
   let draft: EventDraft;
   if (transition.kind === "started") {
-    if (ticket !== undefined) {
-      ticket.activeTasks = (ticket.activeTasks ?? 0) + 1;
-      if (worker !== undefined && run !== undefined) {
-        worker.activeTaskRuns = { ...worker.activeTaskRuns, [transition.taskId]: run };
-      }
+    if (ticket && worker) {
+      ticket.activeTasks++;
+      worker.activeTasks = (worker.activeTasks ?? 0) + 1;
     }
     draft = {
       type: "task.started",
@@ -37,11 +35,11 @@ export const recordTaskTransition: TaskTransitionHook = async (tx, transition) =
       },
     };
   } else {
-    if (ticket !== undefined) {
-      ticket.activeTasks = Math.max(0, (ticket.activeTasks ?? 0) - 1);
-      delete worker?.activeTaskRuns?.[transition.taskId];
+    if (ticket && worker) {
+      ticket.activeTasks = Math.max(0, ticket.activeTasks - 1);
+      worker.activeTasks = Math.max(0, (worker.activeTasks ?? 0) - 1);
       if (FAILED_TASK_STATUSES.has(transition.status)) {
-        ticket.failedTasks = (ticket.failedTasks ?? 0) + 1;
+        ticket.failedTasks++;
       }
     }
     draft = {

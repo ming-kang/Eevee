@@ -14,6 +14,7 @@ import {
   completionPayload,
   completionRequiresRecheck,
   defaultCompletionRuns,
+  hasDelivery,
   loadCompletionResults,
   unresolvedAssignments,
 } from "./ticket-completion-core.ts";
@@ -80,9 +81,8 @@ function ReportChoices({
               <span className="ticket-completion-evidence-meta">
                 <span>{t("Run {run}", { run: item.run })}</span>
                 <span>
-                  {item.workerTitle ?? item.assignment ?? t("Worker")} · #{item.conversationId}
+                  {item.workerTitle ?? t("Worker")} · #{item.conversationId}
                 </span>
-                {!item.latestForWorker && <span>{t("Not the latest report")}</span>}
                 {item.staleRequirements && (
                   <span className="requirements-note">
                     {item.specVersion === undefined
@@ -135,14 +135,20 @@ export function TicketCompletionDialog({
         (query) => api.listTicketResults(projectId, ticketId, { ...query, signal }),
         ticket.closedThrough ?? 0,
       );
-      return { ticket, evidence: completionEvidence(results, ticket) };
+      return {
+        ticket,
+        evidence: completionEvidence(results, ticket),
+        delivered: hasDelivery(results, ticket),
+      };
     },
     [basis, projectId, ticketId],
   );
   const { data, error } = useQuery(load, attempt);
   const evidence = data?.evidence;
+  const delivered = data?.delivered ?? false;
   const selected = selection ?? defaultCompletionRuns(evidence ?? []);
-  const payload = evidence && completionPayload(evidence, selected, rechecked, basis.revision);
+  const payload =
+    evidence && completionPayload(evidence, selected, rechecked, basis.revision, delivered);
   const close = () => {
     if (!action.busy) onClose();
   };
@@ -188,8 +194,10 @@ export function TicketCompletionDialog({
           <p className="ticket-completion-status">
             {t(
               evidence.length
-                ? "Which reports did you verify?"
-                : "No report to accept. Mark this ticket done manually?",
+                ? "Select Router-approved reports as acceptance evidence."
+                : delivered
+                  ? "At least one report must pass Router review before you can accept this ticket."
+                  : "No accepted report. Mark this ticket done manually?",
             )}
           </p>
           {evidence.length > 0 && (
@@ -232,7 +240,9 @@ export function TicketCompletionDialog({
             >
               {action.busy
                 ? t("Marking done…")
-                : t(evidence.length ? "Accept and mark done" : "Mark ticket done")}
+                : delivered && !evidence.length
+                  ? t("Approved report required")
+                  : t(evidence.length ? "Accept and mark done" : "Mark ticket done")}
             </button>
           </div>
         </>

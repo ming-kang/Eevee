@@ -69,11 +69,7 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
   });
   ticketId = ticket.id;
   const before = await p.snapshot();
-  await p.tickets.send(
-    ticketId,
-    { kind: "new", title: "File audit", assignment: "Audit" },
-    "Audit this.",
-  );
+  await p.tickets.send(ticketId, { kind: "start", title: "File audit" }, "Audit this.");
   await waitFor(
     async () =>
       (await p.tickets.get(ticketId)).workers[0]?.progress === "Checked files." &&
@@ -116,11 +112,7 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
     expectedRevision: unticked.revision,
   });
   assert.equal(checked.specVersion, 1);
-  const second = await p.tickets.send(
-    ticketId,
-    { kind: "new", title: "Other audit", assignment: "Other" },
-    "Other.",
-  );
+  const second = await p.tickets.send(ticketId, { kind: "start", title: "Other audit" }, "Other.");
   assert.equal(second.ticket.workers[0]?.progress, "Checked files.");
   assert.equal(second.ticket.workers[1]?.progress, undefined);
   gate.resolve();
@@ -201,12 +193,8 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   ticketId = (
     await p.tickets.create({ title: "Verify the sample", todos: [{ text: "Check sample." }] })
   ).id;
-  const a = await p.tickets.send(
-    ticketId,
-    { kind: "new", title: "First", assignment: "First" },
-    "Work A.",
-  );
-  await p.tickets.send(ticketId, { kind: "new", title: "Second", assignment: "Second" }, "Work B.");
+  const a = await p.tickets.send(ticketId, { kind: "start", title: "First" }, "Work A.");
+  await p.tickets.send(ticketId, { kind: "start", title: "Second" }, "Work B.");
   await waitFor(() => active.size === 2, "both working on v1");
   await p.tickets.update(ticketId, { body: "Use sample V2." });
   gate.resolve();
@@ -230,6 +218,16 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   );
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
   assert.match(opening, new RegExp(`Worker ${a.conversationId} .*blocked.*spec v1.*current v2`));
+  const beforeLateMessage = await p.tickets.get(ticketId);
+  const late = await p.tickets.send(
+    ticketId,
+    { kind: "send", conversationId: a.conversationId },
+    "Please retry.",
+  );
+  assert.equal(late.conversationId, a.conversationId);
+  assert.equal(late.run, 1);
+  assert.equal(late.reportId, "R-00001");
+  assert.deepEqual(late.ticket, beforeLateMessage);
   await p.router.send("Check evidence.");
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
   await p.router.send("Read the old report.");
@@ -261,7 +259,7 @@ test("queued notices keep the original report and warn the Router when the spec 
   await p.router.send("Busy.");
   await waitFor(() => held, "busy Router");
   const { id } = await p.tickets.create({ title: "Original" });
-  await p.tickets.send(id, { kind: "new", title: "Inspect", assignment: "Inspect" }, "Check.");
+  await p.tickets.send(id, { kind: "start", title: "Inspect" }, "Check.");
   const queued = async () =>
     (await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items[0];
   await waitFor(async () => !!(await queued()), "report admitted");

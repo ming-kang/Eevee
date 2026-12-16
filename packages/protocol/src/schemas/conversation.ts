@@ -218,13 +218,12 @@ export type SendMessageRequest = Static<typeof SendMessageRequestSchema>;
 
 export const WorkerTargetSchema = union([
   obj({
-    kind: lit("new"),
+    kind: lit("start"),
     title: WorkerTitleSchema,
-    assignment: str({ minLength: 1, description: "Independent scope for this Worker" }),
     profile: opt(str({ minLength: 1 })),
     history: opt(WorkerHistorySchema),
   }),
-  obj({ kind: lit("continue"), conversationId: int({ minimum: 1 }) }),
+  obj({ kind: lit("send"), conversationId: int({ minimum: 1 }) }),
 ]);
 export type WorkerTarget = Static<typeof WorkerTargetSchema>;
 

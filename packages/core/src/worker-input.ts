@@ -11,12 +11,6 @@ import { ROUTER_MESSAGE_ENTRY_KIND, type WorkerInput, type WorkerRunState } from
 export const SPEC_CHANGED_NOTE =
   "The Ticket's spec or to-dos changed since you last read it. Run ticket read before continuing.";
 
-export function queueWorkerInput(state: WorkerRunState, input: WorkerInput): void {
-  if (state.pendingPrompt === undefined && state.today === undefined) delete state.specVersionRead;
-  state.pendingPrompt ??= [];
-  state.pendingPrompt.push(input);
-}
-
 export function workerInput(
   { from, content }: WorkerInput,
   context?: string,

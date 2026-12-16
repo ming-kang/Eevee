@@ -22,7 +22,7 @@ const PROGRESS = "Missing API key";
 const DELIVERED = "Shipped fix B.";
 const A3_TEXT = "A3 done.";
 const WRITE = { path: "a3.ts", content: "a3" } as const;
-const RESUME = "Resume.";
+const FOLLOW_UP = "Follow up.";
 const TICKET = { title: TITLE, todos: [{ text: "Key" }, { text: "Fix" }] };
 const say = ai.fauxAssistantMessage;
 const call = ai.fauxToolCall;
@@ -45,7 +45,7 @@ async function createFixture(t: TestContext) {
 }
 
 type Fixture = Awaited<ReturnType<typeof createFixture>>;
-type Seeded = { id: string; a: number; b: number; entryA: number; entryB: number };
+type Seeded = { id: string; a: number; b: number; entryA: number; entryB: number; c?: number };
 type Run = 1 | 2 | 3;
 type Buffered = { h: Harness; s: Seeded; launcher: WorkerLauncher };
 type Noticed = ReturnType<typeof ticketReportParts>[number];
@@ -90,16 +90,8 @@ async function withBuffered<T>(f: Fixture, run: (ctx: Buffered) => Promise<T>): 
     const config = () => f.config.current();
     const launcher = new WorkerLauncher({ models, registry: createRegistry(), config });
     const ticket = await h.commit((tx) => createTicketInTx(tx, TICKET), CTX);
-    const send = (assignment: string, prompt: string) =>
-      sendTicket(
-        h,
-        launcher,
-        ticket.id,
-        { kind: "new", title: assignment, assignment },
-        prompt,
-        CTX,
-        { by: "user" },
-      );
+    const send = (title: string, prompt: string) =>
+      sendTicket(h, launcher, ticket.id, { kind: "start", title }, prompt, CTX, { by: "user" });
     await send("Check", "A.");
     await send("Fix", "B.");
     return await run({ h, s: await seed(h, ticket.id), launcher });
@@ -144,7 +136,8 @@ async function expectReports(
     const { report, text } = part;
     const expected = RUNS[run];
     const result = await project.tickets.result(seed.id, run);
-    const conversationId = run === 2 ? seed.b : seed.a;
+    const conversationId = run === 1 ? seed.a : run === 2 ? seed.b : seed.c;
+    assert.ok(conversationId !== undefined);
     assert.equal(result.conversationId, conversationId);
     assert.equal(result.outcome, expected.outcome);
     assert.equal(result.text, expected.text);
@@ -174,7 +167,7 @@ async function expectReports(
   }
 }
 
-async function expectDelivery(project: ProjectHandle, seed: Seeded, resumed = false) {
+async function expectDelivery(project: ProjectHandle, seed: Seeded, followUp = false) {
   await wait(() => fx.isProjectQuiet(project), "recovered reports");
   const entries = (await project.router.entries({ order: "ascending" }, 100)).items.filter(
     (e) => e.kind === NOTICE_ENTRY_KIND,
@@ -182,10 +175,10 @@ async function expectDelivery(project: ProjectHandle, seed: Seeded, resumed = fa
   const parts = entries.flatMap((e) =>
     noticeParts(e.data, e.model?.find((m) => m.role === "user")?.content),
   );
-  await expectReports(project, seed, resumed ? [2, 3] : [1, 2], parts);
+  await expectReports(project, seed, followUp ? [1, 2, 3] : [1, 2], parts);
   assert.deepEqual(await outbox(project.harness), []);
   const { report } = await project.tickets.get(seed.id);
-  if (resumed) {
+  if (followUp) {
     const prior = await project.tickets.result(seed.id, 1);
     assert.equal(prior.text, BLOCKED);
     assert.deepEqual(prior.entryRef, { conversationId: seed.a, entryId: seed.entryA });
@@ -209,11 +202,11 @@ function responder(gate?: { entered: Gate; release: Gate }): ai.FauxResponseFact
     if (gate && last?.role === "user" && text === "hold") {
       gate.entered.resolve();
       await gate.release.promise;
-      return say("Router resumed.");
+      return say("Router released.");
     }
-    if (last?.role === "user" && text.endsWith(RESUME))
+    if (last?.role === "user" && text.endsWith(FOLLOW_UP))
       return say([call("write", WRITE)], { stopReason: "toolUse" });
-    if (last?.role === "toolResult" && context.messages.some((m) => textOf(m).endsWith(RESUME)))
+    if (last?.role === "toolResult" && context.messages.some((m) => textOf(m).endsWith(FOLLOW_UP)))
       return say(A3_TEXT);
     return say(text.startsWith("Ticket tk-") ? "Noted." : "Ack.");
   };
@@ -236,7 +229,7 @@ test("reopening recovers one report per Ticket, Worker and run from one buffered
   }
 });
 
-test("redispatching A while Router is busy withdraws its blocked report from a queued same-Ticket batch", async (t) => {
+test("a fresh A preserves queued reports until an explicit stop withdraws them", async (t) => {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const f = await fx.openTestProject({
@@ -253,32 +246,49 @@ test("redispatching A while Router is busy withdraws its blocked report from a q
   await p.router.send("hold");
   await entered.promise;
   const { id } = await p.tickets.create(TICKET);
-  await p.tickets.send(id, { kind: "new", title: "Check", assignment: "Check" }, "A.");
-  await p.tickets.send(id, { kind: "new", title: "Fix", assignment: "Fix" }, "B.");
+  await p.tickets.send(id, { kind: "start", title: "Check" }, "A.");
+  await p.tickets.send(id, { kind: "start", title: "Fix" }, "B.");
   const s = await seed(p.harness, id);
   await wait(async () => (await queuedBatch(p)).length === 2, "batch");
   await expectReports(p, s, [1, 2], await queuedBatch(p));
-  const a3 = await p.tickets.send(id, { kind: "continue", conversationId: s.a }, RESUME);
+  const a3 = await p.tickets.send(id, { kind: "start", title: "Recheck" }, FOLLOW_UP);
   assert.equal(a3.run, 3);
-  assert.equal(a3.conversationId, s.a);
-  await expectReports(p, s, [2], await queuedBatch(p));
+  assert.notEqual(a3.conversationId, s.a);
+  await expectReports(p, s, [1, 2], await queuedBatch(p));
   assert.equal((await p.tickets.get(id)).report, undefined);
+  await p.tickets.update(id, { status: "stopped", allWorkers: true });
+  assert.deepEqual(await queuedBatch(p), []);
+  assert.deepEqual(await outbox(p.harness), [`${a3.conversationId}:3:stopped`]);
   release.resolve();
   f.config.update(({ limits, ...c }) => ({ ...c, limits: { ...limits, maxActiveWorkers: 2 } }));
   await p.configApplied();
-  await expectDelivery(p, s, true);
+  await wait(() => fx.isProjectQuiet(p), "explicit stop");
+  assert.equal((await p.tickets.result(id, 1)).text, BLOCKED);
+  assert.equal((await p.tickets.result(id, 2)).text, DELIVERED);
+  assert.equal((await p.tickets.result(id, 3)).outcome, "stopped");
+  const notices = (await p.router.entries({ order: "ascending" }, 100)).items.filter(
+    (entry) => entry.kind === NOTICE_ENTRY_KIND,
+  );
+  const parts = notices.flatMap((entry) =>
+    noticeParts(entry.data, entry.model?.find((message) => message.role === "user")?.content),
+  );
+  assert.deepEqual(
+    parts.map((part) => [part.report.run, part.report.status]),
+    [[3, "stopped"]],
+  );
+  assert.deepEqual(await outbox(p.harness), []);
 });
 
-test("redispatching A before delivery keeps only B in the outbox and preserves A1 history", async (t) => {
+test("starting a fresh A before delivery preserves both outbox reports and A1 history", async (t) => {
   const f = await createFixture(t);
   const s = await withBuffered(f, async ({ h, s, launcher }) => {
-    const target = { kind: "continue" as const, conversationId: s.a };
+    const target = { kind: "start" as const, title: "Recheck" };
     const opts = { by: "user" as const };
-    const a3 = await sendTicket(h, launcher, s.id, target, RESUME, CTX, opts);
+    const a3 = await sendTicket(h, launcher, s.id, target, FOLLOW_UP, CTX, opts);
     assert.equal(a3.run, 3);
-    assert.equal(a3.conversationId, s.a);
-    assert.deepEqual(await outbox(h), [`${s.b}:2:review`]);
-    return s;
+    assert.notEqual(a3.conversationId, s.a);
+    assert.deepEqual(await outbox(h), [`${s.a}:1:blocked`, `${s.b}:2:review`]);
+    return { ...s, c: a3.conversationId };
   });
   f.faux.setResponses(fx.fauxResponses(responder(), 20));
   const p = await f.open("worker-notice-early");

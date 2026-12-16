@@ -133,7 +133,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
           recalls.push(text);
           return reply("Recalled.");
         }
-        if (last.toolName === "codemode" || (last.toolName === "ticket" && !last.isError)) {
+        if (last.toolName === "codemode" || (last.toolName === "worker" && !last.isError)) {
           return readAll();
         }
         return reply("Failed as expected.");
@@ -141,11 +141,11 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       if (text === "Fail a send") {
         return reply(
           [
-            fauxToolCall("ticket", {
-              action: "send",
+            fauxToolCall("worker", {
+              action: "start",
               ticketId: "tk-missing",
-              message: failed,
-              target: { kind: "new", title: "Failed send", assignment: failed },
+              title: "Failed send",
+              prompt: failed,
             }),
           ],
           { stopReason: "toolUse" },
@@ -154,11 +154,11 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       if (text === "Dispatch directly") {
         return reply(
           [
-            fauxToolCall("ticket", {
-              action: "send",
+            fauxToolCall("worker", {
+              action: "start",
               ticketId,
-              message: direct,
-              target: { kind: "new", title: "Direct dispatch", assignment: direct },
+              title: "Direct dispatch",
+              prompt: direct,
             }),
           ],
           { stopReason: "toolUse" },
@@ -168,7 +168,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
         return reply(
           [
             fauxToolCall("codemode", {
-              code: `await tools.ticket(${JSON.stringify({ action: "send", ticketId, message: nested, target: { kind: "new", title: "Nested dispatch", assignment: nested } })}); throw new Error("later failure");`,
+              code: `await tools.worker(${JSON.stringify({ action: "start", ticketId, title: "Nested dispatch", prompt: nested })}); throw new Error("later failure");`,
             }),
           ],
           { stopReason: "toolUse" },
@@ -207,7 +207,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
 
       await project.tickets.send(
         ticketId,
-        { kind: "new", title: "User dispatch", assignment: userOnly },
+        { kind: "start", title: "User dispatch" },
         userOnly,
         context,
       );

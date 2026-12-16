@@ -273,7 +273,7 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
         const { ticket } = await client.createTicket(projectId, { title: "Inspect MCP tools" });
         await client.sendTicket(projectId, ticket.id, {
           content: "inspect",
-          target: { kind: "new", title: "Inspect", assignment: "inspect" },
+          target: { kind: "start", title: "Inspect" },
         });
         await waitFor(() => workerTools.length > 0, "worker run observed tools");
         assert.equal(routerTools.includes("mcp__routeronly__r_ping"), true);

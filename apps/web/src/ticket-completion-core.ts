@@ -49,23 +49,31 @@ export function completionEvidence(
 ) {
   const workers = new Map(ticket.workers.map((worker) => [worker.conversationId, worker]));
   return results
-    .filter((result) => result.outcome === "review" && result.run > (ticket.closedThrough ?? 0))
+    .filter(
+      (result) =>
+        result.outcome === "review" &&
+        result.accepted === true &&
+        result.run > (ticket.closedThrough ?? 0),
+    )
     .map((result) => {
       const worker = workers.get(result.conversationId);
       const staleRequirements = result.specVersion !== ticket.specVersion;
-      const latestForWorker = worker?.status === "review" && worker.n === result.run;
       return {
         ...result,
         workerTitle: result.workerTitle ?? worker?.title,
-        assignment: worker?.assignment,
         staleRequirements,
-        latestForWorker,
-        recommended: latestForWorker && !staleRequirements,
+        recommended: !staleRequirements,
       };
     });
 }
 
 export type CompletionEvidence = ReturnType<typeof completionEvidence>[number];
+
+export function hasDelivery(results: readonly TicketResultSummary[], ticket: CompletionTicket) {
+  return results.some(
+    (result) => result.outcome === "review" && result.run > (ticket.closedThrough ?? 0),
+  );
+}
 
 export function defaultCompletionRuns(evidence: readonly CompletionEvidence[]) {
   return evidence.filter((item) => item.recommended).map((item) => item.run);
@@ -84,9 +92,10 @@ export function completionPayload(
   selected: readonly number[],
   rechecked: boolean,
   expectedRevision: number,
+  hasDelivery = false,
 ): UpdateTicketRequest | undefined {
   const done = { status: "done", expectedRevision } as const;
-  if (!evidence.length) return done;
+  if (!evidence.length) return hasDelivery ? undefined : done;
   const chosen = new Set(selected);
   const runs = evidence
     .filter((item) => chosen.has(item.run))

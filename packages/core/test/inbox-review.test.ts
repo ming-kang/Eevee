@@ -45,10 +45,10 @@ const reviewBySummary = async (p: Project, summary: string) =>
   (await p.inbox.list()).find(
     (item) => item.payload.kind === "review" && item.payload.summary === summary,
   );
-const pendingMix = ["dismissed", "pending", "pending", "pending", "answered", "dismissed"];
+const pendingMix = ["pending", "pending", "pending", "pending", "answered", "dismissed"];
 const closedMix = ["answered", "dismissed", "dismissed", "dismissed", "answered", "dismissed"];
 
-test("explicit reviews bind saved runs through real Router ask_user and dispatch boundaries", async (t) => {
+test("explicit reviews bind saved runs through real Router ask_user and fresh Worker boundaries", async (t) => {
   let ticketId = "";
   const responder: FauxResponseFactory = (context) => {
     const last = lastNonSystem(context);
@@ -84,11 +84,7 @@ test("explicit reviews bind saved runs through real Router ask_user and dispatch
   const a = await startTicket(p, { title: "First work", prompt: "A1." });
   ticketId = a.id;
   await quiet(p, "A1");
-  const b = await p.tickets.send(
-    a.id,
-    { kind: "new", title: "Peer work", assignment: "Peer work" },
-    "B2.",
-  );
+  const b = await p.tickets.send(a.id, { kind: "start", title: "Peer work" }, "B2.");
   assert.notEqual(b.conversationId, a.conversationId);
   await quiet(p, "B2");
   const a1 = await p.inbox.create(review(a.id, "Review A1", 1));
@@ -111,8 +107,9 @@ test("explicit reviews bind saved runs through real Router ask_user and dispatch
   assert.ok(dismissNotice);
   assert.match(dismissNotice, new RegExp(`Ticket ${a.id}`));
   assert.match(dismissNotice, /run 2/);
-  const continueA = { kind: "continue", conversationId: a.conversationId } as const;
-  assert.equal((await p.tickets.send(a.id, continueA, "A3.")).run, 3);
+  const a3Run = await p.tickets.send(a.id, { kind: "start", title: "Follow-up A3" }, "A3.");
+  assert.equal(a3Run.run, 3);
+  assert.notEqual(a3Run.conversationId, a.conversationId);
   const firstIds = [a1.id, b2.id, whole.id, ask.id, accepted.id, dismissed.id];
   assert.deepEqual(await statusesOf(p, firstIds), pendingMix);
   await quiet(p, "A3");
@@ -129,7 +126,7 @@ test("explicit reviews bind saved runs through real Router ask_user and dispatch
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
   assert.ok(opening.includes(`${history.id} review about ${a.id} (run 1)`));
   assert.ok(opening.includes(`${b2.id} review about ${a.id} (run 2)`));
-  assert.ok(!opening.includes(`${a1.id} review`));
+  assert.ok(opening.includes(`${a1.id} review about ${a.id} (run 1)`));
   const askUser = (await routerMessages(p))
     .filter((message) => message.role === "toolResult")
     .filter((message) => message.toolName === "ask_user");
@@ -142,7 +139,9 @@ test("explicit reviews bind saved runs through real Router ask_user and dispatch
   assert.match(messageText(created), new RegExp(`Ticket ${a.id}`));
   assert.match(messageText(created), /run 1/);
   const a3 = await p.inbox.create(review(a.id, "Review A3", 3));
-  assert.equal((await p.tickets.send(a.id, continueA, "A4.")).run, 4);
+  const a4Run = await p.tickets.send(a.id, { kind: "start", title: "Follow-up A4" }, "A4.");
+  assert.equal(a4Run.run, 4);
+  assert.notEqual(a4Run.conversationId, a3Run.conversationId);
   const laterIds = [a3.id, history.id, b2.id, whole.id, accepted.id, dismissed.id];
   assert.deepEqual(await statusesOf(p, laterIds), pendingMix);
   await quiet(p, "A4");
@@ -155,7 +154,11 @@ test("explicit reviews bind saved runs through real Router ask_user and dispatch
   assert.equal((await p.tickets.get(a.id)).report?.text, "Report A4.");
   await p.tickets.update(a.id, { status: "stopped", allWorkers: true });
   const closeIds = [history.id, b2.id, whole.id, ask.id, accepted.id, dismissed.id];
-  assert.deepEqual(await statusesOf(p, closeIds), closedMix);
+  assert.deepEqual(await statusesOf(p, [a1.id, a3.id, ...closeIds]), [
+    "dismissed",
+    "dismissed",
+    ...closedMix,
+  ]);
   for (const [run, text] of [
     [1, "Report A1."],
     [2, "Report B2."],
@@ -214,7 +217,7 @@ test("review reportRun validates saved readable reports without dangling Inbox e
   const unreadable = await startTicket(p, { title: "Unreadable", prompt: "success." });
   gate.resolve();
   await quiet(p, "initial reports");
-  await p.tickets.send(two.id, { kind: "continue", conversationId: two.conversationId }, "second.");
+  await p.tickets.send(two.id, { kind: "start", title: "Second report" }, "second.");
   await quiet(p, "two second");
   await p.harness.commit(async (tx) => {
     const row = (await tx.doc(TicketResultsDoc, unreadable.id, null)).results[0];
@@ -227,6 +230,15 @@ test("review reportRun validates saved readable reports without dangling Inbox e
     [stopped, "stopped"],
   ] as const)
     assert.equal((await p.tickets.result(ticket.id, 1)).outcome, outcome);
+  for (const ticket of [failed, stopped])
+    await assert.rejects(
+      p.tickets.send(
+        ticket.id,
+        { kind: "send", conversationId: ticket.conversationId },
+        "Retry ended Worker.",
+      ),
+      { code: "ticket_busy" },
+    );
   assert.equal((await p.tickets.result(two.id, 2)).text, "Second delivered.");
   const blockedReview = await p.inbox.create(review(blocked.id, "Blocked report", 1));
   assert.ok(blockedReview.payload.kind === "review");

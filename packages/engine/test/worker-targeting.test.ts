@@ -109,7 +109,7 @@ test("identical Worker ids in two projects do not share cursors, receipts or mes
         const { project } = await client.createProject({ title, workspaces: [dir] });
         const { ticket } = await client.createTicket(project.id, { title });
         const { conversationId } = await client.sendTicket(project.id, ticket.id, {
-          target: { kind: "new", title, assignment: title },
+          target: { kind: "start", title },
           content: title,
           requestId: "same-request",
         });
@@ -136,7 +136,7 @@ test("identical Worker ids in two projects do not share cursors, receipts or mes
   );
 });
 
-test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, cursors, tasks, and stop ownership", async () => {
+test("HTTP Worker start/send preserve bindings, retries, streams, cursors, tasks, and stop ownership", async () => {
   const holdA = Promise.withResolvers<void>();
   let holdingA = false;
   const responseFactory: FauxResponseFactory = async (context) => {
@@ -146,8 +146,8 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
     if (last?.role === "toolResult" && last.toolName === "bash") {
       return fauxAssistantMessage("A3 report");
     }
-    if (text.endsWith("A1")) return fauxAssistantMessage("A1 report");
-    if (text.endsWith("B2")) return fauxAssistantMessage("B2 report");
+    if (text.endsWith("Alpha delivery")) return fauxAssistantMessage("Alpha delivery report");
+    if (text.endsWith("Beta delivery")) return fauxAssistantMessage("Beta delivery report");
     if (last?.role === "user" && text.startsWith("Background task task-1 completed")) {
       return fauxAssistantMessage("A3 report");
     }
@@ -177,14 +177,16 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
         .project.id;
       const ticketId = (await client.createTicket(projectId, { title: "A B A" })).ticket.id;
       const aInput: SendTicketRequest = {
-        content: "A1",
-        target: { kind: "new", title: "Alpha", assignment: "Worker A" },
+        content: "Alpha delivery",
+        target: { kind: "start", title: "Alpha" },
         requestId: "new-a-1",
       };
       const aAbort = new AbortController();
       const bAbort = new AbortController();
+      const cAbort = new AbortController();
       const aEvents: ConversationStreamEvent[] = [];
       const bEvents: ConversationStreamEvent[] = [];
+      const cEvents: ConversationStreamEvent[] = [];
       const loops: Promise<void>[] = [];
       try {
         const [a1, duplicate] = await Promise.all([
@@ -197,8 +199,9 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
         const aId = a1.conversationId;
         await waitFor(
           async () =>
-            (await client.getTicket(projectId, ticketId)).ticket.report?.text === "A1 report",
-          "A1 report",
+            (await client.getTicket(projectId, ticketId)).ticket.report?.text ===
+            "Alpha delivery report",
+          "Alpha delivery report",
         );
 
         loops.push(
@@ -213,16 +216,17 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
         await waitFor(() => aEvents.some((event) => event.type === "snapshot"), "A snapshot");
 
         const b2 = await client.sendTicket(projectId, ticketId, {
-          content: "B2",
-          target: { kind: "new", title: "Beta", assignment: "Worker B" },
+          content: "Beta delivery",
+          target: { kind: "start", title: "Beta" },
         });
         const bId = b2.conversationId;
         assert.equal(b2.run, 2);
         assert.notEqual(aId, bId);
         await waitFor(
           async () =>
-            (await client.getTicket(projectId, ticketId)).ticket.report?.text === "B2 report",
-          "B2 report",
+            (await client.getTicket(projectId, ticketId)).ticket.report?.text ===
+            "Beta delivery report",
+          "Beta delivery report",
         );
         loops.push(
           (async () => {
@@ -237,10 +241,12 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
 
         const a3 = await client.sendTicket(projectId, ticketId, {
           content: "A3 task",
-          target: { kind: "continue", conversationId: aId },
+          target: { kind: "start", title: "Alpha follow-up" },
         });
         assert.equal(a3.run, 3);
-        assert.equal(a3.conversationId, aId);
+        const cId = a3.conversationId;
+        assert.notEqual(cId, aId);
+        assert.notEqual(cId, bId);
         await waitFor(
           async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
           "A3 completion",
@@ -248,23 +254,26 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
         const current = (await client.getTicket(projectId, ticketId)).ticket;
         assert.equal(current.report?.text, "A3 report");
         assert.deepEqual(
-          current.workers.map((worker) => [
-            worker.conversationId,
-            worker.n,
-            worker.title,
-            worker.assignment,
-          ]),
+          current.workers.map((worker) => [worker.conversationId, worker.n, worker.title]),
           [
-            [aId, 3, "Alpha", "Worker A"],
-            [bId, 2, "Beta", "Worker B"],
+            [aId, 1, "Alpha"],
+            [bId, 2, "Beta"],
+            [cId, 3, "Alpha follow-up"],
           ],
         );
-        assert.equal(current.run?.conversationId, aId);
+        assert.equal(current.run?.conversationId, cId);
         assert.equal(current.run?.n, 3);
+        const late = await client.sendTicket(projectId, ticketId, {
+          content: "Late note for Alpha",
+          target: { kind: "send", conversationId: aId },
+        });
+        assert.equal(late.reportId, "R-00001");
+        assert.equal(late.conversationId, aId);
+        assert.equal(late.run, 1);
 
         const replay = await client.sendTicket(projectId, ticketId, {
           ...aInput,
-          target: { title: "Alpha", assignment: "Worker A", kind: "new" as const },
+          target: { title: "Alpha", kind: "start" as const },
         });
         assert.equal(replay.conversationId, aId);
         assert.equal(replay.run, 1);
@@ -272,25 +281,27 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
         await assert.rejects(
           client.sendTicket(projectId, ticketId, {
             ...aInput,
-            target: { kind: "continue", conversationId: bId },
+            target: { kind: "send", conversationId: bId },
           }),
           isApiError(422, "idempotency_mismatch"),
         );
         await assert.rejects(
           client.sendTicket(projectId, ticketId, {
             content: "missing Worker",
-            target: { kind: "continue", conversationId: 999999 },
+            target: { kind: "send", conversationId: 999999 },
           }),
           isApiError(404, "ticket_not_found"),
         );
 
         const aEntries = await readAllEntries(client, projectId, ticketId, aId);
         const bEntries = await readAllEntries(client, projectId, ticketId, bId);
-        assert.match(aEntries, /A1/);
-        assert.match(aEntries, /A3 task/);
-        assert.doesNotMatch(aEntries, /B2/);
-        assert.match(bEntries, /B2/);
-        assert.doesNotMatch(bEntries, /A1|A3 task/);
+        const cEntries = await readAllEntries(client, projectId, ticketId, cId);
+        assert.match(aEntries, /Alpha delivery/);
+        assert.doesNotMatch(aEntries, /Beta delivery|A3 task|Late note for Alpha/);
+        assert.match(bEntries, /Beta delivery/);
+        assert.doesNotMatch(bEntries, /Alpha delivery|A3 task/);
+        assert.match(cEntries, /A3 task|A3 report/);
+        assert.doesNotMatch(cEntries, /Alpha delivery|Beta delivery/);
         const aFirstPage = await client.listTicketRunEntries(projectId, ticketId, aId, {
           order: "ascending",
           limit: 1,
@@ -305,14 +316,29 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
           isApiError(400),
         );
 
-        await waitFor(() => entriesTranscript(aEvents).includes("A3 report"), "A stream resumes A");
+        loops.push(
+          (async () => {
+            for await (const event of client.streamTicketRun(projectId, ticketId, cId, {
+              signal: cAbort.signal,
+            })) {
+              cEvents.push(event);
+            }
+          })(),
+        );
+        await waitFor(
+          () => entriesTranscript(aEvents).includes("Alpha delivery report"),
+          "A stream",
+        );
+        await waitFor(() => entriesTranscript(cEvents).includes("A3 report"), "C stream");
         const aTranscript = entriesTranscript(aEvents);
         const bTranscript = entriesTranscript(bEvents);
-        assert.match(aTranscript, /A1/);
-        assert.match(aTranscript, /A3 report/);
-        assert.doesNotMatch(aTranscript, /B2/);
-        assert.match(bTranscript, /B2 report/);
-        assert.doesNotMatch(bTranscript, /A1|A3 report/);
+        const cTranscript = entriesTranscript(cEvents);
+        assert.match(aTranscript, /Alpha delivery/);
+        assert.doesNotMatch(aTranscript, /Beta delivery|A3 report/);
+        assert.match(bTranscript, /Beta delivery report/);
+        assert.doesNotMatch(bTranscript, /Alpha delivery|A3 report/);
+        assert.match(cTranscript, /A3 report/);
+        assert.doesNotMatch(cTranscript, /Alpha delivery|Beta delivery/);
 
         const otherTicketId = (await client.createTicket(projectId, { title: "Other" })).ticket.id;
         await assert.rejects(
@@ -322,7 +348,7 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
         await assert.rejects(
           client.sendTicket(projectId, otherTicketId, {
             content: "wrong Ticket",
-            target: { kind: "continue", conversationId: aId },
+            target: { kind: "send", conversationId: aId },
           }),
           isApiError(404, "ticket_not_found"),
         );
@@ -334,14 +360,14 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
           isApiError(404, "ticket_not_found"),
         );
 
-        const aOwner = owner(ticketId, aId);
+        const aOwner = owner(ticketId, cId);
         const bOwner = owner(ticketId, bId);
         await waitFor(async () => {
           const projectTasks = await client.listProjectTasks(projectId, { limit: 100 });
           return projectTasks.tasks.some(
-            (task) => task.id === "task-1" && task.conversationId === aId,
+            (task) => task.id === "task-1" && task.conversationId === cId,
           );
-        }, "project task carries Worker A conversation");
+        }, "project task carries the follow-up Worker conversation");
         assert.equal((await client.listTasks(projectId, bOwner)).tasks.length, 0);
         assert.match(
           (await client.readTask(projectId, aOwner, "task-1")).output.text,
@@ -365,22 +391,24 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
 
         const a4 = await client.sendTicket(projectId, ticketId, {
           content: "hold A",
-          target: { kind: "continue", conversationId: aId },
+          target: { kind: "start", title: "Stopped Alpha" },
         });
         assert.equal(a4.run, 4);
+        const dId = a4.conversationId;
+        assert.notEqual(dId, aId);
         await waitFor(() => holdingA, "A held for stop ownership");
         try {
           await assert.rejects(
             client.updateTicket(projectId, ticketId, {
               status: "stopped",
-              conversationId: aId,
+              conversationId: dId,
             }),
             isApiError(400, "invalid_request"),
           );
           await assert.rejects(
             client.updateTicket(projectId, ticketId, {
               status: "stopped",
-              conversationId: aId,
+              conversationId: dId,
               run: a3.run,
             }),
             isApiError(409, "ticket_busy"),
@@ -397,7 +425,7 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
             (
               await client.updateTicket(projectId, ticketId, {
                 status: "stopped",
-                conversationId: aId,
+                conversationId: dId,
                 run: a4.run,
               })
             ).ticket.status,
@@ -410,16 +438,16 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
           const { ticket } = await client.getTicket(projectId, ticketId);
           return (
             ticket.status === "review" &&
-            ticket.workers.find((w) => w.conversationId === aId)?.status === "stopped" &&
+            ticket.workers.find((w) => w.conversationId === dId)?.status === "stopped" &&
             ticket.workers.find((w) => w.conversationId === bId)?.status === "review"
           );
         }, "targeted Worker stopped without replacing B's review");
         const stopped = (await client.getTicket(projectId, ticketId)).ticket;
         assert.equal(stopped.run?.n, a4.run);
-        assert.equal(stopped.run?.conversationId, aId);
+        assert.equal(stopped.run?.conversationId, dId);
         const retry = await client.updateTicket(projectId, ticketId, {
           status: "stopped",
-          conversationId: aId,
+          conversationId: dId,
           run: a4.run,
         });
         assert.deepEqual(retry.ticket, stopped);
@@ -427,6 +455,7 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
         holdA.resolve();
         aAbort.abort();
         bAbort.abort();
+        cAbort.abort();
         await Promise.allSettled(loops);
       }
     },

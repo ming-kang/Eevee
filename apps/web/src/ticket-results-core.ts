@@ -13,6 +13,7 @@ export type ReportDescriptionUpdate = {
   readonly run: number;
   readonly conversationId: number;
   readonly description: string;
+  readonly accepted?: boolean;
 };
 
 export function ticketResultRun(item: TimelineItem): number | undefined {
@@ -37,8 +38,13 @@ export function mergeTicketResultPage(
   for (const result of page.results) results.set(result.run, result);
   for (const update of updates) {
     const row = results.get(update.run);
-    if (row?.conversationId === update.conversationId)
-      results.set(row.run, { ...row, description: update.description });
+    if (row?.conversationId === update.conversationId) {
+      results.set(row.run, {
+        ...row,
+        description: update.description,
+        ...(update.accepted === undefined ? {} : { accepted: update.accepted }),
+      });
+    }
   }
   return {
     results: [...results.values()].sort((left, right) => right.run - left.run),
@@ -93,8 +99,17 @@ export function applyReportDescription(
     (row) => row.run === update.run && row.conversationId === update.conversationId,
   );
   const row = results[index];
-  if (!row || row.description === update.description) return results;
-  return results.with(index, { ...row, description: update.description });
+  if (
+    !row ||
+    (row.description === update.description &&
+      (update.accepted === undefined || row.accepted === update.accepted))
+  )
+    return results;
+  return results.with(index, {
+    ...row,
+    description: update.description,
+    ...(update.accepted === undefined ? {} : { accepted: update.accepted }),
+  });
 }
 
 export async function loadTicketResultRange(

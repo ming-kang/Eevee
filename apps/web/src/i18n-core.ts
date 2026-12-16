@@ -76,9 +76,13 @@ const zhCN = {
   "Marking done…": "正在完成…",
   "Loading reports…": "正在加载报告…",
   "This ticket changed. Close and try again.": "任务已变化，请关闭后重试。",
-  "No report to accept. Mark this ticket done manually?":
-    "没有可验收的报告。直接手动标为已完成吗？",
-  "Which reports did you verify?": "你核对了哪些交付？",
+  "No accepted report. Mark this ticket done manually?":
+    "没有审阅通过的报告。仍要手动标为已完成吗？",
+  "Select Router-approved reports as acceptance evidence.":
+    "选择 Router 审阅通过的报告作为验收依据。",
+  "At least one report must pass Router review before you can accept this ticket.":
+    "至少有一份报告通过 Router 的审阅后，才能验收这项工作。",
+  "Approved report required": "需要通过审阅的报告",
   "Unchecked to-dos: {count}": "还有 {count} 项待办未勾选",
   "View full report": "查看完整报告",
   "Select at most {count} reports.": "最多选择 {count} 份报告。",
@@ -89,7 +93,6 @@ const zhCN = {
   "Newer acceptances": "较新的验收",
   "Earlier acceptances": "更早的验收",
   Delivery: "交付",
-  "Not the latest report": "不是最新报告",
   "Earlier requirements": "旧版要求",
   "No report preview": "没有报告预览",
   "I checked the earlier reports against the current requirements.":
@@ -739,14 +742,18 @@ const zhCN = {
   "Selected Worker is unavailable. Its draft was not reassigned.":
     "所选 Worker 不可用，其草稿未被改投。",
   "Send to Worker": "发送给 Worker",
-  "The first line becomes this Worker's title; the full instructions become its assignment.":
-    "首行将作为此 Worker 的标题，完整指令将作为其分工。",
-  "Instructions for a new Worker…": "给新 Worker 写下分工与指令…",
+  "The first line becomes this Worker's title. The full message is the initial instruction.":
+    "首行作为 Worker 标题，完整消息就是指令。",
+  "This Worker has ended. Switch to New Worker to continue.":
+    "此 Worker 已结束，请切换到新 Worker 继续。",
+  "This Worker already submitted {reportId}. Your message was not sent; the draft is kept. Switch to New Worker to continue.":
+    "此 Worker 已提交报告 {reportId}，消息未发送，草稿仍保留。请切换到新 Worker 继续。",
+  "Instructions for a new Worker…": "给新 Worker 写下指令…",
   "Start Worker": "启动 Worker",
-  "New Worker instructions are required.": "请先填写新 Worker 的分工与指令。",
+  "New Worker instructions are required.": "请先填写新 Worker 的指令。",
   "Message Router about this ticket…": "给 Router 发消息讨论这项任务…",
   "Send to Router": "发送给 Router",
-  "Stop Worker: {assignment}": "停止 Worker：{assignment}",
+  "Stop Worker: {title}": "停止 Worker：{title}",
   "Ticket is stopping.": "任务正在停止。",
   "Selected Worker is stopping.": "所选 Worker 正在停止。",
   "Message Worker": "给 Worker 发消息",
@@ -802,6 +809,9 @@ const zhCN = {
   "{command} · {status}": "{command} · {status}",
   "{command} · {status}, exit code {code}": "{command} · {status}，退出码 {code}",
   "Report ready": "已交报告",
+  "Review pending": "待审阅",
+  "Review accepted": "审阅通过",
+  "Review not accepted": "审阅未通过",
   "Blocked: report ready": "受阻：汇报已就绪",
   "Run blocked": "本轮受阻",
   "Run failed": "本轮失败",
@@ -809,6 +819,8 @@ const zhCN = {
   "Run failed: {reason}": "运行失败：{reason}",
   "Run ended": "运行已结束",
   "Report described: {description}": "报告简介已更新：{description}",
+  "Report accepted: {description}": "报告审阅通过：{description}",
+  "Report not accepted: {description}": "报告审阅未通过：{description}",
   "Inbox item added": "收件箱新增事项",
   "Inbox item {how}": "收件箱事项{how}",
   answered: "已回答",

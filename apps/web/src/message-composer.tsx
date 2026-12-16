@@ -213,6 +213,7 @@ export function MessageComposer({
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = input;
+  const locked = busy || disabled === true;
   const { agent, live } = parseConversationView(view);
   const model = agent.model ?? fallbackModel;
   const { text, attachments, quote: replyQuote } = draft;
@@ -236,7 +237,10 @@ export function MessageComposer({
   const slashOpen = slash !== undefined;
   const [focused, setFocused] = useState(false);
   useEscapeLayer(
-    !hidden && focused && Boolean(reference || slashOpen || (replyQuote && !text.trim())),
+    !hidden &&
+      !locked &&
+      focused &&
+      Boolean(reference || slashOpen || (replyQuote && !text.trim())),
     () => {
       if (reference || slashOpen) {
         setReference(undefined);
@@ -347,7 +351,7 @@ export function MessageComposer({
   }, [selected]);
 
   function insertSlash(command: SlashCommand) {
-    if (busy || picker.busy) return;
+    if (locked || picker.busy) return;
     const text = `${command.token} `;
     store.change((current) => ({ ...current, text }));
     setSlash(undefined);
@@ -358,7 +362,7 @@ export function MessageComposer({
   }
 
   function insert(item: Suggestion) {
-    if (!reference || picker.busy || busy) return;
+    if (!reference || picker.busy || locked) return;
     const file = item.kind === "file" ? item.file : undefined;
     if (
       file &&
@@ -398,7 +402,7 @@ export function MessageComposer({
   }
 
   function addFiles(chosen: File[]) {
-    if (busy || picker.busy || !chosen.length) return;
+    if (locked || picker.busy || !chosen.length) return;
     void picker.run(async () => {
       if (chosen.length + attachments.length > MAX_MESSAGE_ATTACHMENTS)
         throw new Error(t("Attach up to four files."));
@@ -421,7 +425,7 @@ export function MessageComposer({
       flashGate(activeGate.gate?.tip);
       return;
     }
-    if (busy || picker.busy) return;
+    if (locked || picker.busy) return;
     setReference(undefined);
     setSlash(undefined);
     const sent = store.send(async (submitted) => {
@@ -470,12 +474,12 @@ export function MessageComposer({
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
           dragDepth.current += 1;
-          if (!busy) setDragOver(true);
+          if (!locked) setDragOver(true);
         }}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
-          event.dataTransfer.dropEffect = busy || picker.busy ? "none" : "copy";
+          event.dataTransfer.dropEffect = locked || picker.busy ? "none" : "copy";
         }}
         onDragLeave={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
@@ -574,14 +578,14 @@ export function MessageComposer({
               className="composer-reply-dismiss"
               aria-label={t("Dismiss reply")}
               title={t("Dismiss reply")}
-              disabled={busy}
+              disabled={locked}
               onClick={() => store.change(({ quote: _, ...rest }) => rest)}
             >
               <X />
             </button>
           </div>
         )}
-        <DraftAttachments input={input} locked={picker.busy || busy} projectId={projectId} />
+        <DraftAttachments input={input} locked={picker.busy || locked} projectId={projectId} />
         <ErrorLine
           message={error || picker.error || storageError || (reference ? matches.error : undefined)}
         />
@@ -604,7 +608,7 @@ export function MessageComposer({
             className="icon composer-attach"
             aria-label={t("Attach files")}
             title={t("Attach files")}
-            disabled={picker.busy || busy}
+            disabled={picker.busy || locked}
             onClick={() => files.current?.click()}
           >
             <Plus />
@@ -618,7 +622,7 @@ export function MessageComposer({
             aria-controls={commands.length ? slashId : undefined}
             placeholder={t(target.placeholder)}
             value={text}
-            readOnly={busy}
+            readOnly={locked}
             onChange={(event) => {
               const next = event.target.value;
               store.change((current) => ({ ...current, text: next }));
@@ -630,7 +634,7 @@ export function MessageComposer({
               setActive(0);
             }}
             onPaste={(event) => {
-              if (busy) return;
+              if (locked) return;
               const images = Array.from(event.clipboardData.files).filter((file) =>
                 file.type.startsWith("image/"),
               );
@@ -724,7 +728,7 @@ export function MessageComposer({
                 aria-keyshortcuts="Alt+Enter"
                 aria-label={t("Send after this turn")}
                 title={`${t("Send after this turn")} (Alt+Enter)`}
-                disabled={picker.busy || busy || disabled || gate.sendDisabled}
+                disabled={picker.busy || locked || gate.sendDisabled}
                 onClick={() => send("followUp")}
               >
                 <Clock />
@@ -741,7 +745,7 @@ export function MessageComposer({
                 className="primary icon composer-send"
                 aria-label={t(target.sendLabel)}
                 title={gate.sendDisabled && gate.gate ? t(gate.gate.tip) : t(target.sendLabel)}
-                disabled={picker.busy || busy || disabled || gate.sendDisabled}
+                disabled={picker.busy || locked || gate.sendDisabled}
               >
                 <ArrowUp />
               </button>

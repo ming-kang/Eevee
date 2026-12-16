@@ -14,6 +14,7 @@ import { type ComposerTarget, MessageComposer } from "./message-composer.tsx";
 import { ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
 import {
+  ensureTicketMessageSent,
   routerTicketMessage,
   type TicketRecipient,
   ticketWorkerTarget,
@@ -82,13 +83,23 @@ export function TicketComposer({
       sendLabel: start ? "Start Worker" : "Send to Worker",
       send: async ({ text = "", ...options }) => {
         const target = ticketWorkerTarget(recipient, text, ticket.profile);
-        if (target.kind === "new" && (!target.title || !target.assignment))
+        if (target.kind === "start" && (!target.title || !text.trim()))
           throw new Error(t("New Worker instructions are required."));
         const sent = await api.sendTicket(projectId, ticket.id, {
           content: text,
           ...options,
           target,
         });
+        ensureTicketMessageSent(
+          sent,
+          (reportId) =>
+            new Error(
+              t(
+                "This Worker already submitted {reportId}. Your message was not sent; the draft is kept. Switch to New Worker to continue.",
+                { reportId },
+              ),
+            ),
+        );
         if (start) onCreated?.(sent.conversationId);
         return sent;
       },
@@ -104,12 +115,17 @@ export function TicketComposer({
       {recipient.kind === "new" && (
         <p className="worker-new-hint">
           {t(
-            "The first line becomes this Worker's title; the full instructions become its assignment.",
+            "The first line becomes this Worker's title. The full message is the initial instruction.",
           )}
         </p>
       )}
       {block === "missing" && (
         <ErrorLine message={t("Selected Worker is unavailable. Its draft was not reassigned.")} />
+      )}
+      {block === "worker-ended" && !input.error && (
+        <p className="worker-new-hint" role="status">
+          {t("This Worker has ended. Switch to New Worker to continue.")}
+        </p>
       )}
       <MessageComposer
         projectId={projectId}
@@ -126,7 +142,9 @@ export function TicketComposer({
               ? "Ticket is stopping."
               : block === "worker-stopping"
                 ? "Selected Worker is stopping."
-                : undefined
+                : block === "worker-ended"
+                  ? "This Worker has ended. Switch to New Worker to continue."
+                  : undefined
         }
         onSent={onSent}
         target={destination()}

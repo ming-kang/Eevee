@@ -33,6 +33,22 @@ import {
   resolveProjectLimits,
 } from "../src/index.ts";
 
+import { requireTicketInTx } from "../src/ticket-ops.ts";
+import { describeReportInTx } from "../src/ticket-results.ts";
+
+export async function reviewReport(
+  project: Pick<ProjectHandle, "harness">,
+  ticketId: string,
+  run: number,
+  accepted = true,
+  description = "Verified.",
+): Promise<void> {
+  await project.harness.commit(async (tx) => {
+    const ticket = await requireTicketInTx(tx, ticketId);
+    await describeReportInTx(tx, ticket, run, { description, accepted });
+  }, BACKGROUND_CONTEXT);
+}
+
 export type TestProjectConfigInput = Omit<ProjectConfig, "title" | "limits"> & {
   readonly title?: string;
   readonly limits?: Partial<ProjectLimits>;
@@ -90,9 +106,8 @@ export async function startTicket(
   const { ticket: sent } = await project.tickets.send(
     created.id,
     {
-      kind: "new",
+      kind: "start",
       title: input.workerTitle ?? input.title,
-      assignment: input.title,
       ...(input.history === undefined ? {} : { history: input.history }),
     },
     input.prompt,

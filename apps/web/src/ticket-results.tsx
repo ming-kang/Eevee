@@ -33,6 +33,24 @@ const RESULT_OUTCOME_LABELS = {
   stopped: "Stopped",
 } as const satisfies Record<TicketResultSummary["outcome"], LocaleKey>;
 
+const RESULT_REVIEW_LABELS = {
+  pending: "Review pending",
+  accepted: "Review accepted",
+  rejected: "Review not accepted",
+} as const satisfies Record<string, LocaleKey>;
+
+function resultReviewStatus(
+  result: Pick<TicketResultSummary, "outcome" | "accepted">,
+): keyof typeof RESULT_REVIEW_LABELS | undefined {
+  if (result.accepted !== undefined) return result.accepted ? "accepted" : "rejected";
+  return result.outcome === "review" || result.outcome === "blocked" ? "pending" : undefined;
+}
+
+function resultReviewLabel(result: TicketResultSummary, t: Translate) {
+  const status = resultReviewStatus(result);
+  return status ? t(RESULT_REVIEW_LABELS[status]) : undefined;
+}
+
 function absoluteTime(at: number, locale: string) {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
 }
@@ -89,6 +107,7 @@ function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: 
           run: event.run,
           conversationId: event.conversationId,
           description: event.data.description,
+          accepted: event.data.accepted,
         };
         pending.current?.push(update);
         setPage((current) => {
@@ -213,6 +232,7 @@ export function TicketResultDetails({
   const earlierVersion = result
     ? earlierSpecVersion(result.specVersion, currentSpecVersion)
     : undefined;
+  const reviewStatus = result ? resultReviewStatus(result) : undefined;
   const label = `${t("Historical result")} · ${result?.reportId ?? t("Run {run}", { run })}`;
   return (
     <section id={id} className="ticket-result-detail" aria-label={label} aria-busy={busy}>
@@ -236,6 +256,9 @@ export function TicketResultDetails({
               {result.workerTitle ?? t("Worker")} #{result.conversationId}
             </span>
             <span data-outcome={result.outcome}>{t(RESULT_OUTCOME_LABELS[result.outcome])}</span>
+            {reviewStatus && (
+              <span data-review={reviewStatus}>{t(RESULT_REVIEW_LABELS[reviewStatus])}</span>
+            )}
             <time dateTime={new Date(result.at).toISOString()}>
               {absoluteTime(result.at, locale)}
             </time>
@@ -288,8 +311,14 @@ export function TicketResultDetails({
 
 function historyLabel(result: TicketResultSummary, t: Translate) {
   const heading = `${t("Run {run}", { run: result.run })} · ${t(RESULT_OUTCOME_LABELS[result.outcome])}`;
+  const review = resultReviewLabel(result, t);
   const preview = reportSummaryText(result);
-  return preview ? `${heading} — ${preview}` : heading;
+  return `${heading}${review ? ` · ${review}` : ""}${preview ? ` — ${preview}` : ""}`;
+}
+
+function reportLabel(result: TicketResultSummary, t: Translate) {
+  const review = resultReviewLabel(result, t);
+  return `${reportIndexLabel(result)}${review ? ` · ${review}` : ""}`;
 }
 
 export function TicketResultHistory({
@@ -332,7 +361,7 @@ export function TicketResultHistory({
                 projectId={projectId}
                 ticketId={ticketId}
                 run={result.run}
-                label={events ? historyLabel(result, t) : reportIndexLabel(result)}
+                label={events ? historyLabel(result, t) : reportLabel(result, t)}
                 at={result.at}
                 now={now}
                 currentSpecVersion={currentSpecVersion}

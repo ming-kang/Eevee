@@ -6,6 +6,7 @@ import {
   defineDoc,
   defineDocFamily,
   defineEntry,
+  type TaskId,
   type UserInput,
 } from "@earendil-works/pi-durable";
 import type {
@@ -47,7 +48,7 @@ export type ProjectIndexState = {
 
 export type InboxItemDocState = InboxItem;
 
-export type StoredWorker = TicketWorker & { activeTaskRuns?: Record<string, number> };
+export type StoredWorker = TicketWorker & { activeTasks?: number };
 
 export type StoredTicket = Omit<Ticket, "run" | "workers"> & {
   workers: StoredWorker[];
@@ -91,7 +92,11 @@ export type TicketCloser = "router" | "user";
 
 export type WorkerInput = { from: TicketCloser; content: JsonRepresentation<UserInput> };
 
-export type TicketReceipt = MessageReceipt & { conversationId: number; run: number };
+export type TicketReceipt = MessageReceipt & {
+  conversationId: number;
+  run: number;
+  reportId?: string;
+};
 export const TicketSubmissionsDoc = defineDocFamily<{ receipts: TicketReceipt[] }, null>({
   kind: "eevee.ticket-submissions",
   version: 1,
@@ -111,7 +116,7 @@ export type WorkerRunState = {
   stopBy?: TicketCloser;
   editedPaths?: string[];
   runStartedAt?: number;
-  minEntryId?: number;
+  question?: { taskId: TaskId; answered?: true };
   queuedNoticed?: boolean;
 };
 

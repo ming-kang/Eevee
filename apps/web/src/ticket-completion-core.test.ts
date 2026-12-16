@@ -10,6 +10,7 @@ import {
   completionPayload,
   completionRequiresRecheck,
   defaultCompletionRuns,
+  hasDelivery,
   loadCompletionResults,
   needsCompletionConfirmation,
   unresolvedAssignments,
@@ -18,14 +19,12 @@ import {
 const worker = (
   conversationId: number,
   n: number,
-  assignment: string,
+  title: string,
   status: TicketWorker["status"] = "review",
-  title = assignment,
 ): TicketWorker => ({
   n,
   conversationId,
   title,
-  assignment,
   status,
   cwd: "/work",
   startedAt: 1,
@@ -38,6 +37,7 @@ const result = (
   specVersion: number | undefined,
   outcome: TicketResultSummary["outcome"] = "review",
   preview = `Report ${run}`,
+  accepted: boolean | null = outcome === "review" ? true : null,
 ): TicketResultSummary => ({
   run,
   conversationId,
@@ -46,6 +46,7 @@ const result = (
   editedCount: 0,
   preview,
   ...(specVersion === undefined ? {} : { specVersion }),
+  ...(accepted === null ? {} : { accepted }),
 });
 
 const ticket = (
@@ -58,27 +59,9 @@ const ticket = (
   ...(closedThrough === undefined ? {} : { closedThrough }),
 });
 
-test("preselects each Worker's latest current review report and allows choosing a subset", () => {
+test("preselects approved reports on current requirements and allows choosing a subset", () => {
   const current = ticket(2, [worker(11, 3, "A"), worker(22, 4, "B")]);
-  const evidence = completionEvidence(
-    [result(4, 22, 2), result(3, 11, 2), result(2, 11, 2), result(1, 22, 2)],
-    current,
-  );
-  assert.deepEqual(
-    evidence.map(({ run, latestForWorker, staleRequirements, recommended }) => [
-      run,
-      latestForWorker,
-      staleRequirements,
-      recommended,
-    ]),
-    [
-      [4, true, false, true],
-      [3, true, false, true],
-      [2, false, false, false],
-      [1, false, false, false],
-    ],
-  );
-  assert.equal(evidence[0]?.assignment, "B");
+  const evidence = completionEvidence([result(4, 22, 2), result(3, 11, 2)], current);
   assert.equal(evidence[0]?.workerTitle, "B");
   assert.equal(evidence[0]?.preview, "Report 4");
   assert.deepEqual(defaultCompletionRuns(evidence), [4, 3]);
@@ -95,34 +78,48 @@ test("preselects each Worker's latest current review report and allows choosing 
   assert.equal(completionPayload(evidence, [], false, 7), undefined);
 });
 
-test("a superseded review report is not the Worker's latest and is never preselected", () => {
-  const current = ticket(2, [worker(11, 3, "A", "failed"), worker(22, 4, "B")]);
-  const evidence = completionEvidence(
-    [result(4, 22, 2), result(3, 11, 2, "failed"), result(2, 11, 2)],
-    current,
-  );
+test("pending and rejected reports cannot be cited or bypassed by manual close", () => {
+  const current = ticket(2, [worker(11, 4, "A"), worker(22, 3, "B"), worker(33, 2, "C")]);
+  const results = [
+    result(4, 11, 2, "review", "Pending", null),
+    result(3, 22, 2, "review", "Rejected", false),
+    result(2, 33, 2, "review", "Accepted", true),
+    result(1, 44, 2, "blocked"),
+  ];
+  const evidence = completionEvidence(results, current);
   assert.deepEqual(
-    evidence.map(({ run, latestForWorker, recommended }) => [run, latestForWorker, recommended]),
-    [
-      [4, true, true],
-      [2, false, false],
-    ],
+    evidence.map(({ run, accepted }) => [run, accepted]),
+    [[2, true]],
   );
-  assert.deepEqual(defaultCompletionRuns(evidence), [4]);
+  assert.equal(hasDelivery(results, current), true);
+  assert.deepEqual(completionPayload(evidence, [2], false, 7, true), {
+    status: "done",
+    expectedRevision: 7,
+    acceptance: { runs: [2] },
+  });
+
+  const pendingOnly = completionEvidence(results.slice(0, 1), current);
+  assert.deepEqual(pendingOnly, []);
+  assert.equal(completionPayload(pendingOnly, [], false, 7, true), undefined);
+
+  const rejectedOnly = completionEvidence(results.slice(1, 2), current);
+  const blocked = hasDelivery(results.slice(1, 2), current);
+  assert.equal(blocked, true);
+  assert.equal(completionPayload(rejectedOnly, [], false, 7, blocked), undefined);
 });
 
 test("a partial delivery still surfaces current blockers but not prior failures", () => {
   const workers = [worker(11, 1, "A", "failed"), worker(22, 2, "B", "blocked"), worker(33, 3, "C")];
   assert.deepEqual(
-    unresolvedAssignments(ticket(2, workers, 1)).map((w) => w.assignment),
+    unresolvedAssignments(ticket(2, workers, 1)).map((w) => w.title),
     ["B"],
   );
 });
 
 test("older requirements are not preselected and require explicit recheck", () => {
-  const current = ticket(3, [worker(11, 2, "A"), worker(22, 3, "B")]);
+  const current = ticket(3, [worker(11, 2, "A"), worker(22, 3, "B"), worker(33, 1, "C")]);
   const evidence = completionEvidence(
-    [result(3, 22, 3), result(2, 11, 2), result(1, 11, undefined)],
+    [result(3, 22, 3), result(2, 11, 2), result(1, 33, undefined)],
     current,
   );
   assert.deepEqual(
@@ -159,7 +156,7 @@ test("older requirements are not preselected and require explicit recheck", () =
 });
 
 test("a large selection must fit in a single acceptance", () => {
-  const reports = Array.from({ length: 101 }, (_, i) => result(i + 1, 11, 1));
+  const reports = Array.from({ length: 101 }, (_, i) => result(i + 1, i + 11, 1));
   const evidence = completionEvidence(reports, ticket(1, [worker(11, 101, "A")]));
   assert.equal(
     completionPayload(
@@ -205,6 +202,7 @@ test("reopening ignores reports accepted before closedThrough", () => {
     expectedRevision: 8,
     acceptance: { runs: [3] },
   });
+  assert.equal(hasDelivery([result(2, 11, 2, "review", "Old", null)], current), false);
   const reopenedWithoutDelivery = completionEvidence([result(2, 11, 2), result(1, 11, 2)], current);
   assert.deepEqual(reopenedWithoutDelivery, []);
   assert.deepEqual(completionPayload(reopenedWithoutDelivery, [], false, 8), {

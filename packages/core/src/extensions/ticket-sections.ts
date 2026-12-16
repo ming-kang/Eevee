@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID, type ToolExecutionApi } from "@earendil-works/pi-durable";
-import { arr, int, lit, obj, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, lit, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import {
   formatReportId,
   parseReportId,
@@ -38,14 +38,20 @@ export const ticketSectionFields = {
 };
 
 const readSection = obj({ action: lit("read"), ticketId: opt(str()), ...ticketSectionFields });
-const describe = obj({
-  action: lit("update"),
-  ticketId: str(),
-  section: lit("report"),
+const reportFields = {
+  ticketId: str({ minLength: 1 }),
   reportId,
   description: ReportDescriptionSchema,
-  expectedRevision: opt(int({ minimum: 1 })),
-});
+};
+export const reportEdits = [
+  obj({
+    ...reportFields,
+    action: lit("update"),
+    section: lit("report"),
+    expectedRevision: opt(int({ minimum: 1 })),
+  }),
+  obj({ ...reportFields, action: lit("review"), accepted: bool() }),
+] as const;
 export const sectionResults = [
   obj({ title: str() }),
   obj({ body: str() }),
@@ -126,21 +132,23 @@ export async function readTicketSection(raw: unknown, api: ToolExecutionApi, con
   }, context);
 }
 
-export async function describeReport(raw: unknown, api: ToolExecutionApi, context: Context) {
-  const parsed = validateWithSchema(describe, raw);
-  if (!parsed.ok || api.conversationId !== ROOT_CONVERSATION_ID)
-    return toolErrorResult(
-      "Update a report separately with ticketId, section=report, reportId and description.",
-    );
-  const { ticketId, reportId, description, expectedRevision } = parsed.value;
+export async function editReport(
+  input: Static<(typeof reportEdits)[number]>,
+  api: ToolExecutionApi,
+  context: Context,
+) {
+  if (api.conversationId !== ROOT_CONVERSATION_ID)
+    return toolErrorResult("Only the Router can review reports.");
+  const { ticketId, reportId } = input;
   const run = reportRun(reportId);
   const revision = await api.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
-    await describeReportInTx(tx, ticket, run, description, expectedRevision);
+    await describeReportInTx(tx, ticket, run, input);
     return ticket.revision;
   }, context);
-  return toolResult(`Updated ${formatReportId(run)} on ${ticketId} (revision ${revision}).`, {
-    reportId,
-    revision,
-  });
+  const verdict = input.action === "update" ? "" : input.accepted ? " as accepted" : " as rejected";
+  return toolResult(
+    `Updated ${formatReportId(run)} on ${ticketId}${verdict} (revision ${revision}).`,
+    { reportId, revision },
+  );
 }

@@ -52,7 +52,7 @@ async function startTicket(
   const { ticket } = await client.createTicket(projectId, { title });
   const { conversationId } = await client.sendTicket(projectId, ticket.id, {
     content,
-    target: { kind: "new", title, assignment: content },
+    target: { kind: "start", title },
   });
   workerConversations.set(ticket.id, conversationId);
   return ticket.id;
@@ -707,13 +707,23 @@ test("Worker messages share Router attachments, workspace mentions, templates an
     await writeFile(join(ws, "notes.md"), "Workspace note.");
     const seen: Message[] = [];
     const summaries: string[] = [];
-    const responseFactory: FauxResponseFactory = (ctx) => {
+    const openingStarted = Promise.withResolvers<void>();
+    const releaseOpening = Promise.withResolvers<void>();
+    let holdOpening = true;
+    const responseFactory: FauxResponseFactory = async (ctx) => {
       const m = lastMessage(ctx);
       if (m?.role === "user" && messageText(m).startsWith("Stop working on the current task.")) {
         summaries.push(messageText(m));
         return fauxAssistantMessage("Layout inspected.");
       }
-      if (m?.role === "user" && !messageText(m).startsWith("Ticket tk-")) seen.push(m);
+      if (m?.role === "user" && !messageText(m).startsWith("Ticket tk-")) {
+        seen.push(m);
+        if (holdOpening) {
+          holdOpening = false;
+          openingStarted.resolve();
+          await releaseOpening.promise;
+        }
+      }
       return fauxAssistantMessage("Inspected.");
     };
     await withTestEngine(
@@ -727,15 +737,12 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         });
         const input: SendTicketRequest = {
           content: "/inspect layout",
-          target: { kind: "new", title: "Inspect layout", assignment: "Inspect layout" },
+          target: { kind: "start", title: "Inspect layout" },
           attachments: [image, { kind: "workspace", workspace: 0, path: "notes.md" }],
           requestId: "message-1",
         };
         const first = await client.sendTicket(id, t.id, input);
-        await waitFor(
-          async () => (await client.getTicket(id, t.id)).ticket.status === "review",
-          "Worker image answer",
-        );
+        await openingStarted.promise;
         assert.equal(seen.length, 1);
         const m = seen[0];
         assert.ok(m?.role === "user" && Array.isArray(m.content));
@@ -757,7 +764,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         await rename(join(ws, "notes.md"), join(ws, "moved.md"));
         const replay = await client.sendTicket(id, t.id, input);
         assert.equal(replay.ticket.run?.n, 1);
-        assert.equal(replay.ticket.status, "review");
+        assert.equal(replay.ticket.status, "running");
         await assert.rejects(
           client.sendTicket(id, t.id, { ...input, content: "Different" }),
           (e: unknown) =>
@@ -766,11 +773,12 @@ test("Worker messages share Router attachments, workspace mentions, templates an
             e.error.code === "idempotency_mismatch",
         );
         const second = await client.sendTicket(id, t.id, {
-          target: { kind: "continue", conversationId: first.conversationId },
+          target: { kind: "send", conversationId: first.conversationId },
           attachments: [image],
           requestId: "message-2",
         });
         assert.equal(second.ticket.run?.conversationId, first.ticket.run?.conversationId);
+        releaseOpening.resolve();
         await waitFor(
           async () => (await client.getTicket(id, t.id)).ticket.status === "review",
           "image-only answer",
@@ -780,6 +788,15 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         assert.ok(
           img?.role === "user" && Array.isArray(img.content) && img.content[0]?.type === "image",
         );
+        const late = await client.sendTicket(id, t.id, {
+          target: { kind: "send", conversationId: first.conversationId },
+          content: "Too late",
+          requestId: "message-3",
+        });
+        assert.equal(late.reportId, "R-00001");
+        assert.equal(late.conversationId, first.conversationId);
+        assert.equal(late.run, first.run);
+        assert.equal(seen.length, 2);
         const compact = await client.compactTicket(id, t.id, first.conversationId, {
           instructions: "Keep layout details",
         });
@@ -788,7 +805,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         assert.equal((await client.compactTicket(id, t.id, first.conversationId)).compacted, false);
         assert.equal(summaries.length, 1);
         assert.match(summaries[0] ?? "", /Keep layout details/);
-        assert.equal((await client.getTicket(id, t.id)).ticket.run?.n, 2);
+        assert.equal((await client.getTicket(id, t.id)).ticket.run?.n, 1);
         const { ticket: other } = await client.createTicket(id, { title: "Second" });
         await assert.rejects(
           client.compactTicket(id, other.id, first.conversationId),
@@ -796,7 +813,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         );
         await assert.rejects(
           client.sendTicket(id, other.id, {
-            target: { kind: "new", title: "Other Ticket", assignment: "Other Ticket" },
+            target: { kind: "start", title: "Other Ticket" },
             attachments: [{ kind: "workspace", workspace: 5, path: "notes.md" }],
           }),
           (e: unknown) => e instanceof EeveeApiError && e.status === 400,
@@ -804,7 +821,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         assert.equal((await client.getTicket(id, other.id)).ticket.run, undefined);
         await client.sendTicket(id, other.id, {
           content: "Another assignment",
-          target: { kind: "new", title: "Another assignment", assignment: "Another assignment" },
+          target: { kind: "start", title: "Another assignment" },
           requestId: "message-1",
         });
         await waitFor(() => seen.length === 3, "other Ticket accepts same requestId");
@@ -849,7 +866,7 @@ test("Worker follow-up waits past the tool round, deduplicates and produces only
         await waitFor(() => started, "held Worker");
         const sent = {
           content: "After that",
-          target: { kind: "continue", conversationId: workerConversation(tid) },
+          target: { kind: "send", conversationId: workerConversation(tid) },
           mode: "followUp",
           requestId: "follow-1",
         } as const;
@@ -896,7 +913,7 @@ test("Worker rejects images before starting a text-only model", async () => {
       const { ticket } = await client.createTicket(id, { title: "Text only" });
       await assert.rejects(
         client.sendTicket(id, ticket.id, {
-          target: { kind: "new", title: "Inspect image", assignment: "Inspect image" },
+          target: { kind: "start", title: "Inspect image" },
           attachments: [image],
         }),
         (e: unknown) =>

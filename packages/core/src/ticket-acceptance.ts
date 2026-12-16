@@ -64,6 +64,8 @@ async function verifyEvidence(
         "invalid_message",
         `Run ${run} is not a delivery on ${ticket.id}. Cite a successful review report.`,
       );
+    if (result.accepted !== true)
+      throw new ProjectError("invalid_message", `Run ${run} has not been approved by the Router.`);
     if (!result.text || result.specVersion === undefined)
       throw new ProjectError(
         "invalid_message",

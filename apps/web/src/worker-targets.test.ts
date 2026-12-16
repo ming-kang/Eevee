@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Ticket, TicketWorker } from "@eevee/protocol";
-import { readDraft, routerDraftKey, ticketDraftKey, workerDraftKey, writeDraft } from "./drafts.ts";
+import {
+  newWorkerDraftKey,
+  readDraft,
+  routerDraftKey,
+  submitDraft,
+  ticketDraftKey,
+  workerDraftKey,
+  writeDraft,
+} from "./drafts.ts";
 import {
   defaultTicketRecipient,
-  newWorkerAssignment,
+  ensureTicketMessageSent,
   newWorkerTitle,
   routerTicketMessage,
   selectedTicketWorker,
@@ -23,13 +31,11 @@ const worker = (
   title: string,
   status: TicketWorker["status"] = "running",
   n = conversationId,
-  assignment = title,
 ) =>
   ({
     n,
     conversationId,
     title,
-    assignment,
     status,
     cwd: "/work",
     startedAt: conversationId,
@@ -63,7 +69,9 @@ test("worker drafts, attachments, and request identity stay isolated across A-B-
   const a = workerDraftKey("project", "tk-1", 11);
   const b = workerDraftKey("project", "tk-1", 22);
   const router = ticketDraftKey("project", "tk-1");
+  const fresh = newWorkerDraftKey("project", "tk-1");
   assert.notEqual(a, b);
+  assert.notEqual(a, fresh);
   assert.notEqual(a, router);
   assert.notEqual(router, routerDraftKey("project"));
   writeDraft(store, a, {
@@ -73,15 +81,17 @@ test("worker drafts, attachments, and request identity stay isolated across A-B-
   });
   writeDraft(store, b, { text: "B instructions", attachments: [], requestId: "request-b" });
   writeDraft(store, router, { text: "Router direction", attachments: [] });
+  writeDraft(store, fresh, { text: "New Worker instructions", attachments: [] });
   assert.equal(readDraft(store, b).text, "B instructions");
   assert.equal(readDraft(store, a).text, "A instructions");
   assert.equal(readDraft(store, a).attachments[0]?.name, "a.png");
   assert.equal(readDraft(store, a).requestId, "request-a");
   assert.equal(readDraft(store, b).requestId, "request-b");
   assert.equal(readDraft(store, router).text, "Router direction");
+  assert.equal(readDraft(store, fresh).text, "New Worker instructions");
 });
 
-test("concurrent Workers can be dispatched, resumed, steered, and stopped independently", () => {
+test("concurrent Workers can be started, steered, and stopped independently", () => {
   const a = worker(11, "Input stability", "review", 1);
   const b = worker(22, "Narrow screens", "running", 2);
   const c = worker(33, "Protocol checks", "running", 3);
@@ -98,7 +108,7 @@ test("concurrent Workers can be dispatched, resumed, steered, and stopped indepe
   assert.equal(stoppableTicketWorker(current, { kind: "worker", conversationId: 22 }), b);
   assert.equal(stoppableTicketWorker(current, { kind: "worker", conversationId: 33 }), c);
   assert.equal(workerSendBlock(current, { kind: "new" }), undefined);
-  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 11 }), undefined);
+  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 11 }), "worker-ended");
   assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 22 }), undefined);
   assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 33 }), undefined);
   assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 44 }), "missing");
@@ -109,7 +119,7 @@ test("concurrent Workers can be dispatched, resumed, steered, and stopped indepe
   });
 });
 
-test("only missing or stopping targets and Ticket-wide stopping block sends", () => {
+test("only running Workers accept messages; missing, stopping, and ended Workers do not", () => {
   const stopping = worker(11, "Stopping", "stopping", 1);
   const idle = worker(22, "Idle", "failed", 2);
   const running = worker(33, "Running", "running", 3);
@@ -117,7 +127,7 @@ test("only missing or stopping targets and Ticket-wide stopping block sends", ()
   assert.equal(workerSendBlock(current, { kind: "router" }), undefined);
   assert.equal(workerSendBlock(current, { kind: "new" }), undefined);
   assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 11 }), "worker-stopping");
-  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 22 }), undefined);
+  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 22 }), "worker-ended");
   assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 33 }), undefined);
   const wholeTicket = ticket([stopping, idle, running], "stopping", 33);
   assert.equal(workerSendBlock(wholeTicket, { kind: "router" }), undefined);
@@ -141,27 +151,24 @@ test("finished and already stopping Workers cannot be stopped again", () => {
     const recipient = { kind: "worker", conversationId: 11 } as const;
     assert.equal(stoppableTicketWorker(current, recipient), undefined);
     assert.equal(workerStopRequest(current, recipient), undefined);
-    if (status !== "stopping") assert.equal(workerSendBlock(current, recipient), undefined);
+    if (status !== "stopping") assert.equal(workerSendBlock(current, recipient), "worker-ended");
   }
 });
 
-test("a stale dispatch summary cannot retarget stops or serially gate idle Workers", () => {
+test("a stale summary cannot retarget stops or reopen a finished Worker", () => {
   const old = worker(11, "First", "review", 1);
   const stale = ticket([old], "running", 11);
   const recipient = { kind: "worker", conversationId: 11 } as const;
   assert.equal(stoppableTicketWorker(stale, recipient), undefined);
   assert.equal(workerStopRequest(stale, recipient), undefined);
-  assert.equal(workerSendBlock(stale, recipient), undefined);
+  assert.equal(workerSendBlock(stale, recipient), "worker-ended");
   assert.equal(workerSendBlock(stale, { kind: "new" }), undefined);
 });
 
 test("overall details list only active Workers with their own progress or status", () => {
-  const a = { ...worker(11, "Input", "review", 1, "Preserve input"), progress: "A progress" };
-  const b = {
-    ...worker(22, "Narrow screens", "running", 2, "Check narrow screens"),
-    progress: "B progress",
-  };
-  const c = worker(33, "Stopping", "stopping", 3, "Stop cleanly");
+  const a = { ...worker(11, "Input", "review", 1), progress: "A progress" };
+  const b = { ...worker(22, "Narrow screens", "running", 2), progress: "B progress" };
+  const c = worker(33, "Stopping", "stopping", 3);
   const current = {
     ...ticket([a, b, c], "running", 22),
     specVersion: 2,
@@ -189,9 +196,9 @@ test("overall details list only active Workers with their own progress or status
   const selected = { kind: "worker", conversationId: 22 } as const;
   assert.deepEqual(ticketProgressRows(current, progress, selected), [rows[0]]);
   assert.deepEqual(ticketProgressRows(current, undefined, selected), []);
-  const resumed = [{ run: 4, conversationId: 33, title: c.title, progress: "Fresh" }];
-  assert.deepEqual(ticketProgressRows(current, resumed, { kind: "router" }), [
-    { ...resumed[0], status: "running" },
+  const updated = [{ run: 4, conversationId: 33, title: c.title, progress: "Fresh" }];
+  assert.deepEqual(ticketProgressRows(current, updated, { kind: "router" }), [
+    { ...updated[0], status: "running" },
   ]);
   assert.equal(ticketWorkerReport(current, 11)?.text, "A report");
   assert.equal(ticketWorkerReport(current, 11)?.specVersion, 1);
@@ -214,9 +221,9 @@ test("whole Ticket stops carry the displayed revision and never reuse a Worker t
   assert.equal(ticketStopRequest({ ...current, status: "stopping", activeTasks: 1 }), undefined);
 });
 
-test("dispatch targets preserve continue identity and derive a new assignment from direct instructions", () => {
+test("dispatch targets preserve send identity and derive a start title from direct instructions", () => {
   assert.deepEqual(ticketWorkerTarget({ kind: "worker", conversationId: 11 }), {
-    kind: "continue",
+    kind: "send",
     conversationId: 11,
   });
   assert.deepEqual(
@@ -226,15 +233,10 @@ test("dispatch targets preserve continue identity and derive a new assignment fr
       "reviewer",
     ),
     {
-      kind: "new",
+      kind: "start",
       title: "Fix narrow screens",
-      assignment: "Fix narrow screens\nKeep protocol unchanged.",
       profile: "reviewer",
     },
-  );
-  assert.equal(
-    newWorkerAssignment("  Fix narrow screens\nKeep protocol unchanged.  "),
-    "Fix narrow screens\nKeep protocol unchanged.",
   );
   assert.equal(
     newWorkerTitle("\n\n  Fix narrow screens  \nKeep protocol unchanged."),
@@ -244,6 +246,35 @@ test("dispatch targets preserve continue identity and derive a new assignment fr
   const long = newWorkerTitle("x".repeat(200));
   assert.equal(Array.from(long).length, 80);
   assert.equal(long.endsWith("…"), true);
+});
+
+test("a report response keeps the unsent draft and a delivered message does not throw", async () => {
+  const store = storage();
+  const key = workerDraftKey("project", "tk-1", 11);
+  const draft = { text: "Additional instruction", attachments: [] };
+  writeDraft(store, key, draft);
+  let cleared = false;
+  await assert.rejects(
+    submitDraft(
+      draft,
+      async () => {
+        ensureTicketMessageSent(
+          { reportId: "R-00007" },
+          (reportId) => new Error(`Message not sent: ${reportId}`),
+        );
+      },
+      () => {
+        cleared = true;
+        writeDraft(store, key, { text: "", attachments: [] });
+      },
+    ),
+    /Message not sent: R-00007/,
+  );
+  assert.equal(cleared, false);
+  assert.deepEqual(readDraft(store, key), draft);
+  assert.doesNotThrow(() =>
+    ensureTicketMessageSent({}, (reportId) => new Error(`Unexpected report: ${reportId}`)),
+  );
 });
 
 test("Router ticket messages carry a structured ticket reference", () => {

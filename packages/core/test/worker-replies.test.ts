@@ -62,7 +62,7 @@ for (const [kind, text, stopReason] of [
     }
   });
 
-  test(`repeated ${kind} replies fail visibly without publishing a partial report and the same Worker is resumable`, async () => {
+  test(`repeated ${kind} replies fail visibly without publishing a partial report and require a fresh Worker`, async () => {
     let attempts = 0;
     const notices: string[] = [];
     const f = await openTestProject({
@@ -73,7 +73,7 @@ for (const [kind, text, stopReason] of [
           notices.push(input);
           return reply("Noted.");
         }
-        if (input === "Resume.") return reply("Back.");
+        if (last?.role === "user" && input.endsWith("Replacement.")) return reply("Back.");
         attempts++;
         return reply(text, { stopReason });
       }),
@@ -90,14 +90,23 @@ for (const [kind, text, stopReason] of [
       assert.equal(notices.length, 1);
       assert.match(notices[0] ?? "", /\[failed\]/);
       assert.doesNotMatch(notices[0] ?? "", /Partial answer|empty final/);
-      const resumed = await p.tickets.send(
-        t.id,
-        { kind: "continue", conversationId: t.conversationId },
-        "Resume.",
+      await assert.rejects(
+        p.tickets.send(t.id, { kind: "send", conversationId: t.conversationId }, "Replacement."),
+        { code: "ticket_busy" },
       );
-      assert.equal(resumed.conversationId, t.conversationId);
-      await waitFor(() => isProjectQuiet(p), "resume");
-      assert.equal((await p.tickets.get(t.id)).report?.text, "Back.");
+      const replacement = await p.tickets.send(
+        t.id,
+        { kind: "start", title: "Replacement" },
+        "Replacement.",
+      );
+      assert.notEqual(replacement.conversationId, t.conversationId);
+      assert.equal(replacement.run, 2);
+      await waitFor(() => isProjectQuiet(p), "fresh Worker");
+      const completed = await p.tickets.get(t.id);
+      assert.equal(completed.report?.text, "Back.");
+      assert.equal(requireWorker(completed, t.conversationId).status, "failed");
+      assert.equal(requireWorker(completed, replacement.conversationId).n, 2);
+      assert.equal((await p.tickets.results(t.id)).results.length, 2);
     } finally {
       await f.close();
     }
@@ -172,11 +181,14 @@ test("real steering takes precedence over automatic reply recovery", async () =>
     const p = f.project;
     const t = await startTicket(p, { title: "Read", prompt: "Initial request" });
     await waitFor(() => started, "hold");
-    await p.tickets.send(
+    const steered = await p.tickets.send(
       t.id,
-      { kind: "continue", conversationId: t.conversationId },
+      { kind: "send", conversationId: t.conversationId },
       "Change of plan",
     );
+    assert.equal(steered.conversationId, t.conversationId);
+    assert.equal(steered.run, t.run.n);
+    assert.equal(steered.reportId, undefined);
     held.resolve();
     await waitFor(() => isProjectQuiet(p), "steer");
     assert.equal((await p.tickets.get(t.id)).report?.text, "Corrected.");
@@ -194,7 +206,7 @@ test("real steering takes precedence over automatic reply recovery", async () =>
 const longCommand = `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} -e 'setTimeout(()=>{},30000)'`;
 
 for (const outcome of ["done", "blocked"] as const) {
-  test(`an explicit ${outcome} report releases its Worker slot while a service stays manageable`, async () => {
+  test(`an explicit ${outcome} report releases its slot and makes late sends report-only`, async () => {
     let late = false;
     const f = await openTestProject({
       config: { limits: { maxActiveWorkers: 1 } },
@@ -236,14 +248,20 @@ for (const outcome of ["done", "blocked"] as const) {
       assert.equal(ready.activeTasks, 1);
       const b = await startTicket(p, { title: "Other", prompt: "Other work" });
       await waitFor(async () => (await p.tickets.get(b.id)).status === "review", "slot released");
-      await p.tickets.send(
+      const beforeLateMessage = await p.tickets.get(a.id);
+      const receipt = await p.tickets.send(
         a.id,
-        { kind: "continue", conversationId: a.conversationId },
+        { kind: "send", conversationId: a.conversationId },
         "Still there?",
       );
-      await waitFor(
-        async () => (await p.tickets.get(a.id)).report?.text === "Still here.",
-        "old task does not block new turn",
+      assert.equal(receipt.conversationId, a.conversationId);
+      assert.equal(receipt.run, a.run.n);
+      assert.equal(receipt.reportId, "R-00001");
+      assert.deepEqual(receipt.ticket, beforeLateMessage);
+      assert.ok(
+        !(await p.tickets.entries(a.id, a.conversationId, {}, 50)).items.some((entry) =>
+          entry.model?.some((message) => messageText(message) === "Still there?"),
+        ),
       );
       await assert.rejects(p.tickets.delete(a.id), { code: "ticket_busy" });
       const killed = await p.backgroundTasks.kill(owner, "task-1");
@@ -252,9 +270,9 @@ for (const outcome of ["done", "blocked"] as const) {
       await waitFor(() => isProjectQuiet(p), "quiet after user kill");
       assert.equal(late, false);
       assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
-      assert.equal((await p.tickets.get(a.id)).report?.text, "Still here.");
+      assert.equal((await p.tickets.get(a.id)).report?.text, "Service ready.");
       const { events } = await p.tickets.events(a.id);
-      assert.equal(requireWorker(await p.tickets.get(a.id), a.conversationId).n, 2);
+      assert.equal(requireWorker(await p.tickets.get(a.id), a.conversationId).n, 1);
       assert.deepEqual(
         events.flatMap((event) =>
           event.type === "task.started" || event.type === "task.ended"

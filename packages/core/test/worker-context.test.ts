@@ -32,6 +32,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
   const paths = ["a.ts", "b.ts", "c.ts", "d.ts"];
   let reads = 0;
   let summaries = 0;
+  let extraContextRequested = false;
   const f = await openTestProject({
     faux: fauxProvider({ models: [{ id: "faux-1", contextWindow: 32_768 }] }),
     setup: async (dir) => {
@@ -39,10 +40,8 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
-      if (
-        last?.role === "user" &&
-        messageText(last).startsWith("Stop working on the current task.")
-      ) {
+      const text = last ? messageText(last) : "";
+      if (last?.role === "user" && text.startsWith("Stop working on the current task.")) {
         assert.doesNotMatch(
           ctx.messages.map(messageText).join("\n"),
           /Continue with extra context/,
@@ -50,9 +49,17 @@ test("a 32K Worker reads four files without summarizing each result, then compac
         summaries++;
         return reply("Early work was summarized.");
       }
+      if (text.endsWith("Ready for extra context?")) {
+        extraContextRequested = true;
+        return reply("Noted.");
+      }
       if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
       if (last?.role === "toolResult" && last.toolName === "read" && !last.isError) reads++;
       const path = paths[reads];
+      if (path === undefined && last?.role === "toolResult" && last.toolName === "read")
+        return reply([call("ticket", { action: "send", message: "Ready for extra context?" })], {
+          stopReason: "toolUse",
+        });
       return path === undefined
         ? reply("Finished reading.")
         : reply([call("read", { path })], { stopReason: "toolUse" });
@@ -64,7 +71,8 @@ test("a 32K Worker reads four files without summarizing each result, then compac
       title: "Read four files",
       prompt: "Inspect the files",
     });
-    await waitFor(() => isProjectQuiet(project), "all reads and report");
+    await waitFor(() => extraContextRequested, "all reads and request for more context");
+    await project.root.waitForIdle(BACKGROUND_CONTEXT);
     const worker = await project.harness.conversation(
       ticket.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
@@ -77,7 +85,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     assert.equal((await compactions()).length, 0);
     await project.tickets.send(
       ticket.id,
-      { kind: "continue", conversationId: ticket.conversationId },
+      { kind: "send", conversationId: ticket.conversationId },
       `Continue with extra context: ${"x".repeat(60_000)}`,
     );
     await waitFor(() => isProjectQuiet(project), "threshold compaction and report");
@@ -88,6 +96,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     assert.match(handoff, /Early work was summarized\./);
     assert.match(handoff, /<read-files>\na\.ts\nb\.ts\nc\.ts\nd\.ts\n<\/read-files>/);
     assert.equal((await project.tickets.get(ticket.id)).status, "review");
+    assert.equal((await project.tickets.results(ticket.id)).results.length, 1);
   } finally {
     await f.close();
   }
@@ -128,9 +137,10 @@ test("Workers keep no fixed recent history; Router keeps one fifth of its histor
 });
 
 for (const variant of ["missing", "present", "oversized"] as const) {
-  test(`a Worker resumes from a lossy cached summary with its Ticket and to-dos, without another user turn (${variant})`, async () => {
+  test(`a Worker continues from a lossy cached summary with its Ticket and to-dos in the same run (${variant})`, async () => {
     let brief = "";
-    let resumed: string[] = [];
+    let continued: string[] = [];
+    let waiting = false;
     const f = await openTestProject({
       project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
       responses: fauxResponses((ctx) => {
@@ -141,11 +151,21 @@ for (const variant of ["missing", "present", "oversized"] as const) {
             variant === "present" ? `Earlier work finished.\n\n${brief}` : "Earlier work finished.",
           );
         }
-        if (text === "Resume here") {
-          resumed = ctx.messages.filter((m) => m.role === "user").map(messageText);
+        if (text.endsWith("Ready for next step?")) {
+          waiting = true;
+          return reply("OK");
+        }
+        if (text === "Continue here") {
+          continued = ctx.messages.filter((m) => m.role === "user").map(messageText);
         }
         if (text.endsWith("Inspect this")) {
-          return reply("Completed the initial investigation. ".repeat(5));
+          return reply(
+            [
+              { type: "text", text: "Completed the initial investigation. ".repeat(5) },
+              call("ticket", { action: "send", message: "Ready for next step?" }),
+            ],
+            { stopReason: "toolUse" },
+          );
         }
         return reply("OK");
       }),
@@ -163,15 +183,16 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       brief = formatTicketBrief(t);
       const { conversationId } = await project.tickets.send(
         t.id,
-        { kind: "new", title: t.title, assignment: t.title },
+        { kind: "start", title: t.title },
         "Inspect this",
       );
-      await waitFor(() => isProjectQuiet(project), "initial run");
+      await waitFor(() => waiting, "Worker waiting for direction");
+      await project.root.waitForIdle(BACKGROUND_CONTEXT);
       assert.equal((await project.tickets.compact(t.id, conversationId)).compacted, true);
-      await project.tickets.send(t.id, { kind: "continue", conversationId }, "Resume here");
-      await waitFor(() => isProjectQuiet(project), "resume after compact");
-      assert.equal(resumed.at(-1), "Resume here");
-      const summary = resumed.find((s) => s.includes("Earlier work finished."));
+      await project.tickets.send(t.id, { kind: "send", conversationId }, "Continue here");
+      await waitFor(() => isProjectQuiet(project), "continued after compact");
+      assert.equal(continued.at(-1), "Continue here");
+      const summary = continued.find((s) => s.includes("Earlier work finished."));
       assert.equal(summary?.split('<ticket title="Compatibility">').length, 2);
       if (variant === "oversized") {
         assert.ok(!summary?.includes("oversized-private-marker"));
@@ -180,7 +201,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         assert.ok(summary?.includes("Preserve the public API."));
         assert.ok(summary?.includes("[ ] t1 Verify the CLI"));
       }
-      assert.equal(resumed.filter((m) => m.includes("<ticket ")).length, 1);
+      assert.equal(continued.filter((m) => m.includes("<ticket ")).length, 1);
       const { items } = await project.tickets.entries(
         t.id,
         conversationId,
@@ -188,6 +209,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         50,
       );
       assert.equal(items.filter((e) => e.kind === "pi.user").length, 2);
+      assert.equal((await project.tickets.results(t.id)).results.length, 1);
     } finally {
       await f.close();
     }
@@ -199,6 +221,7 @@ for (const native of [false, true]) {
     let ticketId = "";
     let overflow = native;
     const requests: string[][] = [];
+    const waiting: string[] = [];
     const f = await openTestProject({
       project: {
         settings: {
@@ -215,17 +238,22 @@ for (const native of [false, true]) {
         if (text === "Delegate it") {
           return reply(
             [
-              call("ticket", {
-                action: "send",
+              call("worker", {
+                action: "start",
                 ticketId,
-                target: { kind: "new", title: "API", assignment: "API" },
-                message: "Check Windows paths.",
+                title: "API",
+                prompt: "Check Windows paths.",
               }),
             ],
-            {
-              stopReason: "toolUse",
-            },
+            { stopReason: "toolUse" },
           );
+        }
+        const question = ["Initial direction?", "Next direction?", "Final direction?"].find(
+          (candidate) => text.endsWith(candidate),
+        );
+        if (question) {
+          waiting.push(question);
+          return reply("Noted.");
         }
         if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
         if (text.endsWith("Continue now")) {
@@ -239,7 +267,27 @@ for (const native of [false, true]) {
           requests.push(ctx.messages.filter((m) => m.role === "user").map(messageText));
           return reply([call("ticket", { action: "read" })], { stopReason: "toolUse" });
         }
-        if (last?.role === "toolResult" && last.toolName === "ticket") {
+        if (text.endsWith("Check Windows paths."))
+          return reply(
+            [
+              { type: "text", text: "Completed initial investigation. ".repeat(5) },
+              call("ticket", { action: "send", message: "Initial direction?" }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        if (text === "Old direction.")
+          return reply([call("ticket", { action: "send", message: "Next direction?" })], {
+            stopReason: "toolUse",
+          });
+        if (text.endsWith("Preserve legacy flags."))
+          return reply([call("ticket", { action: "send", message: "Final direction?" })], {
+            stopReason: "toolUse",
+          });
+        if (
+          last?.role === "toolResult" &&
+          last.toolName === "ticket" &&
+          ctx.messages.some((message) => messageText(message).endsWith("Continue now"))
+        ) {
           requests.push(ctx.messages.filter((m) => m.role === "user").map(messageText));
         }
         return reply("Completed initial investigation. ".repeat(5));
@@ -249,18 +297,22 @@ for (const native of [false, true]) {
       const { project } = f;
       const ticket = await project.tickets.create({ title: "API", body: "Old draft text." });
       ticketId = ticket.id;
+      const waitForDirection = async (question: string) => {
+        await waitFor(() => waiting.includes(question), question);
+        await project.root.waitForIdle(BACKGROUND_CONTEXT);
+      };
       await project.router.send("Delegate it");
-      await waitFor(() => isProjectQuiet(project), "Router's opening assignment");
+      await waitForDirection("Initial direction?");
       const [worker] = (await project.tickets.get(ticketId)).workers;
       assert.ok(worker);
-      const target = { kind: "continue", conversationId: worker.conversationId } as const;
+      const target = { kind: "send", conversationId: worker.conversationId } as const;
       await project.tickets.send(ticketId, target, "Old direction.");
-      await waitFor(() => isProjectQuiet(project), "old instruction");
+      await waitForDirection("Next direction?");
       await project.tickets.send(ticketId, target, [
         { type: "text", text: '<file name="ref" type="text/plain" size="7">\nPAYLOAD\n</file>' },
         { type: "text", text: "Preserve legacy flags." },
       ]);
-      await waitFor(() => isProjectQuiet(project), "latest direct correction");
+      await waitForDirection("Final direction?");
       if (!native)
         assert.equal(
           (await project.tickets.compact(ticketId, target.conversationId)).compacted,
@@ -286,6 +338,11 @@ for (const native of [false, true]) {
         assert.match(users.at(-1) ?? "", /spec or to-dos changed[\s\S]*Continue now$/);
         assert.equal(users.join("\n").split("Preserve legacy flags.").length, 2);
       }
+      assert.equal((await project.tickets.results(ticketId)).results.length, 1);
+      assert.equal(
+        (await project.tickets.result(ticketId, 1)).conversationId,
+        target.conversationId,
+      );
     } finally {
       await f.close();
     }

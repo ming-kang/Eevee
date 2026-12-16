@@ -634,7 +634,7 @@ export class ProjectRuntime {
     );
     return (
       owner &&
-      `Ticket ${owner.ticket.id} "${owner.ticket.title}" · Worker ${conversationId} "${owner.worker.assignment}"`
+      `Ticket ${owner.ticket.id} "${owner.ticket.title}" · Worker ${conversationId} "${owner.worker.title}"`
     );
   }
 

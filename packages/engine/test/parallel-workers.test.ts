@@ -18,6 +18,7 @@ function apiError(status: number, code?: string) {
 }
 
 async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
+  let reviewTicketId = "";
   const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
   const entered = new Set<string>();
   const aborted = new Set<string>();
@@ -26,6 +27,22 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     responseFactory: async (context, options) => {
       const last = lastMessage(context);
       const text = last?.role === "user" ? messageText(last) : "";
+      const review = /^Review run ([1-9][0-9]*)$/.exec(text);
+      if (review) {
+        const run = Number(review[1]);
+        return reply(
+          [
+            call("ticket", {
+              action: "review",
+              ticketId: reviewTicketId,
+              reportId: `R-${String(run).padStart(5, "0")}`,
+              accepted: true,
+              description: `Accepted run ${run}`,
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }
       if (text.endsWith("\n\nlaunch service")) {
         const node = JSON.stringify(process.execPath.replaceAll("\\", "/"));
         return reply(
@@ -76,6 +93,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
   const projectId = (await client.createProject({ workspaces: [dir], title: "Parallel" })).project
     .id;
   const ticketId = (await client.createTicket(projectId, { title: "Shared Ticket" })).ticket.id;
+  reviewTicketId = ticketId;
   stream = (async () => {
     for await (const frame of client.streamProjectEvents(projectId, {
       signal: streamAbort.signal,
@@ -107,7 +125,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     dispatch(label: string) {
       if (label !== "launch service") gates.set(label, Promise.withResolvers<void>());
       return client.sendTicket(projectId, ticketId, {
-        target: { kind: "new", title: `Worker ${label}`, assignment: `Worker: ${label}` },
+        target: { kind: "start", title: `Worker ${label}` },
         content: label,
       });
     },
@@ -340,9 +358,23 @@ test("HTTP acceptance adopts chosen runs, projects through SSE and keeps history
   p.release("B");
   await waitFor(async () => (await p.ticket()).status === "review", "both reports");
   const ready = await p.ticket();
+  await assert.rejects(
+    p.update({ status: "done", expectedRevision: ready.revision, acceptance: chosen }),
+    apiError(400, "invalid_request"),
+  );
+  await p.client.sendRouterMessage(p.projectId, { text: `Review run ${a.run}` });
+  await waitFor(async () => (await p.result(a.run)).accepted === true, "Router accepted A");
+  await assert.rejects(
+    p.update({
+      status: "done",
+      expectedRevision: (await p.ticket()).revision,
+      acceptance: { runs: [b.run] },
+    }),
+    apiError(400, "invalid_request"),
+  );
   const first = await p.update({
     status: "done",
-    expectedRevision: ready.revision,
+    expectedRevision: (await p.ticket()).revision,
     acceptance: chosen,
   });
   const firstAcceptance = first.acceptance;
@@ -361,8 +393,10 @@ test("HTTP acceptance adopts chosen runs, projects through SSE and keeps history
   await p.checkProjection();
   p.release("C");
   await waitFor(async () => (await p.ticket()).status === "review", "reopened report");
-  const reopened = await p.ticket();
   const secondChoice = { runs: [c.run], conclusion: "pass" };
+  await p.client.sendRouterMessage(p.projectId, { text: `Review run ${c.run}` });
+  await waitFor(async () => (await p.result(c.run)).accepted === true, "Router accepted C");
+  const reopened = await p.ticket();
   await assert.rejects(
     p.update({ status: "done", expectedRevision: first.revision, acceptance: secondChoice }),
     apiError(409, "conflict"),
@@ -370,7 +404,7 @@ test("HTTP acceptance adopts chosen runs, projects through SSE and keeps history
   assert.deepEqual(await p.ticket(), reopened);
   const second = await p.update({
     status: "done",
-    expectedRevision: reopened.revision,
+    expectedRevision: (await p.ticket()).revision,
     acceptance: secondChoice,
   });
   const secondAcceptance = second.acceptance;

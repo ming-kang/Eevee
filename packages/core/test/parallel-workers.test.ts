@@ -51,7 +51,7 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
   const initial = await project.snapshot();
   const dispatch = (label: string, ticketId = id) => {
     gates.set(label, Promise.withResolvers<void>());
-    return tickets.send(ticketId, { kind: "new", title: label, assignment: label }, label);
+    return tickets.send(ticketId, { kind: "start", title: label }, label);
   };
   const release = (label: string) => gates.get(label)?.resolve();
   async function checkProjection() {
@@ -85,11 +85,7 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
   assert.equal((await tickets.get(id)).status, "running");
   assert.equal((await tickets.result(id, b.run)).text, "Report: B");
   await checkProjection();
-  const sent = await tickets.send(
-    id,
-    { kind: "continue", conversationId: a.conversationId },
-    "Only A",
-  );
+  const sent = await tickets.send(id, { kind: "send", conversationId: a.conversationId }, "Only A");
   assert.equal(sent.run, 1);
   release("A");
   await waitFor(() => isProjectQuiet(project), "A after B");
@@ -147,12 +143,11 @@ test("a restart preserves same-Ticket queue order, appends and cancellation", as
   t.after(() => f.close());
   const { tickets } = f.project;
   const { id } = await tickets.create({ title: "Pending workers" });
-  const start = (label: string) =>
-    tickets.send(id, { kind: "new", title: label, assignment: label }, label);
+  const start = (label: string) => tickets.send(id, { kind: "start", title: label }, label);
   const a = await start("First.");
   const b = await start("Forget.");
   const c = await start("Third.");
-  await tickets.send(id, { kind: "continue", conversationId: a.conversationId }, "Still first.");
+  await tickets.send(id, { kind: "send", conversationId: a.conversationId }, "Still first.");
   await tickets.update(id, { status: "stopped", conversationId: b.conversationId, run: b.run });
   await tickets.update(id, { body: "Latest spec." });
   await f.project.close();
@@ -207,12 +202,8 @@ test("active peers get changed requirements without sharing progress or treating
   const { tickets } = fixture.project;
   const { id } = await tickets.create({ title: "Shared spec" });
   const before = await fixture.project.snapshot();
-  const a = await tickets.send(id, { kind: "new", title: "First", assignment: "First" }, "Work A.");
-  const b = await tickets.send(
-    id,
-    { kind: "new", title: "Second", assignment: "Second" },
-    "Work B.",
-  );
+  const a = await tickets.send(id, { kind: "start", title: "First" }, "Work A.");
+  const b = await tickets.send(id, { kind: "start", title: "Second" }, "Work B.");
   await waitFor(() => active.size === 2, "both working");
   const updated = await tickets.update(id, { body: "Changed." });
   assert.deepEqual(
@@ -283,25 +274,31 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
   await checkProjection();
 });
 
-test("the Router can dispatch two Workers, read their identities and stop one or all without the Board", async (t) => {
+test("the Router can create a Ticket and start, message and stop its Workers without the Board", async (t) => {
   let ticketId = "";
+  let layoutId = 0;
   let listing = "";
+  const startedIds = new Set<number>();
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (last?.role === "user") {
+        if (text === "Create the work.")
+          return reply([call("ticket", { action: "create", title: "Workspace checks" })], {
+            stopReason: "toolUse",
+          });
         if (text === "Split the work.")
           return reply(
-            ["Check copy", "Check layout"].map((assignment) =>
-              call("ticket", {
-                action: "send",
-                ticketId,
-                target: { kind: "new", title: assignment, assignment },
-                message: assignment,
-              }),
+            ["Check copy", "Check layout"].map((title) =>
+              call("worker", { action: "start", ticketId, title, prompt: title }),
             ),
+            { stopReason: "toolUse" },
+          );
+        if (text === "Steer the layout check.")
+          return reply(
+            [call("worker", { action: "send", id: layoutId, message: "Check keyboard too." })],
             { stopReason: "toolUse" },
           );
         if (text === "Stop the copy check.")
@@ -312,29 +309,28 @@ test("the Router can dispatch two Workers, read their identities and stop one or
             { stopReason: "toolUse" },
           );
       }
+      for (const message of ctx.messages) {
+        if (message.role !== "toolResult" || message.toolName !== "worker") continue;
+        const match = /^Started Worker (\d+)/.exec(messageText(message));
+        if (match) startedIds.add(Number(match[1]));
+      }
       if (last?.role === "toolResult" && text.startsWith(ticketId)) {
         listing = text;
         const match = /Worker (\d+) · run (\d+) \[running\] Check copy/.exec(text);
         if (match)
-          return reply(
-            [
-              call("ticket", {
-                action: "update",
-                ticketId,
-                status: "stopped",
-                conversationId: Number(match[1]),
-                run: Number(match[2]),
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
+          return reply([call("worker", { action: "stop", id: Number(match[1]) })], {
+            stopReason: "toolUse",
+          });
       }
       return reply("Noted.");
     }),
   });
   t.after(() => f.close());
   const { project } = f;
-  ticketId = (await project.tickets.create({ title: "Workspace checks" })).id;
+  await project.router.send("Create the work.");
+  await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  ticketId = (await project.tickets.list())[0]?.id ?? "";
+  assert.notEqual(ticketId, "");
   const request = async (message: string) => {
     await project.router.send(message);
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -342,14 +338,27 @@ test("the Router can dispatch two Workers, read their identities and stop one or
   };
   const split = await request("Split the work.");
   assert.equal(split.workers.length, 2);
+  assert.deepEqual(startedIds, new Set(split.workers.map((worker) => worker.conversationId)));
+  layoutId = split.workers.find((worker) => worker.title === "Check layout")?.conversationId ?? 0;
+  const steered = await request("Steer the layout check.");
+  assert.equal(steered.run?.n, 2);
+  assert.equal(steered.workers.length, 2);
   const partial = await request("Stop the copy check.");
   assert.match(listing, /\[running\] Check layout/);
   assert.equal(partial.status, "running");
-  assert.equal(partial.workers.find((w) => w.assignment === "Check copy")?.status, "stopped");
-  assert.equal(partial.workers.find((w) => w.assignment === "Check layout")?.status, "running");
+  assert.equal(partial.workers.find((w) => w.title === "Check copy")?.status, "stopped");
+  assert.equal(partial.workers.find((w) => w.title === "Check layout")?.status, "running");
   const stopped = await request("Stop everything.");
   assert.equal(stopped.status, "stopped");
   const { events } = await project.tickets.events(ticketId);
+  assert.ok(
+    events.some(
+      (event) =>
+        event.type === "run.steered" &&
+        event.conversationId === layoutId &&
+        event.data.by === "router",
+    ),
+  );
   assert.deepEqual(
     events.filter((e) => e.type === "run.ended").map((e) => e.data.by),
     ["router", "router"],
@@ -368,7 +377,7 @@ test("local steering and stops preserve Ticket-wide decisions until an explicit 
     (await project.inbox.list()).find((item) => item.id === review.id)?.status;
   const b = await dispatch("B");
   assert.equal(await check(), "pending");
-  await tickets.send(id, { kind: "continue", conversationId: a.conversationId }, "Another input.");
+  await tickets.send(id, { kind: "send", conversationId: a.conversationId }, "Another input.");
   await tickets.update(id, { status: "stopped", conversationId: b.conversationId, run: b.run });
   assert.equal(await check(), "pending");
   await tickets.update(id, { status: "stopped", conversationId: a.conversationId, run: a.run });
@@ -400,8 +409,7 @@ test("a dispatch prepared before a whole stop cannot start after the user reopen
   });
   const { tickets } = f.project;
   const { id } = await tickets.create({ title: "Changing direction" });
-  const start = (assignment: string) =>
-    tickets.send(id, { kind: "new", title: assignment, assignment }, assignment);
+  const start = (title: string) => tickets.send(id, { kind: "start", title }, title);
   const pending = start("Original.");
   await waitFor(() => blocked, "old dispatch preparing");
   const stop = { status: "stopped", allWorkers: true } as const;

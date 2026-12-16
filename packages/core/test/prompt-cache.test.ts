@@ -68,11 +68,11 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         if (text.includes("router-turn-1")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("ticket", {
-                action: "send",
+              fauxToolCall("worker", {
+                action: "start",
                 ticketId: draft.id,
-                target: { kind: "new", title: draft.title, assignment: draft.title },
-                message: "worker-turn-1",
+                title: draft.title,
+                prompt: "worker-turn-1",
               }),
             ],
             { stopReason: "toolUse" },
@@ -84,7 +84,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         if (text.includes("worker-turn-2")) return fauxAssistantMessage("worker-done-2");
         if (text.includes("worker-done-2")) return fauxAssistantMessage("router-saw-worker-2");
       }
-      if (last?.role === "toolResult" && last.toolName === "ticket")
+      if (last?.role === "toolResult" && last.toolName === "worker")
         return fauxAssistantMessage("started cachew");
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
     };
@@ -139,6 +139,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.ok(routerBaseline.sections?.tools?.includes("- today:"));
     assert.equal(routerBaseline.sections?.tools?.includes("- note:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- worker:"));
     assert.equal(routerBaseline.sections?.tools?.includes("- history:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ask_user:"));
     for (const name of ["write", "edit", "bash", "powershell", "tasks", "codemode"]) {
@@ -189,7 +190,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     );
 
     const routerSysCountBefore = (await systemEntries(project.root)).length;
-    const workerSysCountBefore = (await systemEntries(workerConv)).length;
     fixture.config.update((current) => ({ ...current, memory: "Updated memory fact." }));
 
     await project.router.send("router-turn-2");
@@ -199,19 +199,27 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const routerMemDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
     assert.deepEqual(Object.keys(routerMemDelta.sections ?? {}), ["project-memory"]);
 
-    await project.tickets.send(
+    const second = await project.tickets.send(
       worker.id,
-      { kind: "continue", conversationId: worker.run.conversationId },
+      { kind: "start", title: "cachew follow-up" },
       "worker-turn-2",
     );
-    await waitFor(
-      async () => (await systemEntries(workerConv)).length > workerSysCountBefore,
-      "Worker prompt delta",
+    assert.notEqual(second.conversationId, worker.run.conversationId);
+    const secondWorkerConv = await project.harness.conversation(
+      second.conversationId as ConversationId,
+      BACKGROUND_CONTEXT,
     );
-    const workerSysAfter = await systemEntries(workerConv);
-    assert.equal(workerSysAfter.length, workerSysCountBefore + 1);
-    const workerMemDelta = workerSysAfter.at(-1)?.model?.[0] as SystemMessage;
-    assert.deepEqual(Object.keys(workerMemDelta.sections ?? {}), ["project-memory"]);
+    assert.ok(secondWorkerConv);
+    await waitFor(
+      async () => (await systemEntries(secondWorkerConv)).length >= 1,
+      "new Worker prompt",
+    );
+    const secondWorkerSys = (await systemEntries(secondWorkerConv))[0]?.model?.[0] as SystemMessage;
+    assert.match(secondWorkerSys.sections?.["project-memory"] ?? "", /Updated memory fact\./);
+    assert.equal(
+      secondWorkerSys.sections?.["project-memory"]?.includes("Initial memory fact."),
+      false,
+    );
   } finally {
     await fixture.close();
   }

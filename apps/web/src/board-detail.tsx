@@ -428,8 +428,8 @@ function BoardDetailView({
           <button
             type="button"
             className="icon"
-            aria-label={t("Stop Worker: {assignment}", { assignment: stopWorker.title })}
-            title={t("Stop Worker: {assignment}", { assignment: stopWorker.title })}
+            aria-label={t("Stop Worker: {title}", { title: stopWorker.title })}
+            title={t("Stop Worker: {title}", { title: stopWorker.title })}
             disabled={action.busy}
             onClick={stop}
           >

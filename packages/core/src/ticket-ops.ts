@@ -3,6 +3,7 @@ import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationId,
   type DocumentReader,
+  defineSignal,
   type Harness,
   LiveDoc,
   ROOT_CONVERSATION_ID,
@@ -10,6 +11,7 @@ import {
   type Tx,
   type UserInput,
 } from "@earendil-works/pi-durable";
+import { lit } from "@earendil-works/pi-schema";
 import {
   type CreateTicketRequest,
   type DeleteRequest,
@@ -70,7 +72,6 @@ export function ticketContent(
     title: stored.title,
     body: stored.body,
     todos: stored.todos.map((todo) => ({ ...todo })),
-    ...(worker?.assignment && { assignment: worker.assignment }),
     ...(worker?.progress && { progress: worker.progress }),
   };
 }
@@ -235,13 +236,17 @@ export function createTicket(
   return host.commit((tx) => createTicketInTx(tx, input), context);
 }
 
+export function reportReviewLabel(accepted?: boolean): string {
+  return accepted === undefined ? "[pending]" : accepted ? "[approved]" : "[rejected]";
+}
+
 export function formatReportIndex({ results, more }: TicketResultsResponse): string {
   const last = results.at(-1);
   if (!last) return "";
   const lines = results.map((row) => {
     const label = row.description ?? row.workerTitle ?? `Worker-${row.conversationId}`;
     const status = row.outcome === "blocked" ? " [blocked]" : "";
-    return `${row.reportId}${status} ${escapeAttribute(label)}`;
+    return `${row.reportId}${status} ${escapeAttribute(label)} ${reportReviewLabel(row.accepted)}`;
   });
   if (more) lines.push(`Earlier reports: ticket read section=reports before=${last.reportId}`);
   return ["<reportIndex>", ...lines, "</reportIndex>"].join("\n");
@@ -272,17 +277,9 @@ export function referenceTicket(
     : [{ type: "text", text: reference }, ...content];
 }
 
-export function formatTicketBrief(ticket: TicketContent, opening?: UserInput): string {
-  const { assignment } = ticket;
-  const alreadyProvided =
-    typeof opening === "string"
-      ? opening.trim() === assignment
-      : opening?.some((part) => part.type === "text" && part.text.trim() === assignment);
+export function formatTicketBrief(ticket: TicketContent): string {
   return [
     `<ticket title="${escapeAttribute(ticket.title)}">`,
-    assignment && assignment !== ticket.title && !alreadyProvided
-      ? `Assignment: ${assignment}`
-      : "",
     formatTicketBody(ticket),
     "</ticket>",
   ]
@@ -359,8 +356,7 @@ async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void>
     const id = worker.conversationId as ConversationId;
     const run = await tx.doc(WorkerRunDoc, id);
     if (run.pendingPrompt) continue;
-    if ((await tx.doc(LiveDoc, id)).run || Object.keys(worker.activeTaskRuns ?? {}).length)
-      run.pendingSpecChange = true;
+    if ((await tx.doc(LiveDoc, id)).run || worker.activeTasks) run.pendingSpecChange = true;
   }
 }
 
@@ -460,15 +456,30 @@ export function workerUpdateTicket(
   }, context);
 }
 
+export const WorkerReply = defineSignal({
+  name: "eevee.worker-reply",
+  version: 1,
+  schema: lit(true),
+});
+
 export async function workerSendMessage(
   api: ToolExecutionApi,
   message: string,
   context: Context,
-): Promise<TicketContent> {
+): Promise<void> {
   const root = await api.conversation(ROOT_CONVERSATION_ID, context);
   if (!root) throw new ProjectError("not_ready", "Router is not available.");
   return api.commit(async (tx) => {
     const { ticket, worker } = await requireWorkerTicketInTx(tx, api.conversationId);
+    const requestId = `eevee.ticket.message:${api.taskId}`;
+    if (await tx.submissionByRequest(root.id, requestId)) return;
+    const state = await tx.doc(WorkerRunDoc, api.conversationId);
+    if (state.question)
+      throw new ProjectError(
+        "ticket_busy",
+        "Wait for the pending reply before asking another question.",
+      );
+    state.question = { taskId: api.taskId };
     await admitNotice(tx, root, {
       data: {
         type: "ticket_message",
@@ -477,8 +488,7 @@ export async function workerSendMessage(
         run: worker.n,
       },
       content: workerMessagePrefix(ticket.id, worker.conversationId, worker.n) + message,
-      requestId: `eevee.ticket.message:${api.taskId}`,
+      requestId,
     });
-    return ticketContent(ticket, worker);
   }, context);
 }

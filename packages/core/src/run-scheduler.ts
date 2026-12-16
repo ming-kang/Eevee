@@ -13,7 +13,7 @@ import { appendEvents, ticketEvent } from "./events.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { bumpRevision } from "./revision.ts";
 import { SerialPass } from "./serial-pass.ts";
-import { formatTicketBrief, workerBriefInTx } from "./ticket-ops.ts";
+import { formatTicketBrief, WorkerReply, workerBriefInTx } from "./ticket-ops.ts";
 import { hasActiveRun, syncTicketActivity } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { admitWorkerInputs, SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
@@ -28,16 +28,16 @@ const WATCHED_KINDS = new Set([
 type ScheduledRun = {
   ticketId: string;
   conversationId: ConversationId;
-  n: number;
   status: "running" | "stopping";
   pendingSpecChange?: true;
+  replyReady?: true;
 };
 
 async function scheduledWorker(tx: Tx, run: ScheduledRun) {
   const { tickets } = await tx.doc(TicketsDoc);
   const ticket = tickets.find((t) => t.id === run.ticketId);
   const worker = ticket?.workers.find((w) => w.conversationId === run.conversationId);
-  if (!ticket || worker?.n !== run.n || worker.status !== run.status) return;
+  if (!ticket || worker?.status !== run.status) return;
   return { ticket, worker };
 }
 
@@ -122,7 +122,6 @@ export class RunScheduler {
         runs.push({
           ticketId: ticket.id,
           status: worker.status,
-          n: worker.n,
           conversationId: worker.conversationId as ConversationId,
         });
       }
@@ -137,7 +136,9 @@ export class RunScheduler {
       if (run.status === "running" && state?.pendingPrompt !== undefined) {
         queued.push({ run, seq: state.queueSeq ?? 0, noticed: state.queuedNoticed === true });
       } else {
-        active.push(state?.pendingSpecChange ? { ...run, pendingSpecChange: true } : run);
+        if (state?.pendingSpecChange) run.pendingSpecChange = true;
+        if (state?.question?.answered) run.replyReady = true;
+        active.push(run);
       }
     });
     await Promise.all(active.map((run) => this.#advance(run)));
@@ -156,7 +157,7 @@ export class RunScheduler {
   async #finishWholeStop(snapshot: StoredTicket): Promise<void> {
     await Promise.all(
       snapshot.workers
-        .filter((w) => Object.keys(w.activeTaskRuns ?? {}).length)
+        .filter((w) => w.activeTasks)
         .map((w) => this.#stopTasks(w.conversationId as ConversationId)),
     );
     await this.#harness.commit(async (tx) => {
@@ -201,11 +202,20 @@ export class RunScheduler {
       await this.#stopTasks(conversation.id);
       await harness.commit(async (tx) => {
         const owner = await scheduledWorker(tx, run);
-        if (!owner || Object.keys(owner.worker.activeTaskRuns ?? {}).length) return;
+        if (!owner || owner.worker.activeTasks) return;
         const state = await tx.doc(WorkerRunDoc, conversation.id);
         await finishWorkerRunInTx(tx, owner.ticket, owner.worker, state, { outcome: "stopped" });
       }, context);
       return false;
+    }
+    if (run.replyReady) {
+      // Durable requires separate commits for input admission and signalling a parked tool.
+      await harness.commit(async (tx) => {
+        const state = await tx.doc(WorkerRunDoc, conversation.id);
+        if (!state.question?.answered || !(await scheduledWorker(tx, run))) return;
+        await tx.signal(state.question.taskId, WorkerReply, "answer", true);
+        delete state.question;
+      }, context);
     }
     if (admit) {
       await harness.commit(async (tx) => {
@@ -247,10 +257,7 @@ export class RunScheduler {
         if (!admit) return false;
         const initial = state.specVersionRead === undefined;
         const promptContext = initial
-          ? formatTicketBrief(
-              await workerBriefInTx(tx, ticket, worker),
-              state.pendingPrompt[0]?.content,
-            )
+          ? formatTicketBrief(await workerBriefInTx(tx, ticket, worker))
           : state.specVersionRead !== ticket.specVersion
             ? SPEC_CHANGED_NOTE
             : undefined;

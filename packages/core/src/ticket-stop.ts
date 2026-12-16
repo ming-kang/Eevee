@@ -51,7 +51,7 @@ export async function closeTicketInTx(
     if (
       state.pendingPrompt !== undefined &&
       state.runStartedAt === undefined &&
-      !Object.keys(worker.activeTaskRuns ?? {}).length
+      !worker.activeTasks
     ) {
       events.push(await settleTicketRunInTx(tx, ticket, worker, state, now, "stopped"));
     } else {
