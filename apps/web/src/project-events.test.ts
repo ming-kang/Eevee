@@ -158,6 +158,20 @@ test("SSE marks older reports before the Ticket detail reloads, without blank pr
   assert.deepEqual(buildTimeline([change, clear])[0]?.items, [{ kind: "event", event: change }]);
 });
 
+test("a Worker finishing refreshes its tasks and the ticket's newly detached services", () => {
+  const reported = event(1, {
+    type: "run.ended",
+    ticketId: TICKET,
+    conversationId: 11,
+    run: 1,
+    data: { outcome: "review", durationMs: 50 },
+  });
+  assert.equal(ticketEventsTouchTasks(reported, TICKET, 11), true);
+  assert.equal(ticketEventsTouchTasks(reported, TICKET), true);
+  assert.equal(ticketEventsTouchTasks(reported, TICKET, 22), false);
+  assert.equal(ticketEventsTouchTasks(reported, "another-ticket"), false);
+});
+
 test("router strip tracks only router tasks, drops ended after a while, and summarizes", () => {
   const started = event(1, {
     type: "task.started",

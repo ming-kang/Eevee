@@ -1,0 +1,56 @@
+@layer components {
+  .workbench > .board-detail[data-paired="true"] {
+    @apply z-10 m-0 flex-row;
+    grid-area: 1 / 2 / 2 / 4;
+  }
+  .board-detail[data-paired] .ticket-sheet { flex: 0 0 clamp(22rem, 42%, 38rem); }
+  .board-detail[data-paired] .worker-site { @apply border-l border-line; }
+  .board-detail[data-panel]:not([data-paired]) .ticket-sheet { display: none; }
+  .ticket-sheet-scroll { @apply min-w-0 flex-1 overscroll-contain; scroll-padding-top: 0.75rem; }
+  .ticket-sheet .board-detail-title { @apply pt-4; }
+  .ticket-sheet .ticket-new { @apply gap-1 text-xs; }
+  .ticket-sheet .ticket-new svg { @apply size-3.5; }
+  .board-context { @apply grid grid-cols-1 gap-5 px-5 pb-5; }
+  .board-context:empty, .ticket-sections:empty { @apply hidden; }
+  .board-context > section > h3, .board-context > .ticket-result-history > h3 {
+    @apply mb-1 flex min-h-6 items-center justify-between gap-2 p-0 text-[13px] font-medium text-ink;
+  }
+  .board-context h3 > span { @apply text-xs font-normal text-subtle tabular-nums; }
+  .ticket-context-body .markdown { @apply text-sm; }
+  .board-context > .ticket-acceptance { @apply border-l-2 border-accent pl-3; }
+  .ticket-progress-worker, .ticket-worker-link {
+    @apply flex w-full min-w-0 gap-2 rounded-lg px-2 py-1.5 text-left text-sm can-hover-or-open:bg-fill;
+  }
+  .ticket-progress-worker { @apply flex-col items-start gap-0.5 wrap-anywhere; }
+  .ticket-progress-heading { @apply flex w-full items-center justify-between gap-1 font-medium; }
+  .ticket-progress-heading > svg, .ticket-open-record > svg { @apply size-3.5 shrink-0 text-subtle; }
+  .ticket-progress-text { @apply text-[13px] leading-5 text-muted; }
+  .ticket-worker-link { @apply items-center justify-between text-[13px]; }
+  .ticket-sections { @apply border-t border-line pt-2; }
+  .ticket-section > .ticket-disclosure { @apply text-[13px]; }
+  .ticket-section .ticket-timeline { @apply overflow-visible px-0 py-1; }
+  .ticket-section .acceptance-history > h3 { @apply sr-only; }
+  .ticket-section > .ticket-result-history { @apply mt-0 border-t-0; }
+  .board-context > .ticket-result-history { @apply mt-0 border-t-0 pt-0; }
+  .board-context > .ticket-result-history .ticket-disclosure { @apply items-baseline py-1.5 text-[13px] leading-5; }
+  .board-context > .ticket-result-history .ticket-disclosure > svg { @apply self-start mt-0.5; }
+  .board-context > .ticket-result-history .timeline-label { @apply overflow-visible whitespace-normal wrap-anywhere; }
+  .board-context > .ticket-result-history .timeline-time { @apply text-[11px]; }
+  .ticket-sheet .ticket-result-detail { @apply mx-0 mt-1; }
+  .ticket-result-meta [data-review="accepted"] { @apply text-accent; }
+  .ticket-result-meta [data-review="rejected"] { color: var(--ev-warning-fg); }
+  .ticket-result-detail .ticket-open-record { @apply mt-2 gap-1 text-accent; }
+  .ticket-recipient { @apply mx-auto w-full max-w-(--ev-chat-max) px-5 pt-2 text-xs font-medium text-muted; }
+  .worker-site .ticket-recipient { @apply mt-auto; }
+  .board-detail .ticket-recipient + .composer { @apply mt-0; }
+  .worker-site-header { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-2 px-3 text-sm; }
+  .board-detail:is([data-expanded="true"], [data-paired]) .worker-site-header { @apply h-(--ev-header-h); }
+  .worker-site-header > .worker-target-picker { @apply min-h-8 w-auto min-w-0 flex-1 rounded-lg px-2 py-1 text-[13px]; }
+  .worker-site-header .board-profile-trigger { max-width: 40%; }
+  .worker-site-meta { @apply flex items-center gap-2 px-4 pb-2 text-xs text-subtle wrap-anywhere empty:hidden; }
+  .worker-site .ticket-result-unavailable { @apply px-4; }
+  .board-detail[data-expanded="true"]:not([data-paired]) :is(.board-detail-title, .board-context) {
+    @apply mx-auto w-full max-w-(--ev-chat-max) px-(--ev-gutter);
+  }
+  .board-detail[data-expanded="true"] .board-detail-title h2 { @apply text-xl; }
+}

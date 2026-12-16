@@ -12,7 +12,9 @@ import {
   loadTicketResultRange,
   mergeTicketResultPage,
   reportIndexLabel,
+  reportRecordView,
   reportSummaryText,
+  reportTranscript,
   ticketResultRun,
   ticketResultsOutsideTimeline,
   ticketResultUnavailable,
@@ -37,6 +39,35 @@ const summary = (run: number): TicketResultSummary => ({
   outcome: "review",
   preview: `Report ${run}`,
   editedCount: 0,
+});
+
+test("report links stay bound to the original conversation and final reply, never the latest run", () => {
+  const record = { ...summary(1), entryRef: { conversationId: 1, entryId: 81 } };
+  assert.deepEqual(reportTranscript(record), {
+    kind: "record",
+    conversationId: 1,
+    run: 1,
+    entryId: 81,
+  });
+  assert.equal(reportTranscript(summary(2)), undefined);
+  assert.equal(reportTranscript({ ...record, conversationId: 2 }), undefined);
+});
+
+test("the saved record starts with the exact final reply and pages backwards in its conversation", () => {
+  const target = { kind: "record", run: 1, conversationId: 7, entryId: 120 } as const;
+  const last = { id: 120, conversationId: 7, kind: "message" };
+  const first = { ...last, id: 96 };
+  const entries = [last, first];
+  const view = reportRecordView(target, { entries, nextCursor: "more" });
+  assert.deepEqual(view?.entries, [first, last]);
+  assert.equal(view?.before, 96);
+  assert.equal(reportRecordView(target, { entries })?.before, undefined);
+  assert.equal(reportRecordView(target, { entries: [] }), null);
+  assert.equal(reportRecordView(target, { entries: [first] }), null);
+  assert.equal(
+    reportRecordView(target, { entries: [last, { ...first, conversationId: 9 }] }),
+    null,
+  );
 });
 
 test("an old timeline event targets its own run without a duplicate in earlier results", () => {

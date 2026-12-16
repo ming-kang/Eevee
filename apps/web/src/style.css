@@ -13,6 +13,9 @@
 @import "./styles/today.css";
 @import "./styles/inbox-panel.css";
 @import "./styles/inbox-decision.css";
+@import "./styles/board-list.css";
+@import "./styles/ticket-tasks.css";
+@import "./styles/ticket-sheet.css";
 
 @layer components {
   .document-tabs { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2; }
@@ -241,7 +244,6 @@
   .ticket-row:hover .ticket-pin, .ticket-pin:focus-visible { @apply pointer-events-auto opacity-100; }
   .ticket-row:has(.ticket-pin) :is(:hover, :focus-within) .ticket-age, .ticket-row:has(.ticket-pin):hover .ticket-age { @apply invisible; }
   .ticket-pin[data-pinned="true"] { @apply text-accent; }
-  .board-done { @apply mt-4; }
   .board-group { @apply mb-1 flex min-h-8 items-center gap-1 rounded-lg px-2 text-sm text-muted can-hover-or-open:text-ink; }
   .board-group-count { @apply text-subtle tabular-nums; }
   .board-group > svg { @apply size-3.5 text-subtle transition-transform; }
@@ -251,7 +253,7 @@
   .ticket-disclosure[aria-expanded="true"] > svg { @apply rotate-90; }
   .board-detail { @apply overflow-hidden bg-canvas; }
   .board-detail-tools { @apply flex shrink-0 items-center gap-1.5; }
-  .board-detail:not([data-expanded="true"]) .board-detail-tools { @apply h-(--ev-subheader-h) border-b border-line bg-canvas px-3; }
+  .board-detail:not([data-expanded="true"],[data-paired]) .board-detail-tools { @apply h-(--ev-subheader-h) border-b border-line bg-canvas px-3; }
   .board-detail-title { @apply flex items-start gap-1.5 px-4 pt-3 pb-3; }
   .board-detail-title h2 { @apply min-w-0 py-1 wrap-anywhere text-lg leading-tight font-medium; }
   .board-detail-heading { @apply grid min-w-0 flex-1 gap-1; }
@@ -270,19 +272,6 @@
   .ticket-todos input[type="checkbox"]:disabled { @apply opacity-100; }
   .ticket-todos li[data-done="true"] label > span { @apply text-muted line-through; text-decoration-color: var(--ev-caption); }
   .board-back { @apply gap-1 rounded-lg pr-2 text-xs text-muted can-hover-or-open:bg-fill; }
-  .board-context { @apply grid grid-cols-1 gap-2 px-4 pb-3; }
-  .board-context:empty { @apply hidden; }
-  .board-context-linked { @apply max-h-[30dvh] shrink-0 overflow-y-auto overscroll-contain; }
-  .ticket-context { @apply rounded-lg border border-line bg-surface p-0.5; }
-  .ticket-context .ticket-disclosure > span:first-of-type { @apply shrink-0 text-ink; }
-  .ticket-summary { @apply border-l border-line pl-2 font-normal; }
-  .ticket-context-body { @apply max-h-[20dvh] px-3 pt-1 pb-2; }
-  .ticket-context-body .markdown { @apply text-sm; }
-  .ticket-banner-label { @apply mr-2 font-medium text-subtle; }
-  .ticket-banner { @apply max-h-[15dvh] overflow-auto rounded-xl px-3 py-2 wrap-anywhere text-xs leading-relaxed text-muted; background: var(--ev-code-bg); box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-faint); }
-  .ticket-progress-list { @apply inline-grid gap-1.5 align-top; }
-  .ticket-progress-heading { @apply font-medium text-subtle; }
-  .ticket-progress-text { @apply wrap-anywhere; }
   .worker-execution { @apply border-t border-line; }
   .worker-tasks { @apply shrink-0 border-b border-line px-3 py-2; }
   .worker-tasks-heading { @apply flex items-center gap-2 pb-1 text-xs font-medium text-muted; }
@@ -296,26 +285,11 @@
   .worker-task-last { @apply truncate pb-1 pl-6 font-mono text-xs text-muted; }
   .worker-task-tail { @apply mx-1 my-1 min-h-16 max-h-32 overflow-auto rounded border border-line bg-surface p-2 text-xs; }
   .worker-execution .transcript-inner { @apply gap-4 px-4 py-4; }
-  .board-detail[data-expanded="true"] .board-detail-title,
-  .board-detail[data-expanded="true"] .board-context,
-  .board-detail[data-expanded="true"] .worker-target-picker,
-  .board-detail[data-expanded="true"] .worker-views,
-  .board-detail[data-expanded="true"] .worker-report { @apply mx-auto w-full max-w-(--ev-chat-max) px-(--ev-gutter); }
-  .board-detail[data-expanded="true"] .board-detail-title h2 { @apply text-xl; }
-  .board-detail[data-expanded="true"] .transcript-inner { @apply px-(--ev-gutter); }
   .ev-dot { @apply inline-block size-1.5 shrink-0 rounded-full bg-current; }
   .activity .ev-dot { @apply size-2 text-accent; }
   [data-status="running"] .ev-dot { @apply size-2.5 bg-transparent; border: 1.5px solid var(--ev-accent-soft); border-top-color: currentColor; animation: ev-spin 0.9s linear infinite; }
-  .worker-target-picker { @apply flex shrink-0 items-center gap-2 px-4 pt-2 text-xs font-normal text-muted; }
-  .worker-target-picker > span { @apply shrink-0; }
-  .worker-target-picker select { @apply min-h-8 w-auto min-w-0 flex-1 rounded-lg px-2 py-1 text-xs; }
-  .worker-site { @apply min-h-0; }
   .worker-new-hint { @apply mx-4 mt-2 text-xs text-subtle; }
-  .worker-views { @apply flex shrink-0 gap-1 px-4 pt-2; }
-  .worker-views .tab[aria-pressed="true"] { @apply bg-fill shadow-none; }
-  .worker-report { @apply flex-1 px-4 py-4; }
   .requirements-note { @apply text-xs font-medium; color: var(--ev-warning-fg); }
-  .worker-report > .requirements-note { @apply mb-2; }
   .ticket-timeline { @apply flex min-h-0 flex-1 flex-col gap-1 overflow-auto px-4 py-3; }
   .timeline-run-head .timeline-time { @apply ml-auto; }
   .timeline-run[data-failed="true"] .timeline-run-head { color: var(--ev-danger); }
@@ -346,7 +320,7 @@
   .ticket-result-files p { @apply mt-1 text-subtle; }
   .ticket-result-files ul { @apply mt-1 grid grid-cols-1 gap-1; }
   .ticket-result-files code { @apply wrap-anywhere text-xs; }
-  .ticket-acceptance > p { @apply mb-2 text-sm whitespace-pre-wrap wrap-anywhere; }
+  .ticket-acceptance > .markdown { @apply mb-2 text-sm wrap-anywhere; }
   .acceptance-history .ticket-acceptance { @apply border-b border-line p-2; }
   .acceptance-history .ticket-result-meta { @apply mb-1; }
   .acceptance-evidence { @apply flex flex-wrap items-center gap-1; }

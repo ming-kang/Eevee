@@ -92,5 +92,5 @@ export function useInboxNavigation({
       connectionError={connectionError}
     />
   );
-  return { open, focus, trigger, indicator, panel };
+  return { open, select, focus, trigger, indicator, panel };
 }

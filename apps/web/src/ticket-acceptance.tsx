@@ -1,8 +1,9 @@
-import type { Ticket, TicketAcceptance } from "@eevee/protocol";
+import { formatReportId, type Ticket, type TicketAcceptance } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
+import { Markdown } from "./markdown.tsx";
 import { TicketResultDetails } from "./ticket-results.tsx";
 import { ErrorLine } from "./ui.tsx";
 
@@ -12,12 +13,9 @@ export function AcceptedWork({
   projectId,
   ticket,
   record,
-  overview = false,
-}: TicketSource & { record: TicketAcceptance; overview?: boolean }) {
+}: TicketSource & { record: TicketAcceptance }) {
   const { t, locale } = useI18n();
-  const [selected, setSelected] = useState<number | undefined>(
-    overview && !record.conclusion && record.runs.length === 1 ? record.runs[0] : undefined,
-  );
+  const [selected, setSelected] = useState<number>();
   const at = new Date(record.at);
   return (
     <article className="ticket-acceptance">
@@ -28,7 +26,7 @@ export function AcceptedWork({
         </time>
         <span>{t("Requirements v{version}", { version: record.specVersion })}</span>
       </div>
-      {record.conclusion && <p>{record.conclusion}</p>}
+      {record.conclusion && <Markdown source={record.conclusion} />}
       <div className="acceptance-evidence">
         {record.runs.map((run) => (
           <button
@@ -39,7 +37,7 @@ export function AcceptedWork({
             onClick={() => setSelected(selected === run ? undefined : run)}
           >
             <ChevronRight aria-hidden="true" />
-            {t("View run {run}", { run })}
+            {formatReportId(run)}
           </button>
         ))}
       </div>
@@ -66,9 +64,13 @@ export function AcceptanceHistory({ projectId, ticket }: TicketSource) {
       api.listTicketAcceptances(projectId, ticket.id, { limit: 5, before, signal }),
     [projectId, ticket.id, before],
   );
-  const { data, error } = useQuery(load, attempt);
+  const { data, error } = useQuery(
+    load,
+    attempt + (before ? 0 : (ticket.acceptance?.revision ?? 0)),
+  );
   const next = data?.more ? data.acceptances.at(-1)?.revision : undefined;
-  if (!error && !data?.acceptances.length && !before) return null;
+  if (!error && !data?.acceptances.length && !before)
+    return <p className="ticket-result-loading">{t(data ? "No acceptances yet." : "Loading…")}</p>;
   return (
     <section
       className="ticket-result-history acceptance-history"

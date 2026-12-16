@@ -401,12 +401,12 @@ export function pruneStripTasks(tasks: readonly StripTask[], now: number): Strip
 export function ticketEventsTouchTasks(
   event: EeveeEvent,
   ticketId: string,
-  conversationId: number,
+  conversationId?: number,
 ): boolean {
   return (
     event.ticketId === ticketId &&
-    event.conversationId === conversationId &&
-    (event.type === "task.started" || event.type === "task.ended")
+    (conversationId === undefined || event.conversationId === conversationId) &&
+    (event.type === "task.started" || event.type === "task.ended" || event.type === "run.ended")
   );
 }
 

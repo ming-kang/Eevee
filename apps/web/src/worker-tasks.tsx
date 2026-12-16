@@ -1,6 +1,6 @@
 import type { BackgroundTaskRecord } from "@eevee/protocol";
 import type { TaskOwner, TaskStreamEvent } from "@eevee/protocol/client";
-import { ChevronRight, Copy, Square, Terminal } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Copy, Square, Terminal } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage, useAction, useStream } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
@@ -154,14 +154,23 @@ export function RunTasks({
   owner,
   focusTask,
   enabled = true,
+  providedTasks,
+  label,
+  onOpenTask,
+  liveOutput = true,
 }: {
   projectId: string;
   owner: TaskOwner;
   focusTask?: { readonly taskId: string };
   enabled?: boolean;
+  providedTasks?: readonly BackgroundTaskRecord[];
+  label?: string;
+  onOpenTask?: (task: BackgroundTaskRecord) => void;
+  liveOutput?: boolean;
 }) {
   const { t } = useI18n();
-  const [tasks, setTasks] = useState<BackgroundTaskRecord[]>([]);
+  const controlled = providedTasks !== undefined;
+  const [tasks, setTasks] = useState<BackgroundTaskRecord[]>([...(providedTasks ?? [])]);
   const [opened, setOpened] = useState<string>();
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
@@ -171,7 +180,7 @@ export function RunTasks({
   const action = useAction();
   const hasActive = tasks.some(isActiveTask);
   useProjectSignal((signal) => {
-    if (!enabled) return;
+    if (!enabled || controlled) return;
     if (
       signal.type === "snapshot" ||
       (owner.kind === "router"
@@ -181,8 +190,13 @@ export function RunTasks({
       setRefresh((value) => value + 1);
   });
   useEffect(() => {
+    if (providedTasks !== undefined) {
+      setTasks((previous) => mergeTaskList(previous, providedTasks));
+    }
+  }, [providedTasks]);
+  useEffect(() => {
     void refresh;
-    if (!enabled) return;
+    if (!enabled || controlled) return;
     const abort = new AbortController();
     api.listTasks(projectId, owner, { signal: abort.signal }).then(
       (result) => {
@@ -195,7 +209,7 @@ export function RunTasks({
       },
     );
     return () => abort.abort();
-  }, [refresh, projectId, owner, enabled]);
+  }, [refresh, projectId, owner, enabled, controlled]);
   useEffect(() => {
     if (!focusTask) return;
     setOpened(focusTask.taskId);
@@ -239,11 +253,12 @@ export function RunTasks({
     );
   }, []);
   const ordered = useMemo(() => orderTasks(tasks), [tasks]);
+  const heading = label ?? t("Background tasks");
   if (!tasks.length) return <ErrorLine message={error} />;
   return (
-    <section className="worker-tasks" aria-label={t("Background tasks")}>
+    <section className="worker-tasks" aria-label={heading}>
       <h3 className="worker-tasks-heading">
-        <Terminal /> {t("Background tasks")}
+        <Terminal /> {heading}
       </h3>
       <ErrorLine message={action.error || error} />
       <ul ref={list} className="worker-tasks-list scroll">
@@ -264,12 +279,24 @@ export function RunTasks({
               <span className="status" data-status={task.status}>
                 {t(task.status)}
               </span>
+              {task.detached && <span className="worker-task-service">{t("Service")}</span>}
               {task.exitCode !== undefined && !isActiveTask(task) && (
                 <span className="tabular-nums text-muted worker-task-exit">
                   {t("Exit code {code}", { code: task.exitCode })}
                 </span>
               )}
               <span className="tabular-nums text-muted">{taskElapsed(task, now)}</span>
+              {onOpenTask && (
+                <button
+                  type="button"
+                  className="icon worker-task-open"
+                  aria-label={`${t("Show task")}: ${task.command}`}
+                  title={task.command}
+                  onClick={() => onOpenTask(task)}
+                >
+                  <ArrowUpRight />
+                </button>
+              )}
               <button
                 type="button"
                 className="icon worker-task-copy"
@@ -299,7 +326,7 @@ export function RunTasks({
                 </button>
               )}
             </div>
-            {opened !== task.id && isActiveTask(task) && (
+            {liveOutput && opened !== task.id && isActiveTask(task) && (
               <TaskLastLine
                 projectId={projectId}
                 owner={owner}

@@ -129,7 +129,7 @@ export function TicketCompletionDialog({
   const action = useAction();
   const load = useCallback(
     async (signal: AbortSignal) => {
-      const { ticket } = await api.getTicket(projectId, ticketId, signal);
+      const { ticket } = await api.getTicketOverview(projectId, ticketId, signal);
       if (completionConflict(ticket, basis)) return null;
       const results = await loadCompletionResults(
         (query) => api.listTicketResults(projectId, ticketId, { ...query, signal }),

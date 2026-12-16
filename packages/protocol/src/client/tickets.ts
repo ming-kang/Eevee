@@ -37,6 +37,12 @@ export function createTicketsClient(transport: HttpTransport) {
       transport.get(base(projectId), ListTicketsResponseSchema, signal),
     getTicket: (projectId: string, ticketId: string, signal?: AbortSignal) =>
       transport.get(path(projectId, ticketId), TicketResponseSchema, signal),
+    getTicketOverview: (projectId: string, ticketId: string, signal?: AbortSignal) =>
+      transport.get(
+        `${path(projectId, ticketId)}?includeReport=false`,
+        TicketResponseSchema,
+        signal,
+      ),
     createTicket: (projectId: string, input: CreateTicketRequest, signal?: AbortSignal) =>
       transport.post(base(projectId), TicketResponseSchema, input, signal),
     updateTicket: (

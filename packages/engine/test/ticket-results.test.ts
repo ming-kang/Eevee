@@ -101,6 +101,10 @@ test("Ticket results keep each run addressable during later work, after compacti
             (await client.getTicket(projectId, ticketId)).ticket.report?.text === "Report A",
           "first report",
         );
+        const { ticket: overview } = await client.getTicketOverview(projectId, ticketId);
+        assert.equal(overview.report, undefined);
+        assert.equal(overview.workers[0]?.conversationId, firstSend.conversationId);
+        assert.equal((await readFirstResult(client)).result.text, "Report A");
         await client.sendRouterMessage(projectId, { text: "Describe A" });
         await waitFor(
           async () => (await readFirstResult(client)).result.description === "Verified A",

@@ -5,10 +5,10 @@ import {
   type Ticket,
 } from "@eevee/protocol";
 import { Clock } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { api } from "./api.ts";
 import { pendingUserInputs, queuedRowText } from "./composer-queue.ts";
-import { newWorkerDraftKey, ticketDraftKey, workerDraftKey } from "./drafts.ts";
+import { hasDraft, newWorkerDraftKey, ticketDraftKey, workerDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { type ComposerTarget, MessageComposer } from "./message-composer.tsx";
 import { ErrorLine } from "./ui.tsx";
@@ -39,9 +39,7 @@ export function TicketComposer({
   view,
   fallbackModel,
   inactive,
-  onPendingChange,
   onCreated,
-  onSent,
 }: {
   projectId: string;
   ticket: Ticket;
@@ -49,19 +47,14 @@ export function TicketComposer({
   view?: ConversationViewPayload;
   fallbackModel?: ModelChoice;
   inactive: boolean;
-  onPendingChange: (busy: boolean) => void;
   onCreated?: (conversationId: number) => void;
-  onSent?: () => void;
 }) {
   const { t } = useI18n();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const input = useDraft(draftKey(projectId, ticket.id, recipient));
   const block = workerSendBlock(ticket, recipient);
   const queued = pendingUserInputs(parseConversationView(view).queuedInputs);
-  useEffect(() => {
-    onPendingChange(input.busy);
-    return () => onPendingChange(false);
-  }, [input.busy, onPendingChange]);
+  if (block === "worker-ended" && !hasDraft(input.draft) && !input.error) return null;
 
   function destination(): ComposerTarget {
     if (recipient.kind === "router")
@@ -110,6 +103,7 @@ export function TicketComposer({
     };
   }
 
+  const target = destination();
   return (
     <>
       {recipient.kind === "new" && (
@@ -127,6 +121,13 @@ export function TicketComposer({
           {t("This Worker has ended. Switch to New Worker to continue.")}
         </p>
       )}
+      <label className="ticket-recipient" htmlFor={`${target.name}Message`}>
+        {recipient.kind === "router"
+          ? t("Message Router")
+          : recipient.kind === "new"
+            ? t("New Worker")
+            : t("Message Worker {id}", { id: recipient.conversationId })}
+      </label>
       <MessageComposer
         projectId={projectId}
         hidden={inactive}
@@ -146,8 +147,7 @@ export function TicketComposer({
                   ? "This Worker has ended. Switch to New Worker to continue."
                   : undefined
         }
-        onSent={onSent}
-        target={destination()}
+        target={target}
       >
         {queued.length > 0 && (
           <ul

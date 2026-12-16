@@ -16,7 +16,6 @@ import {
   timelineItemTarget,
   timelineItemTone,
 } from "./project-events-core.ts";
-import { AcceptanceHistory } from "./ticket-acceptance.tsx";
 import { TicketResultDisclosure, TicketResultHistory } from "./ticket-results.tsx";
 import { ticketResultRun } from "./ticket-results-core.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
@@ -189,12 +188,17 @@ export function TicketTimeline({
   return (
     <div className="ticket-timeline scroll">
       <ErrorLine message={error} />
-      {(ticket.closedThrough || ticket.acceptance) && (
-        <AcceptanceHistory
-          key={ticket.acceptance?.revision ?? ticket.closedThrough}
-          projectId={projectId}
-          ticket={ticket}
-        />
+      {error && (
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            if (loaded && more) loadEarlier();
+            else void load(undefined).catch((cause) => setError(errorMessage(cause)));
+          }}
+        >
+          {t("Retry")}
+        </button>
       )}
       {loaded && !runs.length && !trimmed && <Empty>{t("No events yet.")}</Empty>}
       {runs.map((group, index) => (

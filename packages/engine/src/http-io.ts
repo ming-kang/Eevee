@@ -242,6 +242,12 @@ export function parseListTasksQuery(url: URL): ListTasksOptions {
   });
 }
 
+const TicketDetailQuerySchema = obj({ includeReport: opt(bool()) });
+
+export function parseTicketDetailQuery(url: URL) {
+  return parseQueryWithSchema(url, TicketDetailQuerySchema, { includeReport: queryBool });
+}
+
 export function parseTicketEventsQuery(url: URL): TicketEventsQuery {
   return parseQueryWithSchema(url, TicketEventsQuerySchema, {
     before: queryInt,

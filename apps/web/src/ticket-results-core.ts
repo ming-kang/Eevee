@@ -1,6 +1,8 @@
 import {
+  type ConversationViewPayload,
   type EeveeEvent,
   formatReportId,
+  type ListEntriesResponse,
   TICKET_RESULT_PAGE_SIZE,
   type TicketResult,
   type TicketResultSummary,
@@ -15,6 +17,36 @@ export type ReportDescriptionUpdate = {
   readonly description: string;
   readonly accepted?: boolean;
 };
+
+export type ReportTranscript = {
+  kind: "record";
+  conversationId: number;
+  run: number;
+  entryId: number;
+};
+
+export function reportRecordView(
+  target: ReportTranscript,
+  { entries, nextCursor }: ListEntriesResponse,
+): ConversationViewPayload | null {
+  if (
+    entries[0]?.id !== target.entryId ||
+    entries.some((entry) => entry.conversationId !== target.conversationId)
+  )
+    return null;
+  return {
+    conversation: { id: target.conversationId },
+    docs: {},
+    entries: entries.toReversed(),
+    before: nextCursor ? entries.at(-1)?.id : undefined,
+  };
+}
+
+export function reportTranscript(result: TicketResultSummary): ReportTranscript | undefined {
+  const { entryRef, conversationId, run } = result;
+  if (entryRef?.conversationId !== conversationId) return;
+  return { kind: "record", conversationId, run, entryId: entryRef.entryId };
+}
 
 export function ticketResultRun(item: TimelineItem): number | undefined {
   return item.kind === "event" && item.event.type === "run.ended" ? item.event.run : undefined;

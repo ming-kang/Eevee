@@ -11,10 +11,6 @@ export type TicketRecipient =
   | { readonly kind: "new" }
   | { readonly kind: "worker"; readonly conversationId: number };
 
-export function defaultTicketRecipient(): TicketRecipient {
-  return { kind: "router" };
-}
-
 export function selectedTicketWorker(
   workers: readonly TicketWorker[],
   recipient: TicketRecipient,
@@ -63,29 +59,22 @@ export function workerSendBlock(
 export function ticketProgressRows(
   ticket: Ticket,
   active: readonly TicketWorkerProgress[] | undefined,
-  recipient: TicketRecipient,
 ) {
   if (!active?.length) return [];
   const stopping = new Set(
     ticket.workers.filter((worker) => worker.status === "stopping").map((worker) => worker.n),
   );
-  return active
-    .filter((row) => recipient.kind !== "worker" || row.conversationId === recipient.conversationId)
-    .map((row) => ({
-      ...row,
-      status:
-        ticket.status === "stopping" || stopping.has(row.run)
-          ? ("stopping" as const)
-          : ("running" as const),
-    }));
+  return active.map((row) => ({
+    ...row,
+    status:
+      ticket.status === "stopping" || stopping.has(row.run)
+        ? ("stopping" as const)
+        : ("running" as const),
+  }));
 }
 
 export function workerDisplayName(worker: Pick<TicketWorker, "conversationId" | "title">) {
   return `Worker-${worker.conversationId} · ${worker.title}`;
-}
-
-export function ticketWorkerReport(ticket: Ticket, conversationId: number): Ticket["report"] {
-  return ticket.report?.entryRef.conversationId === conversationId ? ticket.report : undefined;
 }
 
 const WORKER_TITLE_CHARS = 80;

@@ -22,7 +22,12 @@ import {
 } from "react";
 import { api, useAction } from "./api.ts";
 import { ThemeToggle } from "./appearance.tsx";
-import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
+import {
+  activeBoardWork,
+  type BoardSelection,
+  resolveBoardSelection,
+  type TicketPanel,
+} from "./board.ts";
 import {
   documentTabsKey,
   openDocumentTab,
@@ -113,6 +118,7 @@ export function Workbench({
   const closeToday = useCallback(() => setTodayRequest(null), []);
   const [selection, setSelection] = useState<BoardSelection>();
   const [expanded, setExpanded] = useState(false);
+  const [panel, setPanel] = useState<TicketPanel>();
   const { projectMenu, titleWidth, closeMenu } = useProjectMenu({
     project,
     projects,
@@ -155,6 +161,14 @@ export function Workbench({
   const detailExpanded = Boolean(detail && expanded);
   const detailDocked = Boolean(detail && !expanded);
   const drawerOpen = layout.drawer && !layout.inspectorClosed;
+  const paired = !!(
+    panel &&
+    detail &&
+    !layout.drawer &&
+    !layout.mobile &&
+    (expanded || !layout.inspectorClosed)
+  );
+  const routerHidden = detailExpanded || paired;
   const openFiles = useMemo(() => {
     const list: WorkspaceFile[] = [];
     for (const item of documents.tabs) {
@@ -212,6 +226,7 @@ export function Workbench({
   );
 
   const showRouter = useCallback(() => {
+    setPanel(undefined);
     if (expanded) setSelection(undefined);
     setExpanded(false);
     setSurface("center");
@@ -228,28 +243,23 @@ export function Workbench({
 
   const openBoardItem = useCallback(
     (next: BoardSelection, expand: boolean) => {
+      setPanel(undefined);
       setSelection(next);
       setExpanded(expand);
       setTab("board");
       setSurface(expand ? "center" : "inspector");
       if (!expand) {
-        if (layout.drawer && layout.inspectorClosed) nextFocus.current = "right-close";
         layout.openInspector();
       } else if (drawerOpen) {
         layout.closeInspector();
       }
     },
-    [
-      drawerOpen,
-      layout.drawer,
-      layout.inspectorClosed,
-      layout.openInspector,
-      layout.closeInspector,
-    ],
+    [drawerOpen, layout.openInspector, layout.closeInspector],
   );
 
   const {
     open: openInbox,
+    select: openInboxItem,
     focus: inboxFocus,
     trigger: inboxTrigger,
     indicator: inboxIndicator,
@@ -263,7 +273,7 @@ export function Workbench({
     navigate(target) {
       if (drawerOpen) layout.closeInspector();
       showRouter();
-      if (target && !layout.mobile && !layout.drawer) {
+      if (target && (target.resultFocus || (!layout.mobile && !layout.drawer))) {
         openBoardItem(target, false);
       }
     },
@@ -281,6 +291,7 @@ export function Workbench({
   const showInspector = useCallback(
     (next: typeof tab) => {
       setExpanded(false);
+      setPanel(undefined);
       setSelection(undefined);
       setTab(next);
       setSurface("inspector");
@@ -491,11 +502,16 @@ export function Workbench({
     layout.closeInspector();
   }, [layout.closeInspector]);
   const closeBoardDetail = useCallback(() => {
-    if (detailExpanded) showRouter();
+    if (panel) setPanel(undefined);
+    else if (detailExpanded) showRouter();
     else setSelection(undefined);
-  }, [detailExpanded, showRouter]);
+  }, [detailExpanded, panel, showRouter]);
   useEscapeLayer(drawerOpen, dismissInspector);
-  const detailInactive = detailExpanded ? drawerOpen : layout.inspectorClosed;
+  const detailInactive = layout.mobile
+    ? surface !== (detailExpanded ? "center" : "inspector")
+    : detailExpanded
+      ? drawerOpen
+      : layout.inspectorClosed;
   useEscapeLayer(detail !== undefined && !detailInactive, closeBoardDetail);
   const attention = useMemo(() => readinessAttention(report, projects), [report, projects]);
   const routerReadiness = useMemo(
@@ -641,7 +657,7 @@ export function Workbench({
               <button
                 className="row"
                 type="button"
-                aria-current={!detailExpanded}
+                aria-current={!routerHidden}
                 onClick={showRouter}
               >
                 <MessageSquare /> {t("Router")}
@@ -690,8 +706,8 @@ export function Workbench({
             </div>
           </div>
         </aside>
-        <div className="center pane" inert={drawerOpen || detailExpanded}>
-          <PanelBoundary resetKeys={[project.id]} hidden={detailExpanded}>
+        <div className="center pane" inert={drawerOpen || routerHidden}>
+          <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
             <Router
               project={project}
               enabled={!removed}
@@ -705,7 +721,7 @@ export function Workbench({
               quote={quote}
               quoteRequest={quoteRequest}
               openQuoteAnchor={openQuoteAnchor}
-              hidden={detailExpanded}
+              hidden={routerHidden}
               start={openNav}
               end={openInspector}
               openModels={settings}
@@ -721,6 +737,8 @@ export function Workbench({
             documents={documents}
             setDocuments={setDocuments}
             tickets={tickets}
+            inbox={items}
+            openInboxItem={openInboxItem}
             tab={tab}
             setTab={setTab}
             creatingTicket={creatingTicket}
@@ -728,7 +746,7 @@ export function Workbench({
             selection={selection}
             detailDocked={detailDocked}
             openBoardItem={inspectorOpenBoardItem}
-            closed={layout.inspectorClosed}
+            closed={layout.inspectorClosed || paired}
             closePane={layout.mobile ? undefined : dismissInspector}
             quote={quote}
           />
@@ -744,6 +762,9 @@ export function Workbench({
                 projectId={project.id}
                 {...detail}
                 expanded={detailExpanded}
+                panel={panel}
+                setPanel={setPanel}
+                paired={paired}
                 inactive={detailInactive}
                 start={detailExpanded && openNav}
                 close={closeBoardDetail}
@@ -776,7 +797,7 @@ export function Workbench({
             stop={layout.stopResize}
           />
         )}
-        {!layout.mobile && !layout.drawer && !layout.inspectorClosed && (
+        {!layout.mobile && !layout.drawer && !layout.inspectorClosed && !paired && (
           <Sash
             side="right"
             label={t("Resize inspector")}

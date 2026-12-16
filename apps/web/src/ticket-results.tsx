@@ -1,13 +1,25 @@
-import type {
-  EeveeEvent,
-  TicketResult,
-  TicketResultSummary,
-  TicketResultsResponse,
+import {
+  type EeveeEvent,
+  formatReportId,
+  type TicketResult,
+  type TicketResultSummary,
+  type TicketResultsResponse,
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import { ChevronRight } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api, errorMessage, useQuery } from "./api.ts";
+import type { BoardSelection, TicketPanel } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey, Translate } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
@@ -21,10 +33,20 @@ import {
   type ReportDescriptionUpdate,
   reportIndexLabel,
   reportSummaryText,
+  reportTranscript,
   ticketResultsOutsideTimeline,
   ticketResultUnavailable,
 } from "./ticket-results-core.ts";
+import { AssistantFooter } from "./transcript-work.tsx";
 import { ErrorLine } from "./ui.tsx";
+
+export const ReportActions = createContext<
+  | {
+      open: (panel: TicketPanel) => void;
+      quote: (text: string) => void;
+    }
+  | undefined
+>(undefined);
 
 const RESULT_OUTCOME_LABELS = {
   review: "Report ready",
@@ -136,6 +158,7 @@ export function TicketResultDisclosure({
   run,
   label,
   at,
+  focus,
   now,
   currentSpecVersion,
 }: {
@@ -143,17 +166,26 @@ export function TicketResultDisclosure({
   ticketId: string;
   run: number;
   label: string;
-  at: number;
+  at?: number;
+  focus?: BoardSelection["resultFocus"];
   now: number;
   currentSpecVersion: number;
 }) {
   const { locale } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!focus);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!focus) return;
+    setOpen(true);
+    trigger.current?.focus({ preventScroll: true });
+    trigger.current?.scrollIntoView({ block: "start" });
+  }, [focus]);
   const id = useId();
   return (
     <>
       <button
         type="button"
+        ref={trigger}
         className="timeline-item ticket-disclosure"
         aria-expanded={open}
         aria-controls={id}
@@ -163,7 +195,7 @@ export function TicketResultDisclosure({
         <span className="timeline-label" title={label}>
           {label}
         </span>
-        <ResultTime at={at} now={now} locale={locale} />
+        {at !== undefined && <ResultTime at={at} now={now} locale={locale} />}
       </button>
       {open && (
         <TicketResultDetails
@@ -206,6 +238,7 @@ export function TicketResultDetails({
 }) {
   const { t, locale } = useI18n();
   const [attempt, setAttempt] = useState(0);
+  const actions = useContext(ReportActions);
   useProjectSignal((signal) => {
     if (
       signal.type === "snapshot" ||
@@ -233,6 +266,7 @@ export function TicketResultDetails({
     ? earlierSpecVersion(result.specVersion, currentSpecVersion)
     : undefined;
   const reviewStatus = result ? resultReviewStatus(result) : undefined;
+  const record = result && reportTranscript(result);
   const label = `${t("Historical result")} · ${result?.reportId ?? t("Run {run}", { run })}`;
   return (
     <section id={id} className="ticket-result-detail" aria-label={label} aria-busy={busy}>
@@ -282,12 +316,27 @@ export function TicketResultDetails({
             result.text.trim() ? (
               <div className="ticket-result-body">
                 <Markdown source={result.text} />
+                <AssistantFooter text={result.text} quote={actions?.quote} />
               </div>
             ) : (
               <p className="ticket-result-unavailable">{t("The report for this run is empty.")}</p>
             )
           ) : (
             unavailable && <p className="ticket-result-unavailable">{t(unavailable)}</p>
+          )}
+          {actions && record && (
+            <button
+              className="transcript-action ticket-open-record"
+              type="button"
+              onClick={() => actions.open(record)}
+            >
+              {t("View execution record")} <ChevronRight aria-hidden="true" />
+            </button>
+          )}
+          {actions && !record && result.text !== undefined && (
+            <p className="ticket-result-unavailable">
+              {t("The original execution record is unavailable.")}
+            </p>
           )}
           <section className="ticket-result-files" aria-label={t("Changed files")}>
             <h4>{t("Changed files")}</h4>
@@ -325,49 +374,68 @@ export function TicketResultHistory({
   projectId,
   ticketId,
   events,
+  focus,
   now,
   currentSpecVersion,
 }: {
   projectId: string;
   ticketId: string;
   events?: readonly EeveeEvent[];
+  focus?: BoardSelection["resultFocus"];
   now: number;
   currentSpecVersion: number;
 }) {
   const { t } = useI18n();
   const index = useTicketResultIndex(projectId, ticketId, events === undefined);
-  const heading = t(events ? "Earlier results" : "Reports");
+  const heading = t(events ? "Earlier results" : "Work history");
   const visible = useMemo(
     () => (events ? ticketResultsOutsideTimeline(index.results, events) : index.results),
     [index.results, events],
   );
-  if (!visible.length && !index.more && !index.error) return null;
+  if (!visible.length && !focus && !index.more && !index.error) return null;
+  const linked = focus && visible.find((result) => result.run === focus.run);
   return (
     <section className="ticket-result-history" aria-label={heading}>
       <h3>{heading}</h3>
       <ErrorLine message={index.error} />
-      {visible.length > 0 && (
+      {(focus || visible.length > 0) && (
         <ol className="ticket-result-history-list">
-          {visible.map((result) => (
-            <li
-              key={result.run}
-              data-tone={
-                result.outcome === "failed" || result.outcome === "blocked"
-                  ? result.outcome
-                  : undefined
-              }
-            >
+          {focus && (
+            <li key={focus.run}>
               <TicketResultDisclosure
                 projectId={projectId}
                 ticketId={ticketId}
-                run={result.run}
-                label={events ? historyLabel(result, t) : reportLabel(result, t)}
-                at={result.at}
+                run={focus.run}
+                focus={focus}
+                label={linked ? reportLabel(linked, t) : formatReportId(focus.run)}
+                at={linked?.at}
                 now={now}
                 currentSpecVersion={currentSpecVersion}
               />
             </li>
-          ))}
+          )}
+          {visible
+            .filter((result) => result.run !== focus?.run)
+            .map((result) => (
+              <li
+                key={result.run}
+                data-tone={
+                  result.outcome === "failed" || result.outcome === "blocked"
+                    ? result.outcome
+                    : undefined
+                }
+              >
+                <TicketResultDisclosure
+                  projectId={projectId}
+                  ticketId={ticketId}
+                  run={result.run}
+                  label={events ? historyLabel(result, t) : reportLabel(result, t)}
+                  at={result.at}
+                  now={now}
+                  currentSpecVersion={currentSpecVersion}
+                />
+              </li>
+            ))}
         </ol>
       )}
       {(index.more || index.error) && (
@@ -385,6 +453,7 @@ export function TicketResultHistory({
 }
 
 export function TicketReports(props: {
+  focus?: BoardSelection["resultFocus"];
   projectId: string;
   ticketId: string;
   currentSpecVersion: number;

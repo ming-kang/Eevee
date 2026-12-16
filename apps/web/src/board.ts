@@ -1,10 +1,15 @@
 import type { TicketSummary as Ticket, TicketWorkerProgress } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
+import type { TimelineTarget } from "./project-events-core.ts";
+import type { ReportTranscript } from "./ticket-results-core.ts";
+
+export type TicketPanel = TimelineTarget | ReportTranscript | { kind: "new" };
 
 export type BoardSelection = {
   kind: "ticket";
   id: string;
   resultFocus?: { run: number };
+  services?: true;
 };
 
 const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["running", "stopping"]);
@@ -20,12 +25,6 @@ export const TICKET_STATUS_LABELS = {
   failed: "Failed",
   done: "Done",
 } as const satisfies Record<Ticket["status"], LocaleKey>;
-
-export const QUIET_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set([
-  "draft",
-  "stopped",
-  "done",
-]);
 
 export function isClosedTicket(ticket: Pick<Ticket, "status">) {
   return CLOSED_TICKET_STATUSES.has(ticket.status);
@@ -56,7 +55,13 @@ export function ticketNoticeSelection(
 
 export function resolveBoardSelection(selection: BoardSelection, tickets: Ticket[]) {
   const ticket = tickets.find((item) => item.id === selection.id);
-  return ticket && { ticket, resultFocus: selection.resultFocus };
+  return (
+    ticket && {
+      ticket,
+      resultFocus: selection.resultFocus,
+      ...(selection.services && { services: true as const }),
+    }
+  );
 }
 
 export function workerProgressSummary(

@@ -60,6 +60,7 @@ import {
   parseReadTaskQuery,
   parseStreamTaskQuery,
   parseTicketAcceptancesQuery,
+  parseTicketDetailQuery,
   parseTicketEventsQuery,
   parseTicketResultsQuery,
   parseWindowParams,
@@ -743,8 +744,10 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const result = await projects.markTicketSeen(params.projectId, params.ticketId);
       sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
-    route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
+    route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params, url }) => {
+      const { includeReport } = parseTicketDetailQuery(url);
       const result = await projects.getTicket(params.projectId, params.ticketId);
+      if (includeReport === false) delete result.ticket.report;
       sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
     route("PATCH", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {

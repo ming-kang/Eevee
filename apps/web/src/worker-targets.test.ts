@@ -11,7 +11,6 @@ import {
   writeDraft,
 } from "./drafts.ts";
 import {
-  defaultTicketRecipient,
   ensureTicketMessageSent,
   newWorkerTitle,
   routerTicketMessage,
@@ -19,7 +18,6 @@ import {
   stoppableTicketWorker,
   ticketProgressRows,
   ticketStopRequest,
-  ticketWorkerReport,
   ticketWorkerTarget,
   workerDisplayName,
   workerSendBlock,
@@ -96,7 +94,6 @@ test("concurrent Workers can be started, steered, and stopped independently", ()
   const b = worker(22, "Narrow screens", "running", 2);
   const c = worker(33, "Protocol checks", "running", 3);
   const current = ticket([a, b, c], "running", 33);
-  assert.deepEqual(defaultTicketRecipient(), { kind: "router" });
   assert.equal(selectedTicketWorker(current.workers, { kind: "worker", conversationId: 11 }), a);
   assert.equal(selectedTicketWorker(current.workers, { kind: "worker", conversationId: 22 }), b);
   assert.equal(selectedTicketWorker(current.workers, { kind: "router" }), undefined);
@@ -169,22 +166,12 @@ test("overall details list only active Workers with their own progress or status
   const a = { ...worker(11, "Input", "review", 1), progress: "A progress" };
   const b = { ...worker(22, "Narrow screens", "running", 2), progress: "B progress" };
   const c = worker(33, "Stopping", "stopping", 3);
-  const current = {
-    ...ticket([a, b, c], "running", 22),
-    specVersion: 2,
-    report: {
-      text: "A report",
-      editedPaths: [],
-      entryRef: { conversationId: 11, entryId: 9 },
-      at: 10,
-      specVersion: 1,
-    },
-  } as Ticket;
+  const current = ticket([a, b, c], "running", 22);
   const progress = [
     { run: 2, conversationId: 22, title: b.title, progress: "B progress" },
     { run: 3, conversationId: 33, title: c.title },
   ];
-  const rows = ticketProgressRows(current, progress, { kind: "router" });
+  const rows = ticketProgressRows(current, progress);
   assert.deepEqual(
     rows.map((row) => [row.conversationId, row.status, row.progress]),
     [
@@ -193,16 +180,9 @@ test("overall details list only active Workers with their own progress or status
     ],
   );
   assert.equal(workerDisplayName(b), "Worker-22 · Narrow screens");
-  const selected = { kind: "worker", conversationId: 22 } as const;
-  assert.deepEqual(ticketProgressRows(current, progress, selected), [rows[0]]);
-  assert.deepEqual(ticketProgressRows(current, undefined, selected), []);
+  assert.deepEqual(ticketProgressRows(current, undefined), []);
   const updated = [{ run: 4, conversationId: 33, title: c.title, progress: "Fresh" }];
-  assert.deepEqual(ticketProgressRows(current, updated, { kind: "router" }), [
-    { ...updated[0], status: "running" },
-  ]);
-  assert.equal(ticketWorkerReport(current, 11)?.text, "A report");
-  assert.equal(ticketWorkerReport(current, 11)?.specVersion, 1);
-  assert.equal(ticketWorkerReport(current, 22), undefined);
+  assert.deepEqual(ticketProgressRows(current, updated), [{ ...updated[0], status: "running" }]);
 });
 
 test("whole Ticket stops carry the displayed revision and never reuse a Worker target", () => {
