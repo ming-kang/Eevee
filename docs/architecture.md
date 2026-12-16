@@ -4,11 +4,28 @@
 
 ## 包划分与依赖
 
-```text
-                  ┌──▶ @eevee/agent ──┬──▶ @eevee/core ──┐
-                  │                   └──▶ @eevee/mcp ───┤
-@eevee/protocol ──┤                                      ├──▶ @eevee/engine ──▶ @eevee/cli
-                  └──────────────────────────────────────┴──▶ @eevee/web (+ @eevee/cli)
+```mermaid
+flowchart LR
+  protocol["@eevee/protocol"]
+  agent["@eevee/agent"]
+  mcp["@eevee/mcp"]
+  core["@eevee/core"]
+  engine["@eevee/engine"]
+  web["@eevee/web"]
+  cli["@eevee/cli"]
+
+  protocol --> agent
+  protocol --> mcp
+  protocol --> core
+  protocol --> engine
+  protocol --> web
+  protocol --> cli
+  agent --> mcp
+  agent --> core
+  agent --> engine
+  mcp --> engine
+  core --> engine
+  engine --> cli
 ```
 
 | 包 | 路径 | 职责 |
@@ -21,11 +38,9 @@
 | `@eevee/cli` | `apps/cli` | 本机启动器（`ev` / `stop` / `status` / `update`） |
 | `@eevee/web` | `apps/web` | React + Tailwind 三栏工作台 |
 
-## Router 的记忆
+## Router Memory
 
-Pi Durable 保存会话原文和 Dreamer 整理的话题段落。Engine 为每个项目维护可从会话重建的 `router-index.sqlite`。重新建立原文索引不需要再次调用 Dreamer。
-
-后台整理不改变活跃的对话前缀。刷新时，Core 根据项目活跃日、重要程度和剩余预算选择原文或摘要，另附当前项目状态。无法使用记忆时仍可执行常规压缩。用户在设置中编写的项目记忆始终独立于这条时间线。
+Pi Durable 保存会话原文和 Dreamer 整理的话题段落，Engine 为每个项目维护可从会话重建的 `router-index.sqlite`。
 
 ## 源码运行与构建
 
