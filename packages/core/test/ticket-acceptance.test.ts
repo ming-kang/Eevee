@@ -74,16 +74,16 @@ test("the Router accepts the work, not the last report, and can revisit an earli
         return reply("Noted.");
       }
       if (text === "Accept." || text === "Inspect." || text === "List.") {
-        const action = text === "Accept." ? "update" : text === "Inspect." ? "read" : "list";
+        const action = text === "Accept." ? "accept" : text === "Inspect." ? "read" : "list";
         return reply(
           [
             call("ticket", {
               action,
               ...(action !== "list" && { ticketId }),
-              ...(action === "update" && {
-                status: "done",
+              ...(action === "accept" && {
                 expectedRevision: revision,
-                acceptance: { runs: [1], conclusion: "Checked the final copy." },
+                reports: ["R-00001"],
+                conclusion: "Checked the final copy.",
               }),
             }),
           ],
@@ -135,13 +135,30 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     conclusion: "Checked the final copy.",
   });
   assert.equal((await p.tickets.result(ticketId, 2)).text, "Layout notes.");
-  await assert.rejects(p.tickets.update(ticketId, { body: "Different work." }), /Continue/);
+  await assert.rejects(p.tickets.update(ticketId, { body: "Different work." }), /[Rr]eopen/);
   const inspection = await ask("Inspect.");
-  assert.match(inspection, /Accepted by router.*spec v1.*runs? 1.*Checked the final copy/i);
+  assert.match(inspection, /Accepted by router.*spec v1.*R-00001.*Checked the final copy/i);
   assert.doesNotMatch(inspection, /Layout notes\./);
-  assert.match(await ask("List."), /accepted.*runs? 1/i);
+  assert.match(await ask("List."), /accepted.*R-00001/i);
   const events = (await p.tickets.events(ticketId)).events.filter((e) => e.seq > before.seq);
   assert.deepEqual(events.reduce(applyEvent, before).tickets, (await p.snapshot()).tickets);
+  await assert.rejects(
+    p.tickets.send(ticketId, { kind: "start", title: "Too soon" }, "Verify."),
+    /[Rr]eopen/,
+  );
+  await assert.rejects(
+    p.tickets.update(ticketId, { status: "draft", expectedRevision: revision }),
+    { code: "revision_conflict" },
+  );
+  const draft = await p.tickets.update(ticketId, {
+    status: "draft",
+    expectedRevision: first.revision,
+  });
+  assert.equal(draft.status, "draft");
+  assert.equal(draft.acceptance, undefined);
+  assert.equal(draft.workers.length, 2);
+  assert.equal(draft.closedThrough, 2);
+  await p.tickets.update(ticketId, { body: "Check the revised layout." });
   const { ticket: reopened } = await p.tickets.send(
     ticketId,
     { kind: "start", title: "Recheck" },
@@ -151,12 +168,15 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   await waitFor(() => isProjectQuiet(p), "third report");
   await reviewReport(p, ticketId, 3);
   const current = await p.tickets.update(ticketId, { body: "Add another check." });
-  assert.equal(current.specVersion, 2);
+  assert.equal(current.specVersion, 3);
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
-  assert.match(opening, /spec v1.*current v2/);
-  assert.doesNotMatch(opening, /run [12],/);
-  assert.match(opening, /run 3, review/);
-  assert.match(await ask("Inspect."), /Previous acceptance.*runs? 1.*Checked the final copy/i);
+  assert.match(opening, /spec v2.*current v3/);
+  assert.doesNotMatch(opening, /R-0000[12]/);
+  assert.match(opening, /R-00003/);
+  const reopenedView = await ask("Inspect.");
+  assert.match(reopenedView, /Previous acceptance.*R-00001.*Checked the final copy/i);
+  assert.match(reopenedView, /R-00001.*\[history\]/);
+  assert.doesNotMatch(reopenedView, /R-00003.*\[history\]/);
   const accept = (runs: number[], rechecked?: boolean) =>
     p.tickets.update(ticketId, {
       status: "done",
@@ -168,7 +188,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   await assert.rejects(accept([3], false), /recheck/i);
   const second = await accept([1, 3], true);
   assert.equal(second.acceptance?.by, "user");
-  assert.equal(second.acceptance?.specVersion, 2);
+  assert.equal(second.acceptance?.specVersion, current.specVersion);
   assert.deepEqual(second.acceptance?.runs, [1, 3]);
   await p.harness.commit(async (tx) => {
     await appendEvents(
@@ -266,6 +286,7 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
     expectedRevision: (await p.tickets.get(id)).revision,
     acceptance: { runs: [1] },
   });
+  await p.tickets.update(id, { status: "draft", expectedRevision: first.revision });
   await p.tickets.send(id, { kind: "start", title: "Second platform" }, "Retry.");
   await waitFor(() => isProjectQuiet(p), "failed new work");
   const failed = await p.tickets.get(id);
@@ -291,7 +312,7 @@ test("manual completion records no acceptance; blocked, failed and stopped runs 
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.endsWith("Block."))
-        return reply([call("ticket", { action: "update", outcome: "blocked" })], {
+        return reply([call("ticket", { action: "outcome", value: "blocked" })], {
           stopReason: "toolUse",
         });
       if (ctx.messages.some((m) => messageText(m).endsWith("Fail.")))
@@ -307,7 +328,9 @@ test("manual completion records no acceptance; blocked, failed and stopped runs 
       status: "done",
       expectedRevision: (await p.tickets.get(draft.id)).revision,
     });
-  assert.equal((await close()).acceptance, undefined);
+  const manual = await close();
+  assert.equal(manual.acceptance, undefined);
+  await p.tickets.update(draft.id, { status: "draft", expectedRevision: manual.revision });
   await p.tickets.send(draft.id, { kind: "start", title: "Investigate" }, "Block.");
   await p.tickets.send(draft.id, { kind: "start", title: "Compare" }, "Fail.");
   await waitFor(() => isProjectQuiet(p), "blocked and failed");

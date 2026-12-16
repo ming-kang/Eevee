@@ -115,7 +115,7 @@ export type WorkerRunState = {
   stopBy?: TicketCloser;
   editedPaths?: string[];
   runStartedAt?: number;
-  question?: { taskId: TaskId; answered?: true };
+  question?: { taskId: TaskId; text: string; answered?: true };
   queuedNoticed?: boolean;
 };
 
@@ -210,13 +210,7 @@ export const DailyUsageDoc = defineDoc<DailyUsageState>({
 export function cloneQuestionItem(question: QuestionItem): QuestionItem {
   return {
     ...question,
-    ...(question.options === undefined
-      ? {}
-      : {
-          options: question.options.map((option) =>
-            typeof option === "string" ? option : { ...option },
-          ),
-        }),
+    ...(question.options && { options: question.options.map((option) => ({ ...option })) }),
   };
 }
 

@@ -258,14 +258,19 @@ test("answerInbox and dismissInbox handle valid answers, 404, 400 count mismatch
           return fauxAssistantMessage(
             [
               fauxToolCall("ask_user", {
+                kind: "question",
                 questions: [
-                  { question: "Port?", options: ["3000", "8080"], recommended: "3000" },
+                  {
+                    question: "Port?",
+                    options: [{ label: "3000" }, { label: "8080" }],
+                    recommended: "3000",
+                  },
                   {
                     question: "Checks?",
                     multiSelect: true,
                     options: [
                       { label: "Lint", description: "Check style", preview: "`npm run lint`" },
-                      "Tests",
+                      { label: "Tests" },
                     ],
                   },
                 ],

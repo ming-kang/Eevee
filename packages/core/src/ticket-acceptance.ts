@@ -1,8 +1,10 @@
 import type { Tx } from "@earendil-works/pi-durable";
-import type {
-  CompleteTicketRequest,
-  TicketAcceptance,
-  TicketAcceptanceInput,
+import {
+  type CompleteTicketRequest,
+  formatReportId,
+  isClosedTicket,
+  type TicketAcceptance,
+  type TicketAcceptanceInput,
 } from "@eevee/protocol";
 import type { StoredTicket, TicketCloser } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -39,27 +41,25 @@ async function verifyEvidence(
 ): Promise<void> {
   const { runs, rechecked } = input;
   if (new Set(runs).size !== runs.length)
-    throw new ProjectError("invalid_message", "A report run can be cited only once.");
+    throw new ProjectError("invalid_message", "A report can be cited only once.");
   if (!runs.some((run) => run > (ticket.closedThrough ?? 0)))
     throw new ProjectError("invalid_message", "Include a new delivery since reopening the Ticket.");
   for (const run of runs) {
+    const id = formatReportId(run);
     const result = await ticketResultInTx(tx, ticket.id, run);
     if (result?.outcome !== "review")
       throw new ProjectError(
         "invalid_message",
-        `Run ${run} is not a delivery on ${ticket.id}. Cite a successful review report.`,
+        `${id} is not a delivery on ${ticket.id}. Cite a successful review report.`,
       );
     if (result.accepted !== true)
-      throw new ProjectError("invalid_message", `Run ${run} has not been approved by the Router.`);
+      throw new ProjectError("invalid_message", `${id} has not been approved by the Router.`);
     if (!result.text || result.specVersion === undefined)
-      throw new ProjectError(
-        "invalid_message",
-        `The original report for run ${run} is unavailable.`,
-      );
+      throw new ProjectError("invalid_message", `The original report for ${id} is unavailable.`);
     if (result.specVersion !== ticket.specVersion && !rechecked)
       throw new ProjectError(
         "invalid_message",
-        `Run ${run} used spec v${result.specVersion}. Recheck against v${ticket.specVersion} before setting acceptance.rechecked=true.`,
+        `${id} used spec v${result.specVersion}. Recheck against v${ticket.specVersion} before setting rechecked=true.`,
       );
   }
 }
@@ -82,7 +82,7 @@ export async function completeTicketInTx(
       "invalid_message",
       "Read the Ticket and supply expectedRevision to mark it done.",
     );
-  if (from === "done" || from === "stopped")
+  if (isClosedTicket(ticket))
     throw new ProjectError("invalid_message", "This Ticket is already closed.");
   const history = await tx.doc(TicketResultsDoc, ticket.id, null);
   let acceptance: TicketAcceptance | undefined;
@@ -105,7 +105,7 @@ export async function completeTicketInTx(
   ) {
     throw new ProjectError(
       "invalid_message",
-      "Choose the verified reports in acceptance.runs. Only the user can manually close work without a delivery.",
+      "Choose verified reports as acceptance evidence. Only the user can manually close work without a delivery.",
     );
   }
   ticket.status = "done";

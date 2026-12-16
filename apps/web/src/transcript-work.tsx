@@ -235,10 +235,11 @@ export const ToolView = memo(function ToolView({
   step: ToolStep;
   matchKey?: string;
 }) {
+  const { locale } = useI18n();
   const reveal = matchKey === step.key;
-  const action = toolAction(step.name, step);
+  const action = toolAction(step.name, step, locale);
   const summary = toolSummary(step);
-  const { label, detail, mono } = stepHeading(step);
+  const { label, detail, mono } = stepHeading(step, locale);
   const diff = step.name === "edit" ? toolDiff(step) : "";
   const stat = diff ? diffStats(diff) : undefined;
   const exit = step.name === "bash" ? asRecord(step.details).exitCode : undefined;
@@ -349,7 +350,7 @@ export const WorkedGroup = memo(function WorkedGroup({
   matchKey?: string;
   onExpand: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [choice, setChoice] = useState(() => workedFold(foldKey));
   const open = workedOpen(item, choice, matchKey !== undefined);
   const stepsRef = useRef<HTMLDivElement>(null);
@@ -360,7 +361,7 @@ export const WorkedGroup = memo(function WorkedGroup({
     const node = stepsRef.current;
     if (open && item.live && node && pinnedRef.current) node.scrollTop = node.scrollHeight;
   });
-  const summary = summarizeWork(item.steps);
+  const summary = summarizeWork(item.steps, 3, locale);
   const failed = failedSteps(item.steps);
   const diff = { added: 0, removed: 0 };
   for (const step of item.steps) {
@@ -375,7 +376,9 @@ export const WorkedGroup = memo(function WorkedGroup({
           step.kind !== "thought" && step.status !== "done" && step.status !== "failed",
       )
     : undefined;
-  const liveAction = liveStep ? (toolAction(liveStep.name, liveStep) ?? liveStep.name) : undefined;
+  const liveAction = liveStep
+    ? (toolAction(liveStep.name, liveStep, locale) ?? liveStep.name)
+    : undefined;
   const longGroup = item.steps.length > 6;
   const toggle = () => {
     if (!open) onExpand();
@@ -422,8 +425,8 @@ export const WorkedGroup = memo(function WorkedGroup({
         </span>
         <span className="worked-title" data-live={item.live || undefined}>
           {item.live
-            ? (liveAction ?? (item.liveThinking ? "Thinking" : "Working"))
-            : summary || "Worked"}
+            ? (liveAction ?? t(item.liveThinking ? "Thinking" : "Working"))
+            : summary || t("Worked")}
         </span>
         {(item.live || item.durationMs !== undefined) && (
           <>

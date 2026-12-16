@@ -146,14 +146,14 @@ test("an active Worker can receive a message alongside a peer without sharing pr
         return reply("Noted.");
       }
       if (text.endsWith("Write."))
-        return reply([fauxToolCall("ticket", { action: "update", progress: "Only A" })], {
+        return reply([fauxToolCall("ticket", { action: "progress", text: "Only A" })], {
           stopReason: "toolUse",
         });
       if (
         last?.role === "toolResult" &&
         ctx.messages.some((message) => messageText(message).endsWith("Write."))
       )
-        return reply([fauxToolCall("ticket", { action: "send", message: "Writer ready?" })], {
+        return reply([fauxToolCall("ask_router", { question: "Writer ready?" })], {
           stopReason: "toolUse",
         });
       if (text.endsWith("Wait.")) {
@@ -426,7 +426,7 @@ test("a fresh Worker starts with clear personal progress without changing its pr
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.endsWith("First."))
-        return reply([fauxToolCall("ticket", { action: "update", progress: "First pass." })], {
+        return reply([fauxToolCall("ticket", { action: "progress", text: "First pass." })], {
           stopReason: "toolUse",
         });
       if (last?.role === "toolResult" && last.toolName === "ticket") return reply("Delivered.");

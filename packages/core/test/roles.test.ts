@@ -70,8 +70,15 @@ test("Role extension candidates preserve prompt-cache order before tool policy",
     WORKER_EXTENSION,
   ]);
   assert.equal(new Set<string>(WORKER_EXTENSIONS).has(AGENT_EXTENSIONS.readonlyTools), false);
-  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "worker", "today", "ask_user", "memory"]);
-  assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket", "history"]);
+  assert.deepEqual(ROUTER_COLLAB_TOOLS, [
+    "ticket",
+    "worker",
+    "report",
+    "today",
+    "ask_user",
+    "memory",
+  ]);
+  assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket", "report", "history", "ask_router"]);
 });
 
 test("role preambles define identity concisely and default instructions omit redundant identity", () => {
@@ -88,7 +95,7 @@ test("role preambles define identity concisely and default instructions omit red
   assert.ok(
     DEFAULT_ROUTER_INSTRUCTIONS.includes("pending or rejected reports cannot support acceptance"),
   );
-  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Use ticket send with a message"));
+  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Use ask_router"));
   assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("then wait for its answer"));
   assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Do not poll"));
   assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("one report for this delegation"));

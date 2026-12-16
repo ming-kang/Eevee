@@ -23,7 +23,7 @@ test("the Router edits a report's index entry, not its source, acceptance or req
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (last?.role === "user" && text.startsWith("Invoke "))
-        return reply([call("ticket", JSON.parse(text.slice(7)))], { stopReason: "toolUse" });
+        return reply([call("report", JSON.parse(text.slice(7)))], { stopReason: "toolUse" });
       if (last?.role === "toolResult") replies.push({ text, error: last.isError });
       if (text.endsWith("Check focus.")) return reply("Original evidence: focus was preserved.");
       if (text.endsWith("Check search.")) return reply("Original evidence: search passed.");
@@ -49,12 +49,11 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   await waitFor(() => isProjectQuiet(p), "search report");
   const original = await p.tickets.result(id, 1);
   assert.equal(original.reportId, "R-00001");
-  const overview = await invoke({ action: "read" });
+  const overview = await invoke({ action: "list" });
   assert.match(overview, /R-00002.*Search[\s\S]*R-00001.*Focus/);
   assert.doesNotMatch(overview, /Original evidence/);
   const describe = {
-    action: "update",
-    section: "report",
+    action: "describe",
     reportId: "R-00001",
     description: "Verified in Edge",
   };
@@ -74,24 +73,28 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   await invoke(describe);
   await invoke({ ...describe, description: "Stale", expectedRevision: before.revision }, true);
   assert.deepEqual(await p.tickets.get(id), updated);
-  const earlier = await invoke({ action: "read", section: "reports", before: "R-00002" });
+  const earlier = await invoke({ action: "list", before: "R-00002" });
   assert.match(earlier, /R-00001.*Verified in Edge/);
   assert.doesNotMatch(earlier, /R-00002|Original evidence/);
-  const full = await invoke({ action: "read", section: "report", reportId: "R-00001" });
+  const full = await invoke({ action: "read", reportId: "R-00001" });
   assert.match(full, /Original evidence: focus was preserved/);
   assert.doesNotMatch(full, /search passed/);
   const review = {
-    action: "review",
+    action: "approve",
     reportId: describe.reportId,
     description: describe.description,
-    accepted: true,
   };
-  await invoke({ ...review, accepted: false });
+  await invoke({ ...review, action: "reject" });
   assert.equal((await p.tickets.result(id, 1)).accepted, false);
-  await invoke(review);
+  const receipt = await invoke(review);
+  assert.match(receipt, /Fix focus and search/);
+  assert.match(receipt, /Awaiting user: review R-00001.*Check focus/);
+  assert.match(receipt, /R-00001.*approved/i);
+  assert.match(receipt, /R-00002.*pending/i);
+  assert.match(receipt, new RegExp(`revision ${updated.revision + 2}`));
   await invoke(review);
   assert.equal((await p.tickets.get(id)).revision, updated.revision + 2);
-  assert.match(await invoke({ action: "read", section: "reports" }), /R-00001.*approved/i);
+  assert.match(await invoke({ action: "list" }), /R-00001.*approved/i);
   await invoke({ ...review, reportId: "R-00002", description: "Search works" });
   const accepted = await p.tickets.update(id, {
     status: "done",
@@ -138,7 +141,7 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   }
 });
 
-test("the opening index, section reads and direct report lookup honor a Worker's history scope", async (t) => {
+test("the opening index, report list and direct report lookup honor a Worker's history scope", async (t) => {
   const openings: string[] = [];
   const reads: { text: string; error: boolean }[] = [];
   const fixture = await openTestProject({
@@ -154,9 +157,9 @@ test("the opening index, section reads and direct report lookup honor a Worker's
         return reply(
           [
             call("ticket", { action: "read" }),
-            call("ticket", { action: "read", section: "reports" }),
-            call("ticket", { action: "read", section: "report", reportId: "R-00001" }),
-            call("ticket", { action: "read", section: "report", reportId: "R-00002" }),
+            call("report", { action: "list" }),
+            call("report", { action: "read", reportId: "R-00001" }),
+            call("report", { action: "read", reportId: "R-00002" }),
           ],
           { stopReason: "toolUse" },
         );
@@ -224,7 +227,7 @@ test("a Worker gets the same twenty newest reports as the Board and can page bac
       const last = lastNonSystem(ctx);
       if (last?.role === "user" && messageText(last).endsWith("Open the index.")) {
         opening = messageText(last);
-        return reply([call("ticket", { action: "read", section: "reports", before: "R-00002" })], {
+        return reply([call("report", { action: "list", before: "R-00002" })], {
           stopReason: "toolUse",
         });
       }
@@ -265,7 +268,7 @@ test("independent reviewers cannot see a peer's live progress", async (t) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (last?.role === "user" && text.endsWith("Investigate."))
-        return reply([call("ticket", { action: "update", progress: "Suspect caching" })], {
+        return reply([call("ticket", { action: "progress", text: "Suspect caching" })], {
           stopReason: "toolUse",
         });
       if (last?.role === "user" && text.endsWith("Read progress."))

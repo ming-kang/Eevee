@@ -145,6 +145,9 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   });
   ok(UpdateTicketRequestSchema, { status: "stopped", allWorkers: true });
   ok(UpdateTicketRequestSchema, { status: "done", acceptance: { runs: [3] }, expectedRevision: 5 });
+  ok(UpdateTicketRequestSchema, { status: "draft", expectedRevision: 2 });
+  bad(UpdateTicketRequestSchema, { status: "draft" });
+  bad(UpdateTicketRequestSchema, { status: "draft", expectedRevision: 2, body: "Mixed" });
   bad(UpdateTicketRequestSchema, { status: "stopped" });
   bad(UpdateTicketRequestSchema, {
     status: "stopped",

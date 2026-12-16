@@ -67,11 +67,10 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
       if (text === "Review deliveries") {
         return fauxAssistantMessage(
           [1, 2, 3].map((run) =>
-            fauxToolCall("ticket", {
-              action: "review",
+            fauxToolCall("report", {
+              action: "approve",
               ticketId: reviewTicketId,
               reportId: `R-${String(run).padStart(5, "0")}`,
-              accepted: true,
               description: `Accepted delivery ${run}`,
             }),
           ),

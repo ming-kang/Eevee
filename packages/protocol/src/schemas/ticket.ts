@@ -183,6 +183,10 @@ export const TicketSchema = obj({
 });
 export type Ticket = Static<typeof TicketSchema>;
 
+export function isClosedTicket(ticket: Pick<Ticket, "status">) {
+  return ticket.status === "done" || ticket.status === "stopped";
+}
+
 export const CreateTicketRequestSchema = obj({
   title: str({ minLength: 1 }),
   body: opt(str()),
@@ -213,6 +217,7 @@ export type CompleteTicketRequest = Static<typeof CompleteTicketRequestSchema>;
 export const UpdateTicketRequestSchema = union([
   TicketEditSchema,
   CompleteTicketRequestSchema,
+  obj({ status: lit("draft"), expectedRevision: int({ minimum: 1 }) }),
   obj({ ...ticketEdits, status: lit("stopped"), allWorkers: lit(true) }),
   obj({
     ...ticketEdits,

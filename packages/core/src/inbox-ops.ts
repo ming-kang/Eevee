@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   type AnswerInboxRequest,
+  formatReportId,
   type InboxAnsweredNoticeData,
   type InboxDismissedNoticeData,
   InboxIdSchema,
@@ -57,7 +58,7 @@ export type CreateInboxItemInput =
 function aboutTicket({ ticketId, payload }: InboxItem): string {
   if (!ticketId) return "";
   const run = payload.kind === "review" ? payload.reportRun : undefined;
-  return ` about Ticket ${ticketId}${run === undefined ? "" : ` (run ${run})`}`;
+  return ` about Ticket ${ticketId}${run === undefined ? "" : ` (${formatReportId(run)})`}`;
 }
 
 const INBOX_KIND_LABELS = {
@@ -112,7 +113,8 @@ export function formatInboxCreated(item: InboxItem): string {
   return `Your ${INBOX_KIND_LABELS[item.kind]}${aboutTicket(item)} is visible to the user. Do not repeat it or announce its delivery. The response will arrive automatically.`;
 }
 
-function inboxSubject(payload: Exclude<InboxPayload, { kind: "question" }>): string {
+export function inboxSubject(payload: InboxPayload): string {
+  if (payload.kind === "question") return payload.items.map((item) => item.question).join(" / ");
   return payload.kind === "review" ? payload.summary : payload.message;
 }
 
@@ -145,7 +147,7 @@ export async function createInboxItem(
       }
       const labels = new Set<string>();
       for (const option of item.options ?? []) {
-        const label = (typeof option === "string" ? option : option.label).trim().toLowerCase();
+        const label = option.label.trim().toLowerCase();
         if (!label || label === "other" || labels.has(label)) {
           throw new ProjectError(
             "invalid_message",
@@ -154,6 +156,14 @@ export async function createInboxItem(
         }
         labels.add(label);
       }
+      if (
+        item.recommended !== undefined &&
+        !item.options?.some((option) => option.label === item.recommended)
+      )
+        throw new ProjectError(
+          "invalid_message",
+          "recommended must match an option label exactly.",
+        );
       return { ...cloneQuestionItem(item), question };
     });
     payload = { kind: "question", items };
@@ -190,19 +200,19 @@ export async function createInboxItem(
         if (result === undefined) {
           throw new ProjectError(
             "ticket_not_found",
-            `Unknown run ${payload.reportRun} for Ticket ${ticketId}.`,
+            `Unknown report ${formatReportId(payload.reportRun)} for Ticket ${ticketId}.`,
           );
         }
         if (result.outcome !== "review" && result.outcome !== "blocked") {
           throw new ProjectError(
             "invalid_message",
-            `Run ${payload.reportRun} on Ticket ${ticketId} ended ${result.outcome}; only review or blocked reports can be reviewed.`,
+            `Worker on Ticket ${ticketId} ended ${result.outcome} without submitting a report.`,
           );
         }
         if (!result.text) {
           throw new ProjectError(
             "invalid_message",
-            `The report for run ${payload.reportRun} on Ticket ${ticketId} is unavailable.`,
+            `Report ${formatReportId(payload.reportRun)} on Ticket ${ticketId} is unavailable.`,
           );
         }
       }
@@ -228,17 +238,22 @@ function inboxResolvedEvent(
   };
 }
 
+export async function pendingInboxInTx(tx: Tx) {
+  const index = await tx.doc(ProjectIndexDoc);
+  const items = await Promise.all(
+    index.pendingInboxIds.map((id) => tx.doc(InboxItemDoc, id, null)),
+  );
+  return { index, items };
+}
+
 export async function invalidateTicketInboxInTx(
   tx: Tx,
   ticketId: string,
   now: number,
   scope: TicketNoticeScope,
 ): Promise<void> {
-  const index = await tx.doc(ProjectIndexDoc);
-  if (index.pendingInboxIds.length === 0) return;
-  const items = await Promise.all(
-    index.pendingInboxIds.map((id) => tx.doc(InboxItemDoc, id, null)),
-  );
+  const { index, items } = await pendingInboxInTx(tx);
+  if (!items.length) return;
   const remaining: InboxId[] = [];
   const events: EventDraft[] = [];
   for (let i = 0; i < items.length; i++) {

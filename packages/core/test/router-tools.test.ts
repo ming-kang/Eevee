@@ -7,7 +7,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { type InboxItem, validateWithSchema } from "@eevee/protocol";
-import { createAskUserTool, normalizeAskUserArgs } from "../src/extensions/ask-user.ts";
+import { createAskUserTool } from "../src/extensions/ask-user.ts";
 import {
   formatInboxAnsweredNotice,
   formatInboxCreated,
@@ -69,11 +69,10 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     ) {
       return fauxAssistantMessage(
         [
-          fauxToolCall("ticket", {
-            action: "review",
+          fauxToolCall("report", {
+            action: "reject",
             ticketId: createdTicketId,
             reportId: "R-00001",
-            accepted: false,
             description: "Still needs Safari verification",
           }),
         ],
@@ -82,7 +81,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     }
     if (
       last?.role === "toolResult" &&
-      last.toolName === "ticket" &&
+      last.toolName === "report" &&
       messageText(last).includes("as rejected")
     ) {
       return fauxAssistantMessage("router-saw-report");
@@ -93,7 +92,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
         return fauxAssistantMessage(
           [
             fauxToolCall("today", { action: "read" }),
-            fauxToolCall("today", { action: "edit", text: "- [ ] Plan v1" }),
+            fauxToolCall("today", { action: "add", text: "- [ ] Plan v1" }),
             fauxToolCall("ticket", { action: "create" }),
             fauxToolCall("ticket", {
               action: "create",
@@ -107,7 +106,12 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       case 1:
         return fauxAssistantMessage(
           [
-            fauxToolCall("today", { action: "edit", text: "Overwrite", expectedRevision: 0 }),
+            fauxToolCall("today", {
+              action: "edit",
+              nodeId: noteId,
+              text: "Overwrite",
+              expectedRevision: 0,
+            }),
             fauxToolCall("today", {
               action: "edit",
               nodeId: noteId,
@@ -115,8 +119,8 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
               todo: "done",
               expectedRevision: revision,
             }),
-            fauxToolCall("ticket", { action: "update", ticketId: createdTicketId, profile: null }),
-            fauxToolCall("ticket", { action: "update", title: "Legacy implicit create" }),
+            fauxToolCall("ticket", { action: "edit", ticketId: createdTicketId, profile: "" }),
+            fauxToolCall("ticket", { action: "edit", title: "Legacy implicit create" }),
             fauxToolCall("worker", { action: "send", ticketId: createdTicketId }),
             fauxToolCall("worker", {
               action: "start",
@@ -236,7 +240,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     hasResult("worker", false, `Started Worker ${worker.conversationId}`);
     hasResult("worker", false, "already submitted R-00001");
     hasResult("worker", false, "message was not sent");
-    hasResult("ticket", false, "as rejected");
+    hasResult("report", false, "as rejected");
     const reviewed = await project.tickets.result(createdTicketId, worker.n);
     assert.equal(reviewed.accepted, false);
     assert.equal(reviewed.description, "Still needs Safari verification");
@@ -250,62 +254,118 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
   }
 });
 
-test("normalizes flattened, stringified, and string-option question arguments before validation", () => {
-  const input = {
-    question: "Which checks?",
-    questions: '[{"options":"[\\"Lint\\",\\"Tests\\"]","multiSelect":"true"}]',
-  };
-  const normalized = normalizeAskUserArgs(input);
-  assert.deepEqual(normalized, {
-    questions: [
-      {
-        question: "Which checks?",
-        options: [{ label: "Lint" }, { label: "Tests" }],
-        multiSelect: true,
-      },
-    ],
+test("Today adds outlines and only edits or removes identified nodes", async (t) => {
+  const results: boolean[] = [];
+  let next: Parameters<typeof fauxToolCall>[1] = {};
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last?.role === "user")
+        return fauxAssistantMessage([fauxToolCall("today", next)], { stopReason: "toolUse" });
+      if (last?.role === "toolResult") results.push(!!last.isError);
+      return fauxAssistantMessage("Noted.");
+    }),
   });
-  assert.equal(validateWithSchema(createAskUserTool().parameters, normalized).ok, true);
-  assert.deepEqual(normalizeAskUserArgs({ question: "Which host?" }), {
-    questions: [{ question: "Which host?" }],
+  t.after(() => f.close());
+  const p = f.project;
+  const act = async (args: typeof next, error = false) => {
+    next = args;
+    await p.router.send("Update my outline.");
+    await p.root.waitForIdle(BACKGROUND_CONTEXT);
+    assert.equal(results.pop(), error, JSON.stringify(args));
+    return p.today.get();
+  };
+  const page = await act({ action: "add", text: "Plan\n  - [ ] Ship\n  - [ ] Verify" });
+  const [plan, ship, verify] = page.nodes;
+  assert.ok(plan && ship && verify);
+  assert.equal(ship.parentId, plan.id);
+  assert.equal(verify.todo, "todo");
+  const invalid: (typeof next)[] = [
+    { action: "edit", text: "Ambiguous" },
+    { action: "edit", nodeId: plan.id },
+    { action: "add", nodeId: plan.id, text: "Overwrite" },
+    { action: "remove" },
+    { action: "remove", nodeId: ship.id, text: "Something else" },
+    { action: "read", recursive: true },
+    { action: "remove", nodeId: plan.id, expectedRevision: 0 },
+  ];
+  for (const args of invalid) assert.deepEqual(await act(args, true), page);
+  const reordered = await act({ action: "edit", nodeId: verify.id, after: "", todo: "done" });
+  assert.equal(reordered.nodes[1]?.id, verify.id);
+  assert.equal(reordered.nodes[1]?.todo, "done");
+  const lifted = await act({
+    action: "remove",
+    nodeId: plan.id,
+    expectedRevision: reordered.revision,
   });
   assert.deepEqual(
-    normalizeAskUserArgs({
-      questions: [
-        { question: "Pick one", options: ["Fast", { label: "Accurate", description: "Best" }] },
-      ],
-    }),
-    {
+    lifted.nodes.map((n) => n.parentId),
+    [undefined, undefined],
+  );
+  await act({ action: "edit", nodeId: ship.id, parentId: verify.id });
+  const removed = await act({ action: "remove", nodeId: verify.id, recursive: true });
+  assert.deepEqual(removed.nodes, []);
+});
+
+test("ask_user requires a kind, structured questions and labelled options", () => {
+  const schema = createAskUserTool().parameters;
+  for (const args of [
+    { summary: "Review this" },
+    { message: "Failure" },
+    { kind: "question", question: "Which checks?" },
+    { kind: "question", questions: '[{"question":"Port?"}]' },
+    { kind: "question", questions: [{ question: "Port?", options: ["3000"] }] },
+    { kind: "review", summary: "Work", reportRun: 1 },
+  ])
+    assert.equal(validateWithSchema(schema, args).ok, false);
+  assert.equal(
+    validateWithSchema(schema, {
+      kind: "question",
       questions: [
         {
-          question: "Pick one",
-          options: [{ label: "Fast" }, { label: "Accurate", description: "Best" }],
+          question: "Which checks?",
+          options: [{ label: "Lint" }, { label: "Tests" }],
+          multiSelect: true,
         },
       ],
-    },
-  );
-  assert.equal(
-    validateWithSchema(createAskUserTool().parameters, normalizeAskUserArgs({ questions: "[" })).ok,
-    false,
+    }).ok,
+    true,
   );
 });
 
-test("infers review and failure without overriding an explicit kind", () => {
-  assert.deepEqual(normalizeAskUserArgs({ summary: "Review this" }), {
-    kind: "review",
-    summary: "Review this",
+test("ask_user rejects mixed requests and posts one non-blocking failure", async (t) => {
+  const errors: boolean[] = [];
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last?.role === "user")
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("ask_user", { kind: "review", summary: "Review", message: "Failure" }),
+            fauxToolCall("ask_user", { kind: "review", summary: "Review", reportId: "R-00001" }),
+            fauxToolCall("ask_user", {
+              kind: "question",
+              questions: [{ question: "Port?", options: [{ label: "3000" }], recommended: "8080" }],
+            }),
+            fauxToolCall("ask_user", {
+              kind: "failure",
+              message: "Build stopped",
+              detail: "No disk space",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      for (const m of ctx.messages) if (m.role === "toolResult") errors.push(!!m.isError);
+      return fauxAssistantMessage("Continuing.");
+    }),
   });
-  assert.deepEqual(normalizeAskUserArgs({ message: "Something failed" }), {
-    kind: "failure",
-    message: "Something failed",
-  });
+  t.after(() => f.close());
+  await f.project.router.send("Report the failure.");
+  await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.deepEqual(errors, [true, true, true, false]);
   assert.deepEqual(
-    normalizeAskUserArgs({ kind: "failure", summary: "Not a review", message: "Failed" }),
-    {
-      kind: "failure",
-      summary: "Not a review",
-      message: "Failed",
-    },
+    (await f.project.inbox.list()).map((i) => i.payload),
+    [{ kind: "failure", message: "Build stopped", detail: "No disk space" }],
   );
 });
 

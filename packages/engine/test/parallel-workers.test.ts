@@ -32,11 +32,10 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
         const run = Number(review[1]);
         return reply(
           [
-            call("ticket", {
-              action: "review",
+            call("report", {
+              action: "approve",
               ticketId: reviewTicketId,
               reportId: `R-${String(run).padStart(5, "0")}`,
-              accepted: true,
               description: `Accepted run ${run}`,
             }),
           ],
@@ -56,7 +55,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
         );
       }
       if (last?.role === "toolResult" && last.toolName === "bash")
-        return reply([call("ticket", { action: "update", outcome: "done" })], {
+        return reply([call("ticket", { action: "outcome", value: "done" })], {
           stopReason: "toolUse",
         });
       if (last?.role === "toolResult" && last.toolName === "ticket") return reply("Service ready.");
@@ -388,6 +387,11 @@ test("HTTP acceptance adopts chosen runs, projects through SSE and keeps history
   assert.equal(firstAcceptance.conclusion, "pass");
   const summary = async () => (await p.client.getProjectState(p.projectId)).tickets[0];
   assert.deepEqual((await summary())?.acceptance, firstAcceptance);
+  await p.checkProjection();
+  const draft = await p.update({ status: "draft", expectedRevision: first.revision });
+  assert.equal(draft.status, "draft");
+  assert.equal(draft.workers.length, 2);
+  assert.equal((await summary())?.acceptance, undefined);
   await p.checkProjection();
   const c = await p.dispatch("C");
   await waitFor(() => p.entered.has("C"), "reopened Worker active");

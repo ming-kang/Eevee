@@ -14,20 +14,19 @@ import { InboxIdSchema, InboxKindSchema, InboxStatusSchema, TicketIdSchema } fro
 
 export { type EntryRef, EntryRefSchema } from "./common.ts";
 
-export const QuestionOptionSchema = union([
-  str({ minLength: 1 }),
-  obj({
-    label: str({ minLength: 1 }),
-    description: opt(str()),
-    preview: opt(str()),
-  }),
-]);
+export const QuestionOptionSchema = obj({
+  label: str({ minLength: 1 }),
+  description: opt(str()),
+  preview: opt(str()),
+});
 export type QuestionOption = Static<typeof QuestionOptionSchema>;
 
 export const QuestionItemSchema = obj({
   question: str({ minLength: 1 }),
   options: opt(arr(QuestionOptionSchema)),
-  recommended: opt(str()),
+  recommended: opt(
+    str({ description: "Exact label of the recommended option, without a recommendation tag." }),
+  ),
   multiSelect: opt(bool()),
 });
 export type QuestionItem = Static<typeof QuestionItemSchema>;

@@ -12,7 +12,7 @@ import {
   section,
   wrapSection,
 } from "@earendil-works/pi-durable";
-import { lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { TicketContentSchema } from "@eevee/protocol";
 import { TicketsDoc, WorkerRunDoc } from "../docs.ts";
@@ -21,6 +21,7 @@ import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "
 import {
   formatTicketBrief,
   WorkerReply,
+  type WorkerTicketUpdate,
   workerReadTicket,
   workerSendMessage,
   workerUpdateTicket,
@@ -28,7 +29,8 @@ import {
 import { findWorker } from "../ticket-workers.ts";
 import { readWorkerEdits } from "../worker-edits.ts";
 import { finishWorkerRunInTx } from "../worker-report.ts";
-import { readTicketSection, sectionResults, ticketSectionFields } from "./ticket-sections.ts";
+import { workerReportTool } from "./report.ts";
+import { readTicketSection, sectionResults, ticketSection } from "./ticket-sections.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 import { workerHistoryTool } from "./worker-history.ts";
 
@@ -41,83 +43,84 @@ export function createWorkerExtension(deps: {
       name: "ticket",
       replay: "safe",
       description:
-        "Read your Ticket or a report, update your own progress or outcome, or ask the Router a question and wait for a reply. Only the Router maintains the checklist.",
+        "Read your Ticket, share progress or set a special outcome for your final reply. Only the Router maintains the checklist.",
       parameters: obj({
-        action: StringEnum(["read", "update", "send"] as const, {
-          description: "read or update your Ticket, or send a message to the Router",
+        action: StringEnum(["read", "progress", "outcome"] as const, {
+          description: "Read the brief, report progress or set a special outcome.",
         }),
-        ...ticketSectionFields,
-        message: opt(str({ minLength: 1, description: "Message to the Router (send only)." })),
-        progress: opt(
+        section: opt(ticketSection),
+        text: opt(
           str({
-            description: "Your own progress only: milestone, next step, or blocker for the Router.",
+            description:
+              "Progress: your milestone, next step or blocker. Use an empty string to clear.",
           }),
         ),
-        outcome: opt(
-          StringEnum(["done", "blocked"] as const, {
+        value: opt(
+          StringEnum(["blocked", "done"] as const, {
             description:
-              "Set done to report even with services still running, or blocked when you need input to continue.",
+              "Outcome: blocked if you cannot continue, done to deliver with services still running. Otherwise just reply.",
           }),
         ),
       }),
       structuredOutputSchema: union([
         obj({ ticket: TicketContentSchema }),
-        obj({ sent: lit(true) }),
+        obj({ open: arr(str()) }),
         ...sectionResults,
       ]),
-      execute: async (args, api, context) => {
+      execute: async ({ action, section, text, value }, api, context) => {
         try {
-          const updating = args.progress !== undefined || args.outcome !== undefined;
-          if (
-            args.section !== undefined ||
-            args.before !== undefined ||
-            args.reportId !== undefined
-          ) {
-            if (args.action === "read") return await readTicketSection(args, api, context);
-            return toolErrorResult("Use section, before and reportId only when reading.");
-          }
-          if (args.action === "send") {
-            const message = args.message?.trim();
-            if (!message) return toolErrorResult("message is required when action='send'.");
-            if (updating) {
-              return toolErrorResult("Use action='update' for progress and outcome.");
-            }
-            if (api.wake?.reason === "signal") return toolResult("Reply received.", { sent: true });
-            await workerSendMessage(api, message, context);
-            return { kind: "sleep" as const, signals: [WorkerReply.key("answer")] };
-          }
-          if (args.message !== undefined) {
-            return toolErrorResult("message is only valid for action='send'.");
-          }
-          if (args.action === "read") {
-            if (updating) return toolErrorResult("Use action='update' for progress and outcome.");
-            const ticket = await workerReadTicket(api, api.conversationId, context);
+          if (action === "read") {
+            if (text !== undefined || value !== undefined)
+              return toolErrorResult("Read with an optional section only.");
+            if (section !== undefined) return await readTicketSection(section, api, context);
+            const ticket = await workerReadTicket(api, context);
             return toolResult(formatTicketBrief(ticket), { ticket });
           }
-          if (!updating) {
-            return toolErrorResult("Pass progress or outcome when action='update'.");
-          }
-          const ticket = await workerUpdateTicket(
-            api,
-            api.conversationId,
-            {
-              ...(args.progress === undefined ? {} : { progress: args.progress }),
-              ...(args.outcome === undefined ? {} : { outcome: args.outcome }),
-            },
-            context,
-          );
-          const open = ticket.todos.filter((todo) => !todo.done).map((todo) => todo.id);
+          if (section !== undefined) return toolErrorResult("Choose a section only when reading.");
+          let change: WorkerTicketUpdate;
+          if (action === "progress" && text !== undefined && value === undefined)
+            change = { progress: text };
+          else if (action === "outcome" && value !== undefined && text === undefined)
+            change = { outcome: value };
+          else return toolErrorResult("Use text for progress or value for outcome, not both.");
+          const open = await workerUpdateTicket(api, change, context);
           return toolResult(
             `Updated. Open to-dos: ${open.join(", ") || "none"}.` +
-              (args.outcome === undefined ? "" : ` Outcome: ${args.outcome}.`),
-            { ticket },
+              (value === undefined ? "" : ` Outcome: ${value}.`),
+            { open },
           );
         } catch (error) {
           return projectToolError(error, api, context);
         }
       },
     }),
-    { promptSnippet: "Read this Ticket and reports, update your progress or message the Router" },
+    { promptSnippet: "Read this Ticket, report progress or set a special outcome" },
+  );
+
+  const askRouterTool = withToolPromptMeta(
+    defineTool({
+      name: "ask_router",
+      replay: "safe",
+      description: "Ask the Router a question and wait for the answer in this conversation.",
+      parameters: obj({
+        question: str({
+          minLength: 1,
+          description: "Question for the Router, with the context needed to answer.",
+        }),
+      }),
+      structuredOutputSchema: obj({ answered: lit(true) }),
+      execute: async ({ question }, api, context) => {
+        if (api.wake?.reason === "signal") return toolResult("Reply received.", { answered: true });
+        if (!question.trim()) return toolErrorResult("Ask a non-empty question.");
+        try {
+          await workerSendMessage(api, question.trim(), context);
+          return { kind: "sleep" as const, signals: [WorkerReply.key("answer")] };
+        } catch (error) {
+          return projectToolError(error, api, context);
+        }
+      },
+    }),
+    { promptSnippet: "Ask the Router a question and wait for its reply" },
   );
 
   const reportTask = defineTask<{ answer: EntryId; first: EntryId }, { phase: "deliver" }, null>({
@@ -182,7 +185,7 @@ export function createWorkerExtension(deps: {
 
   return defineExtension({
     name: WORKER_EXTENSION,
-    tools: [ticketTool, workerHistoryTool],
+    tools: [ticketTool, workerReportTool, workerHistoryTool, askRouterTool],
     sections: [
       section("project", () => {
         const { title, workspaces } = deps.config();

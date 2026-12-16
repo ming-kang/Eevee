@@ -21,6 +21,14 @@ import {
   workerSendBlock,
 } from "./worker-targets.ts";
 
+const sendBlocks = {
+  missing: "Selected Worker is unavailable.",
+  "ticket-closed": "Reopen the ticket before starting a new Worker.",
+  "ticket-stopping": "Ticket is stopping.",
+  "worker-stopping": "Selected Worker is stopping.",
+  "worker-ended": "This Worker has ended. Switch to New Worker to continue.",
+} as const;
+
 function draftKey(projectId: string, ticketId: string, recipient: TicketRecipient) {
   switch (recipient.kind) {
     case "router":
@@ -54,7 +62,8 @@ export function TicketComposer({
   const input = useDraft(draftKey(projectId, ticket.id, recipient));
   const block = workerSendBlock(ticket, recipient);
   const queued = pendingUserInputs(parseConversationView(view).queuedInputs);
-  if (block === "worker-ended" && !hasDraft(input.draft) && !input.error) return null;
+  const ended = block === "worker-ended" || block === "ticket-closed";
+  if (ended && !hasDraft(input.draft) && !input.error) return null;
 
   function destination(): ComposerTarget {
     if (recipient.kind === "router")
@@ -116,9 +125,9 @@ export function TicketComposer({
       {block === "missing" && (
         <ErrorLine message={t("Selected Worker is unavailable. Its draft was not reassigned.")} />
       )}
-      {block === "worker-ended" && !input.error && (
+      {ended && !input.error && (
         <p className="worker-new-hint" role="status">
-          {t("This Worker has ended. Switch to New Worker to continue.")}
+          {t(sendBlocks[block])}
         </p>
       )}
       <label className="ticket-recipient" htmlFor={`${target.name}Message`}>
@@ -136,17 +145,7 @@ export function TicketComposer({
         view={view}
         fallbackModel={fallbackModel}
         disabled={inactive || block !== undefined}
-        blockReason={
-          block === "missing"
-            ? "Selected Worker is unavailable."
-            : block === "ticket-stopping"
-              ? "Ticket is stopping."
-              : block === "worker-stopping"
-                ? "Selected Worker is stopping."
-                : block === "worker-ended"
-                  ? "This Worker has ended. Switch to New Worker to continue."
-                  : undefined
-        }
+        blockReason={block && sendBlocks[block]}
         target={target}
       >
         {queued.length > 0 && (

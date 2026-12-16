@@ -131,6 +131,12 @@ test("only running Workers accept messages; missing, stopping, and ended Workers
   const wholeTicket = ticket([stopping, idle, running], "stopping");
   assert.equal(workerSendBlock(wholeTicket, { kind: "router" }), undefined);
   assert.equal(workerSendBlock(wholeTicket, { kind: "new" }), "ticket-stopping");
+  for (const status of ["done", "stopped"] as const) {
+    const closed = { ...wholeTicket, status };
+    assert.equal(workerSendBlock(closed, { kind: "new" }), "ticket-closed");
+    assert.equal(workerSendBlock(closed, { kind: "worker", conversationId: 22 }), "ticket-closed");
+    assert.equal(workerSendBlock(closed, { kind: "router" }), undefined);
+  }
   assert.equal(
     workerSendBlock(wholeTicket, { kind: "worker", conversationId: 22 }),
     "ticket-stopping",

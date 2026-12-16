@@ -1,5 +1,14 @@
-import type { Ticket, TicketSummary } from "@eevee/protocol";
-import { ArrowLeft, ChevronRight, Maximize2, Minimize2, Plus, Square, Trash2 } from "lucide-react";
+import { isClosedTicket, type Ticket, type TicketSummary } from "@eevee/protocol";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  Plus,
+  RotateCcw,
+  Square,
+  Trash2,
+} from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { type BoardSelection, TICKET_STATUS_LABELS, type TicketPanel } from "./board.ts";
@@ -287,15 +296,35 @@ export function BoardDetail({
           <div className="grow" />
           {ticket && (
             <>
-              <button
-                type="button"
-                className="button ticket-new"
-                disabled={ticket.status === "stopping"}
-                onClick={() => open({ kind: "new" })}
-              >
-                <Plus />
-                {t("New Worker")}
-              </button>
+              {isClosedTicket(ticket) ? (
+                <button
+                  type="button"
+                  className="button ticket-new"
+                  disabled={action.busy}
+                  onClick={() =>
+                    void action.run(async () => {
+                      await api.updateTicket(projectId, ticket.id, {
+                        status: "draft",
+                        expectedRevision: ticket.revision,
+                      });
+                      retry();
+                    })
+                  }
+                >
+                  <RotateCcw />
+                  {t("Reopen ticket")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="button ticket-new"
+                  disabled={ticket.status === "stopping"}
+                  onClick={() => open({ kind: "new" })}
+                >
+                  <Plus />
+                  {t("New Worker")}
+                </button>
+              )}
               {!active && ticket.activeTasks === 0 && (
                 <button
                   type="button"

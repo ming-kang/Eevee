@@ -1,13 +1,19 @@
+import type { ConversationId, Tx } from "@earendil-works/pi-durable";
 import {
+  formatReportId,
+  isClosedTicket,
   reportSpecLabel,
   type Ticket,
   type TicketAcceptance,
   type TicketResult,
-  type TicketResultsResponse,
   type TicketWorker,
 } from "@eevee/protocol";
+import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
+import { inboxSubject, pendingInboxInTx } from "./inbox-ops.ts";
 import { formatReportIndex, formatTicketBody, reportReviewLabel } from "./ticket-ops.ts";
+import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
+import { hasActiveRun } from "./ticket-workers.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
 export function workerReportSpec(worker: TicketWorker, specVersion: number): string {
@@ -16,74 +22,92 @@ export function workerReportSpec(worker: TicketWorker, specVersion: number): str
     : ` · ${reportSpecLabel(worker.reportSpecVersion, specVersion)}`;
 }
 
-export const ticketLabel = (ticket: Ticket) => {
+export function ticketLabel(ticket: Ticket): string {
   const open = ticket.todos.filter((todo) => !todo.done).length;
-  const todos =
-    ticket.todos.length === 0
-      ? ""
-      : ` | to-dos ${ticket.todos.length - open}/${ticket.todos.length}`;
-  const tasks =
-    ticket.activeTasks > 0
-      ? ` | ${ticket.activeTasks} task${ticket.activeTasks === 1 ? "" : "s"} running`
-      : "";
-  const worker = ticket.workers[0];
-  const run =
-    ticket.workers.length > 1
-      ? ` | ${ticket.workers.length} Workers`
-      : worker
-        ? ` | Worker ${worker.conversationId} · run ${worker.n}`
-        : "";
-  const unresolved = ticket.workers.filter(
-    (w) =>
-      w.n > (ticket.closedThrough ?? 0) &&
-      (w.status === "failed" ||
-        w.status === "blocked" ||
-        (w.reportSpecVersion !== undefined && w.reportSpecVersion !== ticket.specVersion)),
-  );
-  const attention =
-    unresolved.length && ticket.status !== "done" && ticket.status !== "stopped"
-      ? ` | check runs ${unresolved.map((w) => w.n).join(", ")}`
-      : "";
-  const accepted = ticket.acceptance ? ` | accepted runs ${ticket.acceptance.runs.join(", ")}` : "";
-  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${run}${todos}${tasks}${attention}${accepted} | revision ${ticket.revision}`;
-};
-
-function acceptanceText(label: string, record: TicketAcceptance) {
-  return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion} · runs ${record.runs.join(", ")}${record.conclusion ? `: ${record.conclusion}` : ""}`;
+  const active = ticket.workers.filter(hasActiveRun).length;
+  return [
+    ticket.id,
+    `[${ticket.status}] ${singleLine(ticket.title)}`,
+    active && `${active} active Workers`,
+    ticket.todos.length && `to-dos ${ticket.todos.length - open}/${ticket.todos.length}`,
+    ticket.activeTasks && `${ticket.activeTasks} background tasks`,
+    ticket.acceptance &&
+      `accepted reports ${ticket.acceptance.runs.map(formatReportId).join(", ")}`,
+    `revision ${ticket.revision}`,
+  ]
+    .filter(Boolean)
+    .join(" | ");
 }
 
-export function formatTicketText(
-  ticket: Ticket,
-  index: TicketResultsResponse,
-  previous?: TicketAcceptance,
-): string {
+function acceptanceText(label: string, record: TicketAcceptance) {
+  return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion} · reports ${record.runs.map(formatReportId).join(", ")}${record.conclusion ? `: ${record.conclusion}` : ""}`;
+}
+
+export async function workerTextInTx(
+  tx: Tx,
+  worker: StoredWorker,
+  specVersion: number,
+): Promise<string> {
+  const state =
+    hasActiveRun(worker) || worker.status === "stopped"
+      ? await tx.doc(WorkerRunDoc, worker.conversationId as ConversationId)
+      : undefined;
+  const question = worker.status === "running" ? state?.question : undefined;
+  const id = worker.reportSpecVersion === undefined ? "" : ` · ${formatReportId(worker.n)}`;
+  return [
+    `Worker ${worker.conversationId} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${id}${workerReportSpec(worker, specVersion)}`,
+    worker.progress && `  Worker progress: ${worker.progress}`,
+    question && !question.answered && `  Awaiting reply: ${question.text}`,
+    state?.stopBy && `  Stop requested by ${state.stopBy}`,
+    worker.activeTasks && `  Background tasks: ${worker.activeTasks} running`,
+    worker.failure && `  Failure: ${worker.failure.reason}`,
+    worker.failure?.detail,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
+  const { results, acceptances } = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const index = await reportIndexInTx(tx, ticket.id);
   const lines = [
     `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision} | profile=${ticket.profile ?? "default"}`,
   ];
+  const previous = acceptances.at(ticket.acceptance ? -2 : -1);
   if (ticket.acceptance) lines.push(acceptanceText("Accepted", ticket.acceptance));
   else if (ticket.status === "done") lines.push("Closed manually without accepting a delivery.");
   if (previous) lines.push(acceptanceText("Previous acceptance (history only)", previous));
-  if (ticket.closedThrough && !ticket.acceptance)
-    lines.push(
-      `Runs through ${ticket.closedThrough} belong to earlier work, not a new authorization.`,
-    );
+  if (ticket.closedThrough && !isClosedTicket(ticket))
+    lines.push("Acceptance requires a new delivery since reopening.");
   const body = formatTicketBody(ticket);
   if (body) lines.push("", body);
-  for (const worker of ticket.workers) {
-    lines.push(
-      `Worker ${worker.conversationId} · run ${worker.n} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${workerReportSpec(worker, ticket.specVersion)}`,
-    );
-    if ((worker.status === "running" || worker.status === "stopping") && worker.progress)
-      lines.push(`  Worker progress: ${worker.progress}`);
-    if (worker.failure) {
-      lines.push(`  Failure: ${worker.failure.reason}`);
-      if (worker.failure.detail) lines.push(worker.failure.detail);
-    }
+  const current = ticket.workers.filter(
+    (worker) =>
+      hasActiveRun(worker) ||
+      worker.activeTasks ||
+      (worker.n > (ticket.closedThrough ?? 0) &&
+        (worker.status === "failed" || worker.status === "blocked")),
+  );
+  lines.push(
+    `Active Workers: ${current.filter(hasActiveRun).length} · Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`,
+  );
+  for (const worker of current) lines.push(await workerTextInTx(tx, worker, ticket.specVersion));
+  const { items } = await pendingInboxInTx(tx);
+  for (const item of items) {
+    if (item.ticketId !== ticket.id || item.status !== "pending") continue;
+    const report =
+      item.payload.kind === "review" && item.payload.reportRun
+        ? ` ${formatReportId(item.payload.reportRun)}`
+        : "";
+    lines.push(`Awaiting user: ${item.kind}${report} · ${singleLine(inboxSubject(item.payload))}`);
   }
-  if (ticket.activeTasks > 0 || ticket.failedTasks > 0) {
-    lines.push("", `Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`);
-  }
-  if (index.results.length) lines.push("", formatReportIndex(index));
+  const pending = results.filter(
+    (row) => row.run > (ticket.closedThrough ?? 0) && row.entryRef && row.accepted === undefined,
+  );
+  lines.push(
+    `Pending review: ${pending.map((row) => formatReportId(row.run)).join(", ") || "none"}`,
+  );
+  if (index.results.length) lines.push("", formatReportIndex(index, ticket));
   return lines.join("\n");
 }
 
@@ -97,10 +121,9 @@ export function formatHistoricalResult(
       ? ""
       : ` · ${reportSpecLabel(result.specVersion, currentSpecVersion)}`;
   return [
-    `Historical run ${result.run} (${result.outcome}) · Worker ${result.conversationId} · ${ticketId}${spec}`,
-    result.reportId &&
-      `${result.reportId} ${reportReviewLabel(result.accepted)} · ${result.description ?? result.workerTitle ?? "Report"}`,
-    result.text ?? result.failure?.detail ?? result.failure?.reason ?? "No report available.",
+    `${result.reportId} ${reportReviewLabel(result.accepted)} · ${result.description ?? result.workerTitle ?? "Report"}`,
+    `${ticketId} · Worker ${result.conversationId} (${result.outcome})${spec}`,
+    result.text,
     formatEditedPaths(result.editedPaths),
   ]
     .filter(Boolean)

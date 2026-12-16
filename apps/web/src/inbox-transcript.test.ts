@@ -11,7 +11,10 @@ const question: InboxItem = {
   status: "pending",
   createdAt: 100,
   updatedAt: 100,
-  payload: { kind: "question", items: [{ question: "Keep docs?", options: ["Yes", "No"] }] },
+  payload: {
+    kind: "question",
+    items: [{ question: "Keep docs?", options: [{ label: "Yes" }, { label: "No" }] }],
+  },
 };
 const answered: InboxItem = {
   ...question,

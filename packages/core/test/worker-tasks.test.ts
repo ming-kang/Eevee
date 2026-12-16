@@ -86,7 +86,7 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
         });
       }
       if (message?.role === "toolResult" && message.toolName === "bash") {
-        return reply([call("ticket", { action: "update", outcome: "done" })], {
+        return reply([call("ticket", { action: "outcome", value: "done" })], {
           stopReason: "toolUse",
         });
       }

@@ -104,7 +104,6 @@ export async function settleTicketRunInTx(
   delete state.question;
   delete state.editedPaths;
   delete state.outcome;
-  delete state.stopBy;
   return {
     type: "run.ended",
     worker: run,
@@ -234,7 +233,7 @@ export async function describeReportInTx(
   const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
   const row = results.find((result) => result.run === run);
   if (!row || !visibleReport(row))
-    throw new ProjectError("invalid_message", "No report available for that run.");
+    throw new ProjectError("invalid_message", `Report ${formatReportId(run)} is unavailable.`);
   const text = description.trim();
   if (!validateWithSchema(ReportDescriptionSchema, description).ok)
     throw new ProjectError(
@@ -282,27 +281,18 @@ export async function ticketResultInTx(
   return result;
 }
 
-export async function readTicketEvidence(
-  host: Pick<Harness, "commit">,
-  ticketId: string,
-  run: number,
-  context: Context,
-): Promise<{ result: TicketResult; currentSpecVersion: number }> {
-  return host.commit(async (tx) => {
-    const { tickets } = await tx.doc(TicketsDoc);
-    const ticket = tickets.find((t) => t.id === ticketId);
-    const result = ticket && (await ticketResultInTx(tx, ticketId, run));
-    if (!ticket || !result)
-      throw new ProjectError("ticket_not_found", `Unknown run ${run} for Ticket ${ticketId}.`);
-    return { result, currentSpecVersion: ticket.specVersion };
-  }, context);
-}
-
 export async function readTicketResult(
   host: Pick<Harness, "commit">,
   ticketId: string,
   run: number,
   context: Context,
 ): Promise<TicketResult> {
-  return (await readTicketEvidence(host, ticketId, run, context)).result;
+  return host.commit(async (tx) => {
+    const { tickets } = await tx.doc(TicketsDoc);
+    const ticket = tickets.find((t) => t.id === ticketId);
+    const result = ticket && (await ticketResultInTx(tx, ticketId, run));
+    if (!ticket || !result)
+      throw new ProjectError("ticket_not_found", `Unknown run ${run} for Ticket ${ticketId}.`);
+    return result;
+  }, context);
 }

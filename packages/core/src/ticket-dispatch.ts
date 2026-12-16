@@ -14,6 +14,7 @@ import {
 import {
   clipText,
   formatReportId,
+  isClosedTicket,
   parseFilePart,
   type SendTicketResponse,
   STEER_PREVIEW_CHARS,
@@ -128,8 +129,6 @@ async function startWorker(
   };
   ticket.workers.push(worker);
   ticket.status = "running";
-  delete ticket.wholeStopRequested;
-  delete ticket.acceptance;
   return worker;
 }
 
@@ -197,6 +196,8 @@ export async function sendTicket(
     const replay = await submittedTicket(harness, id, target, options.request, context);
     if (replay) return replay;
   }
+  if (normalized.kind === "start" && isClosedTicket(before))
+    throw new ProjectError("ticket_busy", "Reopen the Ticket before starting another Worker.");
   const existing =
     normalized.kind === "send" ? requireWorker(before, normalized.conversationId) : undefined;
   const plan =
@@ -239,7 +240,12 @@ export async function sendTicket(
         "ticket_busy",
         "This Worker has stopped or failed. Start a new Worker instead.",
       );
-    if (ticket.status === "stopping" || (ticket.lastCloseRevision ?? 0) > before.revision)
+    if (
+      ticket.status === "stopping" ||
+      isClosedTicket(ticket) ||
+      (ticket.lastCloseRevision ?? 0) > before.revision ||
+      ticket.closedThrough !== before.closedThrough
+    )
       throw new ProjectError(
         "ticket_busy",
         "Work stopped while this message was being prepared. Confirm the target and send again.",

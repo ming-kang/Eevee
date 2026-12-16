@@ -1,4 +1,4 @@
-import type { TicketSummary } from "@eevee/protocol";
+import { isClosedTicket, type TicketSummary } from "@eevee/protocol";
 import {
   CircleAlert,
   CircleCheck,
@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { api, type useAction } from "./api.ts";
-import { canMarkTicketDone, isClosedTicket, TICKET_STATUS_LABELS } from "./board.ts";
+import { canMarkTicketDone, TICKET_STATUS_LABELS } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import { TicketCompletionDialog } from "./ticket-completion.tsx";
 import {

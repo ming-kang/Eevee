@@ -219,7 +219,9 @@ for (const outcome of ["done", "blocked"] as const) {
           });
         }
         if (m?.role === "toolResult" && m.toolName === "bash") {
-          return reply([call("ticket", { action: "update", outcome })], { stopReason: "toolUse" });
+          return reply([call("ticket", { action: "outcome", value: outcome })], {
+            stopReason: "toolUse",
+          });
         }
         if (m?.role === "toolResult" && m.toolName === "ticket") return reply("Service ready.");
         if (text.startsWith("Background task ")) late = true;

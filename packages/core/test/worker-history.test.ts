@@ -114,7 +114,7 @@ test("history follows the report's run across compaction, later runs and restart
   for (const result of results) assert.equal(result.error, false, result.text);
   const [search, first, excerpt, third] = results.map((r) => r.text);
   assert.ok(search && first && excerpt && third);
-  assert.match(search, new RegExp(`Worker-${conversationId}.*R-00001`));
+  assert.match(search, new RegExp(`Worker ${conversationId}.*R-00001`));
   assert.match(search, new RegExp(`#${log.id}.*read`));
   assert.match(search, /original compositionend \[1\]/);
   assert.match(

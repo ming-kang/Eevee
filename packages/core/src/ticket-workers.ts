@@ -9,9 +9,9 @@ export function latestDispatch(ticket: Readonly<StoredTicket>): StoredWorker | u
   return ticket.workers.at(-1);
 }
 
-export function hasActiveRun(
-  worker: StoredWorker,
-): worker is StoredWorker & { status: "running" | "stopping" } {
+export function hasActiveRun<T extends TicketWorker>(
+  worker: T,
+): worker is T & { status: "running" | "stopping" } {
   return worker.status === "running" || worker.status === "stopping";
 }
 

@@ -30,9 +30,8 @@ test("Ticket results keep each run addressable during later work, after compacti
       if (text === "Describe A")
         return fauxAssistantMessage(
           [
-            fauxToolCall("ticket", {
-              action: "update",
-              section: "report",
+            fauxToolCall("report", {
+              action: "describe",
               ticketId,
               reportId: "R-00001",
               description: "Verified A",
@@ -44,11 +43,10 @@ test("Ticket results keep each run addressable during later work, after compacti
         const accepted = text === "Accept B";
         return fauxAssistantMessage(
           [
-            fauxToolCall("ticket", {
-              action: "review",
+            fauxToolCall("report", {
+              action: accepted ? "approve" : "reject",
               ticketId,
               reportId: accepted ? "R-00002" : "R-00001",
-              accepted,
               description: accepted ? "Accepted B" : "Rejected A",
             }),
           ],

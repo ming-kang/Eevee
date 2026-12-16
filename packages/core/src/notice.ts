@@ -30,7 +30,7 @@ function formatReport(report: TicketReportNoticeData): string {
   const spec =
     specVersion === undefined ? "" : `; ${reportSpecLabel(specVersion, report.currentSpecVersion)}`;
   const id = report.answerEntryId === undefined ? "" : `, ${formatReportId(run)}`;
-  const heading = `Ticket ${ticketId} [${status}] ${title} (Worker ${conversationId}, run ${run}${id}${spec}):`;
+  const heading = `Ticket ${ticketId} [${status}] ${title} (Worker ${conversationId}${id}${spec}):`;
   if (status === "stopped") return `${heading} stopped by the user from the board.`;
   if (status === "failed") return `${heading} ${body}`;
   return [heading, body, formatEditedPaths(report.editedPaths)].filter(Boolean).join("\n\n");

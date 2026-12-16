@@ -1,4 +1,8 @@
-import type { TicketSummary as Ticket, TicketWorkerProgress } from "@eevee/protocol";
+import {
+  isClosedTicket,
+  type TicketSummary as Ticket,
+  type TicketWorkerProgress,
+} from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 import type { TimelineTarget } from "./project-events-core.ts";
 import type { ReportTranscript } from "./ticket-results-core.ts";
@@ -13,7 +17,6 @@ export type BoardSelection = {
 };
 
 const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["running", "stopping"]);
-const CLOSED_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["stopped", "done"]);
 
 export const TICKET_STATUS_LABELS = {
   draft: "Draft",
@@ -26,13 +29,9 @@ export const TICKET_STATUS_LABELS = {
   done: "Done",
 } as const satisfies Record<Ticket["status"], LocaleKey>;
 
-export function isClosedTicket(ticket: Pick<Ticket, "status">) {
-  return CLOSED_TICKET_STATUSES.has(ticket.status);
-}
-
 export function canMarkTicketDone(ticket: Pick<Ticket, "status" | "activeTasks">): boolean {
   return (
-    !CLOSED_TICKET_STATUSES.has(ticket.status) &&
+    !isClosedTicket(ticket) &&
     !ACTIVE_TICKET_STATUSES.has(ticket.status) &&
     ticket.activeTasks === 0
   );

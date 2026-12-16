@@ -65,7 +65,7 @@ for (const native of [false, true]) {
           return reply("Changes need review.");
         }
         if (last?.role === "toolResult" && last.toolName === "write")
-          return reply([fauxToolCall("ticket", { action: "send", message: "Review now?" })], {
+          return reply([fauxToolCall("ask_router", { question: "Review now?" })], {
             stopReason: "toolUse",
           });
         if (text.endsWith("Review now?")) asked = true;

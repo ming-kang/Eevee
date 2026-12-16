@@ -9,7 +9,6 @@ import {
   clearInboxDraft,
   type InboxDecisionDraft,
   questionAnswers,
-  questionChoices,
   readInboxDraft,
   restoreQuestionSelections,
   writeInboxDraft,
@@ -90,7 +89,7 @@ export function InboxDecision({
   const questions = item.payload.kind === "question" ? item.payload.items : [];
   const questionIndex = questions.length ? Math.min(draft.questionIndex, questions.length - 1) : 0;
   const question = questions[questionIndex];
-  const choices = question ? questionChoices(question) : [];
+  const choices = question?.options ?? [];
   const answers = questionAnswers(questions, draft.selections, draft.notes);
 
   async function run(request: () => Promise<unknown>) {
@@ -223,22 +222,21 @@ export function InboxDecision({
                     {choices.map((choice, optionIndex) => {
                       const optionId = `${id}-${questionIndex}-${optionIndex}`;
                       const selected =
-                        draft.selections[questionIndex]?.includes(choice.value) ?? false;
+                        draft.selections[questionIndex]?.includes(choice.label) ?? false;
                       return (
-                        // biome-ignore lint/suspicious/noArrayIndexKey: choices belong to stable question positions.
-                        <div className="decision-option" key={`${questionIndex}:${optionIndex}`}>
+                        <div className="decision-option" key={choice.label}>
                           <label className="decision-choice" htmlFor={optionId}>
                             <input
                               id={optionId}
                               name={`${id}-question-${questionIndex}`}
                               type={question.multiSelect ? "checkbox" : "radio"}
                               checked={selected}
-                              onChange={() => choose(choice.value)}
+                              onChange={() => choose(choice.label)}
                             />
                             <span className="decision-choice-text">
                               <span className="decision-option-label">
                                 {choice.label}
-                                {choice.recommended && (
+                                {question.recommended === choice.label && (
                                   <span className="decision-recommended">{t("Recommended")}</span>
                                 )}
                               </span>

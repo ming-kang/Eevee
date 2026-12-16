@@ -57,7 +57,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
       if (last?.role === "toolResult" && last.toolName === "read" && !last.isError) reads++;
       const path = paths[reads];
       if (path === undefined && last?.role === "toolResult" && last.toolName === "read")
-        return reply([call("ticket", { action: "send", message: "Ready for extra context?" })], {
+        return reply([call("ask_router", { question: "Ready for extra context?" })], {
           stopReason: "toolUse",
         });
       return path === undefined
@@ -162,7 +162,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
           return reply(
             [
               { type: "text", text: "Completed the initial investigation. ".repeat(5) },
-              call("ticket", { action: "send", message: "Ready for next step?" }),
+              call("ask_router", { question: "Ready for next step?" }),
             ],
             { stopReason: "toolUse" },
           );
@@ -271,16 +271,16 @@ for (const native of [false, true]) {
           return reply(
             [
               { type: "text", text: "Completed initial investigation. ".repeat(5) },
-              call("ticket", { action: "send", message: "Initial direction?" }),
+              call("ask_router", { question: "Initial direction?" }),
             ],
             { stopReason: "toolUse" },
           );
         if (text === "Old direction.")
-          return reply([call("ticket", { action: "send", message: "Next direction?" })], {
+          return reply([call("ask_router", { question: "Next direction?" })], {
             stopReason: "toolUse",
           });
         if (text.endsWith("Preserve legacy flags."))
-          return reply([call("ticket", { action: "send", message: "Final direction?" })], {
+          return reply([call("ask_router", { question: "Final direction?" })], {
             stopReason: "toolUse",
           });
         if (

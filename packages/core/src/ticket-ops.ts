@@ -15,6 +15,8 @@ import { lit } from "@earendil-works/pi-schema";
 import {
   type CreateTicketRequest,
   type DeleteRequest,
+  isClosedTicket,
+  reportSpecLabel,
   type Ticket,
   type TicketContent,
   type TicketId,
@@ -227,15 +229,24 @@ export function reportReviewLabel(accepted?: boolean): string {
   return accepted === undefined ? "[pending]" : accepted ? "[approved]" : "[rejected]";
 }
 
-export function formatReportIndex({ results, more }: TicketResultsResponse): string {
+export function formatReportIndex(
+  { results, more }: TicketResultsResponse,
+  ticket?: Pick<Ticket, "specVersion" | "closedThrough" | "status">,
+): string {
   const last = results.at(-1);
   if (!last) return "";
+  const priorWork = ticket && !isClosedTicket(ticket) ? (ticket.closedThrough ?? 0) : 0;
   const lines = results.map((row) => {
-    const label = row.description ?? row.workerTitle ?? `Worker-${row.conversationId}`;
+    const label = row.description ?? row.workerTitle ?? `Worker ${row.conversationId}`;
     const status = row.outcome === "blocked" ? " [blocked]" : "";
-    return `${row.reportId}${status} ${escapeAttribute(label)} ${reportReviewLabel(row.accepted)}`;
+    const spec =
+      ticket && row.specVersion !== undefined && ticket.specVersion !== row.specVersion
+        ? ` · ${reportSpecLabel(row.specVersion, ticket.specVersion)}`
+        : "";
+    const history = row.run <= priorWork ? " [history]" : "";
+    return `${row.reportId}${status} ${escapeAttribute(label)} ${reportReviewLabel(row.accepted)}${history}${spec}`;
   });
-  if (more) lines.push(`Earlier reports: ticket read section=reports before=${last.reportId}`);
+  if (more) lines.push(`Earlier reports: report list before=${last.reportId}`);
   return ["<reportIndex>", ...lines, "</reportIndex>"].join("\n");
 }
 
@@ -300,7 +311,7 @@ export async function updateTicket(
     if (!validateWithSchema(UpdateTicketRequestSchema, input).ok)
       throw new ProjectError(
         "invalid_message",
-        "Edit the Ticket, stop one Worker or all Workers, or accept the Ticket separately.",
+        "Edit, reopen, stop or accept a Ticket separately.",
       );
     const { by } = options;
     const complete = "status" in input && input.status === "done";
@@ -310,15 +321,28 @@ export async function updateTicket(
     const priorSpec = ticket.specVersion;
     let events: TicketEventDraft[];
     let closed: StopTarget | undefined;
-    if (complete) {
+    if ("status" in input && input.status === "draft") {
+      const from = ticket.status;
+      if (!isClosedTicket(ticket))
+        throw new ProjectError(
+          "invalid_message",
+          "Only a completed or stopped Ticket can be reopened.",
+        );
+      const last = latestDispatch(ticket);
+      if (last) ticket.closedThrough = last.n;
+      ticket.status = "draft";
+      delete ticket.acceptance;
+      delete ticket.wholeStopRequested;
+      events = [{ type: "ticket.status", data: { from, to: "draft" } }];
+    } else if (complete) {
       events = await completeTicketInTx(tx, ticket, input, by, now);
       closed = "all";
     } else {
       events = editTicket(ticket, input, by);
-      if (ticket.status === "done" && ticket.specVersion !== priorSpec)
+      if (isClosedTicket(ticket) && ticket.specVersion !== priorSpec)
         throw new ProjectError(
           "invalid_message",
-          "Continue the Ticket before changing its accepted requirements.",
+          "Reopen the Ticket before changing its requirements.",
         );
       if ("status" in input && input.status === "stopped") {
         const target =
@@ -414,44 +438,39 @@ export async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
   return owner;
 }
 
-export function workerReadTicket(
-  host: TicketHost,
-  conversationId: number,
-  context: Context,
-): Promise<TicketContent> {
-  return host.commit(async (tx) => {
-    const { ticket, worker } = await requireWorkerTicketInTx(tx, conversationId);
-    const run = await tx.doc(WorkerRunDoc, conversationId as ConversationId);
+export function workerReadTicket(api: ToolExecutionApi, context: Context): Promise<TicketContent> {
+  return api.commit(async (tx) => {
+    const { ticket, worker } = await requireWorkerTicketInTx(tx, api.conversationId);
+    const run = await tx.doc(WorkerRunDoc, api.conversationId);
     run.specVersionRead = ticket.specVersion;
     delete run.pendingSpecChange;
     return workerBriefInTx(tx, ticket, worker);
   }, context);
 }
 
-export type WorkerTicketUpdate = {
-  readonly progress?: string;
-  readonly outcome?: "done" | "blocked";
-};
+export type WorkerTicketUpdate = { progress: string } | { outcome: "done" | "blocked" };
 
 export function workerUpdateTicket(
-  host: TicketHost,
-  conversationId: number,
+  api: ToolExecutionApi,
   input: WorkerTicketUpdate,
   context: Context,
-): Promise<TicketContent> {
-  return host.commit(async (tx) => {
-    const { ticket, worker } = await requireWorkerTicketInTx(tx, conversationId);
-    const run = await tx.doc(WorkerRunDoc, conversationId as ConversationId);
-    const events = input.progress === undefined ? [] : setProgress(worker, input.progress);
-    if (input.outcome !== undefined) run.outcome = input.outcome;
-    if (events.length > 0) {
-      bumpRevision(ticket);
-      await appendEvents(
-        tx,
-        events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
-      );
+): Promise<string[]> {
+  return api.commit(async (tx) => {
+    const { ticket, worker } = await requireWorkerTicketInTx(tx, api.conversationId);
+    if ("outcome" in input) {
+      const run = await tx.doc(WorkerRunDoc, api.conversationId);
+      run.outcome = input.outcome;
+    } else {
+      const events = setProgress(worker, input.progress);
+      if (events.length > 0) {
+        bumpRevision(ticket);
+        await appendEvents(
+          tx,
+          events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
+        );
+      }
     }
-    return ticketContent(ticket, worker);
+    return ticket.todos.filter((todo) => !todo.done).map((todo) => todo.id);
   }, context);
 }
 
@@ -478,7 +497,7 @@ export async function workerSendMessage(
         "ticket_busy",
         "Wait for the pending reply before asking another question.",
       );
-    state.question = { taskId: api.taskId };
+    state.question = { taskId: api.taskId, text: message };
     await admitNotice(tx, root, {
       data: {
         type: "ticket_message",
@@ -487,7 +506,7 @@ export async function workerSendMessage(
         conversationId: worker.conversationId,
         run: worker.n,
       },
-      content: `Worker ${worker.conversationId} on Ticket ${ticket.id} (run ${worker.n}):\n\n${message}`,
+      content: `Worker ${worker.conversationId} on Ticket ${ticket.id}:\n\n${message}`,
       requestId,
     });
   }, context);

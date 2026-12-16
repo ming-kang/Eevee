@@ -29,7 +29,7 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
         return reply(
           [
             call("ticket", {
-              action: "update",
+              action: "edit",
               ticketId,
               check: ["t1", "t2"],
             }),
@@ -37,7 +37,7 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
           { stopReason: "toolUse" },
         );
       if (text.endsWith("Audit this."))
-        return reply([call("ticket", { action: "update", progress: "Checked files." })], {
+        return reply([call("ticket", { action: "progress", text: "Checked files." })], {
           stopReason: "toolUse",
         });
       if (
@@ -47,7 +47,7 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
       ) {
         if (!workerCheckedAttempt) {
           workerCheckedAttempt = true;
-          return reply([call("ticket", { action: "update", check: ["t1"] })], {
+          return reply([call("ticket", { action: "edit", check: ["t1"] })], {
             stopReason: "toolUse",
           });
         }
@@ -148,10 +148,10 @@ test("a Worker that did not re-read the changed brief reports against its old sp
       if (text === "Check evidence." || text === "Read the old report.")
         return reply(
           [
-            call("ticket", {
+            call("report", {
               action: "read",
               ticketId,
-              run: text === "Read the old report." ? 1 : 2,
+              reportId: text === "Read the old report." ? "R-00001" : "R-00002",
             }),
           ],
           { stopReason: "toolUse" },
@@ -178,7 +178,7 @@ test("a Worker that did not re-read the changed brief reports against its old sp
         );
       if (name === "A" && last?.role === "toolResult" && !partialRead) {
         partialRead = text;
-        return reply([call("ticket", { action: "update", outcome: "blocked" })], {
+        return reply([call("ticket", { action: "outcome", value: "blocked" })], {
           stopReason: "toolUse",
         });
       }

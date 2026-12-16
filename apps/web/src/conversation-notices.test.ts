@@ -34,16 +34,21 @@ test("summarizeWork groups by activity counting distinct files, and distinguishe
   assert.equal(summarizeWork(steps), "Ran 1 command, read 2 files");
   assert.equal(
     summarizeWork([
-      step("a", "ticket", { action: "update", title: "Merge env" }),
-      step("b", "ticket", { action: "update", ticketId: "tk-1", status: "done" }),
-      step("c", "ticket", { action: "send", ticketId: "tk-2", message: "Go" }),
+      step("a", "ticket", { action: "create", title: "Merge env" }),
+      step("b", "ticket", {
+        action: "accept",
+        ticketId: "tk-1",
+        reports: ["R-00001"],
+        expectedRevision: 4,
+      }),
+      step("c", "worker", { action: "send", id: 2, message: "Go" }),
     ]),
-    "Created 1 ticket, updated 1 ticket, messaged 1 ticket",
+    "Created 1 ticket, accepted 1 ticket, messaged 1 Worker",
   );
   assert.equal(
     summarizeWork([
       step("t1", "today", { action: "read" }),
-      step("t2", "note", { action: "search", query: "plan" }),
+      step("t2", "today", { action: "search", query: "plan" }),
       step("t3", "today", { action: "edit", text: "Plan" }),
     ]),
     "Checked Today, updated Today",

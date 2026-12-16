@@ -1,5 +1,4 @@
-import type { TicketSummary as Ticket, WorkspaceFile } from "@eevee/protocol";
-import { isClosedTicket } from "./board.ts";
+import { isClosedTicket, type TicketSummary as Ticket, type WorkspaceFile } from "@eevee/protocol";
 
 export type Reference = { start: number; end: number; query: string };
 

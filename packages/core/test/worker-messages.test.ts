@@ -22,13 +22,28 @@ test("a Worker waits across restart for one reply and a late message identifies 
   let answers = 0;
   let premature = 0;
   let receipt: string | undefined;
+  const pending: string[] = [];
   const responses = fauxResponses((ctx) => {
     const last = lastNonSystem(ctx);
     const text = last ? messageText(last) : "";
     if (text.endsWith("Ask first."))
-      return reply([call("ticket", { action: "send", message: "Which browser?" })], {
+      return reply([call("ask_router", { question: "Which browser?" })], {
         stopReason: "toolUse",
       });
+    if (last?.role === "user" && text === "Inspect pending.")
+      return reply(
+        [
+          call("ticket", { action: "read", ticketId: id }),
+          call("worker", { action: "read", id: conversationId }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    if (last?.role === "toolResult" && last.toolName === "worker") {
+      for (const message of ctx.messages)
+        if (message.role === "toolResult" && ["ticket", "worker"].includes(message.toolName))
+          pending.push(messageText(message));
+      return reply("Noted.");
+    }
     if (text.endsWith("Which browser?")) questions++;
     if (last?.role === "toolResult") premature++;
     if (text === "Edge.") {
@@ -61,6 +76,10 @@ test("a Worker waits across restart for one reply and a late message identifies 
   });
   t.after(() => g.close());
   const p = g.project;
+  await p.router.send("Inspect pending.");
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.equal(pending.length, 2);
+  for (const text of pending) assert.match(text, /Awaiting reply: Which browser\?/);
   const target = { kind: "send", conversationId } as const;
   const answer = () =>
     p.tickets.send(id, target, "Edge.", BACKGROUND_CONTEXT, {
@@ -193,6 +212,10 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
     await assert.rejects(p.tickets.send(id, { kind: "send", conversationId }, "Only docs."), {
       code: "ticket_busy",
     });
+    await p.tickets.update(id, {
+      status: "draft",
+      expectedRevision: (await p.tickets.get(id)).revision,
+    });
     const replacement = await p.tickets.send(
       id,
       { kind: "start", title: "Documentation" },
@@ -249,13 +272,13 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
         return reply([call("today", { action: "read" })], { stopReason: "toolUse" });
       }
       if (text.endsWith("Ask while working.")) {
-        return reply([call("ticket", { action: "send", message: "Keep the old API?" })], {
+        return reply([call("ask_router", { question: "Keep the old API?" })], {
           stopReason: "toolUse",
         });
       }
       if (
         m?.role === "toolResult" &&
-        m.toolName === "ticket" &&
+        m.toolName === "ask_router" &&
         ctx.messages.some((x) => x.role === "user" && messageText(x).endsWith("Ask while working."))
       ) {
         premature = true;
@@ -347,13 +370,13 @@ test("a blank Worker message is rejected and a pending one is withdrawn when the
         return reply("Done chatting.");
       }
       if (text.endsWith("Ask twice.")) {
-        return reply([call("ticket", { action: "send", message: "   " })], {
+        return reply([call("ask_router", { question: "   " })], {
           stopReason: "toolUse",
         });
       }
-      if (m?.role === "toolResult" && m.toolName === "ticket" && m.isError) {
+      if (m?.role === "toolResult" && m.toolName === "ask_router" && m.isError) {
         invalid = true;
-        return reply([call("ticket", { action: "send", message: "Old question" })], {
+        return reply([call("ask_router", { question: "Old question" })], {
           stopReason: "toolUse",
         });
       }

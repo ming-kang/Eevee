@@ -17,6 +17,7 @@ import {
   workedOpen,
 } from "./transcript.ts";
 import { findMatches, buildQuotedTargets as quotedTargets } from "./transcript-targets.ts";
+import { stepHeading, summarizeWork } from "./work-summary.ts";
 
 type Live = NonNullable<Parameters<typeof reduce>[1]>;
 type Msg = EntryModelMessagePayload;
@@ -118,9 +119,7 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ["today", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
     ["memory", { action: "search", query: "sidebar" }, "Searched memory", "sidebar"],
     ["memory", { action: "read", range: "12..17" }, "Read memory", "12..17"],
-    ["note", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
-    ["ticket", { action: "send", ticketId: "tk-1", message: "Go" }, "Sent to ticket", "tk-1 · Go"],
-    ["ticket", { action: "send", message: "Question" }, "Sent to Router", "Question"],
+    ["today", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
     ["tasks", { action: "kill", taskId: "job" }, "Killed task", "job"],
     [
       "mcp__docs__read_page",
@@ -149,7 +148,7 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     toolAction("today", { args: { action: "edit" }, status: "running" }),
     "Editing Today",
   );
-  assert.equal(toolAction("note", { args: { action: "read" }, status: "done" }), "Read Today");
+  assert.equal(toolAction("today", { args: { action: "read" }, status: "done" }), "Read Today");
   assert.equal(toolAction("today", { status: "running" }), "Manage Today");
   assert.equal(
     toolAction("read", { args: { path: "src/deep/file.ts" }, status: "running" }),
@@ -158,6 +157,245 @@ test("semantic tool summaries and progressive labels, representative per verb", 
   assert.equal(
     toolAction("edit", { args: { path: "src\\deep\\file.ts" }, status: "done" }),
     "Edited file.ts",
+  );
+});
+
+test("model operation labels and summaries identify the acted-on Ticket, Worker, report, or request", () => {
+  const cases = [
+    ["ticket", { action: "list" }, "Listed tickets", ""],
+    ["ticket", { action: "create", title: "Verify input" }, "Created ticket", "Verify input"],
+    ["ticket", { action: "read", ticketId: "tk-1" }, "Read ticket", "tk-1"],
+    [
+      "ticket",
+      { action: "edit", ticketId: "tk-1", title: "Verify IME" },
+      "Edited ticket",
+      "tk-1 · Verify IME",
+    ],
+    ["ticket", { action: "reopen", ticketId: "tk-1" }, "Reopened ticket", "tk-1"],
+    [
+      "ticket",
+      { action: "accept", ticketId: "tk-1", reports: ["R-00001", "R-00002"], expectedRevision: 5 },
+      "Accepted ticket",
+      "tk-1 · R-00001, R-00002",
+    ],
+    [
+      "history",
+      { action: "search", reportId: "R-00001", query: "test" },
+      "Searched Worker history",
+      "R-00001 · test",
+    ],
+    ["ticket", { action: "stop", ticketId: "tk-1" }, "Stopped ticket", "tk-1"],
+    ["ticket", { action: "progress", text: "Checking Edge" }, "Reported progress", "Checking Edge"],
+    ["ticket", { action: "outcome", value: "blocked" }, "Set outcome", "blocked"],
+    [
+      "worker",
+      { action: "start", ticketId: "tk-1", title: "Edge check" },
+      "Started Worker",
+      "tk-1 · Edge check",
+    ],
+    [
+      "worker",
+      { action: "send", id: 7, message: "Use release" },
+      "Sent to Worker",
+      "7 · Use release",
+    ],
+    ["worker", { action: "stop", id: 7 }, "Stopped Worker", "7"],
+    ["worker", { action: "read", id: 7 }, "Read Worker", "7"],
+    ["report", { action: "list", ticketId: "tk-1" }, "Listed reports", "tk-1"],
+    [
+      "report",
+      { action: "read", ticketId: "tk-1", reportId: "R-00001" },
+      "Read report",
+      "tk-1 · R-00001",
+    ],
+    [
+      "report",
+      { action: "approve", ticketId: "tk-1", reportId: "R-00001", description: "Verified" },
+      "Approved report",
+      "tk-1 · R-00001 · Verified",
+    ],
+    [
+      "report",
+      { action: "reject", ticketId: "tk-1", reportId: "R-00001", description: "Recheck" },
+      "Rejected report",
+      "tk-1 · R-00001 · Recheck",
+    ],
+    [
+      "report",
+      { action: "describe", ticketId: "tk-1", reportId: "R-00001", description: "Edge result" },
+      "Updated report description",
+      "tk-1 · R-00001 · Edge result",
+    ],
+    ["ask_router", { question: "Which build?" }, "Asked Router", "Which build?"],
+    [
+      "today",
+      { action: "add", date: "2026-03-01", text: "Plan release" },
+      "Added to Today",
+      "2026-03-01 · Plan release",
+    ],
+    [
+      "today",
+      { action: "edit", date: "2026-03-01", nodeId: "n-1", text: "Ship release" },
+      "Edited Today",
+      "2026-03-01 · n-1 · Ship release",
+    ],
+    [
+      "today",
+      { action: "remove", date: "2026-03-01", nodeId: "n-1" },
+      "Removed from Today",
+      "2026-03-01 · n-1",
+    ],
+    [
+      "ask_user",
+      {
+        kind: "question",
+        ticketId: "tk-1",
+        questions: [{ question: "Which build?" }, { question: "Which channel?" }],
+      },
+      "Asked you",
+      "tk-1 · Which build?",
+    ],
+    [
+      "ask_user",
+      { kind: "review", ticketId: "tk-1", reportId: "R-00001", summary: "Edge verified" },
+      "Requested your review",
+      "tk-1 · R-00001 · Edge verified",
+    ],
+    [
+      "ask_user",
+      { kind: "failure", ticketId: "tk-1", message: "Edge unavailable" },
+      "Reported failure",
+      "tk-1 · Edge unavailable",
+    ],
+  ] as const;
+  for (const [name, args, action, summary] of cases) {
+    assert.equal(toolAction(name, { args }), action, `${name} ${JSON.stringify(args)}`);
+    assert.equal(
+      toolSummary({ key: name, name, args, output: "", status: "done" }),
+      summary,
+      `${name} ${JSON.stringify(args)}`,
+    );
+  }
+  const progressive = [
+    ["ticket", { action: "create" }, "Creating ticket"],
+    ["ticket", { action: "edit" }, "Editing ticket"],
+    ["ticket", { action: "reopen" }, "Reopening ticket"],
+    ["ticket", { action: "accept" }, "Accepting ticket"],
+    ["ticket", { action: "stop" }, "Stopping ticket"],
+    ["ticket", { action: "progress" }, "Reporting progress"],
+    ["ticket", { action: "outcome" }, "Setting outcome"],
+    ["worker", { action: "start" }, "Starting Worker"],
+    ["worker", { action: "send" }, "Sending to Worker"],
+    ["worker", { action: "stop" }, "Stopping Worker"],
+    ["worker", { action: "read" }, "Reading Worker"],
+    ["report", { action: "list" }, "Listing reports"],
+    ["report", { action: "read" }, "Reading report"],
+    ["report", { action: "approve" }, "Approving report"],
+    ["report", { action: "reject" }, "Rejecting report"],
+    ["report", { action: "describe" }, "Updating report description"],
+    ["ask_router", {}, "Asking Router"],
+    ["today", { action: "add" }, "Adding to Today"],
+    ["today", { action: "remove" }, "Removing from Today"],
+    ["ask_user", { kind: "question" }, "Asking you"],
+    ["ask_user", { kind: "review" }, "Requesting your review"],
+    ["ask_user", { kind: "failure" }, "Reporting failure"],
+  ] as const;
+  for (const [name, args, label] of progressive) {
+    assert.equal(toolAction(name, { args, status: "running" }), label);
+  }
+});
+
+test("the transcript renders live actions, finished steps and grouped work in Chinese", () => {
+  const review = {
+    key: "1",
+    name: "report",
+    args: { action: "approve", reportId: "R-00001", ticketId: "tk-1" },
+    output: "",
+    status: "done",
+  } as const;
+  assert.equal(
+    toolAction("report", { args: { action: "read" }, status: "running" }, "zh-CN"),
+    "正在读取报告",
+  );
+  assert.equal(stepHeading(review, "zh-CN").label, "报告已通过审阅");
+  assert.equal(
+    summarizeWork(
+      [
+        review,
+        { ...review, key: "2", args: { ...review.args, reportId: "R-00002" } },
+        { ...review, key: "3", name: "ticket", args: { action: "accept", ticketId: "tk-1" } },
+        { ...review, key: "4", name: "ask_router", args: { question: "Are we done?" } },
+      ],
+      3,
+      "zh-CN",
+    ),
+    "已批准 2 份报告，已验收 1 项任务，已向 Router 提问",
+  );
+});
+
+test("work summaries distinguish model operations and count distinct subjects", () => {
+  const step = (key: string, name: string, args: Record<string, unknown>): ToolStep => ({
+    key,
+    name,
+    args,
+    output: "",
+    status: "done",
+  });
+  assert.equal(
+    summarizeWork([
+      step("a", "ticket", { action: "create", title: "One" }),
+      step("b", "ticket", { action: "edit", ticketId: "tk-1" }),
+      step("c", "ticket", { action: "reopen", ticketId: "tk-1" }),
+    ]),
+    "Created 1 ticket, updated 1 ticket, reopened 1 ticket",
+  );
+  assert.equal(
+    summarizeWork(
+      [
+        step("a", "ticket", { action: "accept", ticketId: "tk-1" }),
+        step("b", "ticket", { action: "stop", ticketId: "tk-2" }),
+        step("c", "ticket", { action: "progress", text: "Halfway" }),
+        step("d", "ticket", { action: "outcome", value: "done" }),
+      ],
+      4,
+    ),
+    "Accepted 1 ticket, stopped 1 ticket, reported progress, set Worker outcome",
+  );
+  assert.equal(
+    summarizeWork(
+      [
+        step("a", "worker", { action: "start", ticketId: "tk-1", title: "One" }),
+        step("b", "worker", { action: "start", ticketId: "tk-1", title: "Two" }),
+        step("c", "worker", { action: "send", id: 7, message: "Go" }),
+        step("d", "worker", { action: "send", id: 7, message: "Again" }),
+      ],
+      4,
+    ),
+    "Started 2 Workers, messaged 1 Worker",
+  );
+  assert.equal(
+    summarizeWork(
+      [
+        step("a", "report", { action: "approve", ticketId: "tk-1", reportId: "R-00001" }),
+        step("b", "report", { action: "approve", ticketId: "tk-2", reportId: "R-00001" }),
+        step("c", "report", { action: "reject", ticketId: "tk-1", reportId: "R-00002" }),
+        step("d", "report", { action: "describe", ticketId: "tk-1", reportId: "R-00002" }),
+      ],
+      4,
+    ),
+    "Approved 2 reports, rejected 1 report, described 1 report",
+  );
+  assert.equal(
+    summarizeWork(
+      [
+        step("a", "today", { action: "add", text: "One" }),
+        step("b", "today", { action: "remove", nodeId: "n-1" }),
+        step("c", "ask_router", { question: "Proceed?" }),
+        step("d", "ask_user", { kind: "review", summary: "Review this" }),
+      ],
+      4,
+    ),
+    "Added to Today, removed from Today, asked Router, requested review",
   );
 });
 

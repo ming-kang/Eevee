@@ -26,10 +26,16 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
       const prompt = last ? messageText(last) : "";
       if (prompt.startsWith("Inspect "))
         return reply(
-          [fauxToolCall("ticket", { action: "read", ticketId: prompt.slice(8), run: 1 })],
+          [
+            fauxToolCall("report", {
+              action: "read",
+              ticketId: prompt.slice(8),
+              reportId: "R-00001",
+            }),
+          ],
           { stopReason: "toolUse" },
         );
-      if (last?.role === "toolResult" && last.toolName === "ticket") {
+      if (last?.role === "toolResult" && last.toolName === "report") {
         inspected = prompt;
         return reply("Inspected.");
       }
@@ -97,7 +103,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   await waitFor(() => isProjectQuiet(project), "queued report after event trim");
   assert.match(notices.at(-1) ?? "", /Finished A\./);
   assert.doesNotMatch(notices.at(-1) ?? "", /Finished B\.|B-only follow-up|b\.ts/);
-  assert.match(notices.at(-1) ?? "", /run 1/);
+  assert.match(notices.at(-1) ?? "", /R-00001/);
   assert.match(notices.at(-1) ?? "", /a\.ts/);
   await project.router.send(`Inspect ${id}`);
   await waitFor(() => isProjectQuiet(project), "Router read run 1");

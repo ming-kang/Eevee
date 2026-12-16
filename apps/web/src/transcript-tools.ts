@@ -1,3 +1,4 @@
+import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import type { ToolStep } from "./transcript.ts";
 
 export function asRecord(value: unknown): Record<string, unknown> {
@@ -47,19 +48,43 @@ export function diffStats(source: string): { added: number; removed: number } {
   return { added, removed };
 }
 
-type ToolActionLabel = string | { doing: string; done: string };
+type ToolActionLabel = LocaleKey | { doing: LocaleKey; done: LocaleKey };
 
 const manageActions = {
   today: {
     read: { doing: "Reading Today", done: "Read Today" },
     search: { doing: "Searching Today", done: "Searched Today" },
+    add: { doing: "Adding to Today", done: "Added to Today" },
     edit: { doing: "Editing Today", done: "Edited Today" },
+    remove: { doing: "Removing from Today", done: "Removed from Today" },
   },
   ticket: {
     list: { doing: "Listing tickets", done: "Listed tickets" },
+    create: { doing: "Creating ticket", done: "Created ticket" },
     read: { doing: "Reading ticket", done: "Read ticket" },
-    update: { doing: "Updating ticket", done: "Updated ticket" },
-    send: { doing: "Sending to ticket", done: "Sent to ticket" },
+    edit: { doing: "Editing ticket", done: "Edited ticket" },
+    reopen: { doing: "Reopening ticket", done: "Reopened ticket" },
+    accept: { doing: "Accepting ticket", done: "Accepted ticket" },
+    stop: { doing: "Stopping ticket", done: "Stopped ticket" },
+    progress: { doing: "Reporting progress", done: "Reported progress" },
+    outcome: { doing: "Setting outcome", done: "Set outcome" },
+  },
+  worker: {
+    start: { doing: "Starting Worker", done: "Started Worker" },
+    send: { doing: "Sending to Worker", done: "Sent to Worker" },
+    stop: { doing: "Stopping Worker", done: "Stopped Worker" },
+    read: { doing: "Reading Worker", done: "Read Worker" },
+  },
+  report: {
+    list: { doing: "Listing reports", done: "Listed reports" },
+    read: { doing: "Reading report", done: "Read report" },
+    approve: { doing: "Approving report", done: "Approved report" },
+    reject: { doing: "Rejecting report", done: "Rejected report" },
+    describe: { doing: "Updating report description", done: "Updated report description" },
+  },
+  history: {
+    search: { doing: "Searching Worker history", done: "Searched Worker history" },
+    read: { doing: "Reading Worker history", done: "Read Worker history" },
   },
   memory: {
     search: { doing: "Searching memory", done: "Searched memory" },
@@ -92,6 +117,10 @@ export function toolSummary(step: ToolStep): string {
         : args.path;
   }
   const text = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
+  const identifier = (key: string) => {
+    const value = args[key];
+    return typeof value === "string" || typeof value === "number" ? String(value) : undefined;
+  };
   const join = (...parts: (string | undefined)[]) =>
     parts.filter(Boolean).join(" · ").replace(/\s+/g, " ").trim();
   const actionOperand = (tool: keyof typeof manageActions) => {
@@ -107,15 +136,45 @@ export function toolSummary(step: ToolStep): string {
       return join(text("pattern"), text("path"));
     case "ls":
       return join(text("path") ?? ".");
-    case "note":
     case "today":
       return join(
         actionOperand("today"),
-        text("date") ?? text("nodeId"),
+        text("date"),
+        text("nodeId"),
         text("query") ?? text("text"),
       );
     case "ticket":
-      return join(actionOperand("ticket"), text("ticketId"), text("title") ?? text("message"));
+      return join(
+        actionOperand("ticket"),
+        text("ticketId"),
+        text("title") ?? text("text") ?? text("value") ?? text("section"),
+        Array.isArray(args.reports)
+          ? args.reports.filter((id) => typeof id === "string").join(", ")
+          : undefined,
+      );
+    case "worker":
+      return join(
+        actionOperand("worker"),
+        identifier("id"),
+        text("ticketId"),
+        text("title") ?? text("message"),
+      );
+    case "report":
+      return join(actionOperand("report"), text("ticketId"), text("reportId"), text("description"));
+    case "ask_router":
+      return join(text("question"));
+    case "ask_user": {
+      const first = Array.isArray(args.questions) ? args.questions[0] : undefined;
+      const firstQuestion = asRecord(first).question;
+      const question = typeof firstQuestion === "string" ? firstQuestion : undefined;
+      return join(
+        text("ticketId"),
+        text("reportId"),
+        question ?? text("summary") ?? text("message"),
+      );
+    }
+    case "history":
+      return join(actionOperand("history"), text("reportId"), text("query"));
     case "memory":
       return join(actionOperand("memory"), text("query") ?? text("range"), text("ticketId"));
     case "tasks":
@@ -152,8 +211,12 @@ const toolActions = {
   ls: { doing: "Listing directory", done: "Listed directory" },
   today: "Manage Today",
   ticket: "Manage tickets",
+  worker: "Manage Workers",
+  report: "Manage reports",
+  ask_router: { doing: "Asking Router", done: "Asked Router" },
   tasks: "Manage background tasks",
   memory: "Recall memory",
+  history: "Check Worker history",
   tool_search: { doing: "Searching tools", done: "Searched tools" },
   codemode: { doing: "Inspecting tools", done: "Inspected tools" },
 } satisfies Record<string, ToolActionLabel>;
@@ -168,9 +231,11 @@ export function toolInProgress(status?: ToolStep["status"]) {
   );
 }
 
-function actionLabel(label: ToolActionLabel, inProgress: boolean) {
-  return typeof label === "string" ? label : inProgress ? label.doing : label.done;
-}
+const askUserKinds = {
+  question: { doing: "Asking you", done: "Asked you" },
+  review: { doing: "Requesting your review", done: "Requested your review" },
+  failure: { doing: "Reporting failure", done: "Reported failure" },
+} satisfies Record<string, ToolActionLabel>;
 
 function shortOperand(value: string, max = 32): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -209,26 +274,33 @@ export function toolOperandVerb(
 export function toolAction(
   name: string,
   step?: Pick<ToolStep, "args" | "details"> & { status?: ToolStep["status"] },
+  locale: Locale = "en",
 ) {
-  if (name === "note") name = "today";
-  if (name === "ticket" && step?.args?.action === "send" && step.args.ticketId === undefined) {
-    return toolInProgress(step.status) ? "Sending to Router" : "Sent to Router";
-  }
   const inProgress = toolInProgress(step?.status);
+  const actionLabel = (label: ToolActionLabel) =>
+    translate(locale, typeof label === "string" ? label : inProgress ? label.doing : label.done);
+  if (name === "ask_user") {
+    const kind = asRecord(step?.args).kind;
+    const label =
+      typeof kind === "string" && Object.hasOwn(askUserKinds, kind)
+        ? askUserKinds[kind as keyof typeof askUserKinds]
+        : askUserKinds.question;
+    return actionLabel(label);
+  }
   const manage = manageActions[name as keyof typeof manageActions];
   if (manage) {
     const action = asRecord(step?.args).action;
     if (typeof action === "string" && Object.hasOwn(manage, action))
-      return actionLabel(manage[action as keyof typeof manage], inProgress);
+      return actionLabel(manage[action as keyof typeof manage]);
   }
   if (step) {
     const operand = toolOperandVerb(name, step, inProgress);
     if (operand) return operand;
   }
-  const label = Object.hasOwn(toolActions, name)
+  const label: ToolActionLabel | undefined = Object.hasOwn(toolActions, name)
     ? toolActions[name as keyof typeof toolActions]
     : name.startsWith("mcp__")
       ? { doing: "Calling MCP tool", done: "Called MCP tool" }
       : undefined;
-  return label === undefined ? undefined : actionLabel(label, inProgress);
+  return label === undefined ? undefined : actionLabel(label);
 }

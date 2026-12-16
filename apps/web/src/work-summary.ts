@@ -1,3 +1,4 @@
+import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import {
   type ToolStep,
   toolAction,
@@ -6,136 +7,137 @@ import {
   type WorkedStep,
 } from "./transcript.ts";
 
-type Activity = {
-  category: string;
-  done: string;
-  noun?: readonly [one: string, many: string];
-  subject?: string;
-};
+type Activity = { label: LocaleKey; single?: LocaleKey; subject?: string };
 
-const FILE = ["file", "files"] as const;
-const COMMAND = ["command", "commands"] as const;
-const TICKET = ["ticket", "tickets"] as const;
-const TOOL = ["tool", "tools"] as const;
-const TASK = ["task", "tasks"] as const;
+function counted(single: LocaleKey, label: LocaleKey, subject?: string): Activity {
+  return { label, single, subject };
+}
 
 function text(args: ToolStep["args"], key: string) {
   const value = args?.[key];
   return typeof value === "string" && value ? value : undefined;
 }
 
-function stepActivity(step: Pick<ToolStep, "key" | "name" | "args">): Activity {
-  const args = step.args;
-  const path = text(args, "path") ?? text(args, "file_path");
+function stepActivity({ key, name, args }: ToolStep): Activity {
   const action = text(args, "action");
-  switch (step.name) {
+  const path = text(args, "path") ?? text(args, "file_path");
+  const ticketId = text(args, "ticketId");
+  switch (name) {
     case "read":
-      return { category: "read", done: "Read", noun: FILE, subject: path };
+      return counted("Read 1 file", "Read {count} files", path);
     case "edit":
     case "write":
-      return { category: "edit", done: "Edited", noun: FILE, subject: path };
+      return counted("Edited 1 file", "Edited {count} files", path);
     case "bash":
-      return { category: "bash", done: "Ran", noun: COMMAND, subject: step.key };
+      return counted("Ran 1 command", "Ran {count} commands");
     case "grep":
     case "find":
     case "ls":
     case "tool_search":
-      return { category: "search", done: "Searched files" };
-    case "note":
+      return { label: "Searched files" };
     case "today":
-      return action === "edit"
-        ? { category: "today-edit", done: "Updated Today" }
-        : { category: "today-read", done: "Checked Today" };
-    case "ticket": {
-      const ticketId = text(args, "ticketId");
-      if (action === "send" && !ticketId)
-        return { category: "router-message", done: "Messaged Router" };
-      if (action === "update" && !ticketId && text(args, "title"))
-        return {
-          category: "ticket-create",
-          done: "Created",
-          noun: TICKET,
-          subject: step.key,
-        };
-      if (action === "update")
-        return {
-          category: "ticket-update",
-          done: "Updated",
-          noun: TICKET,
-          subject: ticketId ?? "current",
-        };
-      if (action === "send")
-        return {
-          category: "ticket-send",
-          done: "Messaged",
-          noun: TICKET,
-          subject: ticketId ?? step.key,
-        };
-      return { category: "ticket-read", done: "Checked tickets" };
+      if (action === "add") return { label: "Added to Today" };
+      if (action === "remove") return { label: "Removed from Today" };
+      return { label: action === "edit" ? "Updated Today" : "Checked Today" };
+    case "ticket":
+      switch (action) {
+        case "create":
+          return counted("Created 1 ticket", "Created {count} tickets");
+        case "edit":
+          return counted("Updated 1 ticket", "Updated {count} tickets", ticketId);
+        case "reopen":
+          return counted("Reopened 1 ticket", "Reopened {count} tickets", ticketId);
+        case "accept":
+          return counted("Accepted 1 ticket", "Accepted {count} tickets", ticketId);
+        case "stop":
+          return counted("Stopped 1 ticket", "Stopped {count} tickets", ticketId);
+        case "progress":
+          return { label: "Reported progress" };
+        case "outcome":
+          return { label: "Set Worker outcome" };
+        default:
+          return { label: "Checked tickets" };
+      }
+    case "worker": {
+      const id = typeof args?.id === "number" ? String(args.id) : key;
+      if (action === "start") return counted("Started 1 Worker", "Started {count} Workers");
+      if (action === "send") return counted("Messaged 1 Worker", "Messaged {count} Workers", id);
+      if (action === "stop") return counted("Stopped 1 Worker", "Stopped {count} Workers", id);
+      return { label: "Checked Workers" };
     }
+    case "report": {
+      const id = text(args, "reportId");
+      const subject = id ? `${ticketId ?? ""}/${id}` : key;
+      if (action === "approve")
+        return counted("Approved 1 report", "Approved {count} reports", subject);
+      if (action === "reject")
+        return counted("Rejected 1 report", "Rejected {count} reports", subject);
+      if (action === "describe")
+        return counted("Described 1 report", "Described {count} reports", subject);
+      return { label: "Checked reports" };
+    }
+    case "ask_router":
+      return { label: "Asked Router" };
     case "tasks":
       return action === "kill"
-        ? {
-            category: "task-kill",
-            done: "Stopped",
-            noun: TASK,
-            subject: text(args, "taskId") ?? step.key,
-          }
-        : { category: "task-read", done: "Checked tasks" };
+        ? counted("Stopped 1 task", "Stopped {count} tasks", text(args, "taskId"))
+        : { label: "Checked tasks" };
     case "memory":
-      return { category: "memory", done: "Checked memory" };
+      return { label: "Checked memory" };
+    case "history":
+      return { label: "Checked Worker history" };
     case "ask_user":
-      return { category: "ask", done: "Asked you" };
+      if (args?.kind === "review") return { label: "Requested review" };
+      if (args?.kind === "failure") return { label: "Reported failure" };
+      return { label: "Asked you" };
     case "codemode":
-      return { category: "code", done: "Ran code" };
+      return { label: "Ran code" };
+    default:
+      return counted("Called 1 tool", "Called {count} tools");
   }
-  return { category: "tool", done: "Called", noun: TOOL, subject: step.key };
 }
 
-function capitalize(value: string, first: boolean) {
-  const head = value.charAt(0);
-  return (first ? head.toUpperCase() : head.toLowerCase()) + value.slice(1);
-}
-
-export function summarizeWork(steps: readonly WorkedStep[], limit = 3): string {
-  const groups = new Map<string, { activity: Activity; subjects: Set<string>; count: number }>();
+export function summarizeWork(
+  steps: readonly WorkedStep[],
+  limit = 3,
+  locale: Locale = "en",
+): string {
+  const groups = new Map<LocaleKey, { single?: LocaleKey; subjects: Set<string> }>();
   for (const step of steps) {
     if (step.kind === "thought") continue;
-    const activity = stepActivity(step);
-    const group = groups.get(activity.category) ?? {
-      activity,
-      subjects: new Set<string>(),
-      count: 0,
-    };
-    group.count++;
-    if (activity.subject !== undefined) group.subjects.add(activity.subject);
-    groups.set(activity.category, group);
+    const { label, single, subject } = stepActivity(step);
+    const group = groups.get(label) ?? { single, subjects: new Set<string>() };
+    group.subjects.add(subject ?? step.key);
+    groups.set(label, group);
   }
-  const phrases = [...groups.values()].map(({ activity, subjects, count }) => {
-    if (!activity.noun) return activity.done;
-    const total = subjects.size || count;
-    return `${activity.done} ${total} ${total === 1 ? activity.noun[0] : activity.noun[1]}`;
+  const shown = [...groups].slice(0, limit).map(([label, { single, subjects }], index) => {
+    const count = subjects.size;
+    const phrase = translate(locale, count === 1 && single ? single : label, { count });
+    return index > 0 && locale === "en" ? phrase.charAt(0).toLowerCase() + phrase.slice(1) : phrase;
   });
-  const shown = phrases.slice(0, limit).map((phrase, index) => capitalize(phrase, index === 0));
-  const hidden = phrases.length - shown.length;
-  return hidden > 0 ? `${shown.join(", ")} +${hidden}` : shown.join(", ");
+  const hidden = groups.size - shown.length;
+  const summary = shown.join(locale === "zh-CN" ? "，" : ", ");
+  return hidden > 0 ? `${summary} +${hidden}` : summary;
 }
 
 export function failedSteps(steps: readonly WorkedStep[]): number {
   return steps.filter((step) => step.kind !== "thought" && step.status === "failed").length;
 }
 
-export function stepHeading(step: ToolStep): { label: string; detail: string; mono: boolean } {
+export function stepHeading(
+  step: ToolStep,
+  locale: Locale = "en",
+): { label: string; detail: string; mono: boolean } {
   const inProgress = toolInProgress(step.status);
   const path = text(step.args, "path");
   if (step.name === "bash") {
     return {
-      label: inProgress ? "Running" : "Ran",
+      label: translate(locale, inProgress ? "Running" : "Ran"),
       detail: text(step.args, "command") ?? "",
       mono: true,
     };
   }
-  const label = toolAction(step.name, step);
+  const label = toolAction(step.name, step, locale);
   if (label === undefined) return { label: step.name, detail: "", mono: false };
   if (path && (step.name === "read" || step.name === "edit" || step.name === "write")) {
     const folder = path.replace(/[\\/]*[^\\/]*$/, "");

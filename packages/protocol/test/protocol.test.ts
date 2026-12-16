@@ -117,7 +117,7 @@ function makeSampleInboxItem(id = "inb-1", status: "pending" | "dismissed" = "pe
     status,
     payload: {
       kind: "question" as const,
-      items: [{ question: "Which?", options: ["a"], recommended: "a" }],
+      items: [{ question: "Which?", options: [{ label: "a" }], recommended: "a" }],
     },
     createdAt: 12,
     updatedAt: 12,

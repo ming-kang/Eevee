@@ -1,5 +1,5 @@
 import { defineDoc } from "@earendil-works/pi-durable";
-import type { TicketReportNoticeData } from "@eevee/protocol";
+import { formatReportId, type TicketReportNoticeData } from "@eevee/protocol";
 import { localCalendarDate } from "../date-anchor.ts";
 
 export const MEMORY_SOURCES = [
@@ -85,7 +85,7 @@ export function eventHeader(event: MemoryEvent): string {
     source,
     ticketId,
     event.conversationId && `Worker ${event.conversationId}`,
-    event.run && `run ${event.run}`,
+    event.run && event.report?.answerEntryId ? formatReportId(event.run) : undefined,
     event.report?.status,
   ].filter((part) => part !== undefined);
   return `[${label.join(" ")}]\n`;

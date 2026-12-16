@@ -1,4 +1,10 @@
-import { formatReportId, type ModelChoice, type Ticket, type TicketWorker } from "@eevee/protocol";
+import {
+  formatReportId,
+  isClosedTicket,
+  type ModelChoice,
+  type Ticket,
+  type TicketWorker,
+} from "@eevee/protocol";
 import { ArrowLeft, Square } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
@@ -216,7 +222,7 @@ export function TicketSession(props: SessionProps) {
             {panel.kind !== "new" && !worker && (
               <option value={panel.conversationId}>{t("Unavailable Worker")}</option>
             )}
-            <option value="new" disabled={ticket.status === "stopping"}>
+            <option value="new" disabled={ticket.status === "stopping" || isClosedTicket(ticket)}>
               {t("New Worker")}
             </option>
           </select>

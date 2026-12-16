@@ -5,6 +5,7 @@ import type {
   TicketWorkerProgress,
   UpdateTicketRequest,
 } from "@eevee/protocol";
+import { isClosedTicket } from "@eevee/protocol";
 
 export type TicketRecipient =
   | { readonly kind: "router" }
@@ -47,11 +48,18 @@ export function ticketStopRequest(ticket: Ticket) {
 export function workerSendBlock(
   ticket: Ticket,
   recipient: TicketRecipient,
-): "missing" | "ticket-stopping" | "worker-stopping" | "worker-ended" | undefined {
+):
+  | "missing"
+  | "ticket-closed"
+  | "ticket-stopping"
+  | "worker-stopping"
+  | "worker-ended"
+  | undefined {
   if (recipient.kind === "router") return undefined;
   const selected = selectedTicketWorker(ticket.workers, recipient);
   if (recipient.kind === "worker" && !selected) return "missing";
   if (ticket.status === "stopping") return "ticket-stopping";
+  if (isClosedTicket(ticket)) return "ticket-closed";
   if (selected?.status === "stopping") return "worker-stopping";
   return selected && selected.status !== "running" ? "worker-ended" : undefined;
 }

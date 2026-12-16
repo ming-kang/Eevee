@@ -58,14 +58,19 @@ test("explicit reviews bind saved runs through real Router ask_user and fresh Wo
     if (last?.role === "user" && text.includes("review historical")) {
       return reply(
         [
-          call("ask_user", { summary: "Approve run 1", ticketId, reportRun: 1 }),
+          call("ask_user", {
+            kind: "review",
+            summary: "Approve Edge",
+            ticketId,
+            reportId: "R-00001",
+          }),
           call("ask_user", {
             kind: "question",
             ticketId,
             questions: [{ question: "Proceed?" }],
-            reportRun: 1,
+            reportId: "R-00001",
           }),
-          call("ask_user", { kind: "failure", ticketId, message: "Bad", reportRun: 1 }),
+          call("ask_user", { kind: "failure", ticketId, message: "Bad", reportId: "R-00001" }),
         ],
         { stopReason: "toolUse" },
       );
@@ -106,7 +111,7 @@ test("explicit reviews bind saved runs through real Router ask_user and fresh Wo
   const dismissNotice = await userNotice(p, "The user dismissed your review request");
   assert.ok(dismissNotice);
   assert.match(dismissNotice, new RegExp(`Ticket ${a.id}`));
-  assert.match(dismissNotice, /run 2/);
+  assert.match(dismissNotice, /R-00002/);
   const a3Run = await p.tickets.send(a.id, { kind: "start", title: "Follow-up A3" }, "A3.");
   assert.equal(a3Run.run, 3);
   assert.notEqual(a3Run.conversationId, a.conversationId);
@@ -115,18 +120,18 @@ test("explicit reviews bind saved runs through real Router ask_user and fresh Wo
   await quiet(p, "A3");
   await p.router.send("review historical");
   await waitFor(
-    async () => (await reviewBySummary(p, "Approve run 1")) !== undefined,
+    async () => (await reviewBySummary(p, "Approve Edge")) !== undefined,
     "historical review",
   );
   await quiet(p, "Router idle");
-  const history = await reviewBySummary(p, "Approve run 1");
+  const history = await reviewBySummary(p, "Approve Edge");
   assert.ok(history?.payload.kind === "review");
   assert.equal(history.ticketId, a.id);
   assert.equal(history.payload.reportRun, 1);
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
-  assert.ok(opening.includes(`${history.id} review about ${a.id} (run 1)`));
-  assert.ok(opening.includes(`${b2.id} review about ${a.id} (run 2)`));
-  assert.ok(opening.includes(`${a1.id} review about ${a.id} (run 1)`));
+  assert.ok(opening.includes(`${history.id} review about ${a.id} (R-00001)`));
+  assert.ok(opening.includes(`${b2.id} review about ${a.id} (R-00002)`));
+  assert.ok(opening.includes(`${a1.id} review about ${a.id} (R-00001)`));
   const askUser = (await routerMessages(p))
     .filter((message) => message.role === "toolResult")
     .filter((message) => message.toolName === "ask_user");
@@ -134,10 +139,10 @@ test("explicit reviews bind saved runs through real Router ask_user and fresh Wo
   const created = askUser.find((message) => !message.isError);
   assert.equal(askUser.length, 3);
   assert.equal(errors.length, 2);
-  assert.ok(errors.every((message) => messageText(message).includes("reportRun is only valid")));
+  assert.ok(errors.every((message) => messageText(message).includes("reportId is only valid")));
   assert.ok(created);
   assert.match(messageText(created), new RegExp(`Ticket ${a.id}`));
-  assert.match(messageText(created), /run 1/);
+  assert.match(messageText(created), /R-00001/);
   const a3 = await p.inbox.create(review(a.id, "Review A3", 3));
   const a4Run = await p.tickets.send(a.id, { kind: "start", title: "Follow-up A4" }, "A4.");
   assert.equal(a4Run.run, 4);
@@ -150,7 +155,7 @@ test("explicit reviews bind saved runs through real Router ask_user and fresh Wo
   const answerNotice = await userNotice(p, "Approved.");
   assert.ok(answerNotice);
   assert.match(answerNotice, new RegExp(`Ticket ${a.id}`));
-  assert.match(answerNotice, /run 1/);
+  assert.match(answerNotice, /R-00001/);
   assert.equal((await p.tickets.result(a.id, a4Run.run)).text, "Report A4.");
   await p.tickets.update(a.id, { status: "stopped", allWorkers: true });
   const closeIds = [history.id, b2.id, whole.id, ask.id, accepted.id, dismissed.id];
@@ -189,7 +194,7 @@ test("review reportRun validates saved readable reports without dangling Inbox e
       return reply("Held.");
     }
     if (last?.role === "user" && text.endsWith("blocked."))
-      return reply([call("ticket", { action: "update", outcome: "blocked" })], {
+      return reply([call("ticket", { action: "outcome", value: "blocked" })], {
         stopReason: "toolUse",
       });
     if (last?.role === "user" && text.endsWith("success.")) return reply("Delivered.");
@@ -255,8 +260,8 @@ test("review reportRun validates saved readable reports without dangling Inbox e
       /only valid for review/,
     ],
     [review("tk-missing", "Unknown Ticket", 1), /Unknown Ticket tk-missing/],
-    [review(good.id, "Missing run", 99), /Unknown run 99/],
-    [review(good.id, "Wrong Ticket", 2), /Unknown run 2/],
+    [review(good.id, "Missing run", 99), /Unknown report R-00099/],
+    [review(good.id, "Wrong Ticket", 2), /Unknown report R-00002/],
     [review(failed.id, "Failed run", 1), /ended failed/],
     [review(stopped.id, "Stopped run", 1), /ended stopped/],
     [review(unreadable.id, "Unreadable report", 1), /unavailable/],

@@ -462,8 +462,8 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
       return fauxAssistantMessage(
         [
           fauxToolCall("ticket", {
-            action: "update",
-            progress: "Checked primary and secondary folders.",
+            action: "progress",
+            text: "Checked primary and secondary folders.",
           }),
         ],
         { stopReason: "toolUse" },
@@ -743,10 +743,10 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
         return fauxAssistantMessage(
           [
             fauxToolCall("ticket", {
-              action: "update",
-              progress: text.includes("second") ? "Needing credentials" : "Waiting for API key",
-              outcome: "blocked",
+              action: "progress",
+              text: text.includes("second") ? "Needing credentials" : "Waiting for API key",
             }),
+            fauxToolCall("ticket", { action: "outcome", value: "blocked" }),
           ],
           { stopReason: "toolUse" },
         );

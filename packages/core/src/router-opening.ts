@@ -1,8 +1,9 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { runningTasksNote } from "@eevee/agent";
-import type { TicketStatus } from "@eevee/protocol";
-import { type InboxItem, readInboxItems } from "./docs.ts";
+import { formatReportId, type TicketStatus } from "@eevee/protocol";
+import { readInboxItems } from "./docs.ts";
+import { inboxSubject } from "./inbox-ops.ts";
 import { workerReportSpec } from "./router-tickets.ts";
 import { listStoredTickets } from "./ticket-ops.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
@@ -22,13 +23,6 @@ const clip = (text: string): string => {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > MAX_SUBJECT_CHARS ? `${line.slice(0, MAX_SUBJECT_CHARS - 1)}…` : line;
 };
-
-function inboxSubject(item: InboxItem): string {
-  const { payload } = item;
-  if (payload.kind === "question")
-    return payload.items.map((question) => question.question).join(" / ");
-  return payload.kind === "review" ? payload.summary : payload.message;
-}
 
 export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
   const [tickets, pending, tasks] = await Promise.all([
@@ -60,11 +54,14 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
           continue;
         }
         lines.push(
-          `  Worker ${worker.conversationId} (run ${worker.n}, ${worker.status}): ${clip(worker.title)}${workerReportSpec(worker, ticket.specVersion)}`,
+          `  Worker ${worker.conversationId} (${worker.status}${worker.reportSpecVersion ? `, ${formatReportId(worker.n)}` : ""}): ${clip(worker.title)}${workerReportSpec(worker, ticket.specVersion)}`,
         );
         if (hasActiveRun(worker) && worker.progress) lines.push(`    ${clip(worker.progress)}`);
       }
-      if (omitted) lines.push(`  ${omitted} earlier Workers omitted; use ticket read for history.`);
+      if (omitted)
+        lines.push(
+          `  ${omitted} earlier Workers omitted; use ticket read for current work or report list for history.`,
+        );
     }
   }
   if (pending.length === 0) lines.push("Pending Inbox: none");
@@ -74,9 +71,9 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
       const about = item.ticketId === undefined ? "" : ` about ${item.ticketId}`;
       const run =
         item.payload.kind === "review" && item.payload.reportRun
-          ? ` (run ${item.payload.reportRun})`
+          ? ` (${formatReportId(item.payload.reportRun)})`
           : "";
-      lines.push(`- ${item.id} ${item.kind}${about}${run}: ${clip(inboxSubject(item))}`);
+      lines.push(`- ${item.id} ${item.kind}${about}${run}: ${clip(inboxSubject(item.payload))}`);
     }
   }
   if (tasks !== undefined) lines.push(tasks);

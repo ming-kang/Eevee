@@ -29,7 +29,7 @@ function reportBody(ticket: StoredTicket, result: TicketResult): string {
   const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
   const suffix =
     report.length > MAX_REPORT_CHARS
-      ? "\n\n[Truncated; use ticket read with this run number for the full report.]"
+      ? "\n\n[Truncated; use report read with this ticketId and reportId for the full report.]"
       : "";
   const worker = ticket.workers.find((w) => w.conversationId === result.conversationId);
   const current = worker?.n === result.run && result.specVersion === ticket.specVersion;
