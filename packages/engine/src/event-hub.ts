@@ -47,7 +47,14 @@ class ProjectChannel {
 }
 
 function emptyProjectState(projectId: ProjectId): ProjectState {
-  return { projectId, seq: 0, router: { activity: "idle" }, today: [], tickets: [], inbox: [] };
+  return {
+    projectId,
+    seq: 0,
+    router: { activity: "idle" },
+    today: [],
+    tickets: [],
+    questions: [],
+  };
 }
 
 function signature(state: ProjectState): string {

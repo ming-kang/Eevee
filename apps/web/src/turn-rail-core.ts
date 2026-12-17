@@ -10,7 +10,11 @@ export function turnPreviews(items: readonly TranscriptItem[]): TurnPreview[] {
   const turns: TurnPreview[] = [];
   for (const item of items) {
     if (item.kind === "user") {
-      const question = plainText(item.text).slice(0, QUESTION_CHARS);
+      const first = item.annotations?.[0];
+      const question = plainText(item.text.trim() || first?.feedback || first?.excerpt || "").slice(
+        0,
+        QUESTION_CHARS,
+      );
       if (question) turns.push({ key: item.key, question, answer: "" });
       continue;
     }

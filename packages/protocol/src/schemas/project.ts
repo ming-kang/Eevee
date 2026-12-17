@@ -23,7 +23,7 @@ import {
   UsageStateSchema,
 } from "./common.ts";
 import { TicketSummarySchema } from "./events.ts";
-import { InboxItemSchema } from "./inbox.ts";
+import { RouterQuestionSchema } from "./question.ts";
 import { TodaySummarySchema } from "./today.ts";
 
 export const ProjectEnvSchema = unsafe<Record<string, string>>({
@@ -97,7 +97,7 @@ export const ProjectStateSchema = obj({
   router: RouterSummarySchema,
   today: arr(TodaySummarySchema),
   tickets: arr(TicketSummarySchema),
-  inbox: arr(InboxItemSchema),
+  questions: arr(RouterQuestionSchema),
 });
 export type ProjectState = Static<typeof ProjectStateSchema>;
 
@@ -116,7 +116,8 @@ const ProjectActivitySummarySchema = obj({
   projectId: ProjectIdSchema,
   routerActivity: RouterActivitySchema,
   runningTicketCount: int({ minimum: 0 }),
-  pendingInboxCount: int({ minimum: 0 }),
+  pendingQuestionCount: int({ minimum: 0 }),
+  lastDeliveryAt: opt(num()),
   failedCount: int({ minimum: 0 }),
 });
 export type ProjectActivitySummary = Static<typeof ProjectActivitySummarySchema>;

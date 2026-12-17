@@ -2,8 +2,8 @@ import type { Context } from "@earendil-works/chord/context";
 import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { runningTasksNote } from "@eevee/agent";
 import { formatReportId, type TicketStatus } from "@eevee/protocol";
-import { readInboxItems } from "./docs.ts";
-import { inboxSubject } from "./inbox-ops.ts";
+import { readRouterQuestions } from "./docs.ts";
+import { questionSubject } from "./question-ops.ts";
 import { workerReportSpec } from "./router-tickets.ts";
 import { listStoredTickets } from "./ticket-ops.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
@@ -27,7 +27,7 @@ const clip = (text: string): string => {
 export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
   const [tickets, pending, tasks] = await Promise.all([
     listStoredTickets(reader, context),
-    readInboxItems(reader, context, "pending"),
+    readRouterQuestions(reader, context, "pending"),
     runningTasksNote(reader, ROOT_CONVERSATION_ID, context),
   ]);
   const open = tickets.filter((ticket) => OPEN_TICKET_STATUSES.has(ticket.status));
@@ -64,16 +64,12 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
         );
     }
   }
-  if (pending.length === 0) lines.push("Pending Inbox: none");
+  if (pending.length === 0) lines.push("Pending questions: none");
   else {
-    lines.push("Pending Inbox:");
+    lines.push("Pending questions:");
     for (const item of pending) {
       const about = item.ticketId === undefined ? "" : ` about ${item.ticketId}`;
-      const run =
-        item.payload.kind === "review" && item.payload.reportRun
-          ? ` (${formatReportId(item.payload.reportRun)})`
-          : "";
-      lines.push(`- ${item.id} ${item.kind}${about}${run}: ${clip(inboxSubject(item.payload))}`);
+      lines.push(`- ${item.id}${about}: ${clip(questionSubject(item))}`);
     }
   }
   if (tasks !== undefined) lines.push(tasks);

@@ -3,17 +3,15 @@ import {
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
-  type InboxItem,
   type ParsedConversationLive,
   parseNoticeData,
   REPLY_RECOVERY_ENTRY_KIND,
   ROUTER_MESSAGE_PREFIX,
-  type TicketReportNoticeData,
+  type RouterQuestion,
 } from "@eevee/protocol";
-import { type InboxNotice, inboxNoticeOf } from "./inbox-notice.ts";
 import { parseUserReferences, type UserReference } from "./message-references.ts";
-
 import { isConversationBlobUrl } from "./preview.ts";
+import { type Annotation, splitAnnotations } from "./quote.ts";
 import { settledTps } from "./tps.ts";
 import { asRecord, toolAction, toolDiff, toolInProgress, toolSummary } from "./transcript-tools.ts";
 
@@ -71,13 +69,11 @@ export type Prose = {
   at?: number;
   images?: TranscriptUserImages;
   references?: UserReference[];
+  annotations?: Annotation[];
   streaming?: boolean;
   model?: string;
   durationMs?: number;
-  ticketId?: string;
-  reports?: TicketReportNoticeData[];
-  inbox?: InboxNotice;
-  inboxId?: string;
+  questionId?: string;
   taskId?: string;
   from?: "router" | "worker";
   thinking?: string;
@@ -92,8 +88,8 @@ type Compaction = { kind: "compaction"; key: string; text: string; delta?: numbe
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
 type TranscriptUserImages = { mimeType: string; index: number; data?: string; blobUrl?: string }[];
 
-export type Decision = { kind: "decision"; key: string; item: InboxItem };
-export type TranscriptItem = Worked | Prose | Compaction | DateAnchor | Decision;
+export type QuestionRow = { kind: "question"; key: string; item: RouterQuestion; text: string };
+export type TranscriptItem = Worked | Prose | Compaction | DateAnchor | QuestionRow;
 type Live = Pick<
   ParsedConversationLive,
   "busy" | "partialText" | "partialToolCalls" | "activeTools"
@@ -353,36 +349,47 @@ function reduceMessagesSlice(
         });
       }
     } else if (notice) {
+      finishGroup(false);
+      turnStartedAt = at;
+      lastActivityAt = at;
       if (text.trim()) {
+        const raw = asRecord(data);
         const noticeData = kind === "eevee.notice" ? parseNoticeData(data) : undefined;
+        const questionId =
+          raw.type === "question_answered" && typeof raw.questionId === "string"
+            ? raw.questionId
+            : undefined;
         if (noticeData?.type === "ticket_message") {
           items.push({
             kind: "notice",
             key,
             from: "worker",
-            ticketId: noticeData.ticketId,
             text: noticeData.body,
             ...(at !== undefined ? { at } : {}),
           });
-          continue;
+        } else {
+          const { taskId } = raw;
+          items.push({
+            kind: "notice",
+            key,
+            text,
+            ...(at !== undefined ? { at } : {}),
+            ...(questionId ? { questionId } : {}),
+            ...(kind === "eevee.task-notification" && typeof taskId === "string" && taskId
+              ? { taskId }
+              : {}),
+          });
         }
-        const { taskId } = asRecord(data);
-        const reports = noticeData?.type === "ticket_reports" ? noticeData.reports : undefined;
-        const single = reports?.length === 1 ? reports[0] : undefined;
-        const inbox = inboxNoticeOf(noticeData);
-        items.push({
-          kind: "notice",
-          key,
-          text,
-          ...(at !== undefined ? { at } : {}),
-          ...(single ? { ticketId: single.ticketId } : {}),
-          ...(reports ? { reports } : {}),
-          ...(inbox ? { inbox } : {}),
-          ...(noticeData && "inboxId" in noticeData ? { inboxId: noticeData.inboxId } : {}),
-          ...(kind === "eevee.task-notification" && typeof taskId === "string" && taskId
-            ? { taskId }
-            : {}),
-        });
+      } else if (asRecord(data).type === "question_answered") {
+        const questionId = asRecord(data).questionId;
+        if (typeof questionId === "string")
+          items.push({
+            kind: "notice",
+            key,
+            text,
+            questionId,
+            ...(at !== undefined ? { at } : {}),
+          });
       }
     } else if (message.role === "user") {
       finishGroup(false);
@@ -398,12 +405,14 @@ function reduceMessagesSlice(
               : [];
           })
         : [];
-      const user = parseUserReferences(text);
-      if (user.text.trim() || user.references.length || images.length)
+      const { body, annotations } = splitAnnotations(text);
+      const user = parseUserReferences(body);
+      if (user.text.trim() || user.references.length || images.length || annotations.length)
         items.push({
           kind: "user",
           key,
           text: user.text,
+          ...(annotations.length ? { annotations } : {}),
           ...(user.references.length ? { references: user.references } : {}),
           ...(at !== undefined ? { at } : {}),
           ...(images.length ? { images } : {}),
@@ -757,6 +766,46 @@ export function splitLiveTranscript(
 export function reduceTranscript(entries: readonly EntryRecordPayload[], live?: Live) {
   const { prefix, tail } = splitLiveTranscript(reduceSettledTranscript(entries), live);
   return tail.length ? [...prefix, ...tail] : prefix;
+}
+
+export type TurnOrigin = "user" | "background";
+
+export function silenceBackgroundCoordination(
+  items: readonly TranscriptItem[],
+  initial?: TurnOrigin,
+): readonly TranscriptItem[] {
+  let background = initial === "background";
+  const result: TranscriptItem[] = [];
+  for (const item of items) {
+    if (item.kind === "notice") {
+      background = true;
+      continue;
+    }
+    if (item.kind === "user") background = false;
+    if (item.kind === "worked") {
+      if (!background) {
+        const steps = item.steps.filter(
+          (step) => step.kind === "thought" || step.name !== "end_turn" || step.status === "failed",
+        );
+        if (steps.some((step) => step.kind !== "thought"))
+          result.push({ ...item, steps, autoOpen: false, liveThinking: undefined });
+      }
+      if (item.liveThinking) result.push(streamingThought(item.liveThinking, item.live));
+      continue;
+    }
+    if (background && item.kind === "assistant" && !item.text.trim() && !item.streaming) continue;
+    result.push(item);
+  }
+  return result;
+}
+
+export function turnOriginAfter(items: readonly TranscriptItem[]): TurnOrigin | undefined {
+  let origin: TurnOrigin | undefined;
+  for (const item of items) {
+    if (item.kind === "user") origin = "user";
+    else if (item.kind === "notice") origin = "background";
+  }
+  return origin;
 }
 
 function usageTokens(

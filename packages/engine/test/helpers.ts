@@ -17,6 +17,14 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
+import type { ProjectHandle } from "@eevee/core";
+import type {
+  CreateTicketRequest,
+  SendTicketResponse,
+  Ticket,
+  UpdateTicketRequest,
+  WorkerTarget,
+} from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
 import {
   type ForegroundEngineHandle,
@@ -31,6 +39,31 @@ export function apiError(status: number, code?: string): (error: unknown) => boo
     error instanceof EeveeApiError &&
     error.status === status &&
     (code === undefined || error.error.code === code);
+}
+
+export type RouterWorkFixture = {
+  readonly handle: ProjectHandle;
+  create(input: CreateTicketRequest): Promise<Ticket>;
+  update(ticketId: string, input: UpdateTicketRequest): Promise<Ticket>;
+  send(ticketId: string, target: WorkerTarget, content: string): Promise<SendTicketResponse>;
+};
+
+let nextRouterTaskId = 1_000_000;
+
+export async function createRouterWork(
+  engine: { openProject(projectId: string): Promise<ProjectHandle> },
+  projectId: string,
+): Promise<RouterWorkFixture> {
+  const handle = await engine.openProject(projectId);
+  return {
+    handle,
+    create: (input) => handle.router.work.create(input),
+    update: (ticketId, input) => handle.router.work.update(ticketId, input),
+    send: (ticketId, target, content) => {
+      const taskId = nextRouterTaskId++;
+      return handle.router.work.send(ticketId, target, content, `test-call-${taskId}`, taskId);
+    },
+  };
 }
 
 export function messageText(message: Message): string {

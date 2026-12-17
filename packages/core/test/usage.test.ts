@@ -15,12 +15,14 @@ import {
 } from "@earendil-works/pi-durable";
 import { CompactionUsageDoc, DailyUsageDoc, projectDailyUsage } from "../src/index.ts";
 import {
+  compactTicketWorker,
   conversationEntries,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
   messageText,
   openTestProject,
+  routerSendTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -104,8 +106,8 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
       ticketTotals.totalTokens,
     );
 
-    const compacted = await fixture.project.tickets.compact(started.id, started.conversationId);
-    assert.equal(compacted.compacted, true);
+    const compacted = await compactTicketWorker(fixture.project, started.conversationId);
+    assert.equal(compacted, true);
     await workerConversation.waitForIdle(BACKGROUND_CONTEXT);
 
     const usageAfter = await fixture.project.usage();
@@ -308,11 +310,11 @@ test("one Ticket aggregates usage from every Worker without double counting dail
     const p = fixture.project;
     const a = await startTicket(p, { title: "Two usage Workers", prompt: "A1" });
     await waitFor(() => isProjectQuiet(p), "first Worker usage turn");
-    const b = await p.tickets.send(a.id, { kind: "start", title: "Usage accounting" }, "B2");
+    const b = await routerSendTicket(p, a.id, { kind: "start", title: "Usage accounting" }, "B2");
     assert.notEqual(b.conversationId, a.conversationId);
     assert.equal(b.run, 2);
     await waitFor(() => isProjectQuiet(p), "second Worker usage turn");
-    const c = await p.tickets.send(a.id, { kind: "start", title: "Follow-up usage" }, "C3");
+    const c = await routerSendTicket(p, a.id, { kind: "start", title: "Follow-up usage" }, "C3");
     assert.notEqual(c.conversationId, a.conversationId);
     assert.notEqual(c.conversationId, b.conversationId);
     assert.equal(c.run, 3);

@@ -5,8 +5,8 @@ import {
   type TicketSummary,
   type TicketWorkerProgress,
 } from "./schemas/events.ts";
-import type { InboxItem } from "./schemas/inbox.ts";
 import type { ProjectState } from "./schemas/project.ts";
+import type { RouterQuestion } from "./schemas/question.ts";
 import type { Ticket, TicketWorker } from "./schemas/ticket.ts";
 import type { TodaySummary } from "./schemas/today.ts";
 
@@ -46,6 +46,7 @@ export function summarizeWorkerProgress(
         conversationId: worker.conversationId,
         run: worker.n,
         title: worker.title,
+        ...(worker.phase && { phase: worker.phase }),
         ...(progress === undefined ? {} : { progress }),
       };
     });
@@ -83,10 +84,13 @@ function compareDatesDesc(a: TodaySummary, b: TodaySummary): number {
   return a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
 }
 
-function upsertInbox(inbox: readonly InboxItem[], item: InboxItem): InboxItem[] {
-  const index = inbox.findIndex((existing) => existing.id === item.id);
-  if (index === -1) return [...inbox, item];
-  return inbox.map((existing, at) => (at === index ? item : existing));
+function upsertQuestion(
+  questions: readonly RouterQuestion[],
+  item: RouterQuestion,
+): RouterQuestion[] {
+  const index = questions.findIndex((existing) => existing.id === item.id);
+  if (index === -1) return [...questions, item];
+  return questions.map((existing, at) => (at === index ? item : existing));
 }
 
 function withoutKey<T extends object, K extends keyof T>(value: T, key: K): T {
@@ -141,7 +145,7 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
           );
           next.workerProgress = sortWorkerProgress([
             ...others,
-            { conversationId, run, title: data.workerTitle },
+            { conversationId, run, title: data.workerTitle, phase: "queued" },
           ]);
         }
       } else if (data.to !== "running" && data.to !== "stopping") {
@@ -152,6 +156,24 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
     case "ticket.seen":
       next = { ...next, failedTasks: 0 };
       break;
+    case "run.started":
+    case "run.queued":
+    case "run.waiting":
+    case "run.steered": {
+      if (!ticket.workerProgress) break;
+      next = {
+        ...next,
+        workerProgress: ticket.workerProgress.map((entry) => {
+          if (entry.run !== event.run || entry.conversationId !== event.conversationId)
+            return entry;
+          if (event.type === "run.queued") return { ...entry, phase: "queued" };
+          if (event.type === "run.waiting") return { ...entry, phase: "waiting" };
+          if (event.type === "run.steered" && entry.phase !== "waiting") return entry;
+          return withoutKey(entry, "phase");
+        }),
+      };
+      break;
+    }
     case "progress.set": {
       if (!next.workerProgress) break;
       const progress = progressSummary(event.data.text);
@@ -236,9 +258,9 @@ export function applyEvent(state: ProjectState, event: EeveeEvent): ProjectState
         ...next,
         tickets: next.tickets.filter((ticket) => ticket.id !== event.data.ticketId),
       };
-    case "inbox.created":
-    case "inbox.resolved":
-      next = { ...next, inbox: upsertInbox(next.inbox, event.data.item) };
+    case "question.created":
+    case "question.resolved":
+      next = { ...next, questions: upsertQuestion(next.questions, event.data.item) };
       break;
     case "today.changed": {
       const summary: TodaySummary = {

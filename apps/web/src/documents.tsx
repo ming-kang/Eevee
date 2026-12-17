@@ -33,7 +33,12 @@ import {
 } from "react";
 import { api, useAction, useQuery, workspaceFetch } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
-import { selectedSource } from "./document-quote.ts";
+import {
+  type FileFocus,
+  fileFocusMatchesFile,
+  resolveFileFocus,
+  selectedSource,
+} from "./document-quote.ts";
 import {
   closeDocumentTab,
   type DocumentTab,
@@ -56,7 +61,7 @@ import {
   workspaceServeUrl,
   workspaceUrl,
 } from "./preview.ts";
-import { anchoredQuote } from "./quote.ts";
+import type { Quote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
@@ -159,13 +164,15 @@ const DiffView = memo(function DiffView({
   revision,
   quotePath,
   quote,
+  focus,
 }: {
   projectId: string;
   workspace: number;
   relPath: string;
   revision: number;
   quotePath: string;
-  quote?: (text: string) => void;
+  quote?: Quote;
+  focus?: FileFocus;
 }) {
   const { t } = useI18n();
   const loadDiff = useCallback(
@@ -188,6 +195,7 @@ const DiffView = memo(function DiffView({
           data={diffResult.data}
           quotePath={quotePath}
           quote={quote}
+          focus={focus}
         />
       </Suspense>
     </PreviewBoundary>
@@ -203,6 +211,7 @@ const FilePreview = memo(function FilePreview({
   onGitRefresh,
   onDirty,
   quote,
+  focus,
 }: {
   projectId: string;
   file: WorkspaceFile;
@@ -211,7 +220,8 @@ const FilePreview = memo(function FilePreview({
   gitStatus?: GitFileStatusCode;
   onGitRefresh?: () => void;
   onDirty: (id: string, dirty: boolean) => void;
-  quote?: (text: string) => void;
+  quote?: Quote;
+  focus?: FileFocus;
 }) {
   const { t } = useI18n();
   const scope = useRef<HTMLElement>(null);
@@ -251,6 +261,20 @@ const FilePreview = memo(function FilePreview({
     return () => onDirty(id, false);
   }, [dirty, id, onDirty]);
   useDirtyWarning(dirty);
+  const appliedHeadFocus = useRef<string | undefined>(undefined);
+  const focusStart = focus?.start;
+  const focusEnd = focus?.end;
+  const focusExcerpt = focus?.excerpt;
+  const focusRevision = focus?.revision;
+  useEffect(() => {
+    if (!focus || focusRevision !== "HEAD") return;
+    if (!gitStatus) return;
+    const key = `${focus.workspace}:${focus.path}:${focusStart ?? ""}-${focusEnd ?? ""}:${focusExcerpt ?? ""}`;
+    if (appliedHeadFocus.current === key) return;
+    appliedHeadFocus.current = key;
+    if (dirty || gitStatus === "D") return;
+    setDiffMode(true);
+  }, [dirty, focus, focusEnd, focusExcerpt, focusRevision, focusStart, gitStatus]);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1600);
@@ -286,6 +310,89 @@ const FilePreview = memo(function FilePreview({
     [textKind, tooLarge, url],
   );
   const result = useQuery(load, revision, textKind && !tooLarge);
+  const focusContent = draft ? draft.content : result.data?.content;
+  const focusResolution = useMemo(() => {
+    if (!focus || focusRevision === "HEAD" || showDiff || focusContent === undefined) {
+      return undefined;
+    }
+    return resolveFileFocus(focusContent, {
+      start: focusStart,
+      end: focusEnd,
+      excerpt: focusExcerpt,
+    });
+  }, [focus, focusContent, focusEnd, focusExcerpt, focusRevision, focusStart, showDiff]);
+  const focusRange =
+    focusResolution?.kind === "match"
+      ? { start: focusResolution.start, end: focusResolution.end }
+      : undefined;
+  const focusHasTarget =
+    focus !== undefined &&
+    (focusStart !== undefined || focusEnd !== undefined || (focusExcerpt?.trim() ?? "") !== "");
+  const deliveryNotice =
+    focus?.deliveredAt === undefined
+      ? undefined
+      : dirty || (result.data?.mtimeMs !== undefined && result.data.mtimeMs > focus.deliveredAt)
+        ? t("File modified after delivery. Showing the current version.")
+        : !textKind || result.data?.mtimeMs === undefined
+          ? t("Current workspace file, not a snapshot.")
+          : undefined;
+  const focusNotice =
+    deliveryNotice ??
+    (focus === undefined
+      ? undefined
+      : focusRevision === "HEAD"
+        ? dirty || !gitStatus
+          ? t("Quoted source is unavailable")
+          : undefined
+        : showDiff
+          ? undefined
+          : focusResolution?.kind === "changed"
+            ? t("Quoted source is unavailable")
+            : focusHasTarget && (tooLarge || !textKind)
+              ? t("Quoted source is unavailable")
+              : undefined);
+  useEffect(() => {
+    if (
+      !focus ||
+      showDiff ||
+      draft ||
+      (kind !== "markdown" && kind !== "table") ||
+      focusResolution?.kind !== "match" ||
+      focusContent === undefined
+    ) {
+      return;
+    }
+    const excerptText = focusContent
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .slice(focusResolution.start - 1, focusResolution.end)
+      .join("\n");
+    const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
+    const full = collapse(excerptText);
+    const firstLine = excerptText.split("\n").map(collapse).find(Boolean) ?? full;
+    const candidates = scope.current?.querySelectorAll(
+      "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th",
+    );
+    if (!candidates) return;
+    let element: Element | undefined;
+    if (full) {
+      for (const candidate of candidates) {
+        if (collapse(candidate.textContent ?? "").includes(full)) {
+          element = candidate;
+          break;
+        }
+      }
+    }
+    if (!element && firstLine) {
+      for (const candidate of candidates) {
+        if (collapse(candidate.textContent ?? "").includes(firstLine)) {
+          element = candidate;
+          break;
+        }
+      }
+    }
+    element?.scrollIntoView({ block: "nearest" });
+  }, [draft, focus, focusContent, focusResolution, kind, showDiff]);
   const refreshing =
     revision > 0 &&
     (media ? loadedMedia !== revision : textKind && !result.error && result.data === undefined);
@@ -413,6 +520,11 @@ const FilePreview = memo(function FilePreview({
           <Download />
         </a>
       </header>
+      {focusNotice && (
+        <div className="file-diff-banner" role="status">
+          {focusNotice}
+        </div>
+      )}
       {!showDiff && kind === "html" && (
         <div className="html-preview-modes">
           <button
@@ -469,6 +581,7 @@ const FilePreview = memo(function FilePreview({
           revision={revision}
           quotePath={file.label || file.path}
           quote={quote}
+          focus={focus}
         />
       ) : (
         <>
@@ -528,6 +641,7 @@ const FilePreview = memo(function FilePreview({
                 label={t("Edit file")}
                 disabled={write.busy}
                 language={languageFor(file.name)}
+                reveal={focusRange}
               />
             </Suspense>
           ) : (
@@ -559,6 +673,7 @@ const FilePreview = memo(function FilePreview({
                     content={result.data.content}
                     quotePath={file.label || file.path}
                     quote={quote}
+                    focusRange={focusRange}
                   />
                 </Suspense>
               </PreviewBoundary>
@@ -572,14 +687,14 @@ const FilePreview = memo(function FilePreview({
           quote={quote}
           format={(range, text) => {
             const { text: source, start, end } = selectedSource(range, text);
-            return anchoredQuote(
-              {
+            return {
+              text: source,
+              source: {
                 kind: "file",
                 path: file.label || file.path,
                 ...(start === undefined ? {} : { start, end }),
               },
-              source,
-            );
+            };
           }}
         />
       )}
@@ -593,12 +708,14 @@ export function Documents({
   setDocuments,
   active = true,
   quote,
+  fileFocus,
 }: {
   project: ProjectSummary;
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
   active?: boolean;
-  quote?: (text: string) => void;
+  quote?: Quote;
+  fileFocus?: FileFocus;
 }) {
   const { t } = useI18n();
   const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
@@ -784,6 +901,7 @@ export function Documents({
                 onGitRefresh={wsGit?.isGitRepo ? refreshGit : undefined}
                 onDirty={onDirty}
                 quote={quote}
+                focus={fileFocus && fileFocusMatchesFile(fileFocus, file) ? fileFocus : undefined}
               />
             </PanelBoundary>
           </div>

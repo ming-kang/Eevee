@@ -1,35 +1,17 @@
-import type { UserMessage } from "@earendil-works/pi-ai";
-import {
-  type ConversationHandle,
-  type InputSubmissionDraft,
-  type Tx,
-  UserEntry,
-} from "@earendil-works/pi-durable";
-import { type InputMode, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
-import { ROUTER_MESSAGE_ENTRY_KIND, type WorkerInput, type WorkerRunState } from "./docs.ts";
+import type { ConversationHandle, InputSubmissionDraft, Tx } from "@earendil-works/pi-durable";
+import { ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
+import { ROUTER_MESSAGE_ENTRY_KIND, type WorkerRunState } from "./docs.ts";
 
 export const SPEC_CHANGED_NOTE =
   "The Ticket's spec or to-dos changed since you last read it. Run ticket read before continuing.";
 
-export function workerInput(
-  { from, content }: WorkerInput,
-  context?: string,
-  mode: InputMode = "steer",
-): InputSubmissionDraft {
-  const prefix =
-    (from === "router" ? ROUTER_MESSAGE_PREFIX : "") + (context ? `${context}\n\n` : "");
+export function workerInput(text: string, context?: string) {
   return {
     type: "input",
-    whenBusy: mode,
-    content: !prefix
-      ? content
-      : typeof content === "string"
-        ? prefix + content
-        : [{ type: "text", text: prefix.trimEnd() }, ...content],
-    ...(from === "router"
-      ? { entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } } }
-      : {}),
-  };
+    whenBusy: "steer",
+    content: ROUTER_MESSAGE_PREFIX + (context ? `${context}\n\n` : "") + text,
+    entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } },
+  } satisfies InputSubmissionDraft;
 }
 
 export async function admitWorkerInputs(
@@ -42,11 +24,12 @@ export async function admitWorkerInputs(
   if (!first) throw new Error("Cannot admit an empty Ticket queue.");
   await conversation.admit(tx, workerInput(first, context));
   // Durable admits once per commit; append the rest to the same opening turn.
-  for (const input of rest) {
-    const { entry, content } = workerInput(input);
-    const model: UserMessage[] = [{ role: "user", content, timestamp: Date.now() }];
-    if (entry) await tx.appendEntry(conversation.id, { ...entry, model });
-    else await tx.appendEntry(UserEntry, conversation.id, { model });
+  for (const text of rest) {
+    const { entry, content } = workerInput(text);
+    await tx.appendEntry(conversation.id, {
+      ...entry,
+      model: [{ role: "user", content, timestamp: Date.now() }],
+    });
   }
   delete state.pendingPrompt;
   delete state.queueSeq;

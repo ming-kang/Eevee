@@ -1,40 +1,32 @@
 import {
   type ConversationViewPayload,
-  type InboxItem,
   type ProjectSummary,
   parseConversationView,
   type QueuedConversationInput,
   type RestoreRouterInputsResponse,
+  type RouterQuestion,
   type TicketSummary as Ticket,
 } from "@eevee/protocol";
-import { ArrowUp, ChevronRight, Clock, Pencil, Square, X } from "lucide-react";
-import {
-  memo,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { ChevronRight, Clock, Pencil, Square, X } from "lucide-react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
-import { type BoardSelection, ticketNoticeSelection } from "./board.ts";
 import { isStopShortcut } from "./composer-gates.ts";
+import { pendingUserInputs, queuedRowText } from "./composer-queue.ts";
+import { Transcript, useConversation } from "./conversation.tsx";
 import {
-  joinedRestoredText,
-  pendingUserInputs,
-  queuedRowText,
-  restoreQueuedText,
-} from "./composer-queue.ts";
-import { type TicketNoticeResolver, Transcript, useConversation } from "./conversation.tsx";
-import { type Draft, draftMessage, hasDraft, routerDraftKey } from "./drafts.ts";
+  editQueuedDraft,
+  emptyDraft,
+  leaveDraft,
+  restoreInputs,
+  routerDraftKey,
+} from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import { plainText } from "./markdown-text.ts";
 import { loadAvailableModels, MessageComposer } from "./message-composer.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
-import type { QuoteAnchor } from "./quote.ts";
+import type { MessageFocus, Quote, QuoteAnchor } from "./quote.ts";
 import { RouterTaskStrip } from "./router-tasks.tsx";
 import { showToast } from "./toast.tsx";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
@@ -112,7 +104,6 @@ const RouterComposer = memo(function RouterComposer({
   onWithdrawQueued,
   view,
   hidden,
-  quoteRequest,
   textarea,
   stop,
   stopping,
@@ -127,7 +118,6 @@ const RouterComposer = memo(function RouterComposer({
   onWithdrawQueued: (id: number) => Promise<RestoreRouterInputsResponse["restored"] | undefined>;
   view?: ConversationViewPayload;
   hidden: boolean;
-  quoteRequest?: { text: string };
   textarea: React.RefObject<HTMLTextAreaElement | null>;
   stop?: () => void;
   stopping: boolean;
@@ -138,72 +128,30 @@ const RouterComposer = memo(function RouterComposer({
   const { t } = useI18n();
   const input = useDraft(routerDraftKey(projectId));
   const { store, busy } = input;
-  const picker = useAction();
-  const handledQuote = useRef(quoteRequest);
-  useLayoutEffect(() => {
-    if (!quoteRequest || hidden || busy || handledQuote.current === quoteRequest) return;
-    handledQuote.current = quoteRequest;
-    const excerpt = quoteRequest.text.trim();
-    if (!excerpt) return;
-    store.change((current) => ({
-      ...current,
-      quote: { text: excerpt },
-    }));
-    textarea.current?.focus();
-  }, [quoteRequest, store, busy, hidden, textarea]);
   const [queueOpen, setQueueOpen] = useState(true);
-  const [editing, setEditing] = useState(false);
-  const [detached, setDetached] = useState<Draft[]>([]);
-  const stash = useRef<Draft | undefined>(undefined);
-  function restoreStash() {
-    const saved = stash.current;
-    stash.current = undefined;
-    setEditing(false);
-    if (saved) store.change(() => saved);
-  }
-
+  const editing = !!input.draft.paused;
+  const detached = input.draft.detached ?? [];
+  const queueLabel = [
+    queued.length ? t("{count} queued messages", { count: queued.length }) : "",
+    detached.length ? t("{count} unsent", { count: detached.length }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   async function editQueued(id: number) {
-    if (busy || queueBusy || stash.current) return;
+    if (busy || queueBusy || editing) return;
     const restored = await onWithdrawQueued(id);
     if (!restored?.length) return;
-    stash.current = store.snapshot().draft;
-    setEditing(true);
-    store.change((current) => ({ ...current, text: joinedRestoredText(restored) }));
+    store.swap((draft) => editQueuedDraft(draft, restoreInputs(emptyDraft(), restored)));
     textarea.current?.focus();
   }
-
-  async function discardQueued(id: number) {
-    if (busy || queueBusy) return;
-    await onWithdrawQueued(id);
-  }
-
   function cancelEdit() {
-    const current = store.snapshot().draft;
-    if (hasDraft(current)) setDetached((rows) => [...rows, current]);
-    restoreStash();
+    store.swap((draft) => leaveDraft(draft, true));
     textarea.current?.focus();
   }
-
   function editDetached(index: number) {
-    if (busy || stash.current) return;
-    const row = detached[index];
-    if (!row) return;
-    stash.current = store.snapshot().draft;
-    setEditing(true);
-    setDetached((rows) => rows.filter((_, i) => i !== index));
-    store.change(() => row);
+    store.swap((draft) => editQueuedDraft(draft, index));
     textarea.current?.focus();
   }
-
-  function sendDetached(index: number) {
-    const row = detached[index];
-    if (!row || busy || queueBusy) return;
-    void picker.run(async () => {
-      await api.sendRouterMessage(projectId, draftMessage(row));
-      setDetached((rows) => rows.filter((_, i) => i !== index));
-    });
-  }
-
   return (
     <MessageComposer
       projectId={projectId}
@@ -212,10 +160,9 @@ const RouterComposer = memo(function RouterComposer({
       view={view}
       tickets={tickets}
       hidden={hidden}
-      disabled={stopping || picker.busy}
+      disabled={stopping || queueBusy}
       blockReason={readiness?.blocksRouter ? readiness.summary : undefined}
       openQuoteAnchor={openQuoteAnchor}
-      onSent={editing ? restoreStash : undefined}
       target={{
         name: "router",
         group: "Router composer",
@@ -243,20 +190,21 @@ const RouterComposer = memo(function RouterComposer({
         </>
       }
     >
-      <ErrorLine message={picker.error} />
       {(queued.length > 0 || detached.length > 0 || editing) && (
         <section className="composer-queue queue-tray" aria-label={t("Pending messages")}>
-          <button
-            type="button"
-            className="queue-tray-toggle"
-            aria-expanded={queueOpen}
-            onClick={() => setQueueOpen((open) => !open)}
-          >
-            <ChevronRight className={queueOpen ? "rotate-90" : undefined} aria-hidden="true" />
-            <Clock aria-hidden="true" />
-            <span>{t("{count} queued messages", { count: queued.length + detached.length })}</span>
-          </button>
-          {queueOpen && (
+          {queueLabel && (
+            <button
+              type="button"
+              className="queue-tray-toggle"
+              aria-expanded={queueOpen}
+              onClick={() => setQueueOpen((open) => !open)}
+            >
+              <ChevronRight className={queueOpen ? "rotate-90" : undefined} aria-hidden="true" />
+              <Clock aria-hidden="true" />
+              <span>{queueLabel}</span>
+            </button>
+          )}
+          {queueOpen && queueLabel && (
             <ul>
               {queued.map((input) => {
                 const label = queuedRowText(input, t("Attachment"));
@@ -281,7 +229,7 @@ const RouterComposer = memo(function RouterComposer({
                       aria-label={t("Remove queued message")}
                       title={t("Remove queued message")}
                       disabled={busy || queueBusy}
-                      onClick={() => void discardQueued(input.id)}
+                      onClick={() => void onWithdrawQueued(input.id)}
                     >
                       <X />
                     </button>
@@ -289,28 +237,19 @@ const RouterComposer = memo(function RouterComposer({
                 );
               })}
               {detached.map((row, index) => {
-                const label = queuedRowText(row, t("Attachment"));
+                const label = row.text || row.annotations?.[0]?.excerpt || t("Attachment");
                 return (
                   // biome-ignore lint/suspicious/noArrayIndexKey: detached rows are plain drafts without ids.
                   <li key={`detached:${index}`}>
+                    <span className="text-subtle">{t("Draft")}</span>
                     <span className="queue-tray-text" title={label}>
                       {label}
                     </span>
                     <button
                       type="button"
                       className="icon queue-tray-action"
-                      aria-label={t("Send message")}
-                      title={t("Send message")}
-                      disabled={busy || queueBusy}
-                      onClick={() => sendDetached(index)}
-                    >
-                      <ArrowUp />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon queue-tray-action"
-                      aria-label={t("Edit queued message")}
-                      title={t("Edit queued message")}
+                      aria-label={t("Edit draft")}
+                      title={t("Edit draft")}
                       disabled={busy || queueBusy || editing}
                       onClick={() => editDetached(index)}
                     >
@@ -322,7 +261,12 @@ const RouterComposer = memo(function RouterComposer({
                       aria-label={t("Dismiss")}
                       title={t("Dismiss")}
                       disabled={busy || queueBusy}
-                      onClick={() => setDetached((rows) => rows.filter((_, i) => i !== index))}
+                      onClick={() =>
+                        store.change((draft) => ({
+                          ...draft,
+                          detached: detached.filter((_, i) => i !== index),
+                        }))
+                      }
                     >
                       <X />
                     </button>
@@ -333,7 +277,7 @@ const RouterComposer = memo(function RouterComposer({
           )}
           {editing && (
             <div className="queue-editing">
-              <span>{t("Editing queued message")}</span>
+              <span>{t("Editing withdrawn message")}</span>
               <button type="button" className="button" disabled={busy} onClick={cancelEdit}>
                 {t("Cancel edit")}
               </button>
@@ -356,13 +300,13 @@ export const Router = memo(function Router({
   enabled = true,
   projectIcon,
   tickets,
-  openBoardItem,
   running,
   failed,
-  inbox,
-  inboxFocus,
+  questions,
+  questionFocus,
+  openQuestion,
+  messageFocus,
   quote,
-  quoteRequest,
   openQuoteAnchor,
   hidden,
   activity,
@@ -376,13 +320,13 @@ export const Router = memo(function Router({
   enabled?: boolean;
   projectIcon?: string;
   tickets: Ticket[];
-  openBoardItem: (selection: BoardSelection) => void;
   running: boolean;
   failed: boolean;
-  inbox: readonly InboxItem[];
-  inboxFocus?: { id: string };
-  quote: (text: string) => void;
-  quoteRequest?: { text: string };
+  questions: readonly RouterQuestion[];
+  questionFocus?: { id: string };
+  openQuestion: (id: string) => void;
+  messageFocus?: MessageFocus;
+  quote: Quote;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   hidden: boolean;
   activity?: ReactNode;
@@ -414,10 +358,7 @@ export const Router = memo(function Router({
       void run(async () => {
         const { restored } = await request();
         if (restored.length) {
-          store.change((current) => ({
-            ...current,
-            text: restoreQueuedText(current.text, restored),
-          }));
+          store.swap((current) => restoreInputs(current, restored));
           textarea.current?.focus();
         }
       });
@@ -479,17 +420,7 @@ export const Router = memo(function Router({
     (taskId: string) => setTaskFocus({ taskId, at: Date.now() }),
     [],
   );
-  const workerNotice = useMemo<TicketNoticeResolver>(
-    () => ({
-      labelFor: (ticketId: string) =>
-        ticketNoticeSelection(ticketId, tickets) ? t("Open ticket") : undefined,
-      open: (ticketId, run) => {
-        const selection = ticketNoticeSelection(ticketId, tickets, run);
-        if (selection) openBoardItem(selection);
-      },
-    }),
-    [tickets, t, openBoardItem],
-  );
+  const pending = questions.filter((item) => item.status === "pending");
   const loadEarlier = useCallback(
     async (before: number) => {
       const result = await api.listRouterEntries(projectId, {
@@ -552,15 +483,36 @@ export const Router = memo(function Router({
           openQuoteAnchor={openQuoteAnchor}
           retry={enabled && failed ? retryAction : undefined}
           retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
-          workerNotice={workerNotice}
-          inbox={inbox}
-          inboxFocus={inboxFocus}
+          questions={questions}
+          questionFocus={questionFocus}
+          messageFocus={messageFocus}
           onOpenTask={openRouterTask}
           empty={emptySurface}
           loadEarlier={loadEarlier}
         />
       </PanelBoundary>
       <div className="composer-dock" data-has-messages={!!view?.entries.length || !!queued.length}>
+        {!!pending.length && (
+          <nav
+            className="question-reminders"
+            aria-label={t("{count} pending questions", { count: pending.length })}
+          >
+            <span className="inline-flex items-center gap-2 shrink-0">
+              <span className="attention-dot" />
+              {pending.length === 1
+                ? t("1 pending question")
+                : t("{count} pending questions", { count: pending.length })}
+            </span>
+            <div className="min-w-0 flex-1 overflow-auto">
+              {pending.map((item) => (
+                <button type="button" key={item.id} onClick={() => openQuestion(item.id)}>
+                  <span className="truncate">{plainText(item.items[0]?.question ?? "")}</span>
+                  <ChevronRight />
+                </button>
+              ))}
+            </div>
+          </nav>
+        )}
         <RouterTaskStrip key={projectId} projectId={projectId} focus={taskFocus} />
         <RouterComposer
           projectId={projectId}
@@ -569,7 +521,6 @@ export const Router = memo(function Router({
           queueBusy={queueBusy}
           onWithdrawQueued={withdrawQueuedInput}
           hidden={hidden}
-          quoteRequest={quoteRequest}
           textarea={textarea}
           view={view}
           stopping={busy}

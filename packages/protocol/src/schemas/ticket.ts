@@ -13,7 +13,6 @@ import {
   union,
 } from "@earendil-works/pi-schema";
 import {
-  ActorSchema,
   EntryRefSchema,
   ModelChoiceSchema,
   RunFailureSummarySchema,
@@ -53,6 +52,31 @@ export const TicketTodoInputSchema = obj({
 export type TicketTodoInput = Static<typeof TicketTodoInputSchema>;
 
 export const MAX_ACCEPTANCE_RUNS = 100;
+
+const artifactFields = {
+  title: str({ minLength: 1, maxLength: 160, pattern: "^.*\\S.*$" }),
+  detail: opt(str({ maxLength: 2000 })),
+  path: opt(
+    str({
+      minLength: 1,
+      maxLength: 1024,
+      description: "Workspace-relative path, as shown in the project.",
+    }),
+  ),
+  line: opt(int({ minimum: 1 })),
+  href: opt(str({ pattern: "^https?://[^\\s]+$", maxLength: 2048 })),
+  reportId: opt(
+    str({ pattern: "^R-[0-9]{5,}$", description: "A cited report supporting this finding." }),
+  ),
+};
+export const ArtifactInputsSchema = arr(obj(artifactFields), {
+  maxItems: 50,
+  description:
+    "Optional files, links, document locations or findings worth opening from the conversation.",
+});
+const TicketArtifactSchema = obj({ ...artifactFields, id: str({ pattern: "^[a-f0-9]{16}$" }) });
+export type TicketArtifact = Static<typeof TicketArtifactSchema>;
+
 const evidence = {
   runs: arr(int({ minimum: 1 }), {
     minItems: 1,
@@ -64,6 +88,7 @@ const evidence = {
 const TicketAcceptanceInputSchema = obj(
   {
     ...evidence,
+    artifacts: opt(ArtifactInputsSchema),
     rechecked: opt(
       bool({
         description:
@@ -79,9 +104,10 @@ const TicketAcceptanceInputSchema = obj(
 export type TicketAcceptanceInput = Static<typeof TicketAcceptanceInputSchema>;
 export const TicketAcceptanceSchema = obj({
   ...evidence,
+  artifacts: opt(arr(TicketArtifactSchema)),
   revision: int({ minimum: 1 }),
   specVersion: int({ minimum: 1 }),
-  by: ActorSchema,
+  by: lit("router"),
   at: num(),
 });
 export type TicketAcceptance = Static<typeof TicketAcceptanceSchema>;
@@ -144,6 +170,7 @@ export const TicketWorkerSchema = obj({
   updatedAt: num(),
   title: WorkerTitleSchema,
   history: opt(WorkerHistorySchema),
+  phase: opt(oneOf(["queued", "waiting"])),
   progress: opt(str()),
   reportSpecVersion: opt(int({ minimum: 1 })),
   status: oneOf(["running", "stopping", "review", "blocked", "failed", "stopped"]),
@@ -205,22 +232,23 @@ export type TicketEdit = Static<typeof TicketEditSchema>;
 
 const CompleteTicketRequestSchema = obj({
   status: lit("done"),
-  acceptance: opt(TicketAcceptanceInputSchema),
-  expectedRevision: ticketEdits.expectedRevision,
+  acceptance: TicketAcceptanceInputSchema,
+  expectedRevision: int({ minimum: 1 }),
 });
 export type CompleteTicketRequest = Static<typeof CompleteTicketRequestSchema>;
+
+const stopFields = { status: lit("stopped"), expectedRevision: ticketEdits.expectedRevision };
+export const StopTicketRequestSchema = union([
+  obj({ ...stopFields, allWorkers: lit(true) }),
+  obj({ ...stopFields, conversationId: int({ minimum: 1 }), run: int({ minimum: 1 }) }),
+]);
+export type StopTicketRequest = Static<typeof StopTicketRequestSchema>;
 
 export const UpdateTicketRequestSchema = union([
   TicketEditSchema,
   CompleteTicketRequestSchema,
   obj({ status: lit("draft"), expectedRevision: int({ minimum: 1 }) }),
-  obj({ ...ticketEdits, status: lit("stopped"), allWorkers: lit(true) }),
-  obj({
-    ...ticketEdits,
-    status: lit("stopped"),
-    conversationId: int({ minimum: 1 }),
-    run: int({ minimum: 1 }),
-  }),
+  StopTicketRequestSchema,
 ]);
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
 

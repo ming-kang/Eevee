@@ -9,13 +9,11 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type Tx,
-  type UserInput,
 } from "@earendil-works/pi-durable";
 import {
   clipText,
   formatReportId,
   isClosedTicket,
-  parseFilePart,
   type SendTicketResponse,
   STEER_PREVIEW_CHARS,
   validateWithSchema,
@@ -29,25 +27,18 @@ import {
   type StoredWorker,
   type TicketReceipt,
   TicketSubmissionsDoc,
-  type WorkerInput,
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type TicketEventDraft, ticketEvent } from "./events.ts";
 import { bumpRevision } from "./revision.ts";
-import {
-  assertFingerprint,
-  type MessageSendOptions,
-  retainReceipts,
-  type SubmissionRequest,
-} from "./submissions.ts";
+import { assertFingerprint, retainReceipts, type SubmissionRequest } from "./submissions.ts";
 import { readStoredTicket, readTicket, requireTicketInTx, toTicket } from "./ticket-ops.ts";
 import { latestDispatch, requireWorker } from "./ticket-workers.ts";
 import { SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
-export type TicketSendOptions = MessageSendOptions &
-  ({ readonly by: "user" } | { readonly by: "router"; readonly callId: string });
+type TicketSendOptions = { readonly callId: string; readonly request: SubmissionRequest };
 
 type NewWorkerTarget = Extract<WorkerTarget, { kind: "start" }>;
 
@@ -92,7 +83,7 @@ function lookupReceipt(receipts: readonly TicketReceipt[], request: SubmissionRe
   };
 }
 
-export async function submittedTicket(
+async function submittedTicket(
   reader: DocumentReader,
   id: string,
   target: WorkerTarget,
@@ -118,6 +109,7 @@ async function startWorker(
     activeTasks: 0,
     n: (latestDispatch(ticket)?.n ?? 0) + 1,
     status: "running",
+    phase: "queued",
     title: target.title,
     history: target.history ?? "ticket",
     conversationId: conversation.id,
@@ -137,8 +129,7 @@ async function deliver(
   worker: StoredWorker,
   handle: ConversationHandle | undefined,
   specVersion: number,
-  input: WorkerInput,
-  mode: TicketSendOptions["mode"],
+  input: string,
 ) {
   const conversationId = worker.conversationId as ConversationId;
   const state = await tx.doc(WorkerRunDoc, conversationId);
@@ -148,10 +139,13 @@ async function deliver(
       throw new ProjectError("ticket_busy", "This Worker has failed. Start a new Worker instead.");
     delete state.outcome;
     delete state.pendingSpecChange;
+    if (state.question) {
+      state.question.answered = true;
+      delete worker.phase;
+    }
     if (live.run) {
-      if (state.question) state.question.answered = true;
       const note = state.specVersionRead === specVersion ? undefined : SPEC_CHANGED_NOTE;
-      await handle.admit(tx, workerInput(input, note, state.question ? "steer" : mode));
+      await handle.admit(tx, workerInput(input, note));
       return;
     }
   }
@@ -164,38 +158,22 @@ async function deliver(
   state.pendingPrompt.push(input);
 }
 
-function preview(content: UserInput) {
-  const text =
-    typeof content === "string"
-      ? content
-      : content
-          .flatMap((part) => (part.type === "text" && !parseFilePart(part.text) ? [part.text] : []))
-          .join(" ") || "Attachment";
-  return clipText(text.trim(), STEER_PREVIEW_CHARS);
-}
-
 export async function sendTicket(
   harness: Harness,
   launcher: WorkerLauncher,
   ticketId: string,
   target: WorkerTarget,
-  content: UserInput,
+  content: string,
   context: Context,
   options: TicketSendOptions,
 ): Promise<SendTicketResponse> {
   const normalized = parseTarget(target);
-  if (
-    typeof content === "string"
-      ? !content.trim()
-      : !content.some((part) => part.type === "image" || part.text.trim())
-  )
+  if (typeof content !== "string" || !content.trim())
     throw new ProjectError("invalid_message", "Ticket message must not be empty.");
   const id = ticketId.trim();
   const before = await readStoredTicket(harness, id, context);
-  if (options.request) {
-    const replay = await submittedTicket(harness, id, target, options.request, context);
-    if (replay) return replay;
-  }
+  const previous = await submittedTicket(harness, id, target, options.request, context);
+  if (previous) return previous;
   if (normalized.kind === "start" && isClosedTicket(before))
     throw new ProjectError("ticket_busy", "Reopen the Ticket before starting another Worker.");
   const existing =
@@ -208,14 +186,12 @@ export async function sendTicket(
     existing?.status === "running"
       ? await harness.conversation(existing.conversationId as ConversationId, context)
       : undefined;
-  const request = options.request && boundRequest(normalized, options.request);
+  const request = boundRequest(normalized, options.request);
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, id);
-    const submissions = request && (await tx.doc(TicketSubmissionsDoc, id, null));
-    if (request && submissions) {
-      const replay = lookupReceipt(submissions.receipts, request);
-      if (replay) return { ticket: toTicket(ticket), ...replay };
-    }
+    const submissions = await tx.doc(TicketSubmissionsDoc, id, null);
+    const replay = lookupReceipt(submissions.receipts, request);
+    if (replay) return { ticket: toTicket(ticket), ...replay };
     const now = Date.now();
     function remember(worker: StoredWorker, reportId?: string) {
       const binding = {
@@ -223,12 +199,11 @@ export async function sendTicket(
         run: worker.n,
         ...(reportId && { reportId }),
       };
-      if (request && submissions)
-        submissions.receipts = retainReceipts(submissions.receipts, {
-          ...request,
-          ...binding,
-          createdAt: now,
-        });
+      submissions.receipts = retainReceipts(submissions.receipts, {
+        ...request,
+        ...binding,
+        createdAt: now,
+      });
       return binding;
     }
     const recipient =
@@ -250,8 +225,6 @@ export async function sendTicket(
         "ticket_busy",
         "Work stopped while this message was being prepared. Confirm the target and send again.",
       );
-    if (typeof content !== "string" && content.some((part) => part.type === "image"))
-      launcher.assertImageSupport(recipient?.model ?? plan?.model);
     let worker: StoredWorker;
     let event: TicketEventDraft;
     if (normalized.kind === "start") {
@@ -275,24 +248,16 @@ export async function sendTicket(
       event = {
         type: "run.steered",
         worker,
-        data: { preview: preview(content), by: options.by },
+        data: { preview: clipText(content.trim(), STEER_PREVIEW_CHARS), by: "router" },
       };
     }
-    await deliver(
-      tx,
-      worker,
-      handle,
-      ticket.specVersion,
-      { from: options.by, content },
-      options.mode,
-    );
+    await deliver(tx, worker, handle, ticket.specVersion, content);
     const binding = remember(worker);
     bumpRevision(ticket, now);
     await appendEvents(tx, [ticketEvent(ticket, event, { revised: true })]);
-    if (options.by === "router" && typeof content === "string")
-      await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
-        data: { callId: options.callId, ticketId: ticket.id, ...binding, text: content, at: now },
-      });
+    await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
+      data: { callId: options.callId, ticketId: ticket.id, ...binding, text: content, at: now },
+    });
     return { ticket: toTicket(ticket), ...binding };
   }, context);
 }

@@ -1,12 +1,14 @@
-import type { InboxItem, ProjectSummary, TicketSummary as Ticket } from "@eevee/protocol";
-import { FileText, KanbanSquare, PanelRightClose } from "lucide-react";
+import type { ProjectSummary, RouterQuestion, TicketSummary as Ticket } from "@eevee/protocol";
+import { ArrowLeft, FileText, KanbanSquare, PanelRightClose } from "lucide-react";
 import { type Dispatch, memo, type SetStateAction } from "react";
 import type { BoardSelection } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
+import type { FileFocus } from "./document-quote.ts";
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
+import type { Quote } from "./quote.ts";
 
 const tabs = [
   ["document", "Documents", FileText],
@@ -19,35 +21,35 @@ export const Inspector = memo(function Inspector({
   documents,
   setDocuments,
   tickets,
-  inbox,
-  openInboxItem,
+  questions,
+  openQuestion,
   tab,
   setTab,
-  creatingTicket,
-  setCreatingTicket,
   selection,
   detailDocked,
   openBoardItem,
   closed,
   closePane,
   quote,
+  fileFocus,
+  backFromFile,
 }: {
   project: ProjectSummary;
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
   tickets: Ticket[];
-  inbox: readonly InboxItem[];
-  openInboxItem: (item: InboxItem) => void;
+  questions: readonly RouterQuestion[];
+  openQuestion: (id: string) => void;
   tab: Tab;
   setTab: (tab: Tab) => void;
-  creatingTicket: boolean;
-  setCreatingTicket: (creating: boolean) => void;
   selection?: BoardSelection;
   detailDocked: boolean;
   openBoardItem: (selection: BoardSelection) => void;
   closed: boolean;
   closePane?: () => void;
-  quote?: (text: string) => void;
+  quote?: Quote;
+  fileFocus?: FileFocus;
+  backFromFile?: () => void;
 }) {
   const { t } = useI18n();
   return (
@@ -73,6 +75,17 @@ export const Inspector = memo(function Inspector({
             </button>
           ))}
         </div>
+        {backFromFile && (
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Back")}
+            title={t("Back")}
+            onClick={backFromFile}
+          >
+            <ArrowLeft />
+          </button>
+        )}
         {closePane && (
           <button
             type="button"
@@ -95,6 +108,7 @@ export const Inspector = memo(function Inspector({
             setDocuments={setDocuments}
             active={!closed && tab === "document"}
             quote={quote}
+            fileFocus={fileFocus}
           />
         </PanelBoundary>
       </div>
@@ -104,12 +118,10 @@ export const Inspector = memo(function Inspector({
             <BoardList
               projectId={project.id}
               tickets={tickets}
-              inbox={inbox}
+              questions={questions}
               selection={selection}
               open={openBoardItem}
-              openInboxItem={openInboxItem}
-              creating={creatingTicket}
-              setCreating={setCreatingTicket}
+              openQuestion={openQuestion}
             />
           </PanelBoundary>
         </div>

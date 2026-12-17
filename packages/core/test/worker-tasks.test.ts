@@ -9,6 +9,8 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerSendTicket,
+  routerUpdateTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -26,7 +28,7 @@ test("tool and compaction changes reach active Workers but leave finished Worker
       limits: { ...current.limits, maxActiveWorkers: 0 },
     }));
     await p.configApplied();
-    const b = await p.tickets.send(a.id, { kind: "start", title: "Worker B" }, "B2");
+    const b = await routerSendTicket(p, a.id, { kind: "start", title: "Worker B" }, "B2");
     const aConversation = await p.harness.conversation(
       a.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
@@ -107,7 +109,12 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
       return ticket.status === "review" && ticket.activeTasks === 1;
     }, "Worker A service");
 
-    const b = await p.tickets.send(a.id, { kind: "start", title: "B service" }, "Start B service.");
+    const b = await routerSendTicket(
+      p,
+      a.id,
+      { kind: "start", title: "B service" },
+      "Start B service.",
+    );
     const ownerB = {
       kind: "ticket" as const,
       ticketId: a.id,
@@ -161,9 +168,16 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
     assert.equal(remainingB[0]?.status, "running");
     assert.match((await readB()).output.text, /worker-b-output/);
 
-    await assert.rejects(p.tickets.update(a.id, { status: "done" }), { code: "ticket_busy" });
+    await assert.rejects(
+      routerUpdateTicket(p, a.id, {
+        status: "done",
+        expectedRevision: (await p.tickets.get(a.id)).revision,
+        acceptance: { runs: [1] },
+      }),
+      { code: "ticket_busy" },
+    );
     assert.equal((await p.backgroundTasks.list(ownerB, { status: "active" })).length, 1);
-    const closing = await p.tickets.update(a.id, { status: "stopped", allWorkers: true });
+    const closing = await p.tickets.stop(a.id, { status: "stopped", allWorkers: true });
     assert.equal(closing.status, "stopping");
     await waitFor(
       async () => (await p.tickets.get(a.id)).status === "stopped",

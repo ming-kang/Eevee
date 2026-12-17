@@ -2,7 +2,9 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Eevee is a proactive agent. Talk through your goals with the Router while Workers handle time-consuming tasks in the background. Eevee checks in when it needs a decision from you.
+Eevee is a personal agent for ongoing projects. Talk to the Router about what you want done. It coordinates Workers, checks their reports and brings the results back to the conversation.
+
+For example, ask Eevee to check a paper against the source data and fix layout issues. You can leave it working, answer questions in place, or collect comments from a document and a report into one message. Open the Board to see progress, inspect the evidence behind a finding or stop work. To follow up later, just ask the Router.
 
 Eevee is built on [Pi Durable](https://github.com/earendil-works/pi).
 

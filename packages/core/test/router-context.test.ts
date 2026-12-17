@@ -8,11 +8,12 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCreateTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
 
-test("the Router resumes after compaction with the user's directions, open Tickets and pending Inbox", async (t) => {
+test("the Router resumes after compaction with the user's directions, open Tickets and pending questions", async (t) => {
   const fixture = await openTestProject({
     project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
     responses: fauxResponses((ctx) => {
@@ -26,9 +27,8 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   const { project } = fixture;
   const ticket = await startTicket(project, { title: "API audit", prompt: "Inspect the API" });
   await waitFor(() => isProjectQuiet(project), "Worker report");
-  await project.tickets.create({ title: "Unsent draft" });
-  await project.inbox.create({
-    kind: "question",
+  await routerCreateTicket(project, { title: "Unsent draft" });
+  await project.questions.create({
     ticketId: ticket.id,
     items: [{ question: "Ship today?" }],
   });
@@ -48,7 +48,7 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   const checkpoint = resumed.find((text) => text.includes("Investigation finished."));
   assert.ok(checkpoint);
   assert.ok(checkpoint.includes(`<opening>\nOpen Tickets:\n- ${ticket.id} (review) API audit`));
-  assert.match(checkpoint, /Pending Inbox:\n.*Ship today\?\n<\/opening>/);
+  assert.match(checkpoint, /Pending questions:\n.*Ship today\?\n<\/opening>/);
   assert.match(checkpoint, /<directions>\n\[User\]\nKeep the existing API\.\n<\/directions>/);
   assert.doesNotMatch(checkpoint, /Unsent draft|<memory>/);
 });

@@ -1,22 +1,22 @@
 import type { InputMode } from "@eevee/protocol";
 import { useSyncExternalStore } from "react";
 import { errorMessage } from "./api.ts";
-import { clearOverflowPrefix, loadOverflow, storeOverflow } from "./draft-overflow.ts";
+import { loadOverflow, storeOverflow } from "./draft-overflow.ts";
 import {
   type Draft,
   emptyDraft,
   hasDraft,
+  leaveDraft,
   readDraft,
   readDraftOverflow,
   reviseDraft,
   routerDraftKey,
   submitDraft,
-  ticketDraftKey,
   withRequestId,
   writeDraft,
   writeDraftOverflow,
 } from "./drafts.ts";
-import { removeStorage, removeStoragePrefix } from "./storage.ts";
+import { removeStorage } from "./storage.ts";
 
 const unsaved = "Draft is kept for this visit but could not be saved for reload.";
 const PERSIST_DEBOUNCE_MS = 250;
@@ -112,6 +112,9 @@ function openDraft(key: string) {
     change(next: (draft: Draft) => Draft) {
       if (!state.busy) schedulePersist(reviseDraft(state.draft, next(state.draft)));
     },
+    swap(next: (draft: Draft) => Draft) {
+      if (!state.busy) schedulePersist(next(state.draft));
+    },
     async send(send: (draft: Draft) => Promise<unknown>, mode: InputMode = "steer") {
       if (state.busy || !hasDraft(state.draft)) return;
       const submitted = withRequestId(state.draft, () => crypto.randomUUID(), mode);
@@ -119,7 +122,7 @@ function openDraft(key: string) {
       update({ draft: submitted, busy: true, error: "" });
       try {
         await submitDraft(submitted, send, () => {
-          const cleared = emptyDraft();
+          const cleared = leaveDraft(submitted);
           update({ draft: cleared });
           persistNow(cleared);
         });
@@ -161,11 +164,6 @@ export function discardDraft(key: string) {
 
 export function clearProjectDrafts(projectId: string) {
   discardDraft(routerDraftKey(projectId));
-  for (const prefix of [ticketDraftKey(projectId, ""), `eevee:draft:worker:${projectId}:`]) {
-    for (const key of [...drafts.keys()]) if (key.startsWith(prefix)) discardDraft(key);
-    removeStoragePrefix(prefix);
-    void clearOverflowPrefix(prefix).catch(() => undefined);
-  }
 }
 
 export function getDraftStore(key: string): DraftStore {

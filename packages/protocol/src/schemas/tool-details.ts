@@ -1,7 +1,7 @@
 import { arr, bool, int, lit, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { TaskShellSchema } from "./common.ts";
 import { parseOptionalWithSchema } from "./conversation-docs.ts";
-import { InboxItemSchema } from "./inbox.ts";
+import { RouterQuestionSchema } from "./question.ts";
 
 const GrepMatchDetailSchema = obj({
   file: str(),
@@ -44,7 +44,7 @@ export type ShellToolDetails = Static<typeof ShellToolDetailsSchema>;
 const AskUserToolDetailsSchema = obj(
   {
     kind: lit("ask_user"),
-    item: InboxItemSchema,
+    item: RouterQuestionSchema,
   },
   { open: true },
 );

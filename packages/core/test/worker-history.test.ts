@@ -12,11 +12,13 @@ import {
 } from "@earendil-works/pi-ai";
 import { type ProjectHandle, TicketResultsDoc } from "../src/index.ts";
 import {
+  compactTicketWorker,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
   messageText,
   openTestProject,
+  routerSendTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -55,7 +57,8 @@ function inspector() {
   ) {
     results.length = 0;
     calls = tools;
-    const { conversationId } = await project.tickets.send(
+    const { conversationId } = await routerSendTicket(
+      project,
       ticketId,
       { kind: "start", title: "Inspector", history: viewer },
       "Inspect records.",
@@ -86,11 +89,21 @@ test("history follows the report's run across compaction, later runs and restart
   const { items } = await project.tickets.entries(id, conversationId, { order: "ascending" }, 20);
   const log = items.find((entry) => entry.model?.[0]?.role === "toolResult");
   assert.ok(log);
-  await project.tickets.send(id, { kind: "start", title: "Keyboard" }, "Other compositionend [1]");
+  await routerSendTicket(
+    project,
+    id,
+    { kind: "start", title: "Keyboard" },
+    "Other compositionend [1]",
+  );
   await waitFor(() => isProjectQuiet(project), "other Worker");
-  await project.tickets.send(id, { kind: "start", title: "Later" }, "Later compositionend [1]");
+  await routerSendTicket(
+    project,
+    id,
+    { kind: "start", title: "Later" },
+    "Later compositionend [1]",
+  );
   await waitFor(() => isProjectQuiet(project), "second experiment");
-  assert.equal((await project.tickets.compact(id, conversationId)).compacted, true);
+  assert.equal(await compactTicketWorker(project, conversationId), true);
   const reopened = await f.restart();
   const { results } = await inspect(
     reopened,
@@ -132,13 +145,14 @@ test("an independent Worker can only read its own history, even after compaction
     prompt: "Peer experiment",
   });
   await waitFor(() => isProjectQuiet(p), "original");
-  const own = await p.tickets.send(
+  const own = await routerSendTicket(
+    p,
     id,
     { kind: "start", title: "Blind", history: "own" },
     "Personal observation.",
   );
   await waitFor(() => isProjectQuiet(p), "independent report");
-  assert.equal((await p.tickets.compact(id, own.conversationId)).compacted, true);
+  assert.equal(await compactTicketWorker(p, own.conversationId), true);
   const { results, conversationId } = await inspect(
     p,
     id,
@@ -210,7 +224,7 @@ test("a Worker can page through its own records before it submits its report", a
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
-      if (last?.role === "user" && messageText(last) === "Instruction 36.") {
+      if (last?.role === "user" && messageText(last).endsWith("Instruction 36.")) {
         return reply([call("history", search)], { stopReason: "toolUse" });
       }
       if (last?.role === "toolResult") {
@@ -240,7 +254,7 @@ test("a Worker can page through its own records before it submits its report", a
     history: "own",
   });
   for (let n = 1; n <= 36; n++) {
-    await p.tickets.send(id, { kind: "send", conversationId }, `Instruction ${n}.`);
+    await routerSendTicket(p, id, { kind: "send", conversationId }, `Instruction ${n}.`);
   }
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 1 } }));
   await waitFor(() => isProjectQuiet(p), "history pages");

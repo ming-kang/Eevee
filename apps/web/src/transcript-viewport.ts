@@ -14,7 +14,7 @@ function highlightMatch(target: HTMLElement, query: string, occurrence: number) 
   const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       node.parentElement?.closest(
-        "button, .inbox-reply > summary, .decision-head, .assistant-footer, .tool-status, .fence-toolbar, .row-time",
+        "button, .question-reply > summary, .question-head, .assistant-footer, .tool-status, .fence-toolbar, .row-time",
       ) && !node.parentElement?.closest(".tool-heading")
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT,
@@ -147,10 +147,7 @@ export function useTranscriptViewport({
     seenIncoming.current = seen;
     let added = 0;
     for (const item of items) {
-      if (
-        (item.kind === "assistant" && !item.streaming) ||
-        (item.kind === "notice" && !item.inboxId)
-      ) {
+      if (item.kind === "assistant" && !item.streaming) {
         if (seen.has(item.key)) continue;
         seen.add(item.key);
         if (!initial) added++;

@@ -9,6 +9,7 @@ import {
   reduceTranscript as reduce,
   latestRouterRetryKey as retryKey,
   reduceSettledTranscript as settledOf,
+  silenceBackgroundCoordination,
   splitLiveTranscript,
   type ToolStep,
   type TranscriptItem,
@@ -54,7 +55,7 @@ const stepsOf = (item?: TranscriptItem): ToolStep[] =>
 const u0 = u("Check the release", { timestamp: 1000 });
 const reply = a("Release is ready. Release notes follow.", { timestamp: 5500 });
 
-test("report cards use the structured body even when it contains a model heading or an edited-path marker", () => {
+test("report notices stay plain durable text outside chat; chat silencing hides them", () => {
   const body =
     "Same answer.\n\n---\n\nTicket tk-12345678 [review] (run 7):\n\nExample.\n\nEdited (edit/write): not metadata";
   const card = {
@@ -79,12 +80,145 @@ test("report cards use the structured body even when it contains a model heading
     },
   ]);
   assert.ok(notice?.kind === "notice");
+  assert.equal(notice.text, content);
+  assert.equal("reports" in notice, false);
+  assert.deepEqual(silenceBackgroundCoordination([notice]), []);
+});
+
+test("background coordination is silent in chat while user turns and real replies keep their work", () => {
+  const notice = (id: number, body: string, data?: unknown) => ({
+    ...e(id, [u(body)], "eevee.notice"),
+    ...(data ? { data } : {}),
+  });
+  const work = (id: number, callId: string, name: string, reply?: string) => [
+    e(id, [a([c(callId, name)])]),
+    e(id + 100, [r(callId, "ok")]),
+    ...(reply ? [e(id + 200, [a(reply)])] : []),
+  ];
+  const items = reduce([
+    e(1, [u0]),
+    ...work(2, "start", "worker", "Started the check."),
+    notice(3, "Report ready", { type: "ticket_reports", reports: [] }),
+    ...work(4, "progress", "ticket"),
+    notice(5, "Which version?", {
+      type: "ticket_message",
+      body: "Which version?",
+      ticketId: "tk-1",
+      conversationId: 7,
+      run: 1,
+    }),
+    ...work(6, "send", "worker", "I checked both builds; staying with the release build."),
+    notice(7, "The user answered your question", {
+      type: "question_answered",
+      questionId: "q-9",
+      questions: ["Which build?"],
+      answers: ["Release"],
+    }),
+    ...work(8, "read2", "report"),
+  ]);
+  const answered = items.find((item) => item.kind === "notice" && item.questionId);
+  assert.equal(answered?.kind === "notice" ? answered.questionId : undefined, "q-9");
+  const visible = silenceBackgroundCoordination(items);
   assert.deepEqual(
-    notice.reports?.map((item) => [item.run, item.body]),
+    visible.map((item) => item.kind),
+    ["user", "worked", "assistant", "assistant"],
+  );
+  assert.deepEqual(
+    visible.flatMap((item) => (item.kind === "assistant" ? [item.text] : [])),
+    ["Started the check.", "I checked both builds; staying with the release build."],
+  );
+  assert.deepEqual(
+    visible.flatMap((item) => (item.kind === "worked" ? item.steps.map((s) => s.key) : [])),
+    ["start"],
+  );
+});
+
+test("annotation pairs are searchable alongside attached files without leaking source JSON into the chat", () => {
+  const annotations = [
+    {
+      source: { kind: "report", ticketId: "tk-abcdf123", run: 7 },
+      excerpt: "图 6",
+      feedback: "请复核",
+    },
+  ];
+  const text = `<annotations>\n${JSON.stringify(annotations[0])}\n</annotations>`;
+  const rows = reduce([
+    e(1, [
+      u([
+        { type: "text", text },
+        { type: "text", text: '<file name="data.txt" type="text/plain" size="1">X</file>' },
+        { type: "text", text: "按新版" },
+      ]),
+    ]),
+  ]);
+  const user = rows[0];
+  assert.ok(user?.kind === "user");
+  assert.deepEqual(user.annotations, annotations);
+  assert.equal(user.references?.[0]?.label, "data.txt");
+  assert.equal(user.text, "按新版");
+  assert.equal(findMatches(rows, "请复核").length, 1);
+  assert.equal(findMatches(rows, "ticketId").length, 0);
+});
+
+test("silent turns leave no placeholders; user tools stay folded while live thinking is visible", () => {
+  const call = (id: string, name: string) => [a([c(id, name)]), r(id, "ok", { toolName: name })];
+  const raw = reduce([
+    e(1, [u0, ...call("r", "read"), ...call("end", "end_turn")]),
+    e(2, [u("Report for review")], "eevee.notice"),
+    e(3, [...call("w", "worker"), ...call("end2", "end_turn")]),
+    e(4, [u("Another report")], "eevee.notice"),
+    e(5, [...call("v", "report"), a("Here is the completed paper.")]),
+  ]);
+  const visible = silenceBackgroundCoordination(raw);
+  assert.deepEqual(
+    visible.map((item) => item.kind),
+    ["user", "worked", "assistant"],
+  );
+  const work = visible[1];
+  assert.ok(work?.kind === "worked");
+  assert.deepEqual(
+    work.steps.map((step) => step.key),
+    ["r"],
+  );
+  assert.equal(work.autoOpen, false);
+  assert.equal(stepsOf(raw[1]).length, 2);
+  const thinking = silenceBackgroundCoordination(
+    reduce([e(1, [u0, ...call("t", "read")])], live({ partialThinking: "Following up" })),
+  );
+  assert.equal(thinking[1]?.kind === "worked" && thinking[1].autoOpen, false);
+  assert.equal(thinking[2]?.kind === "assistant" && thinking[2].thinking, "Following up");
+});
+
+test("a tool-only turn on a user message keeps its work; live background thinking stays visible", () => {
+  const userWork = reduce([e(1, [u0, a([c("a", "read")])]), e(2, [r("a", "ok")])]);
+  assert.deepEqual(
+    silenceBackgroundCoordination(userWork).map((item) => item.kind),
+    ["user", "worked"],
+  );
+  const liveItems = reduce(
     [
-      [2, body],
-      [1, body],
+      e(1, [u0]),
+      e(2, [a(reply.content)]),
+      {
+        ...e(3, [u("Worker report")], "eevee.notice"),
+        data: { type: "ticket_reports", reports: [] },
+      },
+      e(4, [a([c("b", "report")])]),
     ],
+    live({
+      partialThinking: "Checking the report",
+      activeTools: [{ callId: "b", name: "report", status: "running", output: "" }],
+    }),
+  );
+  const visible = silenceBackgroundCoordination(liveItems);
+  assert.equal(
+    visible.some((item) => item.kind === "worked" && item.key === "worked:b"),
+    false,
+  );
+  const thinking = visible.find((item) => item.kind === "assistant" && item.streaming);
+  assert.equal(
+    thinking?.kind === "assistant" ? thinking.thinking : undefined,
+    "Checking the report",
   );
 });
 
@@ -255,18 +389,6 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
       "Asked you",
       "tk-1 · Which build?",
     ],
-    [
-      "ask_user",
-      { kind: "review", ticketId: "tk-1", reportId: "R-00001", summary: "Edge verified" },
-      "Requested your review",
-      "tk-1 · R-00001 · Edge verified",
-    ],
-    [
-      "ask_user",
-      { kind: "failure", ticketId: "tk-1", message: "Edge unavailable" },
-      "Reported failure",
-      "tk-1 · Edge unavailable",
-    ],
   ] as const;
   for (const [name, args, action, summary] of cases) {
     assert.equal(toolAction(name, { args }), action, `${name} ${JSON.stringify(args)}`);
@@ -297,8 +419,6 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
     ["today", { action: "add" }, "Adding to Today"],
     ["today", { action: "remove" }, "Removing from Today"],
     ["ask_user", { kind: "question" }, "Asking you"],
-    ["ask_user", { kind: "review" }, "Requesting your review"],
-    ["ask_user", { kind: "failure" }, "Reporting failure"],
   ] as const;
   for (const [name, args, label] of progressive) {
     assert.equal(toolAction(name, { args, status: "running" }), label);
@@ -391,11 +511,11 @@ test("work summaries distinguish model operations and count distinct subjects", 
         step("a", "today", { action: "add", text: "One" }),
         step("b", "today", { action: "remove", nodeId: "n-1" }),
         step("c", "ask_router", { question: "Proceed?" }),
-        step("d", "ask_user", { kind: "review", summary: "Review this" }),
+        step("d", "ask_user", { kind: "question", questions: [{ question: "Review this" }] }),
       ],
       4,
     ),
-    "Added to Today, removed from Today, asked Router, requested review",
+    "Added to Today, removed from Today, asked Router, asked you",
   );
 });
 
@@ -426,7 +546,7 @@ test("file/ticket chips extracted, only the matching legacy file mention removed
   ]);
 });
 
-test("collaboration messages retain their sender and link, not model-only headers", () => {
+test("collaboration messages retain their sender, not model-only headers", () => {
   const items = reduce([
     e(1, [u("[Router]\nKeep it.")], "eevee.router-message"),
     {
@@ -443,12 +563,12 @@ test("collaboration messages retain their sender and link, not model-only header
   ]);
   assert.deepEqual(
     items.flatMap((i) =>
-      i.kind === "notice" || i.kind === "user" ? [[i.kind, i.from, i.text, i.ticketId]] : [],
+      i.kind === "notice" || i.kind === "user" ? [[i.kind, i.from, i.text]] : [],
     ),
     [
-      ["notice", "router", "Keep it.", undefined],
-      ["notice", "worker", "Which version?", "tk-12345678"],
-      ["user", undefined, "[Router]\nUser text", undefined],
+      ["notice", "router", "Keep it."],
+      ["notice", "worker", "Which version?"],
+      ["user", undefined, "[Router]\nUser text"],
     ],
   );
 });

@@ -4,11 +4,14 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { appendEvents, TicketResultsDoc } from "../src/index.ts";
 import {
+  compactTicketWorker,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
   messageText,
   openTestProject,
+  routerSendTicket,
+  routerUpdateTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -44,7 +47,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   assert.ok(!("report" in ticket) && !("run" in ticket));
   const first = await project.tickets.result(id, 1);
   assert.equal(first.text, "Finished A.");
-  await project.tickets.send(id, { kind: "start", title: "Phase B" }, "write b.ts");
+  await routerSendTicket(project, id, { kind: "start", title: "Phase B" }, "write b.ts");
   assert.equal((await project.tickets.result(id, 1)).text, first.text);
   await waitFor(() => isProjectQuiet(project), "report B");
   const second = await project.tickets.result(id, 2);
@@ -52,8 +55,8 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   assert.deepEqual(second.editedPaths, ["b.ts"]);
   assert.equal(second.specVersion, 1);
   assert.ok(first.entryRef);
-  assert.equal((await project.tickets.compact(id, conversationId)).compacted, true);
-  await project.tickets.update(id, { todos: [{ text: "B-only follow-up" }] });
+  assert.equal(await compactTicketWorker(project, conversationId), true);
+  await routerUpdateTicket(project, id, { todos: [{ text: "B-only follow-up" }] });
   const reportRef = first.entryRef;
   await project.harness.commit(async (tx) => {
     await appendEvents(tx, [
@@ -156,7 +159,12 @@ test("a failed run keeps its actual edits without publishing a report", async (t
   assert.deepEqual(result.editedPaths, ["partial.ts"]);
   assert.equal(result.editedCount, 1);
   await assert.rejects(
-    f.project.tickets.send(id, { kind: "send", conversationId: result.conversationId }, "Retry."),
+    routerSendTicket(
+      f.project,
+      id,
+      { kind: "send", conversationId: result.conversationId },
+      "Retry.",
+    ),
     { code: "ticket_busy" },
   );
   assert.equal((await f.project.tickets.results(id)).results.length, 1);
@@ -201,9 +209,14 @@ test("a stopped run keeps only its own completed file operations, even without a
   });
   await waitFor(() => isProjectQuiet(project), "first write");
   assert.deepEqual((await project.tickets.result(id, 1)).editedPaths, ["first.ts"]);
-  const next = await project.tickets.send(id, { kind: "start", title: "Second write" }, "Write.");
+  const next = await routerSendTicket(
+    project,
+    id,
+    { kind: "start", title: "Second write" },
+    "Write.",
+  );
   await waitFor(() => afterWrite, "second write");
-  await project.tickets.update(id, {
+  await project.tickets.stop(id, {
     status: "stopped",
     conversationId: next.conversationId,
     run: next.run,
@@ -215,7 +228,7 @@ test("a stopped run keeps only its own completed file operations, even without a
   assert.equal(result.text, undefined);
   assert.deepEqual(result.editedPaths, ["second.ts"]);
   await assert.rejects(
-    project.tickets.send(id, { kind: "send", conversationId: next.conversationId }, "Retry."),
+    routerSendTicket(project, id, { kind: "send", conversationId: next.conversationId }, "Retry."),
     { code: "ticket_busy" },
   );
   assert.equal((await project.tickets.results(id)).results.length, 2);
@@ -243,15 +256,22 @@ test("accepting active work is refused and explicit stops record interruptions o
   const first = await startTicket(project, { title: "Active", prompt: "Hold." });
   await waitFor(() => active, "first Worker");
   const other = await startTicket(project, { title: "Queued", prompt: "Queued." });
-  await project.tickets.update(other.id, {
+  await project.tickets.stop(other.id, {
     status: "stopped",
     conversationId: other.conversationId,
     run: other.worker.n,
   });
-  await assert.rejects(project.tickets.update(first.id, { status: "done" }), {
-    code: "ticket_busy",
-  });
-  await project.tickets.update(first.id, { status: "stopped", allWorkers: true });
+  await assert.rejects(
+    routerUpdateTicket(project, first.id, {
+      status: "done",
+      expectedRevision: (await project.tickets.get(first.id)).revision,
+      acceptance: { runs: [1] },
+    }),
+    {
+      code: "ticket_busy",
+    },
+  );
+  await project.tickets.stop(first.id, { status: "stopped", allWorkers: true });
   gate.resolve();
   await waitFor(() => isProjectQuiet(project), "both runs stopped");
   assert.equal((await project.tickets.get(first.id)).status, "stopped");

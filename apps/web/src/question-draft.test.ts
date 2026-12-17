@@ -3,13 +3,13 @@ import { test } from "node:test";
 import type { QuestionItem } from "@eevee/protocol";
 import {
   answersComplete,
-  clearInboxDraft,
-  emptyInboxDraft,
-  inboxDraftKey,
+  clearQuestionDraft,
+  emptyQuestionDraft,
   questionAnswers,
-  readInboxDraft,
-  writeInboxDraft,
-} from "./inbox-question.ts";
+  questionDraftKey,
+  readQuestionDraft,
+  writeQuestionDraft,
+} from "./question-draft.ts";
 
 function storage() {
   const values = new Map<string, string>();
@@ -54,27 +54,27 @@ test("answers retain selection order, trim additions, allow custom text, and req
   assert.equal(answersComplete([]), false);
 });
 
-test("session drafts restore collapse, progress, selections and replies under scoped keys", () => {
+test("drafts restore collapse, progress and selections under keys scoped by project and question", () => {
   const store = storage();
   const draft = {
     collapsed: true,
     questionIndex: 1,
     selections: [["First"], ["Lint", "Tests"]],
     notes: ["Note", "  Keep whitespace  "],
-    response: "Review reply",
   };
-  assert.equal(writeInboxDraft("project:a", "inbox:1", draft, store), true);
-  assert.deepEqual(readInboxDraft("project:a", "inbox:1", store), draft);
-  assert.deepEqual(readInboxDraft("project", 'a",["inbox:1', store), emptyInboxDraft());
-  assert.notEqual(inboxDraftKey("a:b", "c"), inboxDraftKey("a", "b:c"));
+  assert.equal(writeQuestionDraft("project:a", "q-1", draft, store), true);
+  assert.deepEqual(readQuestionDraft("project:a", "q-1", store), draft);
+  assert.deepEqual(readQuestionDraft("project", 'a",["q-1', store), emptyQuestionDraft());
+  assert.deepEqual(readQuestionDraft("project:a", "q-2", store), emptyQuestionDraft());
+  assert.notEqual(questionDraftKey("a:b", "c"), questionDraftKey("a", "b:c"));
 
-  clearInboxDraft("project:a", "inbox:1", store);
-  assert.deepEqual(readInboxDraft("project:a", "inbox:1", store), emptyInboxDraft());
+  clearQuestionDraft("project:a", "q-1", store);
+  assert.deepEqual(readQuestionDraft("project:a", "q-1", store), emptyQuestionDraft());
 });
 
-test("invalid or unavailable session data falls back without losing valid fields", () => {
+test("invalid or unavailable storage falls back without losing valid fields", () => {
   const store = storage();
-  const key = inboxDraftKey("project", "item");
+  const key = questionDraftKey("project", "q-1");
   store.setItem(
     key,
     JSON.stringify({
@@ -82,18 +82,17 @@ test("invalid or unavailable session data falls back without losing valid fields
       questionIndex: 2,
       selections: [["Keep", 4], null, "invalid"],
       notes: ["Note", 5],
-      response: "Reply",
+      response: "Stale field",
     }),
   );
-  assert.deepEqual(readInboxDraft("project", "item", store), {
+  assert.deepEqual(readQuestionDraft("project", "q-1", store), {
     collapsed: true,
     questionIndex: 2,
     selections: [["Keep"], [], []],
     notes: ["Note", ""],
-    response: "Reply",
   });
   store.setItem(key, "not json");
-  assert.deepEqual(readInboxDraft("project", "item", store), emptyInboxDraft());
+  assert.deepEqual(readQuestionDraft("project", "q-1", store), emptyQuestionDraft());
 
   const denied = {
     getItem: () => {
@@ -106,7 +105,7 @@ test("invalid or unavailable session data falls back without losing valid fields
       throw new Error("Denied");
     },
   };
-  assert.deepEqual(readInboxDraft("project", "item", denied), emptyInboxDraft());
-  assert.equal(writeInboxDraft("project", "item", emptyInboxDraft(), denied), false);
-  assert.doesNotThrow(() => clearInboxDraft("project", "item", denied));
+  assert.deepEqual(readQuestionDraft("project", "q-1", denied), emptyQuestionDraft());
+  assert.equal(writeQuestionDraft("project", "q-1", emptyQuestionDraft(), denied), false);
+  assert.doesNotThrow(() => clearQuestionDraft("project", "q-1", denied));
 });

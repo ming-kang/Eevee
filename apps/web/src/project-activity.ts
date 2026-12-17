@@ -17,10 +17,12 @@ export function updateProjectActivity(
   return current;
 }
 
-export function hasOtherPendingInbox(
+export function hasOtherPendingQuestions(
   activity: ProjectActivity,
   projects: readonly { id: string }[],
   activeId: string,
 ) {
-  return projects.some(({ id }) => id !== activeId && (activity[id]?.pendingInboxCount ?? 0) > 0);
+  return projects.some(
+    ({ id }) => id !== activeId && (activity[id]?.pendingQuestionCount ?? 0) > 0,
+  );
 }

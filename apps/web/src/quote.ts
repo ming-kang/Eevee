@@ -1,3 +1,13 @@
+import type { QuoteAnchor } from "@eevee/protocol";
+
+export {
+  type Annotation,
+  annotationBlock,
+  isAnnotation,
+  type QuoteAnchor,
+  splitAnnotations,
+} from "@eevee/protocol";
+
 export function markdownQuote(text: string) {
   const content = text.trim();
   if (!content) return "";
@@ -24,11 +34,18 @@ export function splitLeadingQuote(text: string): { quote?: string; body: string 
   return { quote, body };
 }
 
-export type QuoteAnchor =
-  | { kind: "file"; path: string; start?: number; end?: number; revision?: "HEAD" }
-  | { kind: "note"; id: string; title?: string };
+export type MessageFocus = Extract<QuoteAnchor, { kind: "message" }>;
+export type Quote = (text: string, source?: QuoteAnchor, point?: { x: number; y: number }) => void;
 
 export function quoteAnchorLabel(anchor: QuoteAnchor) {
+  if (anchor.kind === "ticket")
+    return `${anchor.title} · v${anchor.specVersion}${anchor.todoId ? ` · ${anchor.todoId}` : ""}`;
+  if (anchor.kind === "delivery") return `${anchor.ticketId} · #${anchor.revision}`;
+  if (anchor.kind === "report")
+    return `${anchor.ticketId} · R-${String(anchor.run).padStart(5, "0")}`;
+  if (anchor.kind === "today") return `Today · ${anchor.date}`;
+  if (anchor.kind === "message")
+    return `${anchor.ticketId ? `Worker-${anchor.conversationId}` : "Router"} · ${anchor.key}`;
   if (anchor.kind === "note")
     return `@note-${anchor.id.replace(/^note-/, "")}${anchor.title ? ` · ${anchor.title}` : ""}`;
   const revision = anchor.revision ? ` (${anchor.revision})` : "";

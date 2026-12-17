@@ -1,8 +1,8 @@
 import {
   type ConversationViewPayload,
   type EntryRecordPayload,
-  type InboxItem,
   parseConversationView,
+  type RouterQuestion,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
 import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Reply, Search, X } from "lucide-react";
@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { SentAnnotations } from "./annotations.tsx";
 import { useAction, useStream } from "./api.ts";
 import {
   AttachmentPreview,
@@ -24,11 +25,17 @@ import {
 } from "./attachment-preview.tsx";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
-import { InboxTurn, useInboxRows } from "./inbox.tsx";
-import { InboxReplyNotice } from "./inbox-reply-notice.tsx";
 import { Markdown } from "./markdown.tsx";
-import { parseQuoteAnchor, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
+import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
+import {
+  type MessageFocus,
+  parseQuoteAnchor,
+  type Quote,
+  type QuoteAnchor,
+  splitLeadingQuote,
+} from "./quote.ts";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
+import { showToast } from "./toast.tsx";
 import {
   formatMessageTime,
   isGroupedMessage,
@@ -57,7 +64,6 @@ import {
 } from "./transcript-work.tsx";
 import { TurnRail } from "./turn-rail.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
-import { WorkerReportNotice } from "./worker-report-notice.tsx";
 
 type Connection = (signal: AbortSignal) => AsyncIterable<ConversationStreamEvent>;
 export function useConversation(connect: Connection, enabled = true) {
@@ -122,11 +128,6 @@ export function useConversation(connect: Connection, enabled = true) {
   return { view, error: failed || error };
 }
 
-export type TicketNoticeResolver = {
-  labelFor: (ticketId: string) => string | undefined;
-  open: (ticketId: string, run?: number) => void;
-};
-
 const Message = memo(function Message({
   item,
   mode,
@@ -136,9 +137,6 @@ const Message = memo(function Message({
   flashing,
   quoteTarget,
   onJumpQuote,
-  noticeLabel,
-  noticeLabelFor,
-  onOpenNotice,
   onOpenTask,
   quote,
   openQuoteAnchor,
@@ -153,11 +151,8 @@ const Message = memo(function Message({
   flashing?: boolean;
   quoteTarget?: TranscriptTarget;
   onJumpQuote?: (target: TranscriptTarget) => void;
-  noticeLabel?: string;
-  noticeLabelFor?: (ticketId: string) => string | undefined;
-  onOpenNotice?: TicketNoticeResolver["open"];
   onOpenTask?: (taskId: string) => void;
-  quote?: (text: string) => void;
+  quote?: Quote;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
   retry?: RetryAction;
@@ -171,30 +166,22 @@ const Message = memo(function Message({
   );
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
-  const inboxNotice = item.kind === "notice" ? item.inbox : undefined;
-  const workerNotice =
-    chat && item.kind === "notice" && Boolean(item.reports?.length) && !inboxNotice;
   const stripTime =
     Boolean(time) &&
     chat &&
     (item.kind === "user" ||
       (item.kind === "assistant" && !item.streaming && (Boolean(item.text.trim()) || retry)));
-  const hasNoticeAction = Boolean(noticeLabel && item.ticketId && onOpenNotice);
-  const openNotice =
-    hasNoticeAction && item.ticketId && onOpenNotice
-      ? () => onOpenNotice(item.ticketId as string)
-      : undefined;
   return (
     <div
       className={className}
       data-transcript-key={item.key}
+      tabIndex={-1}
       data-match={match || undefined}
       data-grouped={grouped || undefined}
       data-grouped-next={groupedNext || undefined}
       data-flash={flashing || undefined}
-      data-worker-notice={workerNotice || undefined}
     >
-      {time && !workerNotice && !stripTime && (
+      {time && !stripTime && (
         <span className="row-time tabular-nums" aria-hidden="true">
           {time}
         </span>
@@ -205,7 +192,13 @@ const Message = memo(function Message({
           const anchored = split.quote ? parseQuoteAnchor(split.quote) : undefined;
           const references = item.references ?? [];
           const copyText =
-            split.body || item.text || references.map(({ label }) => label).join(", ");
+            split.body ||
+            item.text ||
+            item.annotations
+              ?.flatMap((item) => [item.excerpt, item.feedback])
+              .filter(Boolean)
+              .join("\n") ||
+            references.map(({ label }) => label).join(", ");
           return (
             <>
               {chat && (copyText.trim() || retry || time) && (
@@ -230,6 +223,9 @@ const Message = memo(function Message({
                     );
                   })}
                 </div>
+              )}
+              {item.annotations && (
+                <SentAnnotations items={item.annotations} open={openQuoteAnchor} />
               )}
               {(item.text || references.length > 0) && (
                 <>
@@ -275,27 +271,13 @@ const Message = memo(function Message({
           {chat && item.kind === "assistant" && !item.streaming && (item.text.trim() || retry) && (
             <MessageActions text={item.text} quote={quote} retry={retry} time={time} />
           )}
-          {inboxNotice ? (
-            <InboxReplyNotice notice={inboxNotice} reveal={match} />
-          ) : workerNotice && item.reports ? (
-            <WorkerReportNotice
-              reports={item.reports}
-              time={time}
-              labelFor={noticeLabelFor}
-              onOpen={onOpenNotice}
-              openFile={openQuoteAnchor}
-            />
+          {sender && item.kind === "notice" && chat ? (
+            <header className="notice-header">{sender}</header>
           ) : (
-            <>
-              {sender && item.kind === "notice" && chat ? (
-                <header className="notice-header">{sender}</header>
-              ) : (
-                sender
-              )}
-              {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
-              {item.text && <Markdown source={item.text} streaming={item.streaming} />}
-            </>
+            sender
           )}
+          {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
+          {item.text && <Markdown source={item.text} streaming={item.streaming} />}
         </>
       )}
       {!!item.references?.length && (
@@ -317,11 +299,6 @@ const Message = memo(function Message({
                 : "Model returned an empty response.",
           )}
         </p>
-      )}
-      {openNotice && noticeLabel && !workerNotice && (
-        <button type="button" className="notice-action" onClick={openNotice}>
-          {noticeLabel} <ArrowRight />
-        </button>
       )}
       {item.taskId && onOpenTask && (
         <button
@@ -401,9 +378,10 @@ export const Transcript = memo(function Transcript({
   empty,
   hidden = false,
   mode = "log",
-  inbox,
-  inboxFocus,
-  workerNotice,
+  questions,
+  questionFocus,
+  messageFocus,
+  ticketId,
   onOpenTask,
   retry,
   retryTurn,
@@ -416,13 +394,14 @@ export const Transcript = memo(function Transcript({
   empty?: ReactNode;
   hidden?: boolean;
   mode?: "chat" | "log";
-  inbox?: readonly InboxItem[];
-  inboxFocus?: { id: string };
-  workerNotice?: TicketNoticeResolver;
+  questions?: readonly RouterQuestion[];
+  questionFocus?: { id: string };
+  messageFocus?: MessageFocus;
+  ticketId?: string;
   onOpenTask?: (taskId: string) => void;
   retry?: RetryAction;
   retryTurn?: RetryAction;
-  quote?: (text: string) => void;
+  quote?: Quote;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
@@ -454,11 +433,17 @@ export const Transcript = memo(function Transcript({
     () => (retryTurn && live ? latestRouterRetryKey(settledTranscript, live) : undefined),
     [retryTurn, settledTranscript, live],
   );
+  const chat = mode === "chat";
   const rawRows = useMemo(
     () => splitLiveTranscript(settledTranscript, live),
     [settledTranscript, live],
   );
-  const { prefix, tail, focus } = useInboxRows(rawRows, inbox, inboxFocus);
+  const { prefix, tail, focus, background } = useQuestionRows(
+    rawRows,
+    questions,
+    questionFocus,
+    chat,
+  );
   const quoteHistory = tail.some((item) => item.kind === "user") ? prefix.concat(tail) : prefix;
   const quoteTargets = useMemo(
     () => (mode === "chat" ? buildQuotedTargets(quoteHistory, extractLeadingQuote) : undefined),
@@ -526,13 +511,19 @@ export const Transcript = memo(function Transcript({
     }
   }, [findOpen]);
 
-  const chat = mode === "chat";
+  const visibleItems = useMemo(() => [...prefix, ...tail], [prefix, tail]);
+  const before = older[0]?.id ?? view?.entries[0]?.id;
+  const conversationId = view?.conversation.id;
+  const messageFound =
+    !!messageFocus &&
+    messageFocus.conversationId === conversationId &&
+    visibleItems.some((item) => item.key === messageFocus.key);
   const viewport = useTranscriptViewport({
     hidden,
     chat,
-    items: view ? settledTranscript.finalItems : undefined,
+    items: view ? visibleItems : undefined,
     olderCount: older.length,
-    focus,
+    focus: messageFound ? messageFocus : focus,
     match,
     query,
   });
@@ -548,17 +539,51 @@ export const Transcript = memo(function Transcript({
     jumpTo,
     jump,
   } = viewport;
-  const before = older[0]?.id ?? view?.entries[0]?.id;
-  const conversationId = view?.conversation.id;
+  function more() {
+    if (!before || history.busy) return;
+    void history.run(async () => {
+      const result = await loadEarlier(before);
+      viewport.beforePrepend();
+      if (!result.entries.length || result.entries[0]?.id === before) setExhausted(true);
+      else setOlder((current) => [...result.entries, ...current]);
+    });
+  }
+  const handled = useRef<MessageFocus | undefined>(undefined);
+  useEffect(() => {
+    if (hidden || !view || !messageFocus || handled.current === messageFocus || history.busy)
+      return;
+    if (!messageFound) {
+      const entry = Number(messageFocus.key.split(":")[0]);
+      if (
+        !history.error &&
+        view.before &&
+        before &&
+        !exhausted &&
+        messageFocus.conversationId === conversationId &&
+        (!Number.isSafeInteger(entry) || entry < before)
+      ) {
+        more();
+        return;
+      }
+      showToast("Quoted source is unavailable");
+    }
+    handled.current = messageFocus;
+  });
+  const source = useCallback(
+    (key?: string): MessageFocus | undefined => {
+      if (!conversationId || !key || key === "streaming") return;
+      return { kind: "message", conversationId, key, ...(ticketId ? { ticketId } : {}) };
+    },
+    [conversationId, ticketId],
+  );
   const matchGroupKey = match?.groupKey;
   const renderRow = useCallback(
     (item: TranscriptItem, grouped: boolean, groupedNext: boolean) =>
-      item.kind === "decision" ? (
-        <InboxTurn
+      item.kind === "question" ? (
+        <QuestionTurn
           key={item.key}
           row={item}
           projectId={projectId}
-          tickets={workerNotice}
           reveal={jump?.key === item.key ? jump : undefined}
           match={matchKey === item.key ? match : undefined}
           flashing={flashingKey === item.key}
@@ -607,11 +632,8 @@ export const Transcript = memo(function Transcript({
           flashing={flashingKey === item.key}
           quoteTarget={quoteTargets?.get(item.key)}
           onJumpQuote={quoteTargets ? jumpTo : undefined}
-          noticeLabel={item.ticketId ? workerNotice?.labelFor(item.ticketId) : undefined}
-          noticeLabelFor={workerNotice?.labelFor}
-          onOpenNotice={workerNotice?.open}
           onOpenTask={onOpenTask}
-          quote={quote}
+          quote={quote && ((text) => quote(text, source(item.key)))}
           openQuoteAnchor={openQuoteAnchor}
           speed={settled.get(item.key)}
           retry={retryKey === item.key ? retryTurn : undefined}
@@ -620,6 +642,7 @@ export const Transcript = memo(function Transcript({
     [
       projectId,
       conversationId,
+      source,
       matchGroupKey,
       matchKey,
       jump,
@@ -632,7 +655,6 @@ export const Transcript = memo(function Transcript({
       flashingKey,
       quoteTargets,
       jumpTo,
-      workerNotice,
       onOpenTask,
       quote,
       openQuoteAnchor,
@@ -643,6 +665,7 @@ export const Transcript = memo(function Transcript({
   );
   const showTypingDots =
     chat &&
+    !background &&
     Boolean(
       live?.busy &&
         live.retryAt === undefined &&
@@ -653,7 +676,20 @@ export const Transcript = memo(function Transcript({
     );
   return (
     <div className="transcript-frame" data-mode={mode} ref={frame}>
-      {quote && !hidden && <SelectionQuote scope={ref} quote={quote} />}
+      {quote && !hidden && (
+        <SelectionQuote
+          scope={ref}
+          quote={quote}
+          format={(range, text) => {
+            const node = range.startContainer;
+            const element = node instanceof Element ? node : node.parentElement;
+            const row =
+              element?.closest<HTMLElement>(".worked") ??
+              element?.closest<HTMLElement>("[data-transcript-key]");
+            return { text, source: source(row?.dataset.transcriptKey) };
+          }}
+        />
+      )}
       {chat && (
         <div className="floating-date-pill" aria-hidden="true">
           {floatingDate && <span className="tabular-nums">{floatingDate}</span>}
@@ -721,14 +757,7 @@ export const Transcript = memo(function Transcript({
               className="button self-center"
               type="button"
               disabled={history.busy}
-              onClick={() =>
-                void history.run(async () => {
-                  const result = await loadEarlier(before);
-                  viewport.beforePrepend();
-                  if (!result.entries.length) setExhausted(true);
-                  setOlder((current) => [...result.entries, ...current]);
-                })
-              }
+              onClick={more}
             >
               <ChevronUp /> {t("Earlier messages")}
             </button>
@@ -784,11 +813,7 @@ export const Transcript = memo(function Transcript({
           <ArrowDown />
         </button>
       )}
-      <TurnRail
-        items={settledTranscript.finalItems}
-        scrollRef={ref}
-        onJump={(key) => jumpTo({ key })}
-      />
+      <TurnRail items={visibleItems} scrollRef={ref} onJump={(key) => jumpTo({ key })} />
     </div>
   );
 });

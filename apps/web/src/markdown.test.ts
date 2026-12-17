@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ticketLink } from "./board.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { plainText } from "./markdown-text.ts";
 import {
@@ -9,6 +10,41 @@ import {
   renderMarkdownIncremental,
   type StreamingMarkdownState,
 } from "./render-markdown.ts";
+
+test("internal links can only navigate to an exact Ticket, acceptance revision and artifact", () => {
+  const ticket = "eevee:tk-5fd0c210";
+  const id = "037bb48737e31ed8";
+  const item = `${ticket}/13/${id}`;
+  const root = { kind: "ticket", id: "tk-5fd0c210" };
+  assert.deepEqual(ticketLink(ticket), root);
+  assert.deepEqual(ticketLink(`${ticket}/13`), { ...root, delivery: { revision: 13 } });
+  assert.deepEqual(ticketLink(item), { ...root, delivery: { revision: 13, artifactId: id } });
+  assert.match(
+    renderMarkdown(`[图 **6**](${item})`),
+    new RegExp(
+      `<button type="button" class="ticket-link" data-ticket-link="${item}">图 <strong>6</strong></button>`,
+    ),
+  );
+  for (const href of [
+    `${ticket}/0`,
+    `${ticket}/01`,
+    `${ticket}/1.2`,
+    `${ticket}/9007199254740991`,
+    `${ticket}/1/no`,
+    `${item}?other`,
+    `${item}/next`,
+    `${ticket}0`,
+    "eevee://tk-5fd0c210",
+    `${ticket}/1/%22onclick=`,
+  ]) {
+    assert.equal(ticketLink(href), undefined);
+    assert.doesNotMatch(renderMarkdown(`[not a destination](${href})`), /<button|<a /);
+  }
+  assert.doesNotMatch(
+    renderMarkdown(`<button data-ticket-link="${item}">fake</button>`),
+    /<button/,
+  );
+});
 
 test("strips a UTF-8 BOM before parsing the first heading", () => {
   assert.match(renderMarkdown("\uFEFF# Heading"), /<h1>Heading<\/h1>/);

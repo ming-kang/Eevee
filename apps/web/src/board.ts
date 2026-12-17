@@ -1,18 +1,20 @@
-import {
-  isClosedTicket,
-  type TicketSummary as Ticket,
-  type TicketWorkerProgress,
-} from "@eevee/protocol";
+import type { TicketSummary as Ticket, TicketWorkerProgress } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 import type { TimelineTarget } from "./project-events-core.ts";
+import type { MessageFocus } from "./quote.ts";
 import type { ReportTranscript } from "./ticket-results-core.ts";
 
-export type TicketPanel = TimelineTarget | ReportTranscript | { kind: "new" };
+export type TicketPanel = TimelineTarget | ReportTranscript;
 
 export type BoardSelection = {
   kind: "ticket";
   id: string;
+  section?: "requirements" | "reports" | "history" | "workers" | "timeline";
   resultFocus?: { run: number };
+  delivery?: { revision: number; artifactId?: string };
+  todoId?: string;
+  messageFocus?: MessageFocus;
+  panel?: TicketPanel;
   services?: true;
 };
 
@@ -22,45 +24,43 @@ export const TICKET_STATUS_LABELS = {
   draft: "Draft",
   running: "Running",
   stopping: "Stopping",
-  review: "Ready for review",
+  review: "Router review",
   blocked: "Blocked",
   stopped: "Stopped",
   failed: "Failed",
   done: "Done",
 } as const satisfies Record<Ticket["status"], LocaleKey>;
 
-export function canMarkTicketDone(ticket: Pick<Ticket, "status" | "activeTasks">): boolean {
-  return (
-    !isClosedTicket(ticket) &&
-    !ACTIVE_TICKET_STATUSES.has(ticket.status) &&
-    ticket.activeTasks === 0
-  );
+export function workerStatusLabel(worker: {
+  status: Ticket["status"];
+  phase?: TicketWorkerProgress["phase"];
+}) {
+  if (worker.status === "running" && worker.phase)
+    return worker.phase === "queued" ? "queued" : "Waiting for Router";
+  return TICKET_STATUS_LABELS[worker.status];
 }
 
-export function ticketNoticeSelection(
-  ticketId: string,
-  tickets: readonly Ticket[],
-  run?: number,
-): BoardSelection | undefined {
-  const ticket = tickets.find((item) => item.id === ticketId);
-  return (
-    ticket && {
-      kind: "ticket",
-      id: ticket.id,
-      ...(run !== undefined && { resultFocus: { run } }),
-    }
-  );
+export function ticketLink(href: string): BoardSelection | undefined {
+  const match = /^eevee:(tk-[a-z0-9]{8})(?:\/([1-9]\d*)(?:\/([0-9a-f]{16}))?)?$/.exec(href);
+  if (!match?.[1]) return;
+  const [, id, revision, artifactId] = match;
+  if (
+    revision &&
+    (!Number.isSafeInteger(Number(revision)) || Number(revision) >= Number.MAX_SAFE_INTEGER)
+  )
+    return;
+  return {
+    kind: "ticket",
+    id,
+    ...(revision && {
+      delivery: { revision: Number(revision), ...(artifactId && { artifactId }) },
+    }),
+  };
 }
 
 export function resolveBoardSelection(selection: BoardSelection, tickets: Ticket[]) {
   const ticket = tickets.find((item) => item.id === selection.id);
-  return (
-    ticket && {
-      ticket,
-      resultFocus: selection.resultFocus,
-      ...(selection.services && { services: true as const }),
-    }
-  );
+  return ticket && { ticket };
 }
 
 export function workerProgressSummary(

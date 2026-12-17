@@ -163,6 +163,8 @@ function collapsedCodeLines(text: string): number {
   return hidden >= MIN_HIDDEN_CODE_LINES ? hidden : 0;
 }
 
+import { ticketLink } from "./board.ts";
+
 let activeImageResolver: ((href: string) => string | undefined) | undefined;
 
 function createMarkdown(locale: Locale) {
@@ -174,6 +176,8 @@ function createMarkdown(locale: Locale) {
   renderer.html = ({ text }) => escapeHtml(text);
   renderer.link = function ({ href, tokens }) {
     const label = this.parser.parseInline(tokens);
+    if (ticketLink(href))
+      return `<button type="button" class="ticket-link" data-ticket-link="${escapeHtml(href)}">${label}</button>`;
     return /^(https?:\/\/|mailto:)/i.test(href)
       ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
       : label;

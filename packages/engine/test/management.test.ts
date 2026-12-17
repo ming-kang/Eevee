@@ -26,6 +26,7 @@ import { bindProcessNetworkProxy } from "../src/network-proxy.ts";
 import { EngineStore } from "../src/store.ts";
 import {
   apiError,
+  createRouterWork,
   FakeMcpServer,
   MODEL_ID,
   mcpTool,
@@ -601,11 +602,9 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         () => events.some((evt) => evt.type === "summary" && evt.projectId === p2),
         "summary event for p2",
       );
-      const { ticket } = await client.createTicket(p1, { title: "Job" });
-      await client.sendTicket(p1, ticket.id, {
-        content: "Do job",
-        target: { kind: "start", title: "Do job" },
-      });
+      const work = await createRouterWork(engine, p1);
+      const ticket = await work.create({ title: "Job" });
+      await work.send(ticket.id, { kind: "start", title: "Do job" }, "Do job");
       await waitFor(
         () =>
           events.some(

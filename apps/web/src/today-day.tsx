@@ -11,6 +11,7 @@ import {
 } from "react";
 import { api, errorMessage, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
+import type { Quote } from "./quote.ts";
 import { showToast } from "./toast.tsx";
 import type { TodayNotebook } from "./today-editor.ts";
 import { TodayLine } from "./today-line.tsx";
@@ -36,10 +37,11 @@ type DayProps = {
   open: boolean;
   capture?: boolean;
   focusId?: string;
+  excerpt?: string;
   zoom: (focus?: TodayFocus) => void;
   tickets: readonly TicketSummary[];
   openTicket: (id: string) => void;
-  quote: (text: string) => void;
+  quote: Quote;
 };
 
 export const TodayDay = memo(function TodayDay({
@@ -51,6 +53,7 @@ export const TodayDay = memo(function TodayDay({
   open,
   capture,
   focusId,
+  excerpt,
   zoom,
   tickets,
   openTicket,
@@ -84,8 +87,18 @@ export const TodayDay = memo(function TodayDay({
   const path = focusId ? todayPath(nodes, focusId) : [];
   const focused = path.at(-1);
   useEffect(() => {
-    if (loaded && focusId && !focused) zoom();
-  }, [focusId, focused, loaded, zoom]);
+    if (loaded && focusId && !focused) {
+      showToast("Quoted source is unavailable", date);
+      zoom();
+    }
+  }, [focusId, focused, loaded, zoom, date]);
+  const verified = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (excerpt && focused && verified.current !== excerpt) {
+      verified.current = excerpt;
+      if (!focused.text.includes(excerpt)) showToast("Source changed since this annotation.");
+    }
+  }, [focused, excerpt]);
   useEffect(() => {
     if (capture && loaded)
       list.current?.querySelector<HTMLTextAreaElement>(".today-tail textarea")?.focus();
@@ -168,7 +181,7 @@ export const TodayDay = memo(function TodayDay({
             tickets={tickets}
             openTicket={openTicket}
             moveTo={date < today ? today : undefined}
-            quote={() => quote(`${node.text.trim()}\nToday ${date} {${editor.idOf(node.id)}}`)}
+            quote={() => quote(node.text, { kind: "today", date, nodeId: editor.idOf(node.id) })}
             zoom={() => zoom({ date, nodeId: node.id })}
             indent={() => indentPlacement(outline, node.id)}
             outdent={() =>

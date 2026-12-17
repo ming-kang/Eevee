@@ -118,7 +118,7 @@ export const ProjectDiagnosticSchema = obj({
   state: oneOf(["active", "not_open"]),
   runningTickets: opt(int({ minimum: 0 })),
   totalTickets: opt(int({ minimum: 0 })),
-  pendingInbox: opt(int({ minimum: 0 })),
+  pendingQuestions: opt(int({ minimum: 0 })),
 });
 export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;
 

@@ -1,4 +1,4 @@
-import type { ProjectTaskItem, Ticket, TicketWorker, UpdateTicketRequest } from "@eevee/protocol";
+import type { ProjectTaskItem, StopTicketRequest, Ticket, TicketWorker } from "@eevee/protocol";
 import type { TaskOwner } from "@eevee/protocol/client";
 import { ticketStopRequest, workerStopRequest } from "./worker-targets.ts";
 import { isActiveTask } from "./worker-tasks-core.ts";
@@ -80,11 +80,9 @@ export function affectedStopWorkers(
 export function ticketStopRequestFor(
   ticket: Ticket,
   target?: TicketWorkerStopTarget,
-): UpdateTicketRequest | undefined {
+): StopTicketRequest | undefined {
   if (target === undefined) return ticketStopRequest(ticket);
-  const current = ticket.workers.find((worker) => worker.conversationId === target.conversationId);
-  if (current?.n !== target.n) return undefined;
-  return workerStopRequest(ticket, { kind: "worker", conversationId: target.conversationId });
+  return workerStopRequest(ticket, target);
 }
 
 function comparableWorkers(ticket: Ticket, target?: TicketWorkerStopTarget) {

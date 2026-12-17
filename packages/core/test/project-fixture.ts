@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
   contentText,
   createModels,
@@ -15,12 +15,20 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   type Conversation,
+  type ConversationId,
   type EntryRecord,
   type Storage,
   SystemEntry,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import type { Ticket, TicketWorker } from "@eevee/protocol";
+import type {
+  CreateTicketRequest,
+  SendTicketResponse,
+  Ticket,
+  TicketWorker,
+  UpdateTicketRequest,
+  WorkerTarget,
+} from "@eevee/protocol";
 import { RouterOutboxDoc } from "../src/events.ts";
 import {
   type OpenProjectDeps,
@@ -86,13 +94,77 @@ function createProjectConfigCell(initial: TestProjectConfigInput): ProjectConfig
   };
 }
 
+export type RouterDispatch = {
+  readonly callId: string;
+  readonly taskId: number;
+};
+
+let nextDispatchTaskId = 1_000_000;
+
+export function nextRouterDispatch(): RouterDispatch {
+  const taskId = nextDispatchTaskId++;
+  return { callId: `test-${taskId}`, taskId };
+}
+
+export function routerCreateTicket(
+  project: Pick<ProjectHandle, "router">,
+  input: CreateTicketRequest,
+  context?: Context,
+): Promise<Ticket> {
+  return project.router.work.create(input, context);
+}
+
+export function routerUpdateTicket(
+  project: Pick<ProjectHandle, "router">,
+  ticketId: string,
+  input: UpdateTicketRequest,
+  context?: Context,
+): Promise<Ticket> {
+  return project.router.work.update(ticketId, input, context);
+}
+
+export function routerSendTicket(
+  project: Pick<ProjectHandle, "router">,
+  ticketId: string,
+  target: WorkerTarget,
+  content: string,
+  dispatch: RouterDispatch = nextRouterDispatch(),
+  context?: Context,
+): Promise<SendTicketResponse> {
+  return project.router.work.send(
+    ticketId,
+    target,
+    content,
+    dispatch.callId,
+    dispatch.taskId,
+    context,
+  );
+}
+
+export async function compactTicketWorker(
+  project: Pick<ProjectHandle, "harness">,
+  conversationId: number,
+): Promise<boolean> {
+  const conversation = await project.harness.conversation(
+    conversationId as ConversationId,
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(conversation, "Worker conversation exists");
+  const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+  const {
+    state: { outcome },
+  } = await project.harness.waitForTask(task, BACKGROUND_CONTEXT);
+  if (outcome.status !== "completed") return false;
+  return outcome.result.entryId !== undefined || outcome.result.submissionId !== undefined;
+}
+
 export type StartedTicket = Ticket & {
   readonly worker: TicketWorker;
   readonly conversationId: number;
 };
 
 export async function startTicket(
-  project: Pick<ProjectHandle, "tickets">,
+  project: Pick<ProjectHandle, "router">,
   input: {
     readonly title: string;
     readonly prompt: string;
@@ -101,11 +173,12 @@ export async function startTicket(
     readonly history?: "own" | "ticket";
   },
 ): Promise<StartedTicket> {
-  const created = await project.tickets.create({
+  const created = await routerCreateTicket(project, {
     title: input.title,
     ...(input.profile === undefined ? {} : { profile: input.profile }),
   });
-  const { ticket: sent } = await project.tickets.send(
+  const { ticket: sent } = await routerSendTicket(
+    project,
     created.id,
     {
       kind: "start",

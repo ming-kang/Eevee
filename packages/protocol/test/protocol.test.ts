@@ -26,9 +26,6 @@ import {
   extractContentThinking,
   extractContentToolCalls,
   HealthResponseSchema,
-  InboxIdSchema,
-  InboxKindSchema,
-  InboxStatusSchema,
   isActiveTaskStatus,
   isMcpOverrideEntry,
   isSecretReference,
@@ -61,11 +58,13 @@ import {
   parseSseStream,
   parseSubmissionQueuePayload,
   providerBaseUrlPlaceholder,
+  QuestionIdSchema,
   REDACTED_SECRET,
   ReadinessAreaSchema,
   ReadinessReportSchema,
   ReadTaskQuerySchema,
   RouterActivitySchema,
+  RouterQuestionStatusSchema,
   redactEnvMap,
   redactHeaders,
   redactSecretValue,
@@ -97,15 +96,11 @@ function sseResponse(chunks: readonly string[]): Response {
   return new Response(stream, { headers: { "content-type": "text/event-stream" } });
 }
 
-function makeSampleInboxItem(id = "inb-1", status: "pending" | "dismissed" = "pending") {
+function makeSampleRouterQuestion(id = "q-1", status: "pending" | "withdrawn" = "pending") {
   return {
     id,
-    kind: "question" as const,
     status,
-    payload: {
-      kind: "question" as const,
-      items: [{ question: "Which?", options: [{ label: "a" }], recommended: "a" }],
-    },
+    items: [{ question: "Which?", options: [{ label: "a" }], recommended: "a" }],
     createdAt: 12,
     updatedAt: 12,
   };
@@ -117,16 +112,16 @@ test("schemas reject invalid ids, enums, and removed fields", () => {
   bad(ProjectIdSchema, "a".repeat(65));
   ok(TicketIdSchema, "tk-0a1b2c3d");
   bad(TicketIdSchema, "worker-3");
-  ok(InboxIdSchema, "inb-42");
-  bad(InboxIdSchema, "inb-0");
-  bad(InboxIdSchema, "q1");
+  ok(QuestionIdSchema, "q-42");
+  bad(QuestionIdSchema, "q-0");
+  bad(QuestionIdSchema, "inb-1");
+  bad(QuestionIdSchema, "q1");
   for (const s of "draft running stopping review blocked stopped failed done".split(" "))
     ok(TicketStatusSchema, s);
   bad(TicketStatusSchema, "finished");
-  for (const s of "question review failure".split(" ")) ok(InboxKindSchema, s);
-  bad(InboxKindSchema, "notice");
-  for (const s of "pending answered dismissed".split(" ")) ok(InboxStatusSchema, s);
-  bad(InboxStatusSchema, "expired");
+  for (const s of "pending answered withdrawn".split(" ")) ok(RouterQuestionStatusSchema, s);
+  bad(RouterQuestionStatusSchema, "dismissed");
+  bad(RouterQuestionStatusSchema, "expired");
   for (const s of "idle running failed".split(" ")) ok(RouterActivitySchema, s);
   bad(RouterActivitySchema, "queued");
   for (const s of "workspace router_model worker_model auth engine".split(" "))
@@ -152,7 +147,7 @@ test("schemas reject invalid ids, enums, and removed fields", () => {
   const dreamer = { provider: "custom", modelId: "dream" };
   ok(EngineSettingsSchema, { models: { dreamer } });
   ok(EngineSettingsPatchSchema, { models: { dreamer: null } });
-  const diag = { id: "demo", title: "Demo", state: "active", pendingInbox: 1 };
+  const diag = { id: "demo", title: "Demo", state: "active", pendingQuestions: 1 };
   bad(ProjectDiagnosticSchema, { ...diag, activeWorkers: 1 });
   assert.equal(
     TOGGLEABLE_TOOLS.join(" "),
@@ -353,7 +348,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     router: { activity: "idle" as const },
     today: [],
     tickets: [],
-    inbox: [],
+    questions: [],
   };
   const evBase = { seq: 5, v: 1, at: 2, ticketId: "tk-0a1b2c3d", run: 1, conversationId: 1 };
   const ev = { ...evBase, type: "progress.set" as const, data: { text: "Halfway" } };
@@ -577,13 +572,12 @@ test("doc and Worker notice parsers, task helpers, and MCP config schemas", () =
       body: "Question",
     },
     {
-      type: "inbox_answered",
-      inboxId: "inb-1",
-      kind: "question",
+      type: "question_answered",
+      questionId: "q-1",
+      ticketId: "tk-0a1b2c3d",
       questions: ["Proceed?"],
       answers: ["yes"],
     },
-    { type: "inbox_dismissed", inboxId: "inb-2", kind: "failure", subject: "Broke" },
   ];
   for (const notice of notices) {
     assert.deepEqual(parseNoticeData(notice), notice);
@@ -592,6 +586,14 @@ test("doc and Worker notice parsers, task helpers, and MCP config schemas", () =
   for (const legacy of [
     { type: "worker_failed", workerId: "worker-a1b2c3", workerName: "b", reason: "boom" },
     { type: "question_answered", questionId: "q1", answers: ["yes"] },
+    {
+      type: "inbox_answered",
+      inboxId: "inb-1",
+      kind: "question",
+      questions: ["Proceed?"],
+      answers: ["yes"],
+    },
+    { type: "inbox_dismissed", inboxId: "inb-2", kind: "failure", subject: "Broke" },
     { type: "ticket_report", ticketId: "tk-0a1b2c3d", conversationId: 3 },
   ])
     assert.equal(parseNoticeData(legacy), undefined);
@@ -675,7 +677,7 @@ test("tool details parsers", () => {
   assert.equal(ps?.shell, "powershell");
   assert.equal(parseShellToolDetails({ kind: "shell", shell: "zsh", command: "ls" }), undefined);
   assert.equal(parseShellToolDetails({ kind: "shell", shell: "bash" }), undefined);
-  const item = { ...makeSampleInboxItem("inb-7"), ticketId: "tk-0a1b2c3d" };
+  const item = { ...makeSampleRouterQuestion("q-7"), ticketId: "tk-0a1b2c3d" };
   const ask = { kind: "ask_user", item };
   assert.deepEqual(parseAskUserToolDetails(ask), ask);
   assert.equal(parseAskUserToolDetails({ kind: "ask_user", item: { id: "bad" } }), undefined);

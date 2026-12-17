@@ -1,21 +1,24 @@
+import { formatReportId, type Ticket, type TicketWorker } from "@eevee/protocol";
+import { ArrowLeft, Ellipsis, Square } from "lucide-react";
 import {
-  formatReportId,
-  isClosedTicket,
-  type ModelChoice,
-  type Ticket,
-  type TicketWorker,
-} from "@eevee/protocol";
-import { ArrowLeft, Square } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, useAction, useQuery } from "./api.ts";
-import { TICKET_STATUS_LABELS, type TicketPanel } from "./board.ts";
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { api, useQuery } from "./api.ts";
+import { type TicketPanel, workerStatusLabel } from "./board.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
+import { usePickerPopover } from "./picker-popover.ts";
+import type { MessageFocus, Quote } from "./quote.ts";
 import { useTaskList } from "./task-list.ts";
-import { TicketComposer } from "./ticket-composer.tsx";
-import { RunProfile, TicketProfilePicker } from "./ticket-profile.tsx";
+import { RunProfile } from "./ticket-profile.tsx";
 import { reportRecordView } from "./ticket-results-core.ts";
 import { TicketStopDialog } from "./ticket-tasks.tsx";
 import { ErrorLine } from "./ui.tsx";
@@ -23,12 +26,13 @@ import { workerDisplayName } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 type SessionProps = {
+  path?: ReactNode;
   projectId: string;
   ticket: Ticket;
   panel: TicketPanel;
   setPanel: (panel?: TicketPanel) => void;
-  defaultWorkerModel?: ModelChoice;
-  quote: (text: string) => void;
+  quote: Quote;
+  messageFocus?: MessageFocus;
   inactive: boolean;
 };
 
@@ -37,10 +41,18 @@ function Execution({
   ticket,
   panel,
   worker,
+  messageFocus,
   quote,
   inactive,
-  defaultWorkerModel,
-}: Omit<SessionProps, "setPanel"> & { worker: TicketWorker }) {
+}: {
+  projectId: string;
+  ticket: Ticket;
+  panel: TicketPanel;
+  worker: TicketWorker;
+  quote: Quote;
+  messageFocus?: MessageFocus;
+  inactive: boolean;
+}) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState(0);
   const [task, setTask] = useState<{ taskId: string }>();
@@ -86,88 +98,113 @@ function Execution({
     setTask(panel.kind === "task" ? panel : undefined);
   }, [panel]);
   return (
+    <div className="pane worker-execution">
+      <ErrorLine message={error || worker.failure?.detail || worker.failure?.reason} />
+      {error && (
+        <button
+          type="button"
+          className="button self-start"
+          onClick={() => setAttempt((value) => value + 1)}
+        >
+          {t("Retry")}
+        </button>
+      )}
+      {!record && (
+        <RunTasks
+          projectId={projectId}
+          owner={owner}
+          taskList={taskList}
+          focusTask={task}
+          enabled={!inactive}
+        />
+      )}
+      {view === null ? (
+        <p className="ticket-result-unavailable">
+          {t("The original execution record is unavailable.")}
+        </p>
+      ) : (
+        <Transcript
+          projectId={projectId}
+          ticketId={ticketId}
+          messageFocus={messageFocus}
+          view={view}
+          hidden={inactive}
+          quote={quote}
+          empty={t("No run messages yet.")}
+          loadEarlier={loadEarlier}
+          onOpenTask={record ? undefined : (taskId) => setTask({ taskId })}
+        />
+      )}
+    </div>
+  );
+}
+
+function WorkerMoreMenu({ worker, onStop }: { worker: TicketWorker; onStop: () => void }) {
+  const { t } = useI18n();
+  const { open, setOpen, close, position, trigger, popover } = usePickerPopover(
+    "down",
+    186,
+    180,
+    "end",
+  );
+  useLayoutEffect(() => {
+    if (open) popover.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [open, popover]);
+  const label = t("Stop Worker: {title}", { title: worker.title });
+  return (
     <>
-      <div className="pane worker-execution">
-        <ErrorLine message={error || worker.failure?.detail || worker.failure?.reason} />
-        {error && (
+      <button
+        type="button"
+        className="icon"
+        ref={trigger}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={t("More actions")}
+        title={t("More actions")}
+        onClick={() => setOpen(!open)}
+      >
+        <Ellipsis />
+      </button>
+      {open && (
+        <div
+          popover="manual"
+          className="picker-surface picker-popover worker-more-menu"
+          ref={popover}
+          style={position}
+          role="menu"
+          aria-label={t("More actions")}
+        >
           <button
             type="button"
-            className="button self-start"
-            onClick={() => setAttempt((value) => value + 1)}
+            className="picker-row"
+            role="menuitem"
+            aria-label={label}
+            onClick={() => {
+              close(true);
+              onStop();
+            }}
           >
-            {t("Retry")}
+            <Square />
+            {t("Stop Worker")}
           </button>
-        )}
-        {!record && (
-          <RunTasks
-            projectId={projectId}
-            owner={owner}
-            taskList={taskList}
-            focusTask={task}
-            enabled={!inactive}
-          />
-        )}
-        {view === null ? (
-          <p className="ticket-result-unavailable">
-            {t("The original execution record is unavailable.")}
-          </p>
-        ) : (
-          <Transcript
-            projectId={projectId}
-            view={view}
-            hidden={inactive}
-            quote={quote}
-            empty={t("No run messages yet.")}
-            loadEarlier={loadEarlier}
-            onOpenTask={record ? undefined : (taskId) => setTask({ taskId })}
-          />
-        )}
-      </div>
-      {!record && (
-        <TicketComposer
-          projectId={projectId}
-          ticket={ticket}
-          recipient={{ kind: "worker", conversationId }}
-          view={live.view}
-          inactive={inactive}
-          fallbackModel={worker.model ?? defaultWorkerModel}
-        />
+        </div>
       )}
     </>
   );
 }
 
 export function TicketSession(props: SessionProps) {
-  const { projectId, ticket, panel, setPanel, inactive, defaultWorkerModel } = props;
+  const { projectId, ticket, panel, setPanel, inactive, quote } = props;
   const { t } = useI18n();
-  const action = useAction();
   const [confirmingStop, setConfirmingStop] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
-  const current = useRef<TicketPanel | undefined>(panel);
   useLayoutEffect(() => {
     back.current?.focus({ preventScroll: true });
   }, []);
-  useLayoutEffect(() => {
-    current.current = panel;
-    return () => {
-      current.current = undefined;
-    };
-  }, [panel]);
-  const { data: profiles, error } = useQuery(api.getModelProfiles, 0, panel.kind !== "record", {
-    cacheKey: "model-profiles",
-    staleTimeMs: 30_000,
-  });
-  const worker =
-    panel.kind === "new"
-      ? undefined
-      : ticket.workers.find(
-          (item) =>
-            item.conversationId === panel.conversationId &&
-            (panel.kind !== "record" || item.n === panel.run),
-        );
-  const profileId = panel.kind === "new" ? ticket.profile : worker?.profile;
-  const profile = profiles?.profiles.find(
-    (item) => item.id.toLowerCase() === profileId?.toLowerCase(),
+  const worker = ticket.workers.find(
+    (item) =>
+      item.conversationId === panel.conversationId &&
+      (panel.kind !== "record" || item.n === panel.run),
   );
   const canStop = worker?.status === "running" && ticket.status === "running";
   useEffect(() => {
@@ -185,71 +222,45 @@ export function TicketSession(props: SessionProps) {
   return (
     <section
       className="worker-site pane"
-      aria-label={worker ? workerDisplayName(worker) : t("New Worker")}
+      aria-label={worker ? workerDisplayName(worker) : t("Unavailable Worker")}
     >
       <header className="worker-site-header">
         <button
           ref={back}
           className="icon"
           type="button"
-          title={t("Back to ticket")}
-          aria-label={t("Back to ticket")}
+          title={t("Back")}
+          aria-label={t("Back")}
           onClick={() => setPanel()}
         >
           <ArrowLeft />
         </button>
-        {record ? (
-          <h3 className="truncate">
-            {formatReportId(panel.run)} · {t("Execution record")}
-          </h3>
-        ) : (
-          <select
-            className="worker-target-picker"
-            aria-label={t("Worker")}
-            value={panel.kind === "new" ? "new" : panel.conversationId}
-            onChange={(event) => {
-              const id = event.target.value;
-              setPanel(
-                id === "new" ? { kind: "new" } : { kind: "run", conversationId: Number(id) },
-              );
-            }}
-          >
-            {ticket.workers.map((item) => (
-              <option key={item.conversationId} value={item.conversationId}>
-                {workerDisplayName(item)} · {t(TICKET_STATUS_LABELS[item.status])}
-              </option>
-            ))}
-            {panel.kind !== "new" && !worker && (
-              <option value={panel.conversationId}>{t("Unavailable Worker")}</option>
-            )}
-            <option value="new" disabled={ticket.status === "stopping" || isClosedTicket(ticket)}>
-              {t("New Worker")}
-            </option>
-          </select>
-        )}
-        {panel.kind === "new" && (
-          <TicketProfilePicker
-            projectId={projectId}
-            ticket={ticket}
-            action={action}
-            data={profiles}
-            error={error}
-            defaultWorkerModel={defaultWorkerModel}
-          />
-        )}
+        {props.path ??
+          (record ? (
+            <h3 className="truncate">
+              {formatReportId(panel.run)} · {t("Execution record")}
+            </h3>
+          ) : (
+            <select
+              className="worker-target-picker"
+              aria-label={t("Worker")}
+              value={panel.conversationId}
+              onChange={(event) =>
+                setPanel({ kind: "run", conversationId: Number(event.target.value) })
+              }
+            >
+              {ticket.workers.map((item) => (
+                <option key={item.conversationId} value={item.conversationId}>
+                  {workerDisplayName(item)} · {t(workerStatusLabel(item))}
+                </option>
+              ))}
+              {!worker && <option value={panel.conversationId}>{t("Unavailable Worker")}</option>}
+            </select>
+          ))}
         {worker && canStop && (
-          <button
-            type="button"
-            className="icon"
-            aria-label={t("Stop Worker: {title}", { title: worker.title })}
-            title={t("Stop Worker: {title}", { title: worker.title })}
-            onClick={() => setConfirmingStop(true)}
-          >
-            <Square />
-          </button>
+          <WorkerMoreMenu worker={worker} onStop={() => setConfirmingStop(true)} />
         )}
       </header>
-      <ErrorLine message={action.error} />
       {worker && confirmingStop && (
         <TicketStopDialog
           projectId={projectId}
@@ -260,7 +271,7 @@ export function TicketSession(props: SessionProps) {
       )}
       {worker && (
         <div className="worker-site-meta">
-          {record ? workerDisplayName(worker) : <RunProfile worker={worker} profile={profile} />}
+          {record ? workerDisplayName(worker) : <RunProfile worker={worker} />}
           {worker.status === "running" && worker.progress && (
             <span className="truncate" title={worker.progress}>
               {worker.progress}
@@ -268,29 +279,21 @@ export function TicketSession(props: SessionProps) {
           )}
         </div>
       )}
-      {panel.kind === "new" ? (
-        <TicketComposer
-          key="new"
-          projectId={projectId}
-          ticket={ticket}
-          recipient={panel}
-          inactive={inactive}
-          fallbackModel={profile?.model ?? defaultWorkerModel}
-          onCreated={(conversationId) => {
-            if (current.current === panel) setPanel({ kind: "run", conversationId });
-          }}
-        />
-      ) : worker ? (
+      {worker ? (
         <PanelBoundary resetKeys={[worker.conversationId, record]}>
           <Execution
             key={`${projectId}:${worker.conversationId}:${record}`}
-            {...props}
+            projectId={projectId}
+            ticket={ticket}
+            panel={panel}
             worker={worker}
-            defaultWorkerModel={profile?.model ?? defaultWorkerModel}
+            messageFocus={props.messageFocus}
+            quote={quote}
+            inactive={inactive}
           />
         </PanelBoundary>
       ) : (
-        <ErrorLine message={t("Selected Worker is unavailable. Its draft was not reassigned.")} />
+        <ErrorLine message={t("Selected Worker is unavailable.")} />
       )}
     </section>
   );

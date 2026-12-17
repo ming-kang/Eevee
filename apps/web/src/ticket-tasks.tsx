@@ -238,7 +238,7 @@ export function TicketStopDialog({
         return;
       }
       try {
-        await api.updateTicket(projectId, ticket.id, latestRequest);
+        await api.stopTicket(projectId, ticket.id, latestRequest);
         onClose();
       } catch (cause) {
         reload();

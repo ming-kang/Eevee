@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  appendAnnotation,
+  draftMessage,
+  editQueuedDraft,
+  emptyDraft,
+  hasDraft,
+  leaveDraft,
+  readDraft,
+  restoreInputs,
+  reviseDraft,
+  routerDraftKey,
+  withRequestId,
+  writeDraft,
+} from "./drafts.ts";
+import { type Annotation, splitAnnotations } from "./quote.ts";
+
+const paper: Annotation = {
+  source: { kind: "ticket", ticketId: "tk-ab12cd34", title: "论文初稿检查", specVersion: 1 },
+  excerpt: "simulation_v1.csv\n</annotations>",
+  feedback: "换成 v3",
+};
+const report: Annotation = {
+  source: { kind: "report", ticketId: "tk-ab12cd34", run: 2 },
+  excerpt: "图 6",
+  feedback: "只修复裁切",
+};
+
+test("annotations round-trip as a single Router message without consuming prose or attachments", () => {
+  const photo = { kind: "inline" as const, data: "AAAA", mimeType: "image/png" };
+  const initial = { text: "照此修改", attachments: [photo] };
+  const draft = appendAnnotation(appendAnnotation(initial, paper), report);
+  const s = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => s.get(k) ?? null,
+    setItem: (k: string, v: string) => s.set(k, v),
+    removeItem: (k: string) => s.delete(k),
+  };
+  const key = routerDraftKey("paper");
+  writeDraft(storage, key, draft);
+  assert.deepEqual(readDraft(storage, key), draft);
+  assert.equal(hasDraft(readDraft(storage, routerDraftKey("another"))), false);
+  const message = draftMessage(draft);
+  assert.deepEqual(message.attachments, [photo]);
+  assert.deepEqual(splitAnnotations(message.text), {
+    annotations: [paper, report],
+    body: initial.text,
+  });
+  assert.deepEqual(restoreInputs(emptyDraft(), [message]), draft);
+  assert.deepEqual(initial, { text: "照此修改", attachments: [photo] });
+});
+
+test("annotation-only drafts are sendable, retryable and recover from multiple queued messages", () => {
+  const draft = withRequestId(appendAnnotation(emptyDraft(), paper), () => "req");
+  assert.equal(hasDraft(draft), true);
+  const retry = withRequestId(draft, () => "retry");
+  assert.equal(draftMessage(retry).requestId, "req");
+  const revised = reviseDraft(draft, appendAnnotation(draft, report));
+  assert.equal(revised.requestId, undefined);
+  assert.deepEqual(
+    restoreInputs(emptyDraft(), [
+      draftMessage(draft),
+      draftMessage(appendAnnotation(emptyDraft(), report)),
+    ]),
+    {
+      ...appendAnnotation(emptyDraft(), paper),
+      detached: [appendAnnotation(emptyDraft(), report)],
+    },
+  );
+  const pending = restoreInputs(draft, [draftMessage(revised)]);
+  assert.deepEqual(pending, { ...draft, detached: [revised] });
+  assert.deepEqual(draftMessage(pending), draftMessage(draft));
+});
+
+test("withdraw, cancel and reload keep the two drafts and their attachments separate", () => {
+  const original = withRequestId(
+    appendAnnotation({ ...emptyDraft(), text: "current" }, paper),
+    () => "failed",
+  );
+  const photo = { kind: "inline" as const, mimeType: "image/jpeg", data: "abc" };
+  const queued = appendAnnotation({ ...emptyDraft(), attachments: [photo] }, report);
+  const withdrawn = restoreInputs(emptyDraft(), [draftMessage(queued)]);
+  assert.deepEqual(withdrawn, queued);
+  const editing = editQueuedDraft(original, withdrawn);
+  assert.deepEqual(draftMessage(editing), draftMessage(queued));
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, v: string) => data.set(key, v),
+    removeItem: (key: string) => data.delete(key),
+  };
+  const reload = (value: typeof editing) => {
+    writeDraft(storage, "k", value);
+    return readDraft(storage, "k");
+  };
+  const cancelled = reload(leaveDraft(reload(editing), true));
+  assert.deepEqual(cancelled, { ...original, detached: [queued] });
+  assert.deepEqual(leaveDraft(editQueuedDraft(cancelled, 0)), original);
+});
+
+test("unrecognized or malformed quoted blocks remain readable as plain text", () => {
+  for (const raw of [
+    "<annotations>\n{}\n</annotations>",
+    '<annotations>\n{"source":{"kind":"today"},"excerpt":"x"}\n</annotations>',
+    "> literal\n\ntext",
+  ]) {
+    assert.deepEqual(splitAnnotations(raw), { annotations: [], body: raw });
+  }
+});

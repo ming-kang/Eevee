@@ -8,6 +8,9 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCreateTicket,
+  routerSendTicket,
+  routerUpdateTicket,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -27,7 +30,7 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   });
   t.after(() => fixture.close());
   const p = fixture.project;
-  const { id } = await p.tickets.create({ title: "Inbox", body: "Fix focus and search." });
+  const { id } = await routerCreateTicket(p, { title: "Questions", body: "Fix focus and search." });
   const invoke = async (args: Record<string, unknown>, error = false) => {
     const count = replies.length;
     await p.router.send(`Invoke ${JSON.stringify({ ticketId: id, ...args })}`);
@@ -38,9 +41,9 @@ test("the Router edits a report's index entry, not its source, acceptance or req
     assert.equal(result.error, error, result.text);
     return result.text;
   };
-  await p.tickets.send(id, { kind: "start", title: "Focus" }, "Check focus.");
+  await routerSendTicket(p, id, { kind: "start", title: "Focus" }, "Check focus.");
   await waitFor(() => isProjectQuiet(p), "focus report");
-  await p.tickets.send(id, { kind: "start", title: "Search" }, "Check search.");
+  await routerSendTicket(p, id, { kind: "start", title: "Search" }, "Check search.");
   await waitFor(() => isProjectQuiet(p), "search report");
   const original = await p.tickets.result(id, 1);
   assert.equal(original.reportId, "R-00001");
@@ -52,8 +55,8 @@ test("the Router edits a report's index entry, not its source, acceptance or req
     reportId: "R-00001",
     description: "Verified in Edge",
   };
-  await p.inbox.create({ kind: "review", ticketId: id, summary: "Check focus", reportRun: 1 });
-  const pending = await p.inbox.list();
+  await p.questions.create({ ticketId: id, items: [{ question: "Check focus?" }] });
+  const pending = await p.questions.list();
   const before = await p.tickets.get(id);
   await invoke({ ...describe, body: "unexpected edit" }, true);
   await invoke({ ...describe, reportId: "R-00000" }, true);
@@ -61,7 +64,7 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   await invoke({ ...describe, description: "Two\nlines" }, true);
   assert.deepEqual(await p.tickets.get(id), before);
   await invoke(describe);
-  assert.deepEqual(await p.inbox.list(), pending);
+  assert.deepEqual(await p.questions.list(), pending);
   const updated = await p.tickets.get(id);
   assert.equal(updated.specVersion, before.specVersion);
   assert.equal(updated.revision, before.revision + 1);
@@ -83,7 +86,7 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   assert.equal((await p.tickets.result(id, 1)).accepted, false);
   const receipt = await invoke(review);
   assert.match(receipt, /Fix focus and search/);
-  assert.match(receipt, /Awaiting user: review R-00001.*Check focus/);
+  assert.match(receipt, new RegExp(`Awaiting user: ${pending[0]?.id} · Check focus\\?`));
   assert.match(receipt, /R-00001.*approved/i);
   assert.match(receipt, /R-00002.*pending/i);
   assert.match(receipt, new RegExp(`revision ${updated.revision + 2}`));
@@ -91,7 +94,7 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   assert.equal((await p.tickets.get(id)).revision, updated.revision + 2);
   assert.match(await invoke({ action: "list" }), /R-00001.*approved/i);
   await invoke({ ...review, reportId: "R-00002", description: "Search works" });
-  const accepted = await p.tickets.update(id, {
+  const accepted = await routerUpdateTicket(p, id, {
     status: "done",
     expectedRevision: (await p.tickets.get(id)).revision,
     acceptance: { runs: [1, 2] },
@@ -160,9 +163,9 @@ test("the opening index, report list and direct report lookup honor a Worker's h
   });
   t.after(() => fixture.close());
   const p = fixture.project;
-  const { id } = await p.tickets.create({ title: "Shared task", body: "Confirm the result." });
+  const { id } = await routerCreateTicket(p, { title: "Shared task", body: "Confirm the result." });
   const run = async (title: string, prompt: string, history: "ticket" | "own" = "ticket") => {
-    const receipt = await p.tickets.send(id, { kind: "start", title, history }, prompt);
+    const receipt = await routerSendTicket(p, id, { kind: "start", title, history }, prompt);
     await waitFor(() => isProjectQuiet(p), title);
     return receipt;
   };
@@ -188,7 +191,8 @@ test("the opening index, report list and direct report lookup honor a Worker's h
   );
   assert.ok(reads[6]?.error && reads[7]?.error);
   assert.equal(reads[6]?.text, reads[7]?.text);
-  const late = await p.tickets.send(
+  const late = await routerSendTicket(
+    p,
     id,
     { kind: "send", conversationId: independent.conversationId },
     "Inspect.",
@@ -223,17 +227,17 @@ test("a Worker gets the same twenty newest reports as the Board and can page bac
   });
   t.after(() => fixture.close());
   const p = fixture.project;
-  const { id } = await p.tickets.create({ title: "Long history" });
-  await p.tickets.send(id, { kind: "start", title: "Author" }, "First.");
+  const { id } = await routerCreateTicket(p, { title: "Long history" });
+  await routerSendTicket(p, id, { kind: "start", title: "Author" }, "First.");
   for (let i = 2; i <= 21; i++) {
     await waitFor(() => isProjectQuiet(p), "previous report");
-    await p.tickets.send(id, { kind: "start", title: `Author ${i}` }, `Run ${i}.`);
+    await routerSendTicket(p, id, { kind: "start", title: `Author ${i}` }, `Run ${i}.`);
   }
   await waitFor(() => isProjectQuiet(p), "all reports");
   const page = await p.tickets.results(id, { reportsOnly: true });
   assert.equal(page.more, true);
   assert.equal(page.results.length, 20);
-  await p.tickets.send(id, { kind: "start", title: "Reader" }, "Open the index.");
+  await routerSendTicket(p, id, { kind: "start", title: "Reader" }, "Open the index.");
   await waitFor(() => isProjectQuiet(p), "index reader");
   assert.deepEqual(
     opening.match(/^R-\d+/gm),
@@ -273,11 +277,12 @@ test("independent reviewers cannot see a peer's live progress", async (t) => {
     await f.close();
   });
   const p = f.project;
-  const { id } = await p.tickets.create({ title: "Verify" });
-  await p.tickets.send(id, { kind: "start", title: "Cache" }, "Investigate.");
+  const { id } = await routerCreateTicket(p, { title: "Verify" });
+  await routerSendTicket(p, id, { kind: "start", title: "Cache" }, "Investigate.");
   await waitFor(async () => !!(await p.tickets.get(id)).workers[0]?.progress, "peer progress");
   for (const history of ["ticket", "own"] as const) {
-    const { run } = await p.tickets.send(
+    const { run } = await routerSendTicket(
+      p,
       id,
       { kind: "start", title: "Review", history },
       "Read progress.",

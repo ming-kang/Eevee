@@ -16,15 +16,14 @@ import {
   ActorSchema,
   BackgroundTaskStatusSchema,
   EntryRefSchema,
-  InboxIdSchema,
-  InboxKindSchema,
   ModelChoiceSchema,
+  QuestionIdSchema,
   RunFailureSummarySchema,
   RunOutcomeSchema,
   TicketIdSchema,
   WorkerTitleSchema,
 } from "./common.ts";
-import { InboxItemSchema } from "./inbox.ts";
+import { RouterQuestionSchema } from "./question.ts";
 import {
   ReportDescriptionSchema,
   TicketAcceptanceSchema,
@@ -46,7 +45,7 @@ export type TicketEditedField = Static<typeof TicketEditedFieldSchema>;
 
 const TaskOwnerKindSchema = oneOf(["ticket", "router"]);
 
-const InboxResolutionSchema = oneOf(["answered", "dismissed", "withdrawn"]);
+const QuestionResolutionSchema = oneOf(["answered", "withdrawn"]);
 
 const ENVELOPE = {
   seq: int({ minimum: 1 }),
@@ -86,17 +85,18 @@ const TicketStatusEventSchema = event("ticket.status", {
 const TicketSeenEventSchema = event("ticket.seen", {});
 const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketIdSchema });
 const RunQueuedEventSchema = event("run.queued", { position: int({ minimum: 1 }) });
+const RunWaitingEventSchema = event("run.waiting", {});
 const RunStartedEventSchema = event("run.started", {
   model: opt(ModelChoiceSchema),
   profile: opt(str()),
 });
-const RunSteeredEventSchema = event("run.steered", { preview: str(), by: ActorSchema });
+const RunSteeredEventSchema = event("run.steered", { preview: str(), by: lit("router") });
 const ProgressSetEventSchema = event("progress.set", { text: str() });
 export const TodoCheckedEventSchema = event("todo.checked", {
   todoId: str(),
   text: str(),
   done: bool(),
-  by: ActorSchema,
+  by: lit("router"),
 });
 const TaskStartedEventSchema = event("task.started", {
   taskId: str(),
@@ -128,15 +128,14 @@ export const ReportDescribedEventSchema = obj({
   conversationId: int({ minimum: 1 }),
   data: obj({ description: ReportDescriptionSchema, accepted: opt(bool()) }),
 });
-const InboxCreatedEventSchema = event("inbox.created", {
-  inboxId: InboxIdSchema,
-  kind: InboxKindSchema,
-  item: InboxItemSchema,
+const QuestionCreatedEventSchema = event("question.created", {
+  questionId: QuestionIdSchema,
+  item: RouterQuestionSchema,
 });
-const InboxResolvedEventSchema = event("inbox.resolved", {
-  inboxId: InboxIdSchema,
-  how: InboxResolutionSchema,
-  item: InboxItemSchema,
+const QuestionResolvedEventSchema = event("question.resolved", {
+  questionId: QuestionIdSchema,
+  how: QuestionResolutionSchema,
+  item: RouterQuestionSchema,
 });
 const RouterRunStartedEventSchema = event("router.run.started", {});
 const RouterRunEndedEventSchema = event("router.run.ended", {
@@ -167,6 +166,7 @@ export const EeveeEventSchema = union([
   TicketSeenEventSchema,
   TicketDeletedEventSchema,
   RunQueuedEventSchema,
+  RunWaitingEventSchema,
   RunStartedEventSchema,
   RunSteeredEventSchema,
   ProgressSetEventSchema,
@@ -175,8 +175,8 @@ export const EeveeEventSchema = union([
   TaskEndedEventSchema,
   RunEndedEventSchema,
   ReportDescribedEventSchema,
-  InboxCreatedEventSchema,
-  InboxResolvedEventSchema,
+  QuestionCreatedEventSchema,
+  QuestionResolvedEventSchema,
   RouterRunStartedEventSchema,
   RouterRunEndedEventSchema,
   RouterNotifiedEventSchema,
@@ -194,6 +194,7 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "ticket.seen": 1,
   "ticket.deleted": 1,
   "run.queued": 1,
+  "run.waiting": 1,
   "run.started": 1,
   "run.steered": 1,
   "progress.set": 1,
@@ -202,8 +203,8 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "task.ended": 1,
   "run.ended": 1,
   "report.described": 1,
-  "inbox.created": 1,
-  "inbox.resolved": 1,
+  "question.created": 1,
+  "question.resolved": 1,
   "router.run.started": 1,
   "router.run.ended": 1,
   "router.notified": 1,
@@ -220,6 +221,7 @@ export const TicketWorkerProgressSchema = obj({
   conversationId: int({ minimum: 1 }),
   run: int({ minimum: 1 }),
   title: WorkerTitleSchema,
+  phase: opt(oneOf(["queued", "waiting"])),
   progress: opt(str()),
 });
 export type TicketWorkerProgress = Static<typeof TicketWorkerProgressSchema>;

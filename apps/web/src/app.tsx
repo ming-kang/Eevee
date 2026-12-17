@@ -79,20 +79,20 @@ export function App() {
     if (!events.length || !notificationsEnabled() || document.visibilityState !== "hidden") return;
     for (const event of events) {
       const projectName = projects.find(({ id }) => id === event.projectId)?.title ?? "Eevee";
-      if (event.kind === "inbox")
+      if (event.kind === "question")
         notifyAttention(
           "Eevee",
-          t("{count} new Inbox items in {project}", {
+          t("{count} new questions in {project}", {
             count: event.count,
             project: projectName,
           }),
-          `inbox:${event.projectId}`,
+          `question:${event.projectId}`,
         );
-      else if (event.kind === "ticket-failed")
+      else if (event.kind === "router-failed")
         notifyAttention(
           "Eevee",
-          t("Ticket failed in {project}", { project: projectName }),
-          `ticket-failed:${event.projectId}`,
+          t("Router failed in {project}", { project: projectName }),
+          `router-failed:${event.projectId}`,
         );
       else
         notifyAttention(

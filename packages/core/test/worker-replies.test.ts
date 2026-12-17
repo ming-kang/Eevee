@@ -14,6 +14,8 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerSendTicket,
+  routerUpdateTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -55,7 +57,7 @@ for (const [kind, text, stopReason] of [
       assert.match(notices[0] ?? "", /Complete report/);
       assert.doesNotMatch(notices[0] ?? "", /Partial answer|empty final/);
       const { items } = await p.tickets.entries(t.id, t.conversationId, { order: "ascending" }, 50);
-      assert.equal(items.filter((e) => e.kind === "pi.user").length, 1);
+      assert.equal(items.filter((e) => e.kind === "eevee.router-message").length, 1);
       assert.equal(items.filter((e) => e.kind === "eevee.reply-recovery").length, 1);
     } finally {
       await f.close();
@@ -91,10 +93,16 @@ for (const [kind, text, stopReason] of [
       assert.match(notices[0] ?? "", /\[failed\]/);
       assert.doesNotMatch(notices[0] ?? "", /Partial answer|empty final/);
       await assert.rejects(
-        p.tickets.send(t.id, { kind: "send", conversationId: t.conversationId }, "Replacement."),
+        routerSendTicket(
+          p,
+          t.id,
+          { kind: "send", conversationId: t.conversationId },
+          "Replacement.",
+        ),
         { code: "ticket_busy" },
       );
-      const replacement = await p.tickets.send(
+      const replacement = await routerSendTicket(
+        p,
         t.id,
         { kind: "start", title: "Replacement" },
         "Replacement.",
@@ -174,14 +182,15 @@ test("real steering takes precedence over automatic reply recovery", async () =>
         await held.promise;
         return reply("Partial.", { stopReason: "length" });
       }
-      return reply(input === "Change of plan" ? "Corrected." : "Noted.");
+      return reply(input.endsWith("Change of plan") ? "Corrected." : "Noted.");
     }),
   });
   try {
     const p = f.project;
     const t = await startTicket(p, { title: "Read", prompt: "Initial request" });
     await waitFor(() => started, "hold");
-    const steered = await p.tickets.send(
+    const steered = await routerSendTicket(
+      p,
       t.id,
       { kind: "send", conversationId: t.conversationId },
       "Change of plan",
@@ -225,7 +234,7 @@ for (const outcome of ["done", "blocked"] as const) {
         }
         if (m?.role === "toolResult" && m.toolName === "ticket") return reply("Service ready.");
         if (text.startsWith("Background task ")) late = true;
-        return reply(text === "Still there?" ? "Still here." : "Ack.");
+        return reply(text.endsWith("Still there?") ? "Still here." : "Ack.");
       }),
     });
     try {
@@ -251,7 +260,8 @@ for (const outcome of ["done", "blocked"] as const) {
       const b = await startTicket(p, { title: "Other", prompt: "Other work" });
       await waitFor(async () => (await p.tickets.get(b.id)).status === "review", "slot released");
       const beforeLateMessage = await p.tickets.get(a.id);
-      const receipt = await p.tickets.send(
+      const receipt = await routerSendTicket(
+        p,
         a.id,
         { kind: "send", conversationId: a.conversationId },
         "Still there?",
@@ -318,7 +328,7 @@ test("ordinary background work still wakes the Worker; Edited includes earlier s
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     const waiting = await p.tickets.get(a.id);
     assert.equal(waiting.status, "running");
-    await p.tickets.update(a.id, { body: "Also check the output." });
+    await routerUpdateTicket(p, a.id, { body: "Also check the output." });
     await waitFor(() => reread.includes("Also check the output."), "requirements while waiting");
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     await p.backgroundTasks.kill(

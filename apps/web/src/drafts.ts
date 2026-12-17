@@ -1,27 +1,20 @@
 import type { InputMode, MessageAttachment } from "@eevee/protocol";
-import { markdownQuote } from "./quote.ts";
+import { type Annotation, annotationBlock, isAnnotation, splitAnnotations } from "./quote.ts";
 import { readStorage, readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
 type DraftAttachment = MessageAttachment | { kind: "paste"; name: string; text: string };
-type DraftQuote = { text: string; label?: string };
-export type Draft = {
+type DraftContent = {
   text: string;
   attachments: DraftAttachment[];
-  quote?: DraftQuote;
+  annotations?: Annotation[];
   requestId?: string;
   mode?: InputMode;
 };
+export type Draft = DraftContent & { paused?: DraftContent; detached?: DraftContent[] };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
 export const emptyDraft = (): Draft => ({ text: "", attachments: [] });
 export const routerDraftKey = (projectId: string) => `eevee:draft:router:${projectId}`;
-export const ticketDraftKey = (projectId: string, ticketId: string) =>
-  `eevee:draft:ticket:${projectId}:${ticketId}`;
-export const workerDraftKey = (projectId: string, ticketId: string, conversationId: number) =>
-  `eevee:draft:worker:${projectId}:${ticketId}:${conversationId}`;
-export const newWorkerDraftKey = (projectId: string, ticketId: string) =>
-  `eevee:draft:worker:${projectId}:${ticketId}:new`;
-
 function isAttachment(value: unknown): value is DraftAttachment {
   if (value === null || typeof value !== "object" || !("kind" in value)) return false;
   if ("name" in value && typeof value.name !== "string") return false;
@@ -47,8 +40,7 @@ function isAttachment(value: unknown): value is DraftAttachment {
   }
 }
 
-export function readDraft(storage: Storage | undefined, key: string): Draft {
-  const draft = readStorageJson(key, storage);
+function parseContent(draft: unknown): DraftContent | undefined {
   if (
     draft !== null &&
     typeof draft === "object" &&
@@ -59,20 +51,10 @@ export function readDraft(storage: Storage | undefined, key: string): Draft {
       "attachments" in draft && Array.isArray(draft.attachments)
         ? draft.attachments.filter(isAttachment)
         : [];
-    const rawQuote = "quote" in draft ? draft.quote : undefined;
-    const quote: DraftQuote | undefined =
-      rawQuote !== null &&
-      typeof rawQuote === "object" &&
-      "text" in rawQuote &&
-      typeof rawQuote.text === "string" &&
-      rawQuote.text.trim()
-        ? {
-            text: rawQuote.text,
-            ...("label" in rawQuote && typeof rawQuote.label === "string" && rawQuote.label
-              ? { label: rawQuote.label }
-              : {}),
-          }
-        : undefined;
+    const annotations =
+      "annotations" in draft && Array.isArray(draft.annotations)
+        ? draft.annotations.filter(isAnnotation)
+        : [];
     const requestId =
       "requestId" in draft &&
       typeof draft.requestId === "string" &&
@@ -82,18 +64,49 @@ export function readDraft(storage: Storage | undefined, key: string): Draft {
     return {
       text: draft.text,
       attachments,
-      ...(quote ? { quote } : {}),
+      ...(annotations.length ? { annotations } : {}),
       ...(requestId ? { requestId } : {}),
       ...(requestId && "mode" in draft && draft.mode === "followUp"
         ? { mode: "followUp" as const }
         : {}),
     };
   }
-  return emptyDraft();
+  return undefined;
+}
+
+export function readDraft(storage: Storage | undefined, key: string): Draft {
+  const saved = readStorageJson(key, storage);
+  const draft = parseContent(saved);
+  if (!draft || !saved || typeof saved !== "object") return emptyDraft();
+  const paused = "paused" in saved && parseContent(saved.paused);
+  const detached =
+    "detached" in saved && Array.isArray(saved.detached)
+      ? saved.detached.flatMap((item) => parseContent(item) ?? [])
+      : [];
+  return { ...draft, ...(paused && { paused }), ...(detached.length && { detached }) };
+}
+
+export function editQueuedDraft(draft: Draft, target: DraftContent | number): Draft {
+  const { paused, detached = [], ...current } = draft;
+  const next = typeof target === "number" ? detached[target] : target;
+  if (paused || !next) return draft;
+  const remaining = detached.filter((_, i) => i !== target);
+  return { ...next, paused: current, ...(remaining.length && { detached: remaining }) };
+}
+
+export function leaveDraft({ paused, detached = [], ...current }: Draft, keep = false): Draft {
+  const rows = keep && hasDraft(current) ? [...detached, current] : detached;
+  return { ...(paused ?? emptyDraft()), ...(rows.length && { detached: rows }) };
 }
 
 export function writeDraft(storage: Storage | undefined, key: string, draft: Draft): boolean {
-  if (draft.text || draft.attachments.length || draft.quote)
+  if (
+    draft.text ||
+    draft.attachments.length ||
+    draft.annotations?.length ||
+    draft.paused ||
+    draft.detached?.length
+  )
     return writeStorage(key, JSON.stringify(draft), storage);
   return removeStorage(key, storage);
 }
@@ -111,7 +124,29 @@ export function writeDraftOverflow(
 }
 
 export function hasDraft(draft: Draft): boolean {
-  return Boolean(draft.text.trim() || draft.attachments.length);
+  return Boolean(draft.text.trim() || draft.attachments.length || draft.annotations?.length);
+}
+
+export function appendAnnotation(draft: Draft, annotation: Annotation): Draft {
+  return { ...draft, annotations: [...(draft.annotations ?? []), annotation] };
+}
+
+export function restoreInputs(
+  draft: Draft,
+  inputs: readonly { text: string; attachments?: readonly MessageAttachment[] }[],
+): Draft {
+  const recovered = inputs.map(({ text, attachments }) => {
+    const { body, annotations } = splitAnnotations(text);
+    return {
+      text: body,
+      attachments: [...(attachments ?? [])],
+      ...(annotations.length && { annotations }),
+    };
+  });
+  if (!recovered.length) return draft;
+  const current = hasDraft(draft) || draft.paused ? draft : (recovered.shift() ?? draft);
+  const detached = [...(draft.detached ?? []), ...recovered];
+  return detached.length ? { ...current, detached } : current;
 }
 
 export function isLongPaste(text: string): boolean {
@@ -119,9 +154,8 @@ export function isLongPaste(text: string): boolean {
 }
 
 export function draftMessage(draft: Draft) {
-  const quote = draft.quote ? markdownQuote(draft.quote.text) : "";
   const text = [
-    quote,
+    annotationBlock(draft.annotations),
     draft.text.trim(),
     ...draft.attachments.flatMap((item) => (item.kind === "paste" ? [item.text] : [])),
   ]
@@ -151,7 +185,7 @@ export function reviseDraft(previous: Draft, next: Draft): Draft {
     !next.requestId ||
     (next.text === previous.text &&
       next.attachments === previous.attachments &&
-      next.quote === previous.quote)
+      next.annotations === previous.annotations)
   ) {
     return next;
   }

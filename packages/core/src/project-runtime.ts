@@ -15,7 +15,6 @@ import {
   type EntryId,
   Harness,
   type HarnessSettings,
-  InboxDoc,
   LiveDoc,
   type Registry,
   ResetEntry,
@@ -30,13 +29,11 @@ import { createManagedExecutionEnv, TaskManager } from "@eevee/agent";
 import {
   type CreateTicketRequest,
   deepEqualJson,
-  extractContentText,
   type ProjectId,
   type ProjectState,
   REPLY_RECOVERY_ENTRY_KIND,
-  type RestoreRouterInputsResponse,
   type RouterSummary,
-  type SendTicketResponse,
+  type StopTicketRequest,
   type Ticket,
   type UpdateTicketRequest,
   type WorkerTarget,
@@ -66,27 +63,28 @@ import {
 } from "./project-extensions.ts";
 import {
   openRootConversation,
-  prepareWorkerCompaction,
   reconfigureRoles,
   resolveRouterCompactionSettings,
 } from "./role-config.ts";
 import { RouterFeed } from "./router-feed.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { SerialPass } from "./serial-pass.ts";
-import { assertFingerprint, type MessageSendOptions, retainReceipts } from "./submissions.ts";
+import {
+  assertFingerprint,
+  type RouterSendOptions,
+  retainReceipts,
+  syncQueuedDrafts,
+} from "./submissions.ts";
 import { recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks } from "./task-ops.ts";
-import { sendTicket, type TicketSendOptions } from "./ticket-dispatch.ts";
+import { sendTicket } from "./ticket-dispatch.ts";
 import {
   createTicket,
   readStoredTicket,
-  referenceTicket,
-  requireTicketInTx,
-  type TicketUpdateOptions,
   ticketForConversation,
   updateTicket,
 } from "./ticket-ops.ts";
-import { hasActiveRun, requireWorker, verifyWorkerBindings } from "./ticket-workers.ts";
+import { requireWorker, verifyWorkerBindings } from "./ticket-workers.ts";
 import {
   type DailyUsageBucket,
   projectDailyUsage,
@@ -138,10 +136,6 @@ function workerCompactionChanged(previous: ProjectConfig, next: ProjectConfig): 
     previous.limits.workerContextTokens !== next.limits.workerContextTokens
   );
 }
-
-export type RouterSendOptions = MessageSendOptions & {
-  readonly ticket?: { readonly ticketId: string };
-};
 
 export type RouterSubmissionResult = {
   readonly submissionId: number;
@@ -228,15 +222,9 @@ export class ProjectRuntime {
       installProjectExtensions({
         registry: this.#registry,
         config: () => this.#config(),
-        createTicket: (input, context) => this.createTicket(input, context),
-        updateTicket: (id, input, context) =>
-          this.updateTicket(id, input, context, { by: "router" }),
-        sendTicket: (id, target, content, callId, taskId, context) =>
-          this.sendTicket(id, target, content, context, {
-            by: "router",
-            callId,
-            request: { requestId: `router/${taskId}`, fingerprint: content },
-          }),
+        createTicket: this.work.create,
+        updateTicket: this.work.update,
+        sendTicket: this.work.send,
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
@@ -431,18 +419,18 @@ export class ProjectRuntime {
       }, context);
     }
     const result = await harness.commit(async (tx): Promise<RouterSubmissionResult> => {
-      const submissions = request && (await tx.doc(RouterSubmissionsDoc));
+      const submissions = await tx.doc(RouterSubmissionsDoc);
       const existing =
-        request && submissions?.receipts.find((item) => item.requestId === request.requestId);
+        request && submissions.receipts.find((item) => item.requestId === request.requestId);
       if (existing && request) return deduplicatedReceipt(existing, request.fingerprint);
-      const ticket = options.ticket && (await requireTicketInTx(tx, options.ticket.ticketId));
       const submissionId = await root.admit(tx, {
         type: "input",
-        content: ticket ? referenceTicket(ticket, content) : content,
+        content,
         whenBusy: mode,
         ...(request && { requestId: request.requestId }),
       });
-      if (!request || !submissions) return { submissionId, mode, deduplicated: false };
+      await syncQueuedDrafts(tx, submissions, submissionId, options.original);
+      if (!request) return { submissionId, mode, deduplicated: false };
       submissions.receipts = retainReceipts(submissions.receipts, {
         ...request,
         submissionId,
@@ -457,42 +445,6 @@ export class ProjectRuntime {
   async pauseRouter(context: Context): Promise<RouterSummary> {
     await this.#requireRoot().abort(context);
     return readRouterSummary(this.#requireHarness(), context);
-  }
-
-  async restoreRouterInputs(
-    id: number | undefined,
-    context: Context,
-  ): Promise<RestoreRouterInputsResponse> {
-    const harness = this.#requireHarness();
-    const root = this.#requireRoot();
-    const inbox = await harness.snapshot(InboxDoc, root.id, context);
-    const inputs = (inbox?.items ?? []).flatMap((item) =>
-      item.mode !== "write" && (item.entry === undefined || item.entry.kind === "pi.user")
-        ? [{ id: item.id, text: extractContentText(item.content) }]
-        : [],
-    );
-    if (id !== undefined) {
-      const input = inputs.find((item) => item.id === id);
-      const result = input && (await harness.abortSubmission(input.id, context, root.id));
-      return { restored: result === "aborted" && input ? [input] : [] };
-    }
-    await root.abort(context);
-    const records = await Promise.all(
-      inputs.map(async (input) => ({
-        input,
-        record: await (await harness.submission(input.id, context))?.status(context),
-      })),
-    );
-    return {
-      restored: records.flatMap(({ input, record }) =>
-        record?.type === "input" &&
-        record.status === "unanswered" &&
-        record.reason === "aborted" &&
-        record.entry === undefined
-          ? [input]
-          : [],
-      ),
-    };
   }
 
   async retryRouter(context: Context): Promise<RouterSummary> {
@@ -570,37 +522,47 @@ export class ProjectRuntime {
     return readRouterSummary(harness, context);
   }
 
-  createTicket(input: CreateTicketRequest, context: Context): Promise<Ticket> {
-    return createTicket(this.#requireHarness(), input, context);
-  }
+  readonly work = {
+    create: (input: CreateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
+      createTicket(this.#requireHarness(), input, context),
+    update: async (
+      id: string,
+      input: UpdateTicketRequest,
+      context: Context = BACKGROUND_CONTEXT,
+    ) => {
+      const ticket = await updateTicket(this.#requireHarness(), id, input, context, {
+        by: "router",
+      });
+      this.#scheduler?.request();
+      return ticket;
+    },
+    send: async (
+      id: string,
+      target: WorkerTarget,
+      content: string,
+      callId: string,
+      taskId: number,
+      context: Context = BACKGROUND_CONTEXT,
+    ) => {
+      const result = await sendTicket(
+        this.#requireHarness(),
+        this.#launcher,
+        id,
+        target,
+        content,
+        context,
+        {
+          callId,
+          request: { requestId: `router/${taskId}`, fingerprint: content },
+        },
+      );
+      this.#scheduler?.request();
+      return result;
+    },
+  };
 
-  async updateTicket(
-    id: string,
-    input: UpdateTicketRequest,
-    context: Context,
-    options: TicketUpdateOptions,
-  ): Promise<Ticket> {
-    const ticket = await updateTicket(this.#requireHarness(), id, input, context, options);
-    this.#scheduler?.request();
-    return ticket;
-  }
-
-  async sendTicket(
-    id: string,
-    target: WorkerTarget,
-    content: UserInput,
-    context: Context,
-    options: TicketSendOptions,
-  ): Promise<SendTicketResponse> {
-    const ticket = await sendTicket(
-      this.#requireHarness(),
-      this.#launcher,
-      id,
-      target,
-      content,
-      context,
-      options,
-    );
+  async stopTicket(id: string, input: StopTicketRequest, context: Context): Promise<Ticket> {
+    const ticket = await updateTicket(this.#requireHarness(), id, input, context, { by: "user" });
     this.#scheduler?.request();
     return ticket;
   }
@@ -609,7 +571,6 @@ export class ProjectRuntime {
     id: string,
     conversationId: number,
     context: Context,
-    purpose: "read" | "compact" = "read",
   ): Promise<Conversation> {
     const harness = this.#requireHarness();
     const ticket = await readStoredTicket(harness, id, context);
@@ -620,12 +581,6 @@ export class ProjectRuntime {
     );
     if (!conversation)
       throw new ProjectError("ticket_not_found", `Worker ${conversationId} is unavailable.`);
-    if (purpose === "compact" && !hasActiveRun(worker)) {
-      const compaction = this.#launcher.workerCompaction(
-        worker.model ?? this.#launcher.defaultWorkerModel(),
-      );
-      await prepareWorkerCompaction(harness, conversation, compaction, context);
-    }
     return conversation;
   }
 

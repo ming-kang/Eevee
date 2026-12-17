@@ -167,11 +167,7 @@ export function toolSummary(step: ToolStep): string {
       const first = Array.isArray(args.questions) ? args.questions[0] : undefined;
       const firstQuestion = asRecord(first).question;
       const question = typeof firstQuestion === "string" ? firstQuestion : undefined;
-      return join(
-        text("ticketId"),
-        text("reportId"),
-        question ?? text("summary") ?? text("message"),
-      );
+      return join(text("ticketId"), question);
     }
     case "history":
       return join(actionOperand("history"), text("reportId"), text("query"));
@@ -231,12 +227,6 @@ export function toolInProgress(status?: ToolStep["status"]) {
   );
 }
 
-const askUserKinds = {
-  question: { doing: "Asking you", done: "Asked you" },
-  review: { doing: "Requesting your review", done: "Requested your review" },
-  failure: { doing: "Reporting failure", done: "Reported failure" },
-} satisfies Record<string, ToolActionLabel>;
-
 function shortOperand(value: string, max = 32): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
@@ -279,14 +269,7 @@ export function toolAction(
   const inProgress = toolInProgress(step?.status);
   const actionLabel = (label: ToolActionLabel) =>
     translate(locale, typeof label === "string" ? label : inProgress ? label.doing : label.done);
-  if (name === "ask_user") {
-    const kind = asRecord(step?.args).kind;
-    const label =
-      typeof kind === "string" && Object.hasOwn(askUserKinds, kind)
-        ? askUserKinds[kind as keyof typeof askUserKinds]
-        : askUserKinds.question;
-    return actionLabel(label);
-  }
+  if (name === "ask_user") return actionLabel({ doing: "Asking you", done: "Asked you" });
   const manage = manageActions[name as keyof typeof manageActions];
   if (manage) {
     const action = asRecord(step?.args).action;

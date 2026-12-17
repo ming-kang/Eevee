@@ -4,8 +4,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { DocumentReader } from "@earendil-works/pi-durable";
 import { type BackgroundTaskRecord, TASK_DOCUMENT_KINDS, TASK_RECORD_DOC_KIND } from "@eevee/agent";
 import {
-  InboxItemDoc,
   ProjectIndexDoc,
+  RouterQuestionDoc,
   type StoredTicket,
   type StoredWorker,
   TicketsDoc,
@@ -110,33 +110,32 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
   assert.deepEqual(await owners(undefined), [12, 1, 21, 11, 13]);
 });
 
-test("Router opening limits old Workers without hiding active work or reading closed Inbox items", async () => {
+test("Router opening limits old Workers without hiding active work or reading closed questions", async () => {
   const current = ticket(a, [
     { ...worker(10), status: "running", progress: "Still working" },
     worker(11, 1),
     ...history,
   ]);
   current.status = "running";
-  const inboxReads: string[] = [];
+  const questionReads: string[] = [];
   const reader = {
     async snapshot(doc: unknown, id: string) {
       if (doc === TicketsDoc) return { tickets: [current] };
-      if (doc === ProjectIndexDoc) return { nextInboxSeq: 1001, pendingInboxIds: ["inb-999"] };
-      if (doc !== InboxItemDoc) return;
-      inboxReads.push(id);
+      if (doc === ProjectIndexDoc) return { nextQuestionSeq: 1001, pendingQuestionIds: ["q-999"] };
+      if (doc !== RouterQuestionDoc) return;
+      questionReads.push(id);
       return {
         id,
         status: "pending",
-        kind: "review",
-        payload: { kind: "review", summary: "Ship?" },
+        items: [{ question: "Ship?" }],
         createdAt: 1,
         updatedAt: 1,
       };
     },
   } as unknown as DocumentReader;
   const opening = await routerOpening(reader, BACKGROUND_CONTEXT);
-  assert.deepEqual(inboxReads, ["inb-999"]);
-  assert.match(opening, /inb-999 review: Ship\?/);
+  assert.deepEqual(questionReads, ["q-999"]);
+  assert.match(opening, /q-999: Ship\?/);
   assert.match(opening, /Still working/);
   assert.match(opening, /Worker 11 /);
   assert.match(opening, /95 earlier Workers omitted/);

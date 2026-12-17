@@ -72,8 +72,8 @@ const STATE_CARRYING: ReadonlySet<EeveeEventType> = new Set([
   "ticket.status",
   "ticket.created",
   "ticket.edited",
-  "inbox.created",
-  "inbox.resolved",
+  "question.created",
+  "question.resolved",
   "today.changed",
   "router.notified",
 ]);

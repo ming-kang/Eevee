@@ -9,7 +9,6 @@ import {
   ROOT_CONVERSATION_ID,
   type ToolExecutionApi,
   type Tx,
-  type UserInput,
 } from "@earendil-works/pi-durable";
 import { lit } from "@earendil-works/pi-schema";
 import {
@@ -17,6 +16,7 @@ import {
   type DeleteRequest,
   isClosedTicket,
   reportSpecLabel,
+  StopTicketRequestSchema,
   type Ticket,
   type TicketContent,
   type TicketId,
@@ -42,13 +42,13 @@ import {
   type TicketEventDraft,
   ticketEvent,
 } from "./events.ts";
-import { invalidateTicketInboxInTx } from "./inbox-ops.ts";
 import {
   admitNotice,
   invalidateTicketReportsInTx,
   refreshQueuedReportSpecs,
   type TicketNoticeScope,
 } from "./notice.ts";
+import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
 import { completeTicketInTx, isCompletionReplay } from "./ticket-acceptance.ts";
 import { applyTodoList, editTicket, setProgress, ticketTitle } from "./ticket-edits.ts";
@@ -101,7 +101,13 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
     specVersion: stored.specVersion,
     ...(stored.closedThrough !== undefined && { closedThrough: stored.closedThrough }),
     ...(stored.acceptance && {
-      acceptance: { ...stored.acceptance, runs: [...stored.acceptance.runs] },
+      acceptance: {
+        ...stored.acceptance,
+        runs: [...stored.acceptance.runs],
+        ...(stored.acceptance.artifacts && {
+          artifacts: stored.acceptance.artifacts.map((item) => ({ ...item })),
+        }),
+      },
     }),
     ...ticketContent(stored),
     ...(stored.profile === undefined ? {} : { profile: stored.profile }),
@@ -265,16 +271,6 @@ export function formatTicketBody({ body, todos, progress, reportIndex }: TicketC
   return parts.filter(Boolean).join("\n\n");
 }
 
-export function referenceTicket(
-  ticket: Pick<Ticket, "id" | "title">,
-  content: UserInput,
-): UserInput {
-  const reference = `<ticket id="${ticket.id}" title="${escapeAttribute(ticket.title.replace(/\s+/g, " "))}"></ticket>`;
-  return typeof content === "string"
-    ? `${reference}\n\n${content}`
-    : [{ type: "text", text: reference }, ...content];
-}
-
 export function formatTicketBrief(ticket: TicketContent): string {
   return [
     `<ticket title="${escapeAttribute(ticket.title)}">`,
@@ -291,7 +287,7 @@ export async function withdrawTicketMessagesInTx(
   now: number,
   scope: TicketNoticeScope,
 ): Promise<void> {
-  await invalidateTicketInboxInTx(tx, ticketId, now, scope);
+  await invalidateTicketQuestionsInTx(tx, ticketId, now, scope);
   for (const submission of await invalidateTicketReportsInTx(tx, ticketId, scope)) {
     tx.settleSubmission(submission, { status: "unanswered", reason: "invalidated" });
   }
@@ -304,18 +300,23 @@ export async function updateTicket(
   ticketId: string,
   input: UpdateTicketRequest,
   context: Context,
-  options: TicketUpdateOptions = { by: "user" },
+  options: TicketUpdateOptions,
 ): Promise<Ticket> {
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
-    if (!validateWithSchema(UpdateTicketRequestSchema, input).ok)
+    if (
+      !validateWithSchema(
+        options.by === "user" ? StopTicketRequestSchema : UpdateTicketRequestSchema,
+        input,
+      ).ok
+    )
       throw new ProjectError(
         "invalid_message",
         "Edit, reopen, stop or accept a Ticket separately.",
       );
     const { by } = options;
     const complete = "status" in input && input.status === "done";
-    if (complete && isCompletionReplay(ticket, input, by)) return toTicket(ticket);
+    if (complete && isCompletionReplay(ticket, input)) return toTicket(ticket);
     assertExpectedRevision(`Ticket ${ticket.id}`, ticket, input.expectedRevision);
     const now = Date.now();
     const priorSpec = ticket.specVersion;
@@ -335,24 +336,20 @@ export async function updateTicket(
       delete ticket.wholeStopRequested;
       events = [{ type: "ticket.status", data: { from, to: "draft" } }];
     } else if (complete) {
-      events = await completeTicketInTx(tx, ticket, input, by, now);
+      events = await completeTicketInTx(tx, ticket, input, now);
       closed = "all";
+    } else if ("status" in input && input.status === "stopped") {
+      const target =
+        "allWorkers" in input ? "all" : { conversationId: input.conversationId, run: input.run };
+      events = await stopTicketInTx(tx, ticket, target, by, now);
+      if (events.length) closed = target;
     } else {
-      events = editTicket(ticket, input, by);
+      events = editTicket(ticket, input);
       if (isClosedTicket(ticket) && ticket.specVersion !== priorSpec)
         throw new ProjectError(
           "invalid_message",
           "Reopen the Ticket before changing its requirements.",
         );
-      if ("status" in input && input.status === "stopped") {
-        const target =
-          "allWorkers" in input ? "all" : { conversationId: input.conversationId, run: input.run };
-        const stopped = await stopTicketInTx(tx, ticket, target, by, now);
-        if (stopped.length) {
-          closed = target;
-          events.push(...stopped);
-        }
-      }
     }
     if (!events.length) return toTicket(ticket);
     if (closed !== undefined) await withdrawTicketMessagesInTx(tx, ticket.id, now, closed);
@@ -498,6 +495,8 @@ export async function workerSendMessage(
         "Wait for the pending reply before asking another question.",
       );
     state.question = { taskId: api.taskId, text: message };
+    worker.phase = "waiting";
+    await appendEvents(tx, [ticketEvent(ticket, { type: "run.waiting", worker, data: {} })]);
     await admitNotice(tx, root, {
       data: {
         type: "ticket_message",

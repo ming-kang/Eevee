@@ -250,7 +250,7 @@ export class RunScheduler {
       const live = await tx.doc(LiveDoc, conversation.id);
       if (state.pendingSpecChange && (live.run || !live.runFailure)) {
         delete state.pendingSpecChange;
-        await conversation.admit(tx, workerInput({ from: "router", content: SPEC_CHANGED_NOTE }));
+        await conversation.admit(tx, workerInput(SPEC_CHANGED_NOTE));
         return false;
       }
       if (live.run !== undefined) return false;
@@ -267,6 +267,7 @@ export class RunScheduler {
         const firstStart = state.runStartedAt === undefined;
         state.runStartedAt ??= Date.now();
         if (firstStart) {
+          delete worker.phase;
           await appendEvents(tx, [
             ticketEvent(ticket, {
               type: "run.started",

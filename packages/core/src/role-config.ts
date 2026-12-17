@@ -191,19 +191,6 @@ function sameCompactionSettings(
   );
 }
 
-export async function prepareWorkerCompaction(
-  harness: Harness,
-  conversation: Conversation,
-  compaction: CompactionSettings | null | undefined,
-  context: Context,
-) {
-  if (compaction === undefined) return;
-  const state = await harness.snapshot(AgentDoc, conversation.id, context);
-  if (!sameCompactionSettings(state?.compaction, compaction)) {
-    await conversation.configure({ compaction }, context);
-  }
-}
-
 export async function openRootConversation(options: {
   readonly harness: Harness;
   readonly registry: Registry;

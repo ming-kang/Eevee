@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { InboxItem, Ticket } from "@eevee/protocol";
+import type { RouterQuestion, Ticket } from "@eevee/protocol";
 import {
   boardListActionSelection,
   boardListContent,
@@ -39,25 +39,18 @@ function accepted(id: string, updatedAt: number, run = 1): Ticket {
   };
 }
 
-function inbox(
+function question(
   id: string,
   ticketId: string,
-  kind: InboxItem["kind"],
-  updatedAt: number,
-  status: InboxItem["status"] = "pending",
-): InboxItem {
-  const payload: InboxItem["payload"] =
-    kind === "question"
-      ? { kind, items: [{ question: `Question ${id}` }] }
-      : kind === "review"
-        ? { kind, summary: `Review ${id}`, reportRun: 3 }
-        : { kind, message: `Failure ${id}` };
+  text = `Question ${id}`,
+  updatedAt = 1,
+  status: RouterQuestion["status"] = "pending",
+): RouterQuestion {
   return {
-    id: `inb-${id}`,
+    id: `que-${id}`,
     ticketId,
-    kind,
+    items: [{ question: text }],
     status,
-    payload,
     createdAt: 1,
     updatedAt,
   };
@@ -100,28 +93,26 @@ test("board groups keep every ticket once and limit recent accepted deliveries",
   assert.deepEqual([...grouped].sort(), tickets.map(({ id }) => id).sort());
 });
 
-test("pending Inbox outranks progress and services, with failures before questions and reviews", () => {
+test("the latest pending question for the Ticket outranks progress and services", () => {
   const running = {
     ...ticket("run", "running", 10),
     activeTasks: 2,
     workerProgress: [{ conversationId: 1, run: 1, title: "Input", progress: "Testing" }],
   };
-  const failure = inbox("failure", running.id, "failure", 100);
-  const question = inbox("question", running.id, "question", 400);
-  const review = inbox("review", running.id, "review", 500);
-  const answered = inbox("answered", running.id, "failure", 900, "answered");
-  const content = boardListContent(running, [review, answered, question, failure]);
-  assert.deepEqual(content.message, { kind: "inbox", text: "Failure failure" });
-  assert.deepEqual(content.actions, [{ kind: "inbox", item: failure }]);
-  assert.deepEqual(boardListContent(running, [review, question]).actions, [
-    { kind: "inbox", item: question },
-  ]);
-  const withoutPending = boardListContent(running, [answered]);
+  const older = question("older", running.id, "Older question?", 100);
+  const newer = question("newer", running.id, "Newer **question**?", 400);
+  const answered = question("answered", running.id, "Answered?", 900, "answered");
+  const withdrawn = question("withdrawn", running.id, "Withdrawn?", 950, "withdrawn");
+  const otherTicket = question("other", "tk-other", "Other question?", 990);
+  const content = boardListContent(running, [otherTicket, withdrawn, older, answered, newer]);
+  assert.deepEqual(content.message, { kind: "question", text: "Newer question?" });
+  assert.deepEqual(content.actions, [{ kind: "question", id: newer.id }]);
+  const withoutPending = boardListContent(running, [answered, withdrawn, otherTicket]);
   assert.equal(withoutPending.message.kind, "worker");
   assert.deepEqual(withoutPending.actions, [{ kind: "services" }]);
 });
 
-test("accepted work leads with its conclusion and opens only acceptance evidence reports", () => {
+test("accepted work leads with its conclusion and links its delivery by acceptance revision", () => {
   const delivered = {
     ...accepted("done", 20, 7),
     acceptance: {
@@ -140,19 +131,19 @@ test("accepted work leads with its conclusion and opens only acceptance evidence
     text: "Use SQLite. Open demo.",
   });
   assert.deepEqual(content.actions, [
-    { kind: "report", run: 7 },
+    { kind: "delivery", revision: 2 },
     { kind: "link", href: "https://example.com/demo" },
   ]);
-  const reportAction = content.actions[0];
-  assert.ok(reportAction);
-  assert.deepEqual(boardListActionSelection(delivered.id, reportAction), {
+  const deliveryAction = content.actions[0];
+  assert.ok(deliveryAction);
+  assert.deepEqual(boardListActionSelection(delivered.id, deliveryAction), {
     kind: "ticket",
     id: delivered.id,
-    resultFocus: { run: 7 },
+    delivery: { revision: 2 },
   });
-  const pending = inbox("acceptance", delivered.id, "question", 30);
+  const pending = question("acceptance", delivered.id, "Still deciding?", 30);
   assert.deepEqual(boardListContent(delivered, [pending]).actions, [
-    { kind: "inbox", item: pending },
+    { kind: "question", id: pending.id },
   ]);
 });
 

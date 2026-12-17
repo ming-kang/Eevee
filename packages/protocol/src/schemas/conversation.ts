@@ -20,7 +20,7 @@ import {
   unsafe,
 } from "@earendil-works/pi-schema";
 import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
-import { TicketIdSchema, WorkerHistorySchema, WorkerTitleSchema } from "./common.ts";
+import { WorkerHistorySchema, WorkerTitleSchema } from "./common.ts";
 
 export * from "./conversation-docs.ts";
 
@@ -172,7 +172,9 @@ export const WithdrawRouterInputRequestSchema = obj({
   id: int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
 });
 export const RestoreRouterInputsResponseSchema = obj({
-  restored: arr(obj({ id: int({ minimum: 1 }), text: str() })),
+  restored: arr(
+    obj({ id: int({ minimum: 1 }), text: str(), attachments: opt(arr(MessageAttachmentSchema)) }),
+  ),
 });
 export type RestoreRouterInputsResponse = Static<typeof RestoreRouterInputsResponseSchema>;
 
@@ -196,10 +198,9 @@ const withAttachments = {
   attachments: arr(MessageAttachmentSchema, { minItems: 1, maxItems: MAX_MESSAGE_ATTACHMENTS }),
 };
 
-const ticket = opt(obj({ ticketId: TicketIdSchema }));
 export const SendMessageRequestSchema = union([
-  obj({ text: str({ minLength: 1 }), ticket, ...withText }),
-  obj({ text: opt(str()), ticket, ...withAttachments }),
+  obj({ text: str({ minLength: 1 }), ...withText }),
+  obj({ text: opt(str()), ...withAttachments }),
 ]);
 export type SendMessageRequest = Static<typeof SendMessageRequestSchema>;
 
@@ -213,12 +214,6 @@ export const WorkerTargetSchema = union([
   obj({ kind: lit("send"), conversationId: int({ minimum: 1 }) }),
 ]);
 export type WorkerTarget = Static<typeof WorkerTargetSchema>;
-
-export const SendTicketRequestSchema = union([
-  obj({ target: WorkerTargetSchema, content: str({ minLength: 1 }), ...withText }),
-  obj({ target: WorkerTargetSchema, content: opt(str()), ...withAttachments }),
-]);
-export type SendTicketRequest = Static<typeof SendTicketRequestSchema>;
 
 export const SendRouterMessageResponseSchema = obj({
   ok: lit(true),

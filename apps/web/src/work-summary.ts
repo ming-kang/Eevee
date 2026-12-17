@@ -87,8 +87,6 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
     case "history":
       return { label: "Checked Worker history" };
     case "ask_user":
-      if (args?.kind === "review") return { label: "Requested review" };
-      if (args?.kind === "failure") return { label: "Reported failure" };
       return { label: "Asked you" };
     case "codemode":
       return { label: "Ran code" };

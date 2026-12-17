@@ -1,5 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
-import { defineExtension, section, wrapSection } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, section, wrapSection } from "@earendil-works/pi-durable";
+import { obj } from "@earendil-works/pi-schema";
+import { withToolPromptMeta } from "@eevee/agent";
 import type {
   CreateTicketRequest,
   SendTicketResponse,
@@ -10,7 +12,7 @@ import type {
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
 import { routerTodayLine } from "../today-ops.ts";
-import { createAskUserTool } from "./ask-user.ts";
+import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
 import { routerReportTool } from "./report.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
 import { createRouterWorkerTool } from "./router-worker.ts";
@@ -40,6 +42,20 @@ export function createRouterExtension(deps: RouterTicketDeps) {
       routerReportTool,
       todayTool,
       createAskUserTool(),
+      createWithdrawQuestionTool(),
+      withToolPromptMeta(
+        defineTool({
+          name: "end_turn",
+          description:
+            "End this turn without a user-visible message. Call alone when background coordination needs no update or your question is already visible. Pending work continues.",
+          parameters: obj({}),
+          execute: async () => ({
+            output: [{ type: "text", text: "Turn ended silently." }],
+            control: { terminate: true },
+          }),
+        }),
+        { promptSnippet: "End the current turn silently after internal coordination" },
+      ),
     ],
     sections: [
       section("project", () => {

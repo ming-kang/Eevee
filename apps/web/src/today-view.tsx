@@ -8,12 +8,13 @@ import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
+import type { Quote } from "./quote.ts";
 import { ToastHost } from "./toast.tsx";
 import { TodayDay, type TodayFocus } from "./today-day.tsx";
 import { createTodayNotebook } from "./today-editor.ts";
 import { earlierTodayDates, formatDay } from "./today-tree.ts";
 
-export type TodayRequest = { date?: string; capture?: boolean };
+export type TodayRequest = { date?: string; capture?: boolean; nodeId?: string; excerpt?: string };
 const EARLIER_DAYS_STEP = 7;
 
 function TodayShortcuts() {
@@ -136,7 +137,7 @@ export default memo(function TodayView({
   request: TodayRequest | null;
   close: () => void;
   openTicket: (selection: BoardSelection) => void;
-  quote: (text: string) => void;
+  quote: Quote;
 }) {
   const { t } = useI18n();
   const [notebook] = useState(() =>
@@ -201,12 +202,18 @@ export default memo(function TodayView({
   });
   useLayoutEffect(() => {
     const panel = dialog.current;
-    if (!request || !panel) return;
+    if (!request) {
+      panel?.close();
+      return;
+    }
+    if (!panel) return;
     panel.showModal();
     panel.focus({ preventScroll: true });
     setCapture(!!request.capture);
-    if (request.date) jump(request.date);
-    else if (lastInput.current?.isConnected && matchMedia("(hover: hover)").matches) {
+    if (request.date) {
+      jump(request.date);
+      if (request.nodeId) setFocus({ date: request.date, nodeId: request.nodeId });
+    } else if (lastInput.current?.isConnected && matchMedia("(hover: hover)").matches) {
       lastInput.current.focus({ preventScroll: true });
     }
   }, [request, jump]);
@@ -217,14 +224,6 @@ export default memo(function TodayView({
     },
     [dismiss, openTicket],
   );
-  const quoteLine = useCallback(
-    (text: string) => {
-      dismiss();
-      quote(text);
-    },
-    [dismiss, quote],
-  );
-
   return (
     <dialog
       ref={dialog}
@@ -292,10 +291,15 @@ export default memo(function TodayView({
                     open={!!request}
                     capture={capture && !!request && index === 0}
                     focusId={focus?.date === day ? focus.nodeId : undefined}
+                    excerpt={
+                      request?.nodeId === focus?.nodeId && day === focus?.date
+                        ? request?.excerpt
+                        : undefined
+                    }
                     zoom={zoom}
                     tickets={tickets}
                     openTicket={visitTicket}
-                    quote={quoteLine}
+                    quote={quote}
                   />
                 </PanelBoundary>
               </section>

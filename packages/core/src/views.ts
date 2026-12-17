@@ -17,7 +17,7 @@ import {
   type RunFailureSummary,
   summarizeTicket,
 } from "@eevee/protocol";
-import { readInboxItems } from "./docs.ts";
+import { readRouterQuestions } from "./docs.ts";
 import { EventsDoc, readLatestSeq } from "./events.ts";
 import { listTickets } from "./ticket-ops.ts";
 import { listTodaySummaries } from "./today-ops.ts";
@@ -78,11 +78,11 @@ export async function readProjectSnapshot(
 ): Promise<ProjectState> {
   for (let attempt = 1; ; attempt++) {
     const seq = await readLatestSeq(reader, context);
-    const [router, today, tickets, inbox] = await Promise.all([
+    const [router, today, tickets, questions] = await Promise.all([
       readRouterSummary(reader, context),
       listTodaySummaries(reader, context),
       listTickets(reader, context),
-      readInboxItems(reader, context),
+      readRouterQuestions(reader, context),
     ]);
     const streams = await Promise.all(
       tickets.map((ticket) => reader.snapshot(EventsDoc, `ticket:${ticket.id}`, context)),
@@ -100,27 +100,30 @@ export async function readProjectSnapshot(
           last === undefined ? undefined : (JSON.parse(JSON.stringify(last)) as EeveeEvent),
         );
       }),
-      inbox,
+      questions,
     };
   }
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
   let runningTicketCount = 0;
+  let lastDeliveryAt = 0;
   let failedCount = state.router.activity === "failed" ? 1 : 0;
   for (const ticket of state.tickets) {
+    if (ticket.acceptance) lastDeliveryAt = Math.max(lastDeliveryAt, ticket.acceptance.at);
     if (ticket.status === "running" || ticket.status === "stopping") runningTicketCount++;
     else if (ticket.status === "failed") failedCount++;
   }
-  let pendingInboxCount = 0;
-  for (const item of state.inbox) {
-    if (item.status === "pending") pendingInboxCount++;
+  let pendingQuestionCount = 0;
+  for (const item of state.questions) {
+    if (item.status === "pending") pendingQuestionCount++;
   }
   return {
     projectId: state.projectId,
     routerActivity: state.router.activity,
     runningTicketCount,
-    pendingInboxCount,
+    pendingQuestionCount,
+    ...(lastDeliveryAt && { lastDeliveryAt }),
     failedCount,
   };
 }

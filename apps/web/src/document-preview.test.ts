@@ -5,7 +5,11 @@ import {
   diffQuotePath,
   extractSelectedDiffLines,
   extractSelectedFileLines,
+  type FileFocus,
+  fileFocusMatchesFile,
   parseUnifiedDiff,
+  resolveDiffFileFocus,
+  resolveFileFocus,
 } from "./document-quote.ts";
 import { pierreCacheKey, readPatchSections } from "./pierre-preview.ts";
 import {
@@ -199,4 +203,161 @@ test("quotes format multiline text, split leading quotes, and anchor file/note e
   });
   for (const q of ["Plain quoted reply", "`npm run check` failed", "`file.ts:9-3`\nbackwards"])
     assert.deepEqual(parseQuoteAnchor(q), { excerpt: q }, q);
+});
+
+test("file focus verifies the excerpt at its range and never clamps a changed source", () => {
+  const content = "one\ntwo\nthree\nfour\n";
+  assert.deepEqual(resolveFileFocus(content, { start: 3, end: 2, excerpt: "two\nthree" }), {
+    kind: "match",
+    start: 2,
+    end: 3,
+    verified: true,
+  });
+  assert.deepEqual(resolveFileFocus(content, { start: 2 }), {
+    kind: "match",
+    start: 2,
+    end: 2,
+    verified: false,
+  });
+  assert.deepEqual(resolveFileFocus(content, { start: 2, end: 3, excerpt: "two\r\nthree" }), {
+    kind: "match",
+    start: 2,
+    end: 3,
+    verified: true,
+  });
+  assert.deepEqual(resolveFileFocus(content, { start: 2, end: 3, excerpt: "three\nfour" }), {
+    kind: "changed",
+  });
+  assert.deepEqual(resolveFileFocus(content, { start: 9, excerpt: "four" }), { kind: "changed" });
+  assert.deepEqual(resolveFileFocus(content, { start: 3, end: 99 }), { kind: "changed" });
+  assert.deepEqual(resolveFileFocus(content, { start: 0 }), { kind: "changed" });
+  assert.deepEqual(resolveFileFocus(content, { start: 1.5 }), { kind: "changed" });
+  assert.deepEqual(resolveFileFocus(content, { excerpt: "three" }), {
+    kind: "match",
+    start: 3,
+    end: 3,
+    verified: true,
+  });
+  assert.deepEqual(resolveFileFocus(content, { excerpt: "missing" }), { kind: "changed" });
+  assert.deepEqual(resolveFileFocus(content, {}), { kind: "none" });
+  assert.deepEqual(resolveFileFocus(content, { excerpt: "  " }), { kind: "none" });
+  const indented = "  indented code\nnext\n";
+  assert.deepEqual(
+    resolveFileFocus(indented, { start: 1, end: 2, excerpt: "indented code\nnext" }),
+    {
+      kind: "match",
+      start: 1,
+      end: 2,
+      verified: true,
+    },
+  );
+  assert.deepEqual(resolveFileFocus(indented, { excerpt: "indented code\nnext" }), {
+    kind: "match",
+    start: 1,
+    end: 2,
+    verified: true,
+  });
+});
+
+test("file focus matching accepts workspace-relative paths and labels only in the same workspace", () => {
+  const file = { workspace: 1, path: "src/a.ts", label: "root/src/a.ts" };
+  const focus = (path: string, workspace = 1): FileFocus => ({ path, workspace });
+  assert.equal(fileFocusMatchesFile(focus("src/a.ts"), file), true);
+  assert.equal(fileFocusMatchesFile(focus("root/src/a.ts"), file), true);
+  assert.equal(fileFocusMatchesFile(focus("src\\a.ts"), file), true);
+  assert.equal(fileFocusMatchesFile(focus("src/a.ts", 2), file), false);
+  assert.equal(fileFocusMatchesFile(focus("src/b.ts"), file), false);
+});
+
+test("diff focus resolves HEAD excerpts against old content and working lines against new content", () => {
+  const data = {
+    workspace: 1,
+    relPath: "src/a.ts",
+    prevRelPath: "src/old.ts",
+    status: "M" as const,
+    diff: "",
+    oldContent: "head 1\nhead 2\nhead 3\n",
+    newContent: "work 1\nhead 2 changed\nhead 3\n",
+    binary: false,
+    truncated: false,
+  };
+  assert.deepEqual(
+    resolveDiffFileFocus(data, {
+      path: "src/old.ts",
+      workspace: 1,
+      start: 2,
+      end: 2,
+      excerpt: "head 2",
+      revision: "HEAD",
+    }),
+    { kind: "match", side: "deletions", start: 2, end: 2, verified: true },
+  );
+  assert.deepEqual(
+    resolveDiffFileFocus(data, {
+      path: "src/old.ts",
+      workspace: 1,
+      start: 2,
+      excerpt: "head 2 changed",
+      revision: "HEAD",
+    }),
+    { kind: "changed", side: "deletions" },
+  );
+  assert.deepEqual(
+    resolveDiffFileFocus(data, {
+      path: "root/src/a.ts",
+      workspace: 1,
+      start: 2,
+      excerpt: "head 2 changed",
+    }),
+    { kind: "match", side: "additions", start: 2, end: 2, verified: true },
+  );
+  assert.deepEqual(
+    resolveDiffFileFocus(data, { path: "src/a.ts", workspace: 2, start: 2, revision: "HEAD" }),
+    { kind: "unavailable", side: "deletions" },
+  );
+});
+
+test("diff focus falls back to parsed hunks and reports added-file HEAD sides as unavailable", () => {
+  const diff = [
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -1,3 +1,3 @@",
+    " ctx 1",
+    "-head 2",
+    "+work 2",
+    " ctx 3",
+  ].join("\n");
+  const parsedOnly = {
+    workspace: 0,
+    relPath: "src/a.ts",
+    diff,
+    binary: false,
+    truncated: false,
+  };
+  assert.deepEqual(
+    resolveDiffFileFocus(parsedOnly, {
+      path: "src/a.ts",
+      workspace: 0,
+      start: 2,
+      excerpt: "head 2",
+      revision: "HEAD",
+    }),
+    { kind: "match", side: "deletions", start: 2, end: 2, verified: true },
+  );
+  assert.deepEqual(
+    resolveDiffFileFocus(parsedOnly, {
+      path: "src/a.ts",
+      workspace: 0,
+      excerpt: "head 2",
+      revision: "HEAD",
+    }),
+    { kind: "match", side: "deletions", start: 2, end: 2, verified: true },
+  );
+  assert.deepEqual(
+    resolveDiffFileFocus(
+      { ...parsedOnly, diff: "@@ -0,0 +1 @@\n+new", relPath: "src/new.ts" },
+      { path: "src/new.ts", workspace: 0, start: 1, excerpt: "new", revision: "HEAD" },
+    ),
+    { kind: "unavailable", side: "deletions" },
+  );
 });

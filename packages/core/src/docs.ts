@@ -7,21 +7,19 @@ import {
   defineDocFamily,
   defineEntry,
   type TaskId,
-  type UserInput,
 } from "@earendil-works/pi-durable";
 import type {
-  InboxId,
-  InboxItem,
-  InboxPayload,
   InputMode,
+  QuestionId,
   QuestionItem,
+  RouterQuestion,
   Ticket,
   TicketWorker,
   TodayNode,
 } from "@eevee/protocol";
-import type { MessageReceipt } from "./submissions.ts";
+import type { MessageReceipt, RouterDraft } from "./submissions.ts";
 
-export type { InboxId, InboxItem, InboxPayload, QuestionItem } from "@eevee/protocol";
+export type { QuestionId, QuestionItem, RouterQuestion } from "@eevee/protocol";
 
 export const NOTICE_ENTRY_KIND = "eevee.notice";
 export const DATE_ANCHOR_ENTRY_KIND = "eevee.date-anchor";
@@ -37,15 +35,15 @@ export const RouterDispatchEntry = defineEntry<{
 }>("eevee.router-dispatch");
 
 export type ProjectIndexState = {
-  pendingInboxIds: InboxId[];
-  nextInboxSeq: number;
+  pendingQuestionIds: QuestionId[];
+  nextQuestionSeq: number;
   nextTicketQueueSeq?: number;
   routerInputDate?: string;
   todayDates?: string[];
   routerTodayRead?: { date: string; revision: number };
 };
 
-export type InboxItemDocState = InboxItem;
+export type RouterQuestionDocState = RouterQuestion;
 
 export type StoredWorker = TicketWorker & { activeTasks: number };
 
@@ -63,7 +61,10 @@ export type RouterSubmissionReceipt = MessageReceipt & {
   mode: InputMode;
 };
 
-export const RouterSubmissionsDoc = defineDoc<{ receipts: RouterSubmissionReceipt[] }>({
+export const RouterSubmissionsDoc = defineDoc<{
+  receipts: RouterSubmissionReceipt[];
+  originals?: Record<string, RouterDraft>;
+}>({
   kind: "eevee.router-submissions",
   version: 1,
   scope: "session",
@@ -75,7 +76,7 @@ export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   kind: "eevee.project-index",
   version: 1,
   scope: "session",
-  initial: () => ({ pendingInboxIds: [], nextInboxSeq: 1 }),
+  initial: () => ({ pendingQuestionIds: [], nextQuestionSeq: 1 }),
   checkpointWhen: () => true,
 });
 
@@ -88,8 +89,6 @@ export const TicketsDoc = defineDoc<{ tickets: StoredTicket[] }>({
 });
 
 export type TicketCloser = "router" | "user";
-
-export type WorkerInput = { from: TicketCloser; content: JsonRepresentation<UserInput> };
 
 export type TicketReceipt = MessageReceipt & {
   conversationId: number;
@@ -106,7 +105,7 @@ export const TicketSubmissionsDoc = defineDocFamily<{ receipts: TicketReceipt[] 
 });
 
 export type WorkerRunState = {
-  pendingPrompt?: WorkerInput[];
+  pendingPrompt?: string[];
   queueSeq?: number;
   today?: string;
   specVersionRead?: number;
@@ -144,16 +143,15 @@ export const TodayDoc = defineDocFamily<TodayPageState, null>({
   checkpointWhen: () => true,
 });
 
-export const InboxItemDoc = defineDocFamily<InboxItemDocState, null>({
-  kind: "eevee.inbox",
+export const RouterQuestionDoc = defineDocFamily<RouterQuestionDocState, null>({
+  kind: "eevee.router-question",
   version: 1,
   scope: "session",
   family: true,
   initial: () => ({
-    id: "inb-1" as InboxId,
-    kind: "question",
+    id: "q-1" as QuestionId,
+    items: [],
     status: "pending",
-    payload: { kind: "question", items: [] },
     createdAt: 0,
     updatedAt: 0,
   }),
@@ -214,23 +212,13 @@ export function cloneQuestionItem(question: QuestionItem): QuestionItem {
   };
 }
 
-export function cloneInboxItemDoc(item: Readonly<InboxItemDocState>): InboxItem {
-  let payload: InboxPayload;
-  if (item.payload.kind === "question") {
-    payload = {
-      kind: "question",
-      items: item.payload.items.map(cloneQuestionItem),
-      ...(item.payload.answers === undefined ? {} : { answers: [...item.payload.answers] }),
-    };
-  } else {
-    payload = { ...item.payload };
-  }
+export function cloneRouterQuestion(item: Readonly<RouterQuestionDocState>): RouterQuestion {
   return {
     id: item.id,
     ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
-    kind: item.kind,
+    items: item.items.map(cloneQuestionItem),
+    ...(item.answers === undefined ? {} : { answers: [...item.answers] }),
     status: item.status,
-    payload,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   };
@@ -240,26 +228,31 @@ export function readProjectIndex(reader: DocumentReader, context: Context) {
   return reader.snapshot(ProjectIndexDoc, context);
 }
 
-export async function readInboxItem(
+export async function readRouterQuestion(
   reader: DocumentReader,
-  inboxId: InboxId,
+  questionId: QuestionId,
   context: Context,
-): Promise<InboxItemDocState | undefined> {
-  const item = await reader.snapshot(InboxItemDoc, inboxId, context);
-  return item === undefined ? undefined : cloneInboxItemDoc(item);
+): Promise<RouterQuestionDocState | undefined> {
+  const item = await reader.snapshot(RouterQuestionDoc, questionId, context);
+  return item === undefined ? undefined : cloneRouterQuestion(item);
 }
 
-export async function readInboxItems(
+export async function readRouterQuestions(
   reader: DocumentReader,
   context: Context,
   scope: "all" | "pending" = "all",
-): Promise<InboxItemDocState[]> {
+): Promise<RouterQuestionDocState[]> {
   const index = await readProjectIndex(reader, context);
   if (!index) return [];
   const order =
     scope === "pending"
-      ? index.pendingInboxIds
-      : Array.from({ length: index.nextInboxSeq - 1 }, (_, i) => `inb-${i + 1}`);
-  const items = await Promise.all(order.map((inboxId) => readInboxItem(reader, inboxId, context)));
-  return items.filter((item): item is InboxItemDocState => item !== undefined);
+      ? (index.pendingQuestionIds ?? [])
+      : Array.from(
+          { length: (index.nextQuestionSeq ?? 1) - 1 },
+          (_, i) => `q-${i + 1}` as QuestionId,
+        );
+  const items = await Promise.all(
+    order.map((questionId) => readRouterQuestion(reader, questionId, context)),
+  );
+  return items.filter((item): item is RouterQuestionDocState => item !== undefined);
 }

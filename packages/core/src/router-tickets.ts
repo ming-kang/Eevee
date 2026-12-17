@@ -10,7 +10,7 @@ import {
 } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
-import { inboxSubject, pendingInboxInTx } from "./inbox-ops.ts";
+import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { formatReportIndex, formatTicketBody, reportReviewLabel } from "./ticket-ops.ts";
 import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
@@ -39,8 +39,8 @@ export function ticketLabel(ticket: Ticket): string {
     .join(" | ");
 }
 
-function acceptanceText(label: string, record: TicketAcceptance) {
-  return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion} · reports ${record.runs.map(formatReportId).join(", ")}${record.conclusion ? `: ${record.conclusion}` : ""}`;
+function acceptanceText(ticketId: string, label: string, record: TicketAcceptance) {
+  return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion} · reports ${record.runs.map(formatReportId).join(", ")}${record.conclusion ? `: ${record.conclusion}` : ""} · eevee:${ticketId}/${record.revision}${(record.artifacts ?? []).map((item) => `\n  ${item.title}: eevee:${ticketId}/${record.revision}/${item.id}`).join("")}`;
 }
 
 export async function workerTextInTx(
@@ -74,9 +74,9 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision} | profile=${ticket.profile ?? "default"}`,
   ];
   const previous = acceptances.at(ticket.acceptance ? -2 : -1);
-  if (ticket.acceptance) lines.push(acceptanceText("Accepted", ticket.acceptance));
-  else if (ticket.status === "done") lines.push("Closed manually without accepting a delivery.");
-  if (previous) lines.push(acceptanceText("Previous acceptance (history only)", previous));
+  if (ticket.acceptance) lines.push(acceptanceText(ticket.id, "Accepted", ticket.acceptance));
+  if (previous)
+    lines.push(acceptanceText(ticket.id, "Previous acceptance (history only)", previous));
   if (ticket.closedThrough && !isClosedTicket(ticket))
     lines.push("Acceptance requires a new delivery since reopening.");
   const body = formatTicketBody(ticket);
@@ -92,14 +92,10 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     `Active Workers: ${current.filter(hasActiveRun).length} · Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`,
   );
   for (const worker of current) lines.push(await workerTextInTx(tx, worker, ticket.specVersion));
-  const { items } = await pendingInboxInTx(tx);
+  const { items } = await pendingQuestionsInTx(tx);
   for (const item of items) {
     if (item.ticketId !== ticket.id || item.status !== "pending") continue;
-    const report =
-      item.payload.kind === "review" && item.payload.reportRun
-        ? ` ${formatReportId(item.payload.reportRun)}`
-        : "";
-    lines.push(`Awaiting user: ${item.kind}${report} · ${singleLine(inboxSubject(item.payload))}`);
+    lines.push(`Awaiting user: ${item.id} · ${singleLine(questionSubject(item))}`);
   }
   const pending = results.filter(
     (row) => row.run > (ticket.closedThrough ?? 0) && row.entryRef && row.accepted === undefined,

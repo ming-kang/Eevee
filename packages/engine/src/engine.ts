@@ -39,14 +39,14 @@ export type { LoginSseFrame } from "./provider-login.ts";
 function summarizeDiagnosticCounts(state: ProjectState): {
   readonly runningTickets: number;
   readonly totalTickets: number;
-  readonly pendingInbox: number;
+  readonly pendingQuestions: number;
 } {
   return {
     runningTickets: state.tickets.filter(
       (ticket) => ticket.status === "running" || ticket.status === "stopping",
     ).length,
     totalTickets: state.tickets.length,
-    pendingInbox: state.inbox.filter((item) => item.status === "pending").length,
+    pendingQuestions: state.questions.filter((item) => item.status === "pending").length,
   };
 }
 
@@ -180,7 +180,7 @@ export class Engine {
           title: project.title,
           state: "active",
           ...(state === undefined
-            ? { runningTickets: 0, totalTickets: 0, pendingInbox: 0 }
+            ? { runningTickets: 0, totalTickets: 0, pendingQuestions: 0 }
             : summarizeDiagnosticCounts(state)),
         };
       }),

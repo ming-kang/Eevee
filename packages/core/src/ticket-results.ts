@@ -96,6 +96,7 @@ export async function settleTicketRunInTx(
   });
   run.updatedAt = at;
   run.status = outcome;
+  delete run.phase;
   delete state.pendingPrompt;
   delete state.pendingSpecChange;
   delete state.queueSeq;
@@ -134,7 +135,11 @@ export async function listTicketAcceptances(
     acceptances: rows
       .slice(start, end)
       .reverse()
-      .map((row) => ({ ...row, runs: [...row.runs] })),
+      .map((row) => ({
+        ...row,
+        runs: [...row.runs],
+        ...(row.artifacts && { artifacts: row.artifacts.map((item) => ({ ...item })) }),
+      })),
     more: start > 0,
   };
 }

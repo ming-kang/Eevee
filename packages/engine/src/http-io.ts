@@ -7,8 +7,6 @@ import type { OutputReadOptions } from "@eevee/core";
 import {
   type ApiError,
   EntriesQuerySchema,
-  type InboxId,
-  InboxIdSchema,
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
   ListProjectTasksQuerySchema,
@@ -21,6 +19,8 @@ import {
   ProjectFileTreeQuerySchema,
   ProjectIdSchema,
   parseWithSchema,
+  type QuestionId,
+  QuestionIdSchema,
   ReadTaskQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
@@ -391,7 +391,7 @@ type PathParams = {
   readonly ticketId: string;
   readonly run: number;
   readonly conversationId: number;
-  readonly inboxId: InboxId;
+  readonly questionId: QuestionId;
   readonly providerId: string;
   readonly modelId: string;
   readonly sessionId: string;
@@ -408,7 +408,7 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
   run: (raw) => parsePositiveInt(raw, "run"),
   conversationId: (raw) => parsePositiveInt(raw, "conversationId"),
-  inboxId: (raw) => parseWithSchema(InboxIdSchema, raw, "inboxId"),
+  questionId: (raw) => parseWithSchema(QuestionIdSchema, raw, "questionId"),
   providerId: (raw) => parseNonEmptySegment(raw, "providerId"),
   modelId: (raw) => parseNonEmptySegment(raw, "modelId"),
   sessionId: (raw) => parseNonEmptySegment(raw, "sessionId"),

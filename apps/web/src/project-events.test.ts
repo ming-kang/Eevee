@@ -7,6 +7,7 @@ import type {
   Ticket,
   TicketSummary,
 } from "@eevee/protocol";
+import { workerStatusLabel } from "./board.ts";
 import { type Translate, translate } from "./i18n-core.ts";
 import {
   buildTimeline,
@@ -57,7 +58,7 @@ const base: ProjectState = {
       revision: 1,
     },
   ],
-  inbox: [],
+  questions: [],
 };
 const event = (seq: number, partial: Record<string, unknown>): EeveeEvent =>
   ({ v: 1, seq, at: seq * 1000, ...partial }) as EeveeEvent;
@@ -324,6 +325,22 @@ test("ticket detail merges current status and revision without reassigning Worke
     detail.acceptance,
   );
   assert.equal(merged.workers, detail.workers);
+  const active = { conversationId: 22, run: 2, title: b.title, progress: "New" };
+  const queued = mergeTicketDetail(
+    { ...summary, workerProgress: [{ ...active, phase: "queued" }] },
+    merged,
+  );
+  const waiting = mergeTicketDetail(
+    { ...summary, workerProgress: [{ ...active, phase: "waiting" }] },
+    queued,
+  );
+  const working = mergeTicketDetail({ ...summary, workerProgress: [active] }, waiting);
+  assert.ok(queued.workers[1] && waiting.workers[1] && working.workers[1]);
+  assert.equal(workerStatusLabel(queued.workers[1]), "queued");
+  assert.equal(workerStatusLabel(waiting.workers[1]), "Waiting for Router");
+  assert.equal(workerStatusLabel(working.workers[1]), "Running");
+  assert.equal(working.workers[1]?.progress, "New");
+  assert.equal(working.workers[0], a);
 });
 
 test("report description events describe live updates without touching the original text", () => {
@@ -395,13 +412,13 @@ test("timeline task and run targets retain their actual Worker identity", () => 
     ticketId: TICKET,
     run: 1,
     conversationId: 11,
-    data: { preview: "Continue A", by: "user" },
+    data: { preview: "Continue A", by: "router" },
   });
   assert.deepEqual(timelineItemTarget({ kind: "event", event: steered }), {
     kind: "run",
     conversationId: 11,
   });
-  const withoutWorker = tev(3, "run.steered", { preview: "Ambiguous", by: "user" });
+  const withoutWorker = tev(3, "run.steered", { preview: "Ambiguous", by: "router" });
   assert.equal(timelineItemTarget({ kind: "event", event: withoutWorker }), undefined);
 });
 

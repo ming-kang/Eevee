@@ -12,7 +12,14 @@ import { type ConversationId, UsageDoc } from "@earendil-works/pi-durable";
 import { deriveProjectActivitySummary, RouterOutboxDoc } from "@eevee/core";
 import type { ProjectActivitySummary } from "@eevee/protocol";
 import type { EeveeClient } from "@eevee/protocol/client";
-import { lastMessage, messageText, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
+import {
+  createRouterWork,
+  lastMessage,
+  messageText,
+  waitFor,
+  withTempDir,
+  withTestEngine,
+} from "./helpers.ts";
 
 async function openSummaryStream(client: EeveeClient, projectId: string) {
   const abort = new AbortController();
@@ -89,7 +96,8 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
     const saved = await withTestEngine(async ({ client, engine }) => {
       const projectId = (await client.createProject({ title: "Activity", workspaces: [workspace] }))
         .project.id;
-      const ticketId = (await client.createTicket(projectId, { title: "Shared Ticket" })).ticket.id;
+      const work = await createRouterWork(engine, projectId);
+      const ticketId = (await work.create({ title: "Shared Ticket" })).id;
       reviewTicketId = ticketId;
       const ticket = async () => (await client.getTicket(projectId, ticketId)).ticket;
       const handle = await engine.openProject(projectId);
@@ -106,10 +114,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         );
       };
       const dispatch = (label: string) =>
-        client.sendTicket(projectId, ticketId, {
-          target: { kind: "start", title: `Worker ${label}` },
-          content: label,
-        });
+        work.send(ticketId, { kind: "start", title: `Worker ${label}` }, label);
       let stream = await openSummaryStream(client, projectId);
       try {
         await stream.expect(0);
@@ -140,10 +145,11 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         const beforeA = await workerTokens(a);
         const beforeB = await workerTokens(b);
         assert.equal(before.totalTokens, beforeA + beforeB);
-        const next = await client.sendTicket(projectId, ticketId, {
-          target: { kind: "start", title: "Worker A again" },
-          content: "A again",
-        });
+        const next = await work.send(
+          ticketId,
+          { kind: "start", title: "Worker A again" },
+          "A again",
+        );
         assert.equal(next.run, 3);
         assert.notEqual(next.conversationId, a);
         await waitFor(async () => (await ticket()).status === "review", "A delivered again");
@@ -164,7 +170,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           const { results } = await client.listTicketResults(projectId, ticketId);
           return results.length === 3 && results.every((result) => result.accepted === true);
         }, "Router reviewed every report");
-        const completed = await client.updateTicket(projectId, ticketId, {
+        const completed = await work.update(ticketId, {
           status: "done",
           expectedRevision: (await ticket()).revision,
           acceptance: { runs: [2, 3] },
@@ -173,7 +179,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           projectId,
           ticketId,
           totals,
-          accepted: completed.ticket.acceptance,
+          accepted: completed.acceptance,
           workers: [
             [a, 1],
             [b, 2],

@@ -1,13 +1,16 @@
 import {
+  createContext,
   type MouseEvent,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { type BoardSelection, ticketLink } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
 import {
@@ -82,6 +85,9 @@ async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate)
   }, 1500);
 }
 
+export const TicketNavigation = createContext<((selection: BoardSelection) => void) | undefined>(
+  undefined,
+);
 export const Markdown = memo(function Markdown({
   source,
   resolveImage,
@@ -121,11 +127,20 @@ export const Markdown = memo(function Markdown({
     return { __html: renderMarkdown(source, locale, resolveImage) };
   }, [source, locale, resolveImage, streaming, activeMath, activeCode]);
 
+  const openTicket = useContext(TicketNavigation);
   const onClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
+      if (event.target instanceof Element) {
+        const link = event.target.closest<HTMLButtonElement>("button[data-ticket-link]");
+        const selection = link && ticketLink(link.dataset.ticketLink ?? "");
+        if (selection && openTicket) {
+          openTicket(selection);
+          return;
+        }
+      }
       void handleCodeAction(event, t);
     },
-    [t],
+    [t, openTicket],
   );
 
   return (

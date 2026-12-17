@@ -20,15 +20,13 @@ import {
   useRef,
   useState,
 } from "react";
+import { useAnnotations } from "./annotations.tsx";
 import { api, useAction } from "./api.ts";
 import { ThemeToggle } from "./appearance.tsx";
+import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
+import type { FileFocus } from "./document-quote.ts";
 import {
-  activeBoardWork,
-  type BoardSelection,
-  resolveBoardSelection,
-  type TicketPanel,
-} from "./board.ts";
-import {
+  documentTabId,
   documentTabsKey,
   openDocumentTab,
   parseDocumentTabs,
@@ -42,17 +40,23 @@ import {
   shortcutLabel,
 } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import { useInboxNavigation } from "./inbox-navigation.tsx";
 import { Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
+import { TicketNavigation } from "./markdown.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { ProjectActivity } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { cleanupProjectClientState, getProjectIcon } from "./project-client.ts";
 import { ProjectSignalsProvider, useProjectFeed } from "./project-events.tsx";
 import { useProjectMenu } from "./project-menu.tsx";
-import { type QuoteAnchor, quoteAnchorLabel as quoteAnchorText } from "./quote.ts";
+import {
+  type Annotation,
+  type MessageFocus,
+  type QuoteAnchor,
+  quoteAnchorLabel as quoteAnchorText,
+} from "./quote.ts";
 import { type ReadinessAttention, readinessAttention } from "./readiness-core.ts";
+import { type ReadingPosition, readingPosition } from "./reading-history.ts";
 import { Router } from "./router.tsx";
 import { Sash } from "./sash.tsx";
 import type { SettingsSection } from "./settings.tsx";
@@ -75,7 +79,7 @@ const QuickOpen = lazy(() =>
 );
 
 const EMPTY_TODAY: ProjectState["today"] = [];
-const EMPTY_INBOX: ProjectState["inbox"] = [];
+const EMPTY_QUESTIONS: ProjectState["questions"] = [];
 const EMPTY_TICKETS: ProjectState["tickets"] = [];
 
 export type Overlay = "palette" | "quick-open" | "shortcuts";
@@ -106,19 +110,21 @@ export function Workbench({
   appearance: Command[];
 }) {
   const { t } = useI18n();
-  const [quoteRequest, setQuoteRequest] = useState<{ text: string }>();
+  const [messageFocus, setMessageFocus] = useState<MessageFocus>();
+  const [questionFocus, setQuestionFocus] = useState<{ id: string }>();
+  const [fileFocus, setFileFocus] = useState<FileFocus>();
+  const trail = useRef<ReadingPosition[]>([]);
   const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
   const [documents, setDocuments] = useState(() =>
     parseDocumentTabs(readStorage(documentTabsKey(project.id))),
   );
   const [tab, setTab] = useState<"document" | "board">("document");
-  const [creatingTicket, setCreatingTicket] = useState(false);
   const [todayRequest, setTodayRequest] = useState<TodayRequest | null>();
   const openToday = useCallback((date?: string) => setTodayRequest({ date }), []);
   const closeToday = useCallback(() => setTodayRequest(null), []);
   const [selection, setSelection] = useState<BoardSelection>();
   const [expanded, setExpanded] = useState(false);
-  const [panel, setPanel] = useState<TicketPanel>();
+  const panel = selection?.panel;
   const { projectMenu, titleWidth, closeMenu } = useProjectMenu({
     project,
     projects,
@@ -148,7 +154,7 @@ export function Workbench({
     if (removed) return;
     writeStorage(documentTabsKey(project.id), JSON.stringify(documents));
   }, [project.id, documents, removed]);
-  const items = removed ? EMPTY_INBOX : (state?.inbox ?? EMPTY_INBOX);
+  const questions = removed ? EMPTY_QUESTIONS : (state?.questions ?? EMPTY_QUESTIONS);
   const tickets = state?.tickets ?? EMPTY_TICKETS;
   const activeWork = useMemo(() => activeBoardWork(tickets), [tickets]);
   const detail = useMemo(
@@ -225,73 +231,96 @@ export function Workbench({
     [closeMenu, layout],
   );
 
+  const remember = useCallback(() => {
+    trail.current.push(
+      readingPosition({
+        selection,
+        expanded,
+        surface,
+        tab,
+        fileFocus,
+        documentId: documents.active,
+        inspectorClosed: layout.inspectorClosed,
+        today: todayRequest,
+      }),
+    );
+  }, [
+    selection,
+    expanded,
+    surface,
+    tab,
+    fileFocus,
+    documents.active,
+    layout.inspectorClosed,
+    todayRequest,
+  ]);
+
+  const back = useCallback(() => {
+    const previous = trail.current.pop();
+    if (!previous) {
+      setSelection(undefined);
+      setExpanded(false);
+      setFileFocus(undefined);
+      return;
+    }
+    const { place } = previous;
+    setSelection(place.selection);
+    setExpanded(place.expanded);
+    setTab(place.tab);
+    setSurface(place.surface);
+    setFileFocus(place.fileFocus);
+    setTodayRequest(place.today);
+    if (place.inspectorClosed) layout.closeInspector();
+    else layout.openInspector();
+    setDocuments((current) =>
+      current.tabs.some((tab) => documentTabId(tab) === place.documentId)
+        ? { ...current, active: place.documentId }
+        : current,
+    );
+    previous.restore();
+  }, [layout.closeInspector, layout.openInspector]);
+
   const showRouter = useCallback(() => {
-    setPanel(undefined);
-    if (expanded) setSelection(undefined);
+    if (expanded || panel) {
+      setSelection(undefined);
+      setFileFocus(undefined);
+      trail.current = [];
+    }
+    if (drawerOpen) layout.closeInspector();
     setExpanded(false);
     setSurface("center");
-  }, [expanded]);
+    setTodayRequest(null);
+  }, [expanded, panel, drawerOpen, layout.closeInspector]);
 
-  const quote = useCallback(
-    (text: string) => {
-      if (drawerOpen) layout.closeInspector();
+  const visitDraft = useCallback(() => {
+    showRouter();
+    requestAnimationFrame(() =>
+      shell.current?.querySelector<HTMLTextAreaElement>("#routerMessage")?.focus(),
+    );
+  }, [showRouter]);
+  const { quote, add, prompt } = useAnnotations(project.id, visitDraft);
+  const continueWork = useCallback(
+    (item: Annotation) => {
+      if (add(item)) visitDraft();
+      else showToast("Draft busy. Try again in a moment.");
+    },
+    [add, visitDraft],
+  );
+
+  const openQuestion = useCallback(
+    (id: string) => {
       showRouter();
-      setQuoteRequest({ text });
+      setMessageFocus(undefined);
+      setQuestionFocus({ id });
     },
-    [drawerOpen, layout.closeInspector, showRouter],
-  );
-
-  const openBoardItem = useCallback(
-    (next: BoardSelection, expand: boolean) => {
-      setPanel(undefined);
-      setSelection(next);
-      setExpanded(expand);
-      setTab("board");
-      setSurface(expand ? "center" : "inspector");
-      if (!expand) {
-        layout.openInspector();
-      } else if (drawerOpen) {
-        layout.closeInspector();
-      }
-    },
-    [drawerOpen, layout.openInspector, layout.closeInspector],
-  );
-
-  const {
-    open: openInbox,
-    select: openInboxItem,
-    focus: inboxFocus,
-    trigger: inboxTrigger,
-    indicator: inboxIndicator,
-    panel: inboxPanel,
-  } = useInboxNavigation({
-    items,
-    tickets,
-    disabled: removed,
-    connectionError: error,
-    closeMenu,
-    navigate(target) {
-      if (drawerOpen) layout.closeInspector();
-      showRouter();
-      if (target && (target.resultFocus || (!layout.mobile && !layout.drawer))) {
-        openBoardItem(target, false);
-      }
-    },
-  });
-
-  const routerOpenBoardItem = useCallback(
-    (next: BoardSelection) => openBoardItem(next, expanded),
-    [openBoardItem, expanded],
-  );
-  const inspectorOpenBoardItem = useCallback(
-    (next: BoardSelection) => openBoardItem(next, detailExpanded),
-    [openBoardItem, detailExpanded],
+    [showRouter],
   );
 
   const showInspector = useCallback(
     (next: typeof tab) => {
+      trail.current = [];
       setExpanded(false);
-      setPanel(undefined);
+      setFileFocus(undefined);
       setSelection(undefined);
       setTab(next);
       setSurface("inspector");
@@ -299,6 +328,25 @@ export function Workbench({
       layout.openInspector();
     },
     [layout.drawer, layout.inspectorClosed, layout.openInspector],
+  );
+
+  const openBoardItem = useCallback(
+    (next?: BoardSelection, expand = detailExpanded, push = true) => {
+      if (next && !tickets.some((ticket) => ticket.id === next.id)) {
+        showToast("Quoted source is unavailable", next.id);
+        return;
+      }
+      if (push) remember();
+      setTodayRequest(null);
+      setFileFocus(undefined);
+      setSelection(next);
+      setExpanded(!!next && expand);
+      setTab("board");
+      setSurface(next && expand ? "center" : "inspector");
+      if (!next || !expand) layout.openInspector();
+      else if (drawerOpen) layout.closeInspector();
+    },
+    [tickets, remember, detailExpanded, drawerOpen, layout.openInspector, layout.closeInspector],
   );
 
   useEffect(() => {
@@ -328,18 +376,11 @@ export function Workbench({
         (key === "i" || event.code === "KeyI")
       ) {
         event.preventDefault();
-        if (drawerOpen) layout.closeInspector();
-        showRouter();
-        requestAnimationFrame(() => {
-          shell.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
-        });
+        visitDraft();
       } else if (event.altKey && !mod && !event.shiftKey) {
         if (event.code === "Digit1") {
           event.preventDefault();
           showRouter();
-        } else if (event.code === "Digit2" && !removed) {
-          event.preventDefault();
-          openInbox();
         } else if (event.code === "Digit3" && !removed) {
           event.preventDefault();
           setTodayRequest({ date: localTodayDate(), capture: true });
@@ -348,15 +389,7 @@ export function Workbench({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [
-    togglePane,
-    showInspector,
-    drawerOpen,
-    layout.closeInspector,
-    showRouter,
-    openInbox,
-    removed,
-  ]);
+  }, [togglePane, showInspector, showRouter, visitDraft, removed]);
 
   const openFile = useCallback(
     (file: WorkspaceFile) => {
@@ -372,29 +405,106 @@ export function Workbench({
   );
 
   const openQuoteAnchor = useCallback(
-    (anchor: QuoteAnchor) => {
-      if (anchor.kind === "note") {
+    (anchor: QuoteAnchor, excerpt?: string, deliveredAt?: number) => {
+      function unavailable() {
         showToast("Quoted source is unavailable", quoteAnchorText(anchor));
-        return;
       }
-      if (anchor.revision) return;
-      const target = anchor.path.replaceAll("\\", "/");
-      void api.listProjectFiles(project.id, { q: target, limit: 50 }).then(
-        ({ files }) => {
-          const file = files.find((item) => item.label === target || item.path === target);
-          if (file) openFile(file);
-          else showToast("Quoted source is unavailable", target);
-        },
-        (error: unknown) => {
-          if (error instanceof Error && error.name === "AbortError") return;
-          showToast(
-            "Quoted source is unavailable",
-            error instanceof Error ? error.message : String(error),
-          );
-        },
-      );
+      switch (anchor.kind) {
+        case "note":
+          return unavailable();
+        case "today":
+          setTodayRequest({ date: anchor.date, nodeId: anchor.nodeId, excerpt });
+          return;
+        case "ticket": {
+          const ticket = tickets.find((ticket) => ticket.id === anchor.ticketId);
+          if (!ticket) return unavailable();
+          if (ticket.specVersion !== anchor.specVersion)
+            showToast("Requirements changed since this annotation.");
+          openBoardItem({
+            kind: "ticket",
+            id: ticket.id,
+            section: "requirements",
+            todoId: anchor.todoId,
+          });
+          return;
+        }
+        case "delivery":
+          openBoardItem({
+            kind: "ticket",
+            id: anchor.ticketId,
+            delivery: { revision: anchor.revision, artifactId: anchor.artifactId },
+          });
+          return;
+        case "report":
+          openBoardItem({ kind: "ticket", id: anchor.ticketId, resultFocus: { run: anchor.run } });
+          return;
+        case "message": {
+          if (anchor.ticketId) {
+            openBoardItem({
+              kind: "ticket",
+              id: anchor.ticketId,
+              panel: { kind: "run", conversationId: anchor.conversationId },
+              messageFocus: anchor,
+            });
+          } else {
+            showRouter();
+            setQuestionFocus(undefined);
+            setMessageFocus({ ...anchor });
+          }
+          return;
+        }
+        case "file": {
+          const target = anchor.path.replaceAll("\\", "/");
+          const position = readingPosition({
+            selection,
+            expanded,
+            surface,
+            tab,
+            fileFocus,
+            documentId: documents.active,
+            inspectorClosed: layout.inspectorClosed,
+            today: todayRequest,
+          });
+          void api
+            .listProjectFiles(project.id, { q: target.split("/").at(-1), limit: 100 })
+            .then(({ files }) => {
+              const matches = files.filter((file) => file.label === target || file.path === target);
+              const file = matches.length === 1 ? matches[0] : undefined;
+              if (!file || !shell.current) return unavailable();
+              const workspaceId = project.workspaces[file.workspace];
+              if (!workspaceId) return unavailable();
+              trail.current.push(position);
+              const { workspace, ...metadata } = file;
+              setDocuments((current) =>
+                openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
+              );
+              setFileFocus({ ...anchor, path: file.path, workspace, excerpt, deliveredAt });
+              setExpanded(false);
+              setSelection(undefined);
+              setTab("document");
+              setSurface("inspector");
+              layout.openInspector();
+            }, unavailable);
+          return;
+        }
+      }
     },
-    [openFile, project.id],
+    [
+      project.id,
+      project.workspaces,
+      tickets,
+      openBoardItem,
+      showRouter,
+      selection,
+      expanded,
+      surface,
+      tab,
+      fileFocus,
+      documents.active,
+      layout.inspectorClosed,
+      layout.openInspector,
+      todayRequest,
+    ],
   );
 
   const buildCommands = (): Command[] => [
@@ -417,7 +527,6 @@ export function Workbench({
     ...(
       [
         ["Router", "Alt+1", showRouter],
-        ["Inbox", "Alt+2", openInbox],
         ["Documents", "Mod+Shift+E", () => showInspector("document")],
         ["Board", "Mod+Shift+B", () => showInspector("board")],
       ] as const
@@ -443,16 +552,6 @@ export function Workbench({
       keywords: "open today notes 今日 笔记",
       keys: "Alt+3",
       run: () => openToday(),
-    },
-    {
-      id: "ticket",
-      group: t("Create"),
-      label: t("New ticket"),
-      keywords: "New Ticket 新建任务",
-      run: () => {
-        showInspector("board");
-        setCreatingTicket(true);
-      },
     },
     {
       id: "project",
@@ -501,18 +600,22 @@ export function Workbench({
     nextFocus.current = "right-open";
     layout.closeInspector();
   }, [layout.closeInspector]);
-  const closeBoardDetail = useCallback(() => {
-    if (panel) setPanel(undefined);
-    else if (detailExpanded) showRouter();
-    else setSelection(undefined);
-  }, [detailExpanded, panel, showRouter]);
   useEscapeLayer(drawerOpen, dismissInspector);
   const detailInactive = layout.mobile
     ? surface !== (detailExpanded ? "center" : "inspector")
     : detailExpanded
       ? drawerOpen
       : layout.inspectorClosed;
-  useEscapeLayer(detail !== undefined && !detailInactive, closeBoardDetail);
+  useEscapeLayer(
+    (detail !== undefined && !detailInactive) ||
+      !!(
+        fileFocus &&
+        tab === "document" &&
+        !layout.inspectorClosed &&
+        (!layout.mobile || surface === "inspector")
+      ),
+    back,
+  );
   const attention = useMemo(() => readinessAttention(report, projects), [report, projects]);
   const routerReadiness = useMemo(
     () =>
@@ -527,7 +630,6 @@ export function Workbench({
   const routerActivity = useMemo(
     () => (
       <>
-        {(layout.navClosed || layout.mobile) && inboxIndicator}
         {activeWork && (
           <button
             type="button"
@@ -536,12 +638,12 @@ export function Workbench({
             onClick={() => openBoardItem(activeWork.selection, false)}
           >
             <span className="ev-dot" aria-hidden="true" />
-            {t("{count} running", { count: activeWork.count })}
+            {t("{count} in progress", { count: activeWork.count })}
           </button>
         )}
       </>
     ),
-    [activeWork, openBoardItem, t, layout.navClosed, layout.mobile, inboxIndicator],
+    [activeWork, openBoardItem, t],
   );
 
   const openNav = useMemo(
@@ -587,263 +689,268 @@ export function Workbench({
 
   return (
     <ProjectSignalsProvider value={feed.subscribe}>
-      <nav className="mobile-nav" aria-label={t("Workbench columns")}>
-        {(["sidebar", "center", "inspector"] as const).map((column, index) => (
-          <button
-            type="button"
-            className="button"
-            key={column}
-            aria-pressed={surface === column}
-            onClick={() => setSurface(column)}
-          >
-            {t((["Project", "Conversation", "Inspector"] as const)[index] ?? "Conversation")}
-          </button>
-        ))}
-        <button
-          className="icon"
-          type="button"
-          aria-label={t("Open Today")}
-          aria-haspopup="dialog"
-          disabled={removed}
-          onClick={() => openToday()}
-        >
-          <CalendarDays />
-        </button>
-      </nav>
-      <main
-        ref={shell}
-        className="workbench"
-        data-surface={surface}
-        data-nav-closed={layout.navClosed}
-        data-inspector-closed={layout.inspectorClosed}
-        data-resizing={layout.resizing}
-        style={
-          {
-            "--nav-width": `${layout.nav}px`,
-            "--inspector-width": `${layout.inspector}px`,
-            "--drawer-width": `${layout.drawerWidth}px`,
-          } as CSSProperties
-        }
-      >
-        <aside
-          id="workbench-sidebar"
-          className="sidebar pane"
-          aria-label={t("Project navigation")}
-          aria-hidden={layout.navClosed || drawerOpen || undefined}
-          inert={layout.navClosed || drawerOpen}
-        >
-          <header className="bar sidebar-header">
-            {projectMenu}
-            {!layout.mobile && (
-              <button
-                type="button"
-                className="icon"
-                data-pane-control="left-close"
-                aria-label={t("Collapse sidebar")}
-                title={t("Collapse sidebar")}
-                aria-controls="workbench-sidebar"
-                onClick={() => {
-                  closeMenu();
-                  nextFocus.current = "left-open";
-                  layout.toggleNav();
-                }}
-              >
-                <PanelLeftClose />
-              </button>
-            )}
-          </header>
-          <div className="sidebar-content scroll">
-            <nav className="side-nav" aria-label={t("Conversation")}>
-              <button
-                className="row"
-                type="button"
-                aria-current={!routerHidden}
-                onClick={showRouter}
-              >
-                <MessageSquare /> {t("Router")}
-              </button>
-              {inboxTrigger}
-              <button
-                className="row"
-                type="button"
-                aria-haspopup="dialog"
-                aria-keyshortcuts="Alt+3"
-                title={`${t("Open Today")} · ${shortcutLabel("Alt+3")}`}
-                disabled={removed}
-                onClick={() => openToday()}
-              >
-                <CalendarDays /> {t("Today")}
-                {openTodos > 0 && <span className="badge">{openTodos}</span>}
-              </button>
-            </nav>
-            <ErrorLine
-              message={
-                action.error ||
-                (removed
-                  ? t("Project was removed.")
-                  : detailExpanded || layout.mobile
-                    ? error
-                    : undefined)
-              }
-            />
-          </div>
-          <div className="sidebar-footer">
-            <button className="row" type="button" onClick={() => edit()}>
-              <SlidersHorizontal /> {t("Project settings")}
+      <TicketNavigation value={openBoardItem}>
+        <nav className="mobile-nav" aria-label={t("Workbench columns")}>
+          {(["sidebar", "center", "inspector"] as const).map((column, index) => (
+            <button
+              type="button"
+              className="button"
+              key={column}
+              aria-pressed={surface === column}
+              onClick={() => (column === "center" ? showRouter() : setSurface(column))}
+            >
+              {t((["Project", "Conversation", "Inspector"] as const)[index] ?? "Conversation")}
             </button>
-            <div className="flex items-center gap-1">
-              <SettingsButton attention={attention} open={() => settings("general")} />
-              <button
-                type="button"
-                className="icon"
-                aria-label={t("Open command palette")}
-                title={t("Open command palette")}
-                onClick={() => setOverlay("palette")}
-              >
-                <CommandIcon />
-              </button>
-              <ThemeToggle />
+          ))}
+          <button
+            className="icon"
+            type="button"
+            aria-label={t("Open Today")}
+            aria-haspopup="dialog"
+            disabled={removed}
+            onClick={() => openToday()}
+          >
+            <CalendarDays />
+          </button>
+        </nav>
+        <main
+          ref={shell}
+          className="workbench"
+          data-surface={surface}
+          data-nav-closed={layout.navClosed}
+          data-inspector-closed={layout.inspectorClosed}
+          data-resizing={layout.resizing}
+          style={
+            {
+              "--nav-width": `${layout.nav}px`,
+              "--inspector-width": `${layout.inspector}px`,
+              "--drawer-width": `${layout.drawerWidth}px`,
+            } as CSSProperties
+          }
+        >
+          <aside
+            id="workbench-sidebar"
+            className="sidebar pane"
+            aria-label={t("Project navigation")}
+            aria-hidden={layout.navClosed || drawerOpen || undefined}
+            inert={layout.navClosed || drawerOpen}
+          >
+            <header className="bar sidebar-header">
+              {projectMenu}
+              {!layout.mobile && (
+                <button
+                  type="button"
+                  className="icon"
+                  data-pane-control="left-close"
+                  aria-label={t("Collapse sidebar")}
+                  title={t("Collapse sidebar")}
+                  aria-controls="workbench-sidebar"
+                  onClick={() => {
+                    closeMenu();
+                    nextFocus.current = "left-open";
+                    layout.toggleNav();
+                  }}
+                >
+                  <PanelLeftClose />
+                </button>
+              )}
+            </header>
+            <div className="sidebar-content scroll">
+              <nav className="side-nav" aria-label={t("Conversation")}>
+                <button
+                  className="row"
+                  type="button"
+                  aria-current={!routerHidden}
+                  onClick={showRouter}
+                >
+                  <MessageSquare /> {t("Router")}
+                </button>
+                <button
+                  className="row"
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-keyshortcuts="Alt+3"
+                  title={`${t("Open Today")} · ${shortcutLabel("Alt+3")}`}
+                  disabled={removed}
+                  onClick={() => openToday()}
+                >
+                  <CalendarDays /> {t("Today")}
+                  {openTodos > 0 && <span className="badge">{openTodos}</span>}
+                </button>
+              </nav>
+              <ErrorLine
+                message={
+                  action.error ||
+                  (removed
+                    ? t("Project was removed.")
+                    : detailExpanded || layout.mobile
+                      ? error
+                      : undefined)
+                }
+              />
             </div>
+            <div className="sidebar-footer">
+              <button className="row" type="button" onClick={() => edit()}>
+                <SlidersHorizontal /> {t("Project settings")}
+              </button>
+              <div className="flex items-center gap-1">
+                <SettingsButton attention={attention} open={() => settings("general")} />
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label={t("Open command palette")}
+                  title={t("Open command palette")}
+                  onClick={() => setOverlay("palette")}
+                >
+                  <CommandIcon />
+                </button>
+                <ThemeToggle />
+              </div>
+            </div>
+          </aside>
+          <div className="center pane" inert={drawerOpen || routerHidden}>
+            <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
+              <Router
+                project={project}
+                enabled={!removed}
+                projectIcon={projectIcon}
+                tickets={tickets}
+                running={state?.router.activity === "running"}
+                failed={state?.router.activity === "failed"}
+                questions={questions}
+                questionFocus={questionFocus}
+                messageFocus={messageFocus}
+                openQuestion={openQuestion}
+                quote={quote}
+                openQuoteAnchor={openQuoteAnchor}
+                hidden={routerHidden}
+                start={openNav}
+                end={openInspector}
+                openModels={settings}
+                connectionError={error}
+                readiness={routerReadiness}
+                activity={routerActivity}
+              />
+            </PanelBoundary>
           </div>
-        </aside>
-        <div className="center pane" inert={drawerOpen || routerHidden}>
-          <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
-            <Router
+          <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
+            <Inspector
               project={project}
-              enabled={!removed}
-              projectIcon={projectIcon}
+              documents={documents}
+              setDocuments={setDocuments}
               tickets={tickets}
-              openBoardItem={routerOpenBoardItem}
-              running={state?.router.activity === "running"}
-              failed={state?.router.activity === "failed"}
-              inbox={items}
-              inboxFocus={inboxFocus}
+              questions={questions}
+              openQuestion={openQuestion}
+              tab={tab}
+              setTab={showInspector}
+              fileFocus={fileFocus}
+              backFromFile={!selection && trail.current.length ? back : undefined}
+              selection={selection}
+              detailDocked={detailDocked}
+              openBoardItem={openBoardItem}
+              closed={layout.inspectorClosed || paired}
+              closePane={layout.mobile ? undefined : dismissInspector}
               quote={quote}
-              quoteRequest={quoteRequest}
-              openQuoteAnchor={openQuoteAnchor}
-              hidden={routerHidden}
-              start={openNav}
-              end={openInspector}
-              openModels={settings}
-              connectionError={error}
-              readiness={routerReadiness}
-              activity={routerActivity}
             />
           </PanelBoundary>
-        </div>
-        <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
-          <Inspector
-            project={project}
-            documents={documents}
-            setDocuments={setDocuments}
-            tickets={tickets}
-            inbox={items}
-            openInboxItem={openInboxItem}
-            tab={tab}
-            setTab={setTab}
-            creatingTicket={creatingTicket}
-            setCreatingTicket={setCreatingTicket}
-            selection={selection}
-            detailDocked={detailDocked}
-            openBoardItem={inspectorOpenBoardItem}
-            closed={layout.inspectorClosed || paired}
-            closePane={layout.mobile ? undefined : dismissInspector}
-            quote={quote}
-          />
-        </PanelBoundary>
-        {selection && detail && (
-          <PanelBoundary
-            resetKeys={[project.id, selection.id, detailExpanded]}
-            hidden={detailInactive}
-          >
-            <Suspense fallback={null}>
-              <BoardDetail
-                key={selection.id}
-                projectId={project.id}
-                {...detail}
-                expanded={detailExpanded}
-                panel={panel}
-                setPanel={setPanel}
-                paired={paired}
-                inactive={detailInactive}
-                start={detailExpanded && openNav}
-                close={closeBoardDetail}
-                togglePlacement={() => openBoardItem(selection, !detailExpanded)}
-                quote={quote}
-              />
-            </Suspense>
-          </PanelBoundary>
+          {selection && detail && (
+            <PanelBoundary
+              resetKeys={[project.id, selection.id, detailExpanded]}
+              hidden={detailInactive}
+            >
+              <Suspense fallback={null}>
+                <BoardDetail
+                  key={selection.id}
+                  projectId={project.id}
+                  ticket={detail.ticket}
+                  expanded={detailExpanded}
+                  selection={selection}
+                  navigate={openBoardItem}
+                  questions={questions}
+                  openQuestion={openQuestion}
+                  openSource={openQuoteAnchor}
+                  continueWork={continueWork}
+                  paired={paired}
+                  inactive={detailInactive}
+                  start={detailExpanded && openNav}
+                  close={back}
+                  togglePlacement={() => openBoardItem(selection, !detailExpanded, false)}
+                  quote={quote}
+                />
+              </Suspense>
+            </PanelBoundary>
+          )}
+          {drawerOpen && (
+            <button
+              type="button"
+              className="drawer-backdrop"
+              aria-label={t("Dismiss inspector")}
+              tabIndex={-1}
+              onClick={dismissInspector}
+            />
+          )}
+          {!layout.mobile && !layout.navClosed && !drawerOpen && (
+            <Sash
+              side="left"
+              label={t("Resize sidebar")}
+              controls="workbench-sidebar"
+              min={layout.navMin}
+              max={layout.navMax}
+              width={layout.nav}
+              preview={layout.previewNav}
+              commit={layout.commitNav}
+              reset={layout.resetNav}
+              stop={layout.stopResize}
+            />
+          )}
+          {!layout.mobile && !layout.drawer && !layout.inspectorClosed && !paired && (
+            <Sash
+              side="right"
+              label={t("Resize inspector")}
+              controls="workbench-inspector"
+              min={INSPECTOR_MIN}
+              max={layout.inspectorMax}
+              width={layout.inspector}
+              preview={layout.previewInspector}
+              commit={layout.commitInspector}
+              reset={layout.resetInspector}
+              stop={layout.stopResize}
+            />
+          )}
+        </main>
+        {prompt}
+        {todayRequest !== undefined && !removed && (
+          <Suspense fallback={null}>
+            <TodayView
+              projectId={project.id}
+              today={todayDate}
+              pages={today}
+              tickets={tickets}
+              request={todayRequest}
+              close={closeToday}
+              openTicket={openBoardItem}
+              quote={quote}
+            />
+          </Suspense>
         )}
-        {drawerOpen && (
-          <button
-            type="button"
-            className="drawer-backdrop"
-            aria-label={t("Dismiss inspector")}
-            tabIndex={-1}
-            onClick={dismissInspector}
-          />
+        {overlay === "palette" && (
+          <Suspense fallback={null}>
+            <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
+          </Suspense>
         )}
-        {!layout.mobile && !layout.navClosed && !drawerOpen && (
-          <Sash
-            side="left"
-            label={t("Resize sidebar")}
-            controls="workbench-sidebar"
-            min={layout.navMin}
-            max={layout.navMax}
-            width={layout.nav}
-            preview={layout.previewNav}
-            commit={layout.commitNav}
-            reset={layout.resetNav}
-            stop={layout.stopResize}
-          />
+        {overlay === "quick-open" && (
+          <Suspense fallback={null}>
+            <QuickOpen
+              projectId={project.id}
+              today={today}
+              openFiles={openFiles}
+              openFile={openFile}
+              openToday={openToday}
+              close={() => setOverlay(undefined)}
+            />
+          </Suspense>
         )}
-        {!layout.mobile && !layout.drawer && !layout.inspectorClosed && !paired && (
-          <Sash
-            side="right"
-            label={t("Resize inspector")}
-            controls="workbench-inspector"
-            min={INSPECTOR_MIN}
-            max={layout.inspectorMax}
-            width={layout.inspector}
-            preview={layout.previewInspector}
-            commit={layout.commitInspector}
-            reset={layout.resetInspector}
-            stop={layout.stopResize}
-          />
-        )}
-      </main>
-      {inboxPanel}
-      {todayRequest !== undefined && !removed && (
-        <Suspense fallback={null}>
-          <TodayView
-            projectId={project.id}
-            today={todayDate}
-            pages={today}
-            tickets={tickets}
-            request={todayRequest}
-            close={closeToday}
-            openTicket={inspectorOpenBoardItem}
-            quote={quote}
-          />
-        </Suspense>
-      )}
-      {overlay === "palette" && (
-        <Suspense fallback={null}>
-          <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
-        </Suspense>
-      )}
-      {overlay === "quick-open" && (
-        <Suspense fallback={null}>
-          <QuickOpen
-            projectId={project.id}
-            today={today}
-            openFiles={openFiles}
-            openFile={openFile}
-            openToday={openToday}
-            close={() => setOverlay(undefined)}
-          />
-        </Suspense>
-      )}
+      </TicketNavigation>
     </ProjectSignalsProvider>
   );
 }

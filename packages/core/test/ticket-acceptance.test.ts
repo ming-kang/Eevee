@@ -12,6 +12,9 @@ import {
   messageText,
   openTestProject,
   reviewReport,
+  routerCreateTicket,
+  routerSendTicket,
+  routerUpdateTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -27,23 +30,22 @@ test("only an approved report can support acceptance, without changing the origi
   });
   t.after(() => f.close());
   const p = f.project;
-  const { id } = await p.tickets.create({
+  const { id } = await routerCreateTicket(p, {
     title: "Input",
     todos: [{ text: "Check both browsers" }],
   });
-  const first = await p.tickets.send(id, { kind: "start", title: "Edge" }, "Verify Edge.");
+  const first = await routerSendTicket(p, id, { kind: "start", title: "Edge" }, "Verify Edge.");
   await waitFor(() => isProjectQuiet(p), "Edge report");
-  const accept = async (runs?: number[]) =>
-    p.tickets.update(id, {
+  const accept = async (runs: number[]) =>
+    routerUpdateTicket(p, id, {
       status: "done",
       expectedRevision: (await p.tickets.get(id)).revision,
-      ...(runs && { acceptance: { runs } }),
+      acceptance: { runs },
     });
   await assert.rejects(accept([1]), /approved/i);
-  await assert.rejects(accept(), /verified reports/i);
   await reviewReport(p, id, 1, false, "Missing Safari.");
   await assert.rejects(accept([1]), /approved/i);
-  const second = await p.tickets.send(id, { kind: "start", title: "Both" }, "Verify both.");
+  const second = await routerSendTicket(p, id, { kind: "start", title: "Both" }, "Verify both.");
   assert.notEqual(second.conversationId, first.conversationId);
   await waitFor(() => isProjectQuiet(p), "second report");
   await reviewReport(p, id, 2);
@@ -53,7 +55,7 @@ test("only an approved report can support acceptance, without changing the origi
   assert.equal((await p.tickets.result(id, 1)).text, "Edge only.");
   assert.equal((await p.tickets.result(id, 2)).text, "Edge and Safari.");
   await assert.rejects(accept([1, 2]), /approved/i);
-  await p.tickets.update(id, { check: ["t1"] });
+  await routerUpdateTicket(p, id, { check: ["t1"] });
   assert.deepEqual((await accept([2])).acceptance?.runs, [2]);
 });
 
@@ -61,6 +63,13 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   let ticketId = "";
   let revision = 0;
   const tools: string[] = [];
+  const figure = {
+    title: "Figure 6",
+    path: "paper.md",
+    line: 23,
+    detail: "Differs from source",
+    reportId: "R-00001",
+  };
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -80,6 +89,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
                 expectedRevision: revision,
                 reports: ["R-00001"],
                 conclusion: "Checked the final copy.",
+                artifacts: [figure],
               }),
             }),
           ],
@@ -99,15 +109,13 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const p = f.project;
   const a = await startTicket(p, { title: "Publish", prompt: "Copy." });
   ticketId = a.id;
-  await p.tickets.send(ticketId, { kind: "start", title: "Compare layout" }, "Layout.");
+  await routerSendTicket(p, ticketId, { kind: "start", title: "Compare layout" }, "Layout.");
   await waitFor(() => isProjectQuiet(p), "both reports");
-  const pending = await p.inbox.create({
-    kind: "review",
-    summary: "Approve?",
+  const pending = await p.questions.create({
+    items: [{ question: "Approve?" }],
     ticketId,
-    reportRun: 2,
   });
-  await p.inbox.answer(pending.id, { response: "That is fine." });
+  await p.questions.answer(pending.id, { answers: ["That is fine."] });
   await waitFor(() => isProjectQuiet(p), "the user reply");
   await reviewReport(p, ticketId, 1);
   const before = await p.snapshot();
@@ -119,10 +127,16 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     await waitFor(() => isProjectQuiet(p), `Router ${text}`);
     return tools.at(-1) ?? "";
   }
-  await ask("Accept.");
+  const message = await ask("Accept.");
   const first = await p.tickets.get(ticketId);
   assert.equal(first.status, "done", tools.at(-1));
+  const artifact = first.acceptance?.artifacts?.[0];
+  assert.ok(artifact);
+  assert.match(artifact.id, /^[0-9a-f]{16}$/);
+  const link = `eevee:${ticketId}/${first.revision}/${artifact.id}`;
+  assert.ok(message.includes(link));
   assert.deepEqual(first.acceptance, {
+    artifacts: [{ ...figure, id: artifact.id }],
     revision: first.revision,
     by: "router",
     at: first.updatedAt,
@@ -131,7 +145,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     conclusion: "Checked the final copy.",
   });
   assert.equal((await p.tickets.result(ticketId, 2)).text, "Layout notes.");
-  await assert.rejects(p.tickets.update(ticketId, { body: "Different work." }), /[Rr]eopen/);
+  await assert.rejects(routerUpdateTicket(p, ticketId, { body: "Different work." }), /[Rr]eopen/);
   const inspection = await ask("Inspect.");
   assert.match(inspection, /Accepted by router.*spec v1.*R-00001.*Checked the final copy/i);
   assert.doesNotMatch(inspection, /Layout notes\./);
@@ -139,14 +153,14 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const events = (await p.tickets.events(ticketId)).events.filter((e) => e.seq > before.seq);
   assert.deepEqual(events.reduce(applyEvent, before).tickets, (await p.snapshot()).tickets);
   await assert.rejects(
-    p.tickets.send(ticketId, { kind: "start", title: "Too soon" }, "Verify."),
+    routerSendTicket(p, ticketId, { kind: "start", title: "Too soon" }, "Verify."),
     /[Rr]eopen/,
   );
   await assert.rejects(
-    p.tickets.update(ticketId, { status: "draft", expectedRevision: revision }),
+    routerUpdateTicket(p, ticketId, { status: "draft", expectedRevision: revision }),
     { code: "revision_conflict" },
   );
-  const draft = await p.tickets.update(ticketId, {
+  const draft = await routerUpdateTicket(p, ticketId, {
     status: "draft",
     expectedRevision: first.revision,
   });
@@ -154,8 +168,9 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   assert.equal(draft.acceptance, undefined);
   assert.equal(draft.workers.length, 2);
   assert.equal(draft.closedThrough, 2);
-  await p.tickets.update(ticketId, { body: "Check the revised layout." });
-  const { ticket: reopened } = await p.tickets.send(
+  await routerUpdateTicket(p, ticketId, { body: "Check the revised layout." });
+  const { ticket: reopened } = await routerSendTicket(
+    p,
     ticketId,
     { kind: "start", title: "Recheck" },
     "Verify again.",
@@ -163,18 +178,19 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   assert.equal(reopened.acceptance, undefined);
   await waitFor(() => isProjectQuiet(p), "third report");
   await reviewReport(p, ticketId, 3);
-  const current = await p.tickets.update(ticketId, { body: "Add another check." });
+  const current = await routerUpdateTicket(p, ticketId, { body: "Add another check." });
   assert.equal(current.specVersion, 3);
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
   assert.match(opening, /spec v2.*current v3/);
   assert.doesNotMatch(opening, /R-0000[12]/);
   assert.match(opening, /R-00003/);
   const reopenedView = await ask("Inspect.");
+  assert.ok(reopenedView.includes(link));
   assert.match(reopenedView, /Previous acceptance.*R-00001.*Checked the final copy/i);
   assert.match(reopenedView, /R-00001.*\[history\]/);
   assert.doesNotMatch(reopenedView, /R-00003.*\[history\]/);
   const accept = (runs: number[], rechecked?: boolean) =>
-    p.tickets.update(ticketId, {
+    routerUpdateTicket(p, ticketId, {
       status: "done",
       expectedRevision: current.revision,
       acceptance: { runs, rechecked },
@@ -183,7 +199,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   await assert.rejects(accept([3]), /recheck/i);
   await assert.rejects(accept([3], false), /recheck/i);
   const second = await accept([1, 3], true);
-  assert.equal(second.acceptance?.by, "user");
+  assert.equal(second.acceptance?.by, "router");
   assert.equal(second.acceptance?.specVersion, current.specVersion);
   assert.deepEqual(second.acceptance?.runs, [1, 3]);
   await p.harness.commit(async (tx) => {
@@ -196,6 +212,11 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const restored = await f.restart();
   const tickets = restored.tickets;
   assert.deepEqual((await tickets.get(ticketId)).acceptance, second.acceptance);
+  assert.deepEqual(
+    (await tickets.acceptances(ticketId, { before: first.revision + 1, limit: 1 })).acceptances[0]
+      ?.artifacts,
+    [artifact],
+  );
   assert.deepEqual(await tickets.acceptances(ticketId), {
     acceptances: [second.acceptance, first.acceptance],
     more: false,
@@ -205,13 +226,13 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   await assert.rejects(tickets.acceptances(ticketId), { code: "ticket_not_found" });
 });
 
-test("completion checks the exact revision and readable evidence before touching Inbox or history", async (t) => {
+test("completion checks the exact revision and readable evidence before touching questions or history", async (t) => {
   const f = await openTestProject({ responses: fauxResponses(() => reply("Delivered.")) });
   t.after(() => f.close());
   const p = f.project;
   const { id } = await startTicket(p, { title: "Scope", prompt: "Work." });
   await waitFor(() => isProjectQuiet(p), "first");
-  const pending = await p.inbox.create({ kind: "review", ticketId: id, summary: "Review." });
+  const pending = await p.questions.create({ ticketId: id, items: [{ question: "Review?" }] });
   await reviewReport(p, id, 1);
   const before = await p.tickets.get(id);
   const done = { status: "done", expectedRevision: before.revision } as const;
@@ -223,17 +244,24 @@ test("completion checks the exact revision and readable evidence before touching
     { ...close, body: "Change and accept." },
     { ...done, acceptance: { runs: [] } },
     { ...done, acceptance: { runs: [1, 1] } },
+    ...[
+      [{ title: "Link", href: "javascript:void(0)" }],
+      [{ title: "Bad URL", href: "https://:" }],
+      [{ title: "Other report", reportId: "R-00002" }],
+      [{ title: "Line only", line: 42 }],
+      [{ title: "Same" }, { title: "Same" }],
+    ].map((artifacts) => ({ ...done, acceptance: { runs: [1], artifacts } })),
     { ...done, acceptance: { runs: [99] } },
     { ...done, acceptance: { runs: [1], conclusion: "x".repeat(501) } },
   ];
   for (const input of invalid)
-    await assert.rejects(p.tickets.update(id, input as UpdateTicketRequest), {
+    await assert.rejects(routerUpdateTicket(p, id, input as UpdateTicketRequest), {
       code: "invalid_message",
     });
   assert.deepEqual(await p.tickets.get(id), before);
-  await p.tickets.send(id, { kind: "start", title: "Revision" }, "Another run.");
+  await routerSendTicket(p, id, { kind: "start", title: "Revision" }, "Another run.");
   await waitFor(() => isProjectQuiet(p), "second");
-  await assert.rejects(p.tickets.update(id, close), { code: "revision_conflict" });
+  await assert.rejects(routerUpdateTicket(p, id, close), { code: "revision_conflict" });
   await reviewReport(p, id, 2);
   const current = await p.tickets.get(id);
   await p.harness.commit(async (tx) => {
@@ -242,17 +270,26 @@ test("completion checks the exact revision and readable evidence before touching
     ref.entryId = Number.MAX_SAFE_INTEGER;
   }, BACKGROUND_CONTEXT);
   const finish = (runs: number[]) =>
-    p.tickets.update(id, { ...done, expectedRevision: current.revision, acceptance: { runs } });
+    routerUpdateTicket(p, id, {
+      ...done,
+      expectedRevision: current.revision,
+      acceptance: { runs },
+    });
   await assert.rejects(finish([1, 2]), /unavailable/);
-  assert.equal((await p.inbox.list()).find((i) => i.id === pending.id)?.status, "pending");
+  assert.equal((await p.questions.list()).find((i) => i.id === pending.id)?.status, "pending");
   assert.deepEqual((await p.tickets.acceptances(id)).acceptances, []);
   const [accepted] = await Promise.all([finish([2]), finish([2])]);
   assert.deepEqual(accepted.acceptance?.runs, [2]);
   assert.equal((await p.tickets.acceptances(id)).acceptances.length, 1);
-  assert.equal((await p.inbox.list()).find((i) => i.id === pending.id)?.status, "dismissed");
-  await assert.rejects(p.tickets.update(id, { ...close, expectedRevision: current.revision }), {
-    code: "revision_conflict",
-  });
+  const withdrawn = (await p.questions.list()).find((i) => i.id === pending.id);
+  assert.equal(withdrawn?.status, "withdrawn");
+  assert.equal(withdrawn?.answers, undefined);
+  await assert.rejects(
+    routerUpdateTicket(p, id, { ...close, expectedRevision: current.revision }),
+    {
+      code: "revision_conflict",
+    },
+  );
 });
 
 test("an old delivery cannot hide a failure after reopening or get accepted again alone", async (t) => {
@@ -268,31 +305,37 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
   const { id } = await startTicket(p, { title: "Check both platforms", prompt: "First check." });
   await waitFor(() => isProjectQuiet(p), "initial delivery");
   await reviewReport(p, id, 1);
-  const first = await p.tickets.update(id, {
+  const first = await routerUpdateTicket(p, id, {
     status: "done",
     expectedRevision: (await p.tickets.get(id)).revision,
     acceptance: { runs: [1] },
   });
-  await p.tickets.update(id, { status: "draft", expectedRevision: first.revision });
-  await p.tickets.send(id, { kind: "start", title: "Second platform" }, "Retry.");
+  await routerUpdateTicket(p, id, { status: "draft", expectedRevision: first.revision });
+  await routerSendTicket(p, id, { kind: "start", title: "Second platform" }, "Retry.");
   await waitFor(() => isProjectQuiet(p), "failed new work");
   const failed = await p.tickets.get(id);
   assert.equal((await p.tickets.result(id, 2)).outcome, "failed");
   assert.equal(failed.status, "failed");
   await assert.rejects(
-    p.tickets.update(id, {
+    routerUpdateTicket(p, id, {
       status: "done",
       expectedRevision: failed.revision,
       acceptance: { runs: [1] },
     }),
     /since reopening/,
   );
-  const closed = await p.tickets.update(id, { status: "done", expectedRevision: failed.revision });
-  assert.equal(closed.acceptance, undefined);
+  await assert.rejects(
+    routerUpdateTicket(p, id, {
+      status: "done",
+      expectedRevision: failed.revision,
+    } as UpdateTicketRequest),
+    { code: "invalid_message" },
+  );
+  assert.equal((await p.tickets.get(id)).status, "failed");
   assert.deepEqual((await p.tickets.acceptances(id)).acceptances, [first.acceptance]);
 });
 
-test("manual completion records no acceptance; blocked, failed and stopped runs are not deliveries", async (t) => {
+test("completion without verified reports is rejected; blocked, failed and stopped runs are not deliveries", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -308,41 +351,40 @@ test("manual completion records no acceptance; blocked, failed and stopped runs 
   });
   t.after(() => f.close());
   const p = f.project;
-  const draft = await p.tickets.create({ title: "No deliverable" });
+  const draft = await routerCreateTicket(p, { title: "No deliverable" });
   const close = async () =>
-    p.tickets.update(draft.id, {
+    routerUpdateTicket(p, draft.id, {
       status: "done",
       expectedRevision: (await p.tickets.get(draft.id)).revision,
-    });
-  const manual = await close();
-  assert.equal(manual.acceptance, undefined);
-  await p.tickets.update(draft.id, { status: "draft", expectedRevision: manual.revision });
-  await p.tickets.send(draft.id, { kind: "start", title: "Investigate" }, "Block.");
-  await p.tickets.send(draft.id, { kind: "start", title: "Compare" }, "Fail.");
+    } as UpdateTicketRequest);
+  await assert.rejects(close(), { code: "invalid_message" });
+  assert.equal((await p.tickets.get(draft.id)).status, "draft");
+  await routerSendTicket(p, draft.id, { kind: "start", title: "Investigate" }, "Block.");
+  await routerSendTicket(p, draft.id, { kind: "start", title: "Compare" }, "Fail.");
   await waitFor(() => isProjectQuiet(p), "blocked and failed");
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 0 } }));
   await p.configApplied();
-  const third = await p.tickets.send(draft.id, { kind: "start", title: "Queued" }, "Wait.");
-  const ticket = await p.tickets.update(draft.id, {
+  const third = await routerSendTicket(p, draft.id, { kind: "start", title: "Queued" }, "Wait.");
+  const ticket = await p.tickets.stop(draft.id, {
     status: "stopped",
     conversationId: third.conversationId,
     run: third.run,
   });
+  assert.equal(ticket.status, "blocked");
   assert.deepEqual(
     (await p.tickets.results(ticket.id)).results.map((r) => r.outcome),
     ["stopped", "failed", "blocked"],
   );
   for (const run of [1, 2, 3])
     await assert.rejects(
-      p.tickets.update(ticket.id, {
+      routerUpdateTicket(p, ticket.id, {
         status: "done",
         expectedRevision: ticket.revision,
         acceptance: { runs: [run] },
       }),
       /not a delivery|review report/i,
     );
-  const closed = await close();
-  assert.equal(closed.status, "done");
-  assert.equal(closed.acceptance, undefined);
+  await assert.rejects(close(), { code: "invalid_message" });
+  assert.equal((await p.tickets.get(ticket.id)).status, "blocked");
   assert.deepEqual((await p.tickets.acceptances(ticket.id)).acceptances, []);
 });

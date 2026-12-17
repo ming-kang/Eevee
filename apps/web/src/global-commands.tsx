@@ -315,7 +315,6 @@ const shortcutGroups: ReadonlyArray<{
       ["Mod+Shift+P / Mod+K", "Open command palette"],
       ["Mod+P", "Quick open file or Today page"],
       ["Alt+1", "Open Router"],
-      ["Alt+2", "Open Inbox"],
       ["Alt+3", "Open Today"],
       ["Mod+,", "Open settings"],
       ["Mod+Shift+,", "Open project settings"],

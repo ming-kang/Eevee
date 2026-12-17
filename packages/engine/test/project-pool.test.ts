@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { dataDirLayout, ENGINE_STATE_FILE, projectPaths, resolveDataDir } from "../src/data-dir.ts";
 import { Engine, EngineError } from "../src/index.ts";
+import { createRouterWork } from "./helpers.ts";
 
 async function withEngine(
   run: (engine: Engine, workspace: string) => Promise<void>,
@@ -59,7 +60,8 @@ for (const phase of ["marked", "renamed"] as const) {
       oldStorageId = storageId;
       const oldPaths = projectPaths(layout, storageId);
       assert.equal(await readFile(join(oldPaths.dir, ".owner"), "utf8"), storageId);
-      await engine.projects.createTicket(project.id, { title: "Old project data" });
+      const work = await createRouterWork(engine, project.id);
+      await work.create({ title: "Old project data" });
       assert.equal((await engine.projects.listTickets(project.id)).tickets.length, 1);
       const deletion = engine.store.markProjectDeleting(project.id);
       assert.ok(deletion);

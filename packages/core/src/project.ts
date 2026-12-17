@@ -28,21 +28,20 @@ import type {
   TaskStream,
 } from "@eevee/agent";
 import type {
-  AnswerInboxRequest,
+  AnswerQuestionRequest,
   CompactConversationResponse,
-  CreateTicketRequest,
   DeleteRequest,
   EditTodayRequest,
-  InboxId,
-  InboxItem,
   ListProjectTasksQuery,
   ListTasksQuery,
   ProjectId,
   ProjectState,
   ProjectTaskItem,
+  QuestionId,
   RestoreRouterInputsResponse,
+  RouterQuestion,
   RouterSummary,
-  SendTicketResponse,
+  StopTicketRequest,
   Ticket,
   TicketAcceptancesQuery,
   TicketAcceptancesResponse,
@@ -54,25 +53,23 @@ import type {
   TodaySearchMatch,
   TodaySummary,
   TodayTodoState,
-  UpdateTicketRequest,
-  WorkerTarget,
 } from "@eevee/protocol";
-import { type RouterSubmissionReceipt, readInboxItems } from "./docs.ts";
+import { type RouterSubmissionReceipt, readRouterQuestions } from "./docs.ts";
 import type { ProjectEventListener } from "./event-feed.ts";
-import { type CreateInboxItemInput, createInboxItem, resolveInboxItem } from "./inbox-ops.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
+import { ProjectRuntime, type RouterSendResult } from "./project-runtime.ts";
 import {
-  ProjectRuntime,
-  type RouterSendOptions,
-  type RouterSendResult,
-} from "./project-runtime.ts";
+  answerRouterQuestion,
+  type CreateRouterQuestionInput,
+  createRouterQuestion,
+} from "./question-ops.ts";
 
 export { deduplicatedReceipt, type RouterSubmissionResult } from "./project-runtime.ts";
 
 import { readTicketEvents } from "./events.ts";
 import type { MemoryIndex } from "./memory/records.ts";
-import type { MessageSendOptions, SubmissionRequest } from "./submissions.ts";
+import { type RouterSendOptions, restoreRouterInputs } from "./submissions.ts";
 import {
   killTask,
   listProjectTasks,
@@ -81,7 +78,6 @@ import {
   subscribeTaskStream,
   type TaskOwner,
 } from "./task-ops.ts";
-import { submittedTicket } from "./ticket-dispatch.ts";
 import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
 import { listTicketAcceptances, listTicketResults, readTicketResult } from "./ticket-results.ts";
 import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./today-ops.ts";
@@ -114,6 +110,7 @@ export type OpenProjectDeps = {
 };
 
 type ProjectRouterHandle = {
+  readonly work: ProjectRuntime["work"];
   send(
     content: UserInput,
     context?: Context,
@@ -162,27 +159,7 @@ type ProjectTicketsHandle = {
     context?: Context,
   ): Promise<TicketAcceptancesResponse>;
   result(ticketId: string, run: number, context?: Context): Promise<TicketResult>;
-  create(input: CreateTicketRequest, context?: Context): Promise<Ticket>;
-  update(ticketId: string, input: UpdateTicketRequest, context?: Context): Promise<Ticket>;
-  send(
-    ticketId: string,
-    target: WorkerTarget,
-    content: UserInput,
-    context?: Context,
-    options?: MessageSendOptions,
-  ): Promise<SendTicketResponse>;
-  submitted(
-    ticketId: string,
-    target: WorkerTarget,
-    request: SubmissionRequest,
-    context?: Context,
-  ): Promise<SendTicketResponse | undefined>;
-  compact(
-    ticketId: string,
-    conversationId: number,
-    instructions?: string,
-    context?: Context,
-  ): Promise<CompactConversationResponse>;
+  stop(ticketId: string, input: StopTicketRequest, context?: Context): Promise<Ticket>;
   delete(ticketId: string, context?: Context, input?: DeleteRequest): Promise<string>;
   markSeen(ticketId: string, context?: Context): Promise<Ticket>;
   events(
@@ -238,11 +215,14 @@ type ProjectTasksHandle = {
   kill(owner: TaskOwner, taskId: string, context?: Context): Promise<BackgroundTaskRecord>;
 };
 
-type ProjectInboxHandle = {
-  list(context?: Context): Promise<InboxItem[]>;
-  create(input: CreateInboxItemInput, context?: Context): Promise<InboxItem>;
-  answer(inboxId: InboxId, input: AnswerInboxRequest, context?: Context): Promise<InboxItem>;
-  dismiss(inboxId: InboxId, context?: Context): Promise<InboxItem>;
+type ProjectQuestionsHandle = {
+  list(context?: Context): Promise<RouterQuestion[]>;
+  create(input: CreateRouterQuestionInput, context?: Context): Promise<RouterQuestion>;
+  answer(
+    questionId: QuestionId | string,
+    input: AnswerQuestionRequest,
+    context?: Context,
+  ): Promise<RouterQuestion>;
 };
 
 export type ProjectHandle = {
@@ -253,7 +233,7 @@ export type ProjectHandle = {
   readonly today: ProjectTodayHandle;
   readonly tickets: ProjectTicketsHandle;
   readonly backgroundTasks: ProjectTasksHandle;
-  readonly inbox: ProjectInboxHandle;
+  readonly questions: ProjectQuestionsHandle;
   snapshot(context?: Context): Promise<ProjectState>;
   subscribeEvents(listener: ProjectEventListener): () => void;
   readonly eventSeq: number;
@@ -290,12 +270,14 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
   }
 
   const router: ProjectRouterHandle = {
+    work: runtime.work,
     send: (content, context = BACKGROUND_CONTEXT, options) =>
       runtime.sendRouterMessage(content, context, options),
     submission: (requestId, context = BACKGROUND_CONTEXT) =>
       runtime.findRouterSubmission(requestId, context),
     pause: (context = BACKGROUND_CONTEXT) => runtime.pauseRouter(context),
-    restoreInputs: (id, context = BACKGROUND_CONTEXT) => runtime.restoreRouterInputs(id, context),
+    restoreInputs: (id, context = BACKGROUND_CONTEXT) =>
+      restoreRouterInputs(harness, root, id, context),
     retry: (context = BACKGROUND_CONTEXT) => runtime.retryRouter(context),
     compact: (instructions, context = BACKGROUND_CONTEXT) => compact(root, instructions, context),
     entries: (query, limit, cursor, context = BACKGROUND_CONTEXT) =>
@@ -321,19 +303,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     acceptances: (id, options = {}, context = BACKGROUND_CONTEXT) =>
       listTicketAcceptances(harness, id, options, context),
     result: (id, run, context = BACKGROUND_CONTEXT) => readTicketResult(harness, id, run, context),
-    create: (input, context = BACKGROUND_CONTEXT) => runtime.createTicket(input, context),
-    update: (ticketId, input, context = BACKGROUND_CONTEXT) =>
-      runtime.updateTicket(ticketId, input, context, { by: "user" }),
-    send: (ticketId, target, content, context = BACKGROUND_CONTEXT, options) =>
-      runtime.sendTicket(ticketId, target, content, context, { ...options, by: "user" }),
-    submitted: (ticketId, target, request, context = BACKGROUND_CONTEXT) =>
-      submittedTicket(harness, ticketId, target, request, context),
-    compact: async (ticketId, conversationId, instructions, context = BACKGROUND_CONTEXT) =>
-      compact(
-        await runtime.resolveTicketConversation(ticketId, conversationId, context, "compact"),
-        instructions,
-        context,
-      ),
+    stop: (id, input, context = BACKGROUND_CONTEXT) => runtime.stopTicket(id, input, context),
     delete: (ticketId, context = BACKGROUND_CONTEXT, input) =>
       deleteTicket(harness, ticketId, context, input),
     markSeen: (ticketId, context = BACKGROUND_CONTEXT) =>
@@ -375,13 +345,11 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       killTask(harness, runtime.tasks, owner, taskId, context),
   };
 
-  const inbox: ProjectInboxHandle = {
-    list: (context = BACKGROUND_CONTEXT) => readInboxItems(harness, context),
-    create: (input, context = BACKGROUND_CONTEXT) => createInboxItem(harness, input, context),
-    answer: (inboxId, input, context = BACKGROUND_CONTEXT) =>
-      resolveInboxItem(harness, inboxId, { ...input, action: "answer" }, context),
-    dismiss: (inboxId, context = BACKGROUND_CONTEXT) =>
-      resolveInboxItem(harness, inboxId, { action: "dismiss" }, context),
+  const questions: ProjectQuestionsHandle = {
+    list: (context = BACKGROUND_CONTEXT) => readRouterQuestions(harness, context),
+    create: (input, context = BACKGROUND_CONTEXT) => createRouterQuestion(harness, input, context),
+    answer: (questionId, input, context = BACKGROUND_CONTEXT) =>
+      answerRouterQuestion(harness, questionId, input, context),
   };
 
   return {
@@ -392,7 +360,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     today,
     tickets,
     backgroundTasks,
-    inbox,
+    questions,
     snapshot: (context = BACKGROUND_CONTEXT) => runtime.snapshot(context),
     subscribeEvents: (listener) => runtime.subscribeEvents(listener),
     get eventSeq() {

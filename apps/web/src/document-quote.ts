@@ -217,3 +217,173 @@ export function diffQuotePath(
     ? (data.prevRelPath ?? data.relPath)
     : data.relPath;
 }
+
+export type FileFocus = {
+  deliveredAt?: number;
+  path: string;
+  workspace: number;
+  start?: number;
+  end?: number;
+  excerpt?: string;
+  revision?: "HEAD";
+};
+
+export type FileFocusResolution =
+  | {
+      readonly kind: "match";
+      readonly start: number;
+      readonly end: number;
+      readonly verified: boolean;
+    }
+  | { readonly kind: "changed" }
+  | { readonly kind: "none" };
+
+function normalizeFocusPath(path: string): string {
+  return path.replaceAll("\\", "/").replace(/^\.\//, "");
+}
+
+export function fileFocusMatchesPaths(focusPath: string, candidates: readonly string[]): boolean {
+  const focus = normalizeFocusPath(focusPath);
+  if (!focus) return false;
+  return candidates.some((candidate) => {
+    const path = normalizeFocusPath(candidate);
+    return (
+      path !== "" && (path === focus || path.endsWith(`/${focus}`) || focus.endsWith(`/${path}`))
+    );
+  });
+}
+
+export function fileFocusMatchesFile(
+  focus: FileFocus,
+  file: { readonly workspace: number; readonly path: string; readonly label?: string },
+): boolean {
+  return (
+    focus.workspace === file.workspace &&
+    fileFocusMatchesPaths(focus.path, [file.path, file.label ?? ""])
+  );
+}
+
+function normalizedExcerpt(excerpt: string): string {
+  return excerpt.replace(/\r\n?/g, "\n").trim();
+}
+
+export function resolveFileFocus(
+  content: string,
+  focus: Pick<FileFocus, "start" | "end" | "excerpt">,
+): FileFocusResolution {
+  const lines = splitContentLines(content);
+  const excerpt = focus.excerpt === undefined ? "" : normalizedExcerpt(focus.excerpt);
+  const hasRange = focus.start !== undefined || focus.end !== undefined;
+  if (hasRange) {
+    const rawStart = focus.start ?? focus.end;
+    const rawEnd = focus.end ?? rawStart;
+    if (
+      rawStart === undefined ||
+      !Number.isSafeInteger(rawStart) ||
+      !Number.isSafeInteger(rawEnd) ||
+      rawEnd === undefined
+    ) {
+      return { kind: "changed" };
+    }
+    const start = Math.min(rawStart, rawEnd);
+    const end = Math.max(rawStart, rawEnd);
+    if (start < 1 || end > lines.length) return { kind: "changed" };
+    if (
+      excerpt &&
+      lines
+        .slice(start - 1, end)
+        .join("\n")
+        .trim() !== excerpt
+    ) {
+      return { kind: "changed" };
+    }
+    return { kind: "match", start, end, verified: excerpt !== "" };
+  }
+  if (!excerpt) return { kind: "none" };
+  const normalized = content.replace(/\r\n?/g, "\n");
+  const index = normalized.indexOf(excerpt);
+  if (index < 0) return { kind: "changed" };
+  const start = normalized.slice(0, index).split("\n").length;
+  const end = start + excerpt.split("\n").length - 1;
+  return { kind: "match", start, end: Math.max(start, end), verified: true };
+}
+
+export type DiffFileFocusResolution =
+  | {
+      readonly kind: "match";
+      readonly side: "additions" | "deletions";
+      readonly start: number;
+      readonly end: number;
+      readonly verified: boolean;
+    }
+  | { readonly kind: "changed" | "unavailable" | "none"; readonly side: "additions" | "deletions" };
+
+export function resolveDiffFileFocus(
+  data: WorkspaceGitDiffResponse,
+  focus: FileFocus,
+): DiffFileFocusResolution {
+  const side = focus.revision === "HEAD" ? "deletions" : "additions";
+  if (
+    focus.workspace !== data.workspace ||
+    !fileFocusMatchesPaths(focus.path, [data.relPath, data.prevRelPath ?? ""])
+  ) {
+    return { kind: "unavailable", side };
+  }
+  const content = side === "deletions" ? data.oldContent : data.newContent;
+  if (content != null) {
+    const resolution = resolveFileFocus(content, focus);
+    return resolution.kind === "match" ? { ...resolution, side } : { kind: resolution.kind, side };
+  }
+  const parsed = parseUnifiedDiff(data.diff);
+  const entries = parsed.flatMap((line) => {
+    if (side === "deletions")
+      return line.kind === "del" || line.kind === "ctx"
+        ? [{ line: line.oldLine, text: line.text }]
+        : [];
+    return line.kind === "add" || line.kind === "ctx"
+      ? [{ line: line.newLine, text: line.text }]
+      : [];
+  });
+  if (focus.start !== undefined || focus.end !== undefined) {
+    const extracted = extractSelectedDiffLines(data, {
+      start: focus.start ?? focus.end ?? 0,
+      end: focus.end ?? focus.start ?? 0,
+      side,
+      endSide: side,
+    });
+    if (!extracted) return { kind: entries.length ? "changed" : "unavailable", side };
+    const excerpt = focus.excerpt === undefined ? "" : normalizedExcerpt(focus.excerpt);
+    if (excerpt && extracted.text.trim() !== excerpt) return { kind: "changed", side };
+    return {
+      kind: "match",
+      side,
+      start: extracted.start,
+      end: extracted.end,
+      verified: excerpt !== "",
+    };
+  }
+  const excerpt = focus.excerpt === undefined ? "" : normalizedExcerpt(focus.excerpt);
+  if (!excerpt) return { kind: "none", side };
+  if (!entries.length) return { kind: "unavailable", side };
+  const haystack = entries.map((entry) => entry.text).join("\n");
+  const index = haystack.indexOf(excerpt);
+  if (index < 0) return { kind: "changed", side };
+  const endIndex = index + excerpt.length - 1;
+  let offset = 0;
+  let start = entries[0]?.line ?? 1;
+  let end = start;
+  let locatedStart = false;
+  for (const entry of entries) {
+    const entryEnd = offset + entry.text.length;
+    if (!locatedStart && index <= entryEnd) {
+      start = entry.line;
+      locatedStart = true;
+    }
+    if (endIndex <= entryEnd) {
+      end = entry.line;
+      break;
+    }
+    offset = entryEnd + 1;
+  }
+  return { kind: "match", side, start, end: Math.max(start, end), verified: true };
+}

@@ -14,12 +14,16 @@ import { CompactionEntry, type ConversationId } from "@earendil-works/pi-durable
 import { resolveRouterCompactionSettings, resolveWorkerCompactionSettings } from "../src/index.ts";
 import { formatTicketBrief } from "../src/ticket-ops.ts";
 import {
+  compactTicketWorker,
   conversationEntries,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCreateTicket,
+  routerSendTicket,
+  routerUpdateTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -80,7 +84,8 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     assert.equal(reads, 4);
     assert.equal(summaries, 0);
     assert.equal((await compactions()).length, 0);
-    await project.tickets.send(
+    await routerSendTicket(
+      project,
       ticket.id,
       { kind: "send", conversationId: ticket.conversationId },
       `Continue with extra context: ${"x".repeat(60_000)}`,
@@ -143,7 +148,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
           waiting = true;
           return reply("OK");
         }
-        if (text === "Continue here") {
+        if (text.endsWith("Continue here")) {
           continued = ctx.messages.filter((m) => m.role === "user").map(messageText);
         }
         if (text.endsWith("Inspect this")) {
@@ -160,7 +165,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
     });
     try {
       const { project } = f;
-      const t = await project.tickets.create({
+      const t = await routerCreateTicket(project, {
         title: "Compatibility",
         body:
           variant === "oversized"
@@ -169,17 +174,18 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         todos: [{ text: "Verify the CLI" }],
       });
       brief = formatTicketBrief(t);
-      const { conversationId } = await project.tickets.send(
+      const { conversationId } = await routerSendTicket(
+        project,
         t.id,
         { kind: "start", title: t.title },
         "Inspect this",
       );
       await waitFor(() => waiting, "Worker waiting for direction");
       await project.root.waitForIdle(BACKGROUND_CONTEXT);
-      assert.equal((await project.tickets.compact(t.id, conversationId)).compacted, true);
-      await project.tickets.send(t.id, { kind: "send", conversationId }, "Continue here");
+      assert.equal(await compactTicketWorker(project, conversationId), true);
+      await routerSendTicket(project, t.id, { kind: "send", conversationId }, "Continue here");
       await waitFor(() => isProjectQuiet(project), "continued after compact");
-      assert.equal(continued.at(-1), "Continue here");
+      assert.ok(continued.at(-1)?.endsWith("Continue here"));
       const summary = continued.find((s) => s.includes("Earlier work finished."));
       assert.equal(summary?.split('<ticket title="Compatibility">').length, 2);
       if (variant === "oversized") {
@@ -196,7 +202,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         { order: "ascending" },
         50,
       );
-      assert.equal(items.filter((e) => e.kind === "pi.user").length, 2);
+      assert.equal(items.filter((e) => e.kind === "eevee.router-message").length, 2);
       assert.equal((await project.tickets.results(t.id)).results.length, 1);
     } finally {
       await f.close();
@@ -205,7 +211,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
 }
 
 for (const native of [false, true]) {
-  test(`a Worker checkpoint carries its Ticket and attributed directions across ${native ? "overflow" : "manual compaction"}`, async () => {
+  test(`a Worker checkpoint carries its Ticket and attributed directions across ${native ? "overflow" : "direct compaction"}`, async () => {
     let ticketId = "";
     let overflow = native;
     const requests: string[][] = [];
@@ -263,7 +269,7 @@ for (const native of [false, true]) {
             ],
             { stopReason: "toolUse" },
           );
-        if (text === "Old direction.")
+        if (text.endsWith("Old direction."))
           return reply([call("ask_router", { question: "Next direction?" })], {
             stopReason: "toolUse",
           });
@@ -283,7 +289,7 @@ for (const native of [false, true]) {
     });
     try {
       const { project } = f;
-      const ticket = await project.tickets.create({ title: "API", body: "Old draft text." });
+      const ticket = await routerCreateTicket(project, { title: "API", body: "Old draft text." });
       ticketId = ticket.id;
       const waitForDirection = async (question: string) => {
         await waitFor(() => waiting.includes(question), question);
@@ -294,23 +300,16 @@ for (const native of [false, true]) {
       const [worker] = (await project.tickets.get(ticketId)).workers;
       assert.ok(worker);
       const target = { kind: "send", conversationId: worker.conversationId } as const;
-      await project.tickets.send(ticketId, target, "Old direction.");
+      await routerSendTicket(project, ticketId, target, "Old direction.");
       await waitForDirection("Next direction?");
-      await project.tickets.send(ticketId, target, [
-        { type: "text", text: '<file name="ref" type="text/plain" size="7">\nPAYLOAD\n</file>' },
-        { type: "text", text: "Preserve legacy flags." },
-      ]);
+      await routerSendTicket(project, ticketId, target, "Preserve legacy flags.");
       await waitForDirection("Final direction?");
-      if (!native)
-        assert.equal(
-          (await project.tickets.compact(ticketId, target.conversationId)).compacted,
-          true,
-        );
-      await project.tickets.update(ticketId, {
+      if (!native) assert.equal(await compactTicketWorker(project, target.conversationId), true);
+      await routerUpdateTicket(project, ticketId, {
         body: "Current API requirement.",
         todos: [{ text: "Check compatibility" }],
       });
-      await project.tickets.send(ticketId, target, "Continue now");
+      await routerSendTicket(project, ticketId, target, "Continue now");
       await waitFor(() => isProjectQuiet(project), "continued after lossy summary");
       assert.equal(requests.length, 2);
       for (const users of requests) {
@@ -319,10 +318,10 @@ for (const native of [false, true]) {
         assert.match(checkpoint, native ? /Current API requirement\./ : /Old draft text\./);
         assert.ok(
           checkpoint.includes(
-            "<directions>\n[Router]\nCheck Windows paths.\n\n[User]\nOld direction.\n\n[User]\nPreserve legacy flags.\n</directions>",
+            "<directions>\n[Router]\nCheck Windows paths.\n\n[Router]\nOld direction.\n\n[Router]\nPreserve legacy flags.\n</directions>",
           ),
         );
-        assert.doesNotMatch(checkpoint, /PAYLOAD|Continue now/);
+        assert.doesNotMatch(checkpoint, /Continue now/);
         assert.match(users.at(-1) ?? "", /spec or to-dos changed[\s\S]*Continue now$/);
         assert.equal(users.join("\n").split("Preserve legacy flags.").length, 2);
       }
@@ -337,9 +336,10 @@ for (const native of [false, true]) {
   });
 }
 
-test("finished Workers keep their original budget until manual compaction", async () => {
+test("finished Workers keep their original budget until compaction", async () => {
+  const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow: 1_048_576 }] });
   const f = await openTestProject({
-    faux: fauxProvider({ models: [{ id: "faux-1", contextWindow: 1_048_576 }] }),
+    faux,
     responses: fauxResponses(() => reply("OK")),
   });
   try {
@@ -362,7 +362,15 @@ test("finished Workers keep their original budget until manual compaction", asyn
     }));
     await project.configApplied();
     assert.deepEqual(await policy(), expected);
-    await project.tickets.compact(t.id, t.conversationId);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const compaction = resolveWorkerCompactionSettings({
+      models,
+      model: { provider: faux.provider.id, modelId: "faux-1" },
+      workerContextTokens: 200_000,
+    });
+    await worker.configure({ compaction }, BACKGROUND_CONTEXT);
+    assert.equal(await compactTicketWorker(project, t.conversationId), true);
     assert.deepEqual(await policy(), {
       reserveTokens: 848_576,
       backgroundTokens: 10_000,

@@ -114,9 +114,8 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     ticketId,
   });
   send(NOTICE_ENTRY_KIND, user("Small screens"), {
-    type: "inbox_answered",
-    inboxId: "inb-1",
-    kind: "question",
+    type: "question_answered",
+    questionId: "q-1",
     questions: ["Which layouts?"],
     answers: ["Small screens"],
   });
@@ -152,7 +151,7 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       ["assistant", "I will check.\n\nHanding it off."],
       ["dispatch", "Inspect the toolbar"],
       ["worker", "Which screen?"],
-      ["inbox", "Small screens"],
+      ["question", "Small screens"],
       ["report", "first"],
       ["report", "second"],
     ],

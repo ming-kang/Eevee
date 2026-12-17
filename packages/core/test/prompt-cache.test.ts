@@ -19,6 +19,8 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCreateTicket,
+  routerSendTicket,
   startTicket,
   systemEntries,
   waitFor,
@@ -50,13 +52,17 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     config: {
       title: "Prompt Cache Project",
       memory: "Initial memory fact.",
-      modelProfiles: { profiles: [], notes: "fast: faux-1" },
+      modelProfiles: {
+        profiles: [
+          { id: "fast", description: "Fast", model: { provider: "faux", modelId: "faux-1" } },
+        ],
+      },
     },
     project: { mcp },
   });
   const { faux, project } = fixture;
   try {
-    const draft = await project.tickets.create({
+    const draft = await routerCreateTicket(project, {
       title: "cachew",
       body: "Check cache",
       todos: [{ text: "Measure" }],
@@ -140,6 +146,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.equal(routerBaseline.sections?.tools?.includes("- note:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- worker:"));
+    assert.match(routerBaseline.sections?.["model-profiles"] ?? "", /`profile`.*`worker start`/);
     assert.equal(routerBaseline.sections?.tools?.includes("- history:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ask_user:"));
     for (const name of ["write", "edit", "bash", "powershell", "tasks", "codemode"]) {
@@ -199,7 +206,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const routerMemDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
     assert.deepEqual(Object.keys(routerMemDelta.sections ?? {}), ["project-memory"]);
 
-    const second = await project.tickets.send(
+    const second = await routerSendTicket(
+      project,
       draft.id,
       { kind: "start", title: "cachew follow-up" },
       "worker-turn-2",

@@ -11,8 +11,8 @@ import {
   type ProjectState,
   parseReportId,
   ReportDescribedEventSchema,
-  SendTicketRequestSchema,
   SendTicketResponseSchema,
+  StopTicketRequestSchema,
   summarizeTicket,
   type Ticket,
   TicketContentSchema,
@@ -88,13 +88,21 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   bad(WorkerTargetSchema, { kind: "send", conversationId: 0 });
   bad(WorkerTargetSchema, { kind: "send", conversationId: 2, title: "Input" });
 
-  ok(SendTicketRequestSchema, { target, content: "Fix composition" });
-  ok(SendTicketRequestSchema, {
-    target: { kind: "send", conversationId: 2 },
-    content: "Inspect this image",
-    attachments: [{ kind: "inline", data: "abc", mimeType: "image/png" }],
+  ok(StopTicketRequestSchema, { status: "stopped", allWorkers: true });
+  ok(StopTicketRequestSchema, {
+    status: "stopped",
+    conversationId: 2,
+    run: 1,
+    expectedRevision: 3,
   });
-  bad(SendTicketRequestSchema, { target, assignment: "Fix composition" });
+  bad(StopTicketRequestSchema, { status: "stopped" });
+  bad(StopTicketRequestSchema, { status: "done", allWorkers: true });
+  bad(StopTicketRequestSchema, {
+    status: "stopped",
+    allWorkers: true,
+    conversationId: 2,
+    run: 1,
+  });
 
   ok(TicketWorkerSchema, worker());
   ok(TicketWorkerSchema, worker({ title: "Input", history: "own" }));
@@ -137,7 +145,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   });
 
   ok(UpdateTicketRequestSchema, { body: "New body", expectedRevision: 1 });
-  ok(UpdateTicketRequestSchema, {
+  bad(UpdateTicketRequestSchema, {
     status: "stopped",
     conversationId: 12,
     run: 3,
@@ -155,6 +163,8 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
     conversationId: 12,
     run: 3,
   });
+  bad(UpdateTicketRequestSchema, { status: "done", expectedRevision: 2 });
+  bad(UpdateTicketRequestSchema, { status: "done", acceptance: { runs: [1] } });
   bad(UpdateTicketRequestSchema, { status: "done", title: "Cannot change at acceptance" });
   bad(UpdateTicketRequestSchema, { acceptance: { runs: [1] } });
   bad(UpdateTicketRequestSchema, { run: 3 });
@@ -176,7 +186,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
     data: { todoId: "t1", text: "Verify", done: true, by: "worker" },
   };
   bad(TodoCheckedEventSchema, todoChecked);
-  ok(TodoCheckedEventSchema, { ...todoChecked, data: { ...todoChecked.data, by: "user" } });
+  bad(TodoCheckedEventSchema, { ...todoChecked, data: { ...todoChecked.data, by: "user" } });
   ok(TodoCheckedEventSchema, { ...todoChecked, data: { ...todoChecked.data, by: "router" } });
 
   const summary = {
@@ -320,7 +330,7 @@ const emptyState: ProjectState = {
   router: { activity: "idle" },
   today: [],
   tickets: [],
-  inbox: [],
+  questions: [],
 };
 
 function fold(events: readonly EeveeEvent[], initial: ProjectState = emptyState): ProjectState {
@@ -343,6 +353,27 @@ function event<T extends EeveeEvent["type"]>(
     ...fields,
   } as unknown as EeveeEvent;
 }
+
+test("question events fold pending and resolved questions into state", () => {
+  const pending = {
+    id: "q-1",
+    ticketId,
+    items: [{ question: "Proceed?" }],
+    status: "pending" as const,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const answered = { ...pending, answers: ["yes"], status: "answered" as const, updatedAt: 2 };
+  const state = fold([
+    event(1, "question.created", { at: 1, data: { questionId: "q-1", item: pending } }),
+    event(2, "question.resolved", {
+      at: 2,
+      data: { questionId: "q-1", how: "answered", item: answered },
+    }),
+  ]);
+  assert.deepEqual(state.questions, [answered]);
+  assert.equal(state.seq, 2);
+});
 
 test("Ticket worker progress folds overlapping workers, stale events and summary parity", () => {
   const finalEvent = event(12, "progress.set", {
@@ -395,9 +426,30 @@ test("Ticket worker progress folds overlapping workers, stale events and summary
   const folded = state.tickets[0];
   assert.ok(folded);
   const expectedWorkers = [
-    worker({ conversationId: 20, n: 2, title: "Search", status: "running", progress: "B" }),
-    worker({ conversationId: 10, n: 3, title: "Input", status: "running", progress: "New A" }),
-    worker({ conversationId: 30, n: 4, title: "Check", status: "stopping", progress: "C" }),
+    worker({
+      conversationId: 20,
+      n: 2,
+      title: "Search",
+      status: "running",
+      progress: "B",
+      phase: "queued",
+    }),
+    worker({
+      conversationId: 10,
+      n: 3,
+      title: "Input",
+      status: "running",
+      progress: "New A",
+      phase: "queued",
+    }),
+    worker({
+      conversationId: 30,
+      n: 4,
+      title: "Check",
+      status: "stopping",
+      progress: "C",
+      phase: "queued",
+    }),
   ];
   const snapshotTicket = ticket({
     status: "running",

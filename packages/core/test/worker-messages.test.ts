@@ -9,7 +9,12 @@ import {
   isProjectQuiet,
   lastNonSystem,
   messageText,
+  nextRouterDispatch,
   openTestProject,
+  type RouterDispatch,
+  routerCreateTicket,
+  routerSendTicket,
+  routerUpdateTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -43,7 +48,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
     }
     if (text.endsWith("Which browser?")) questions++;
     if (last?.role === "toolResult") premature++;
-    if (text === "Edge.") {
+    if (text.endsWith("\nEdge.")) {
       answers++;
       const result = ctx.messages.find((message) => message.role === "toolResult");
       if (result?.role === "toolResult" && !result.isError) receipt = messageText(result);
@@ -69,15 +74,13 @@ test("a Worker waits across restart for one reply and a late message identifies 
   assert.equal(pending.length, 2);
   for (const text of pending) assert.match(text, /Awaiting reply: Which browser\?/);
   const target = { kind: "send", conversationId } as const;
-  const answer = () =>
-    p.tickets.send(id, target, "Edge.", BACKGROUND_CONTEXT, {
-      request: { requestId: "reply", fingerprint: "Edge." },
-    });
+  const dispatch = nextRouterDispatch();
+  const answer = () => routerSendTicket(p, id, target, "Edge.", dispatch);
   assert.equal((await answer()).run, 1);
   await waitFor(() => isProjectQuiet(p), "one report after reply");
   assert.equal((await answer()).reportId, undefined);
   const before = await p.tickets.get(id);
-  const late = await p.tickets.send(id, target, "Another check.");
+  const late = await routerSendTicket(p, id, target, "Another check.");
   assert.equal(late.reportId, "R-00001");
   assert.equal(late.run, 1);
   assert.deepEqual(late.ticket, before);
@@ -89,7 +92,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
   assert.equal((await p.tickets.results(id)).results.length, 1);
 });
 
-test("a follow-up admitted before the report replaces the draft, but a late send cannot reopen it", async (t) => {
+test("a message admitted before the report replaces the draft, but a late send cannot reopen it", async (t) => {
   const gate = Promise.withResolvers<void>();
   let drafting = false;
   let deliveries = 0;
@@ -102,7 +105,7 @@ test("a follow-up admitted before the report replaces the draft, but a late send
         await gate.promise;
         return reply("Edge only.");
       }
-      if (text === "Also check Safari.") {
+      if (text.endsWith("Also check Safari.")) {
         deliveries++;
         return reply("Edge and Safari.");
       }
@@ -119,12 +122,17 @@ test("a follow-up admitted before the report replaces the draft, but a late send
   });
   await waitFor(() => drafting, "Worker drafting its first answer");
   const { tickets } = f.project;
-  const send = (requestId: string) =>
-    tickets.send(id, { kind: "send", conversationId }, "Also check Safari.", BACKGROUND_CONTEXT, {
-      mode: "followUp",
-      request: { requestId, fingerprint: "Safari" },
-    });
-  const [first, retry] = await Promise.all([send("before"), send("before")]);
+  const before = nextRouterDispatch();
+  const after = nextRouterDispatch();
+  const send = (dispatch: RouterDispatch) =>
+    routerSendTicket(
+      f.project,
+      id,
+      { kind: "send", conversationId },
+      "Also check Safari.",
+      dispatch,
+    );
+  const [first, retry] = await Promise.all([send(before), send(before)]);
   assert.equal(first.reportId, undefined);
   assert.equal(retry.ticket.revision, first.ticket.revision);
   gate.resolve();
@@ -132,10 +140,10 @@ test("a follow-up admitted before the report replaces the draft, but a late send
   const ticket = await tickets.get(id);
   assert.equal((await tickets.result(id, 1)).text, "Edge and Safari.");
   assert.equal(deliveries, 1);
-  assert.equal((await send("before")).reportId, undefined);
-  const late = await send("after");
+  assert.equal((await send(before)).reportId, undefined);
+  const late = await send(after);
   assert.equal(late.reportId, "R-00001");
-  assert.deepEqual(await send("after"), late);
+  assert.deepEqual(await send(after), late);
   assert.deepEqual(await tickets.get(id), ticket);
   assert.equal((await tickets.results(id)).results.length, 1);
 });
@@ -184,27 +192,28 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
   try {
     await startTicket(p, { title: "A", prompt: "hold-slot" });
     await waitFor(() => occupied, "slot in use");
-    const b = await p.tickets.create({
+    const b = await routerCreateTicket(p, {
       title: "Guide",
       body: "Old",
       todos: [{ text: "Examples" }],
     });
     id = b.id;
-    const first = await p.tickets.send(id, { kind: "start", title: b.title }, "Superseded.");
+    const first = await routerSendTicket(p, id, { kind: "start", title: b.title }, "Superseded.");
     conversationId = first.conversationId;
     await waitFor(
       async () => (await p.tickets.events(id)).events.some((e) => e.type === "run.queued"),
       "queued",
     );
-    await p.tickets.update(id, { status: "stopped", conversationId, run: first.run });
-    await assert.rejects(p.tickets.send(id, { kind: "send", conversationId }, "Only docs."), {
+    await p.tickets.stop(id, { status: "stopped", conversationId, run: first.run });
+    await assert.rejects(routerSendTicket(p, id, { kind: "send", conversationId }, "Only docs."), {
       code: "ticket_busy",
     });
-    await p.tickets.update(id, {
+    await routerUpdateTicket(p, id, {
       status: "draft",
       expectedRevision: (await p.tickets.get(id)).revision,
     });
-    const replacement = await p.tickets.send(
+    const replacement = await routerSendTicket(
+      p,
       id,
       { kind: "start", title: "Documentation" },
       "Only docs.",
@@ -219,15 +228,15 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
         ),
       "router guidance",
     );
-    await p.tickets.update(id, { body: "Current" });
-    await p.tickets.send(id, { kind: "send", conversationId }, "Only Markdown.");
+    await routerUpdateTicket(p, id, { body: "Current" });
+    await routerSendTicket(p, id, { kind: "send", conversationId }, "Only Markdown.");
     gate.resolve();
     await waitFor(() => isProjectQuiet(p), "quiet");
     assert.deepEqual(seen, [
       [
-        '<ticket title="Guide">\nCurrent\n\nTo-dos:\n- [ ] t1 Examples\n</ticket>\n\nOnly docs.',
+        '[Router]\n<ticket title="Guide">\nCurrent\n\nTo-dos:\n- [ ] t1 Examples\n</ticket>\n\nOnly docs.',
         "[Router]\nCheck examples.",
-        "Only Markdown.",
+        "[Router]\nOnly Markdown.",
       ],
     ]);
     const { items } = await p.tickets.entries(id, conversationId, { order: "ascending" }, 30);
@@ -235,7 +244,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
       items
         .filter((e) => e.kind === "pi.user" || e.kind === "eevee.router-message")
         .map((e) => e.kind),
-      ["pi.user", "eevee.router-message", "pi.user"],
+      ["eevee.router-message", "eevee.router-message", "eevee.router-message"],
     );
   } finally {
     gate.resolve();
@@ -309,7 +318,7 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
     );
     assert.equal(premature, false);
     assert.equal((await p.tickets.get(id)).status, "running");
-    assert.deepEqual(await p.inbox.list(), []);
+    assert.deepEqual(await p.questions.list(), []);
     await p.router.send("user first");
     const pending = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
     assert.deepEqual(
@@ -381,7 +390,7 @@ test("a blank Worker message is rejected and a pending one is withdrawn when the
         !!(await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items.length,
       "worker messages",
     );
-    await p.tickets.update(id, {
+    await p.tickets.stop(id, {
       status: "stopped",
       conversationId: b.conversationId,
       run: b.worker.n,

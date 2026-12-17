@@ -8,7 +8,7 @@
   .router-tasks-count { @apply shrink-0 font-medium; }
   .router-tasks-count[data-failed="true"] { color: var(--ev-danger); }
   .router-tasks .worker-tasks { @apply border-b-0 px-0; }
-  .composer-dock[data-has-messages="true"]:not(:has(.composer-queue)) .composer::before {
+  .composer-dock[data-has-messages="true"]:not(:has(.composer-queue,.question-reminders)) .composer::before {
     content: "";
     position: absolute;
     inset: -26px 0 auto;
@@ -51,19 +51,25 @@
   }
   .composer-reply > svg { @apply mt-0.5 size-3.5 shrink-0 text-subtle; }
   .composer-reply-body { @apply grid min-w-0 flex-1 gap-0.5; }
-  .composer-reply-label { @apply text-xs font-medium leading-none text-muted; }
-  .composer-reply-text {
-    @apply text-xs leading-snug text-muted;
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+  .annotation-prompt {
+    @apply fixed z-[80] grid w-[min(19.5rem,calc(100vw-1rem))] gap-2 rounded-2xl p-3 text-sm;
+    background:var(--ev-raised);box-shadow:var(--ev-shadow-panel);
   }
+  .annotation-prompt > .row { @apply text-sm; }
+  .annotation-prompt > .row > span { @apply ml-auto text-accent; }
+  .annotation-prompt textarea { @apply min-w-0 resize-none rounded-lg border border-line p-2 text-sm; }
+  .annotation-prompt svg { @apply size-3.5; }
+  .annotation-tray { @apply min-w-0 px-2 pt-2; }
+  .annotation-tray ul { @apply max-h-[min(14rem,26dvh)] overflow-auto; }
+  .annotation-tray .composer-reply { @apply mx-0 mt-1; }
+  .composer-reply-body > span:not(.quote-anchor) { @apply line-clamp-2 text-xs leading-snug text-muted wrap-anywhere; }
+  .composer-box .composer-reply-body textarea { @apply min-h-6 max-h-24 p-0 text-sm; field-sizing: content; }
+  .sent-annotation p { @apply mb-2 whitespace-pre-wrap; }
   .composer-reply-dismiss { @apply inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-subtle can-hover-or-open:text-ink; }
   .composer-reply-dismiss:hover { background: var(--ev-hover); }
   .composer-reply-dismiss > svg { @apply size-3.5; }
   .composer-row { @apply flex items-end gap-1 p-1.5; }
-  .composer-box textarea {
+  .composer-box .composer-row textarea {
     @apply block max-h-80 min-h-8 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1 outline-none;
     font-family: var(--ev-font-system-sans);
     font-size: var(--ev-ui-size);
@@ -145,9 +151,5 @@
   .attachment-preview img { @apply block max-h-[min(70dvh,42rem)] max-w-full object-contain; }
   .attachment-preview img[data-tiny="true"] { @apply size-32; image-rendering: pixelated; }
   .attachment-preview pre { @apply m-0 overflow-auto p-4 text-sm break-words whitespace-pre-wrap; }
-  .board-detail .composer { @apply mt-auto; }
-  .board-detail[data-expanded="false"] .composer { @apply px-3; }
-  .board-detail .composer-box textarea { max-height: min(14rem, 25dvh); }
   .composer-actions .queue-follow-up svg { @apply size-4; }
-  .worker-queue li { @apply min-h-7 text-muted; }
 }

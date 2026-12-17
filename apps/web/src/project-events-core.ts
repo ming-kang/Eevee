@@ -6,6 +6,7 @@ import {
   FAILED_TASK_STATUSES,
   isActiveTaskStatus,
   type ProjectState,
+  progressSummary,
   stateWithoutRouter,
   type Ticket,
   type TicketSummary,
@@ -231,10 +232,12 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
           return t("Run failed: {reason}", { reason: event.data.reason ?? t("failed") });
       }
       return t("Run ended");
-    case "inbox.created":
-      return t("Inbox item added");
-    case "inbox.resolved":
-      return t("Inbox item {how}", { how: t(event.data.how) });
+    case "question.created":
+      return t("Router asked a question");
+    case "question.resolved":
+      return t(event.data.how === "withdrawn" ? "Question withdrawn" : "Question answered");
+    case "run.waiting":
+      return t("Waiting for Router");
     case "router.run.started":
       return t("Router started");
     case "router.run.ended":
@@ -335,6 +338,18 @@ export function routerTaskEvent(event: EeveeEvent): boolean {
 export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticket {
   return {
     ...detail,
+    workers: summary.workerProgress?.length
+      ? detail.workers.map((worker) => {
+          const live = summary.workerProgress?.find(
+            (row) => row.conversationId === worker.conversationId && row.run === worker.n,
+          );
+          if (!live) return worker;
+          const progress =
+            progressSummary(worker.progress) === live.progress ? worker.progress : live.progress;
+          if (worker.phase === live.phase && progress === worker.progress) return worker;
+          return { ...worker, phase: live.phase, progress };
+        })
+      : detail.workers,
     title: summary.title,
     specVersion: Math.max(summary.specVersion, detail.specVersion),
     status: summary.status,

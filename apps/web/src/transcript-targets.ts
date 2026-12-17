@@ -13,18 +13,21 @@ type Section = { text: string; target: TranscriptTarget };
 
 function sections(row: Exclude<TranscriptItem, { kind: "worked" | "date" }>): Section[] {
   const { key } = row;
-  if (row.kind !== "decision") return [{ text: row.text, target: { key } }];
-  const { payload, status } = row.item;
-  if (payload.kind === "question") {
-    if (status === "dismissed")
-      return [{ text: payload.items.map((item) => item.question).join("\n"), target: { key } }];
-    return payload.items.map(({ question }, questionIndex) => ({
-      target: { key, questionIndex },
-      text: [question, payload.answers?.[questionIndex]].join("\n"),
-    }));
+  if (row.kind === "user" && row.annotations?.length) {
+    return [
+      {
+        target: { key },
+        text: [...row.annotations.flatMap((item) => [item.excerpt, item.feedback]), row.text].join(
+          "\n",
+        ),
+      },
+    ];
   }
-  const subject = payload.kind === "review" ? payload.summary : payload.message;
-  return [{ target: { key }, text: [subject, payload.response].join("\n") }];
+  if (row.kind !== "question") return [{ text: row.text, target: { key } }];
+  return row.item.items.map(({ question }, questionIndex) => ({
+    target: { key, questionIndex },
+    text: [question, row.item.answers?.[questionIndex]].join("\n"),
+  }));
 }
 
 export function findMatches(items: readonly TranscriptItem[], query: string): FindMatch[] {

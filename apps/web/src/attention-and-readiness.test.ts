@@ -6,18 +6,18 @@ import { readinessAttention } from "./readiness-core.ts";
 
 const summary = (
   projectId: string,
-  pendingInboxCount = 0,
+  pendingQuestionCount = 0,
   runningTicketCount = 0,
   failedCount = 0,
 ): ProjectActivitySummary => ({
   projectId,
   routerActivity: "idle",
   runningTicketCount,
-  pendingInboxCount,
+  pendingQuestionCount,
   failedCount,
 });
 
-test("badge totals pending inbox across projects and titles the document", () => {
+test("badge totals pending questions across projects and titles the document", () => {
   assert.equal(attentionBadge({}), 0);
   assert.equal(
     attentionBadge({ a: summary("a", 2), b: summary("b", 0, 3), c: summary("c", 1) }),
@@ -30,13 +30,21 @@ test("badge totals pending inbox across projects and titles the document", () =>
 test("events fire only on increases and finishes, never for a first snapshot", () => {
   const before = { a: summary("a", 0, 2, 0), b: summary("b", 1, 0, 0) };
   assert.deepEqual(attentionEvents({}, before), []);
-  const after = { a: summary("a", 2, 1, 0), b: summary("b", 1, 0, 1), c: summary("c", 3) };
+  const after = {
+    a: { ...summary("a", 2, 1, 0), lastDeliveryAt: 100 },
+    b: { ...summary("b", 1, 0, 1), routerActivity: "failed" as const },
+    c: summary("c", 3),
+  };
   assert.deepEqual(attentionEvents(before, after), [
-    { kind: "inbox", projectId: "a", count: 2 },
+    { kind: "question", projectId: "a", count: 2 },
     { kind: "ticket-finished", projectId: "a" },
-    { kind: "ticket-failed", projectId: "b" },
+    { kind: "router-failed", projectId: "b" },
   ]);
   assert.deepEqual(attentionEvents(after, after), []);
+});
+
+test("a drop in running work is not evidence of delivery", () => {
+  assert.deepEqual(attentionEvents({ p: summary("p", 0, 2) }, { p: summary("p", 0, 1) }), []);
 });
 
 const projects = [{ id: "alpha" }] as ProjectSummary[];

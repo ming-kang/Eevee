@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EeveeApiError } from "@eevee/protocol/client";
-import { withTestEngine } from "./helpers.ts";
+import { createRouterWork, withTestEngine } from "./helpers.ts";
 
 test("project task routes accept and validate the Ticket scope", async () => {
-  await withTestEngine(async ({ client, dir }) => {
+  await withTestEngine(async ({ client, dir, engine }) => {
     const projectId = (await client.createProject({ title: "Tasks", workspaces: [dir] })).project
       .id;
-    const ticketId = (await client.createTicket(projectId, { title: "Scoped" })).ticket.id;
+    const work = await createRouterWork(engine, projectId);
+    const ticketId = (await work.create({ title: "Scoped" })).id;
 
     assert.deepEqual(await client.listProjectTasks(projectId, { status: "active", ticketId }), {
       tasks: [],

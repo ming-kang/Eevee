@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Tx } from "@earendil-works/pi-durable";
 import {
   type CompleteTicketRequest,
@@ -5,17 +6,40 @@ import {
   isClosedTicket,
   type TicketAcceptance,
   type TicketAcceptanceInput,
+  type TicketArtifact,
 } from "@eevee/protocol";
-import type { StoredTicket, TicketCloser } from "./docs.ts";
+import type { StoredTicket } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
 import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
 
+function artifactsOf(input: TicketAcceptanceInput): TicketArtifact[] | undefined {
+  if (!input.artifacts?.length) return;
+  const ids = new Set<string>();
+  const reports = new Set(input.runs.map(formatReportId));
+  return input.artifacts.map((item) => {
+    if (item.reportId && !reports.has(item.reportId))
+      throw new ProjectError("invalid_message", "Link findings only to cited evidence.");
+    if (item.line && !item.path)
+      throw new ProjectError("invalid_message", "A line number needs a workspace file.");
+    if (item.href && !URL.canParse(item.href))
+      throw new ProjectError("invalid_message", "Provide a valid HTTP(S) link.");
+    const id = createHash("sha256")
+      .update(
+        JSON.stringify([item.title, item.detail, item.path, item.line, item.href, item.reportId]),
+      )
+      .digest("hex")
+      .slice(0, 16);
+    if (ids.has(id)) throw new ProjectError("invalid_message", "Duplicate delivery item.");
+    ids.add(id);
+    return { ...item, id };
+  });
+}
+
 export function isCompletionReplay(
   ticket: StoredTicket,
   { status, expectedRevision, acceptance }: CompleteTicketRequest,
-  by: TicketCloser,
 ): boolean {
   if (
     ticket.status !== status ||
@@ -24,10 +48,12 @@ export function isCompletionReplay(
   )
     return false;
   const saved = ticket.acceptance;
-  if (!saved) return !acceptance && by === "user";
+  if (!saved) return false;
   return (
-    acceptance !== undefined &&
-    saved.by === by &&
+    saved.artifacts?.map((item) => item.id).join() ===
+      artifactsOf(acceptance)
+        ?.map((item) => item.id)
+        .join() &&
     saved.conclusion === (acceptance.conclusion?.trim() || undefined) &&
     saved.runs.length === acceptance.runs.length &&
     saved.runs.every((run, i) => run === acceptance.runs[i])
@@ -68,7 +94,6 @@ export async function completeTicketInTx(
   tx: Tx,
   ticket: StoredTicket,
   input: CompleteTicketRequest,
-  by: TicketCloser,
   now: number,
 ): Promise<TicketEventDraft[]> {
   const from = ticket.status;
@@ -77,37 +102,27 @@ export async function completeTicketInTx(
       "ticket_busy",
       "Wait for Workers and background tasks to finish or explicitly stop them before accepting this Ticket.",
     );
-  if (input.expectedRevision === undefined)
-    throw new ProjectError(
-      "invalid_message",
-      "Read the Ticket and supply expectedRevision to mark it done.",
-    );
   if (isClosedTicket(ticket))
     throw new ProjectError("invalid_message", "This Ticket is already closed.");
   const history = await tx.doc(TicketResultsDoc, ticket.id, null);
-  let acceptance: TicketAcceptance | undefined;
-  if (input.acceptance) {
-    await verifyEvidence(tx, ticket, input.acceptance);
-    const conclusion = input.acceptance.conclusion?.trim();
-    acceptance = {
-      revision: ticket.revision + 1,
-      by,
-      at: now,
-      specVersion: ticket.specVersion,
-      runs: [...input.acceptance.runs],
-      ...(conclusion && { conclusion }),
-    };
-    history.acceptances.push(acceptance);
-    ticket.acceptance = { ...acceptance, runs: [...acceptance.runs] };
-  } else if (
-    by !== "user" ||
-    history.results.some((row) => row.run > (ticket.closedThrough ?? 0) && row.outcome === "review")
-  ) {
-    throw new ProjectError(
-      "invalid_message",
-      "Choose verified reports as acceptance evidence. Only the user can manually close work without a delivery.",
-    );
-  }
+  await verifyEvidence(tx, ticket, input.acceptance);
+  const conclusion = input.acceptance.conclusion?.trim();
+  const artifacts = artifactsOf(input.acceptance);
+  const acceptance: TicketAcceptance = {
+    revision: ticket.revision + 1,
+    by: "router",
+    at: now,
+    specVersion: ticket.specVersion,
+    runs: [...input.acceptance.runs],
+    ...(conclusion && { conclusion }),
+    ...(artifacts && { artifacts }),
+  };
+  history.acceptances.push(acceptance);
+  ticket.acceptance = {
+    ...acceptance,
+    runs: [...acceptance.runs],
+    ...(artifacts && { artifacts: artifacts.map((item) => ({ ...item })) }),
+  };
   ticket.status = "done";
-  return [{ type: "ticket.status", data: { from, to: "done", ...(acceptance && { acceptance }) } }];
+  return [{ type: "ticket.status", data: { from, to: "done", acceptance } }];
 }

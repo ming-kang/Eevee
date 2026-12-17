@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { parseNoticeData } from "@eevee/protocol";
 import { contextMeterState } from "./context-meter.ts";
 import { translate } from "./i18n-core.ts";
-import { inboxNoticeOf } from "./inbox-notice.ts";
 import { classifyFailure, formatRunError, retryCountdown } from "./run-feedback.ts";
 import { estimateTokens, settledTps, TpsTracker } from "./tps.ts";
 import type { ToolStep, TranscriptItem, WorkedStep } from "./transcript.ts";
@@ -102,17 +101,6 @@ test("structured notices keep the report, version and file list separate from pr
   };
   const parsed = parseNoticeData(data);
   assert.deepEqual(parsed, data);
-  assert.equal(inboxNoticeOf(parsed), undefined);
-  assert.deepEqual(
-    inboxNoticeOf({
-      type: "inbox_answered",
-      inboxId: "inb-1",
-      kind: "question",
-      questions: ["Q?"],
-      answers: ["A"],
-    }),
-    { status: "answered", kind: "question", pairs: [{ question: "Q?", answer: "A" }] },
-  );
 });
 
 test("tps estimates density, deducts the opening burst, and reconciles settled tokens", () => {
@@ -148,10 +136,12 @@ test("turn previews pair questions with first final replies; rail helpers pick/c
     { kind: "assistant", key: "a2", text: "Anything else?" },
     { kind: "user", key: "u2", text: "   " },
     { kind: "user", key: "u3", text: "Make tickets" },
+    { kind: "user", key: "u4", text: "", annotations: [{ excerpt: "图 6", feedback: "复核" }] },
   ];
   assert.deepEqual(turnPreviews(items), [
     { key: "u1", question: "Look at the repo", answer: "Plan: Merge env first." },
     { key: "u3", question: "Make tickets", answer: "" },
+    { key: "u4", question: "复核", answer: "" },
   ]);
 });
 

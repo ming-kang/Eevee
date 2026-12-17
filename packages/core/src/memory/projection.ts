@@ -48,12 +48,12 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
       },
     ];
   }
-  if (notice.type === "inbox_answered" || notice.type === "inbox_dismissed") {
+  if (notice.type === "question_answered") {
     return [
       {
         ...base,
-        source: "inbox",
-        inboxId: notice.inboxId,
+        source: "question",
+        questionId: notice.questionId,
         ticketId: notice.ticketId,
         text: userText(message.content),
       },

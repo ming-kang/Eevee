@@ -16,7 +16,7 @@ import {
   timelineItemTarget,
   timelineItemTone,
 } from "./project-events-core.ts";
-import { TicketResultDisclosure, TicketResultHistory } from "./ticket-results.tsx";
+import { TicketResultHistory, TicketResultLink } from "./ticket-results.tsx";
 import { ticketResultRun } from "./ticket-results-core.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -36,19 +36,13 @@ function itemAt(item: TimelineItem): number {
 function TimelineGroup({
   group,
   initiallyOpen,
-  projectId,
-  ticketId,
   open,
   now,
-  currentSpecVersion,
 }: {
   group: TimelineRun;
   initiallyOpen: boolean;
   now: number;
-  projectId: string;
-  ticketId: string;
   open: (target: TimelineTarget) => void;
-  currentSpecVersion: number;
 }) {
   const { t, locale } = useI18n();
   const [isOpen, setOpen] = useState(initiallyOpen);
@@ -95,9 +89,7 @@ function TimelineGroup({
             return (
               <li key={itemKey(item)} data-tone={timelineItemTone(item)}>
                 {resultRun !== undefined ? (
-                  <TicketResultDisclosure
-                    projectId={projectId}
-                    ticketId={ticketId}
+                  <TicketResultLink
                     run={resultRun}
                     label={
                       item.kind === "event" &&
@@ -108,7 +100,6 @@ function TimelineGroup({
                     }
                     at={at}
                     now={now}
-                    currentSpecVersion={currentSpecVersion}
                   />
                 ) : target ? (
                   <button type="button" className="timeline-item" onClick={() => open(target)}>
@@ -135,7 +126,7 @@ export function TicketTimeline({
   ticket: Ticket;
   open: (target: TimelineTarget) => void;
 }) {
-  const { id: ticketId, specVersion: currentSpecVersion } = ticket;
+  const { id: ticketId } = ticket;
   const { t } = useI18n();
   const now = useNow(RELATIVE_TIME_TICK_MS);
   const [events, setEvents] = useState<EeveeEvent[]>([]);
@@ -207,10 +198,7 @@ export function TicketTimeline({
           group={group}
           initiallyOpen={index === 0}
           now={now}
-          projectId={projectId}
-          ticketId={ticketId}
           open={open}
-          currentSpecVersion={currentSpecVersion}
         />
       ))}
       {more ? (
@@ -231,7 +219,6 @@ export function TicketTimeline({
         ticketId={ticketId}
         events={events}
         now={now}
-        currentSpecVersion={currentSpecVersion}
       />
     </div>
   );

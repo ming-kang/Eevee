@@ -3,6 +3,7 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { arr, bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
+  ArtifactInputsSchema,
   MAX_ACCEPTANCE_RUNS,
   type Ticket,
   TicketTodoInputSchema,
@@ -40,6 +41,7 @@ const reports = arr(reportIdSchema, {
   description: "Accept: approved report IDs supporting this Ticket's completion.",
 });
 const evidence = {
+  artifacts: opt(ArtifactInputsSchema),
   conclusion: opt(str({ maxLength: 500, description: "Accept: brief outcome for the user." })),
   rechecked: opt(
     bool({
@@ -147,7 +149,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
               );
               break;
             case "accept": {
-              const { reports, conclusion, rechecked, expectedRevision } = input;
+              const { reports, conclusion, artifacts, rechecked, expectedRevision } = input;
               ticket = await deps.update(
                 ticketId,
                 {
@@ -155,6 +157,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
                   expectedRevision,
                   acceptance: {
                     runs: reports.map(reportRun),
+                    ...(artifacts?.length && { artifacts }),
                     ...(conclusion !== undefined && { conclusion }),
                     ...(rechecked !== undefined && { rechecked }),
                   },
@@ -171,7 +174,20 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
               );
               break;
           }
-          return toolResult(`Updated ${ticketLabel(ticket)}`, ticketSummary(ticket));
+          const links =
+            ticket.acceptance && input.action === "accept"
+              ? [
+                  `Delivery: eevee:${ticket.id}/${ticket.acceptance.revision}`,
+                  ...(ticket.acceptance.artifacts ?? []).map(
+                    (item) =>
+                      `${item.title}: eevee:${ticket.id}/${ticket.acceptance?.revision}/${item.id}`,
+                  ),
+                ]
+              : [];
+          return toolResult(
+            [`Updated ${ticketLabel(ticket)}`, ...links].join("\n"),
+            ticketSummary(ticket),
+          );
         } catch (error) {
           return projectToolError(error, api, context);
         }

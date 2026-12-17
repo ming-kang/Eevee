@@ -1,96 +1,60 @@
-import { StringEnum } from "@earendil-works/pi-ai";
-import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
-import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import {
+  defineTool,
+  ROOT_CONVERSATION_ID,
+  type ToolExecutionResult,
+} from "@earendil-works/pi-durable";
+import { arr, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   type AskUserToolDetails,
-  InboxKindSchema,
-  InboxStatusSchema,
+  QuestionIdSchema,
   QuestionItemSchema,
+  RouterQuestionStatusSchema,
   validateWithSchema,
 } from "@eevee/protocol";
-import { type CreateInboxItemInput, createInboxItem, formatInboxCreated } from "../inbox-ops.ts";
-import { reportIdSchema, reportRun } from "./report.ts";
-import { projectToolError, toolErrorResult } from "./tool-result.ts";
+import {
+  createRouterQuestion,
+  formatQuestionCreated,
+  withdrawRouterQuestion,
+} from "../question-ops.ts";
+import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-const ticketId = opt(str({ minLength: 1, description: "Related Ticket. Required with reportId." }));
-const reportId = opt(reportIdSchema);
+const ticketId = opt(str({ minLength: 1, description: "Related Ticket." }));
 const questions = arr(QuestionItemSchema, {
   minItems: 1,
   maxItems: 6,
   description: "Question: one or more questions with optional labelled choices.",
 });
-const summary = str({ minLength: 1, description: "Review: work for the user to assess." });
-const message = str({ minLength: 1, description: "Failure: what went wrong." });
-const detail = opt(str({ description: "Failure: additional context." }));
-const inputSchema = union([
-  obj({ kind: lit("question"), ticketId, questions }),
-  obj({ kind: lit("review"), ticketId, summary, reportId }),
-  obj({ kind: lit("failure"), ticketId, message, detail }),
-]);
+const inputSchema = obj({ ticketId, questions });
 
 export function createAskUserTool() {
   return withToolPromptMeta(
     defineTool({
       name: "ask_user",
       description:
-        "Ask the user for a decision, request a review or report a failure. Returns immediately; the answer or dismissal arrives as a notice.",
-      parameters: obj({
-        kind: StringEnum(["question", "review", "failure"] as const, {
-          description: "Use questions for question, summary for review or message for failure.",
-        }),
-        ticketId,
-        reportId,
-        questions: opt(questions),
-        summary: opt(summary),
-        message: opt(message),
-        detail,
-      }),
+        "Ask the user a structured question. Returns immediately; the answer arrives as a notice.",
+      parameters: obj({ ticketId, questions }),
       structuredOutputSchema: obj({
-        inboxId: str(),
-        kind: InboxKindSchema,
-        status: InboxStatusSchema,
+        questionId: str(),
+        status: RouterQuestionStatusSchema,
         ticketId,
-        reportId,
       }),
       execute: async (args, api, context): Promise<ToolExecutionResult<AskUserToolDetails>> => {
-        if (args.reportId !== undefined && args.kind !== "review")
-          return toolErrorResult("reportId is only valid for review.");
-        if (args.reportId !== undefined && !args.ticketId)
-          return toolErrorResult("Specify the ticketId of the report to review.");
         const parsed = validateWithSchema(inputSchema, args);
         if (!parsed.ok)
-          return toolErrorResult(
-            "Use questions for a question, summary for a review, or message and optional detail for a failure. Do not mix them.",
-          );
-        const request = parsed.value;
+          return toolErrorResult("Provide questions as structured items. Do not mix them.");
         try {
-          let input: CreateInboxItemInput;
-          switch (request.kind) {
-            case "question":
-              input = { kind: request.kind, ticketId: request.ticketId, items: request.questions };
-              break;
-            case "review":
-              input = {
-                kind: request.kind,
-                ticketId: request.ticketId,
-                summary: request.summary,
-                ...(request.reportId && { reportRun: reportRun(request.reportId) }),
-              };
-              break;
-            case "failure":
-              input = request;
-              break;
-          }
-          const item = await createInboxItem(api, input, context);
+          const item = await createRouterQuestion(
+            api,
+            { ticketId: parsed.value.ticketId, items: parsed.value.questions },
+            context,
+          );
           return {
-            output: [{ type: "text", text: formatInboxCreated(item) }],
+            output: [{ type: "text", text: formatQuestionCreated(item) }],
             structuredOutput: {
-              inboxId: item.id,
-              kind: item.kind,
+              questionId: item.id,
               status: item.status,
               ...(item.ticketId && { ticketId: item.ticketId }),
-              ...(args.reportId && { reportId: args.reportId }),
             },
             details: { kind: "ask_user", item },
           };
@@ -100,12 +64,58 @@ export function createAskUserTool() {
       },
     }),
     {
-      promptSnippet:
-        "Ask the user a question, request a review or report a failure without waiting",
+      promptSnippet: "Ask the user a structured question without waiting",
       promptGuidelines: [
-        "Ask only when a decision, review or failure needs the user. Batch related questions and link the Ticket when relevant.",
-        "For review of one report, pass ticketId and reportId. Omit reportId for the whole Ticket.",
-        "The user sees the request in context. Do not repeat the options or announce delivery. Treat answers as final decisions unless circumstances change.",
+        "Ask only when a decision needs the user. Batch related questions and link the Ticket when relevant.",
+        "Explain deliveries and failures in a normal reply instead of asking. Ask only when the user's choice changes what happens next.",
+        "The user sees the question in this conversation. Do not repeat the options or announce delivery. Treat answers as final decisions unless circumstances change.",
+        "If a pending question is no longer needed, withdraw it with withdraw_question.",
+      ],
+    },
+  );
+}
+
+export function createWithdrawQuestionTool() {
+  return withToolPromptMeta(
+    defineTool({
+      name: "withdraw_question",
+      description:
+        "Withdraw a pending question that is no longer needed. This is not a user answer and sends no notice.",
+      parameters: obj({
+        questionId: str({
+          minLength: 1,
+          description: "Pending question to withdraw, returned by ask_user.",
+        }),
+      }),
+      structuredOutputSchema: obj({
+        questionId: str(),
+        status: RouterQuestionStatusSchema,
+        ticketId,
+      }),
+      execute: async (args, api, context) => {
+        if (api.conversationId !== ROOT_CONVERSATION_ID)
+          return toolErrorResult("Only the Router can withdraw a question.");
+        if (!validateWithSchema(QuestionIdSchema, args.questionId).ok)
+          return toolErrorResult(`Unknown question ${args.questionId}`);
+        try {
+          const item = await withdrawRouterQuestion(api, args.questionId, context);
+          return toolResult(
+            `Question ${item.id} withdrawn. It is no longer awaiting the user and this is not a user answer.`,
+            {
+              questionId: item.id,
+              status: item.status,
+              ...(item.ticketId && { ticketId: item.ticketId }),
+            },
+          );
+        } catch (error) {
+          return projectToolError(error, api, context);
+        }
+      },
+    }),
+    {
+      promptSnippet: "Withdraw a stale pending question",
+      promptGuidelines: [
+        "Withdraw a question only when it is no longer needed. Explain in a normal reply if the user needs to know.",
       ],
     },
   );

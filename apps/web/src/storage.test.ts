@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { routerDraftKey, ticketDraftKey } from "./drafts.ts";
+import { routerDraftKey } from "./drafts.ts";
 import {
   readStorage,
   readStorageJson,
@@ -115,9 +115,9 @@ test("clearProjectWorkedFolds clears only the deleted project's folds from cache
   );
 });
 
-test("project cleanup discards Ticket attachments from storage and open drafts without touching a sibling", () => {
-  const key = ticketDraftKey("drafts", "tk-12345678");
-  const sibling = ticketDraftKey("drafts-2", "tk-12345678");
+test("project cleanup discards Router attachments from storage and open drafts without touching a sibling", () => {
+  const key = routerDraftKey("drafts");
+  const sibling = routerDraftKey("drafts-2");
   const saved = JSON.stringify({
     text: "unsent",
     attachments: [{ kind: "inline", mimeType: "image/png", data: "AQID" }],
@@ -125,8 +125,6 @@ test("project cleanup discards Ticket attachments from storage and open drafts w
   const entries = new Map([
     [key, saved],
     [sibling, saved],
-    [routerDraftKey("drafts"), saved],
-    ["eevee:draft:worker:drafts:legacy", saved],
   ]);
   withWindow(
     {

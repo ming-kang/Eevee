@@ -1,12 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Schema, Static } from "@earendil-works/pi-schema";
 import {
-  AnswerInboxRequestSchema,
+  AnswerQuestionRequestSchema,
   BuiltinModelMatchRequestSchema,
   CompactConversationRequestSchema,
   CreateDirectoryRequestSchema,
   CreateProjectRequestSchema,
-  CreateTicketRequestSchema,
   DeleteRequestSchema,
   EditTodayRequestSchema,
   EngineSettingsPatchSchema,
@@ -29,12 +28,11 @@ import {
   ReconnectMcpRequestSchema,
   RefreshModelsRequestSchema,
   SendMessageRequestSchema,
-  SendTicketRequestSchema,
   SetApiKeyRequestSchema,
   SmokeTestModelRequestSchema,
   StartLoginRequestSchema,
+  StopTicketRequestSchema,
   UpdateProjectRequestSchema,
-  UpdateTicketRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
   UpsertMcpServerRequestSchema,
   UpsertProviderModelRequestSchema,
@@ -702,10 +700,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("GET", "/projects/:projectId/tickets", async ({ res, params }) => {
       sendJson(res, 200, await projects.listTickets(params.projectId));
     }),
-    route("POST", "/projects/:projectId/tickets", async ({ req, res, params }) => {
-      const input = await readBody(req, CreateTicketRequestSchema, "CreateTicketRequest");
-      sendJson(res, 201, await projects.createTicket(params.projectId, input));
-    }),
     route("GET", "/projects/:projectId/tickets/:ticketId/events", async ({ res, url, params }) => {
       const query = parseTicketEventsQuery(url);
       sendJson(res, 200, await projects.listTicketEvents(params.projectId, params.ticketId, query));
@@ -748,45 +742,11 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const result = await projects.getTicket(params.projectId, params.ticketId);
       sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
-    route("PATCH", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
-      const input = await readBody(req, UpdateTicketRequestSchema, "UpdateTicketRequest");
-      const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
-      const result = await projects.updateTicket(params.projectId, params.ticketId, {
-        ...input,
-        ...(expectedRevision === undefined ? {} : { expectedRevision }),
-      });
+    route("POST", "/projects/:projectId/tickets/:ticketId/stop", async ({ req, res, params }) => {
+      const input = await readBody(req, StopTicketRequestSchema, "StopTicketRequest");
+      const result = await projects.stopTicket(params.projectId, params.ticketId, input);
       sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
-    route("POST", "/projects/:projectId/tickets/:ticketId/send", async ({ req, res, params }) => {
-      const input = await readBody(
-        req,
-        SendTicketRequestSchema,
-        "SendTicketRequest",
-        MAX_MESSAGE_BODY_BYTES,
-      );
-      sendJson(res, 202, await projects.sendTicket(params.projectId, params.ticketId, input));
-    }),
-    route(
-      "POST",
-      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/compact",
-      async ({ req, res, params }) => {
-        const input = await readOptionalBody(
-          req,
-          CompactConversationRequestSchema,
-          "CompactConversationRequest",
-        );
-        sendJson(
-          res,
-          202,
-          await projects.compactTicket(
-            params.projectId,
-            params.ticketId,
-            params.conversationId,
-            input,
-          ),
-        );
-      },
-    ),
     route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
       const input = await readOptionalBody(req, DeleteRequestSchema, "DeleteRequest");
       const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
@@ -950,17 +910,19 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ),
   ];
 
-  const inboxRoutes: readonly Route[] = [
-    route("GET", "/projects/:projectId/inbox", async ({ res, params }) => {
-      sendJson(res, 200, await projects.listInbox(params.projectId));
-    }),
-    route("POST", "/projects/:projectId/inbox/:inboxId/answer", async ({ req, res, params }) => {
-      const input = await readBody(req, AnswerInboxRequestSchema, "AnswerInboxRequest");
-      sendJson(res, 200, await projects.answerInbox(params.projectId, params.inboxId, input));
-    }),
-    route("POST", "/projects/:projectId/inbox/:inboxId/dismiss", async ({ res, params }) => {
-      sendJson(res, 200, await projects.dismissInbox(params.projectId, params.inboxId));
-    }),
+  const questionRoutes: readonly Route[] = [
+    route(
+      "POST",
+      "/projects/:projectId/questions/:questionId/answer",
+      async ({ req, res, params }) => {
+        const input = await readBody(req, AnswerQuestionRequestSchema, "AnswerQuestionRequest");
+        sendJson(
+          res,
+          200,
+          await projects.answerQuestion(params.projectId, params.questionId, input),
+        );
+      },
+    ),
   ];
 
   return [
@@ -975,6 +937,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ...todayRoutes,
     ...ticketRoutes,
     ...runRoutes,
-    ...inboxRoutes,
+    ...questionRoutes,
   ];
 }

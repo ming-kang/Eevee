@@ -52,12 +52,11 @@ const RevisionSchema = int({ minimum: 1 });
 export const DeleteRequestSchema = obj({ expectedRevision: opt(RevisionSchema) });
 export type DeleteRequest = Static<typeof DeleteRequestSchema>;
 
-export const InboxIdSchema = str({ pattern: "^inb-[1-9][0-9]*$" });
-export type InboxId = Static<typeof InboxIdSchema>;
+export const QuestionIdSchema = str({ pattern: "^q-[1-9][0-9]*$" });
+export type QuestionId = Static<typeof QuestionIdSchema>;
 
-export const InboxKindSchema = oneOf(["question", "review", "failure"]);
-
-export const InboxStatusSchema = oneOf(["pending", "answered", "dismissed"]);
+export const RouterQuestionStatusSchema = oneOf(["pending", "answered", "withdrawn"]);
+export type RouterQuestionStatus = Static<typeof RouterQuestionStatusSchema>;
 
 export const RouterActivitySchema = oneOf(["idle", "running", "failed"]);
 export type RouterActivity = Static<typeof RouterActivitySchema>;

@@ -14,7 +14,7 @@ import {
   unknown,
 } from "@earendil-works/pi-schema";
 import {
-  InboxIdSchema,
+  QuestionIdSchema,
   RunOutcomeSchema,
   ThinkingLevelSchema,
   TicketIdSchema,
@@ -241,25 +241,14 @@ const TicketReportNoticeDataSchema = obj({
 });
 export type TicketReportNoticeData = Static<typeof TicketReportNoticeDataSchema>;
 
-const inboxNotice = { inboxId: InboxIdSchema, ticketId: opt(TicketIdSchema) };
-const questionNotice = {
-  ...inboxNotice,
-  kind: lit("question"),
+const QuestionAnsweredNoticeDataSchema = obj({
+  type: lit("question_answered"),
+  questionId: QuestionIdSchema,
+  ticketId: opt(TicketIdSchema),
   questions: arr(str(), { minItems: 1 }),
-};
-const subjectNotice = { ...inboxNotice, kind: oneOf(["review", "failure"]), subject: str() };
-
-const InboxAnsweredNoticeDataSchema = union([
-  obj({ ...questionNotice, type: lit("inbox_answered"), answers: arr(str(), { minItems: 1 }) }),
-  obj({ ...subjectNotice, type: lit("inbox_answered"), response: str() }),
-]);
-export type InboxAnsweredNoticeData = Static<typeof InboxAnsweredNoticeDataSchema>;
-
-const InboxDismissedNoticeDataSchema = union([
-  obj({ ...questionNotice, type: lit("inbox_dismissed") }),
-  obj({ ...subjectNotice, type: lit("inbox_dismissed") }),
-]);
-export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSchema>;
+  answers: arr(str(), { minItems: 1 }),
+});
+export type QuestionAnsweredNoticeData = Static<typeof QuestionAnsweredNoticeDataSchema>;
 
 export const REPLY_RECOVERY_ENTRY_KIND = "eevee.reply-recovery";
 export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
@@ -273,8 +262,7 @@ const NoticeDataSchema = union([
     run: int({ minimum: 1 }),
   }),
   obj({ type: lit("ticket_reports"), reports: arr(TicketReportNoticeDataSchema, { minItems: 1 }) }),
-  InboxAnsweredNoticeDataSchema,
-  InboxDismissedNoticeDataSchema,
+  QuestionAnsweredNoticeDataSchema,
 ]);
 export type NoticeData = Static<typeof NoticeDataSchema>;
 

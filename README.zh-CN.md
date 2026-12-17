@@ -2,7 +2,9 @@
 
 [English](README.md) | **简体中文**
 
-Eevee 是一个主动型智能体。你和 Router 讨论目标，Worker 在后台处理耗时的任务。Eevee 只在需要你做决定时打扰你。
+Eevee 是一个陪你长期工作的个人智能体。每个项目里，你只和 Router 对话。它负责安排 Worker、核查报告，再把成果带回对话。
+
+比如，把论文初稿交给 Eevee，对照原始数据检查图表、修复排版。你可以先去休息，也可以从文档和报告里选取几处原文，写好批注一次发给 Router。需要你决定的问题就在对话里回答。想看进展、追溯某个疑点的依据或停止工作，打开黑板就好。第二天改了图，直接请 Router 再核对一遍。
 
 Eevee 基于 [Pi Durable](https://github.com/earendil-works/pi) 构建。
 

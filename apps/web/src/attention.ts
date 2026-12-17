@@ -13,14 +13,14 @@ export function setNotificationsEnabled(enabled: boolean, storage?: Pick<Storage
 
 export function attentionBadge(activity: ProjectActivity): number {
   let total = 0;
-  for (const summary of Object.values(activity)) total += summary.pendingInboxCount;
+  for (const summary of Object.values(activity)) total += summary.pendingQuestionCount;
   return total;
 }
 
 type AttentionEvent =
-  | { kind: "inbox"; projectId: string; count: number }
+  | { kind: "question"; projectId: string; count: number }
   | { kind: "ticket-finished"; projectId: string }
-  | { kind: "ticket-failed"; projectId: string };
+  | { kind: "router-failed"; projectId: string };
 
 export function attentionEvents(
   previous: ProjectActivity,
@@ -30,14 +30,15 @@ export function attentionEvents(
   for (const [projectId, summary] of Object.entries(next)) {
     const before = previous[projectId];
     if (!before) continue;
-    if (summary.pendingInboxCount > before.pendingInboxCount)
+    if (summary.pendingQuestionCount > before.pendingQuestionCount)
       events.push({
-        kind: "inbox",
+        kind: "question",
         projectId,
-        count: summary.pendingInboxCount - before.pendingInboxCount,
+        count: summary.pendingQuestionCount - before.pendingQuestionCount,
       });
-    if (summary.failedCount > before.failedCount) events.push({ kind: "ticket-failed", projectId });
-    else if (summary.runningTicketCount < before.runningTicketCount)
+    if (summary.routerActivity === "failed" && before.routerActivity !== "failed")
+      events.push({ kind: "router-failed", projectId });
+    if ((summary.lastDeliveryAt ?? 0) > (before.lastDeliveryAt ?? 0))
       events.push({ kind: "ticket-finished", projectId });
   }
   return events;

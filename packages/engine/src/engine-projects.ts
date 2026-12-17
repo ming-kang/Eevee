@@ -19,11 +19,11 @@ import {
   type TaskOwner,
 } from "@eevee/core";
 import {
-  type AnswerInboxRequest,
+  type AnswerQuestionRequest,
+  annotationBlock,
   type CompactConversationRequest,
   type CompactConversationResponse,
   type CreateProjectRequest,
-  type CreateTicketRequest,
   type DeleteProjectResponse,
   type DeleteRequest,
   type DeleteTicketResponse,
@@ -32,10 +32,7 @@ import {
   type EntryModelMessagePayload,
   type EntryRecordPayload,
   type GetProjectResponse,
-  type InboxId,
-  type InboxItemResponse,
   type ListEntriesResponse,
-  type ListInboxResponse,
   type ListProjectFilesResponse,
   type ListProjectTasksQuery,
   ListProjectTasksQuerySchema,
@@ -60,15 +57,17 @@ import {
   type ProjectTicketUsageResponse,
   type ProjectUsageResponse,
   type PutProjectMemoryRequest,
+  type QuestionId,
   type ReadTaskResponse,
   type RestoreRouterInputsResponse,
+  type RouterQuestionResponse,
   type ScanOrder,
   SearchTodayQuerySchema,
   type SearchTodayResponse,
   type SendMessageRequest,
   type SendRouterMessageResponse,
-  type SendTicketRequest,
-  type SendTicketResponse,
+  type StopTicketRequest,
+  splitAnnotations,
   type TaskResponse,
   type TicketAcceptancesQuery,
   type TicketAcceptancesResponse,
@@ -80,7 +79,6 @@ import {
   type TicketResultsResponse,
   type TodayPageResponse,
   type UpdateProjectRequest,
-  type UpdateTicketRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
 } from "@eevee/protocol";
 import { type BlobContent, ProjectBlobStore } from "./conversation-blobs.ts";
@@ -175,23 +173,11 @@ export type ProjectsHandle = {
   ): Promise<SearchTodayResponse>;
   listTickets(projectId: string): Promise<ListTicketsResponse>;
   getTicket(projectId: string, ticketId: string): Promise<TicketResponse>;
-  createTicket(projectId: string, input: CreateTicketRequest): Promise<TicketResponse>;
-  updateTicket(
+  stopTicket(
     projectId: string,
     ticketId: string,
-    input: UpdateTicketRequest,
+    input: StopTicketRequest,
   ): Promise<TicketResponse>;
-  sendTicket(
-    projectId: string,
-    ticketId: string,
-    input: SendTicketRequest,
-  ): Promise<SendTicketResponse>;
-  compactTicket(
-    projectId: string,
-    ticketId: string,
-    conversationId: number,
-    input?: CompactConversationRequest,
-  ): Promise<CompactConversationResponse>;
   deleteTicket(
     projectId: string,
     ticketId: string,
@@ -199,7 +185,6 @@ export type ProjectsHandle = {
   ): Promise<DeleteTicketResponse>;
   conversationBlobs(projectId: string): ProjectBlobStore;
   readBlob(projectId: string, blobId: string): Promise<BlobContent>;
-  listInbox(projectId: string): Promise<ListInboxResponse>;
   listTicketEntries(
     projectId: string,
     ticketId: string,
@@ -236,12 +221,11 @@ export type ProjectsHandle = {
   ): Promise<TaskStream>;
   killTask(projectId: string, owner: TaskOwner, taskId: string): Promise<TaskResponse>;
 
-  answerInbox(
+  answerQuestion(
     projectId: string,
-    inboxId: InboxId,
-    input: AnswerInboxRequest,
-  ): Promise<InboxItemResponse>;
-  dismissInbox(projectId: string, inboxId: InboxId): Promise<InboxItemResponse>;
+    questionId: QuestionId,
+    input: AnswerQuestionRequest,
+  ): Promise<RouterQuestionResponse>;
 };
 
 function toEntryModelMessage(message: Message): EntryModelMessagePayload {
@@ -324,7 +308,6 @@ function canonicalJson(value: unknown): string {
 export function submissionFingerprint(input: SendMessageRequest): string {
   const payload = {
     text: input.text ?? "",
-    ticket: input.ticket,
     attachments: input.attachments ?? [],
     mode: input.mode ?? "steer",
   };
@@ -335,22 +318,6 @@ function messageRequest(input: SendMessageRequest) {
   return input.requestId === undefined
     ? undefined
     : { requestId: input.requestId, fingerprint: submissionFingerprint(input) };
-}
-
-export function ticketSubmissionFingerprint(input: SendTicketRequest): string {
-  const payload = {
-    text: input.content ?? "",
-    target: input.target,
-    attachments: input.attachments ?? [],
-    mode: input.mode ?? "steer",
-  };
-  return createHash("sha256").update(canonicalJson(payload)).digest("hex");
-}
-
-function ticketMessageRequest(input: SendTicketRequest) {
-  return input.requestId === undefined
-    ? undefined
-    : { requestId: input.requestId, fingerprint: ticketSubmissionFingerprint(input) };
 }
 
 function submissionResponse(result: RouterSubmissionResult): SendRouterMessageResponse {
@@ -369,14 +336,12 @@ async function prepareMessageContent(
   input: SendMessageRequest,
 ) {
   const project = deps.requireProject(projectId);
-  const rawText = await expandPromptTemplate(
-    deps.layout.root,
-    project.workspaces,
-    input.text ?? "",
-  );
+  const { annotations, body } = splitAnnotations(input.text ?? "");
+  const rawText = await expandPromptTemplate(deps.layout.root, project.workspaces, body);
   const expandedText =
     rawText.length > 0 ? await expandMessageSkills(deps.skills, projectId, rawText) : "";
   return buildUserMessageContent({
+    annotations: annotationBlock(annotations),
     text: expandedText,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     workspaces: project.workspaces,
@@ -572,7 +537,12 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
         inProject(deps, projectId, (handle) =>
           handle.router.send(content, BACKGROUND_CONTEXT, {
             mode,
-            ...(input.ticket && { ticket: input.ticket }),
+            ...(content !== input.text && {
+              original: {
+                text: input.text ?? "",
+                ...(input.attachments?.length && { attachments: input.attachments }),
+              },
+            }),
             ...(request === undefined ? {} : { request }),
           }),
         ),
@@ -655,42 +625,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({ tickets: await handle.tickets.list() })),
     getTicket: (projectId, id) =>
       inProject(deps, projectId, async (handle) => ({ ticket: await handle.tickets.get(id) })),
-    createTicket: (projectId, input) =>
+    stopTicket: (projectId, id, input) =>
       inProject(deps, projectId, async (handle) => ({
-        ticket: await handle.tickets.create(input),
+        ticket: await handle.tickets.stop(id, input),
       })),
-    updateTicket: (projectId, id, input) =>
-      inProject(deps, projectId, async (handle) => ({
-        ticket: await handle.tickets.update(id, input),
-      })),
-    sendTicket: (projectId, id, input) =>
-      inputQueue.enqueue(`${projectId}:${id}`, () =>
-        inProject(deps, projectId, async (handle) => {
-          const { content = "", target, ...options } = input;
-          const request = ticketMessageRequest(input);
-          if (request) {
-            const receipt = await handle.tickets.submitted(id, target, request);
-            if (receipt) return receipt;
-          }
-          const prepared = await prepareMessageContent(deps, projectId, {
-            text: content,
-            ...options,
-          });
-          return handle.tickets.send(id, target, prepared, BACKGROUND_CONTEXT, {
-            mode: input.mode ?? "steer",
-            ...(request ? { request } : {}),
-          });
-        }),
-      ),
-    compactTicket: (projectId, id, conversationId, input) =>
-      inProject(deps, projectId, (handle) =>
-        handle.tickets.compact(
-          id,
-          conversationId,
-          input?.instructions?.trim() || undefined,
-          BACKGROUND_CONTEXT,
-        ),
-      ),
     deleteTicket: (projectId, id, input) =>
       inProject(deps, projectId, async (handle) => ({
         ok: true,
@@ -698,9 +636,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       })),
     conversationBlobs: guardSync(assertOpen, (projectId) => blobsFor(projectId)),
     readBlob: guardAsync(assertOpen, (projectId, blobId) => blobsFor(projectId).read(blobId)),
-    listInbox: (projectId) =>
-      inProject(deps, projectId, async (handle) => ({ inbox: await handle.inbox.list() })),
-
     listTicketEntries: guardAsync(
       assertOpen,
       async (projectId, ticketId, conversationId, params = {}) => {
@@ -764,14 +699,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
         task: await handle.backgroundTasks.kill(owner, taskId, BACKGROUND_CONTEXT),
       })),
 
-    answerInbox: (projectId, inboxId, input) =>
+    answerQuestion: (projectId, questionId, input) =>
       inProject(deps, projectId, async (handle) => ({
-        item: await handle.inbox.answer(inboxId, input, BACKGROUND_CONTEXT),
-      })),
-
-    dismissInbox: (projectId, inboxId) =>
-      inProject(deps, projectId, async (handle) => ({
-        item: await handle.inbox.dismiss(inboxId, BACKGROUND_CONTEXT),
+        item: await handle.questions.answer(questionId, input, BACKGROUND_CONTEXT),
       })),
   };
 }

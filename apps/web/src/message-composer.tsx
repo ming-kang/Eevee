@@ -18,7 +18,6 @@ import {
   FileText,
   Paperclip,
   Plus,
-  Reply,
   Ticket as TicketIcon,
   X,
 } from "lucide-react";
@@ -31,6 +30,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { DraftAnnotations } from "./annotations.tsx";
 import { api, useAction, useQuery } from "./api.ts";
 import {
   AttachmentPreview,
@@ -64,8 +64,7 @@ import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { workspaceUrl } from "./preview.ts";
-import { parseQuoteAnchor, type QuoteAnchor } from "./quote.ts";
-import { QuoteAnchorLabel } from "./selection-quote.tsx";
+import type { QuoteAnchor } from "./quote.ts";
 import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
 import { ErrorLine } from "./ui.tsx";
@@ -194,7 +193,6 @@ export function MessageComposer({
   actions,
   children,
   openQuoteAnchor,
-  onSent,
 }: {
   projectId: string;
   target: ComposerTarget;
@@ -209,15 +207,13 @@ export function MessageComposer({
   actions?: ReactNode;
   children?: ReactNode;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
-  onSent?: () => void;
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = input;
   const locked = busy || disabled === true;
   const { agent, live } = parseConversationView(view);
   const model = agent.model ?? fallbackModel;
-  const { text, attachments, quote: replyQuote } = draft;
-  const replyParts = replyQuote ? parseQuoteAnchor(replyQuote.text) : undefined;
+  const { text, attachments, annotations } = draft;
   useLayoutEffect(() => {
     const node = textarea.current;
     if (!node) return;
@@ -236,20 +232,10 @@ export function MessageComposer({
   const picker = useAction();
   const slashOpen = slash !== undefined;
   const [focused, setFocused] = useState(false);
-  useEscapeLayer(
-    !hidden &&
-      !locked &&
-      focused &&
-      Boolean(reference || slashOpen || (replyQuote && !text.trim())),
-    () => {
-      if (reference || slashOpen) {
-        setReference(undefined);
-        setSlash(undefined);
-      } else {
-        store.change(({ quote: _, ...rest }) => rest);
-      }
-    },
-  );
+  useEscapeLayer(!hidden && !locked && focused && Boolean(reference || slashOpen), () => {
+    setReference(undefined);
+    setSlash(undefined);
+  });
   const loadSlash = useCallback(
     async (signal: AbortSignal) => {
       const [skills, templates] = await Promise.allSettled([
@@ -337,7 +323,8 @@ export function MessageComposer({
       submitting: busy,
       attaching: picker.busy,
       blockReason,
-      compactWithAttachments: attachments.length > 0 && compactInvocation(text) !== undefined,
+      compactWithAttachments:
+        Boolean(attachments.length || annotations?.length) && compactInvocation(text) !== undefined,
       textTooLong: text.length >= TOO_LONG_CHARS,
       attachmentsFull: attachments.length >= MAX_MESSAGE_ATTACHMENTS,
       modelSupportsImages: info?.input ? info.input.includes("image") : true,
@@ -428,7 +415,7 @@ export function MessageComposer({
     if (locked || picker.busy) return;
     setReference(undefined);
     setSlash(undefined);
-    const sent = store.send(async (submitted) => {
+    void store.send(async (submitted) => {
       const effective =
         submitted.text.length >= TOO_LONG_CHARS &&
         submitted.attachments.length < MAX_MESSAGE_ATTACHMENTS &&
@@ -451,10 +438,6 @@ export function MessageComposer({
       else showToast(result.compacted === false ? "Nothing to compact yet" : "Compaction started");
       return result;
     }, mode);
-    void sent.then(() => {
-      const snapshot = store.snapshot();
-      if (!snapshot.error && !hasDraft(snapshot.draft)) onSent?.();
-    });
   }
 
   return (
@@ -551,40 +534,7 @@ export function MessageComposer({
             ))}
           </fieldset>
         )}
-        {replyQuote && (
-          <div className="composer-reply" role="note" aria-label={t("Replying to")}>
-            <Reply aria-hidden="true" />
-            <div className="composer-reply-body">
-              <span className="composer-reply-label">
-                {replyParts?.anchor ? (
-                  <QuoteAnchorLabel anchor={replyParts.anchor} open={openQuoteAnchor} />
-                ) : replyQuote.label ? (
-                  `${t("Replying to")} · ${replyQuote.label}`
-                ) : (
-                  t("Replying to")
-                )}
-              </span>
-              {(!replyParts?.anchor || replyParts.excerpt) && (
-                <span
-                  className="composer-reply-text"
-                  title={replyParts?.anchor ? replyParts.excerpt : replyQuote.text}
-                >
-                  {replyParts?.anchor ? replyParts.excerpt : replyQuote.text}
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              className="composer-reply-dismiss"
-              aria-label={t("Dismiss reply")}
-              title={t("Dismiss reply")}
-              disabled={locked}
-              onClick={() => store.change(({ quote: _, ...rest }) => rest)}
-            >
-              <X />
-            </button>
-          </div>
-        )}
+        <DraftAnnotations input={input} locked={locked} open={openQuoteAnchor} />
         <DraftAttachments input={input} locked={picker.busy || locked} projectId={projectId} />
         <ErrorLine
           message={error || picker.error || storageError || (reference ? matches.error : undefined)}

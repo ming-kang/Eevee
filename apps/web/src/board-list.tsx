@@ -1,4 +1,4 @@
-import type { InboxItem, TicketSummary as Ticket } from "@eevee/protocol";
+import type { RouterQuestion, TicketSummary as Ticket } from "@eevee/protocol";
 import {
   ArrowUpRight,
   ChevronDown,
@@ -6,12 +6,10 @@ import {
   ListChecks,
   Pin,
   PinOff,
-  Plus,
   RotateCcw,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, useAction, useQuery } from "./api.ts";
-import type { BoardSelection } from "./board.ts";
+import { useMemo, useState } from "react";
+import { type BoardSelection, workerStatusLabel } from "./board.ts";
 import {
   type BoardListAction,
   type BoardListMessage,
@@ -28,13 +26,10 @@ import {
   stepTicket,
   togglePin,
 } from "./board-order.ts";
-import { TicketStatus, TicketToggle } from "./board-shared.tsx";
-import { createCompositionGuard } from "./composition-guard.ts";
+import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
 import { useNow } from "./project-events.tsx";
 import { shortAge } from "./project-events-core.ts";
-import { showToast } from "./toast.tsx";
-import { ErrorLine } from "./ui.tsx";
 
 const AGE_TICK_MS = 30_000;
 
@@ -65,37 +60,20 @@ function BoardMessage({ message }: { message: BoardListMessage }) {
 export function BoardList({
   projectId,
   tickets,
-  inbox,
+  questions,
   selection,
   open,
-  openInboxItem,
-  creating,
-  setCreating,
+  openQuestion,
 }: {
   projectId: string;
   tickets: Ticket[];
-  inbox: readonly InboxItem[];
+  questions: readonly RouterQuestion[];
   selection?: BoardSelection;
   open: (selection: BoardSelection) => void;
-  openInboxItem: (item: InboxItem) => void;
-  creating: boolean;
-  setCreating: (creating: boolean) => void;
+  openQuestion: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [profile, setProfile] = useState("");
   const [earlierOpen, setEarlierOpen] = useState(false);
-  const titleInput = useRef<HTMLInputElement>(null);
-  const [compositionGuard] = useState(() => createCompositionGuard());
-  const { data: profilesData } = useQuery(api.getModelProfiles, 0, creating, {
-    cacheKey: "model-profiles",
-    staleTimeMs: 30_000,
-  });
-  useEffect(() => {
-    if (creating) titleInput.current?.focus({ preventScroll: true });
-  }, [creating]);
-  const action = useAction();
   const now = useNow(AGE_TICK_MS);
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
   const [dragId, setDragId] = useState<string>();
@@ -105,39 +83,6 @@ export function BoardList({
     saveBoardOrder(projectId, next);
   }
 
-  function submitTicket(openAfter: boolean) {
-    const trimmed = title.trim();
-    if (!trimmed || action.busy) return;
-    const nextBody = body.trim() || undefined;
-    const nextProfile = profile || undefined;
-    void action.run(async () => {
-      const { ticket } = await api.createTicket(projectId, {
-        title: trimmed,
-        body: nextBody,
-        profile: nextProfile,
-      });
-      setTitle("");
-      setBody("");
-      setProfile("");
-      applyOrder({ order: moveTicket(boardOrder.order, ticket.id, 0), pinned: boardOrder.pinned });
-      if (openAfter) {
-        setCreating(false);
-        open({ kind: "ticket", id: ticket.id });
-      } else {
-        showToast("Ticket created");
-        requestAnimationFrame(() => titleInput.current?.focus({ preventScroll: true }));
-      }
-    });
-  }
-
-  function cancelCreate() {
-    setTitle("");
-    setBody("");
-    setProfile("");
-    setCreating(false);
-    titleInput.current?.blur();
-  }
-
   const { ongoing, recent, earlier } = useMemo(
     () => boardTicketGroups(tickets, boardOrder),
     [tickets, boardOrder],
@@ -145,15 +90,14 @@ export function BoardList({
 
   function actionLabel(item: BoardListAction): string {
     if (item.kind === "services") return t("Manage services");
-    if (item.kind === "report") return t("View full report");
+    if (item.kind === "delivery") return t("View delivery");
     if (item.kind === "link") return t("Open link");
-    if (item.item.kind === "question") return t("Answer");
-    return t(item.item.kind === "review" ? "Review" : "Handle");
+    return t("Answer");
   }
 
   function runAction(ticketId: string, item: BoardListAction) {
-    if (item.kind === "inbox") {
-      openInboxItem(item.item);
+    if (item.kind === "question") {
+      openQuestion(item.id);
       return;
     }
     const next = boardListActionSelection(ticketId, item);
@@ -161,7 +105,7 @@ export function BoardList({
   }
 
   function ticketCard(ticket: Ticket, reorderable = false) {
-    const content = boardListContent(ticket, inbox);
+    const content = boardListContent(ticket, questions);
     const todos = ticketTodoProgress(ticket);
     const pinned = boardOrder.pinned.includes(ticket.id);
     return (
@@ -236,7 +180,7 @@ export function BoardList({
             <GripVertical />
           </button>
         )}
-        <TicketToggle ticket={ticket} projectId={projectId} action={action} />
+        <TicketStateIcon status={ticket.status} />
         <div className="board-list-item-content">
           <button
             type="button"
@@ -259,17 +203,23 @@ export function BoardList({
             </span>
           </button>
           <div className="ticket-line board-list-item-line">
-            <TicketStatus status={ticket.status} />
+            {content.message.kind === "worker" && content.message.phase ? (
+              <span className="ticket-status">
+                {t(workerStatusLabel({ status: ticket.status, phase: content.message.phase }))}
+              </span>
+            ) : (
+              <TicketStatus status={ticket.status} />
+            )}
             <BoardMessage message={content.message} />
             {content.actions.length > 0 && (
               <span className="board-list-item-actions">
                 {content.actions.map((item) => {
                   const label = actionLabel(item);
                   const key =
-                    item.kind === "inbox"
-                      ? item.item.id
-                      : item.kind === "report"
-                        ? `report-${item.run}`
+                    item.kind === "question"
+                      ? item.id
+                      : item.kind === "delivery"
+                        ? `delivery-${item.revision}-${item.artifactId ?? ""}`
                         : item.kind === "link"
                           ? item.href
                           : item.kind;
@@ -325,128 +275,19 @@ export function BoardList({
 
   return (
     <section className="board-list scroll" aria-label={t("Board")}>
-      <form
-        className="ticket-form"
-        data-expanded={creating}
-        onSubmit={(event) => {
-          event.preventDefault();
-          submitTicket(false);
-        }}
-        onKeyDownCapture={(event) => {
-          if (compositionGuard.swallowKeyDown(event.key)) {
-            event.preventDefault();
-            return;
-          }
-          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-            if (event.key === "Enter") event.preventDefault();
-            return;
-          }
-          if (event.key === "Escape") {
-            event.preventDefault();
-            cancelCreate();
-          }
-        }}
-      >
-        <div className="ticket-quick-row">
-          <Plus className="ticket-quick-icon" aria-hidden="true" />
-          <input
-            ref={titleInput}
-            name="ticketTitle"
-            className="ticket-quick-input"
-            aria-label={t("Ticket title")}
-            placeholder={t("New ticket…")}
-            value={title}
-            disabled={action.busy}
-            onFocus={() => {
-              if (!creating) setCreating(true);
-            }}
-            onChange={(event) => setTitle(event.target.value)}
-            onCompositionEnd={() => compositionGuard.markCompositionEnd()}
-            onKeyDown={(event) => {
-              if (
-                event.defaultPrevented ||
-                event.nativeEvent.isComposing ||
-                event.nativeEvent.keyCode === 229
-              ) {
-                return;
-              }
-              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                submitTicket(true);
-              }
-            }}
-          />
-          {!creating && (boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
-            <button
-              type="button"
-              className="icon ticket-order-reset"
-              aria-label={t("Reset ticket order")}
-              title={t("Reset ticket order")}
-              onClick={() => applyOrder({ order: [], pinned: [] })}
-            >
-              <RotateCcw />
-            </button>
-          )}
+      {(boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
+        <div className="board-list-order-tools">
+          <button
+            type="button"
+            className="icon ticket-order-reset"
+            aria-label={t("Reset ticket order")}
+            title={t("Reset ticket order")}
+            onClick={() => applyOrder({ order: [], pinned: [] })}
+          >
+            <RotateCcw />
+          </button>
         </div>
-        {creating && (
-          <>
-            <textarea
-              name="ticketDescription"
-              aria-label={t("Ticket description")}
-              placeholder={t("Description")}
-              rows={2}
-              value={body}
-              disabled={action.busy}
-              onChange={(event) => setBody(event.target.value)}
-              onCompositionEnd={() => compositionGuard.markCompositionEnd()}
-              onKeyDown={(event) => {
-                if (
-                  event.defaultPrevented ||
-                  event.nativeEvent.isComposing ||
-                  event.nativeEvent.keyCode === 229
-                ) {
-                  return;
-                }
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                  event.preventDefault();
-                  submitTicket(true);
-                }
-              }}
-            />
-            <div className="ticket-form-footer">
-              <select
-                name="ticketProfile"
-                className="ticket-profile-select"
-                aria-label={t("Model profile")}
-                value={profile}
-                disabled={action.busy}
-                onChange={(event) => setProfile(event.target.value)}
-              >
-                <option value="">{t("Default")}</option>
-                {(profilesData?.profiles ?? []).map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.id}
-                  </option>
-                ))}
-              </select>
-              <div className="ticket-form-actions">
-                <button
-                  type="button"
-                  className="button"
-                  disabled={action.busy}
-                  onClick={cancelCreate}
-                >
-                  {t("Cancel")}
-                </button>
-                <button type="submit" className="primary" disabled={!title.trim() || action.busy}>
-                  {t("Create")}
-                </button>
-              </div>
-            </div>
-          </>
-        )}
-      </form>
-      <ErrorLine message={action.error} />
+      )}
       {ongoing.length > 0 && (
         <section className="board-list-section" aria-label={t("In progress")}>
           <h2 className="board-list-heading">

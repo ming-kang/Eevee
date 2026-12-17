@@ -1,9 +1,9 @@
-import { BookOpen, FileText, Quote } from "lucide-react";
+import { BookOpen, FileText, Quote as QuoteIcon } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { composedSelectionRange } from "./document-quote.ts";
 import { useI18n } from "./i18n.tsx";
-import { type QuoteAnchor, quoteAnchorLabel } from "./quote.ts";
+import { type Quote, type QuoteAnchor, quoteAnchorLabel } from "./quote.ts";
 
 export function SelectionQuote({
   scope,
@@ -11,8 +11,8 @@ export function SelectionQuote({
   format,
 }: {
   scope: RefObject<HTMLElement | null>;
-  quote: (text: string) => void;
-  format?: (range: Range, text: string) => string;
+  quote: Quote;
+  format?: (range: Range, text: string) => { text: string; source?: QuoteAnchor } | undefined;
 }) {
   const { t } = useI18n();
   const [selected, setSelected] = useState<{ text: string; range: Range; x: number; y: number }>();
@@ -83,13 +83,14 @@ export function SelectionQuote({
       style={{ left: selected.x, top: selected.y }}
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => {
-        quote(format ? format(selected.range, selected.text) : selected.text);
+        const item = format ? format(selected.range, selected.text) : { text: selected.text };
+        if (item) quote(item.text, item.source, { x: selected.x, y: selected.y });
         window.getSelection()?.removeAllRanges();
         hasSelection.current = false;
         setSelected(undefined);
       }}
     >
-      <Quote /> {t("Quote")}
+      <QuoteIcon /> {t("Quote")}
     </button>,
     document.body,
   );
@@ -111,7 +112,7 @@ export function QuoteAnchorLabel({
       <span>{label}</span>
     </>
   );
-  return open && !(anchor.kind === "file" && anchor.revision) ? (
+  return open ? (
     <button
       type="button"
       className="quote-anchor"

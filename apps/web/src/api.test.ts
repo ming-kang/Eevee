@@ -110,10 +110,10 @@ test("manual compaction accepts both the current response and optional outcome f
   assert.equal(legacy.ok, true);
   assert.equal(legacy.compacted, undefined);
   assert.equal(legacy.reason, undefined);
-  assert.deepEqual(await api.compactTicket("x", "tk-12345678", 7, { instructions: "focus" }), {
+  assert.deepEqual(await api.compactRouter("x", { instructions: "focus" }), {
     ok: true,
     compacted: false,
     reason: "No context yet",
   });
-  assert.equal(paths[1], "/api/projects/x/tickets/tk-12345678/workers/7/compact");
+  assert.equal(paths[1], "/api/projects/x/router/compact");
 });

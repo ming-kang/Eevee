@@ -142,9 +142,9 @@ function responder(gate?: { entered: Gate; release: Gate }): ai.FauxResponseFact
 }
 
 async function startPair(project: ProjectHandle) {
-  const { id } = await project.tickets.create(TICKET);
-  await project.tickets.send(id, { kind: "start", title: "Check" }, "A.");
-  await project.tickets.send(id, { kind: "start", title: "Fix" }, "B.");
+  const { id } = await fx.routerCreateTicket(project, TICKET);
+  await fx.routerSendTicket(project, id, { kind: "start", title: "Check" }, "A.");
+  await fx.routerSendTicket(project, id, { kind: "start", title: "Fix" }, "B.");
   return id;
 }
 
@@ -203,12 +203,12 @@ test("a fresh Worker preserves queued reports until an explicit stop withdraws t
   const s = await seed(p.harness, id);
   await wait(async () => (await queuedBatch(p)).length === 2, "batch");
   await expectReports(p, s, await queuedBatch(p));
-  const a3 = await p.tickets.send(id, { kind: "start", title: "Recheck" }, FOLLOW_UP);
+  const a3 = await fx.routerSendTicket(p, id, { kind: "start", title: "Recheck" }, FOLLOW_UP);
   assert.equal(a3.run, 3);
   assert.notEqual(a3.conversationId, s.a);
   await expectReports(p, s, await queuedBatch(p));
   assert.equal((await p.tickets.get(id)).workers.at(-1)?.status, "running");
-  await p.tickets.update(id, { status: "stopped", allWorkers: true });
+  await p.tickets.stop(id, { status: "stopped", allWorkers: true });
   assert.deepEqual(await queuedBatch(p), []);
   assert.deepEqual(await outbox(p.harness), [`${a3.conversationId}:3:stopped`]);
   release.resolve();

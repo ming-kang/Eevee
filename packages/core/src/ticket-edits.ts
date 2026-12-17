@@ -6,7 +6,7 @@ import {
   type TicketTodoInput,
   ticketPreview,
 } from "@eevee/protocol";
-import type { StoredTicket, StoredWorker, TicketCloser } from "./docs.ts";
+import type { StoredTicket, StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
 
@@ -51,14 +51,16 @@ function sameTodoSpec(before: readonly TicketTodo[], after: readonly TicketTodo[
   );
 }
 
-function checked(todo: TicketTodo, by: TicketCloser): TicketEventDraft {
-  return { type: "todo.checked", data: { todoId: todo.id, text: todo.text, done: todo.done, by } };
+function checked(todo: TicketTodo): TicketEventDraft {
+  return {
+    type: "todo.checked",
+    data: { todoId: todo.id, text: todo.text, done: todo.done, by: "router" },
+  };
 }
 
 function checkTodos(
   ticket: StoredTicket,
   input: { readonly check?: readonly string[]; readonly uncheck?: readonly string[] },
-  by: TicketCloser,
 ): TicketEventDraft[] {
   const desired = new Map<string, boolean>();
   for (const id of input.check ?? []) desired.set(id.trim(), true);
@@ -78,7 +80,7 @@ function checkTodos(
       );
     if (todo.done === done) continue;
     todo.done = done;
-    events.push(checked(todo, by));
+    events.push(checked(todo));
   }
   return events;
 }
@@ -94,10 +96,9 @@ export function setProgress(worker: StoredWorker, value: string): TicketEventDra
 function editTodos(
   ticket: StoredTicket,
   input: TicketEdit,
-  by: TicketCloser,
   fields: TicketEditedField[],
 ): TicketEventDraft[] {
-  if (input.todos === undefined) return checkTodos(ticket, input, by);
+  if (input.todos === undefined) return checkTodos(ticket, input);
   if (input.check !== undefined || input.uncheck !== undefined)
     throw new ProjectError("invalid_message", "Use check/uncheck or replace todos, not both.");
   if (ticket.todos.length && input.expectedRevision === undefined)
@@ -115,14 +116,10 @@ function editTodos(
   if (!checksOnly) fields.push("todos");
   ticket.todos = todos;
   ticket.nextTodoSeq = nextSeq;
-  return checks.map((todo) => checked(todo, by));
+  return checks.map(checked);
 }
 
-export function editTicket(
-  ticket: StoredTicket,
-  input: TicketEdit,
-  by: TicketCloser,
-): TicketEventDraft[] {
+export function editTicket(ticket: StoredTicket, input: TicketEdit): TicketEventDraft[] {
   const fields: TicketEditedField[] = [];
   if (input.title !== undefined) {
     const title = ticketTitle(input.title);
@@ -135,7 +132,7 @@ export function editTicket(
     ticket.body = input.body;
     fields.push("body");
   }
-  const events = editTodos(ticket, input, by, fields);
+  const events = editTodos(ticket, input, fields);
   if (input.profile !== undefined) {
     const profile = input.profile?.trim() || undefined;
     if (profile !== ticket.profile) {

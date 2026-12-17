@@ -1,7 +1,7 @@
-import { createInboxClient } from "./client/inbox.ts";
 import { createScopedMcpClient, type ScopedMcpClient } from "./client/mcp.ts";
 import { createProjectsClient } from "./client/projects.ts";
 import { createProvidersClient } from "./client/providers.ts";
+import { createQuestionClient } from "./client/question.ts";
 import { createRouterClient } from "./client/router.ts";
 import { createSettingsClient } from "./client/settings.ts";
 import { createScopedSkillsClient } from "./client/skills.ts";
@@ -45,7 +45,7 @@ export function createEeveeClient(options: EeveeClientOptions) {
     ...createTodayClient(transport),
     ...createTicketsClient(transport),
     ...createTasksClient(transport),
-    ...createInboxClient(transport),
+    ...createQuestionClient(transport),
     ...createProvidersClient(transport),
     mcp,
     skills: (projectId?: string) =>

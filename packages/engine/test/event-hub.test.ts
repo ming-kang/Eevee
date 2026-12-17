@@ -16,7 +16,7 @@ test("live Router activity does not evict Ticket events from replay", () => {
       router: { activity: "idle" },
       today: [],
       tickets: [],
-      inbox: [],
+      questions: [],
     }),
     subscribeEvents: (listener) => {
       events = listener;

@@ -3,15 +3,15 @@ import { ChevronDown, Plus } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
-import { hasOtherPendingInbox, type ProjectActivity } from "./project-activity.ts";
+import { hasOtherPendingQuestions, type ProjectActivity } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { getProjectIcon } from "./project-client.ts";
 
 function ProjectBadges({ summary }: { summary: ProjectActivity[string] | undefined }) {
   const { t } = useI18n();
   if (!summary) return null;
-  const { runningTicketCount, pendingInboxCount } = summary;
-  if (!runningTicketCount && !pendingInboxCount) return null;
+  const { runningTicketCount, pendingQuestionCount } = summary;
+  if (!runningTicketCount && !pendingQuestionCount) return null;
   return (
     <span className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums">
       {runningTicketCount > 0 && (
@@ -23,12 +23,12 @@ function ProjectBadges({ summary }: { summary: ProjectActivity[string] | undefin
           {runningTicketCount}
         </span>
       )}
-      {pendingInboxCount > 0 && (
+      {pendingQuestionCount > 0 && (
         <span
           className="rounded bg-[var(--ev-warning-soft)] px-1.5 text-[var(--ev-warning-fg)]"
-          title={t("{count} pending Inbox items", { count: pendingInboxCount })}
+          title={t("{count} pending questions", { count: pendingQuestionCount })}
         >
-          {pendingInboxCount}
+          {pendingQuestionCount}
         </span>
       )}
     </span>
@@ -102,12 +102,12 @@ export function useProjectMenu({
           {project.title}
         </span>
         <span className="relative size-1.5 shrink-0">
-          {hasOtherPendingInbox(activity, projects, project.id) && (
+          {hasOtherPendingQuestions(activity, projects, project.id) && (
             <span
               className="attention-dot absolute inset-0"
               role="img"
-              aria-label={t("Pending Inbox in another project")}
-              title={t("Pending Inbox in another project")}
+              aria-label={t("Pending question in another project")}
+              title={t("Pending question in another project")}
             />
           )}
         </span>

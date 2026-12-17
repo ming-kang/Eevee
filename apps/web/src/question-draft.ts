@@ -1,12 +1,11 @@
 import type { QuestionItem } from "@eevee/protocol";
-import { readStorageJson, removeStorage, writeStorage } from "./storage.ts";
+import { readStorageJson, removeStorage, removeStoragePrefix, writeStorage } from "./storage.ts";
 
-export type InboxDecisionDraft = {
+export type QuestionDraft = {
   collapsed: boolean;
   questionIndex: number;
   selections: string[][];
   notes: string[];
-  response: string;
 };
 
 export function restoreQuestionSelections(
@@ -36,8 +35,8 @@ export function answersComplete(answers: readonly string[]) {
   return answers.length > 0 && answers.every((answer) => Boolean(answer.trim()));
 }
 
-export function emptyInboxDraft(): InboxDecisionDraft {
-  return { collapsed: false, questionIndex: 0, selections: [], notes: [], response: "" };
+export function emptyQuestionDraft(): QuestionDraft {
+  return { collapsed: false, questionIndex: 0, selections: [], notes: [] };
 }
 
 function strings(value: unknown) {
@@ -46,8 +45,8 @@ function strings(value: unknown) {
     : [];
 }
 
-function restoreDraft(value: unknown): InboxDecisionDraft {
-  if (value === null || typeof value !== "object") return emptyInboxDraft();
+function restoreDraft(value: unknown): QuestionDraft {
+  if (value === null || typeof value !== "object") return emptyQuestionDraft();
   const source = value as Record<string, unknown>;
   return {
     collapsed: source.collapsed === true,
@@ -63,47 +62,38 @@ function restoreDraft(value: unknown): InboxDecisionDraft {
     notes: Array.isArray(source.notes)
       ? source.notes.map((note) => (typeof note === "string" ? note : ""))
       : [],
-    response: typeof source.response === "string" ? source.response : "",
   };
 }
 
-function sessionStore() {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
-  }
+export function questionDraftKey(projectId: string, questionId: string) {
+  return `eevee:question-draft:${JSON.stringify([projectId, questionId])}`;
 }
 
-export function inboxDraftKey(projectId: string, itemId: string) {
-  return `eevee:inbox-decision:${JSON.stringify([projectId, itemId])}`;
+export function clearProjectQuestions(projectId: string) {
+  removeStoragePrefix(`eevee:question-draft:[${JSON.stringify(projectId)},`);
 }
 
-export function readInboxDraft(
+export function readQuestionDraft(
   projectId: string,
-  itemId: string,
-  storage: Pick<Storage, "getItem"> | undefined = sessionStore(),
-): InboxDecisionDraft {
-  return storage
-    ? restoreDraft(readStorageJson(inboxDraftKey(projectId, itemId), storage))
-    : emptyInboxDraft();
+  questionId: string,
+  storage?: Pick<Storage, "getItem">,
+): QuestionDraft {
+  return restoreDraft(readStorageJson(questionDraftKey(projectId, questionId), storage));
 }
 
-export function writeInboxDraft(
+export function writeQuestionDraft(
   projectId: string,
-  itemId: string,
-  draft: InboxDecisionDraft,
-  storage: Pick<Storage, "setItem"> | undefined = sessionStore(),
+  questionId: string,
+  draft: QuestionDraft,
+  storage?: Pick<Storage, "setItem">,
 ) {
-  return storage
-    ? writeStorage(inboxDraftKey(projectId, itemId), JSON.stringify(draft), storage)
-    : false;
+  return writeStorage(questionDraftKey(projectId, questionId), JSON.stringify(draft), storage);
 }
 
-export function clearInboxDraft(
+export function clearQuestionDraft(
   projectId: string,
-  itemId: string,
-  storage: Pick<Storage, "removeItem"> | undefined = sessionStore(),
+  questionId: string,
+  storage?: Pick<Storage, "removeItem">,
 ) {
-  if (storage) removeStorage(inboxDraftKey(projectId, itemId), storage);
+  removeStorage(questionDraftKey(projectId, questionId), storage);
 }

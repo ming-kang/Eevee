@@ -14,7 +14,14 @@ import {
   TicketResultsResponseSchema,
 } from "@eevee/protocol";
 import { EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
-import { lastMessage, messageText, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
+import {
+  createRouterWork,
+  lastMessage,
+  messageText,
+  waitFor,
+  withTempDir,
+  withTestEngine,
+} from "./helpers.ts";
 
 test("Ticket results keep each run addressable during later work, after compaction, and across restart", async () => {
   await withTempDir(async (dir) => {
@@ -80,19 +87,21 @@ test("Ticket results keep each run addressable during later work, after compacti
     const readFirstResult = (client: EeveeClient) => client.getTicketResult(projectId, ticketId, 1);
 
     await withTestEngine(
-      async ({ client }) => {
+      async ({ client, engine }) => {
         projectId = (await client.createProject({ workspaces: [workspace], title: "History" }))
           .project.id;
-        ticketId = (await client.createTicket(projectId, { title: "Two deliveries" })).ticket.id;
+        const work = await createRouterWork(engine, projectId);
+        ticketId = (await work.create({ title: "Two deliveries" })).id;
         assert.deepEqual(await client.listTicketResults(projectId, ticketId), {
           results: [],
           more: false,
         });
 
-        const firstSend = await client.sendTicket(projectId, ticketId, {
-          content: "deliver A",
-          target: { kind: "start", title: "Deliveries" },
-        });
+        const firstSend = await work.send(
+          ticketId,
+          { kind: "start", title: "Deliveries" },
+          "deliver A",
+        );
         assert.equal(firstSend.ticket.workers[0]?.title, "Deliveries");
         await waitFor(
           async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
@@ -123,10 +132,7 @@ test("Ticket results keep each run addressable during later work, after compacti
         );
         assert.equal((await readFirstResult(client)).result.accepted, false);
 
-        await client.sendTicket(projectId, ticketId, {
-          content: "deliver B",
-          target: { kind: "start", title: "Second delivery" },
-        });
+        await work.send(ticketId, { kind: "start", title: "Second delivery" }, "deliver B");
         await secondRunStarted.promise;
         try {
           const duringSecondRun = await client.listTicketResults(projectId, ticketId);
@@ -188,33 +194,26 @@ test("Ticket results keep each run addressable during later work, after compacti
         );
         const reviewed = await client.getTicket(projectId, ticketId);
         await assert.rejects(
-          client.updateTicket(projectId, ticketId, {
+          work.update(ticketId, {
             status: "done",
             expectedRevision: reviewed.ticket.revision,
             acceptance: { runs: [1] },
           }),
-          (error: unknown) =>
-            error instanceof EeveeApiError &&
-            error.status === 400 &&
-            error.error.code === "invalid_request",
+          { code: "invalid_message" },
         );
-        const completed = await client.updateTicket(projectId, ticketId, {
+        const completed = await work.update(ticketId, {
           status: "done",
           expectedRevision: reviewed.ticket.revision,
           acceptance: { runs: [2] },
         });
-        assert.equal(completed.ticket.status, "done");
-        const otherTicketId = (await client.createTicket(projectId, { title: "Other Ticket" }))
-          .ticket.id;
+        assert.equal(completed.status, "done");
+        assert.equal(completed.acceptance?.by, "router");
+        const otherTicketId = (await work.create({ title: "Other Ticket" })).id;
         await assert.rejects(
           client.getTicketResult(projectId, otherTicketId, 1),
           (error: unknown) => error instanceof EeveeApiError && error.status === 404,
         );
 
-        assert.equal(
-          (await client.compactTicket(projectId, ticketId, firstSend.conversationId)).compacted,
-          true,
-        );
         assert.equal((await readFirstResult(client)).result.text, "Report A");
         firstResult = await readFirstResult(client);
       },
@@ -255,14 +254,12 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
     return fauxAssistantMessage("Router acknowledged.");
   };
   await withTestEngine(
-    async ({ client, url, dir }) => {
+    async ({ client, url, dir, engine }) => {
       const projectId = (await client.createProject({ workspaces: [dir], title: "Reports" }))
         .project.id;
-      const ticketId = (await client.createTicket(projectId, { title: "Filtering" })).ticket.id;
-      await client.sendTicket(projectId, ticketId, {
-        content: "deliver 1",
-        target: { kind: "start", title: "  Deliveries  " },
-      });
+      const work = await createRouterWork(engine, projectId);
+      const ticketId = (await work.create({ title: "Filtering" })).id;
+      await work.send(ticketId, { kind: "start", title: "  Deliveries  " }, "deliver 1");
       await waitFor(
         async () =>
           (await client.getTicket(projectId, ticketId)).ticket.workers[0]?.status === "review",
@@ -272,19 +269,13 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
         (await client.getTicket(projectId, ticketId)).ticket.workers[0]?.title,
         "Deliveries",
       );
-      await client.sendTicket(projectId, ticketId, {
-        content: "deliver 2",
-        target: { kind: "start", title: "Deliveries" },
-      });
+      await work.send(ticketId, { kind: "start", title: "Deliveries" }, "deliver 2");
       await waitFor(
         async () =>
           (await client.getTicket(projectId, ticketId)).ticket.workers[1]?.status === "review",
         "second report",
       );
-      await client.sendTicket(projectId, ticketId, {
-        content: "fail 3",
-        target: { kind: "start", title: "Deliveries" },
-      });
+      await work.send(ticketId, { kind: "start", title: "Deliveries" }, "fail 3");
       await waitFor(
         async () =>
           (await client.getTicket(projectId, ticketId)).ticket.workers.find(
@@ -376,9 +367,10 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
 });
 
 test("Ticket result HTTP queries and run paths reject invalid numbers", async () => {
-  await withTestEngine(async ({ client, url, dir }) => {
+  await withTestEngine(async ({ client, url, dir, engine }) => {
     const projectId = (await client.createProject({ workspaces: [dir] })).project.id;
-    const ticketId = (await client.createTicket(projectId, { title: "Validation" })).ticket.id;
+    const work = await createRouterWork(engine, projectId);
+    const ticketId = (await work.create({ title: "Validation" })).id;
     const base = `${url}/api/projects/${projectId}/tickets/${ticketId}/results`;
 
     for (const [parameter, values] of Object.entries({
@@ -403,25 +395,15 @@ test("Ticket result HTTP queries and run paths reject invalid numbers", async ()
       assert.equal(response.status, 400, `reportsOnly=${value}`);
       assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_query");
     }
-    const send = `${url}/api/projects/${projectId}/tickets/${ticketId}/send`;
-    for (const target of [
-      { kind: "start" },
-      { kind: "start", title: "" },
-      { kind: "start", title: "   " },
-      { kind: "start", title: "x".repeat(121) },
-      { kind: "start", title: "Work", assignment: "Removed" },
-      { kind: "new", title: "Work", assignment: "Removed" },
-      { kind: "continue", conversationId: 1 },
-      { kind: "send", conversationId: 0 },
-    ]) {
-      const response = await fetch(send, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "work", target }),
-      });
-      assert.equal(response.status, 400, JSON.stringify(target));
-      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_request");
-    }
+    const removedSend = await fetch(`${url}/api/projects/${projectId}/tickets/${ticketId}/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: "work",
+        target: { kind: "start", title: "Work" },
+      }),
+    });
+    assert.equal(removedSend.status, 404);
     assert.deepEqual((await client.getTicket(projectId, ticketId)).ticket.workers, []);
     for (const body of [
       { progress: "Overall" },
@@ -433,8 +415,7 @@ test("Ticket result HTTP queries and run paths reject invalid numbers", async ()
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      assert.equal(response.status, 400, JSON.stringify(body));
-      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_request");
+      assert.equal(response.status, 405, JSON.stringify(body));
     }
     const valid = await fetch(`${base}?before=1&limit=100`);
     assert.equal(valid.status, 200);

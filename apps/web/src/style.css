@@ -11,8 +11,7 @@
 @import "./styles/transcript.css";
 @import "./styles/composer.css";
 @import "./styles/today.css";
-@import "./styles/inbox-panel.css";
-@import "./styles/inbox-decision.css";
+@import "./styles/question-decision.css";
 @import "./styles/board-list.css";
 @import "./styles/ticket-tasks.css";
 @import "./styles/ticket-sheet.css";
@@ -187,24 +186,6 @@
   .markdown :is(th, td):first-child { @apply pl-0; }
   .markdown :is(th, td):last-child { @apply pr-0; }
   .board-list { @apply flex-1 px-3.5 py-3; }
-  .ticket-form {
-    @apply mb-2 grid gap-2 rounded-xl border border-line p-2 transition-colors;
-    background: var(--ev-input);
-  }
-  .ticket-form:focus-within {
-    border-color: var(--ev-accent);
-    box-shadow: 0 0 0 3px var(--ev-accent-soft);
-  }
-  .ticket-form[data-expanded="false"] { @apply p-1.5; }
-  .ticket-quick-row { @apply flex items-center gap-1.5; }
-  .ticket-quick-icon { @apply ml-1 size-4 shrink-0 text-subtle; }
-  .ticket-quick-input { @apply min-w-0 grow border-0 bg-transparent px-1 py-1 text-sm shadow-none focus-visible:outline-none; }
-  .ticket-form textarea { @apply resize-y text-sm; }
-  .ticket-form-footer { @apply flex flex-wrap items-center justify-between gap-2 pt-0.5; }
-  .ticket-profile-select {
-    @apply h-8 max-w-44 rounded-lg border border-line bg-surface px-2 text-xs text-ink;
-  }
-  .ticket-form-actions { @apply ml-auto flex items-center gap-1.5; }
   .ticket-row { @apply relative flex items-start gap-1.5 rounded-xl px-1.5 transition-colors; }
   .ticket-row:hover { background: var(--ev-hover); }
   .ticket-row:has(.ticket-open[aria-current="true"]) { background: var(--ev-selected); }
@@ -231,11 +212,6 @@
   .ticket-toggle[data-status="blocked"] { color: var(--ev-warning); }
   .ticket-toggle[data-status="failed"] { color: var(--ev-danger); }
   .ticket-toggle:is([data-status="running"], [data-status="stopping"]) > .ticket-state { animation: ev-spin 1.6s linear infinite; }
-  .ticket-done-hint { @apply hidden; }
-  @media (hover: hover) {
-    .ticket-toggle:not(:disabled):hover > .ticket-state { @apply hidden; }
-    .ticket-toggle:not(:disabled):hover > .ticket-done-hint { @apply block text-accent; }
-  }
   .ticket-row .ticket-toggle { @apply mt-1.5; }
   .ticket-grip { @apply absolute top-2.5 -left-3 h-6 w-3 min-w-3 cursor-grab text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink active:cursor-grabbing; }
   .ticket-grip > svg { @apply size-3.5; }
@@ -369,25 +345,6 @@
   .project-form-footer { @apply flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-canvas px-4 py-3 sm:px-5; }
   .confirm-dialog { @apply w-[min(24rem,calc(100vw-2rem))]; }
   .confirm-dialog p { @apply text-sm text-muted; }
-  .ticket-completion-dialog { @apply w-[min(30rem,calc(100vw-2rem))]; }
-  .ticket-completion-dialog > .dialog-body { @apply pt-1; }
-  .ticket-completion-context { @apply mb-3 grid gap-1 text-sm wrap-anywhere; }
-  .ticket-completion-context summary { @apply cursor-pointer font-medium; }
-  .ticket-completion-context details[open] summary { @apply mb-2; }
-  .ticket-completion-context details > p { @apply mt-1 text-muted; }
-  .ticket-completion-status { @apply text-sm text-muted; }
-  .ticket-completion-dialog .error { @apply mx-0 mt-3 mb-0; }
-  .ticket-completion-evidence { @apply mt-3 grid min-w-0 grid-cols-1 gap-1; }
-  .ticket-completion-evidence > li { @apply min-w-0 wrap-anywhere; }
-  .ticket-completion-evidence .ticket-disclosure { @apply w-fit min-h-6 pl-7; }
-  .ticket-completion-choice { @apply flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 font-normal text-ink transition-colors can-hover-or-open:bg-fill; }
-  .ticket-completion-choice:has(input:checked) { background: var(--ev-selected); }
-  .ticket-completion-choice > input { @apply mt-1; }
-  .ticket-completion-evidence-body { @apply min-w-0 flex-1; }
-  .ticket-completion-evidence-meta { @apply flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted; }
-  .ticket-completion-preview { @apply mt-0.5 line-clamp-2 text-sm leading-5 wrap-anywhere; }
-  .ticket-completion-recheck { @apply mt-3 flex items-start gap-2.5 text-sm font-normal text-muted; }
-  .ticket-completion-recheck > input { @apply mt-0.5; }
   .dialog-actions { @apply mt-5 flex justify-end gap-2; }
   .button.danger { color: var(--ev-danger); }
   .button.danger:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: var(--ev-danger-soft); }

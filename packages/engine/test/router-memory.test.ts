@@ -14,6 +14,7 @@ import { EpisodesDoc, type ProjectHandle } from "@eevee/core";
 import { estimateTokens } from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
 import {
+  createRouterWork,
   lastMessage,
   MODEL_ID,
   messageText,
@@ -120,7 +121,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
     let path = "";
     const direct = `Direct dispatch original\n${"d".repeat(240)}\nDirect tail`;
     const nested = `Nested dispatch original\n${"n".repeat(240)}\nNested tail`;
-    const userOnly = "A user-sent Worker message is not a Router dispatch.";
+    const userOnly = "A directly dispatched Worker message is recorded as a Router dispatch.";
     const failed = "A failed send must not become a dispatch.";
     const recalls: string[] = [];
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
@@ -189,7 +190,8 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
         })
       ).project.id;
       const project = await engine.openProject(projectId);
-      ticketId = (await client.createTicket(projectId, { title: "Long messages" })).ticket.id;
+      const work = await createRouterWork(engine, projectId);
+      ticketId = (await work.create({ title: "Long messages" })).id;
       const storageId = engine.store.getProjectStorageId(projectId);
       assert.ok(storageId);
       path = projectPaths(engine.layout, storageId).memoryIndex;
@@ -205,17 +207,12 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       assert.ok(beforeRebuild.indexOf(direct) < beforeRebuild.indexOf(nested));
       assert.doesNotMatch(beforeRebuild, new RegExp(failed));
 
-      await project.tickets.send(
-        ticketId,
-        { kind: "start", title: "User dispatch" },
-        userOnly,
-        context,
-      );
+      await work.send(ticketId, { kind: "start", title: "User dispatch" }, userOnly);
       await talk(project, "Recall");
-      assert.doesNotMatch(recalls.at(-1) ?? "", new RegExp(userOnly));
+      assert.match(recalls.at(-1) ?? "", new RegExp(userOnly));
       const entries = await project.root.entries({ order: "ascending" }, 200, undefined, context);
       const facts = entries.items.filter((entry) => entry.kind === "eevee.router-dispatch");
-      assert.equal(facts.length, 2);
+      assert.equal(facts.length, 3);
       const data = facts.map(
         (entry) => entry.data as { ticketId: string; text: string; at: number },
       );
@@ -224,6 +221,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
         [
           { ticketId, text: direct },
           { ticketId, text: nested },
+          { ticketId, text: userOnly },
         ],
       );
       assert.ok(facts.every((entry) => entry.model === undefined));

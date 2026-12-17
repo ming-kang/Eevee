@@ -1,22 +1,27 @@
-import type { InboxItem, TicketSummary as Ticket, TicketWorkerProgress } from "@eevee/protocol";
+import type {
+  RouterQuestion,
+  TicketSummary as Ticket,
+  TicketWorkerProgress,
+} from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import { type BoardOrder, sortDoneTickets, sortOpenTickets } from "./board-order.ts";
-import { inboxSubject } from "./inbox-index.ts";
 import { plainText } from "./markdown-text.ts";
 
 const RECENT_DELIVERY_LIMIT = 5;
+const QUESTION_SUBJECT_CHARACTERS = 160;
 
 export type BoardListAction =
-  | { readonly kind: "inbox"; readonly item: InboxItem }
+  | { readonly kind: "question"; readonly id: string }
   | { readonly kind: "services" }
-  | { readonly kind: "report"; readonly run: number }
+  | { readonly kind: "delivery"; readonly revision: number; readonly artifactId?: string }
   | { readonly kind: "link"; readonly href: string };
 
 export type BoardListMessage =
-  | { readonly kind: "inbox"; readonly text: string }
+  | { readonly kind: "question"; readonly text: string }
   | { readonly kind: "acceptance"; readonly text?: string }
   | {
       readonly kind: "worker";
+      readonly phase?: TicketWorkerProgress["phase"];
       readonly title: string;
       readonly progress?: string;
       readonly more: number;
@@ -48,22 +53,29 @@ export function boardTicketGroups(
   };
 }
 
-function inboxPriority(item: InboxItem): number {
-  if (item.kind === "failure") return 0;
-  if (item.kind === "question") return 1;
-  return 2;
-}
-
-function pendingBoardInbox(ticketId: string, inbox: readonly InboxItem[]): InboxItem | undefined {
-  return inbox
-    .filter((item) => item.ticketId === ticketId && item.status === "pending")
+function pendingBoardQuestion(
+  ticketId: string,
+  questions: readonly RouterQuestion[],
+): RouterQuestion | undefined {
+  return questions
+    .filter((question) => question.ticketId === ticketId && question.status === "pending")
     .sort(
       (left, right) =>
-        inboxPriority(left) - inboxPriority(right) ||
         right.updatedAt - left.updatedAt ||
         right.createdAt - left.createdAt ||
         left.id.localeCompare(right.id),
     )[0];
+}
+
+function questionSubject(question: RouterQuestion): string {
+  const subject = plainText(question.items[0]?.question ?? "") || "—";
+  const characters = Array.from(subject);
+  return characters.length <= QUESTION_SUBJECT_CHARACTERS
+    ? subject
+    : `${characters
+        .slice(0, QUESTION_SUBJECT_CHARACTERS - 1)
+        .join("")
+        .trimEnd()}…`;
 }
 
 const HTTP_URL = /https?:\/\/[^\s<>"'`“”‘’，。；：！？、]+/giu;
@@ -119,20 +131,21 @@ function withServiceAndLinkActions(ticket: Ticket, href: string | undefined): Bo
   return actions;
 }
 
-export function boardListContent(ticket: Ticket, inbox: readonly InboxItem[]): BoardListContent {
-  const pending = pendingBoardInbox(ticket.id, inbox);
+export function boardListContent(
+  ticket: Ticket,
+  questions: readonly RouterQuestion[],
+): BoardListContent {
+  const pending = pendingBoardQuestion(ticket.id, questions);
   if (pending) {
     return {
-      message: { kind: "inbox", text: inboxSubject(pending) },
-      actions: [{ kind: "inbox", item: pending }],
+      message: { kind: "question", text: questionSubject(pending) },
+      actions: [{ kind: "question", id: pending.id }],
     };
   }
 
   const acceptance = ticket.status === "done" ? ticket.acceptance : undefined;
   if (acceptance) {
-    const actions: BoardListAction[] = [];
-    const run = acceptance.runs[0];
-    if (run !== undefined) actions.push({ kind: "report", run });
+    const actions: BoardListAction[] = [{ kind: "delivery", revision: acceptance.revision }];
     const href = outcomeHttpUrl(acceptance.conclusion);
     if (href) actions.push({ kind: "link", href });
     return {
@@ -154,6 +167,7 @@ export function boardListContent(ticket: Ticket, inbox: readonly InboxItem[]): B
       message: {
         kind: "worker",
         title: worker.title.trim(),
+        ...(worker.phase && { phase: worker.phase }),
         progress: worker.progress?.trim() || undefined,
         more: Math.max(0, (ticket.workerProgress?.length ?? 1) - 1),
       },
@@ -191,8 +205,15 @@ export function boardListActionSelection(
   action: BoardListAction,
 ): BoardSelection | undefined {
   if (action.kind === "services") return { kind: "ticket", id: ticketId, services: true };
-  if (action.kind === "report") {
-    return { kind: "ticket", id: ticketId, resultFocus: { run: action.run } };
+  if (action.kind === "delivery") {
+    return {
+      kind: "ticket",
+      id: ticketId,
+      delivery: {
+        revision: action.revision,
+        ...(action.artifactId && { artifactId: action.artifactId }),
+      },
+    };
   }
   return undefined;
 }

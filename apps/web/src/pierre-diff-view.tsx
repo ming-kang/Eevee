@@ -17,12 +17,23 @@ import {
   type WorkerPoolOptions,
 } from "@pierre/diffs/react";
 import { Check, Columns2, Copy, Quote, Rows2, UnfoldVertical, WrapText, X } from "lucide-react";
-import { type CSSProperties, memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   diffQuotePath,
   type ExtractedLineSelection,
   extractSelectedDiffLines,
   extractSelectedFileLines,
+  type FileFocus,
+  fileFocusMatchesPaths,
+  resolveDiffFileFocus,
 } from "./document-quote.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -33,7 +44,7 @@ import {
   readPatchSections,
   serializeFilePatch,
 } from "./pierre-preview.ts";
-import { anchoredQuote, type QuoteAnchor } from "./quote.ts";
+import type { Quote as QuoteAction, QuoteAnchor } from "./quote.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { useTheme } from "./theme.ts";
 import { useCopyFeedback } from "./ui.tsx";
@@ -141,6 +152,22 @@ function formatLineBadge(start: number, end: number): string {
   return start === end ? `L${start}` : `L${start}–L${end}`;
 }
 
+function scrollPierreLine(root: HTMLElement | null, line: number) {
+  if (!root || typeof requestAnimationFrame === "undefined") return;
+  let attempts = 0;
+  const attempt = () => {
+    for (const host of root.querySelectorAll("diffs-container")) {
+      const element = host.shadowRoot?.querySelector(`[data-line="${line}"]`);
+      if (element) {
+        element.scrollIntoView({ block: "nearest" });
+        return;
+      }
+    }
+    if (++attempts < 10) requestAnimationFrame(attempt);
+  };
+  requestAnimationFrame(attempt);
+}
+
 function CopyButton({
   label,
   successToast,
@@ -176,7 +203,7 @@ function QuotePill({
 }: {
   anchor: FileAnchor;
   selection: ExtractedLineSelection;
-  quote: (text: string) => void;
+  quote: QuoteAction;
   clear: () => void;
 }) {
   const { t } = useI18n();
@@ -187,12 +214,7 @@ function QuotePill({
         type="button"
         className="pierre-quote-btn"
         onClick={() => {
-          quote(
-            anchoredQuote(
-              { ...anchor, start: selection.start, end: selection.end },
-              selection.text,
-            ),
-          );
+          quote(selection.text, { ...anchor, start: selection.start, end: selection.end });
           clear();
         }}
       >
@@ -219,11 +241,13 @@ export const PierreDiffView = memo(function PierreDiffView({
   data,
   quotePath,
   quote,
+  focus,
 }: {
   projectId: string;
   data: WorkspaceGitDiffResponse;
   quotePath: string;
-  quote?: (text: string) => void;
+  quote?: QuoteAction;
+  focus?: FileFocus;
 }) {
   const { t } = useI18n();
   const { scheme } = useTheme();
@@ -231,8 +255,13 @@ export const PierreDiffView = memo(function PierreDiffView({
   const [wrap, setWrap] = useState(false);
   const [expandAll, setExpandAll] = useState(false);
   const [selection, setSelection] = useState<{ range: SelectedLineRange; patch?: string }>();
+  const scopeRef = useRef<HTMLDivElement>(null);
+  const appliedFocus = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (data) setSelection(undefined);
+    if (data) {
+      setSelection(undefined);
+      appliedFocus.current = undefined;
+    }
   }, [data]);
 
   const { workspace, relPath, prevRelPath, oldContent, newContent, status, diff } = data;
@@ -322,6 +351,32 @@ export const PierreDiffView = memo(function PierreDiffView({
       : quoteRelPath,
     ...(oldSide ? { revision: "HEAD" } : {}),
   };
+  const focusResolution = useMemo(
+    () => (focus ? resolveDiffFileFocus(data, focus) : undefined),
+    [data, focus],
+  );
+  useEffect(() => {
+    if (!focus || !focusResolution || focusResolution.kind !== "match") return;
+    const key = `${focus.workspace}:${focus.path}:${focusResolution.side}:${focusResolution.start}-${focusResolution.end}:${relPath}`;
+    if (appliedFocus.current === key) return;
+    appliedFocus.current = key;
+    const range: SelectedLineRange = {
+      start: focusResolution.start,
+      side: focusResolution.side,
+      end: focusResolution.end,
+      endSide: focusResolution.side,
+    };
+    if (diffInput) {
+      setSelection({ range });
+    } else {
+      const section = patchFiles.find(({ file }) =>
+        fileFocusMatchesPaths(focus.path, [file.name, file.prevName ?? ""]),
+      );
+      if (section) setSelection({ range, patch: section.file.cacheKey });
+    }
+    setExpandAll(true);
+    scrollPierreLine(scopeRef.current, focusResolution.start);
+  }, [diffInput, focus, focusResolution, patchFiles, relPath]);
   const hostStyle = useMemo<CSSProperties>(() => ({ colorScheme: scheme }), [scheme]);
   const modeChange = diff.includes("\nold mode ") && diff.includes("\nnew mode ");
   const hasEmptyContents =
@@ -335,125 +390,133 @@ export const PierreDiffView = memo(function PierreDiffView({
 
   return (
     <PierreWorkerScope>
-      <div className="pierre-diff-toolbar">
-        <fieldset className="pierre-diff-segment" aria-label={t("Diff layout")}>
-          <button
-            type="button"
-            className="tab"
-            aria-pressed={diffStyle === "unified"}
-            onClick={() => setMode("unified")}
-          >
-            <Rows2 aria-hidden="true" /> <span>{t("Unified")}</span>
-          </button>
-          <button
-            type="button"
-            className="tab"
-            aria-pressed={diffStyle === "split"}
-            onClick={() => setMode("split")}
-          >
-            <Columns2 aria-hidden="true" /> <span>{t("Split")}</span>
-          </button>
-        </fieldset>
-        {prevRelPath && (
-          <span className="pierre-diff-rename truncate" title={`${prevRelPath} → ${relPath}`}>
-            {prevRelPath} → {relPath}
-          </span>
-        )}
-        {lineCounts.additions + lineCounts.deletions > 0 && (
-          <span className="pierre-diff-stat">
-            <span data-added>+{lineCounts.additions}</span>{" "}
-            <span data-removed>−{lineCounts.deletions}</span>
-          </span>
-        )}
-        <div className="pierre-diff-actions">
-          {quote && extracted && (
-            <QuotePill
-              anchor={anchor}
-              selection={extracted}
-              quote={quote}
-              clear={() => setSelection(undefined)}
-            />
+      <div ref={scopeRef} style={{ display: "contents" }}>
+        <div className="pierre-diff-toolbar">
+          <fieldset className="pierre-diff-segment" aria-label={t("Diff layout")}>
+            <button
+              type="button"
+              className="tab"
+              aria-pressed={diffStyle === "unified"}
+              onClick={() => setMode("unified")}
+            >
+              <Rows2 aria-hidden="true" /> <span>{t("Unified")}</span>
+            </button>
+            <button
+              type="button"
+              className="tab"
+              aria-pressed={diffStyle === "split"}
+              onClick={() => setMode("split")}
+            >
+              <Columns2 aria-hidden="true" /> <span>{t("Split")}</span>
+            </button>
+          </fieldset>
+          {prevRelPath && (
+            <span className="pierre-diff-rename truncate" title={`${prevRelPath} → ${relPath}`}>
+              {prevRelPath} → {relPath}
+            </span>
           )}
-          {(fileDiff || patchFiles.length > 0) && (
-            <CopyButton
-              label="Copy"
-              successToast="Copied"
-              getText={() => (fileDiff ? serializeFilePatch(fileDiff) : diff)}
-            />
+          {lineCounts.additions + lineCounts.deletions > 0 && (
+            <span className="pierre-diff-stat">
+              <span data-added>+{lineCounts.additions}</span>{" "}
+              <span data-removed>−{lineCounts.deletions}</span>
+            </span>
           )}
-          {diffInput && (
+          <div className="pierre-diff-actions">
+            {quote && extracted && (
+              <QuotePill
+                anchor={anchor}
+                selection={extracted}
+                quote={quote}
+                clear={() => setSelection(undefined)}
+              />
+            )}
+            {(fileDiff || patchFiles.length > 0) && (
+              <CopyButton
+                label="Copy"
+                successToast="Copied"
+                getText={() => (fileDiff ? serializeFilePatch(fileDiff) : diff)}
+              />
+            )}
+            {diffInput && (
+              <button
+                type="button"
+                className="icon"
+                aria-label={t("Expand unchanged lines")}
+                title={t("Expand unchanged lines")}
+                aria-pressed={expandAll}
+                onClick={() => setExpandAll((current) => !current)}
+              >
+                <UnfoldVertical />
+              </button>
+            )}
             <button
               type="button"
               className="icon"
-              aria-label={t("Expand unchanged lines")}
-              title={t("Expand unchanged lines")}
-              aria-pressed={expandAll}
-              onClick={() => setExpandAll((current) => !current)}
+              aria-label={t("Wrap lines")}
+              title={t("Wrap lines")}
+              aria-pressed={wrap}
+              onClick={() => setWrap((current) => !current)}
             >
-              <UnfoldVertical />
+              <WrapText />
             </button>
-          )}
-          <button
-            type="button"
-            className="icon"
-            aria-label={t("Wrap lines")}
-            title={t("Wrap lines")}
-            aria-pressed={wrap}
-            onClick={() => setWrap((current) => !current)}
-          >
-            <WrapText />
-          </button>
+          </div>
         </div>
-      </div>
-      {data.truncated && !diffInput && (
-        <div className="file-diff-banner">{t("Diff truncated at 512 KiB.")}</div>
-      )}
-      {fileDiff || patchFiles.length ? (
-        <Virtualizer className="pierre-diff-scroll scroll" style={hostStyle}>
-          {fileDiff ? (
-            <FileDiff
-              fileDiff={fileDiff}
-              options={options}
-              selectedLines={selection?.range ?? null}
-              style={hostStyle}
-            />
-          ) : (
-            patchFiles.map(({ file, raw }) => (
+        {data.truncated && !diffInput && (
+          <div className="file-diff-banner">{t("Diff truncated at 512 KiB.")}</div>
+        )}
+        {(focusResolution?.kind === "changed" || focusResolution?.kind === "unavailable") && (
+          <div className="file-diff-banner" role="status">
+            {t("Quoted source is unavailable")}
+          </div>
+        )}
+        {fileDiff || patchFiles.length ? (
+          <Virtualizer className="pierre-diff-scroll scroll" style={hostStyle}>
+            {fileDiff ? (
               <FileDiff
-                key={file.cacheKey}
-                fileDiff={file}
-                options={{
-                  ...options,
-                  disableFileHeader: patchFiles.length === 1,
-                  enableLineSelection: Boolean(quote && raw),
-                  onLineSelected:
-                    quote && raw
-                      ? (range) => setSelection(range ? { range, patch: file.cacheKey } : undefined)
-                      : undefined,
-                }}
-                selectedLines={
-                  selection?.patch === file.cacheKey ? (selection?.range ?? null) : null
-                }
+                fileDiff={fileDiff}
+                options={options}
+                selectedLines={selection?.range ?? null}
                 style={hostStyle}
               />
-            ))
-          )}
-        </Virtualizer>
-      ) : (
-        <div className="file-diff-banner" role="status">
-          {t(
-            modeChange
-              ? "File mode changed; no line changes."
-              : data.truncated
-                ? "Diff content is unavailable."
-                : hasEmptyContents || patchSections.length
-                  ? "No line changes in this diff."
-                  : status
-                    ? "Diff content is unavailable."
-                    : "No changes.",
-          )}
-        </div>
-      )}
+            ) : (
+              patchFiles.map(({ file, raw }) => (
+                <FileDiff
+                  key={file.cacheKey}
+                  fileDiff={file}
+                  options={{
+                    ...options,
+                    disableFileHeader: patchFiles.length === 1,
+                    enableLineSelection: Boolean(quote && raw),
+                    onLineSelected:
+                      quote && raw
+                        ? (range) =>
+                            setSelection(range ? { range, patch: file.cacheKey } : undefined)
+                        : undefined,
+                  }}
+                  selectedLines={
+                    selection?.patch === file.cacheKey ? (selection?.range ?? null) : null
+                  }
+                  style={hostStyle}
+                />
+              ))
+            )}
+          </Virtualizer>
+        ) : (
+          <div className="file-diff-banner" role="status">
+            {t(
+              modeChange
+                ? "File mode changed; no line changes."
+                : data.truncated
+                  ? "Diff content is unavailable."
+                  : hasEmptyContents || patchSections.length
+                    ? "No line changes in this diff."
+                    : status
+                      ? "Diff content is unavailable."
+                      : "No changes.",
+            )}
+          </div>
+        )}
+      </div>
     </PierreWorkerScope>
   );
 });
@@ -466,6 +529,7 @@ export const PierreCodeView = memo(function PierreCodeView({
   content,
   quotePath,
   quote,
+  focusRange,
 }: {
   projectId: string;
   workspace: number;
@@ -473,12 +537,15 @@ export const PierreCodeView = memo(function PierreCodeView({
   name: string;
   content: string;
   quotePath: string;
-  quote?: (text: string) => void;
+  quote?: QuoteAction;
+  focusRange?: { start: number; end: number };
 }) {
   const { scheme } = useTheme();
   const { t } = useI18n();
   const [wrap, setWrap] = useState(false);
   const [selectedLines, setSelectedLines] = useState<SelectedLineRange | null>(null);
+  const scopeRef = useRef<HTMLDivElement>(null);
+  const appliedFocus = useRef<string | undefined>(undefined);
 
   const file = useMemo<FileContents>(
     () => ({
@@ -491,6 +558,16 @@ export const PierreCodeView = memo(function PierreCodeView({
   useEffect(() => {
     if (file) setSelectedLines(null);
   }, [file]);
+  const focusStart = focusRange?.start;
+  const focusEnd = focusRange?.end;
+  useEffect(() => {
+    if (focusStart === undefined || focusEnd === undefined) return;
+    const key = `${file.cacheKey}:${focusStart}-${focusEnd}`;
+    if (appliedFocus.current === key) return;
+    appliedFocus.current = key;
+    setSelectedLines({ start: focusStart, end: focusEnd });
+    scrollPierreLine(scopeRef.current, focusStart);
+  }, [file.cacheKey, focusEnd, focusStart]);
 
   const options = useMemo<FileOptions<undefined, undefined>>(
     () => ({
@@ -513,7 +590,7 @@ export const PierreCodeView = memo(function PierreCodeView({
 
   return (
     <PierreWorkerScope>
-      <div className="pierre-code-shell" data-pierre-code="">
+      <div className="pierre-code-shell" data-pierre-code="" ref={scopeRef}>
         <div className="pierre-diff-toolbar">
           <div className="pierre-diff-actions">
             {quote && extracted && (

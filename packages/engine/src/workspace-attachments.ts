@@ -181,11 +181,12 @@ function toContentPart(input: {
 
 export async function buildUserMessageContent(options: {
   readonly text: string;
+  readonly annotations?: string;
   readonly attachments?: readonly MessageAttachment[];
   readonly workspaces: readonly string[];
 }): Promise<UserInput> {
   const attachments = options.attachments ?? [];
-  if (options.text.trim().length === 0 && attachments.length === 0) {
+  if (!options.annotations && options.text.trim().length === 0 && attachments.length === 0) {
     throw new EngineError(400, "invalid_request", "Message must include text or attachments");
   }
   if (attachments.length > MAX_MESSAGE_ATTACHMENTS) {
@@ -267,7 +268,8 @@ export async function buildUserMessageContent(options: {
     parts.push(...(await Promise.all(mentionReads)));
   }
 
-  if (parts.length === 0) return options.text;
+  if (parts.length === 0) return [options.annotations, options.text].filter(Boolean).join("\n\n");
+  if (options.annotations) parts.unshift({ type: "text", text: options.annotations });
   if (options.text !== "") {
     parts.push({ type: "text", text: options.text });
   }

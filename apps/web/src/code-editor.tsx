@@ -124,6 +124,7 @@ export default function CodeEditor({
   label,
   disabled,
   hint = "",
+  reveal,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -132,6 +133,7 @@ export default function CodeEditor({
   label: string;
   disabled: boolean;
   hint?: string;
+  reveal?: { start: number; end: number };
 }) {
   const { locale } = useI18n();
   const parent = useRef<HTMLDivElement>(null);
@@ -231,5 +233,20 @@ export default function CodeEditor({
       ]),
     });
   }, [disabled]);
+  const revealStart = reveal?.start;
+  const revealEnd = reveal?.end;
+  useEffect(() => {
+    const instance = view.current;
+    if (!instance || revealStart === undefined || revealEnd === undefined) return;
+    const doc = instance.state.doc;
+    const start = Math.max(1, Math.min(doc.lines, Math.min(revealStart, revealEnd)));
+    const end = Math.max(start, Math.min(doc.lines, Math.max(revealStart, revealEnd)));
+    const from = doc.line(start).from;
+    const to = doc.line(end).to;
+    instance.dispatch({
+      selection: { anchor: from, head: to },
+      effects: EditorView.scrollIntoView(from, { y: "center" }),
+    });
+  }, [revealStart, revealEnd]);
   return <div className="document-editor" ref={parent} />;
 }

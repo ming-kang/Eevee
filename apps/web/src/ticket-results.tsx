@@ -1,9 +1,8 @@
-import {
-  type EeveeEvent,
-  formatReportId,
-  type TicketResult,
-  type TicketResultSummary,
-  type TicketResultsResponse,
+import type {
+  EeveeEvent,
+  TicketResult,
+  TicketResultSummary,
+  TicketResultsResponse,
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import { ChevronRight } from "lucide-react";
@@ -12,19 +11,18 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { api, errorMessage, useQuery } from "./api.ts";
-import type { BoardSelection, TicketPanel } from "./board.ts";
+import type { TicketPanel } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey, Translate } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
 import { useNow, useProjectSignal } from "./project-events.tsx";
 import { relativeTime } from "./project-events-core.ts";
+import type { Quote } from "./quote.ts";
 import {
   applyReportDescription,
   earlierSpecVersion,
@@ -43,7 +41,9 @@ import { ErrorLine } from "./ui.tsx";
 export const ReportActions = createContext<
   | {
       open: (panel: TicketPanel) => void;
-      quote: (text: string) => void;
+      quote: Quote;
+      report: (run: number) => void;
+      file: (path: string, at: number) => void;
     }
   | undefined
 >(undefined);
@@ -152,61 +152,31 @@ function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: 
   };
 }
 
-export function TicketResultDisclosure({
-  projectId,
-  ticketId,
+export function TicketResultLink({
   run,
   label,
   at,
-  focus,
   now,
-  currentSpecVersion,
 }: {
-  projectId: string;
-  ticketId: string;
   run: number;
   label: string;
   at?: number;
-  focus?: BoardSelection["resultFocus"];
   now: number;
-  currentSpecVersion: number;
 }) {
   const { locale } = useI18n();
-  const [open, setOpen] = useState(!!focus);
-  const trigger = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (!focus) return;
-    setOpen(true);
-    trigger.current?.focus({ preventScroll: true });
-    trigger.current?.scrollIntoView({ block: "start" });
-  }, [focus]);
-  const id = useId();
+  const actions = useContext(ReportActions);
   return (
-    <>
-      <button
-        type="button"
-        ref={trigger}
-        className="timeline-item ticket-disclosure"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <ChevronRight aria-hidden="true" />
-        <span className="timeline-label" title={label}>
-          {label}
-        </span>
-        {at !== undefined && <ResultTime at={at} now={now} locale={locale} />}
-      </button>
-      {open && (
-        <TicketResultDetails
-          id={id}
-          projectId={projectId}
-          ticketId={ticketId}
-          run={run}
-          currentSpecVersion={currentSpecVersion}
-        />
-      )}
-    </>
+    <button
+      type="button"
+      className="timeline-item ticket-disclosure"
+      onClick={() => actions?.report(run)}
+    >
+      <ChevronRight aria-hidden="true" />
+      <span className="timeline-label" title={label}>
+        {label}
+      </span>
+      {at !== undefined && <ResultTime at={at} now={now} locale={locale} />}
+    </button>
   );
 }
 
@@ -316,7 +286,12 @@ export function TicketResultDetails({
             result.text.trim() ? (
               <div className="ticket-result-body">
                 <Markdown source={result.text} />
-                <AssistantFooter text={result.text} quote={actions?.quote} />
+                <AssistantFooter
+                  text={result.text}
+                  quote={
+                    actions && ((text) => actions.quote(text, { kind: "report", ticketId, run }))
+                  }
+                />
               </div>
             ) : (
               <p className="ticket-result-unavailable">{t("The report for this run is empty.")}</p>
@@ -344,7 +319,13 @@ export function TicketResultDetails({
               <ul>
                 {result.editedPaths.map((path) => (
                   <li key={path}>
-                    <code>{path}</code>
+                    <button
+                      type="button"
+                      className="ticket-link"
+                      onClick={() => actions?.file(path, result.at)}
+                    >
+                      <code>{path}</code>
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -374,16 +355,12 @@ export function TicketResultHistory({
   projectId,
   ticketId,
   events,
-  focus,
   now,
-  currentSpecVersion,
 }: {
   projectId: string;
   ticketId: string;
   events?: readonly EeveeEvent[];
-  focus?: BoardSelection["resultFocus"];
   now: number;
-  currentSpecVersion: number;
 }) {
   const { t } = useI18n();
   const index = useTicketResultIndex(projectId, ticketId, events === undefined);
@@ -392,50 +369,34 @@ export function TicketResultHistory({
     () => (events ? ticketResultsOutsideTimeline(index.results, events) : index.results),
     [index.results, events],
   );
-  if (!visible.length && !focus && !index.more && !index.error) return null;
-  const linked = focus && visible.find((result) => result.run === focus.run);
+  if (!visible.length && !index.busy && !index.more && !index.error)
+    return <p className="ticket-result-loading">{t("No reports yet.")}</p>;
   return (
     <section className="ticket-result-history" aria-label={heading}>
       <h3>{heading}</h3>
       <ErrorLine message={index.error} />
-      {(focus || visible.length > 0) && (
+      {index.busy && !visible.length && (
+        <p className="ticket-result-loading">{t("Loading reports…")}</p>
+      )}
+      {visible.length > 0 && (
         <ol className="ticket-result-history-list">
-          {focus && (
-            <li key={focus.run}>
-              <TicketResultDisclosure
-                projectId={projectId}
-                ticketId={ticketId}
-                run={focus.run}
-                focus={focus}
-                label={linked ? reportLabel(linked, t) : formatReportId(focus.run)}
-                at={linked?.at}
+          {visible.map((result) => (
+            <li
+              key={result.run}
+              data-tone={
+                result.outcome === "failed" || result.outcome === "blocked"
+                  ? result.outcome
+                  : undefined
+              }
+            >
+              <TicketResultLink
+                run={result.run}
+                label={events ? historyLabel(result, t) : reportLabel(result, t)}
+                at={result.at}
                 now={now}
-                currentSpecVersion={currentSpecVersion}
               />
             </li>
-          )}
-          {visible
-            .filter((result) => result.run !== focus?.run)
-            .map((result) => (
-              <li
-                key={result.run}
-                data-tone={
-                  result.outcome === "failed" || result.outcome === "blocked"
-                    ? result.outcome
-                    : undefined
-                }
-              >
-                <TicketResultDisclosure
-                  projectId={projectId}
-                  ticketId={ticketId}
-                  run={result.run}
-                  label={events ? historyLabel(result, t) : reportLabel(result, t)}
-                  at={result.at}
-                  now={now}
-                  currentSpecVersion={currentSpecVersion}
-                />
-              </li>
-            ))}
+          ))}
         </ol>
       )}
       {(index.more || index.error) && (
@@ -452,12 +413,7 @@ export function TicketResultHistory({
   );
 }
 
-export function TicketReports(props: {
-  focus?: BoardSelection["resultFocus"];
-  projectId: string;
-  ticketId: string;
-  currentSpecVersion: number;
-}) {
+export function TicketReports(props: { projectId: string; ticketId: string }) {
   const now = useNow(30_000);
   return <TicketResultHistory key={`${props.projectId}:${props.ticketId}`} {...props} now={now} />;
 }

@@ -1,21 +1,14 @@
 import type { DeleteRequest } from "../schemas/common.ts";
-import {
-  type CompactConversationRequest,
-  CompactConversationResponseSchema,
-  type ListEntriesResponse,
-  type SendTicketRequest,
-} from "../schemas/conversation.ts";
+import type { ListEntriesResponse } from "../schemas/conversation.ts";
 import { TicketEventsResponseSchema } from "../schemas/events.ts";
 import {
-  type CreateTicketRequest,
   DeleteTicketResponseSchema,
   ListTicketsResponseSchema,
-  SendTicketResponseSchema,
+  type StopTicketRequest,
   TicketAcceptancesResponseSchema,
   TicketResponseSchema,
   TicketResultResponseSchema,
   TicketResultsResponseSchema,
-  type UpdateTicketRequest,
 } from "../schemas/ticket.ts";
 import {
   type ConversationStreamEvent,
@@ -37,34 +30,12 @@ export function createTicketsClient(transport: HttpTransport) {
       transport.get(base(projectId), ListTicketsResponseSchema, signal),
     getTicket: (projectId: string, ticketId: string, signal?: AbortSignal) =>
       transport.get(path(projectId, ticketId), TicketResponseSchema, signal),
-    createTicket: (projectId: string, input: CreateTicketRequest, signal?: AbortSignal) =>
-      transport.post(base(projectId), TicketResponseSchema, input, signal),
-    updateTicket: (
+    stopTicket: (
       projectId: string,
       ticketId: string,
-      input: UpdateTicketRequest,
+      input: StopTicketRequest,
       signal?: AbortSignal,
-    ) => transport.patch(path(projectId, ticketId), TicketResponseSchema, input, signal),
-    sendTicket: (
-      projectId: string,
-      ticketId: string,
-      input: SendTicketRequest,
-      signal?: AbortSignal,
-    ) =>
-      transport.post(`${path(projectId, ticketId)}/send`, SendTicketResponseSchema, input, signal),
-    compactTicket: (
-      projectId: string,
-      ticketId: string,
-      conversationId: number,
-      input?: CompactConversationRequest,
-      signal?: AbortSignal,
-    ) =>
-      transport.post(
-        `${workerPath(projectId, ticketId, conversationId)}/compact`,
-        CompactConversationResponseSchema,
-        input,
-        signal,
-      ),
+    ) => transport.post(`${path(projectId, ticketId)}/stop`, TicketResponseSchema, input, signal),
     deleteTicket: (
       projectId: string,
       ticketId: string,

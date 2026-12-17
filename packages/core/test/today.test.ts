@@ -3,7 +3,7 @@ import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { EditTodayRequest, EeveeEvent } from "@eevee/protocol";
 import { TodayDoc } from "../src/docs.ts";
-import { openTestProject, waitFor } from "./project-fixture.ts";
+import { openTestProject, routerCreateTicket, waitFor } from "./project-fixture.ts";
 
 const source = "2026-12-15";
 const destination = "2026-12-16";
@@ -94,7 +94,7 @@ test("remapping colliding IDs keeps destination parents distinct from moved desc
 
 test("a move changes both days and announces only mentions newly present on the destination", async (t) => {
   const project = await setup(t);
-  const { id } = await project.tickets.create({ title: "Release" });
+  const { id } = await routerCreateTicket(project, { title: "Release" });
   const seen: EeveeEvent[] = [];
   t.after(project.subscribeEvents({ event: (event) => seen.push(event) }));
   const original = await project.today.edit(source, { text: `Child @${id} @${id}` });

@@ -8,7 +8,13 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { type ConversationId, InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
-import { applyEvent, type EeveeEvent, parseNoticeData, stateWithoutRouter } from "@eevee/protocol";
+import {
+  applyEvent,
+  type EeveeEvent,
+  parseNoticeData,
+  stateWithoutRouter,
+  type UpdateTicketRequest,
+} from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
 import { DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { RouterOutboxDoc } from "../src/events.ts";
@@ -22,6 +28,9 @@ import {
   messageText,
   openTestProject,
   reviewReport,
+  routerCreateTicket,
+  routerSendTicket,
+  routerUpdateTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -207,7 +216,7 @@ test("Router anchors only the first user message of each local calendar day", as
   }
 });
 
-test("only stopping a Ticket withdraws earlier reviews and undelivered reports", async () => {
+test("only stopping a Ticket withdraws earlier questions and undelivered reports", async () => {
   const releaseRouter = Promise.withResolvers<void>();
   const routerEntered = Promise.withResolvers<void>();
   const releaseWorker = Promise.withResolvers<void>();
@@ -236,16 +245,15 @@ test("only stopping a Ticket withdraws earlier reviews and undelivered reports",
     const stop = await startTicket(project, { title: "Stop", prompt: "initial stop worker" });
     const keep = await startTicket(project, { title: "Keep", prompt: "unrelated worker" });
     await waitFor(() => isProjectQuiet(project), "initial reports delivered");
-    await project.tickets.send(stop.id, { kind: "start", title: "Held" }, "hold worker");
+    await routerSendTicket(project, stop.id, { kind: "start", title: "Held" }, "hold worker");
     await workerEntered.promise;
     await project.router.send("hold router");
     await routerEntered.promise;
-    const reviews = await Promise.all(
+    const questions = await Promise.all(
       [followUp, stop, keep].map((ticket) =>
-        project.inbox.create({
-          kind: "review",
+        project.questions.create({
           ticketId: ticket.id,
-          summary: `Review ${ticket.id}`,
+          items: [{ question: `Review ${ticket.id}?` }],
         }),
       ),
     );
@@ -290,14 +298,15 @@ test("only stopping a Ticket withdraws earlier reviews and undelivered reports",
       [batchId, stopId],
     );
 
-    await project.tickets.send(
+    await routerSendTicket(
+      project,
       followUp.id,
       { kind: "start", title: "Follow-up" },
       "check the earlier result",
     );
     assert.equal(
       (
-        await project.tickets.update(stop.id, {
+        await project.tickets.stop(stop.id, {
           status: "stopped",
           allWorkers: true,
         })
@@ -305,10 +314,10 @@ test("only stopping a Ticket withdraws earlier reviews and undelivered reports",
       "stopping",
     );
 
-    const inbox = await project.inbox.list();
+    const questionsAfter = await project.questions.list();
     assert.deepEqual(
-      reviews.map((review) => inbox.find((item) => item.id === review.id)?.status),
-      ["pending", "dismissed", "pending"],
+      questions.map((question) => questionsAfter.find((item) => item.id === question.id)?.status),
+      ["pending", "withdrawn", "pending"],
     );
     const remaining = await project.harness.snapshot(InboxDoc, project.root.id, BACKGROUND_CONTEXT);
     assert.ok(remaining);
@@ -324,9 +333,9 @@ test("only stopping a Ticket withdraws earlier reviews and undelivered reports",
       .map(messageText)
       .join("\n");
     assert.match(reportTranscript, /keep this report/);
-    const oldReview = inbox.find((item) => item.ticketId === followUp.id);
-    assert.ok(oldReview?.payload.kind === "review");
-    assert.equal(oldReview.payload.reportRun, undefined);
+    const oldQuestion = questionsAfter.find((item) => item.ticketId === followUp.id);
+    assert.equal(oldQuestion?.items[0]?.question, `Review ${followUp.id}?`);
+    assert.equal(oldQuestion?.answers, undefined);
     const historical = await project.tickets.result(followUp.id, 1);
     assert.equal(historical.run, 1);
     assert.equal(historical.text, "Acknowledged.");
@@ -386,41 +395,43 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
   });
   const project = fixture.project;
   try {
-    const manual = await project.tickets.create({
+    const outline = await routerCreateTicket(project, {
       title: "Draft outline",
       body: "Collect citations from both directories",
     });
-    assert.equal(manual.status, "draft");
-    assert.deepEqual(manual.workers, []);
+    assert.equal(outline.status, "draft");
+    assert.deepEqual(outline.workers, []);
     assert.equal((await project.tickets.list()).length, 1);
 
-    const { ticket: sent } = await project.tickets.send(
-      manual.id,
-      { kind: "start", title: manual.title },
+    const { ticket: sent } = await routerSendTicket(
+      project,
+      outline.id,
+      { kind: "start", title: outline.title },
       "Check one more thing",
     );
     assert.equal(sent.status, "running");
     assert.ok(sent.workers[0]);
     await waitFor(
-      async () => (await project.tickets.get(manual.id)).status === "review",
+      async () => (await project.tickets.get(outline.id)).status === "review",
       "first Ticket report",
     );
-    await reviewReport(project, manual.id, 1);
-    const reviewed = await project.tickets.get(manual.id);
-    assert.equal((await project.tickets.result(manual.id, 1)).text, "Follow-up check complete.");
-    const updated = await project.tickets.update(manual.id, {
+    await reviewReport(project, outline.id, 1);
+    const reviewed = await project.tickets.get(outline.id);
+    assert.equal((await project.tickets.result(outline.id, 1)).text, "Follow-up check complete.");
+    const updated = await routerUpdateTicket(project, outline.id, {
       status: "done",
       expectedRevision: reviewed.revision,
       acceptance: { runs: [1] },
     });
     assert.equal(updated.status, "done");
 
-    const verify = await project.tickets.create({
+    const verify = await routerCreateTicket(project, {
       title: "Verify chapter 3 data",
       todos: [{ text: "Compare baseline.csv" }],
     });
     assert.equal(verify.todos[0]?.id, "t1");
-    await project.tickets.send(
+    await routerSendTicket(
+      project,
       verify.id,
       { kind: "start", title: verify.title },
       "Verify baseline.csv against table 3.2",
@@ -435,11 +446,12 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
     assert.equal((await project.tickets.result(verify.id, 1)).text, "Initial ticket work done.");
     assert.ok(finished.workers[0]);
     assert.equal(ticketToolResults.length, 2);
-    const checked = await project.tickets.update(verify.id, { check: ["t1"] });
+    const checked = await routerUpdateTicket(project, verify.id, { check: ["t1"] });
     assert.equal(checked.specVersion, 1);
     assert.equal(checked.todos[0]?.done, true);
 
-    const { ticket: followUp } = await project.tickets.send(
+    const { ticket: followUp } = await routerSendTicket(
+      project,
       verify.id,
       { kind: "start", title: "Extra check" },
       "Check one more thing",
@@ -453,11 +465,11 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
     assert.equal((await project.tickets.result(verify.id, 2)).text, "Follow-up check complete.");
 
     await assert.rejects(
-      project.tickets.update(verify.id, { expectedRevision: 1, title: "Stale" }),
+      routerUpdateTicket(project, verify.id, { expectedRevision: 1, title: "Stale" }),
     );
 
-    const deletedId = await project.tickets.delete(manual.id);
-    assert.equal(deletedId, manual.id);
+    const deletedId = await project.tickets.delete(outline.id);
+    assert.equal(deletedId, outline.id);
     assert.equal((await project.tickets.list()).length, 1);
 
     await waitFor(() => isProjectQuiet(project), "project to settle");
@@ -492,15 +504,16 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
   });
   const project = fixture.project;
   try {
-    const draft = await project.tickets.create({ title: "Draft", profile: "quick" });
+    const draft = await routerCreateTicket(project, { title: "Draft", profile: "quick" });
     assert.equal(draft.profile, "quick");
     assert.equal((await project.tickets.list())[0]?.profile, "quick");
     assert.equal(
-      (await project.tickets.update(draft.id, { profile: " precise " })).profile,
+      (await routerUpdateTicket(project, draft.id, { profile: " precise " })).profile,
       "precise",
     );
 
-    const { ticket: started } = await project.tickets.send(
+    const { ticket: started } = await routerSendTicket(
+      project,
       draft.id,
       { kind: "start", title: draft.title },
       "Start",
@@ -512,10 +525,13 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
     assert.equal(quick.worker.profile, "quick");
     assert.equal(quick.worker.model?.modelId, MODEL_ID);
 
-    const clear = await project.tickets.create({ title: "Clear", profile: "quick" });
-    assert.equal((await project.tickets.update(clear.id, { profile: null })).profile, undefined);
-    await project.tickets.update(clear.id, { profile: "quick" });
-    await project.tickets.update(clear.id, { profile: "" });
+    const clear = await routerCreateTicket(project, { title: "Clear", profile: "quick" });
+    assert.equal(
+      (await routerUpdateTicket(project, clear.id, { profile: null })).profile,
+      undefined,
+    );
+    await routerUpdateTicket(project, clear.id, { profile: "quick" });
+    await routerUpdateTicket(project, clear.id, { profile: "" });
     assert.equal((await project.tickets.get(clear.id)).profile, undefined);
   } finally {
     await fixture.close();
@@ -532,7 +548,7 @@ test("Today lines mention existing Tickets without creating or starting them", a
   const seen: EeveeEvent[] = [];
   const unsubscribe = project.subscribeEvents({ event: (event) => seen.push(event) });
   try {
-    const ticket = await project.tickets.create({
+    const ticket = await routerCreateTicket(project, {
       title: "Ship the release notes",
       todos: [{ text: "Collect merged PRs" }],
     });
@@ -609,20 +625,20 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
   });
   const project = fixture.project;
   try {
-    const first = await project.tickets.create({
+    const first = await routerCreateTicket(project, {
       title: "Need key",
       todos: [{ text: "Get the key" }],
     });
-    await project.tickets.send(first.id, { kind: "start", title: first.title }, "go");
+    await routerSendTicket(project, first.id, { kind: "start", title: first.title }, "go");
     await waitFor(
       async () => (await project.tickets.get(first.id)).status === "blocked",
       "first blocked",
     );
-    const second = await project.tickets.create({
+    const second = await routerCreateTicket(project, {
       title: "Need key, second",
       todos: [{ text: "Get credentials" }],
     });
-    await project.tickets.send(second.id, { kind: "start", title: second.title }, "go");
+    await routerSendTicket(project, second.id, { kind: "start", title: second.title }, "go");
     await waitFor(
       async () => (await project.tickets.get(second.id)).status === "blocked",
       "second blocked",
@@ -692,4 +708,58 @@ test("today edit applies the supplied to-do state to top-level added lines only"
   } finally {
     await fixture.close();
   }
+});
+
+test("the Owner handle only stops, deletes and reads Tickets; Router work owns the rest", async (t) => {
+  const fixture = await openTestProject({
+    responses: fauxResponses(() => fauxAssistantMessage("Done."), 10),
+  });
+  t.after(() => fixture.close());
+  const project = fixture.project;
+  const owner = project.tickets as unknown as Record<string, unknown>;
+  for (const name of ["create", "update", "send", "compact", "submitted"]) {
+    assert.equal(owner[name], undefined, name);
+  }
+  assert.equal(typeof project.tickets.stop, "function");
+  assert.equal(typeof project.tickets.delete, "function");
+  assert.equal(typeof project.tickets.get, "function");
+  assert.equal(typeof project.router.work.create, "function");
+  assert.equal(typeof project.router.work.update, "function");
+  assert.equal(typeof project.router.work.send, "function");
+
+  const finished = await routerCreateTicket(project, { title: "Close without evidence" });
+  await routerSendTicket(project, finished.id, { kind: "start", title: finished.title }, "Work.");
+  await waitFor(
+    async () => (await project.tickets.get(finished.id)).status === "review",
+    "Worker report",
+  );
+  await assert.rejects(
+    routerUpdateTicket(project, finished.id, {
+      status: "done",
+      expectedRevision: (await project.tickets.get(finished.id)).revision,
+    } as UpdateTicketRequest),
+    { code: "invalid_message" },
+  );
+  assert.equal((await project.tickets.get(finished.id)).status, "review");
+
+  fixture.config.update((current) => ({
+    ...current,
+    limits: { ...current.limits, maxActiveWorkers: 0 },
+  }));
+  await project.configApplied();
+  const queued = await routerCreateTicket(project, { title: "Stop from the Owner handle" });
+  const receipt = await routerSendTicket(
+    project,
+    queued.id,
+    { kind: "start", title: queued.title },
+    "Work.",
+  );
+  const stopped = await project.tickets.stop(queued.id, {
+    status: "stopped",
+    conversationId: receipt.conversationId,
+    run: receipt.run,
+  });
+  assert.equal(stopped.status, "stopped");
+  assert.equal((await project.tickets.result(queued.id, receipt.run)).outcome, "stopped");
+  assert.equal(await project.tickets.delete(queued.id), queued.id);
 });

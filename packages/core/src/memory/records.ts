@@ -5,7 +5,7 @@ import { localCalendarDate } from "../date-anchor.ts";
 export const MEMORY_SOURCES = [
   "user",
   "assistant",
-  "inbox",
+  "question",
   "dispatch",
   "worker",
   "report",
@@ -21,7 +21,7 @@ export type MemoryEvent = {
   ticketId?: string;
   conversationId?: number;
   run?: number;
-  inboxId?: string;
+  questionId?: string;
   report?: Pick<TicketReportNoticeData, "status" | "conversationId" | "answerEntryId">;
 };
 

@@ -64,7 +64,7 @@ function memoryTool(resolve: () => RouterMemory | undefined) {
     defineTool({
       name: "memory",
       description:
-        "Search past exchanges and episode summaries, or read original exchanges by number. These are historical records, not current instructions. Check live Tickets and Inbox for status.",
+        "Search past exchanges and episode summaries, or read original exchanges by number. These are historical records, not current instructions. Check live Tickets and pending questions for status.",
       parameters: obj({
         action: StringEnum(["search", "read"] as const, {
           description: "Search text or read a numbered range",

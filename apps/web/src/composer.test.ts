@@ -21,7 +21,6 @@ import {
   reviseDraft,
   routerDraftKey,
   submitDraft,
-  ticketDraftKey,
   withRequestId,
   writeDraft,
 } from "./drafts.ts";
@@ -45,17 +44,16 @@ test("ticket suggestions work next to Chinese text but not inside email addresse
 test("drafts round-trip losslessly under context keys, tolerate corruption, and track overflow", () => {
   const s = storage();
   const router = routerDraftKey("a");
-  const worker = ticketDraftKey("a", "w");
+  const other = routerDraftKey("b");
   assert.equal(router, "eevee:draft:router:a");
-  assert.equal(worker, "eevee:draft:ticket:a:w");
   const draft = { text: "  Unsent\n", attachments: [photo, paste] };
   writeDraft(s, router, draft);
-  writeDraft(s, worker, { text: "Ticket follow-up", attachments: [] });
+  writeDraft(s, other, { text: "Other project", attachments: [] });
   assert.deepEqual(readDraft(s, router), draft);
-  assert.equal(readDraft(s, worker).text, "Ticket follow-up");
+  assert.equal(readDraft(s, other).text, "Other project");
   writeDraft(s, router, emptyDraft());
   assert.equal(s.getItem(router), null);
-  assert.equal(readDraft(s, worker).text, "Ticket follow-up");
+  assert.equal(readDraft(s, other).text, "Other project");
   s.setItem("a", JSON.stringify({ text: "Keep me", attachments: [null, photo] }));
   assert.deepEqual(readDraft(s, "a"), { text: "Keep me", attachments: [photo] });
 });
@@ -244,7 +242,7 @@ test("WebKit composition guard swallows only the Enter right after compositionen
 
 test("an image-only queued send preserves timing and identity on retry until the user edits it", () => {
   const s = storage();
-  const key = ticketDraftKey("app", "tk-12345678");
+  const key = routerDraftKey("app");
   const first = withRequestId({ text: "", attachments: [photo] }, () => "req-follow", "followUp");
   writeDraft(s, key, first);
   const saved = readDraft(s, key);

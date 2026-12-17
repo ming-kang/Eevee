@@ -10,6 +10,8 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCreateTicket,
+  routerSendTicket,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -76,7 +78,7 @@ test("a Router creates, delegates, approves and accepts without rereading, then 
   assert.equal(revised.status, "draft");
   assert.equal(revised.body, "Also verify Safari.");
   assert.equal(revised.workers.length, 1);
-  const stopped = await p.tickets.update(ticketId, { status: "stopped", allWorkers: true });
+  const stopped = await p.tickets.stop(ticketId, { status: "stopped", allWorkers: true });
   revision = stopped.revision;
   await ask("Reopen.");
   assert.equal((await p.tickets.get(ticketId)).status, "draft");
@@ -105,8 +107,8 @@ test("Worker progress, outcome and section reads reject mixed arguments without 
   });
   t.after(() => f.close());
   const { tickets } = f.project;
-  const { id } = await tickets.create({ title: "Fields" });
-  await tickets.send(id, { kind: "start", title: "Check" }, "Test actions.");
+  const { id } = await routerCreateTicket(f.project, { title: "Fields" });
+  await routerSendTicket(f.project, id, { kind: "start", title: "Check" }, "Test actions.");
   await waitFor(() => isProjectQuiet(f.project), "regular report");
   assert.deepEqual(rejected, [true, true, true]);
   const ticket = await tickets.get(id);
@@ -117,7 +119,7 @@ test("Worker progress, outcome and section reads reject mixed arguments without 
 test("a long Ticket shows pending reports beyond the first page without listing every past Worker", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
-  const { id } = await f.project.tickets.create({ title: "Long history" });
+  const { id } = await routerCreateTicket(f.project, { title: "Long history" });
   const summary = await f.project.harness.commit(async (tx) => {
     const ticket = (await tx.doc(TicketsDoc)).tickets[0];
     assert.ok(ticket);

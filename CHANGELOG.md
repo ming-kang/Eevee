@@ -5,37 +5,34 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
-- The Board groups work in progress, recent deliveries and earlier work. Go straight to a pending Inbox decision, open a delivery link or manage a running service.
-- Several Workers can work on the same Ticket in parallel. The Ticket shows the Router’s checklist and each active Worker’s progress. Message the Router about the whole Ticket or open a Worker’s conversation. Drafts and attachments stay with each recipient, even if a report arrives before you send.
-- Each Worker takes one assignment and can wait for the Router’s reply. Submitting a report ends that conversation. Start another Worker on the same Ticket for follow-up work.
-- Reopen a completed or stopped Ticket as a draft before assigning more work. You can revise the requirements first. Previous decisions and reports stay available, but accepting the Ticket again requires a new delivery.
-- Find reports by stable ID (e.g. `R-00003` for run 3) or description. Open a report to read the original and the execution record behind it, side by side with the Ticket on desktop. On mobile, go back without losing your place.
+- Talk to the Router throughout a project. It creates and revises Tickets, assigns work, reviews reports and delivers results in the conversation. Internal coordination stays out of the chat. Expand the work summary on your own turns to see tool calls.
+- Quote passages from documents, diffs, Today, Tickets, reports and conversation history. Add feedback without leaving the page, then edit and send the annotations together from the project’s Router draft.
+- Answer questions where the Router asked them. Choose an option, write your own answer or come back later. Pending questions link back to the same place, with your choices and current step saved. Withdrawn questions are not recorded as decisions.
+- The Board groups ongoing work, recent deliveries and earlier work. See which Workers are queued, executing or waiting for the Router. You can inspect individual runs and stop a Worker, an entire Ticket or a background service.
+- Each Worker takes one assignment. Several Workers can contribute to the same Ticket. The Router reviews each report separately and accepts the whole Ticket against approved evidence. Reopening requires new evidence before the next acceptance.
+- Open a file, finding or link from a delivery and follow its evidence to the original report and execution record. Old links still open the same acceptance after a Ticket is reopened. Workspace files show their current contents, not a snapshot.
+- Choose **Continue this work** to reference a Ticket in your draft. Nothing is reopened or assigned until you send a message and the Router acts on it.
 - Workers can search and read the original messages, tool calls and output behind a report, even after compaction. Independent reviewers can only look up their own records.
-- Review affected Workers, background tasks and services before stopping one Worker or the entire Ticket. You can also stop a service separately. Marking a Ticket done no longer terminates active work.
-- The Router reviews each report. Editing a description preserves the verdict and the original report. You and the Router can cite only approved reports when accepting a Ticket. Earlier requirements are flagged for rechecking. The Ticket shows the latest decision and keeps earlier decisions and their evidence in acceptance history. You can still close work manually if there’s no delivery.
-- **Breaking:** Ticket details list `workers` in dispatch order instead of duplicating the latest `run` and `report`. Read the original report at `GET /projects/:projectId/tickets/:ticketId/results/:run`. Single and batched report notices both use `ticket_reports`.
+- **Breaking:** The project API now accepts user messages only for the Router. Ticket creation, edits, reopening, acceptance, Worker messaging and manual Worker compaction are no longer user endpoints. Use `POST /projects/:projectId/tickets/:ticketId/stop` to stop the whole Ticket or a specific Worker.
+- **Breaking:** Ticket details list `workers` in dispatch order. Read execution history, streams and tasks under `/tickets/:ticketId/workers/:conversationId`, reports at `/tickets/:ticketId/results/:run` and acceptance history at `/tickets/:ticketId/acceptances`. This development storage format is not compatible with earlier projects.
+- **Breaking:** The Router uses `ticket create`, `worker start`, `report approve/reject` and `ticket accept`. Workers can wait for an answer with `ask_router`. Today uses separate `add`, `edit` and `remove` actions.
+- **Breaking:** `ask_user` takes structured questions and an optional Ticket reference. Answer with `POST /projects/:projectId/questions/:questionId/answer`. The Router can withdraw obsolete questions with `withdraw_question`.
 - Filter project tasks by `ticketId` to list one Ticket’s work, including services still running after a Worker reported.
-- **Breaking:** Setting `status: "done"` requires `expectedRevision` and, for delivered work, `acceptance.runs`. Recheck reports based on older requirements before setting `acceptance.rechecked: true`. List decisions with `GET /projects/:projectId/tickets/:ticketId/acceptances`, paged by revision.
-- **Breaking:** Send `{ kind: "start", title }` with the first instruction in `content`, or `{ kind: "send", conversationId }` to an active Worker. A response with `reportId` means the Worker already reported and the message was not delivered. Set `target.history: "own"` for independent review without other Workers’ reports or progress. Ticket summaries now expose `workerProgress` instead of writable Ticket-wide `progress`. Use `GET /projects/:projectId/tickets/:ticketId/results?reportsOnly=true` to list reports without unsuccessful runs that produced none.
-- **Breaking:** The Router creates a draft with `ticket create`, then assigns work with `worker start`. Review each report with `report approve/reject` by ID and accept the whole Ticket with `ticket accept`. Use `ticket reopen` (API: `{ status: "draft", expectedRevision }`) before assigning work on a closed Ticket. Workers use `ask_router` to wait for an answer and `ticket progress/outcome` to report progress or set a special outcome.
-- **Breaking:** Today uses separate `add`, `edit` and `remove` actions. `ask_user` requires an explicit `kind`, structured questions with labelled choices, and `ticketId` plus `reportId` for report-specific reviews.
-- **Breaking:** Worker history, streams, compaction and task routes use `/tickets/:ticketId/workers/:conversationId`. Each Worker exposes `status` instead of `outcome`. Stopping requires both `conversationId` and `run`, or `allWorkers: true`. This development storage format is not compatible with earlier projects.
-- **Breaking:** Use `check` and `uncheck` with to-do IDs to update individual items. Replacing an existing to-do list now requires `expectedRevision`.
-- Open a past run in a Ticket’s timeline to see its report and the files it edited, even after another run, compaction, or a restart. Router reports and Inbox reviews link back to the original result.
-- Answer questions in the Router conversation, one at a time. Open Inbox with `Alt+2` to resume a draft or revisit an answer without replacing the conversation. Search and quoted replies take you to the matching question.
 - Today opens as a notebook over the workbench without replacing your document or Board. Press `Alt+3` to write, `Enter` for the next item, `Shift+Enter` for a line break, and `@` to link a Ticket. Edits save automatically.
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
 - With a 400K working context, Workers start background compaction at about 380K. They keep the latest message boundary and everything added while summarizing, without a separate retention setting.
-- After context compaction, Workers retain their Ticket, recent instructions from you and the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks.
-- The Router remembers exchanges with you and Workers, including dispatches, questions, Inbox responses and reports. The optional Dreamer organizes them by topic. Key decisions take priority over routine updates as details fade. Search shows the matching passage, and the Router can still read the original exchanges.
-- The Router refreshes history at the context limit or after a long pause with heavy tool output. At the default 400K limit, it targets 40K of history including recent messages, open Tickets, pending Inbox items and running tasks.
+- After context compaction, Workers retain their Ticket, recent instructions from the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks.
+- The Router remembers exchanges with you and Workers, including dispatches, questions, your answers and reports. The optional Dreamer organizes them by topic. Key decisions take priority over routine updates as details fade. Search shows the matching passage, and the Router can still read the original exchanges.
+- The Router refreshes history at the context limit or after a long pause with heavy tool output. At the default 400K limit, it targets 40K of history including recent messages, open Tickets, pending questions and running tasks.
 
 ### Removed
+- **Breaking:** Removed Inbox, its shortcut, dedicated review and failure forms, and the old Inbox API. Questions and answers stay in the Router conversation.
 - **Breaking:** Removed the Memory page, the old `/memory/*` recall endpoints and the `memory.updated` event. The Router's `memory` tool now uses `search` and `read` instead of the binary tree. Saved conversations and user-maintained project memory are unchanged.
 
 ### Fixed
 - Moving a Today note to another day now checks its parent and position on the destination page and keeps its children attached.
-- Report cards and Inbox replies no longer depend on the wording or separators in the Router’s prompt.
+- Stopping a Ticket or receiving a failed report no longer triggers a delivery notification.
+- Editing or withdrawing a queued message keeps its annotations, original attachments and template text separate from your existing draft.
 - Small context windows no longer start background compaction after nearly every file read.
 - Whole-file writes now reject stale reads instead of silently replacing another Worker's changes. Targeted edits can still merge independent changes.
 - Code Mode file changes now appear in Worker reports and handoffs. The Router also remembers messages dispatched through Code Mode.

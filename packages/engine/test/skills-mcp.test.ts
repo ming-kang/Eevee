@@ -26,6 +26,7 @@ import { getMcpServersRecord, KV_MCP_SERVERS } from "../src/mcp-config.ts";
 import { EngineStore } from "../src/store.ts";
 import {
   apiError,
+  createRouterWork,
   FakeMcpServer,
   lastMessage,
   mcpTool,
@@ -261,11 +262,9 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
         const handle = await engine.openProject(projectId);
         await client.sendRouterMessage(projectId, { text: "inspect" });
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-        const { ticket } = await client.createTicket(projectId, { title: "Inspect MCP tools" });
-        await client.sendTicket(projectId, ticket.id, {
-          content: "inspect",
-          target: { kind: "start", title: "Inspect" },
-        });
+        const work = await createRouterWork(engine, projectId);
+        const ticket = await work.create({ title: "Inspect MCP tools" });
+        await work.send(ticket.id, { kind: "start", title: "Inspect" }, "inspect");
         await waitFor(() => workerTools.length > 0, "worker run observed tools");
         assert.equal(routerTools.includes("mcp__routeronly__r_ping"), true);
         assert.equal(routerTools.includes("mcp__workeronly__w_ping"), false);

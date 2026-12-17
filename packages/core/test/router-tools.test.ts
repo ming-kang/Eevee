@@ -6,7 +6,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import { validateWithSchema } from "@eevee/protocol";
+import { parseNoticeData, validateWithSchema } from "@eevee/protocol";
 import { createAskUserTool } from "../src/extensions/ask-user.ts";
 import {
   fauxResponses,
@@ -231,7 +231,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     const reviewed = await project.tickets.result(createdTicketId, worker.n);
     assert.equal(reviewed.accepted, false);
     assert.equal(reviewed.description, "Still needs Safari verification");
-    const stopped = await project.tickets.update(createdTicketId, {
+    const stopped = await project.tickets.stop(createdTicketId, {
       status: "stopped",
       allWorkers: true,
     });
@@ -293,18 +293,18 @@ test("Today adds outlines and only edits or removes identified nodes", async (t)
   assert.deepEqual(removed.nodes, []);
 });
 
-test("ask_user requires a kind, structured questions and labelled options", () => {
+test("ask_user requires structured questions and labelled options", () => {
   const schema = createAskUserTool().parameters;
   for (const args of [
-    { summary: "Review this" },
-    { kind: "question", question: "Which checks?" },
-    { kind: "question", questions: '[{"question":"Port?"}]' },
-    { kind: "question", questions: [{ question: "Port?", options: ["3000"] }] },
+    {},
+    { kind: "review", summary: "Review this" },
+    { question: "Which checks?" },
+    { questions: '[{"question":"Port?"}]' },
+    { questions: [{ question: "Port?", options: ["3000"] }] },
   ])
     assert.equal(validateWithSchema(schema, args).ok, false);
   assert.equal(
     validateWithSchema(schema, {
-      kind: "question",
       questions: [
         {
           question: "Which checks?",
@@ -317,7 +317,30 @@ test("ask_user requires a kind, structured questions and labelled options", () =
   );
 });
 
-test("ask_user rejects mixed requests and posts one non-blocking failure", async (t) => {
+test("end_turn finishes silent coordination without inventing an assistant reply or blocking future prompts", async (t) => {
+  let calls = 0;
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      calls++;
+      const last = lastNonSystem(ctx);
+      if (calls === 1)
+        return fauxAssistantMessage([fauxToolCall("end_turn", {})], { stopReason: "toolUse" });
+      return fauxAssistantMessage(last?.role === "user" ? "Ready." : "Unwanted acknowledgement.");
+    }),
+  });
+  t.after(() => f.close());
+  await f.project.router.send("Wait quietly.");
+  await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.equal(calls, 1);
+  await f.project.router.send("Continue.");
+  await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.equal(calls, 2);
+  const entries = await f.project.router.entries({ order: "ascending" }, 100);
+  assert.match(JSON.stringify(entries.items), /Ready\./);
+  assert.doesNotMatch(JSON.stringify(entries.items), /Unwanted acknowledgement/);
+});
+
+test("ask_user rejects mixed requests and withdraw_question removes a stale question without a notice", async (t) => {
   const errors: boolean[] = [];
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
@@ -326,16 +349,14 @@ test("ask_user rejects mixed requests and posts one non-blocking failure", async
         return fauxAssistantMessage(
           [
             fauxToolCall("ask_user", { kind: "review", summary: "Review", message: "Failure" }),
-            fauxToolCall("ask_user", { kind: "review", summary: "Review", reportId: "R-00001" }),
             fauxToolCall("ask_user", {
-              kind: "question",
               questions: [{ question: "Port?", options: [{ label: "3000" }], recommended: "8080" }],
             }),
             fauxToolCall("ask_user", {
-              kind: "failure",
-              message: "Build stopped",
-              detail: "No disk space",
+              questions: [{ question: "Port?", options: [{ label: "8080" }] }],
             }),
+            fauxToolCall("withdraw_question", { questionId: "q-99" }),
+            fauxToolCall("withdraw_question", { questionId: "q-1" }),
           ],
           { stopReason: "toolUse" },
         );
@@ -344,11 +365,19 @@ test("ask_user rejects mixed requests and posts one non-blocking failure", async
     }),
   });
   t.after(() => f.close());
-  await f.project.router.send("Report the failure.");
+  await f.project.router.send("Ask then withdraw.");
   await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
-  assert.deepEqual(errors, [true, true, true, false]);
-  assert.deepEqual(
-    (await f.project.inbox.list()).map((i) => i.payload),
-    [{ kind: "failure", message: "Build stopped", detail: "No disk space" }],
+  assert.deepEqual(errors, [true, true, false, true, false]);
+  const questions = await f.project.questions.list();
+  assert.equal(questions.length, 1);
+  assert.equal(questions[0]?.id, "q-1");
+  assert.equal(questions[0]?.status, "withdrawn");
+  assert.equal(questions[0]?.answers, undefined);
+  assert.deepEqual(questions[0]?.items, [{ question: "Port?", options: [{ label: "8080" }] }]);
+  const entries = await f.project.router.entries({ order: "ascending" }, 100);
+  assert.equal(
+    entries.items.filter((entry) => parseNoticeData(entry.data)?.type === "question_answered")
+      .length,
+    0,
   );
 });
