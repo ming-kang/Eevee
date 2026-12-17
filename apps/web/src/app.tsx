@@ -31,7 +31,8 @@ import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
-import { CommandPalette, type Overlay, SettingsButton, Workbench } from "./workbench.tsx";
+import { CommandPalette, type Overlay, Workbench } from "./workbench.tsx";
+import { SettingsButton } from "./workbench-sidebar.tsx";
 
 const ShortcutsDialog = lazy(() =>
   import("./global-commands.tsx").then((m) => ({ default: m.ShortcutsDialog })),

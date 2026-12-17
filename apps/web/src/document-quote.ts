@@ -259,7 +259,7 @@ export function fileFocusMatchesFile(
 ): boolean {
   return (
     focus.workspace === file.workspace &&
-    fileFocusMatchesPaths(focus.path, [file.path, file.label ?? ""])
+    normalizeFocusPath(focus.path) === normalizeFocusPath(file.path)
   );
 }
 

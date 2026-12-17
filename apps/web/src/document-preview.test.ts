@@ -259,11 +259,12 @@ test("file focus verifies the excerpt at its range and never clamps a changed so
   });
 });
 
-test("file focus matching accepts workspace-relative paths and labels only in the same workspace", () => {
+test("file focus applies only to the exact file it was resolved to", () => {
   const file = { workspace: 1, path: "src/a.ts", label: "root/src/a.ts" };
   const focus = (path: string, workspace = 1): FileFocus => ({ path, workspace });
   assert.equal(fileFocusMatchesFile(focus("src/a.ts"), file), true);
-  assert.equal(fileFocusMatchesFile(focus("root/src/a.ts"), file), true);
+  assert.equal(fileFocusMatchesFile(focus("a.ts"), file), false);
+  assert.equal(fileFocusMatchesFile(focus("lib/src/a.ts"), file), false);
   assert.equal(fileFocusMatchesFile(focus("src\\a.ts"), file), true);
   assert.equal(fileFocusMatchesFile(focus("src/a.ts", 2), file), false);
   assert.equal(fileFocusMatchesFile(focus("src/b.ts"), file), false);

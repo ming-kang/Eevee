@@ -20,6 +20,7 @@ import type { TicketPanel } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey, Translate } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
+import { useViewState } from "./navigation.ts";
 import { useNow, useProjectSignal } from "./project-events.tsx";
 import { relativeTime } from "./project-events-core.ts";
 import type { Quote } from "./quote.ts";
@@ -88,7 +89,18 @@ function ResultTime({ at, now, locale }: { at: number; now: number; locale: stri
 
 function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: boolean) {
   const [page, setPage] = useState<TicketResultsResponse>({ results: [], more: false });
-  const [request, setRequest] = useState<{ before?: number; floor?: number }>({});
+  const [floor, setFloor] = useViewState<number | undefined>(
+    `results:${ticketId}:${reportsOnly ? "reports" : "all"}`,
+    undefined,
+  );
+  const [request, setRequest] = useState<{ before?: number; floor?: number }>(() =>
+    floor === undefined ? {} : { floor },
+  );
+  const extended = useRef(floor !== undefined);
+  const oldest = page.results.at(-1)?.run;
+  useEffect(() => {
+    if (extended.current && oldest !== undefined) setFloor(oldest);
+  }, [oldest, setFloor]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const pending = useRef<ReportDescriptionUpdate[]>(undefined);
@@ -147,7 +159,10 @@ function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: 
     ...page,
     busy,
     error,
-    loadEarlier: () => setRequest({ before: page.results.at(-1)?.run }),
+    loadEarlier: () => {
+      extended.current = true;
+      setRequest({ before: oldest });
+    },
     retry: () => setRequest({ ...request }),
   };
 }

@@ -1,14 +1,5 @@
 import type { ProjectState, ProjectSummary, ReadinessReport, WorkspaceFile } from "@eevee/protocol";
-import {
-  CalendarDays,
-  Command as CommandIcon,
-  MessageSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightOpen,
-  Settings as SettingsIcon,
-  SlidersHorizontal,
-} from "lucide-react";
+import { CalendarDays, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import {
   type CSSProperties,
   lazy,
@@ -22,9 +13,7 @@ import {
 } from "react";
 import { useAnnotations } from "./annotations.tsx";
 import { api, useAction } from "./api.ts";
-import { ThemeToggle } from "./appearance.tsx";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
-import type { FileFocus } from "./document-quote.ts";
 import {
   documentTabId,
   documentTabsKey,
@@ -37,12 +26,18 @@ import {
   type Command,
   compactConversationCommand,
   settingsCommands,
-  shortcutLabel,
 } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
 import { TicketNavigation } from "./markdown.tsx";
+import {
+  type InspectorTab,
+  type Place,
+  ReadingProvider,
+  useNavigation,
+  useReturnFocus,
+} from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { ProjectActivity } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
@@ -55,17 +50,16 @@ import {
   type QuoteAnchor,
   quoteAnchorLabel as quoteAnchorText,
 } from "./quote.ts";
-import { type ReadinessAttention, readinessAttention } from "./readiness-core.ts";
-import { type ReadingPosition, readingPosition } from "./reading-history.ts";
+import { readinessAttention } from "./readiness-core.ts";
 import { Router } from "./router.tsx";
 import { Sash } from "./sash.tsx";
 import type { SettingsSection } from "./settings.tsx";
+import { resolveSource } from "./source-resolver.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { showToast } from "./toast.tsx";
 import { localTodayDate } from "./today-tree.ts";
-import type { TodayRequest } from "./today-view.tsx";
-import { ErrorLine } from "./ui.tsx";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
+import { useTodayDate, WorkbenchSidebar } from "./workbench-sidebar.tsx";
 
 const TodayView = lazy(() => import("./today-view.tsx"));
 const BoardDetail = lazy(() =>
@@ -83,6 +77,9 @@ const EMPTY_QUESTIONS: ProjectState["questions"] = [];
 const EMPTY_TICKETS: ProjectState["tickets"] = [];
 
 export type Overlay = "palette" | "quick-open" | "shortcuts";
+
+type ReadingFrame = { documentId: string | null; inspectorClosed: boolean };
+const START: Place = { expanded: false, surface: "center", tab: "document" };
 
 export function Workbench({
   project,
@@ -112,19 +109,9 @@ export function Workbench({
   const { t } = useI18n();
   const [messageFocus, setMessageFocus] = useState<MessageFocus>();
   const [questionFocus, setQuestionFocus] = useState<{ id: string }>();
-  const [fileFocus, setFileFocus] = useState<FileFocus>();
-  const trail = useRef<ReadingPosition[]>([]);
-  const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
   const [documents, setDocuments] = useState(() =>
     parseDocumentTabs(readStorage(documentTabsKey(project.id))),
   );
-  const [tab, setTab] = useState<"document" | "board">("document");
-  const [todayRequest, setTodayRequest] = useState<TodayRequest | null>();
-  const openToday = useCallback((date?: string) => setTodayRequest({ date }), []);
-  const closeToday = useCallback(() => setTodayRequest(null), []);
-  const [selection, setSelection] = useState<BoardSelection>();
-  const [expanded, setExpanded] = useState(false);
-  const panel = selection?.panel;
   const { projectMenu, titleWidth, closeMenu } = useProjectMenu({
     project,
     projects,
@@ -133,6 +120,16 @@ export function Workbench({
     create,
   });
   const layout = useWorkbenchLayout(titleWidth);
+  const nav = useNavigation<ReadingFrame>(START, () => ({
+    documentId: documents.active,
+    inspectorClosed: layout.inspectorClosed,
+  }));
+  const { update, go, latest, pending } = nav;
+  const { selection, expanded, surface, tab, fileFocus, today: todayRequest } = nav.place;
+  useReturnFocus(nav.scope);
+  const openToday = useCallback((date?: string) => update({ today: { date } }), [update]);
+  const closeToday = useCallback(() => update({ today: null }), [update]);
+  const panel = selection?.panel;
   const shell = useRef<HTMLElement>(null);
   const nextFocus = useRef<string>(null);
   const action = useAction();
@@ -202,10 +199,8 @@ export function Workbench({
   const togglePane = useCallback(
     (inspector: boolean, target?: EventTarget | null) => {
       if (layout.mobile) {
-        setSurface((current) => {
-          const next = inspector ? "inspector" : "sidebar";
-          return current === next ? "center" : next;
-        });
+        const next = inspector ? "inspector" : "sidebar";
+        update((place) => ({ surface: place.surface === next ? "center" : next }));
       } else if (inspector) {
         if (layout.inspectorClosed) {
           if (layout.drawer) nextFocus.current = "right-close";
@@ -228,69 +223,34 @@ export function Workbench({
         layout.toggleNav();
       }
     },
-    [closeMenu, layout],
+    [closeMenu, layout, update],
   );
 
-  const remember = useCallback(() => {
-    trail.current.push(
-      readingPosition({
-        selection,
-        expanded,
-        surface,
-        tab,
-        fileFocus,
-        documentId: documents.active,
-        inspectorClosed: layout.inspectorClosed,
-        today: todayRequest,
-      }),
-    );
-  }, [
-    selection,
-    expanded,
-    surface,
-    tab,
-    fileFocus,
-    documents.active,
-    layout.inspectorClosed,
-    todayRequest,
-  ]);
-
   const back = useCallback(() => {
-    const previous = trail.current.pop();
+    const previous = nav.back();
     if (!previous) {
-      setSelection(undefined);
-      setExpanded(false);
-      setFileFocus(undefined);
+      update({ selection: undefined, expanded: false, fileFocus: undefined });
       return;
     }
-    const { place } = previous;
-    setSelection(place.selection);
-    setExpanded(place.expanded);
-    setTab(place.tab);
-    setSurface(place.surface);
-    setFileFocus(place.fileFocus);
-    setTodayRequest(place.today);
-    if (place.inspectorClosed) layout.closeInspector();
+    const { frame } = previous;
+    if (!frame) return;
+    if (frame.inspectorClosed) layout.closeInspector();
     else layout.openInspector();
     setDocuments((current) =>
-      current.tabs.some((tab) => documentTabId(tab) === place.documentId)
-        ? { ...current, active: place.documentId }
+      current.tabs.some((tab) => documentTabId(tab) === frame.documentId)
+        ? { ...current, active: frame.documentId }
         : current,
     );
-    previous.restore();
-  }, [layout.closeInspector, layout.openInspector]);
+  }, [nav.back, update, layout.closeInspector, layout.openInspector]);
 
   const showRouter = useCallback(() => {
-    if (expanded || panel) {
-      setSelection(undefined);
-      setFileFocus(undefined);
-      trail.current = [];
-    }
-    if (drawerOpen) layout.closeInspector();
-    setExpanded(false);
-    setSurface("center");
-    setTodayRequest(null);
-  }, [expanded, panel, drawerOpen, layout.closeInspector]);
+    const place = latest();
+    const router = { expanded: false, surface: "center", today: null } as const;
+    if (place.expanded || place.selection?.panel)
+      go({ ...router, selection: undefined, fileFocus: undefined }, "reset");
+    else update(router);
+    if (layout.drawer && !layout.inspectorClosed) layout.closeInspector();
+  }, [latest, go, update, layout.drawer, layout.inspectorClosed, layout.closeInspector]);
 
   const visitDraft = useCallback(() => {
     showRouter();
@@ -317,36 +277,58 @@ export function Workbench({
   );
 
   const showInspector = useCallback(
-    (next: typeof tab) => {
-      trail.current = [];
-      setExpanded(false);
-      setFileFocus(undefined);
-      setSelection(undefined);
-      setTab(next);
-      setSurface("inspector");
+    (next: InspectorTab) => {
+      go(
+        {
+          expanded: false,
+          fileFocus: undefined,
+          selection: undefined,
+          tab: next,
+          surface: "inspector",
+        },
+        "reset",
+      );
       if (layout.drawer && layout.inspectorClosed) nextFocus.current = "right-close";
       layout.openInspector();
     },
-    [layout.drawer, layout.inspectorClosed, layout.openInspector],
+    [go, layout.drawer, layout.inspectorClosed, layout.openInspector],
   );
 
   const openBoardItem = useCallback(
-    (next?: BoardSelection, expand = detailExpanded, push = true) => {
+    (next?: BoardSelection, expand?: boolean, push = true) => {
       if (next && !tickets.some((ticket) => ticket.id === next.id)) {
         showToast("Quoted source is unavailable", next.id);
         return;
       }
-      if (push) remember();
-      setTodayRequest(null);
-      setFileFocus(undefined);
-      setSelection(next);
-      setExpanded(!!next && expand);
-      setTab("board");
-      setSurface(next && expand ? "center" : "inspector");
-      if (!next || !expand) layout.openInspector();
-      else if (drawerOpen) layout.closeInspector();
+      const place = latest();
+      const wide =
+        expand ??
+        (place.expanded &&
+          !!place.selection &&
+          tickets.some(({ id }) => id === place.selection?.id));
+      const changes = {
+        today: null,
+        fileFocus: undefined,
+        selection: next,
+        expanded: !!next && wide,
+        tab: "board",
+        surface: next && wide ? "center" : "inspector",
+      } as const;
+      if (push) go(changes);
+      else update(changes);
+      if (!next || !wide) layout.openInspector();
+      else if (layout.drawer && !layout.inspectorClosed) layout.closeInspector();
     },
-    [tickets, remember, detailExpanded, drawerOpen, layout.openInspector, layout.closeInspector],
+    [
+      tickets,
+      latest,
+      go,
+      update,
+      layout.drawer,
+      layout.inspectorClosed,
+      layout.openInspector,
+      layout.closeInspector,
+    ],
   );
 
   useEffect(() => {
@@ -383,128 +365,86 @@ export function Workbench({
           showRouter();
         } else if (event.code === "Digit3" && !removed) {
           event.preventDefault();
-          setTodayRequest({ date: localTodayDate(), capture: true });
+          update({ today: { date: localTodayDate(), capture: true } });
         }
       }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [togglePane, showInspector, showRouter, visitDraft, removed]);
+  }, [togglePane, showInspector, showRouter, visitDraft, removed, update]);
 
-  const openFile = useCallback(
+  const openDocument = useCallback(
     (file: WorkspaceFile) => {
       const { workspace, ...metadata } = file;
       const workspaceId = project.workspaces[workspace];
-      if (!workspaceId) return;
+      if (!workspaceId) return false;
       setDocuments((current) =>
         openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
       );
-      showInspector("document");
+      return true;
     },
-    [project.workspaces, showInspector],
+    [project.workspaces],
+  );
+
+  const openFile = useCallback(
+    (file: WorkspaceFile) => {
+      if (openDocument(file)) showInspector("document");
+    },
+    [openDocument, showInspector],
   );
 
   const openQuoteAnchor = useCallback(
     (anchor: QuoteAnchor, excerpt?: string, deliveredAt?: number) => {
-      function unavailable() {
-        showToast("Quoted source is unavailable", quoteAnchorText(anchor));
-      }
-      switch (anchor.kind) {
-        case "note":
-          return unavailable();
-        case "today":
-          setTodayRequest({ date: anchor.date, nodeId: anchor.nodeId, excerpt });
-          return;
-        case "ticket": {
-          const ticket = tickets.find((ticket) => ticket.id === anchor.ticketId);
-          if (!ticket) return unavailable();
-          if (ticket.specVersion !== anchor.specVersion)
-            showToast("Requirements changed since this annotation.");
-          openBoardItem({
-            kind: "ticket",
-            id: ticket.id,
-            section: "requirements",
-            todoId: anchor.todoId,
-          });
-          return;
-        }
-        case "delivery":
-          openBoardItem({
-            kind: "ticket",
-            id: anchor.ticketId,
-            delivery: { revision: anchor.revision, artifactId: anchor.artifactId },
-          });
-          return;
-        case "report":
-          openBoardItem({ kind: "ticket", id: anchor.ticketId, resultFocus: { run: anchor.run } });
-          return;
-        case "message": {
-          if (anchor.ticketId) {
-            openBoardItem({
-              kind: "ticket",
-              id: anchor.ticketId,
-              panel: { kind: "run", conversationId: anchor.conversationId },
-              messageFocus: anchor,
-            });
-          } else {
+      const current = pending();
+      void resolveSource(anchor, {
+        tickets,
+        excerpt,
+        deliveredAt,
+        resolveFile: async (ref) => (await api.resolveProjectFile(project.id, ref)).file,
+      }).then((target) => {
+        if (!current()) return;
+        switch (target.kind) {
+          case "unavailable":
+            showToast("Quoted source is unavailable", quoteAnchorText(anchor));
+            return;
+          case "today":
+            update({ today: target.request });
+            return;
+          case "router":
             showRouter();
             setQuestionFocus(undefined);
-            setMessageFocus({ ...anchor });
-          }
-          return;
+            setMessageFocus(target.focus);
+            return;
+          case "board":
+            if (target.changed) showToast("Requirements changed since this annotation.");
+            openBoardItem(target.selection);
+            return;
+          case "file":
+            if (!openDocument(target.file)) {
+              showToast("Quoted source is unavailable", quoteAnchorText(anchor));
+              return;
+            }
+            go({
+              fileFocus: target.focus,
+              expanded: false,
+              selection: undefined,
+              tab: "document",
+              surface: "inspector",
+            });
+            layout.openInspector();
         }
-        case "file": {
-          const position = readingPosition({
-            selection,
-            expanded,
-            surface,
-            tab,
-            fileFocus,
-            documentId: documents.active,
-            inspectorClosed: layout.inspectorClosed,
-            today: todayRequest,
-          });
-          void api
-            .resolveProjectFile(project.id, {
-              path: anchor.path,
-              ...(anchor.workspace && { workspace: anchor.workspace }),
-            })
-            .then(({ file }) => {
-              if (!shell.current) return;
-              const workspaceId = project.workspaces[file.workspace];
-              if (!workspaceId) return unavailable();
-              trail.current.push(position);
-              const { workspace, ...metadata } = file;
-              setDocuments((current) =>
-                openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
-              );
-              const { workspace: _, ...focus } = anchor;
-              setFileFocus({ ...focus, path: file.path, workspace, excerpt, deliveredAt });
-              setExpanded(false);
-              setSelection(undefined);
-              setTab("document");
-              setSurface("inspector");
-              layout.openInspector();
-            }, unavailable);
-          return;
-        }
-      }
+      });
     },
     [
       project.id,
-      project.workspaces,
       tickets,
-      openBoardItem,
+      pending,
+      update,
+      go,
       showRouter,
-      selection,
-      expanded,
-      surface,
-      tab,
-      fileFocus,
-      documents.active,
-      layout.inspectorClosed,
+      openBoardItem,
+      openDocument,
       layout.openInspector,
-      todayRequest,
     ],
   );
 
@@ -690,313 +630,220 @@ export function Workbench({
 
   return (
     <ProjectSignalsProvider value={feed.subscribe}>
-      <TicketNavigation value={openBoardItem}>
-        <nav className="mobile-nav" aria-label={t("Workbench columns")}>
-          {(["sidebar", "center", "inspector"] as const).map((column, index) => (
-            <button
-              type="button"
-              className="button"
-              key={column}
-              aria-pressed={surface === column}
-              onClick={() => (column === "center" ? showRouter() : setSurface(column))}
-            >
-              {t((["Project", "Conversation", "Inspector"] as const)[index] ?? "Conversation")}
-            </button>
-          ))}
-          <button
-            className="icon"
-            type="button"
-            aria-label={t("Open Today")}
-            aria-haspopup="dialog"
-            disabled={removed}
-            onClick={() => openToday()}
-          >
-            <CalendarDays />
-          </button>
-        </nav>
-        <main
-          ref={shell}
-          className="workbench"
-          data-surface={surface}
-          data-nav-closed={layout.navClosed}
-          data-inspector-closed={layout.inspectorClosed}
-          data-resizing={layout.resizing}
-          style={
-            {
-              "--nav-width": `${layout.nav}px`,
-              "--inspector-width": `${layout.inspector}px`,
-              "--drawer-width": `${layout.drawerWidth}px`,
-            } as CSSProperties
-          }
-        >
-          <aside
-            id="workbench-sidebar"
-            className="sidebar pane"
-            aria-label={t("Project navigation")}
-            aria-hidden={layout.navClosed || drawerOpen || undefined}
-            inert={layout.navClosed || drawerOpen}
-          >
-            <header className="bar sidebar-header">
-              {projectMenu}
-              {!layout.mobile && (
-                <button
-                  type="button"
-                  className="icon"
-                  data-pane-control="left-close"
-                  aria-label={t("Collapse sidebar")}
-                  title={t("Collapse sidebar")}
-                  aria-controls="workbench-sidebar"
-                  onClick={() => {
-                    closeMenu();
-                    nextFocus.current = "left-open";
-                    layout.toggleNav();
-                  }}
-                >
-                  <PanelLeftClose />
-                </button>
-              )}
-            </header>
-            <div className="sidebar-content scroll">
-              <nav className="side-nav" aria-label={t("Conversation")}>
-                <button
-                  className="row"
-                  type="button"
-                  aria-current={!routerHidden}
-                  onClick={showRouter}
-                >
-                  <MessageSquare /> {t("Router")}
-                </button>
-                <button
-                  className="row"
-                  type="button"
-                  aria-haspopup="dialog"
-                  aria-keyshortcuts="Alt+3"
-                  title={`${t("Open Today")} · ${shortcutLabel("Alt+3")}`}
-                  disabled={removed}
-                  onClick={() => openToday()}
-                >
-                  <CalendarDays /> {t("Today")}
-                  {openTodos > 0 && <span className="badge">{openTodos}</span>}
-                </button>
-              </nav>
-              <ErrorLine
-                message={
-                  action.error ||
-                  (removed
-                    ? t("Project was removed.")
-                    : detailExpanded || layout.mobile
-                      ? error
-                      : undefined)
-                }
-              />
-            </div>
-            <div className="sidebar-footer">
-              <button className="row" type="button" onClick={() => edit()}>
-                <SlidersHorizontal /> {t("Project settings")}
+      <ReadingProvider value={nav.scope}>
+        <TicketNavigation value={openBoardItem}>
+          <nav className="mobile-nav" aria-label={t("Workbench columns")}>
+            {(["sidebar", "center", "inspector"] as const).map((column, index) => (
+              <button
+                type="button"
+                className="button"
+                key={column}
+                aria-pressed={surface === column}
+                onClick={() => (column === "center" ? showRouter() : update({ surface: column }))}
+              >
+                {t((["Project", "Conversation", "Inspector"] as const)[index] ?? "Conversation")}
               </button>
-              <div className="flex items-center gap-1">
-                <SettingsButton attention={attention} open={() => settings("general")} />
-                <button
-                  type="button"
-                  className="icon"
-                  aria-label={t("Open command palette")}
-                  title={t("Open command palette")}
-                  onClick={() => setOverlay("palette")}
-                >
-                  <CommandIcon />
-                </button>
-                <ThemeToggle />
-              </div>
+            ))}
+            <button
+              className="icon"
+              type="button"
+              aria-label={t("Open Today")}
+              aria-haspopup="dialog"
+              disabled={removed}
+              onClick={() => openToday()}
+            >
+              <CalendarDays />
+            </button>
+          </nav>
+          <main
+            ref={shell}
+            className="workbench"
+            data-surface={surface}
+            data-nav-closed={layout.navClosed}
+            data-inspector-closed={layout.inspectorClosed}
+            data-resizing={layout.resizing}
+            style={
+              {
+                "--nav-width": `${layout.nav}px`,
+                "--inspector-width": `${layout.inspector}px`,
+                "--drawer-width": `${layout.drawerWidth}px`,
+              } as CSSProperties
+            }
+          >
+            <WorkbenchSidebar
+              projectMenu={projectMenu}
+              hidden={layout.navClosed || drawerOpen}
+              collapse={
+                layout.mobile
+                  ? undefined
+                  : () => {
+                      closeMenu();
+                      nextFocus.current = "left-open";
+                      layout.toggleNav();
+                    }
+              }
+              routerCurrent={!routerHidden}
+              showRouter={showRouter}
+              openToday={() => openToday()}
+              openTodos={openTodos}
+              removed={removed}
+              error={
+                action.error ||
+                (removed
+                  ? t("Project was removed.")
+                  : detailExpanded || layout.mobile
+                    ? error
+                    : undefined)
+              }
+              editProject={() => edit()}
+              attention={attention}
+              openSettings={() => settings("general")}
+              openPalette={() => setOverlay("palette")}
+            />
+            <div className="center pane" inert={drawerOpen || routerHidden}>
+              <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
+                <Router
+                  project={project}
+                  enabled={!removed}
+                  projectIcon={projectIcon}
+                  tickets={tickets}
+                  running={state?.router.activity === "running"}
+                  failed={state?.router.activity === "failed"}
+                  questions={questions}
+                  questionFocus={questionFocus}
+                  messageFocus={messageFocus}
+                  openQuestion={openQuestion}
+                  quote={quote}
+                  openQuoteAnchor={openQuoteAnchor}
+                  hidden={routerHidden}
+                  start={openNav}
+                  end={openInspector}
+                  openModels={settings}
+                  connectionError={error}
+                  readiness={routerReadiness}
+                  activity={routerActivity}
+                />
+              </PanelBoundary>
             </div>
-          </aside>
-          <div className="center pane" inert={drawerOpen || routerHidden}>
-            <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
-              <Router
+            <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
+              <Inspector
                 project={project}
-                enabled={!removed}
-                projectIcon={projectIcon}
+                documents={documents}
+                setDocuments={setDocuments}
                 tickets={tickets}
-                running={state?.router.activity === "running"}
-                failed={state?.router.activity === "failed"}
                 questions={questions}
-                questionFocus={questionFocus}
-                messageFocus={messageFocus}
                 openQuestion={openQuestion}
+                tab={tab}
+                setTab={showInspector}
+                fileFocus={fileFocus}
+                backFromFile={!selection && nav.canGoBack ? back : undefined}
+                selection={selection}
+                detailDocked={detailDocked}
+                openBoardItem={openBoardItem}
+                closed={layout.inspectorClosed || paired}
+                closePane={layout.mobile ? undefined : dismissInspector}
                 quote={quote}
-                openQuoteAnchor={openQuoteAnchor}
-                hidden={routerHidden}
-                start={openNav}
-                end={openInspector}
-                openModels={settings}
-                connectionError={error}
-                readiness={routerReadiness}
-                activity={routerActivity}
               />
             </PanelBoundary>
-          </div>
-          <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
-            <Inspector
-              project={project}
-              documents={documents}
-              setDocuments={setDocuments}
-              tickets={tickets}
-              questions={questions}
-              openQuestion={openQuestion}
-              tab={tab}
-              setTab={showInspector}
-              fileFocus={fileFocus}
-              backFromFile={!selection && trail.current.length ? back : undefined}
-              selection={selection}
-              detailDocked={detailDocked}
-              openBoardItem={openBoardItem}
-              closed={layout.inspectorClosed || paired}
-              closePane={layout.mobile ? undefined : dismissInspector}
-              quote={quote}
-            />
-          </PanelBoundary>
-          {selection && detail && (
-            <PanelBoundary
-              resetKeys={[project.id, selection.id, detailExpanded]}
-              hidden={detailInactive}
-            >
-              <Suspense fallback={null}>
-                <BoardDetail
-                  key={selection.id}
-                  projectId={project.id}
-                  ticket={detail.ticket}
-                  expanded={detailExpanded}
-                  selection={selection}
-                  navigate={openBoardItem}
-                  questions={questions}
-                  openQuestion={openQuestion}
-                  openSource={openQuoteAnchor}
-                  continueWork={continueWork}
-                  paired={paired}
-                  inactive={detailInactive}
-                  start={detailExpanded && openNav}
-                  close={back}
-                  togglePlacement={() => openBoardItem(selection, !detailExpanded, false)}
-                  quote={quote}
-                />
-              </Suspense>
-            </PanelBoundary>
+            {selection && detail && (
+              <PanelBoundary
+                resetKeys={[project.id, selection.id, detailExpanded]}
+                hidden={detailInactive}
+              >
+                <Suspense fallback={null}>
+                  <BoardDetail
+                    key={selection.id}
+                    projectId={project.id}
+                    ticket={detail.ticket}
+                    expanded={detailExpanded}
+                    selection={selection}
+                    navigate={openBoardItem}
+                    questions={questions}
+                    openQuestion={openQuestion}
+                    openSource={openQuoteAnchor}
+                    continueWork={continueWork}
+                    paired={paired}
+                    inactive={detailInactive}
+                    start={detailExpanded && openNav}
+                    close={back}
+                    togglePlacement={() => openBoardItem(selection, !detailExpanded, false)}
+                    quote={quote}
+                  />
+                </Suspense>
+              </PanelBoundary>
+            )}
+            {drawerOpen && (
+              <button
+                type="button"
+                className="drawer-backdrop"
+                aria-label={t("Dismiss inspector")}
+                tabIndex={-1}
+                onClick={dismissInspector}
+              />
+            )}
+            {!layout.mobile && !layout.navClosed && !drawerOpen && (
+              <Sash
+                side="left"
+                label={t("Resize sidebar")}
+                controls="workbench-sidebar"
+                min={layout.navMin}
+                max={layout.navMax}
+                width={layout.nav}
+                preview={layout.previewNav}
+                commit={layout.commitNav}
+                reset={layout.resetNav}
+                stop={layout.stopResize}
+              />
+            )}
+            {!layout.mobile && !layout.drawer && !layout.inspectorClosed && !paired && (
+              <Sash
+                side="right"
+                label={t("Resize inspector")}
+                controls="workbench-inspector"
+                min={INSPECTOR_MIN}
+                max={layout.inspectorMax}
+                width={layout.inspector}
+                preview={layout.previewInspector}
+                commit={layout.commitInspector}
+                reset={layout.resetInspector}
+                stop={layout.stopResize}
+              />
+            )}
+          </main>
+          {prompt}
+          {todayRequest !== undefined && !removed && (
+            <Suspense fallback={null}>
+              <TodayView
+                projectId={project.id}
+                today={todayDate}
+                pages={today}
+                tickets={tickets}
+                request={todayRequest}
+                close={closeToday}
+                openTicket={openBoardItem}
+                quote={quote}
+              />
+            </Suspense>
           )}
-          {drawerOpen && (
-            <button
-              type="button"
-              className="drawer-backdrop"
-              aria-label={t("Dismiss inspector")}
-              tabIndex={-1}
-              onClick={dismissInspector}
-            />
+          {overlay === "palette" && (
+            <Suspense fallback={null}>
+              <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
+            </Suspense>
           )}
-          {!layout.mobile && !layout.navClosed && !drawerOpen && (
-            <Sash
-              side="left"
-              label={t("Resize sidebar")}
-              controls="workbench-sidebar"
-              min={layout.navMin}
-              max={layout.navMax}
-              width={layout.nav}
-              preview={layout.previewNav}
-              commit={layout.commitNav}
-              reset={layout.resetNav}
-              stop={layout.stopResize}
-            />
+          {overlay === "quick-open" && (
+            <Suspense fallback={null}>
+              <QuickOpen
+                projectId={project.id}
+                today={today}
+                openFiles={openFiles}
+                openFile={openFile}
+                openToday={openToday}
+                close={() => setOverlay(undefined)}
+              />
+            </Suspense>
           )}
-          {!layout.mobile && !layout.drawer && !layout.inspectorClosed && !paired && (
-            <Sash
-              side="right"
-              label={t("Resize inspector")}
-              controls="workbench-inspector"
-              min={INSPECTOR_MIN}
-              max={layout.inspectorMax}
-              width={layout.inspector}
-              preview={layout.previewInspector}
-              commit={layout.commitInspector}
-              reset={layout.resetInspector}
-              stop={layout.stopResize}
-            />
-          )}
-        </main>
-        {prompt}
-        {todayRequest !== undefined && !removed && (
-          <Suspense fallback={null}>
-            <TodayView
-              projectId={project.id}
-              today={todayDate}
-              pages={today}
-              tickets={tickets}
-              request={todayRequest}
-              close={closeToday}
-              openTicket={openBoardItem}
-              quote={quote}
-            />
-          </Suspense>
-        )}
-        {overlay === "palette" && (
-          <Suspense fallback={null}>
-            <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
-          </Suspense>
-        )}
-        {overlay === "quick-open" && (
-          <Suspense fallback={null}>
-            <QuickOpen
-              projectId={project.id}
-              today={today}
-              openFiles={openFiles}
-              openFile={openFile}
-              openToday={openToday}
-              close={() => setOverlay(undefined)}
-            />
-          </Suspense>
-        )}
-      </TicketNavigation>
+        </TicketNavigation>
+      </ReadingProvider>
     </ProjectSignalsProvider>
-  );
-}
-
-function useTodayDate() {
-  const [date, setDate] = useState(localTodayDate);
-  useEffect(() => {
-    const update = () => setDate(localTodayDate());
-    const next = new Date(`${date}T00:00`);
-    next.setHours(24, 0, 0, 0);
-    const timer = window.setTimeout(update, next.getTime() - Date.now());
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", update);
-    };
-  }, [date]);
-  return date;
-}
-
-export function SettingsButton({
-  attention,
-  open,
-  className = "row",
-}: {
-  attention?: ReadinessAttention;
-  open: () => void;
-  className?: string;
-}) {
-  const { t } = useI18n();
-  const summary =
-    attention &&
-    (attention.extra
-      ? t("{summary} (+{count} more)", { summary: t(attention.summary), count: attention.extra })
-      : t(attention.summary));
-  return (
-    <button
-      className={className}
-      type="button"
-      title={summary}
-      aria-description={summary}
-      onClick={open}
-    >
-      <SettingsIcon /> {t("Settings")}
-      {attention && <span className="attention-dot" aria-hidden="true" />}
-    </button>
   );
 }

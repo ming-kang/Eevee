@@ -28,6 +28,7 @@ import {
 } from "./board-order.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
+import { useReadingMemory, useViewState } from "./navigation.ts";
 import { useNow } from "./project-events.tsx";
 import { shortAge } from "./project-events-core.ts";
 
@@ -73,7 +74,8 @@ export function BoardList({
   openQuestion: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const [earlierOpen, setEarlierOpen] = useState(false);
+  const [earlierOpen, setEarlierOpen] = useViewState("board:earlier", false);
+  const reader = useReadingMemory<HTMLElement>("board");
   const now = useNow(AGE_TICK_MS);
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
   const [dragId, setDragId] = useState<string>();
@@ -274,7 +276,7 @@ export function BoardList({
   }
 
   return (
-    <section className="board-list scroll" aria-label={t("Board")}>
+    <section ref={reader} className="board-list scroll" aria-label={t("Board")}>
       {(boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
         <div className="board-list-order-tools">
           <button

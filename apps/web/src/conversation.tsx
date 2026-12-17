@@ -26,6 +26,7 @@ import {
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { useReadingMemory } from "./navigation.ts";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
 import {
   type MessageFocus,
@@ -539,6 +540,16 @@ export const Transcript = memo(function Transcript({
     jumpTo,
     jump,
   } = viewport;
+  const reader = useReadingMemory<HTMLDivElement>(chat ? "router" : `worker:${conversationId}`, {
+    scroll: !chat,
+  });
+  const transcriptRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      ref.current = node;
+      reader(node);
+    },
+    [ref, reader],
+  );
   function more() {
     if (!before || history.busy) return;
     void history.run(async () => {
@@ -750,7 +761,7 @@ export const Transcript = memo(function Transcript({
           </button>
         </search>
       )}
-      <div className="transcript scroll" ref={ref} {...viewport.events}>
+      <div className="transcript scroll" ref={transcriptRef} {...viewport.events}>
         <div className="transcript-inner" ref={inner}>
           {view?.before && before && !exhausted ? (
             <button

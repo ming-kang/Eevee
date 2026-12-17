@@ -21,6 +21,7 @@ import { ticketTodoProgress } from "./board-list-core.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { useReadingMemory } from "./navigation.ts";
 import { useProjectSignal } from "./project-events.tsx";
 import { mergeTicketDetail } from "./project-events-core.ts";
 import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
@@ -348,6 +349,14 @@ export function BoardDetail(props: BoardDetailProps) {
   const artifact = record?.artifacts?.find((item) => item.id === delivery?.artifactId);
   const usage = useTicketUsage(projectId)[summary.id];
   const scope = useRef<HTMLDivElement>(null);
+  const reader = useReadingMemory<HTMLDivElement>("ticket-sheet");
+  const sheet = useCallback(
+    (node: HTMLDivElement | null) => {
+      scope.current = node;
+      reader(node);
+    },
+    [reader],
+  );
   const back = useRef<HTMLButtonElement>(null);
   const root: BoardSelection = { kind: "ticket", id: summary.id };
   const actions: DeliveryActions = {
@@ -520,7 +529,7 @@ export function BoardDetail(props: BoardDetailProps) {
             {t("Retry")}
           </button>
         )}
-        <div ref={scope} className="ticket-sheet-scroll scroll">
+        <div ref={sheet} className="ticket-sheet-scroll scroll">
           <div className="board-detail-title">
             {!delivery && !resultFocus && <TicketStateIcon status={summary.status} />}
             <div className="board-detail-heading">

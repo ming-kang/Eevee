@@ -6,6 +6,7 @@ import type { BoardSelection } from "./board.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
+import { useReadingMemory } from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import type { Quote } from "./quote.ts";
@@ -155,6 +156,14 @@ export default memo(function TodayView({
   }, [notebook]);
   const dialog = useRef<HTMLDialogElement>(null);
   const stream = useRef<HTMLDivElement>(null);
+  const reader = useReadingMemory<HTMLDivElement>("today");
+  const streamRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      stream.current = node;
+      reader(node);
+    },
+    [reader],
+  );
   const lastInput = useRef<HTMLTextAreaElement>(null);
   const scrollBeforeFocus = useRef(0);
   const [selectedDate, setSelectedDate] = useState<string>();
@@ -265,7 +274,7 @@ export default memo(function TodayView({
       </header>
       <div
         className="today-stream scroll"
-        ref={stream}
+        ref={streamRef}
         onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 64)}
       >
         <div className="today-paper">

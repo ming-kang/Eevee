@@ -11,6 +11,7 @@ import { api, useQuery } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { useViewState } from "./navigation.ts";
 import type { QuoteAnchor } from "./quote.ts";
 import { ErrorLine } from "./ui.tsx";
 
@@ -172,13 +173,15 @@ export function AcceptedWork({
   );
 }
 
+const NO_PAGES: readonly number[] = [];
+
 export function AcceptanceHistory({
   projectId,
   ticket,
   actions,
 }: TicketSource & { actions: DeliveryActions }) {
   const { t, locale } = useI18n();
-  const [pages, setPages] = useState<number[]>([]);
+  const [pages, setPages] = useViewState<readonly number[]>(`acceptances:${ticket.id}`, NO_PAGES);
   const [attempt, setAttempt] = useState(0);
   const before = pages.at(-1);
   const load = useCallback(

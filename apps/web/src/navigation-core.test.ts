@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createReadingHistory, type Place } from "./navigation-core.ts";
+
+const board: Place = { expanded: false, surface: "inspector", tab: "board" };
+const history = (ticket: string) => ({
+  kind: "ticket" as const,
+  id: ticket,
+  section: "history" as const,
+});
+
+test("going back restores the earlier place together with its own view state", () => {
+  const h = createReadingHistory<string>({ ...board, selection: history("tk-00000001") });
+  h.current.entry.views.set("acceptances:tk-00000001", [6]);
+  const left: string[] = [];
+  h.go(
+    { selection: { kind: "ticket", id: "tk-00000001", delivery: { revision: 1 } } },
+    "push",
+    (entry) => {
+      entry.frame = "page two";
+      left.push(String(entry.views.get("acceptances:tk-00000001")));
+    },
+  );
+  assert.deepEqual(left, ["6"]);
+  assert.equal(h.current.entry.views.has("acceptances:tk-00000001"), false);
+  const restored = h.back();
+  assert.deepEqual(restored?.place.selection, history("tk-00000001"));
+  assert.deepEqual(restored?.entry.views.get("acceptances:tk-00000001"), [6]);
+  assert.equal(restored?.entry.frame, "page two");
+  assert.equal(restored?.entry.returning, true);
+  assert.equal(h.canGoBack, false);
+  assert.equal(h.back(), undefined);
+});
+
+test("a slower navigation is abandoned once a newer one happens, but in-place changes keep it", () => {
+  const h = createReadingHistory<undefined>(board);
+  const fileLookup = h.pending();
+  h.update({ surface: "center" });
+  assert.equal(fileLookup(), true);
+  const entry = h.current.entry;
+  h.update((place) => ({ expanded: !place.expanded }));
+  assert.equal(h.current.entry, entry);
+  h.go({ selection: { kind: "ticket", id: "tk-00000001", resultFocus: { run: 1 } } }, "push");
+  assert.equal(fileLookup(), false);
+  const report = h.pending();
+  h.back();
+  assert.equal(report(), false);
+});
+
+test("starting over from a top-level view forgets the reading trail", () => {
+  const h = createReadingHistory<undefined>(board);
+  h.go({ selection: history("tk-00000001") }, "push");
+  h.go({ selection: { kind: "ticket", id: "tk-00000002" } }, "push");
+  assert.equal(h.canGoBack, true);
+  h.go({ selection: undefined, tab: "document" }, "reset");
+  assert.equal(h.canGoBack, false);
+  assert.equal(h.current.place.tab, "document");
+});

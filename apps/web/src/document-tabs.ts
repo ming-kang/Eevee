@@ -5,6 +5,7 @@ export type DocumentTab = {
   kind: "file";
   workspaceId: string;
   file: Omit<WorkspaceFile, "workspace">;
+  visit?: number;
 };
 
 export type DocumentTabs = { tabs: DocumentTab[]; active: string | null };
@@ -18,10 +19,13 @@ export function documentTabId(tab: DocumentTab) {
 export function openDocumentTab(state: DocumentTabs, tab: DocumentTab): DocumentTabs {
   const active = documentTabId(tab);
   const index = state.tabs.findIndex((item) => documentTabId(item) === active);
+  const opened = { ...tab, visit: (state.tabs[index]?.visit ?? 0) + 1 };
   return {
     active,
     tabs:
-      index < 0 ? [...state.tabs, tab] : state.tabs.map((item, i) => (i === index ? tab : item)),
+      index < 0
+        ? [...state.tabs, opened]
+        : state.tabs.map((item, i) => (i === index ? opened : item)),
   };
 }
 

@@ -212,11 +212,13 @@ const FilePreview = memo(function FilePreview({
   onDirty,
   quote,
   focus,
+  visit,
 }: {
   projectId: string;
   file: WorkspaceFile;
   directory: string;
   id: string;
+  visit?: number;
   gitStatus?: GitFileStatusCode;
   onGitRefresh?: () => void;
   onDirty: (id: string, dirty: boolean) => void;
@@ -249,6 +251,32 @@ const FilePreview = memo(function FilePreview({
   const [copied, setCopied] = useState(false);
   const [draft, setDraft] = useState<{ content: string; saved: string; mtimeMs: number }>();
   const [conflict, setConflict] = useState(false);
+  const seenVisit = useRef(visit);
+  const editing = useRef(draft);
+  editing.current = draft;
+  const refreshGit = useRef(onGitRefresh);
+  refreshGit.current = onGitRefresh;
+  useEffect(() => {
+    if (seenVisit.current === visit) return;
+    seenVisit.current = visit;
+    const current = editing.current;
+    if (!current) {
+      setImageError(false);
+      setRevision((value) => value + 1);
+      refreshGit.current?.();
+      return;
+    }
+    const controller = new AbortController();
+    workspaceFetch(url, { signal: controller.signal, cache: "no-cache" }).then(
+      async (response) => {
+        await response.body?.cancel();
+        const mtime = response.headers.get("X-File-Mtime");
+        if (response.ok && mtime !== null && Number(mtime) !== current.mtimeMs) setConflict(true);
+      },
+      () => {},
+    );
+    return () => controller.abort();
+  }, [visit, url]);
   const write = useAction();
   const dirty = draft !== undefined && draft.content !== draft.saved;
   const oversizedDraft =
@@ -902,6 +930,7 @@ export function Documents({
                 onGitRefresh={wsGit?.isGitRepo ? refreshGit : undefined}
                 onDirty={onDirty}
                 quote={quote}
+                visit={tab.visit}
                 focus={fileFocus && fileFocusMatchesFile(fileFocus, file) ? fileFocus : undefined}
               />
             </PanelBoundary>

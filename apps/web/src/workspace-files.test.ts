@@ -101,11 +101,14 @@ const file = {
 } satisfies DocumentTab;
 const otherFile = { ...file, workspaceId: "workspace-b" };
 
-test("document tabs open in order and focus/update existing files", () => {
+test("document tabs open in order, and reopening a file asks its preview to revalidate", () => {
   const docs = [file, otherFile].reduce(openDocumentTab, empty);
   const updated = { ...file, file: { ...file.file, size: 304 } };
   assert.deepEqual(openDocumentTab(docs, updated), {
-    tabs: [updated, otherFile],
+    tabs: [
+      { ...updated, visit: 2 },
+      { ...otherFile, visit: 1 },
+    ],
     active: documentTabId(file),
   });
 });
@@ -122,10 +125,10 @@ test("closing tabs falls back to next/previous/Files; pruning and parsing normal
 test("restoring a workbench drops legacy Today tabs without disturbing file tabs", () => {
   const note = { kind: "today", date: "2026-12-11" };
   const tabs = [note, file, file, null, { kind: "today", date: "bad" }];
-  assert.deepEqual(
-    parseDocumentTabs(JSON.stringify({ tabs, active: documentTabId(file) })),
-    openDocumentTab(empty, file),
-  );
+  assert.deepEqual(parseDocumentTabs(JSON.stringify({ tabs, active: documentTabId(file) })), {
+    tabs: [file],
+    active: documentTabId(file),
+  });
   assert.deepEqual(parseDocumentTabs(JSON.stringify({ tabs, active: "today:2026-12-11" })), {
     tabs: [file],
     active: null,
