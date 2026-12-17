@@ -340,6 +340,32 @@ test("end_turn finishes silent coordination without inventing an assistant reply
   assert.doesNotMatch(JSON.stringify(entries.items), /Unwanted acknowledgement/);
 });
 
+test("the Router can withdraw a question using only the id it read from ask_user", async (t) => {
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last?.role === "user")
+        return fauxAssistantMessage(
+          [fauxToolCall("ask_user", { questions: [{ question: "Which dataset?" }] })],
+          { stopReason: "toolUse" },
+        );
+      if (last?.role === "toolResult" && last.toolName === "ask_user") {
+        const questionId = messageText(last).match(/\bq-\d+\b/)?.[0];
+        if (questionId)
+          return fauxAssistantMessage([fauxToolCall("withdraw_question", { questionId })], {
+            stopReason: "toolUse",
+          });
+      }
+      return fauxAssistantMessage("Done.");
+    }),
+  });
+  t.after(() => f.close());
+  await f.project.router.send("Ask, then withdraw it.");
+  await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
+  const [question] = await f.project.questions.list();
+  assert.equal(question?.status, "withdrawn");
+});
+
 test("ask_user rejects mixed requests and withdraw_question removes a stale question without a notice", async (t) => {
   const errors: boolean[] = [];
   const f = await openTestProject({

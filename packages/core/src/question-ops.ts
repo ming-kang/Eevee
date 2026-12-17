@@ -45,7 +45,7 @@ function aboutTicket({ ticketId }: RouterQuestion): string {
 export function formatQuestionAnsweredNotice(item: RouterQuestion): string {
   const answers = item.answers ?? [];
   const lines = [
-    `The user answered your ${item.items.length === 1 ? "question" : "questions"}${aboutTicket(item)}:`,
+    `The user answered your ${item.items.length === 1 ? "question" : "questions"} ${item.id}${aboutTicket(item)}:`,
   ];
   item.items.forEach((question, index) => {
     lines.push(`${index + 1}. ${question.question}\n   Answer: ${answers[index] ?? ""}`);
@@ -55,7 +55,7 @@ export function formatQuestionAnsweredNotice(item: RouterQuestion): string {
 
 export function formatQuestionCreated(item: RouterQuestion): string {
   const label = item.items.length === 1 ? "question" : "questions";
-  return `Your ${label}${aboutTicket(item)} is visible to the user in this conversation. Do not repeat it or announce its delivery. The answer will arrive automatically. If it is no longer needed, withdraw it with withdraw_question.`;
+  return `Your ${label} ${item.id}${aboutTicket(item)} is visible to the user in this conversation. Do not repeat it or announce its delivery. The answer will arrive automatically. If it is no longer needed, withdraw ${item.id} with withdraw_question.`;
 }
 
 export function questionSubject(item: RouterQuestion): string {
@@ -237,6 +237,8 @@ export async function answerRouterQuestion(
           Array.isArray(input.answers) ? input.answers.length : 0
         }.`,
       );
+    if (input.answers.some((answer) => typeof answer !== "string" || answer.trim() === ""))
+      throw new ProjectError("invalid_answer", `Question ${questionId} has a blank answer.`);
     doc.answers = [...input.answers];
     doc.status = "answered";
     doc.updatedAt = host.now?.() ?? Date.now();

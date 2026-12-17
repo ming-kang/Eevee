@@ -10,6 +10,7 @@ import {
 import {
   AffectedModelReferenceSchema,
   AffectedModelRoleSchema,
+  AnswerQuestionRequestSchema,
   ApiErrorSchema,
   buildTaskLineMatcher,
   ConfigBundleSchema,
@@ -116,6 +117,9 @@ test("schemas reject invalid ids, enums, and removed fields", () => {
   bad(QuestionIdSchema, "q-0");
   bad(QuestionIdSchema, "inb-1");
   bad(QuestionIdSchema, "q1");
+  ok(AnswerQuestionRequestSchema, { answers: ["Use v3", "line one\nline two"] });
+  bad(AnswerQuestionRequestSchema, { answers: ["Use v3", "  \n"] });
+  bad(AnswerQuestionRequestSchema, { answers: [] });
   for (const s of "draft running stopping review blocked stopped failed done".split(" "))
     ok(TicketStatusSchema, s);
   bad(TicketStatusSchema, "finished");

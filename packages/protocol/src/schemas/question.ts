@@ -30,7 +30,7 @@ export const RouterQuestionSchema = obj({
 export type RouterQuestion = Static<typeof RouterQuestionSchema>;
 
 export const AnswerQuestionRequestSchema = obj({
-  answers: arr(str(), { minItems: 1 }),
+  answers: arr(str({ pattern: "\\S" }), { minItems: 1 }),
 });
 export type AnswerQuestionRequest = Static<typeof AnswerQuestionRequestSchema>;
 

@@ -194,6 +194,10 @@ test("unknown, malformed and miscounted answers fail without side effects", asyn
     answerRouterQuestion(harness, question.id, { answers: ["One"] }, BACKGROUND_CONTEXT),
     { code: "invalid_answer" },
   );
+  await assert.rejects(
+    answerRouterQuestion(harness, question.id, { answers: ["", "  \n"] }, BACKGROUND_CONTEXT),
+    { code: "invalid_answer" },
+  );
   assert.deepEqual(await pendingIndex(harness), [question.id]);
   assert.equal(
     (await readRouterQuestion(harness, question.id, BACKGROUND_CONTEXT))?.status,
