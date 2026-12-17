@@ -9,7 +9,7 @@ import {
   TicketTodoInputSchema,
   validateWithSchema,
 } from "@eevee/protocol";
-import { routerTicketViewInTx, ticketLabel } from "../router-tickets.ts";
+import { routerDeliveryViewInTx, routerTicketViewInTx, ticketLabel } from "../router-tickets.ts";
 import { listStoredTickets, requireTicketInTx } from "../ticket-ops.ts";
 import { reportIdSchema, reportRun } from "./report.ts";
 import type { RouterTicketDeps } from "./router.ts";
@@ -21,6 +21,21 @@ const revision = int({
   minimum: 1,
   description: "Version from read or review. Required for accept, reopen and replacing to-dos.",
 });
+const delivery = {
+  revision: opt(
+    int({
+      minimum: 1,
+      description:
+        "Read: the revision in an eevee:<ticket>/<revision> link, to read that delivery.",
+    }),
+  ),
+  artifactId: opt(
+    str({
+      pattern: "^[a-f0-9]{16}$",
+      description: "Read: one delivered item, from eevee:<ticket>/<revision>/<artifactId>.",
+    }),
+  ),
+};
 const edits = {
   body: opt(str({ description: "Markdown requirements for create or edit." })),
   todos: opt(
@@ -61,11 +76,12 @@ const parameters = obj({
   expectedRevision: opt(revision),
   reports: opt(reports),
   ...evidence,
+  ...delivery,
 });
 const inputSchema = union([
   obj({ action: lit("list") }),
   obj({ action: lit("create"), title, ...edits }),
-  obj({ action: lit("read"), ticketId }),
+  obj({ action: lit("read"), ticketId, ...delivery }),
   obj({
     action: lit("edit"),
     ticketId,
@@ -88,7 +104,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
     defineTool({
       name: "ticket",
       description:
-        "Manage Tickets and their checklists. Create a draft before worker start. Review reports with report. Accept only after verifying all requirements.",
+        "Manage Tickets and their checklists. Create a draft before worker start. Review reports with report. Accept only after verifying all requirements. Read an earlier delivery with revision and optional artifactId.",
       parameters,
       structuredOutputSchema: union([receipt, obj({ tickets: arr(receipt) })]),
       execute: async (args, api, context) => {
@@ -118,9 +134,17 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
           }
           const { ticketId } = input;
           if (input.action === "read") {
+            const { revision, artifactId } = input;
+            if (artifactId !== undefined && revision === undefined)
+              return toolErrorResult(
+                "Supply the revision with artifactId, as in eevee:<ticket>/<revision>/<artifactId>.",
+              );
             return await api.commit(async (tx) => {
               const ticket = await requireTicketInTx(tx, ticketId);
-              const summary = await routerTicketViewInTx(tx, ticket);
+              const summary =
+                revision === undefined
+                  ? await routerTicketViewInTx(tx, ticket)
+                  : await routerDeliveryViewInTx(tx, ticket, revision, artifactId);
               return toolResult(summary, {
                 ticketId: ticket.id,
                 revision: ticket.revision,

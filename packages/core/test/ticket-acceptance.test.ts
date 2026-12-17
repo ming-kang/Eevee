@@ -391,3 +391,95 @@ test("completion without verified reports is rejected; blocked, failed and stopp
   assert.equal((await p.tickets.get(ticket.id)).status, "blocked");
   assert.deepEqual((await p.tickets.acceptances(ticket.id)).acceptances, []);
 });
+
+test("the Router reads an earlier acceptance and one delivered item by revision", async (t) => {
+  let ticketId = "";
+  const reads: string[] = [];
+  const figure = {
+    title: "Figure 6",
+    path: "paper.md",
+    line: 23,
+    detail: "Differs from source",
+    reportId: "R-00001",
+  };
+  const table = { title: "Table 2", href: "https://example.com/table-2" };
+  const f = await openTestProject({
+    setup: (dir) => writeFile(join(dir, "paper.md"), "Figure 6\n"),
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (last?.role === "toolResult") {
+        reads.push(text);
+        return reply("Noted.");
+      }
+      if (text.startsWith("Read ")) {
+        const args = JSON.parse(text.slice("Read ".length));
+        return reply([call("ticket", { action: "read", ticketId, ...args })], {
+          stopReason: "toolUse",
+        });
+      }
+      return reply(text.endsWith("Copy.") ? "Figure 6 uses the old source." : "Rechecked.");
+    }),
+  });
+  t.after(() => f.close());
+  const p = f.project;
+  ticketId = (await startTicket(p, { title: "Publish", prompt: "Copy." })).id;
+  await waitFor(() => isProjectQuiet(p), "first report");
+  await reviewReport(p, ticketId, 1, true, "Found the stale figure.");
+  const revisions: number[] = [];
+  for (const [run, conclusion, artifacts] of [
+    [1, "Checked the final copy.", [figure, table]],
+    [2, "Second pass.", []],
+    [3, "Third pass.", []],
+  ] as const) {
+    if (run > 1) {
+      await routerSendTicket(p, ticketId, { kind: "start", title: `Pass ${run}` }, "Again.");
+      await waitFor(() => isProjectQuiet(p), `report ${run}`);
+      await reviewReport(p, ticketId, run);
+    }
+    const done = await routerUpdateTicket(p, ticketId, {
+      status: "done",
+      expectedRevision: (await p.tickets.get(ticketId)).revision,
+      acceptance: {
+        runs: [run],
+        conclusion,
+        ...(artifacts.length && { artifacts: [...artifacts] }),
+      },
+    });
+    revisions.push(done.revision);
+    if (run < 3)
+      await routerUpdateTicket(p, ticketId, { status: "draft", expectedRevision: done.revision });
+  }
+  const [first] = revisions;
+  async function read(args: object) {
+    await p.router.send(`Read ${JSON.stringify(args)}`);
+    await waitFor(() => isProjectQuiet(p), "ticket read");
+    return reads.at(-1) ?? "";
+  }
+
+  const overview = await read({});
+  assert.match(overview, new RegExp(`Earlier acceptances: eevee:${ticketId}/${first}\\b`));
+
+  const delivery = await read({ revision: first });
+  assert.match(delivery, new RegExp(`eevee:${ticketId}/${first}\\b.*superseded`, "i"));
+  assert.match(delivery, /Conclusion: Checked the final copy\./);
+  assert.ok(delivery.includes(`paper.md:23 in ${f.dir}`), delivery);
+  assert.match(delivery, /Differs from source/);
+  assert.match(delivery, /https:\/\/example\.com\/table-2/);
+  assert.match(delivery, /R-00001 \[approved\] · Found the stale figure\./);
+  assert.doesNotMatch(delivery, /Figure 6 uses the old source\./);
+
+  const stored = (await p.tickets.acceptances(ticketId, { limit: 10 })).acceptances.find(
+    (item) => item.revision === first,
+  );
+  const figureId = stored?.artifacts?.find((item) => item.title === "Figure 6")?.id;
+  assert.ok(figureId);
+  const item = await read({ revision: first, artifactId: figureId });
+  assert.match(item, /Figure 6/);
+  assert.doesNotMatch(item, /Table 2/);
+  assert.match(item, /Figure 6 uses the old source\./);
+
+  assert.match(await read({ revision: 999 }), /no acceptance at revision 999/i);
+  assert.match(await read({ revision: first, artifactId: "0000000000000000" }), /no item/i);
+  assert.match(await read({ artifactId: figureId }), /revision/i);
+});

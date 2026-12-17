@@ -174,6 +174,8 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       "artifacts",
       "conclusion",
       "rechecked",
+      "revision",
+      "artifactId",
     ]);
     assert.deepEqual(actions(properties("worker", routerTools).action), [
       "start",
