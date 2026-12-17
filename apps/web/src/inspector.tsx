@@ -1,4 +1,9 @@
-import type { ProjectSummary, RouterQuestion, TicketSummary as Ticket } from "@eevee/protocol";
+import {
+  isClosedTicket,
+  type ProjectSummary,
+  type RouterQuestion,
+  type TicketSummary as Ticket,
+} from "@eevee/protocol";
 import { ArrowLeft, FileText, KanbanSquare, PanelRightClose } from "lucide-react";
 import { type Dispatch, memo, type SetStateAction } from "react";
 import type { BoardSelection } from "./board.ts";
@@ -23,6 +28,7 @@ export const Inspector = memo(function Inspector({
   tickets,
   questions,
   openQuestion,
+  visitDraft,
   tab,
   setTab,
   selection,
@@ -41,6 +47,7 @@ export const Inspector = memo(function Inspector({
   tickets: Ticket[];
   questions: readonly RouterQuestion[];
   openQuestion: (id: string) => void;
+  visitDraft: () => void;
   tab: Tab;
   setTab: (tab: Tab) => void;
   selection?: BoardSelection;
@@ -54,6 +61,7 @@ export const Inspector = memo(function Inspector({
   backFromFile?: () => void;
 }) {
   const { t } = useI18n();
+  const openCount = tickets.filter((ticket) => !isClosedTicket(ticket)).length;
   return (
     <aside
       id="workbench-inspector"
@@ -63,7 +71,7 @@ export const Inspector = memo(function Inspector({
       inert={closed}
     >
       <nav className="bar tabs" aria-label={t("Inspector views")}>
-        <div className="segments">
+        <div className="inspector-views">
           {tabs.map(([id, label, Icon]) => (
             <button
               type="button"
@@ -72,8 +80,13 @@ export const Inspector = memo(function Inspector({
               aria-pressed={tab === id}
               onClick={() => setTab(id)}
             >
-              <Icon />
+              <Icon aria-hidden="true" />
               {t(label)}
+              {id === "board" && openCount > 0 && (
+                <span className="board-count" title={t("Open Tickets")}>
+                  {openCount}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -125,6 +138,7 @@ export const Inspector = memo(function Inspector({
               selection={selection}
               open={openBoardItem}
               openQuestion={openQuestion}
+              visitDraft={visitDraft}
             />
           </PanelBoundary>
         </div>

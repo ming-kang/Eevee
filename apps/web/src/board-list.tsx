@@ -3,14 +3,15 @@ import {
   ArrowUpRight,
   ChevronDown,
   GripVertical,
-  ListChecks,
+  KanbanSquare,
+  MessageSquareText,
   Pin,
   PinOff,
   RotateCcw,
   Search,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { type BoardSelection, workerStatusLabel } from "./board.ts";
 import {
   type BoardListAction,
@@ -39,26 +40,21 @@ const AGE_TICK_MS = 30_000;
 
 function BoardMessage({ message }: { message: BoardListMessage }) {
   const { t } = useI18n();
-  if (message.kind !== "worker") {
-    const text = message.text || (message.kind === "services" && t("Background tasks"));
-    return text ? (
-      <span className="ticket-preview board-list-item-message" title={text}>
-        {text}
-      </span>
-    ) : null;
-  }
-  const progress = message.progress ? `: ${message.progress}` : "";
-  const more =
-    message.more === 1 ? t("1 more Worker") : t("{count} more Workers", { count: message.more });
-  return (
-    <>
-      <span className="ticket-preview board-list-item-message" title={message.title + progress}>
-        <span className="board-list-worker-title">{message.title}</span>
+  if (message.kind === "worker") {
+    const progress = message.progress ? `: ${message.progress}` : "";
+    return (
+      <span className="ticket-preview" title={message.title + progress}>
+        <strong>{message.title}</strong>
         {progress}
       </span>
-      {message.more > 0 && <span className="shrink-0 text-subtle">{more}</span>}
-    </>
-  );
+    );
+  }
+  const text = message.text || (message.kind === "services" && t("Background tasks"));
+  return text ? (
+    <span className="ticket-preview" title={text}>
+      {text}
+    </span>
+  ) : null;
 }
 
 export function BoardList({
@@ -68,6 +64,7 @@ export function BoardList({
   selection,
   open,
   openQuestion,
+  visitDraft,
 }: {
   projectId: string;
   tickets: Ticket[];
@@ -75,11 +72,13 @@ export function BoardList({
   selection?: BoardSelection;
   open: (selection: BoardSelection) => void;
   openQuestion: (id: string) => void;
+  visitDraft: () => void;
 }) {
   const { t, locale } = useI18n();
   const [earlierOpen, setEarlierOpen] = useViewState("board:earlier", false);
   const [query, setQuery] = useViewState("board:query", "");
   const reader = useReadingMemory<HTMLElement>("board");
+  const search = useRef<HTMLInputElement>(null);
   const now = useNow(AGE_TICK_MS);
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
   const [dragId, setDragId] = useState<string>();
@@ -93,7 +92,23 @@ export function BoardList({
     () => boardTicketGroups(tickets, boardOrder),
     [tickets, boardOrder],
   );
-  const filtered = useMemo(() => filterBoardTickets(tickets, query), [tickets, query]);
+  const filtered = useMemo(
+    () => filterBoardTickets(tickets, query, questions),
+    [tickets, query, questions],
+  );
+
+  if (!tickets.length) {
+    return (
+      <section className="inspector-empty scroll" aria-label={t("Board")}>
+        <KanbanSquare aria-hidden="true" />
+        <h2>{t("No tickets yet")}</h2>
+        <p>{t("Tell the Router what you need. Track progress and review deliveries here.")}</p>
+        <button type="button" className="button" onClick={visitDraft}>
+          <MessageSquareText /> {t("Message Router")}
+        </button>
+      </section>
+    );
+  }
 
   function actionLabel(item: BoardListAction): string {
     if (item.kind === "services") return t("Manage services");
@@ -112,13 +127,14 @@ export function BoardList({
   }
 
   function ticketCard(ticket: Ticket, reorderable = false) {
-    const content = boardListContent(ticket, questions);
+    const { message, actions } = boardListContent(ticket, questions);
     const todos = ticketTodoProgress(ticket);
     const pinned = boardOrder.pinned.includes(ticket.id);
     return (
       <article
-        className="ticket-row board-list-item"
+        className="ticket-row"
         data-status={ticket.status}
+        data-kind={message.kind}
         data-dragging={(reorderable && dragId === ticket.id) || undefined}
         data-drop-target={
           (reorderable && dropId === ticket.id && dragId !== ticket.id) || undefined
@@ -187,76 +203,86 @@ export function BoardList({
             <GripVertical />
           </button>
         )}
-        <TicketStateIcon status={ticket.status} />
-        <div className="board-list-item-content">
-          <button
-            type="button"
-            className="ticket-open board-list-item-open"
-            aria-current={selection?.kind === "ticket" && selection.id === ticket.id}
-            onClick={() => open({ kind: "ticket", id: ticket.id })}
-          >
-            <span className="ticket-head">
-              <span className="ticket-title">{ticket.title}</span>
-              {todos.total > 0 && (
-                <span className="ticket-todo-count" title={t("To-dos")}>
-                  <ListChecks aria-hidden="true" />
-                  {todos.completed}/{todos.total}
-                </span>
-              )}
-              {pinned && <Pin className="ticket-pinned-mark" aria-hidden="true" />}
-              <time className="ticket-age" dateTime={new Date(ticket.updatedAt).toISOString()}>
-                {shortAge(ticket.updatedAt, now, locale)}
-              </time>
+        <button
+          type="button"
+          className="ticket-open"
+          aria-label={ticket.title}
+          aria-current={selection?.kind === "ticket" && selection.id === ticket.id}
+          onClick={() => open({ kind: "ticket", id: ticket.id })}
+        >
+          <span className="ticket-head">
+            {pinned && <Pin className="ticket-pinned-mark" aria-hidden="true" />}
+            <span className="ticket-title" title={ticket.title}>
+              {ticket.title}
             </span>
-          </button>
-          <div className="ticket-line board-list-item-line">
-            {content.message.kind === "worker" && content.message.phase ? (
-              <span className="ticket-status">
-                {t(workerStatusLabel({ status: ticket.status, phase: content.message.phase }))}
+            <time className="ticket-age" dateTime={new Date(ticket.updatedAt).toISOString()}>
+              {shortAge(ticket.updatedAt, now, locale)}
+            </time>
+          </span>
+          <BoardMessage message={message} />
+        </button>
+        <div className="ticket-line">
+          <span className="board-list-state">
+            <TicketStateIcon status={ticket.status} />
+            {message.kind === "worker" && message.phase ? (
+              <span className="ticket-status" data-status={ticket.status}>
+                {t(workerStatusLabel({ status: ticket.status, phase: message.phase }))}
               </span>
             ) : (
               <TicketStatus status={ticket.status} />
             )}
-            <BoardMessage message={content.message} />
-            {content.actions.length > 0 && (
-              <span className="board-list-item-actions">
-                {content.actions.map((item) => {
-                  const label = actionLabel(item);
-                  const key =
-                    item.kind === "question"
-                      ? item.id
-                      : item.kind === "delivery"
-                        ? `delivery-${item.revision}-${item.artifactId ?? ""}`
-                        : item.kind === "link"
-                          ? item.href
-                          : item.kind;
-                  return item.kind === "link" ? (
-                    <a
-                      key={key}
-                      className="board-list-action"
-                      href={item.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={label}
-                      title={label}
-                    >
-                      {content.actions.length === 1 && label}
-                      <ArrowUpRight aria-hidden="true" />
-                    </a>
-                  ) : (
-                    <button
-                      key={key}
-                      type="button"
-                      className="board-list-action"
-                      onClick={() => runAction(ticket.id, item)}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </span>
-            )}
-          </div>
+          </span>
+          {todos.total > 0 && (
+            <span className="ticket-todo-count" title={t("To-dos")}>
+              <progress value={todos.completed} max={todos.total} aria-label={t("To-dos")} />
+              {todos.completed}/{todos.total}
+            </span>
+          )}
+          {message.kind === "worker" && message.more > 0 && (
+            <span>
+              {message.more === 1
+                ? t("1 more Worker")
+                : t("{count} more Workers", { count: message.more })}
+            </span>
+          )}
+          {actions.length > 0 && (
+            <span className="board-list-item-actions">
+              {actions.map((item) => {
+                const label = actionLabel(item);
+                const key =
+                  item.kind === "question"
+                    ? item.id
+                    : item.kind === "delivery"
+                      ? `delivery-${item.revision}-${item.artifactId ?? ""}`
+                      : item.kind === "link"
+                        ? item.href
+                        : item.kind;
+                return item.kind === "link" ? (
+                  <a
+                    key={key}
+                    className="board-list-action"
+                    href={item.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={label}
+                    title={label}
+                  >
+                    {actions.length === 1 && label}
+                    <ArrowUpRight aria-hidden="true" />
+                  </a>
+                ) : (
+                  <button
+                    key={key}
+                    type="button"
+                    className="board-list-action"
+                    onClick={() => runAction(ticket.id, item)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </span>
+          )}
         </div>
         {reorderable && (
           <button
@@ -281,94 +307,98 @@ export function BoardList({
   }
 
   return (
-    <section ref={reader} className="board-list scroll" aria-label={t("Board")}>
-      {tickets.length > 0 && (
-        <div className="board-list-toolbar">
-          <div className="board-search">
-            <Search aria-hidden="true" />
-            <input
-              type="search"
-              value={query}
-              placeholder={t("Search tickets, conclusions, files…")}
-              aria-label={t("Search tickets")}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            {query && (
-              <button
-                type="button"
-                className="icon"
-                aria-label={t("Clear search")}
-                onClick={() => setQuery("")}
-              >
-                <X />
-              </button>
-            )}
-          </div>
-          {!filtered && (boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
+    <section className="board-list pane" aria-label={t("Board")}>
+      <div className="inspector-tools">
+        <div className="inspector-search board-search">
+          <Search aria-hidden="true" />
+          <input
+            ref={search}
+            type="search"
+            value={query}
+            placeholder={t("Search tickets, questions, files…")}
+            aria-label={t("Search tickets")}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query && (
             <button
               type="button"
-              className="icon ticket-order-reset"
-              aria-label={t("Reset ticket order")}
-              title={t("Reset ticket order")}
-              onClick={() => applyOrder({ order: [], pinned: [] })}
+              className="icon"
+              aria-label={t("Clear search")}
+              onClick={() => {
+                setQuery("");
+                search.current?.focus();
+              }}
             >
-              <RotateCcw />
+              <X />
             </button>
           )}
         </div>
-      )}
-      {filtered ? (
-        <section className="board-list-section" aria-label={t("Matching tickets")}>
-          <h2 className="board-list-heading">
-            {t("Matching tickets")}
-            <span className="board-group-count">· {filtered.length}</span>
-          </h2>
-          {filtered.length > 0 ? (
-            filtered.map((ticket) => ticketCard(ticket))
-          ) : (
-            <p className="board-search-empty">{t("No matching tickets.")}</p>
-          )}
-        </section>
-      ) : (
-        <>
-          {ongoing.length > 0 && (
-            <section className="board-list-section" aria-label={t("In progress")}>
-              <h2 className="board-list-heading">
-                {t("In progress")}
-                <span className="board-group-count">· {ongoing.length}</span>
-              </h2>
-              {ongoing.map((ticket) => ticketCard(ticket, true))}
-            </section>
-          )}
-          {recent.length > 0 && (
-            <section className="board-list-section" aria-label={t("Recent")}>
-              <h2 className="board-list-heading">
-                {t("Recent")}
-                <span className="board-group-count">· {recent.length}</span>
-              </h2>
-              {recent.map((ticket) => ticketCard(ticket))}
-            </section>
-          )}
-          {earlier.length > 0 && (
-            <section
-              className="board-list-section board-list-earlier"
-              aria-label={t("Earlier work")}
-            >
-              <button
-                type="button"
-                className="board-group"
-                aria-expanded={earlierOpen}
-                onClick={() => setEarlierOpen(!earlierOpen)}
+        {!filtered && (boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
+          <button
+            type="button"
+            className="icon ticket-order-reset"
+            aria-label={t("Reset ticket order")}
+            title={t("Reset ticket order")}
+            onClick={() => applyOrder({ order: [], pinned: [] })}
+          >
+            <RotateCcw />
+          </button>
+        )}
+      </div>
+      <div key={query} ref={reader} className="board-list-content scroll">
+        {filtered ? (
+          <section className="board-list-section" aria-label={t("Matching tickets")}>
+            <h2 className="board-list-heading">
+              {t("Matching tickets")}
+              <span className="board-group-count">{filtered.length}</span>
+            </h2>
+            {filtered.length > 0 ? (
+              filtered.map((ticket) => ticketCard(ticket))
+            ) : (
+              <p className="board-search-empty">{t("No matching tickets.")}</p>
+            )}
+          </section>
+        ) : (
+          <>
+            {ongoing.length > 0 && (
+              <section className="board-list-section" aria-label={t("In progress")}>
+                <h2 className="board-list-heading">
+                  {t("In progress")}
+                  <span className="board-group-count">{ongoing.length}</span>
+                </h2>
+                {ongoing.map((ticket) => ticketCard(ticket, true))}
+              </section>
+            )}
+            {recent.length > 0 && (
+              <section className="board-list-section" aria-label={t("Recent")}>
+                <h2 className="board-list-heading">
+                  {t("Recent")}
+                  <span className="board-group-count">{recent.length}</span>
+                </h2>
+                {recent.map((ticket) => ticketCard(ticket))}
+              </section>
+            )}
+            {earlier.length > 0 && (
+              <section
+                className="board-list-section board-list-earlier"
+                aria-label={t("Earlier work")}
               >
-                {t("Earlier work")}
-                <span className="board-group-count">· {earlier.length}</span>
-                <ChevronDown />
-              </button>
-              {earlierOpen && earlier.map((ticket) => ticketCard(ticket))}
-            </section>
-          )}
-        </>
-      )}
+                <button
+                  type="button"
+                  className="board-group"
+                  aria-expanded={earlierOpen}
+                  onClick={() => setEarlierOpen(!earlierOpen)}
+                >
+                  {t("Earlier work")}
+                  <span className="board-group-count">{earlier.length}</span>
+                  <ChevronDown />
+                </button>
+                {earlierOpen && earlier.map((ticket) => ticketCard(ticket))}
+              </section>
+            )}
+          </>
+        )}
+      </div>
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import type { ProjectSummary, WorkspaceFile } from "@eevee/protocol";
-import { ChevronsDownUp, Folder, LocateFixed, RefreshCw, Search } from "lucide-react";
+import { ChevronsDownUp, Folder, FolderOpen, LocateFixed, RefreshCw, Search } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
@@ -240,8 +240,8 @@ export const FileExplorer = memo(function FileExplorer({
           )}
         </div>
       )}
-      <div className="panel-tools file-explorer-tools">
-        <div className="search grow">
+      <div className="inspector-tools file-explorer-tools">
+        <div className="inspector-search">
           <Search aria-hidden="true" />
           <input
             type="search"
@@ -344,6 +344,12 @@ export const FileExplorer = memo(function FileExplorer({
           </ul>
         ) : (!treeQuery.data && !treeQuery.error) || (pendingSearch && noSearchMatches) ? (
           <Empty>{t("Loading…")}</Empty>
+        ) : !treePaths.length && !needle && !filterChanged && !treeQuery.error ? (
+          <div className="inspector-empty scroll">
+            <FolderOpen aria-hidden="true" />
+            <h2>{t("No files to show")}</h2>
+            <p>{t("Add files to your workspace, then refresh to see them here.")}</p>
+          </div>
         ) : treePaths.length === 0 ? (
           <Empty>{t("No files found.")}</Empty>
         ) : (

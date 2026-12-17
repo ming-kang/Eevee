@@ -13,11 +13,12 @@ import {
 } from "@eevee/protocol";
 import {
   ArrowUp,
+  AtSign,
   Clock,
   File,
   FileText,
   Paperclip,
-  Plus,
+  SquareSlash,
   Ticket as TicketIcon,
   X,
 } from "lucide-react";
@@ -50,6 +51,7 @@ import {
   type Reference,
   referenceAt,
   type Suggestion,
+  startMention,
 } from "./composer-mentions.ts";
 import {
   compactInvocation,
@@ -216,7 +218,7 @@ export function MessageComposer({
   const { text, attachments, annotations } = draft;
   useLayoutEffect(() => {
     const node = textarea.current;
-    if (!node) return;
+    if (!node || CSS.supports("field-sizing", "content")) return;
     node.style.height = "auto";
     node.style.height = text ? `${Math.min(node.scrollHeight, 224)}px` : "";
   }, [text, textarea]);
@@ -228,7 +230,7 @@ export function MessageComposer({
   const files = useRef<HTMLInputElement>(null);
   const popup = useRef<HTMLFieldSetElement>(null);
   const [compositionGuard] = useState(() => createCompositionGuard());
-  const slashId = useId();
+  const suggestionsId = useId();
   const picker = useAction();
   const slashOpen = slash !== undefined;
   const [focused, setFocused] = useState(false);
@@ -294,6 +296,7 @@ export function MessageComposer({
       )
     : [];
   const suggestions = groups.flatMap((group) => group.items);
+  const showReferences = !!reference && (suggestions.length > 0 || !matches.error);
   const count = slashOpen ? commands.length : suggestions.length;
   const selected = Math.min(active, count - 1);
   const { data: availableModels } = useQuery(loadAvailableModels, 0, true, {
@@ -337,15 +340,33 @@ export function MessageComposer({
     }
   }, [selected]);
 
+  function focusAt(cursor: number) {
+    requestAnimationFrame(() => {
+      textarea.current?.focus();
+      textarea.current?.setSelectionRange(cursor, cursor);
+    });
+  }
+
+  function updateText(text: string, cursor: number) {
+    store.change((current) => ({ ...current, text }));
+    const command = slashQuery(text, cursor);
+    setSlash(command);
+    setReference(command === undefined ? referenceAt(text, cursor) : undefined);
+    setActive(0);
+  }
+
+  function startReference() {
+    const next = startMention(text, textarea.current?.selectionStart ?? text.length);
+    updateText(next.text, next.cursor);
+    focusAt(next.cursor);
+  }
+
   function insertSlash(command: SlashCommand) {
     if (locked || picker.busy) return;
     const text = `${command.token} `;
     store.change((current) => ({ ...current, text }));
     setSlash(undefined);
-    requestAnimationFrame(() => {
-      textarea.current?.focus();
-      textarea.current?.setSelectionRange(text.length, text.length);
-    });
+    focusAt(text.length);
   }
 
   function insert(item: Suggestion) {
@@ -382,10 +403,7 @@ export function MessageComposer({
         : current.attachments,
     }));
     setReference(undefined);
-    requestAnimationFrame(() => {
-      textarea.current?.focus();
-      textarea.current?.setSelectionRange(inserted.cursor, inserted.cursor);
-    });
+    focusAt(inserted.cursor);
   }
 
   function addFiles(chosen: File[]) {
@@ -482,8 +500,18 @@ export function MessageComposer({
             <Paperclip /> {t("Drop to attach")}
           </span>
         )}
-        {suggestions.length > 0 && (
-          <fieldset className="suggestions" aria-label={t("References")} ref={popup}>
+        {showReferences && (
+          <fieldset
+            className="suggestions"
+            aria-label={t("References")}
+            ref={popup}
+            id={suggestionsId}
+          >
+            {!suggestions.length && (
+              <p className="px-3 py-2 text-xs text-muted" role="status">
+                {t(matches.data?.query === query ? "No matching files or tickets." : "Loading…")}
+              </p>
+            )}
             {groups.map(({ label, kind, items }) => {
               if (!items.length) return null;
               const Icon = categoryIcons[kind];
@@ -514,7 +542,7 @@ export function MessageComposer({
             className="suggestions"
             aria-label={t("Slash commands")}
             ref={popup}
-            id={slashId}
+            id={suggestionsId}
           >
             {commands.map((command, index) => (
               <button
@@ -553,36 +581,17 @@ export function MessageComposer({
               addFiles(chosen);
             }}
           />
-          <button
-            type="button"
-            className="icon composer-attach"
-            aria-label={t("Attach files")}
-            title={t("Attach files")}
-            disabled={picker.busy || locked}
-            onClick={() => files.current?.click()}
-          >
-            <Plus />
-          </button>
           <textarea
             ref={textarea}
             id={`${target.name}Message`}
             name={`${target.name}Message`}
             rows={1}
             aria-label={t(target.label)}
-            aria-controls={commands.length ? slashId : undefined}
+            aria-controls={showReferences || commands.length ? suggestionsId : undefined}
             placeholder={t(target.placeholder)}
             value={text}
             readOnly={locked}
-            onChange={(event) => {
-              const next = event.target.value;
-              store.change((current) => ({ ...current, text: next }));
-              const query = slashQuery(next, event.target.selectionStart);
-              setSlash(query);
-              setReference(
-                query === undefined ? referenceAt(next, event.target.selectionStart) : undefined,
-              );
-              setActive(0);
-            }}
+            onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
             onPaste={(event) => {
               if (locked) return;
               const images = Array.from(event.clipboardData.files).filter((file) =>
@@ -662,6 +671,50 @@ export function MessageComposer({
               send(action === "followUp" ? "followUp" : "steer");
             }}
           />
+          <div className="composer-tools">
+            <button
+              type="button"
+              className="icon composer-attach"
+              aria-label={t("Attach files")}
+              title={t("Attach files")}
+              disabled={picker.busy || locked}
+              onClick={() => files.current?.click()}
+            >
+              <Paperclip />
+            </button>
+            <button
+              type="button"
+              className="icon"
+              aria-label={t("References")}
+              title={`@ · ${t("References")}`}
+              aria-expanded={showReferences}
+              aria-controls={showReferences ? suggestionsId : undefined}
+              disabled={picker.busy || locked}
+              onClick={startReference}
+            >
+              <AtSign />
+              <span>{t("References")}</span>
+            </button>
+            <button
+              type="button"
+              className="icon"
+              aria-label={t("Slash commands")}
+              title={`/ · ${t("Slash commands")}`}
+              aria-expanded={commands.length > 0}
+              aria-controls={commands.length ? suggestionsId : undefined}
+              disabled={
+                picker.busy || locked || (!!text && slashQuery(text, text.length) === undefined)
+              }
+              onClick={() => {
+                const next = text || "/";
+                updateText(next, next.length);
+                focusAt(next.length);
+              }}
+            >
+              <SquareSlash />
+              <span>{t("Commands")}</span>
+            </button>
+          </div>
           <div className="composer-actions">
             <ContextUsageMeter
               provider={model?.provider}

@@ -94,6 +94,18 @@ test("board groups keep every ticket once and list the latest closed work under 
   assert.deepEqual([...grouped].sort(), tickets.map(({ id }) => id).sort());
 });
 
+test("board search finds the pending question shown on the ticket, not past decisions", () => {
+  const item = ticket("paper");
+  const questions = [
+    question("old", item.id, "Old draft?", 2, "answered"),
+    question("pending", item.id, "Use **Figure 6**?"),
+    question("elsewhere", "tk-other", "Different chart?"),
+  ];
+  assert.deepEqual(filterBoardTickets([item], "paper figure 6", questions), [item]);
+  assert.deepEqual(filterBoardTickets([item], "old draft", questions), []);
+  assert.deepEqual(filterBoardTickets([item], "chart", questions), []);
+});
+
 test("internal accepted tickets without conclusion or artifacts do not fall back to requirements or fake deliveries", () => {
   const internal = {
     ...accepted("env", 20, 1),

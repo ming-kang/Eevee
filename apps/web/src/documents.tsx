@@ -787,7 +787,11 @@ export function Documents({
   }
   return (
     <>
-      <nav className="document-tabs" aria-label={t("Open documents")}>
+      <nav
+        className="document-tabs"
+        aria-label={t("Open documents")}
+        hidden={!documents.tabs.length}
+      >
         <button
           type="button"
           className="document-files"

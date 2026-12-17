@@ -8,6 +8,17 @@ export function referenceAt(text: string, end: number): Reference | undefined {
   return query === undefined ? undefined : { start: end - query.length - 1, end, query };
 }
 
+export function startMention(text: string, cursor: number) {
+  if (referenceAt(text, cursor)) return { text, cursor };
+  const before = text.slice(0, cursor);
+  const trigger = referenceAt(`${before}@`, cursor + 1) ? "@" : " @";
+  const reuseSpace = trigger === " @" && text[cursor] === " ";
+  return {
+    text: before + trigger + text.slice(reuseSpace ? cursor + 1 : cursor),
+    cursor: cursor + trigger.length,
+  };
+}
+
 type TicketMatch = Pick<Ticket, "id" | "title" | "status">;
 
 export type Suggestion =
@@ -19,11 +30,12 @@ export function insertMention(
   reference: { start: number; end: number },
   item: Pick<Suggestion, "kind" | "token">,
 ) {
-  const token = item.kind === "file" ? "" : `${item.token} `;
-  return {
-    text: text.slice(0, reference.start) + token + text.slice(reference.end),
-    cursor: reference.start + token.length,
-  };
+  const before = text.slice(0, reference.start);
+  const after = text.slice(reference.end);
+  if (item.kind === "file") return { text: before + after, cursor: before.length };
+  const prefix = before + item.token;
+  const suffix = /^\s/u.test(after) ? after : ` ${after}`;
+  return { text: prefix + suffix, cursor: prefix.length + (suffix.startsWith(" ") ? 1 : 0) };
 }
 
 function mentionToken(title: string) {

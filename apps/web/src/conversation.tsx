@@ -9,8 +9,10 @@ import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Reply, Search, X } from 
 import {
   memo,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -173,11 +175,10 @@ const Message = memo(function Message({
   );
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
-  const stripTime =
-    Boolean(time) &&
-    chat &&
-    (item.kind === "user" ||
-      (item.kind === "assistant" && !item.streaming && (Boolean(item.text.trim()) || retry)));
+  const assistant = item.kind === "assistant" && !item.streaming;
+  const hasReply = assistant && !!item.text.trim();
+  const showActions = chat && (hasReply || (assistant && !!retry));
+  const showMeta = hasReply && !item.interim;
   return (
     <div
       className={className}
@@ -188,7 +189,7 @@ const Message = memo(function Message({
       data-grouped-next={groupedNext || undefined}
       data-flash={flashing || undefined}
     >
-      {time && !stripTime && (
+      {time && item.kind !== "user" && !showActions && (
         <span className="row-time tabular-nums" aria-hidden="true">
           {time}
         </span>
@@ -275,9 +276,6 @@ const Message = memo(function Message({
         <RunError detail={item.text} />
       ) : (
         <>
-          {chat && item.kind === "assistant" && !item.streaming && (item.text.trim() || retry) && (
-            <MessageActions text={item.text} quote={quote} retry={retry} time={time} />
-          )}
           {sender && item.kind === "notice" && chat ? (
             <header className="notice-header">{sender}</header>
           ) : (
@@ -326,27 +324,29 @@ const Message = memo(function Message({
           {t("Show task")} <ArrowRight />
         </button>
       )}
-      {item.kind === "assistant" &&
-        !item.streaming &&
-        !item.interim &&
-        item.text.trim() &&
-        (chat ? (
-          <AssistantChatMeta
-            model={item.model}
-            durationMs={item.durationMs}
-            speed={speed ?? item.speed}
-            tokens={item.tokens}
-          />
-        ) : (
-          <AssistantFooter
-            text={item.text}
-            model={item.model}
-            durationMs={item.durationMs}
-            speed={speed ?? item.speed}
-            tokens={item.tokens}
-            quote={quote}
-          />
-        ))}
+      {showActions && (
+        <footer className="message-meta">
+          <MessageActions text={item.text} quote={quote} retry={retry} time={time} />
+          {showMeta && (
+            <AssistantChatMeta
+              model={item.model}
+              durationMs={item.durationMs}
+              speed={speed ?? item.speed}
+              tokens={item.tokens}
+            />
+          )}
+        </footer>
+      )}
+      {!chat && showMeta && (
+        <AssistantFooter
+          text={item.text}
+          model={item.model}
+          durationMs={item.durationMs}
+          speed={speed ?? item.speed}
+          tokens={item.tokens}
+          quote={quote}
+        />
+      )}
     </div>
   );
 });
@@ -395,6 +395,7 @@ export const Transcript = memo(function Transcript({
   empty,
   hidden = false,
   mode = "log",
+  findRef,
   questions,
   questionFocus,
   messageFocus,
@@ -411,6 +412,7 @@ export const Transcript = memo(function Transcript({
   empty?: ReactNode;
   hidden?: boolean;
   mode?: "chat" | "log";
+  findRef?: Ref<() => void>;
   questions?: readonly RouterQuestion[];
   questionFocus?: { id: string };
   messageFocus?: MessageFocus;
@@ -488,6 +490,18 @@ export const Transcript = memo(function Transcript({
     if (matchCount) setIndex((currentIndex + matchCount + direction) % matchCount);
   }
 
+  const openFind = useCallback(() => {
+    if (findInput.current) {
+      findInput.current.focus();
+      findInput.current.select();
+      return;
+    }
+    previousFocus.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setFindOpen(true);
+  }, []);
+  useImperativeHandle(findRef, () => openFind, [openFind]);
+
   function closeFind() {
     setFindOpen(false);
     previousFocus.current?.focus({ preventScroll: true });
@@ -514,18 +528,11 @@ export const Transcript = memo(function Transcript({
       if ((focused ?? visible[0]) !== frame.current) return;
       if (document.activeElement?.closest("dialog[open]")) return;
       event.preventDefault();
-      if (findInput.current) {
-        findInput.current.focus();
-        findInput.current.select();
-      } else {
-        previousFocus.current =
-          document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        setFindOpen(true);
-      }
+      openFind();
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, []);
+  }, [openFind]);
   useLayoutEffect(() => {
     if (findOpen) {
       findInput.current?.focus();
@@ -741,7 +748,7 @@ export const Transcript = memo(function Transcript({
           }}
         />
       )}
-      {chat && (
+      {chat && !findOpen && (
         <div className="floating-date-pill" aria-hidden="true">
           {floatingDate && <span className="tabular-nums">{floatingDate}</span>}
         </div>

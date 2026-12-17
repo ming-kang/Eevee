@@ -16,7 +16,11 @@
     pointer-events: none;
     background: linear-gradient(to top, var(--ev-bg) 16%, transparent);
   }
-  .composer { @apply relative mx-auto w-full max-w-[calc(var(--ev-chat-max)+16px)] shrink-0 px-[calc(var(--ev-gutter)-8px)] pb-3 pt-2; container-type: inline-size; }
+  .composer {
+    @apply relative mx-auto w-full max-w-(--ev-chat-max) shrink-0 pt-2 pb-4;
+    padding-inline: max(0.75rem, calc(var(--ev-gutter) - 1rem));
+    container-type: inline-size;
+  }
   .composer-queue { @apply mx-auto max-h-36 w-full max-w-(--ev-chat-max) shrink-0 overflow-auto px-(--ev-gutter); }
   .composer-queue li { @apply flex min-w-0 items-center gap-2 border-b border-line px-1 text-xs; border-bottom-width: 0.5px; }
   .composer-queue .icon { @apply ml-auto size-7 shrink-0; }
@@ -30,16 +34,15 @@
   .queue-editing .button { @apply min-h-6 px-2 text-xs; }
   .composer-box .error { @apply mt-2 mb-0; }
   .composer-box {
-    @apply relative min-w-0 border-0;
-    --ev-stroke-color: var(--ev-border);
-    border-radius: 1.375rem;
+    @apply relative min-w-0 rounded-3xl border-0;
+    --ev-stroke-color: var(--ev-border-strong);
     background: var(--ev-input);
     box-shadow: var(--ev-shadow-soft);
     transition: box-shadow var(--ev-fast) var(--ev-ease-out);
   }
   .composer-box:focus-within {
-    --ev-stroke-color: var(--ev-accent);
-    box-shadow: 0 0 0 3px var(--ev-accent-soft), var(--ev-shadow-soft);
+    --ev-stroke-color: color-mix(in oklab, var(--ev-accent) 75%, transparent);
+    box-shadow: 0 0 0 2px var(--ev-accent-soft), var(--ev-shadow-panel);
   }
   .composer-box[data-drag-over="true"] { --ev-stroke-color: transparent; outline: 1px dashed var(--ev-accent); outline-offset: -1px; }
   .composer-drop-label { @apply pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-accent; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
@@ -68,19 +71,25 @@
   .composer-reply-dismiss { @apply inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-subtle can-hover-or-open:text-ink; }
   .composer-reply-dismiss:hover { background: var(--ev-hover); }
   .composer-reply-dismiss > svg { @apply size-3.5; }
-  .composer-row { @apply flex items-end gap-1 p-1.5; }
+  .composer-row { @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 p-2; }
   .composer-box .composer-row textarea {
-    @apply block max-h-80 min-h-8 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1 outline-none;
+    @apply col-span-full block min-h-10 min-w-0 resize-none rounded-none border-0 bg-transparent px-2 py-1 outline-none;
+    max-height: min(14rem, 28dvh);
+    field-sizing: content;
     font-family: var(--ev-font-system-sans);
     font-size: var(--ev-ui-size);
     line-height: calc(var(--ev-ui-size) + 10px);
     caret-color: var(--ev-accent);
   }
   .composer-box textarea:focus-visible { box-shadow: none; }
-  .composer-attach.icon { @apply size-8 shrink-0 rounded-full text-subtle; corner-shape: round; }
-  .composer-attach.icon:is(:hover, [aria-expanded="true"]):not(:disabled) { @apply text-ink; }
-  .composer-attach svg { @apply size-[18px]; }
-  .composer-actions { @apply flex shrink-0 items-center gap-1; }
+  .composer-tools, .composer-actions { @apply flex min-w-0 items-center gap-1; }
+  .composer-tools .icon { @apply w-auto min-w-8 gap-1.5 px-2 text-xs text-muted; }
+  .composer-tools .icon[aria-expanded="true"] { @apply text-accent; background: var(--ev-accent-soft); }
+  .composer-tools .icon > svg { @apply size-4; }
+  .composer-actions { @apply justify-end; }
+  @container (max-width: 539px) {
+    .composer-tools .icon > span { display: none; }
+  }
   .composer-actions > .icon, .send-gate-wrap > .icon { @apply size-8 shrink-0 rounded-full; corner-shape: round; }
   .composer-send.primary.icon { background: var(--ev-accent); color: var(--ev-accent-fg); }
   .composer-send.primary.icon:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--ev-accent-hover); color: var(--ev-accent-fg); }
@@ -105,7 +114,12 @@
   }
   @container (max-width: 319px) {
     .context-meter { display: none; }
-    .composer-row { @apply gap-0.5 p-1; }
+    .composer-row { @apply gap-0.5 p-1.5; }
+    .composer-tools, .composer-actions { @apply gap-0.5; }
+  }
+  @media (max-width: 880px), (max-height: 620px) {
+    .composer { @apply pb-2; }
+    .composer-box .composer-row textarea { @apply min-h-8; }
   }
   .quote-selection {
     @apply fixed z-30 flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] font-normal;
@@ -133,14 +147,14 @@
   .attachment-remove:hover { background: var(--ev-hover); }
   .attachment-remove svg { @apply size-3; }
   .suggestions {
-    @apply absolute bottom-full z-10 mb-2 max-h-[min(22rem,43dvh)] w-full overflow-auto rounded-2xl p-1;
+    @apply absolute bottom-full z-10 mb-2 max-h-[min(22rem,43dvh)] w-full min-w-0 overflow-auto overscroll-contain rounded-2xl p-1;
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
   .suggestion-group + .suggestion-group { @apply mt-1 border-t border-line pt-1; }
   .suggestion-group h2 { @apply flex items-center gap-1.5 px-2.5 py-1 text-xs font-normal text-subtle; }
   .suggestion-group h2 svg { @apply size-3.5; }
   .suggestion-group .row { @apply min-h-8 pl-8 text-sm; }
-  .slash-command { @apply grid min-h-8 gap-0.5 px-2.5 py-1.5 text-left text-sm; }
+  .slash-command { @apply grid min-h-8 grid-cols-1 gap-0.5 px-2.5 py-1.5 text-left text-sm; }
   .slash-command small { @apply text-xs text-muted; }
   .attachment-preview { @apply fixed inset-0 m-auto max-h-[90dvh] max-w-[min(54rem,calc(100vw-2rem))] overflow-hidden rounded-3xl text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-prominent); }
   .attachment-preview::backdrop { background: rgb(7 11 17 / 86%); }

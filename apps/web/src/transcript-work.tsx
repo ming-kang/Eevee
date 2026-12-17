@@ -123,13 +123,9 @@ export const AssistantChatMeta = memo(function AssistantChatMeta({
   const meta = formatAssistantMeta(t, locale, model, durationMs, speed, tokens);
   if (!meta.length) return null;
   return (
-    <footer className="message-meta tabular-nums">
-      {!!meta.length && (
-        <span className="message-detail" title={meta.join(" · ")}>
-          {meta.join(" · ")}
-        </span>
-      )}
-    </footer>
+    <span className="message-detail tabular-nums" title={meta.join(" · ")}>
+      {meta.join(" · ")}
+    </span>
   );
 });
 

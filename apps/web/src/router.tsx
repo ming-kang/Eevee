@@ -1,5 +1,6 @@
 import {
   type ConversationViewPayload,
+  isClosedTicket,
   type ProjectSummary,
   parseConversationView,
   type QueuedConversationInput,
@@ -7,7 +8,19 @@ import {
   type RouterQuestion,
   type TicketSummary as Ticket,
 } from "@eevee/protocol";
-import { ChevronRight, Clock, Pencil, Square, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Clock,
+  FolderSearch,
+  ListChecks,
+  Map as MapIcon,
+  MessageSquareText,
+  Pencil,
+  Search,
+  Square,
+  X,
+} from "lucide-react";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { isStopShortcut } from "./composer-gates.ts";
@@ -20,6 +33,7 @@ import {
   restoreInputs,
   routerDraftKey,
 } from "./drafts.ts";
+import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { plainText } from "./markdown-text.ts";
@@ -34,23 +48,29 @@ import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, useDraft } from "./use-draft.ts";
 
 const starters = [
-  { label: "Explore the workspace", prompt: "Give me a quick tour of this workspace." },
+  {
+    label: "Explore the workspace",
+    prompt: "Give me a quick tour of this workspace.",
+    icon: FolderSearch,
+  },
   {
     label: "Review open tickets",
+    icon: ListChecks,
     prompt: "Summarize the open tickets and suggest what to tackle next.",
   },
   {
     label: "Plan next steps",
+    icon: MapIcon,
     prompt: "Help me make a short plan for the next steps in this project.",
   },
 ] as const;
 
 function WelcomeEmptySurface({
-  title,
+  hasOpenTickets,
   icon,
   onStart,
 }: {
-  title: string;
+  hasOpenTickets: boolean;
   icon?: string;
   onStart: (prompt: string) => void;
 }) {
@@ -58,13 +78,17 @@ function WelcomeEmptySurface({
   return (
     <section className="router-welcome" aria-label={t("Start a conversation")}>
       <ProjectAvatar icon={icon} />
-      <h2>{title}</h2>
-      <div>
-        {starters.map(({ label, prompt }) => (
-          <button key={label} type="button" className="button" onClick={() => onStart(t(prompt))}>
-            {t(label)}
-          </button>
-        ))}
+      <h2>{t("What would you like to work on?")}</h2>
+      <div className="router-starters">
+        {starters
+          .filter(({ label }) => label !== "Review open tickets" || hasOpenTickets)
+          .map(({ label, prompt, icon: Icon }) => (
+            <button key={label} type="button" title={t(prompt)} onClick={() => onStart(t(prompt))}>
+              <Icon aria-hidden="true" />
+              {t(label)}
+              <ArrowUpRight aria-hidden="true" />
+            </button>
+          ))}
       </div>
     </section>
   );
@@ -346,6 +370,7 @@ export const Router = memo(function Router({
   const { view, error } = useConversation(connect, enabled);
   const { run, busy, error: actionError } = useAction();
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const find = useRef<() => void>(null);
   const parsed = parseConversationView(view);
   const queued = useMemo(() => pendingUserInputs(parsed.queuedInputs), [parsed.queuedInputs]);
   const stablePhase = useStableLivePhase(parsed.live);
@@ -444,9 +469,13 @@ export const Router = memo(function Router({
   );
   const emptySurface = useMemo(
     () => (
-      <WelcomeEmptySurface title={project.title} icon={projectIcon} onStart={startFromWelcome} />
+      <WelcomeEmptySurface
+        hasOpenTickets={tickets.some((ticket) => !isClosedTicket(ticket))}
+        icon={projectIcon}
+        onStart={startFromWelcome}
+      />
     ),
-    [project.title, projectIcon, startFromWelcome],
+    [tickets, projectIcon, startFromWelcome],
   );
   return (
     <section className="pane router" hidden={hidden} aria-label={t("Router")}>
@@ -454,9 +483,14 @@ export const Router = memo(function Router({
         <div className="header-lead">
           {start}
           <div className="router-contact">
-            <ProjectAvatar icon={projectIcon} />
+            <MessageSquareText aria-hidden="true" />
             <div className="router-contact-info">
-              <h1 className="truncate">{project.title}</h1>
+              <h1>
+                <span className="router-label">{t("Conversation")}</span>
+                <span className="router-project truncate" title={project.title}>
+                  {project.title}
+                </span>
+              </h1>
               {presence && (
                 <span className="router-presence" role="status">
                   <span className="ev-dot" aria-hidden="true" />
@@ -468,6 +502,15 @@ export const Router = memo(function Router({
         </div>
         <div className="header-actions">
           {activity}
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Find in conversation")}
+            title={`${t("Find in conversation")} (${shortcutLabel("Mod+F")})`}
+            onClick={() => find.current?.()}
+          >
+            <Search />
+          </button>
           {end}
         </div>
       </header>
@@ -479,6 +522,7 @@ export const Router = memo(function Router({
           view={view}
           hidden={hidden}
           mode="chat"
+          findRef={find}
           quote={quote}
           openQuoteAnchor={openQuoteAnchor}
           retry={enabled && failed ? retryAction : undefined}

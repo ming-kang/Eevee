@@ -763,6 +763,7 @@ export function Workbench({
                 tickets={tickets}
                 questions={questions}
                 openQuestion={openQuestion}
+                visitDraft={visitDraft}
                 tab={tab}
                 setTab={showInspector}
                 fileFocus={fileFocus}

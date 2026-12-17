@@ -52,12 +52,15 @@ export function boardTicketGroups(
 export function filterBoardTickets(
   tickets: readonly Ticket[],
   query: string,
+  questions: readonly RouterQuestion[] = [],
 ): readonly Ticket[] | undefined {
   const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!tokens.length) return undefined;
   return tickets
     .filter((ticket) => {
+      const pending = pendingBoardQuestion(ticket.id, questions);
       const haystack = [
+        pending && questionSubject(pending),
         ticket.id,
         ticket.title,
         ticket.preview,

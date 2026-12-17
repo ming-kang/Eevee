@@ -243,7 +243,46 @@
     visibility: hidden;
     transition: visibility 0s linear 180ms;
   }
-  .tabs { @apply gap-1 px-2; }
+  .tabs { @apply gap-1 px-2.5; }
+  .inspector-views { @apply flex h-full min-w-0 flex-1 items-center gap-1; container-type: inline-size; }
+  .inspector-views .tab {
+    @apply relative h-full gap-1.5 rounded-none px-3;
+  }
+  .inspector-views .tab[aria-pressed="true"] { @apply bg-transparent text-accent shadow-none; }
+  .inspector-views .tab[aria-pressed="true"]::after {
+    content: "";
+    @apply absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent;
+  }
+  .board-count, .board-group-count {
+    @apply inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-md bg-fill px-1 text-[11px] font-medium text-muted tabular-nums;
+  }
+  .inspector-views [aria-pressed="true"] .board-count { @apply text-accent; background: var(--ev-accent-soft); }
+  @container (max-width: 245px) {
+    .inspector-views .tab { @apply px-2; }
+    .inspector-views .tab > svg { display: none; }
+  }
+  .inspector-empty {
+    @apply m-auto flex min-h-0 max-w-72 flex-col items-center gap-2 px-5 py-8 text-center;
+  }
+  .inspector-empty > svg {
+    @apply mb-1 size-11 shrink-0 rounded-xl p-2.5 text-accent;
+    background: var(--ev-accent-soft);
+  }
+  .inspector-empty h2 { @apply text-base; }
+  .inspector-empty p { @apply text-[13px] leading-relaxed text-muted; }
+  .inspector-empty .button { @apply mt-2 text-[13px]; }
+
+  .inspector-tools { @apply flex shrink-0 items-center gap-1 px-3 py-2.5; }
+  .inspector-tools .icon { @apply size-7; }
+  .inspector-search {
+    @apply flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-surface pr-1 pl-2.5 text-subtle transition-colors;
+  }
+  .inspector-search:focus-within { @apply border-accent; box-shadow: 0 0 0 2px var(--ev-accent-soft); }
+  .inspector-search > svg { @apply size-3.5 shrink-0; }
+  .inspector-search > input { @apply min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-[13px] placeholder:text-subtle; }
+  .inspector-search > input:focus-visible { box-shadow: none; }
+  .inspector-search .icon { @apply size-6; }
+  .inspector-search .icon > svg { @apply size-3.5; }
   .segments {
     @apply grid min-w-0 flex-1 gap-0.5 rounded-xl p-1;
     grid-auto-flow: column;

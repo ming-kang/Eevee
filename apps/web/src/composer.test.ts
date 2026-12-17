@@ -7,7 +7,7 @@ import {
   sendGate,
   writeSendShortcut,
 } from "./composer-gates.ts";
-import { insertMention, mentionGroups, referenceAt } from "./composer-mentions.ts";
+import { insertMention, mentionGroups, referenceAt, startMention } from "./composer-mentions.ts";
 import { queuedRowText } from "./composer-queue.ts";
 import { compactInvocation, filterSlashCommands, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
@@ -39,6 +39,42 @@ const paste = { kind: "paste", name: "Pasted text", text: "Keep this\r\n  exactl
 test("ticket suggestions work next to Chinese text but not inside email addresses", () => {
   assert.deepEqual(referenceAt("跟进@更新", 5), { start: 2, end: 5, query: "更新" });
   assert.equal(referenceAt("foo@bar", 7), undefined);
+});
+
+test("the reference button starts a searchable mention at the caret without losing text", () => {
+  for (const [text, caret, expected, cursor, query = ""] of [
+    ["", 0, "@", 1],
+    ["核对图表", 2, "核对@图表", 3],
+    ["See this", 3, "See @this", 5],
+    ["See this", 4, "See @this", 5],
+    ["a@b", 3, "a@b @", 5],
+    ["See @doc tomorrow", 8, "See @doc tomorrow", 8, "doc"],
+  ] as const) {
+    const next = startMention(text, caret);
+    assert.deepEqual(next, { text: expected, cursor });
+    assert.equal(referenceAt(next.text, next.cursor)?.query, query);
+  }
+});
+
+test("file and ticket references reuse existing spaces at word boundaries", () => {
+  const started = startMention("Check now", 5);
+  const trigger = referenceAt(started.text, started.cursor);
+  assert.ok(trigger);
+  const file = { kind: "file", token: "" } as const;
+  assert.equal(insertMention(started.text, trigger, file).text, "Check now");
+
+  const text = "Check @ now";
+  const reference = referenceAt(text, 7);
+  assert.ok(reference);
+  const ticket = { kind: "ticket", token: '@"Results"' } as const;
+  assert.deepEqual(insertMention(text, reference, ticket), {
+    text: 'Check @"Results" now',
+    cursor: 17,
+  });
+  assert.deepEqual(insertMention("Check @\nnext", reference, ticket), {
+    text: 'Check @"Results"\nnext',
+    cursor: 16,
+  });
 });
 
 test("drafts round-trip losslessly under context keys, tolerate corruption, and track overflow", () => {
