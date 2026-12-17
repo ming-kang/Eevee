@@ -233,11 +233,10 @@ export default function CodeEditor({
       ]),
     });
   }, [disabled]);
-  const revealStart = reveal?.start;
-  const revealEnd = reveal?.end;
   useEffect(() => {
     const instance = view.current;
-    if (!instance || revealStart === undefined || revealEnd === undefined) return;
+    if (!instance || !reveal) return;
+    const { start: revealStart, end: revealEnd } = reveal;
     const doc = instance.state.doc;
     const start = Math.max(1, Math.min(doc.lines, Math.min(revealStart, revealEnd)));
     const end = Math.max(start, Math.min(doc.lines, Math.max(revealStart, revealEnd)));
@@ -247,6 +246,6 @@ export default function CodeEditor({
       selection: { anchor: from, head: to },
       effects: EditorView.scrollIntoView(from, { y: "center" }),
     });
-  }, [revealStart, revealEnd]);
+  }, [reveal]);
   return <div className="document-editor" ref={parent} />;
 }

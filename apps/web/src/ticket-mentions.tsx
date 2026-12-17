@@ -4,6 +4,8 @@ import { useCallback, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { useViewState } from "./navigation.ts";
+import { useProjectSignal } from "./project-events.tsx";
+import { ticketMentionsStale } from "./project-events-core.ts";
 import { ErrorLine } from "./ui.tsx";
 
 const NO_PAGES: readonly number[] = [];
@@ -19,17 +21,21 @@ export function TicketMentions({
 }) {
   const { t, locale } = useI18n();
   const [pages, setPages] = useViewState<readonly number[]>(`mentions:${ticket.id}`, NO_PAGES);
-  const [attempt, setAttempt] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const reload = () => setRevision((value) => value + 1);
   const before = pages.at(-1);
+  useProjectSignal((signal) => {
+    if (ticketMentionsStale(signal, before)) reload();
+  });
   const load = useCallback(
     (signal: AbortSignal) =>
       api.listTicketMentions(projectId, ticket.id, { limit: 20, before, signal }),
     [projectId, ticket.id, before],
   );
-  const { data, error } = useQuery(load, attempt + (before ? 0 : ticket.revision));
+  const { data, error } = useQuery(load, revision);
   const next = data?.more ? data.nextBefore : undefined;
 
-  if (!error && !data?.mentions.length && !before) {
+  if (!error && !data?.mentions.length && before === undefined && next === undefined) {
     return (
       <p className="ticket-result-loading">
         {t(data ? "No related conversations yet." : "Loading…")}
@@ -41,11 +47,7 @@ export function TicketMentions({
     <section className="ticket-mentions" aria-label={t("Related conversations")}>
       <ErrorLine message={error} />
       {error && (
-        <button
-          type="button"
-          className="button self-start"
-          onClick={() => setAttempt((value) => value + 1)}
-        >
+        <button type="button" className="button self-start" onClick={reload}>
           {t("Retry")}
         </button>
       )}

@@ -317,6 +317,15 @@ export function stripSummary(tasks: readonly BackgroundTaskRecord[]): StripSumma
   return { label: "{count} finished", count: tasks.length };
 }
 
+export function ticketMentionsStale(signal: ProjectFeedSignal, before?: number): boolean {
+  if (before !== undefined) return false;
+  return (
+    signal.type === "snapshot" ||
+    signal.event.type === "router.run.started" ||
+    signal.event.type === "router.run.ended"
+  );
+}
+
 export function ticketEventsTouchTasks(
   event: EeveeEvent,
   ticketId: string,

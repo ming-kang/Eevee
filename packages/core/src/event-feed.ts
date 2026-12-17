@@ -24,6 +24,12 @@ export type ProjectEventListener = {
   readonly live?: (router: RouterSummary) => void;
 };
 
+type FeedOptions = {
+  readonly context?: Context;
+  readonly onError?: (error: unknown) => void;
+  readonly onAssistantEntry?: (entry: EntryRecord) => void;
+};
+
 type RunMark = { readonly running: boolean; readonly failure?: { reason: string } };
 
 function runMark(value: Record<string, unknown>): RunMark {
@@ -67,7 +73,7 @@ export class ProjectEventFeed {
   private constructor(
     harness: Harness,
     initial: { readonly seq: number; readonly router: RouterSummary; readonly running: boolean },
-    options: { readonly context?: Context; readonly onError?: (error: unknown) => void },
+    options: FeedOptions,
   ) {
     this.#harness = harness;
     this.#context = options.context ?? BACKGROUND_CONTEXT;
@@ -88,6 +94,7 @@ export class ProjectEventFeed {
             change.value.conversationId === ROOT_CONVERSATION_ID &&
             AssistantEntry.is(change.value)
           ) {
+            options.onAssistantEntry?.(change.value);
             const replyAt = visibleReplyTimestamp(change.value);
             if (replyAt !== undefined) {
               this.#pendingReplyAt = Math.max(this.#pendingReplyAt ?? 0, replyAt);
@@ -129,10 +136,7 @@ export class ProjectEventFeed {
     });
   }
 
-  static async open(
-    harness: Harness,
-    options: { readonly context?: Context; readonly onError?: (error: unknown) => void } = {},
-  ): Promise<ProjectEventFeed> {
+  static async open(harness: Harness, options: FeedOptions = {}): Promise<ProjectEventFeed> {
     const context = options.context ?? BACKGROUND_CONTEXT;
     const [seq, router, live] = await Promise.all([
       readLatestSeq(harness, context),

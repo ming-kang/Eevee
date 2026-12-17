@@ -531,9 +531,17 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     }),
 
     resolveFile: guardAsync(assertOpen, async (projectId, ref) => {
-      const project = deps.requireProject(projectId);
-      parseQueryParams(ResolveProjectFileQuerySchema, ref);
-      return { file: await resolveWorkspaceFileRef(project.workspaces, ref) };
+      const { routerEntryId, ...source } = parseQueryParams(ResolveProjectFileQuerySchema, ref);
+      const target =
+        routerEntryId === undefined
+          ? source
+          : await inProject(deps, projectId, (handle) =>
+              handle.router.fileTarget(routerEntryId, source),
+            );
+      if (!target)
+        throw new EngineError(404, "file_not_found", `Workspace file not found: ${ref.path}`);
+      const { workspaces } = deps.requireProject(projectId);
+      return { file: await resolveWorkspaceFileRef(workspaces, target) };
     }),
 
     listFileTree: guardAsync(assertOpen, async (projectId, params = {}) => {

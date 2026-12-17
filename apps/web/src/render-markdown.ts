@@ -1,6 +1,8 @@
 import { Marked, type MarkedExtension, Renderer, type Token } from "marked";
 import { type Locale, translate } from "./i18n-core.ts";
+import { focusedMarkdown } from "./markdown-focus.ts";
 import { isPlaceholderImageUrl } from "./preview.ts";
+import { bodyStart, type DocumentFocus, sourceSelection } from "./preview-focus.ts";
 
 type LowlightInstance = ReturnType<typeof import("lowlight")["createLowlight"]>;
 type HighlightNodes = ReturnType<LowlightInstance["highlight"]>["children"];
@@ -167,8 +169,15 @@ import { formatFileRefLocation, parseEeveeRef } from "./eevee-links.ts";
 
 let activeImageResolver: ((href: string) => string | undefined) | undefined;
 
-function createMarkdown(locale: Locale) {
+function createMarkdown(locale: Locale, selected?: ReadonlySet<Token>) {
   const renderer = new Renderer();
+  if (selected) {
+    const listitem = renderer.listitem;
+    renderer.listitem = function (item) {
+      const html = listitem.call(this, item);
+      return selected.has(item) ? html.replace("<li>", "<li data-preview-focus>") : html;
+    };
+  }
   const renderTable = renderer.table;
   renderer.table = function (table) {
     return `<div class="markdown-table">${renderTable.call(this, table)}</div>`;
@@ -226,10 +235,21 @@ export function renderMarkdown(
   source: string,
   locale: Locale = "en",
   resolveImage?: (href: string) => string | undefined,
+  focus?: DocumentFocus,
 ): string {
   const prev = activeImageResolver;
   activeImageResolver = resolveImage;
   try {
+    if (focus) {
+      const html = focusedMarkdown((selected) => createMarkdown(locale, selected), source, focus);
+      if (html !== undefined) return html;
+      const offset = bodyStart(focus.source, source) - 1;
+      const { before, selected, after } =
+        focus.start <= offset
+          ? sourceSelection(focus.source, focus)
+          : sourceSelection(source, { start: focus.start - offset, end: focus.end - offset });
+      return `<pre class="preview-source">${escapeHtml(before)}<mark data-preview-focus>${escapeHtml(selected)}</mark>${escapeHtml(after)}</pre>`;
+    }
     return markdown[locale].parse(source.replace(/^\uFEFF/, ""), { async: false });
   } finally {
     activeImageResolver = prev;

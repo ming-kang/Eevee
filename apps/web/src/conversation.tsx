@@ -130,6 +130,11 @@ export function useConversation(connect: Connection, enabled = true) {
   return { view, error: failed || error };
 }
 
+function entryIdFromKey(key: string): number | undefined {
+  const id = Number(key.split(":")[0]);
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
 const Message = memo(function Message({
   item,
   mode,
@@ -279,7 +284,17 @@ const Message = memo(function Message({
             sender
           )}
           {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
-          {item.text && <Markdown source={item.text} streaming={item.streaming} />}
+          {item.text && (
+            <Markdown
+              source={item.text}
+              streaming={item.streaming}
+              routerEntryId={
+                chat && item.kind === "assistant" && !item.streaming
+                  ? entryIdFromKey(item.key)
+                  : undefined
+              }
+            />
+          )}
         </>
       )}
       {!!item.references?.length && (
@@ -589,14 +604,14 @@ export const Transcript = memo(function Transcript({
     if (hidden || !view || !messageFocus || handled.current === messageFocus || history.busy)
       return;
     if (!messageFound) {
-      const entry = Number(messageFocus.key.split(":")[0]);
+      const entry = entryIdFromKey(messageFocus.key);
       if (
         !history.error &&
         view.before &&
         before &&
         !exhausted &&
         messageFocus.conversationId === conversationId &&
-        (!Number.isSafeInteger(entry) || entry < before)
+        (entry === undefined || entry < before)
       ) {
         more();
         return;

@@ -6,9 +6,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 - Talk to the Router throughout a project. It creates and revises Tickets, assigns work, reviews reports and delivers results in the conversation. Internal coordination stays out of the chat, and the conversation loads earlier history until your latest visible messages appear. Expand the work summary on your own turns to see tool calls.
+- Router messages render workspace files, line ranges, Git diffs, workspace images, Tickets, deliveries, reports and preview links as native cards and inline chips. Historical file and image links stay tied to the workspace they resolved to at reply time across workspace reordering or removal.
 - Quote passages from documents, diffs, Today, Tickets, reports and conversation history. Add feedback without leaving the page, then edit and send the annotations together from the project’s Router draft.
 - Answer questions where the Router asked them. Choose an option, write your own answer or come back later. Pending questions link back to the same place, with your choices and current step saved. Withdrawn questions are not recorded as decisions.
-- The Board groups ongoing work, recent deliveries and earlier work. See which Workers are queued, executing or waiting for the Router. You can inspect individual runs and stop a Worker, an entire Ticket or a background service.
+- The Board groups ongoing, recent and earlier work with search and each Ticket’s related conversations. See which Workers are queued, executing or waiting for the Router, inspect individual runs, and stop a Worker, an entire Ticket or a background service.
 - Each Worker takes one assignment. Several Workers can contribute to the same Ticket. The Router reviews each report separately and accepts the whole Ticket against approved evidence. Reopening requires new evidence before the next acceptance.
 - Open a file, finding or link from a delivery and follow its evidence to the original report and execution record. Old links still open the same acceptance after a Ticket is reopened. Delivered files must exist when the Router accepts the Ticket and stay tied to the workspace that held them. Workspace files show their current contents, not a snapshot.
 - Back returns to where you were reading, including the page of acceptance or report history, scroll position and focus. If you open something else while a source is still loading, your latest choice wins.
@@ -38,6 +39,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Small context windows no longer start background compaction after nearly every file read.
 - Whole-file writes now reject stale reads instead of silently replacing another Worker's changes. Targeted edits can still merge independent changes.
 - Code Mode file changes now appear in Worker reports and handoffs. The Router also remembers messages dispatched through Code Mode.
+- Embedded workspace images and previews now resolve to the same file across multiple workspaces without prefix guessing or flashing back to loading when a reply finishes streaming.
+- File line links now scroll to and highlight exact physical lines in Markdown, CSV/TSV and Git diffs; explicit links switch cleanly between source and Diff without discarding unsaved edits, resetting background Diff tabs or firing duplicate aborted requests.
+- Ticket related conversations now index long project histories beyond 2,000 entries, ignore links inside code blocks, and refresh live on new Router turns without interrupting earlier pages.
 
 ## [0.0.4] - 2026-12-13
 

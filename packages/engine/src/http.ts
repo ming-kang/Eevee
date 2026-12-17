@@ -28,6 +28,23 @@ export type EngineHttpServer = {
   close(): Promise<void>;
 };
 
+const CLIENT_DISCONNECT_CODES = new Set([
+  "ERR_STREAM_PREMATURE_CLOSE",
+  "ECONNRESET",
+  "EPIPE",
+  "ECONNABORTED",
+]);
+
+function isClientDisconnect(req: IncomingMessage, res: ServerResponse, error: unknown): boolean {
+  if (!res.headersSent || res.writableFinished) return false;
+  if (!req.aborted && !res.destroyed && !req.socket?.destroyed) return false;
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+  return typeof code === "string" && CLIENT_DISCONNECT_CODES.has(code);
+}
+
 export async function startEngineHttpServer(
   engine: Engine,
   options: EngineHttpServerOptions,
@@ -106,6 +123,10 @@ export async function startEngineHttpServer(
         }
         sendApiError(res, 404, { code: "not_found", message: "Route not found" });
       } catch (error) {
+        if (isClientDisconnect(req, res, error)) {
+          if (!res.writableEnded && !res.destroyed) res.end();
+          return;
+        }
         logOperation("http.unhandled_error", { reason: "static_asset" });
         if (res.headersSent) {
           if (!res.writableEnded && !res.destroyed) res.end();
@@ -166,7 +187,9 @@ export async function startEngineHttpServer(
       await matched.handle({ req, res, url, params });
     } catch (error) {
       if (res.headersSent) {
-        logOperation("http.unhandled_error", { ...(route === undefined ? {} : { route }) });
+        if (!isClientDisconnect(req, res, error)) {
+          logOperation("http.unhandled_error", { ...(route === undefined ? {} : { route }) });
+        }
         if (!res.writableEnded && !res.destroyed) res.end();
         return;
       }

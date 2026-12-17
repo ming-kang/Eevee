@@ -175,6 +175,14 @@
   .spreadsheet-table { @apply min-h-0 flex-1; }
   .spreadsheet-table td { @apply min-w-24; }
   .spreadsheet-caption { @apply px-3 pb-2 text-xs text-muted; }
+  .document-prose [data-preview-focus], .table-preview tr[data-preview-focus] > * {
+    background: color-mix(in oklab, var(--ev-accent) 20%, var(--ev-canvas));
+    color: inherit;
+    outline: 1px solid var(--ev-accent);
+    outline-offset: -1px;
+  }
+  .preview-source { @apply whitespace-pre-wrap wrap-anywhere; }
+  .preview-source mark:empty::before { content: "\00a0"; }
   .table-preview { @apply m-3 rounded-xl border border-line bg-canvas; }
   .table-preview table { @apply w-full border-separate border-spacing-0 text-left text-[13px]; }
   .table-preview th, .table-preview td { @apply border-b border-r border-line px-2.5 py-2; }

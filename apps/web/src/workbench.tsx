@@ -1,4 +1,10 @@
-import type { ProjectState, ProjectSummary, ReadinessReport, WorkspaceFile } from "@eevee/protocol";
+import type {
+  ProjectState,
+  ProjectSummary,
+  ReadinessReport,
+  ResolveProjectFileQuery,
+  WorkspaceFile,
+} from "@eevee/protocol";
 import { CalendarDays, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import {
   type CSSProperties,
@@ -48,14 +54,13 @@ import { useProjectMenu } from "./project-menu.tsx";
 import {
   type Annotation,
   type MessageFocus,
-  type QuoteAnchor,
   quoteAnchorLabel as quoteAnchorText,
 } from "./quote.ts";
 import { readinessAttention } from "./readiness-core.ts";
 import { Router } from "./router.tsx";
 import { Sash } from "./sash.tsx";
 import type { SettingsSection } from "./settings.tsx";
-import { resolveSource } from "./source-resolver.ts";
+import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { showToast } from "./toast.tsx";
 import { localTodayDate } from "./today-tree.ts";
@@ -130,6 +135,7 @@ export function Workbench({
   useReturnFocus(nav.scope);
   const openToday = useCallback((date?: string) => update({ today: { date } }), [update]);
   const closeToday = useCallback(() => update({ today: null }), [update]);
+  const clearFileFocus = useCallback(() => update({ fileFocus: undefined }), [update]);
   const panel = selection?.panel;
   const shell = useRef<HTMLElement>(null);
   const nextFocus = useRef<string>(null);
@@ -394,14 +400,18 @@ export function Workbench({
     [openDocument, showInspector],
   );
 
+  const resolveProjectFile = useCallback(
+    async (ref: ResolveProjectFileQuery) => (await api.resolveProjectFile(project.id, ref)).file,
+    [project.id],
+  );
   const openQuoteAnchor = useCallback(
-    (anchor: QuoteAnchor, excerpt?: string, deliveredAt?: number) => {
+    (anchor: SourceAnchor, excerpt?: string, deliveredAt?: number) => {
       const current = pending();
       void resolveSource(anchor, {
         tickets,
         excerpt,
         deliveredAt,
-        resolveFile: async (ref) => (await api.resolveProjectFile(project.id, ref)).file,
+        resolveFile: resolveProjectFile,
       }).then((target) => {
         if (!current()) return;
         switch (target.kind) {
@@ -437,7 +447,7 @@ export function Workbench({
       });
     },
     [
-      project.id,
+      resolveProjectFile,
       tickets,
       pending,
       update,
@@ -636,11 +646,6 @@ export function Workbench({
     },
     [openQuoteAnchor, project.workspaces],
   );
-  const resolveProjectFile = useCallback(
-    async (ref: { path: string; workspace?: string }) =>
-      (await api.resolveProjectFile(project.id, ref)).file,
-    [project.id],
-  );
   const richMarkdown = useMemo(
     () => ({
       projectId: project.id,
@@ -761,6 +766,7 @@ export function Workbench({
                 tab={tab}
                 setTab={showInspector}
                 fileFocus={fileFocus}
+                clearFileFocus={clearFileFocus}
                 backFromFile={!selection && nav.canGoBack ? back : undefined}
                 selection={selection}
                 detailDocked={detailDocked}

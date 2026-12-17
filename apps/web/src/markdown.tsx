@@ -3,15 +3,31 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { ticketLink } from "./board.ts";
-import { extractRichBlocks, fastWorkspaceImageUrl, parseEeveeRef } from "./eevee-links.ts";
+import {
+  directWorkspaceImage,
+  extractRichBlocks,
+  parseEeveeRef,
+  resolveWorkspaceImage,
+  retainWorkspaceImages,
+  type WorkspaceImage,
+  type WorkspaceImageSnapshot,
+  type WorkspaceImageSources,
+} from "./eevee-links.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
+import {
+  bodyStart,
+  type DocumentFocus,
+  type PreviewRange,
+  revealPreview,
+} from "./preview-focus.ts";
 import {
   hasFencedCode,
   hasMathSyntax,
@@ -25,7 +41,12 @@ import {
   subscribeHighlighter,
   subscribeKatex,
 } from "./render-markdown.ts";
-import { EeveeCardGroup, useRichMarkdown, WorkspaceImageGroup } from "./rich-markdown.tsx";
+import {
+  EeveeCardGroup,
+  type RichMarkdownEnv,
+  useRichMarkdown,
+  WorkspaceImageGroup,
+} from "./rich-markdown.tsx";
 import { showToast } from "./toast.tsx";
 
 export { type RichMarkdownEnv, RichMarkdownProvider } from "./rich-markdown.tsx";
@@ -109,16 +130,139 @@ const MarkdownChunk = memo(function MarkdownChunk({
   return <div className="markdown-chunk" dangerouslySetInnerHTML={html} />;
 });
 
+type StreamingImageSnapshot = WorkspaceImageSnapshot & { readonly source: string };
+const streamingSnapshots = new Map<string, Set<StreamingImageSnapshot>>();
+
+function retainFromStreaming(
+  initial: WorkspaceImageSources,
+  projectId: string | undefined,
+  routerEntryId: number | undefined,
+  source: string,
+): WorkspaceImageSources {
+  if (!projectId || routerEntryId === undefined) return initial;
+  const snapshots = streamingSnapshots.get(projectId);
+  if (!snapshots) return initial;
+  let sources = initial;
+  for (const snapshot of snapshots) {
+    if (snapshot.source && source.startsWith(snapshot.source)) {
+      sources = retainWorkspaceImages(sources, snapshot, { projectId, routerEntryId });
+    }
+  }
+  return sources;
+}
+
+function useWorkspaceImages(
+  source: string,
+  env: RichMarkdownEnv | undefined,
+  inline: boolean,
+  routerEntryId?: number,
+  streaming = false,
+) {
+  const { projectId, workspaces, resolveFile } = env ?? {};
+  const { segments, imageKey } = useMemo(() => {
+    if (!projectId) return { segments: undefined, imageKey: "[]" };
+    const hrefs = new Set<string>();
+    const segments = extractRichBlocks(
+      source,
+      inline ? (href) => hrefs.add(href) : undefined,
+      routerEntryId,
+    );
+    if (!inline) {
+      for (const segment of segments) {
+        if (segment.kind === "images") for (const item of segment.items) hrefs.add(item.href);
+      }
+    }
+    return { segments, imageKey: JSON.stringify([...hrefs]) };
+  }, [projectId, source, inline, routerEntryId]);
+  const images = useMemo(() => {
+    const initial = new Map<string, WorkspaceImage | null | undefined>();
+    const pending = new Map<string, () => Promise<WorkspaceImage | undefined>>();
+    if (projectId && workspaces?.length && resolveFile) {
+      for (const href of JSON.parse(imageKey) as string[]) {
+        const ref = parseEeveeRef(href, routerEntryId);
+        if (ref?.kind !== "file") continue;
+        const image = directWorkspaceImage(projectId, workspaces, ref);
+        initial.set(href, image ?? null);
+        if (!image)
+          pending.set(href, () => resolveWorkspaceImage(projectId, workspaces, ref, resolveFile));
+      }
+    }
+    return { initial, pending };
+  }, [imageKey, projectId, workspaces, resolveFile, routerEntryId]);
+  const [display, setDisplay] = useState<{
+    images: typeof images;
+    projectId?: string;
+    routerEntryId?: number;
+    sources: WorkspaceImageSources;
+  }>(() => ({
+    images,
+    projectId,
+    routerEntryId,
+    sources: retainFromStreaming(images.initial, projectId, routerEntryId, source),
+  }));
+  const currentDisplay =
+    display.images === images
+      ? display
+      : {
+          images,
+          projectId,
+          routerEntryId,
+          sources: retainWorkspaceImages(images.initial, display, { projectId, routerEntryId }),
+        };
+  if (display !== currentDisplay) setDisplay(currentDisplay);
+  useLayoutEffect(() => {
+    if (!streaming || !projectId || routerEntryId !== undefined || !currentDisplay.sources.size)
+      return;
+    const snapshot: StreamingImageSnapshot = {
+      projectId,
+      routerEntryId: undefined,
+      source,
+      sources: currentDisplay.sources,
+    };
+    let set = streamingSnapshots.get(projectId);
+    if (!set) {
+      set = new Set();
+      streamingSnapshots.set(projectId, set);
+    }
+    set.add(snapshot);
+    return () => {
+      set.delete(snapshot);
+      if (set.size === 0) streamingSnapshots.delete(projectId);
+    };
+  }, [streaming, projectId, routerEntryId, source, currentDisplay.sources]);
+  useEffect(() => {
+    let active = true;
+    for (const [href, load] of images.pending) {
+      void load().then((image) => {
+        if (!active) return;
+        setDisplay((prev) =>
+          prev.images === images
+            ? { ...prev, sources: new Map(prev.sources).set(href, image) }
+            : prev,
+        );
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [images]);
+  return { segments, sources: currentDisplay.sources };
+}
+
 export const Markdown = memo(function Markdown({
   source,
   resolveImage,
   streaming = false,
   richBlocks = true,
+  documentFocus,
+  routerEntryId,
 }: {
   source: string;
   resolveImage?: ((href: string) => string | undefined) | undefined;
   streaming?: boolean;
   richBlocks?: boolean;
+  documentFocus?: DocumentFocus;
+  routerEntryId?: number;
 }) {
   const { locale, t } = useI18n();
   const rich = useRichMarkdown();
@@ -139,19 +283,17 @@ export const Markdown = memo(function Markdown({
   const activeMath = needsMath && katexReady;
   const activeCode = needsCode && hlReady;
 
-  const effectiveImageResolver = useMemo(() => {
-    if (resolveImage) return resolveImage;
-    if (!rich || !richBlocks) return undefined;
-    return (href: string) => {
-      const ref = parseEeveeRef(href);
-      if (ref?.kind !== "file") return undefined;
-      return fastWorkspaceImageUrl(rich.projectId, rich.workspaces, ref)?.url;
-    };
-  }, [resolveImage, rich, richBlocks]);
-
-  const segments = useMemo(
-    () => (rich && richBlocks ? extractRichBlocks(source) : undefined),
-    [rich, richBlocks, source],
+  const { segments, sources } = useWorkspaceImages(
+    source,
+    richBlocks ? rich : undefined,
+    !resolveImage,
+    routerEntryId,
+    streaming,
+  );
+  const richImages = richBlocks && !!rich;
+  const effectiveImageResolver = useMemo(
+    () => resolveImage ?? (richImages ? (href: string) => sources.get(href)?.url : undefined),
+    [resolveImage, richImages, sources],
   );
   const hasRichSegments =
     segments !== undefined && (segments.length > 1 || segments[0]?.kind !== "markdown");
@@ -174,8 +316,22 @@ export const Markdown = memo(function Markdown({
       return { __html: next.html };
     }
     streamState.current = undefined;
-    return { __html: renderMarkdown(source, locale, effectiveImageResolver) };
-  }, [hasRichSegments, source, locale, effectiveImageResolver, streaming, activeMath, activeCode]);
+    return { __html: renderMarkdown(source, locale, effectiveImageResolver, documentFocus) };
+  }, [
+    hasRichSegments,
+    source,
+    locale,
+    effectiveImageResolver,
+    streaming,
+    activeMath,
+    activeCode,
+    documentFocus,
+  ]);
+
+  const documentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (documentFocus && html) revealPreview(documentRef.current);
+  }, [documentFocus, html]);
 
   const onClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
@@ -187,7 +343,7 @@ export const Markdown = memo(function Markdown({
           return;
         }
         const fileButton = event.target.closest<HTMLButtonElement>("button[data-eevee-file]");
-        const ref = fileButton && parseEeveeRef(fileButton.dataset.eeveeFile ?? "");
+        const ref = fileButton && parseEeveeRef(fileButton.dataset.eeveeFile ?? "", routerEntryId);
         if (ref?.kind === "file" && rich) {
           rich.openFileRef(ref);
           return;
@@ -195,7 +351,7 @@ export const Markdown = memo(function Markdown({
       }
       void handleCodeAction(event, t);
     },
-    [t, rich],
+    [t, rich, routerEntryId],
   );
 
   if (hasRichSegments && rich && segments) {
@@ -207,7 +363,14 @@ export const Markdown = memo(function Markdown({
             return <EeveeCardGroup key={segment.key} items={segment.items} env={rich} />;
           }
           if (segment.kind === "images") {
-            return <WorkspaceImageGroup key={segment.key} items={segment.items} env={rich} />;
+            return (
+              <WorkspaceImageGroup
+                key={segment.key}
+                items={segment.items}
+                sources={sources}
+                env={rich}
+              />
+            );
           }
           return (
             <MarkdownChunk
@@ -227,6 +390,7 @@ export const Markdown = memo(function Markdown({
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegates native button activation.
     <div
+      ref={documentFocus ? documentRef : undefined}
       className="markdown"
       data-streaming={streaming || undefined}
       onClick={onClick}
@@ -238,11 +402,14 @@ export const Markdown = memo(function Markdown({
 
 export const DocumentMarkdown = memo(function DocumentMarkdown({
   source,
+  focus,
   resolveImage,
 }: {
   source: string;
   resolveImage?: (href: string) => string | undefined;
+  focus?: PreviewRange;
 }) {
+  const documentFocus = useMemo(() => focus && { ...focus, source }, [focus, source]);
   const maybeFrontmatter = frontmatterLead.test(source);
   const [parserReady, setParserReady] = useState(() => frontmatterParser !== undefined);
 
@@ -266,7 +433,7 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
 
   return (
     <>
-      {metadata.length > 0 && (
+      {metadata.length > 0 && (!focus || focus.start >= bodyStart(source, body)) && (
         <dl className="markdown-metadata">
           {metadata.map(([key, value]) => (
             <div key={key}>
@@ -276,7 +443,12 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
           ))}
         </dl>
       )}
-      <Markdown source={body} resolveImage={resolveImage} richBlocks={false} />
+      <Markdown
+        documentFocus={documentFocus}
+        source={body}
+        resolveImage={resolveImage}
+        richBlocks={false}
+      />
     </>
   );
 });

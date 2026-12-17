@@ -1,4 +1,4 @@
-import type { TicketSummary, WorkspaceFile } from "@eevee/protocol";
+import type { ResolveProjectFileQuery, TicketSummary, WorkspaceFile } from "@eevee/protocol";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -13,24 +13,23 @@ import {
   ImageOff,
   PackageCheck,
 } from "lucide-react";
-import { createContext, memo, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, memo, useContext, useState } from "react";
 import { type BoardSelection, workerProgressSummary } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import {
   type EeveeFileRef,
   type EeveeTicketRef,
-  eeveeFileToQuoteAnchor,
   externalHost,
-  fastWorkspaceImageUrl,
   formatFileLineBadge,
   formatFileRefLocation,
   type RichCardItem,
   type RichImageItem,
   splitDisplayPath,
+  type WorkspaceImage,
 } from "./eevee-links.ts";
 import { useI18n } from "./i18n.tsx";
 import { plainText } from "./markdown-text.ts";
-import { mimeForFilename, previewKind, workspaceUrl } from "./preview.ts";
+import { mimeForFilename, previewKind } from "./preview.ts";
 
 export type RichMarkdownEnv = {
   readonly projectId: string;
@@ -38,7 +37,7 @@ export type RichMarkdownEnv = {
   readonly tickets: ReadonlyMap<string, TicketSummary>;
   readonly openBoardItem: (selection: BoardSelection) => void;
   readonly openFileRef: (ref: EeveeFileRef) => void;
-  readonly resolveFile: (ref: { path: string; workspace?: string }) => Promise<WorkspaceFile>;
+  readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<WorkspaceFile>;
 };
 
 const RichMarkdownContext = createContext<RichMarkdownEnv | undefined>(undefined);
@@ -253,53 +252,25 @@ export const EeveeCardGroup = memo(function EeveeCardGroup({
 
 const WorkspaceImageCard = memo(function WorkspaceImageCard({
   item,
+  image,
   env,
 }: {
   item: RichImageItem;
+  image: WorkspaceImage | null | undefined;
   env: RichMarkdownEnv;
 }) {
   const { t } = useI18n();
-  const fast = fastWorkspaceImageUrl(env.projectId, env.workspaces, item.ref);
-  const fastUrl = fast?.url;
-  const fastExact = fast?.exact ?? false;
-  const [src, setSrc] = useState<string | undefined>(fastUrl);
-  const [resolvedTried, setResolvedTried] = useState(false);
-  const [failed, setFailed] = useState(!fastUrl);
-
-  useEffect(() => {
-    setSrc(fastUrl);
-    setResolvedTried(false);
-    setFailed(!fastUrl);
-  }, [fastUrl]);
-
-  const tryResolve = useCallback(() => {
-    if (resolvedTried) {
-      setFailed(true);
-      return;
-    }
-    setResolvedTried(true);
-    const anchor = eeveeFileToQuoteAnchor(item.ref, env.workspaces);
-    void env
-      .resolveFile({ path: anchor.path, ...(anchor.workspace && { workspace: anchor.workspace }) })
-      .then((file) => {
-        const nextUrl = workspaceUrl(env.projectId, file);
-        if (nextUrl === src) setFailed(true);
-        else {
-          setSrc(nextUrl);
-          setFailed(false);
-        }
-      })
-      .catch(() => setFailed(true));
-  }, [resolvedTried, item.ref, env, src]);
-
-  useEffect(() => {
-    if (!fastUrl && !resolvedTried) tryResolve();
-  }, [fastUrl, resolvedTried, tryResolve]);
-
+  const [failed, setFailed] = useState(false);
   const { name } = splitDisplayPath(item.ref.path);
   const caption = item.alt || name;
 
-  if (failed || !src) {
+  if (image === null)
+    return (
+      <figure className="eevee-image-card" aria-busy="true">
+        {caption} · {t("Loading…")}
+      </figure>
+    );
+  if (failed || !image) {
     return (
       <figure className="eevee-image-card eevee-image-unavailable">
         <div className="eevee-image-missing">
@@ -321,17 +292,9 @@ const WorkspaceImageCard = memo(function WorkspaceImageCard({
         type="button"
         className="eevee-image-preview"
         aria-label={caption}
-        onClick={() => env.openFileRef(item.ref)}
+        onClick={() => env.openFileRef(image.ref)}
       >
-        <img
-          src={src}
-          alt={caption}
-          loading="lazy"
-          onError={() => {
-            if (!fastExact && !resolvedTried) tryResolve();
-            else setFailed(true);
-          }}
-        />
+        <img src={image.url} alt={caption} loading="lazy" onError={() => setFailed(true)} />
       </button>
       <figcaption className="eevee-image-caption">
         <span className="eevee-image-caption-text">
@@ -341,7 +304,7 @@ const WorkspaceImageCard = memo(function WorkspaceImageCard({
         <button
           type="button"
           className="eevee-image-open"
-          onClick={() => env.openFileRef(item.ref)}
+          onClick={() => env.openFileRef(image.ref)}
         >
           {t("Preview")}
           <ChevronRight aria-hidden="true" />
@@ -354,14 +317,21 @@ const WorkspaceImageCard = memo(function WorkspaceImageCard({
 export const WorkspaceImageGroup = memo(function WorkspaceImageGroup({
   items,
   env,
+  sources,
 }: {
   items: readonly RichImageItem[];
+  sources: ReadonlyMap<string, WorkspaceImage | null | undefined>;
   env: RichMarkdownEnv;
 }) {
   return (
     <div className="eevee-image-group" data-count={items.length > 1 ? "multi" : "single"}>
       {items.map((item) => (
-        <WorkspaceImageCard key={item.key} item={item} env={env} />
+        <WorkspaceImageCard
+          key={JSON.stringify([item.key, sources.get(item.href)?.url])}
+          image={sources.get(item.href)}
+          item={item}
+          env={env}
+        />
       ))}
     </div>
   );

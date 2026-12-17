@@ -94,6 +94,7 @@ export type ProjectFilesQuery = Static<typeof ProjectFilesQuerySchema>;
 export const ResolveProjectFileQuerySchema = obj({
   path: str({ minLength: 1 }),
   workspace: opt(str({ minLength: 1 })),
+  routerEntryId: opt(int({ minimum: 1 })),
 });
 export type ResolveProjectFileQuery = Static<typeof ResolveProjectFileQuerySchema>;
 

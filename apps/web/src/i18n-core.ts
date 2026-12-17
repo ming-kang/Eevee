@@ -177,6 +177,8 @@ export const zhCN = {
   "View Git diff": "查看 diff",
   "Exit diff mode": "退出 diff",
   "No changes.": "没有变更。",
+  "Diff not opened. Your unsaved edits are still in the editor.":
+    "未打开 diff。未保存的修改仍在编辑器中。",
   "Diff content is unavailable.": "无法显示 diff。",
   "No line changes in this diff.": "这份 diff 没有行变更。",
   "File mode changed; no line changes.": "只有文件权限变更，内容未变。",

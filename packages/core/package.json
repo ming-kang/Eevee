@@ -21,6 +21,7 @@
     "@earendil-works/pi-durable": "1.10.0",
     "@earendil-works/pi-schema": "1.10.0",
     "@eevee/agent": "0.0.4",
-    "@eevee/protocol": "0.0.4"
+    "@eevee/protocol": "0.0.4",
+    "marked": "18.4.1"
   }
 }

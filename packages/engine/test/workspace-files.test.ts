@@ -12,6 +12,7 @@ import fs, {
 } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { mock, test } from "node:test";
 import {
   createModels,
@@ -32,7 +33,7 @@ import {
 } from "../src/index.ts";
 import { WorkspaceFileIndex } from "../src/workspace-files.ts";
 import { writeWorkspaceFile } from "../src/workspace-preview.ts";
-import { waitFor, withTempDir } from "./helpers.ts";
+import { waitFor, withTempDir, withTestEngine } from "./helpers.ts";
 
 test("an older scan cannot replace a forced refresh and concurrent refreshes share a scan", async () => {
   await withTempDir(async (workspace) => {
@@ -671,6 +672,54 @@ test("does not read a JPEG frame beyond the 64 KiB header budget", () => {
   assert.match(imageHeaderIssue("image/jpeg", jpeg.toString("base64")) ?? "", /invalid/);
 });
 
+test("Router file resolution uses the reply's workspace even before the first visit", async () => {
+  await withTestEngine(
+    async ({ client, dir }) => {
+      const roots = [join(dir, "research"), join(dir, "docs")];
+      for (const root of roots) {
+        await mkdir(root);
+        await writeFile(join(root, "paper.md"), root);
+      }
+      const { project } = await client.createProject({ title: "Paper", workspaces: roots });
+      await client.sendRouterMessage(project.id, { text: "Show me the draft" });
+      await waitFor(
+        async () => (await client.getProjectState(project.id)).router.activity === "idle",
+        "Router idle",
+      );
+      const { entries } = await client.listRouterEntries(project.id);
+      const reply = entries.findLast((entry) =>
+        entry.model?.some((message) => message.role === "assistant"),
+      );
+      assert.ok(reply);
+      const ref = { path: "paper.md", routerEntryId: reply.id };
+      await client.updateProject(project.id, { workspaces: roots.toReversed() });
+      assert.equal((await client.resolveProjectFile(project.id, ref)).file.workspace, 1);
+      assert.equal(
+        (await client.resolveProjectFile(project.id, { ...ref, workspace: "0" })).file.workspace,
+        1,
+      );
+      assert.equal(
+        (await client.resolveProjectFile(project.id, { path: ref.path })).file.workspace,
+        0,
+      );
+      const missing = (error: unknown) =>
+        error instanceof EeveeApiError && error.error.code === "file_not_found";
+      await assert.rejects(
+        client.resolveProjectFile(project.id, { ...ref, workspace: "1" }),
+        missing,
+      );
+      await client.updateProject(project.id, { workspaces: roots.slice(1) });
+      await assert.rejects(client.resolveProjectFile(project.id, ref), missing);
+    },
+    {
+      responseFactory: () =>
+        fauxAssistantMessage(
+          "[Draft](eevee:file/paper.md) and [source](eevee:file/paper.md?workspace=0#L1)",
+        ),
+    },
+  );
+});
+
 test("file references resolve exactly, never to a similarly named file elsewhere", async () => {
   await withTempDir(async (dir) => {
     const first = join(dir, "first");
@@ -718,6 +767,80 @@ test("file references resolve exactly, never to a similarly named file elsewhere
       const primary = await client.resolveProjectFile(project.id, { path: "paper.md" });
       assert.deepEqual([primary.file.workspace, primary.file.path], [0, "paper.md"]);
     } finally {
+      await server.close();
+      await engine.close();
+    }
+  });
+});
+
+test("aborted /files/raw streams do not log http.unhandled_error while post-header I/O errors still do", async (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => lines.push(args.map(String).join(" ")));
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "ws");
+    await mkdir(ws);
+    const largePath = join(ws, "large.bin");
+    const brokenPath = join(ws, "broken.bin");
+    await writeFile(largePath, Buffer.alloc(8 * 1024 * 1024, 65));
+    await writeFile(brokenPath, "hello");
+
+    const originalOpen = fs.open;
+    const openPatch = mock.method(fs, "open", async (...args: Parameters<typeof originalOpen>) => {
+      const handle = await originalOpen(...args);
+      if (args[0] === brokenPath) {
+        mock.method(handle, "createReadStream", () => {
+          let sent = false;
+          return new Readable({
+            read() {
+              if (!sent) {
+                sent = true;
+                this.push(Buffer.from("he"));
+              } else {
+                this.destroy(Object.assign(new Error("disk failed"), { code: "EIO" }));
+              }
+            },
+          });
+        });
+      }
+      return handle;
+    });
+    syncBuiltinESMExports();
+
+    const engine = await Engine.open({ dataDir: join(dir, "data") });
+    const server = await startEngineHttpServer(engine, { port: 0, webDistDir: false });
+    try {
+      const client = createEeveeClient({ baseUrl: server.url });
+      const { project } = await client.createProject({ title: "Stream", workspaces: [ws] });
+      const rawUrl = (relPath: string) =>
+        `${server.url}/api/projects/${encodeURIComponent(project.id)}/files/raw?workspace=0&relPath=${encodeURIComponent(relPath)}`;
+
+      const aborted = await fetch(rawUrl("large.bin"));
+      assert.equal(aborted.status, 200);
+      await aborted.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      const unhandledAfterAbort = lines
+        .map((line) => JSON.parse(line) as { event: string; route?: string })
+        .filter((entry) => entry.event === "http.unhandled_error");
+      assert.deepEqual(unhandledAfterAbort, []);
+
+      await fetch(rawUrl("broken.bin"))
+        .then((res) => res.arrayBuffer())
+        .catch(() => {});
+      await waitFor(
+        async () =>
+          lines
+            .map((line) => JSON.parse(line) as { event: string; route?: string })
+            .some(
+              (entry) =>
+                entry.event === "http.unhandled_error" &&
+                entry.route === "/projects/:projectId/files/raw",
+            ),
+        "post-header I/O error logged",
+      );
+    } finally {
+      openPatch.mock.restore();
+      syncBuiltinESMExports();
       await server.close();
       await engine.close();
     }

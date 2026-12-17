@@ -45,6 +45,9 @@ import {
   type DocumentTabs,
   documentTabId,
   openDocumentTab,
+  type PreviewRevision,
+  previewMode,
+  syncPreviewRevision,
 } from "./document-tabs.ts";
 import { FileExplorer } from "./file-explorer.tsx";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
@@ -55,7 +58,6 @@ import { PanelBoundary } from "./panel-boundary.tsx";
 import {
   htmlPreviewAttributes,
   languageFor,
-  parseTable,
   previewKind,
   workspaceImageUrl,
   workspaceServeUrl,
@@ -63,6 +65,7 @@ import {
 } from "./preview.ts";
 import type { Quote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
+import { TablePreview } from "./table-preview.tsx";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -111,47 +114,6 @@ function useDirtyWarning(dirty: boolean) {
   }, [dirty]);
 }
 
-const Table = memo(function Table({
-  source,
-  delimiter,
-}: {
-  source: string;
-  delimiter: "," | "\t";
-}) {
-  const { t } = useI18n();
-  const rows = useMemo(() => parseTable(source, delimiter, 251), [source, delimiter]);
-  const [headers, ...body] = rows;
-  if (!headers) return <Empty>{t("Empty table.")}</Empty>;
-  return (
-    <div className="table-preview scroll">
-      <table>
-        <thead>
-          <tr>
-            {headers.map((cell, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: table columns follow file order.
-              <th scope="col" key={`${index}:${cell}`}>
-                {cell}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {body.slice(0, 249).map((row, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: table rows follow file order.
-            <tr key={`${index}:${row[0]}`}>
-              {row.map((cell, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: table cells follow file order.
-                <td key={`${index}:${cell}`}>{cell}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {rows.length > 250 && <Empty>{t("Showing the first 250 rows.")}</Empty>}
-    </div>
-  );
-});
-
 const MAX_SPREADSHEET_BYTES = 16 * MAX_PREVIEW_BYTES;
 const windowsDirectory = /^(?:[a-z]:|\\\\)/i;
 const directoryName = (directory: string) =>
@@ -183,6 +145,9 @@ const DiffView = memo(function DiffView({
 
   if (diffResult.error) return <ErrorLine message={diffResult.error} />;
   if (!diffResult.data) return <Empty>{t("Loading…")}</Empty>;
+  if (diffResult.data.workspace !== workspace || diffResult.data.relPath !== relPath) {
+    return <Empty>{t("Diff content is unavailable.")}</Empty>;
+  }
   if (diffResult.data.binary) return <Empty>{t("Binary file changed.")}</Empty>;
   return (
     <PreviewBoundary
@@ -219,7 +184,7 @@ const FilePreview = memo(function FilePreview({
   directory: string;
   id: string;
   visit?: number;
-  gitStatus?: GitFileStatusCode;
+  gitStatus?: GitFileStatusCode | "pending";
   onGitRefresh?: () => void;
   onDirty: (id: string, dirty: boolean) => void;
   quote?: Quote;
@@ -238,18 +203,40 @@ const FilePreview = memo(function FilePreview({
   const fullPath = `${directory.endsWith(separator) ? directory : directory + separator}${file.path.replaceAll("/", separator)}`;
   const kind = previewKind(file.mimeType);
   const [sourceMode, setSourceMode] = useState(false);
-  const [diffMode, setDiffMode] = useState(gitStatus === "D");
-  const showDiff = Boolean(gitStatus) && (diffMode || gitStatus === "D");
-  const htmlPreview = !showDiff && kind === "html" && !sourceMode;
+  const [draft, setDraft] = useState<{ content: string; saved: string; mtimeMs: number }>();
+  const dirty = draft !== undefined && draft.content !== draft.saved;
+  const [previous, setMode] = useState(() =>
+    previewMode(undefined, focus, visit, gitStatus, dirty),
+  );
+  const preview = previewMode(previous, focus, visit, gitStatus, dirty);
+  if (previous !== preview) setMode(preview);
+  const showDiff = preview.mode === "diff";
+  const pendingDiff = preview.mode === "pending";
+  const visitFocus = useMemo(
+    () => preview.focus && { ...preview.focus, visit: preview.visit },
+    [preview],
+  );
+  const htmlPreview = !showDiff && !pendingDiff && kind === "html" && !sourceMode;
   const textKind =
     !showDiff &&
+    !pendingDiff &&
     (kind === "markdown" || kind === "table" || kind === "text" || (kind === "html" && sourceMode));
-  const media = !showDiff && (kind === "pdf" || kind === "image" || htmlPreview);
-  const [revision, setRevision] = useState(0);
+  const media = !showDiff && !pendingDiff && (kind === "pdf" || kind === "image" || htmlPreview);
+  const [revisionState, setRevisionState] = useState<PreviewRevision>(() => ({
+    visit,
+    revision: 0,
+  }));
+  const nextRevision = syncPreviewRevision(revisionState, visit, draft !== undefined);
+  if (revisionState !== nextRevision) setRevisionState(nextRevision);
+  const revision = nextRevision.revision;
+  const bumpRevision = useCallback(
+    () => setRevisionState((current) => ({ ...current, revision: current.revision + 1 })),
+    [],
+  );
   const [loadedMedia, setLoadedMedia] = useState(-1);
-  const [imageError, setImageError] = useState(false);
+  const [failedMedia, setFailedMedia] = useState(-1);
+  const imageError = failedMedia === revision;
   const [copied, setCopied] = useState(false);
-  const [draft, setDraft] = useState<{ content: string; saved: string; mtimeMs: number }>();
   const [conflict, setConflict] = useState(false);
   const seenVisit = useRef(visit);
   const editing = useRef(draft);
@@ -261,8 +248,6 @@ const FilePreview = memo(function FilePreview({
     seenVisit.current = visit;
     const current = editing.current;
     if (!current) {
-      setImageError(false);
-      setRevision((value) => value + 1);
       refreshGit.current?.();
       return;
     }
@@ -278,7 +263,6 @@ const FilePreview = memo(function FilePreview({
     return () => controller.abort();
   }, [visit, url]);
   const write = useAction();
-  const dirty = draft !== undefined && draft.content !== draft.saved;
   const oversizedDraft =
     dirty &&
     draft.content.length * 3 > MAX_PREVIEW_BYTES &&
@@ -289,21 +273,6 @@ const FilePreview = memo(function FilePreview({
     return () => onDirty(id, false);
   }, [dirty, id, onDirty]);
   useDirtyWarning(dirty);
-  const appliedHeadFocus = useRef<string | undefined>(undefined);
-  const focusStart = focus?.start;
-  const focusEnd = focus?.end;
-  const focusExcerpt = focus?.excerpt;
-  const focusRevision = focus?.revision;
-  const focusDiff = focus?.diff;
-  useEffect(() => {
-    if (!focus || (focusRevision !== "HEAD" && !focusDiff)) return;
-    if (!gitStatus) return;
-    const key = `${focus.workspace}:${focus.path}:${focusStart ?? ""}-${focusEnd ?? ""}:${focusExcerpt ?? ""}:${focusDiff ?? ""}`;
-    if (appliedHeadFocus.current === key) return;
-    appliedHeadFocus.current = key;
-    if (dirty || gitStatus === "D") return;
-    setDiffMode(true);
-  }, [dirty, focus, focusDiff, focusEnd, focusExcerpt, focusRevision, focusStart, gitStatus]);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1600);
@@ -341,22 +310,24 @@ const FilePreview = memo(function FilePreview({
   const result = useQuery(load, revision, textKind && !tooLarge);
   const focusContent = draft ? draft.content : result.data?.content;
   const focusResolution = useMemo(() => {
-    if (!focus || focusRevision === "HEAD" || showDiff || focusContent === undefined) {
-      return undefined;
-    }
-    return resolveFileFocus(focusContent, {
-      start: focusStart,
-      end: focusEnd,
-      excerpt: focusExcerpt,
-    });
-  }, [focus, focusContent, focusEnd, focusExcerpt, focusRevision, focusStart, showDiff]);
-  const focusRange =
-    focusResolution?.kind === "match"
-      ? { start: focusResolution.start, end: focusResolution.end }
-      : undefined;
+    if (
+      !visitFocus ||
+      visitFocus.revision === "HEAD" ||
+      preview.mode !== "file" ||
+      focusContent === undefined
+    )
+      return;
+    return resolveFileFocus(focusContent, visitFocus);
+  }, [visitFocus, focusContent, preview.mode]);
+  const start = focusResolution?.kind === "match" ? focusResolution.start : undefined;
+  const end = focusResolution?.kind === "match" ? focusResolution.end : undefined;
+  const focusRange = useMemo(
+    () => (start && end ? { start, end, visit: preview.visit } : undefined),
+    [start, end, preview],
+  );
   const focusHasTarget =
     focus !== undefined &&
-    (focusStart !== undefined || focusEnd !== undefined || (focusExcerpt?.trim() ?? "") !== "");
+    (focus.start !== undefined || focus.end !== undefined || (focus.excerpt?.trim() ?? "") !== "");
   const deliveryNotice =
     focus?.deliveredAt === undefined
       ? undefined
@@ -365,11 +336,18 @@ const FilePreview = memo(function FilePreview({
         : !textKind || result.data?.mtimeMs === undefined
           ? t("Current workspace file, not a snapshot.")
           : undefined;
+  const diffNotice =
+    preview.mode === "dirty"
+      ? t("Diff not opened. Your unsaved edits are still in the editor.")
+      : preview.mode === "unavailable"
+        ? t("Diff content is unavailable.")
+        : undefined;
   const focusNotice =
+    diffNotice ??
     deliveryNotice ??
-    (focus === undefined
+    (focus === undefined || pendingDiff
       ? undefined
-      : focusRevision === "HEAD"
+      : focus.revision === "HEAD"
         ? dirty || !gitStatus
           ? t("Quoted source is unavailable")
           : undefined
@@ -380,48 +358,6 @@ const FilePreview = memo(function FilePreview({
             : focusHasTarget && (tooLarge || !textKind)
               ? t("Quoted source is unavailable")
               : undefined);
-  useEffect(() => {
-    if (
-      !focus ||
-      showDiff ||
-      draft ||
-      (kind !== "markdown" && kind !== "table") ||
-      focusResolution?.kind !== "match" ||
-      focusContent === undefined
-    ) {
-      return;
-    }
-    const excerptText = focusContent
-      .replace(/\r\n?/g, "\n")
-      .split("\n")
-      .slice(focusResolution.start - 1, focusResolution.end)
-      .join("\n");
-    const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
-    const full = collapse(excerptText);
-    const firstLine = excerptText.split("\n").map(collapse).find(Boolean) ?? full;
-    const candidates = scope.current?.querySelectorAll(
-      "p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th",
-    );
-    if (!candidates) return;
-    let element: Element | undefined;
-    if (full) {
-      for (const candidate of candidates) {
-        if (collapse(candidate.textContent ?? "").includes(full)) {
-          element = candidate;
-          break;
-        }
-      }
-    }
-    if (!element && firstLine) {
-      for (const candidate of candidates) {
-        if (collapse(candidate.textContent ?? "").includes(firstLine)) {
-          element = candidate;
-          break;
-        }
-      }
-    }
-    element?.scrollIntoView({ block: "nearest" });
-  }, [draft, focus, focusContent, focusResolution, kind, showDiff]);
   const refreshing =
     revision > 0 &&
     (media ? loadedMedia !== revision : textKind && !result.error && result.data === undefined);
@@ -444,7 +380,7 @@ const FilePreview = memo(function FilePreview({
         );
         setDraft({ saved: content, content, mtimeMs: next.mtimeMs });
         setConflict(false);
-        setRevision((current) => current + 1);
+        bumpRevision();
         onGitRefresh?.();
         showToast("File saved");
       } catch (error) {
@@ -471,14 +407,13 @@ const FilePreview = memo(function FilePreview({
           disabled={(!showDiff && kind === "download") || refreshing || draft !== undefined}
           aria-busy={refreshing}
           onClick={() => {
-            setImageError(false);
-            setRevision((current) => current + 1);
+            bumpRevision();
             onGitRefresh?.();
           }}
         >
           <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} />
         </button>
-        {gitStatus && gitStatus !== "D" && (
+        {gitStatus && gitStatus !== "pending" && gitStatus !== "D" && (
           <button
             type="button"
             className="tab file-diff-toggle"
@@ -488,7 +423,7 @@ const FilePreview = memo(function FilePreview({
             disabled={write.busy}
             onClick={() => {
               if (!showDiff && draft && !leaveEditor()) return;
-              setDiffMode((current) => !current);
+              setMode({ ...preview, mode: showDiff ? "file" : "diff" });
             }}
           >
             {t("Diff")}
@@ -587,7 +522,7 @@ const FilePreview = memo(function FilePreview({
             onClick={() => {
               setDraft(undefined);
               setConflict(false);
-              setRevision((current) => current + 1);
+              bumpRevision();
             }}
           >
             {t("Reload from disk")}
@@ -602,7 +537,9 @@ const FilePreview = memo(function FilePreview({
           </button>
         </div>
       )}
-      {showDiff ? (
+      {pendingDiff ? (
+        <Empty>{t("Loading…")}</Empty>
+      ) : showDiff ? (
         <DiffView
           projectId={projectId}
           workspace={file.workspace}
@@ -610,7 +547,7 @@ const FilePreview = memo(function FilePreview({
           revision={revision}
           quoteRoot={directory}
           quote={quote}
-          focus={focus}
+          focus={visitFocus}
         />
       ) : (
         <>
@@ -652,7 +589,7 @@ const FilePreview = memo(function FilePreview({
               onLoad={() => setLoadedMedia(revision)}
               onError={() => {
                 setLoadedMedia(revision);
-                setImageError(true);
+                setFailedMedia(revision);
               }}
             />
           )}
@@ -681,10 +618,15 @@ const FilePreview = memo(function FilePreview({
               <Empty>{t("Loading…")}</Empty>
             ) : kind === "markdown" ? (
               <div className="scroll document-prose">
-                <DocumentMarkdown source={result.data.content} resolveImage={resolveImage} />
+                <DocumentMarkdown
+                  focus={focusRange}
+                  source={result.data.content}
+                  resolveImage={resolveImage}
+                />
               </div>
             ) : kind === "table" ? (
-              <Table
+              <TablePreview
+                focus={focusRange}
                 source={result.data.content}
                 delimiter={file.mimeType === "text/csv" ? "," : "\t"}
               />
@@ -739,6 +681,7 @@ export function Documents({
   active = true,
   quote,
   fileFocus,
+  clearFileFocus,
 }: {
   project: ProjectSummary;
   documents: DocumentTabs;
@@ -746,6 +689,7 @@ export function Documents({
   active?: boolean;
   quote?: Quote;
   fileFocus?: FileFocus;
+  clearFileFocus?: () => void;
 }) {
   const { t } = useI18n();
   const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
@@ -828,12 +772,13 @@ export function Documents({
       const { workspace, ...metadata } = file;
       const workspaceId = project.workspaces[workspace];
       if (workspaceId) {
+        clearFileFocus?.();
         setDocuments((current) =>
           openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
         );
       }
     },
-    [project.workspaces, setDocuments],
+    [clearFileFocus, project.workspaces, setDocuments],
   );
   function close(tab: DocumentTab) {
     const tabId = documentTabId(tab);
@@ -927,7 +872,7 @@ export function Documents({
                 directory={tab.workspaceId}
                 file={file}
                 id={id}
-                gitStatus={gitStatus}
+                gitStatus={!gitQuery.data && !gitQuery.error ? "pending" : gitStatus}
                 onGitRefresh={wsGit?.isGitRepo ? refreshGit : undefined}
                 onDirty={onDirty}
                 quote={quote}

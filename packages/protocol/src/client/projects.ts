@@ -324,7 +324,11 @@ export function createProjectsClient(transport: HttpTransport) {
       ref: ResolveProjectFileQuery,
       signal?: AbortSignal,
     ): Promise<ResolveProjectFileResponse> {
-      const query = buildQuery({ path: ref.path, workspace: ref.workspace });
+      const query = buildQuery({
+        path: ref.path,
+        workspace: ref.workspace,
+        routerEntryId: ref.routerEntryId,
+      });
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/files/resolve${query}`,
         ResolveProjectFileResponseSchema,

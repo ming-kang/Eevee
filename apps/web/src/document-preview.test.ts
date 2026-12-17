@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { utils, write } from "@e965/xlsx";
+import type { SpanScrollRequest } from "@pierre/diffs";
 import {
   diffQuotePath,
   extractSelectedDiffLines,
@@ -11,15 +12,19 @@ import {
   resolveDiffFileFocus,
   resolveFileFocus,
 } from "./document-quote.ts";
-import { pierreCacheKey, readPatchSections } from "./pierre-preview.ts";
+import { previewMode, syncPreviewRevision } from "./document-tabs.ts";
+import { parseFrontmatter } from "./frontmatter.ts";
+import { pierreCacheKey, readPatchSections, revealPierreRange } from "./pierre-preview.ts";
 import {
   htmlPreviewAttributes,
   parseTable,
   previewKind,
+  tablePreview,
   workspaceImageUrl,
   workspaceServeUrl,
   workspaceUrl,
 } from "./preview.ts";
+import { intersects } from "./preview-focus.ts";
 import {
   anchoredQuote,
   markdownQuote,
@@ -27,12 +32,13 @@ import {
   quoteAnchorLabel,
   splitLeadingQuote,
 } from "./quote.ts";
+import { renderMarkdown } from "./render-markdown.ts";
 import { readSpreadsheet } from "./spreadsheet-model.ts";
 
 test("parseTable handles CSV quoting/line breaks and caps rendered rows", () => {
   assert.deepEqual(parseTable('\ufeffName,Note\r\nEevee,"Hello, ""world""\r\nnext",\r\n', ","), [
-    ["Name", "Note"],
-    ["Eevee", 'Hello, "world"\r\nnext', ""],
+    { cells: ["Name", "Note"], start: 1, end: 1 },
+    { cells: ["Eevee", 'Hello, "world"\r\nnext', ""], start: 2, end: 3 },
   ]);
 });
 
@@ -361,4 +367,222 @@ test("diff focus falls back to parsed hunks and reports added-file HEAD sides as
     ),
     { kind: "unavailable", side: "deletions" },
   );
+});
+
+test("document focus targets repeated formatted blocks after frontmatter by physical line", () => {
+  const source =
+    "\uFEFF---\r\ntitle: test\r\n---\r\n## 核查日期\r\n**same**\r\n\r\n## 核查日期\r\n**same**";
+  const { body } = parseFrontmatter(source);
+  assert.equal(
+    renderMarkdown(body, "en", undefined, { source, start: 7, end: 8 }),
+    "<h2>核查日期</h2>\n<p><strong>same</strong></p>\n<h2 data-preview-focus>核查日期</h2>\n<p data-preview-focus><strong>same</strong></p>\n",
+  );
+  assert.match(
+    renderMarkdown(body, "en", undefined, { source, start: 2, end: 2 }),
+    /<mark data-preview-focus>title: test<\/mark>/,
+  );
+  assert.doesNotMatch(renderMarkdown(body), /data-preview-focus/);
+});
+
+test("document focus selects the matching list item and falls back for invisible locations", () => {
+  const source = "- same\n- same\n\n[ref]: https://example.org\n\n> **same**";
+  const at = (line: number) =>
+    renderMarkdown(source, "en", undefined, { source, start: line, end: line });
+  assert.match(at(2), /<li>same<\/li>\n<li data-preview-focus>same<\/li>/);
+  assert.match(at(6), /<blockquote data-preview-focus>/);
+  assert.match(at(4), /<mark data-preview-focus>\[ref\]: https:\/\/example.org<\/mark>/);
+});
+
+test("table preview maps selected rows across quoted physical newlines and detects truncation", () => {
+  const source = `a,b\r\n1,"two\r\n""lines"""\r\n${"x,y\r\n".repeat(250)}`;
+  const rows = parseTable(source, ",");
+  assert.deepEqual(rows[1], { cells: ["1", 'two\r\n"lines"'], start: 2, end: 3 });
+  assert.deepEqual(rows[2], { cells: ["x", "y"], start: 4, end: 4 });
+  assert.deepEqual(rows.at(-1), { cells: ["x", "y"], start: 251, end: 251 });
+  assert.equal(rows.length, 250);
+});
+
+test("table focus highlights all overlapping rows or shows the entire requested source range", () => {
+  const csv = `a,b\n${"1,2\n".repeat(198)}`;
+  const range = { start: 163, end: 165 };
+  assert.deepEqual(
+    tablePreview(csv, ",", range)
+      .rows?.filter((row) => intersects(row, range))
+      .map((row) => row.start),
+    [163, 164, 165],
+  );
+  const tsv = `a\tb\n"line\nline"\tb\n${"1\t2\n".repeat(248)}3\t4`;
+  const visible = tablePreview(tsv, "\t", { start: 251, end: 251 });
+  assert.equal(visible.truncated, true);
+  assert.deepEqual(
+    visible.rows?.filter((row) => intersects(row, { start: 3, end: 3 })).map((row) => row.start),
+    [2],
+  );
+  const selection = tablePreview(tsv, "\t", { start: 251, end: 252 }).selection;
+  assert.equal(selection?.selected, "1\t2\n3\t4");
+  assert.equal(tablePreview(tsv, "\t", { start: 252, end: 252 }).selection?.selected, "3\t4");
+});
+
+test("focused documents preserve the restricted renderer for links and escape source fallbacks", () => {
+  const source = "[example](https://example.com)\n\n- [same](https://example.com)\n\n## 核查日期";
+  assert.equal(
+    renderMarkdown(source, "en", undefined, { source, start: 3, end: 3 }).replace(
+      " data-preview-focus",
+      "",
+    ),
+    renderMarkdown(source),
+  );
+  const code = `\`\`\`\n${"content\n".repeat(30)}<img src=x>\n\`\`\``;
+  assert.match(
+    renderMarkdown(code, "en", undefined, { source: code, start: 32, end: 32 }),
+    /<mark data-preview-focus>&lt;img src=x&gt;<\/mark>/,
+  );
+});
+
+test("a deep heading after repeated paragraphs gets exactly one focus target", () => {
+  const source = `${"**same**\n\n".repeat(158)}## 核查日期`;
+  const html = renderMarkdown(source, "en", undefined, { source, start: 317, end: 317 });
+  assert.equal(html.match(/data-preview-focus/g)?.length, 1);
+  assert.match(html, /<h2 data-preview-focus>核查日期<\/h2>\n$/);
+});
+
+test("bare CR lines agree between quote verification and quoted table cells", () => {
+  const source = 'a,b\r1,"two\rthree"\r4,5';
+  assert.deepEqual(resolveFileFocus(source, { start: 4, excerpt: "4,5" }), {
+    kind: "match",
+    start: 4,
+    end: 4,
+    verified: true,
+  });
+  assert.deepEqual(parseTable(source, ",")[2], { cells: ["4", "5"], start: 4, end: 4 });
+});
+
+test("each explicit file visit requests its own mode, including an identical Diff after manual exit", () => {
+  const diff = { workspace: 0, path: "curve.ts", start: 159, diff: true } as const;
+  const file = { workspace: 0, path: "curve.ts", start: 14 };
+  const first = previewMode(undefined, diff, 1, "M", false);
+  assert.equal(first.mode, "diff");
+  const ordinary = previewMode(first, file, 2, "M", false);
+  assert.equal(ordinary.mode, "file");
+  const again = previewMode(ordinary, diff, 3, "M", false);
+  const exited = { ...again, mode: "file" as const };
+  assert.equal(previewMode(exited, diff, 3, "M", false), exited);
+  assert.equal(previewMode(exited, diff, 3, undefined, false), exited);
+  assert.equal(previewMode(exited, diff, 4, "M", false).mode, "diff");
+  assert.equal(previewMode(again, file, 3, "M", false).mode, "file");
+  assert.equal(previewMode({ ...ordinary, mode: "diff" }, file, 3, "M", false).mode, "file");
+});
+
+test("Diff and HEAD wait for Git, respect dirty drafts, and do not silently reopen on refresh", () => {
+  const head = { workspace: 0, path: "curve.ts", revision: "HEAD" } as const;
+  const diff = { workspace: 0, path: "curve.ts", diff: true } as const;
+  for (const focus of [head, diff]) {
+    const waiting = previewMode(undefined, focus, 1, "pending", false);
+    assert.equal(waiting.mode, "pending");
+    const showing = previewMode(waiting, focus, 1, "M", false);
+    assert.equal(showing.mode, "diff");
+    const unavailable = previewMode(showing, focus, 1, undefined, false);
+    assert.equal(unavailable.mode, "unavailable");
+    assert.equal(previewMode(unavailable, focus, 1, "M", false).mode, "unavailable");
+    const dirty = previewMode(undefined, focus, 2, "M", true);
+    assert.equal(dirty.mode, "dirty");
+    assert.notEqual(previewMode(dirty, focus, 2, "M", false).mode, "diff");
+    assert.equal(previewMode(dirty, focus, 3, "M", false).mode, "diff");
+  }
+  assert.equal(previewMode(undefined, undefined, 1, "D", false).mode, "diff");
+  assert.notEqual(previewMode(undefined, head, 1, "D", true).mode, "diff");
+});
+
+test("Pierre requests each visit in virtual coordinates, using the requested diff side even offscreen", () => {
+  const requests: SpanScrollRequest[] = [];
+  const lines: [number, string | undefined][] = [];
+  const virtualizer = {
+    scrollSpanIntoView(request: SpanScrollRequest) {
+      requests.push(request);
+    },
+    cancelScroll() {},
+  };
+  const view = {
+    top: 120,
+    scale: 2,
+    getLinePosition(line: number, side?: string) {
+      lines.push([line, side]);
+      return { top: line * 20, height: 20 };
+    },
+  };
+  for (const side of ["additions", "deletions", "deletions"] as const) {
+    revealPierreRange(virtualizer, view, { start: 159, end: 159, side });
+    assert.deepEqual(requests.at(-1)?.resolveSpan(), { top: 6480, height: 40 });
+  }
+  assert.deepEqual(lines, [
+    [159, "additions"],
+    [159, "deletions"],
+    [159, "deletions"],
+  ]);
+  assert.equal(requests.length, 3);
+});
+
+test("a truncated patch cannot substitute adjacent lines for a missing focus range", () => {
+  const data = {
+    workspace: 0,
+    relPath: "curve.ts",
+    diff: "@@ -159 +159 @@\n-old\n+new",
+    binary: false,
+    truncated: true,
+  };
+  assert.equal(
+    resolveDiffFileFocus(data, { workspace: 0, path: "curve.ts", start: 158, end: 159, diff: true })
+      .kind,
+    "unavailable",
+  );
+  assert.equal(
+    resolveDiffFileFocus(data, {
+      workspace: 0,
+      path: "curve.ts",
+      start: 159,
+      end: 160,
+      revision: "HEAD",
+    }).kind,
+    "unavailable",
+  );
+});
+
+test("backgrounded Diff tabs keep Diff while transient focus states clear and new visits open file", () => {
+  const diff = { workspace: 0, path: "curve.ts", start: 159, diff: true } as const;
+  const showing = previewMode(undefined, diff, 1, "M", false);
+  assert.equal(showing.mode, "diff");
+
+  const backgrounded = previewMode(showing, undefined, 1, "M", false);
+  assert.equal(backgrounded.mode, "diff");
+  assert.equal(backgrounded.focus, undefined);
+  assert.equal(previewMode(backgrounded, undefined, 1, "M", false), backgrounded);
+  assert.equal(previewMode(backgrounded, undefined, 1, undefined, false).mode, "file");
+  assert.equal(previewMode(backgrounded, undefined, 1, "D", false).mode, "diff");
+
+  const dirty = previewMode(undefined, diff, 2, "M", true);
+  assert.equal(dirty.mode, "dirty");
+  assert.equal(previewMode(dirty, undefined, 2, "M", true).mode, "file");
+
+  const unavailable = previewMode(undefined, diff, 3, undefined, false);
+  assert.equal(unavailable.mode, "unavailable");
+  assert.equal(previewMode(unavailable, undefined, 3, undefined, false).mode, "file");
+
+  const pending = previewMode(undefined, diff, 4, "pending", false);
+  assert.equal(pending.mode, "pending");
+  assert.equal(previewMode(pending, undefined, 4, "pending", false).mode, "file");
+  assert.equal(previewMode(pending, undefined, 4, "D", false).mode, "diff");
+
+  const explorerOpen = previewMode(backgrounded, undefined, 2, "M", false);
+  assert.equal(explorerOpen.mode, "file");
+  assert.equal(explorerOpen.visit, 2);
+});
+
+test("syncPreviewRevision advances on draft-free visits and stays at zero on initial mount", () => {
+  const initial = { visit: 1, revision: 0 };
+  assert.equal(syncPreviewRevision(initial, 1, false), initial);
+  const next = syncPreviewRevision(initial, 2, false);
+  assert.deepEqual(next, { visit: 2, revision: 1 });
+  assert.equal(syncPreviewRevision(next, 2, false), next);
+  const withDraft = syncPreviewRevision(next, 3, true);
+  assert.deepEqual(withDraft, { visit: 3, revision: 1 });
 });

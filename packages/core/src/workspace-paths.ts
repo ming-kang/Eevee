@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { ProjectError } from "./errors.ts";
 
@@ -63,7 +63,11 @@ export async function pinWorkspaceFile(
   path: string,
 ): Promise<WorkspacePath> {
   for (const candidate of workspacePathCandidates(workspaces, { path })) {
-    const file = await stat(resolve(candidate.workspace, candidate.path)).catch(() => undefined);
+    const root = await realpath(candidate.workspace).catch(() => undefined);
+    if (!root) continue;
+    const target = await realpath(resolve(root, candidate.path)).catch(() => undefined);
+    if (!target || !within(root, target)) continue;
+    const file = await stat(target).catch(() => undefined);
     if (file?.isFile()) return candidate;
   }
   throw new ProjectError(

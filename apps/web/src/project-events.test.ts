@@ -21,6 +21,7 @@ import {
   stripSummary,
   taskLabel,
   ticketEventsTouchTasks,
+  ticketMentionsStale,
   timelineItemTarget,
 } from "./project-events-core.ts";
 import {
@@ -92,6 +93,34 @@ test("finishing an event replay refreshes dependent views even without new event
   assert.equal(foldProjectFrame(base, frame).signal, undefined);
   const resumed = foldProjectFrame(base, frame, true);
   assert.deepEqual(resumed.signal, { type: "snapshot", state: resumed.state });
+});
+
+test("ticket mentions refresh on Router turns and reconnects only on the newest page", () => {
+  const replay = foldProjectFrame(base, { type: "live", router: base.router }, true);
+  assert.ok(replay.signal);
+  for (const signal of [
+    { type: "event", event: event(5, { type: "router.run.started", data: {} }) },
+    {
+      type: "event",
+      event: event(6, { type: "router.run.ended", data: { outcome: "completed" } }),
+    },
+    { type: "snapshot", state: base },
+    replay.signal,
+  ] as const) {
+    assert.equal(ticketMentionsStale(signal), true);
+    assert.equal(ticketMentionsStale(signal, 20), false);
+  }
+});
+
+test("worker and Board activity do not invalidate ticket mentions", () => {
+  for (const unrelated of [
+    tev(5, "run.started", {}),
+    tev(6, "run.ended", { outcome: "review" }),
+    tev(7, "ticket.edited", { fields: ["body"], specVersion: 2 }),
+    tev(8, "ticket.mentioned", { date: "2026-01-01", nodeId: "node-1" }),
+  ]) {
+    assert.equal(ticketMentionsStale({ type: "event", event: unrelated }), false);
+  }
 });
 
 test("timeline groups by run newest-first, merges progress/tasks, and dedupes by sequence", () => {

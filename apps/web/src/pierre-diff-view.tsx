@@ -6,11 +6,15 @@ import {
   type FileContents,
   type FileDiffOptions,
   type FileOptions,
+  type PostRenderPhase,
   type SelectedLineRange,
+  VirtualizedFile,
+  VirtualizedFileDiff,
 } from "@pierre/diffs";
 import {
   FileDiff,
   File as PierreFile,
+  useVirtualizer,
   Virtualizer,
   type WorkerInitializationRenderOptions,
   WorkerPoolContextProvider,
@@ -18,12 +22,13 @@ import {
 } from "@pierre/diffs/react";
 import { Check, Columns2, Copy, Quote, Rows2, UnfoldVertical, WrapText, X } from "lucide-react";
 import {
+  type ComponentProps,
   type CSSProperties,
   memo,
   type ReactNode,
+  useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import {
@@ -42,6 +47,7 @@ import {
   pierreCacheKey,
   readFileDiff,
   readPatchSections,
+  revealPierreRange,
   serializeFilePatch,
 } from "./pierre-preview.ts";
 import type { Quote as QuoteAction, QuoteAnchor } from "./quote.ts";
@@ -152,20 +158,35 @@ function formatLineBadge(start: number, end: number): string {
   return start === end ? `L${start}` : `L${start}–L${end}`;
 }
 
-function scrollPierreLine(root: HTMLElement | null, line: number) {
-  if (!root || typeof requestAnimationFrame === "undefined") return;
-  let attempts = 0;
-  const attempt = () => {
-    for (const host of root.querySelectorAll("diffs-container")) {
-      const element = host.shadowRoot?.querySelector(`[data-line="${line}"]`);
-      if (element) {
-        element.scrollIntoView({ block: "nearest" });
-        return;
-      }
-    }
-    if (++attempts < 10) requestAnimationFrame(attempt);
-  };
-  requestAnimationFrame(attempt);
+function useLineReveal(target?: SelectedLineRange) {
+  const virtualizer = useVirtualizer();
+  const [view, setView] = useState<VirtualizedFile | VirtualizedFileDiff>();
+  useEffect(() => {
+    if (virtualizer && view && target) return revealPierreRange(virtualizer, view, target);
+  }, [virtualizer, view, target]);
+  return useCallback((_node: HTMLElement, instance: unknown, phase: PostRenderPhase) => {
+    if (
+      phase === "mount" &&
+      (instance instanceof VirtualizedFile || instance instanceof VirtualizedFileDiff)
+    )
+      setView(instance);
+  }, []);
+}
+
+function FocusedFile({
+  target,
+  ...props
+}: ComponentProps<typeof PierreFile<undefined, undefined>> & { target?: SelectedLineRange }) {
+  const onPostRender = useLineReveal(target);
+  return <PierreFile {...props} options={{ ...props.options, onPostRender }} />;
+}
+
+function FocusedDiff({
+  target,
+  ...props
+}: ComponentProps<typeof FileDiff<undefined, undefined>> & { target?: SelectedLineRange }) {
+  const onPostRender = useLineReveal(target);
+  return <FileDiff {...props} options={{ ...props.options, onPostRender }} />;
 }
 
 function CopyButton({
@@ -236,6 +257,8 @@ function QuotePill({
   );
 }
 
+type DiffSelection = { range: SelectedLineRange; patch?: string };
+
 export const PierreDiffView = memo(function PierreDiffView({
   projectId,
   data,
@@ -253,17 +276,6 @@ export const PierreDiffView = memo(function PierreDiffView({
   const { scheme } = useTheme();
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">(readStoredDiffStyle);
   const [wrap, setWrap] = useState(false);
-  const [expandAll, setExpandAll] = useState(false);
-  const [selection, setSelection] = useState<{ range: SelectedLineRange; patch?: string }>();
-  const scopeRef = useRef<HTMLDivElement>(null);
-  const appliedFocus = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (data) {
-      setSelection(undefined);
-      appliedFocus.current = undefined;
-    }
-  }, [data]);
-
   const { workspace, relPath, prevRelPath, oldContent, newContent, status, diff } = data;
   const diffInput = useMemo<DiffFileInput | undefined>(() => {
     if ((status === "M" || status === "R") && (oldContent == null || newContent == null)) {
@@ -314,6 +326,43 @@ export const PierreDiffView = memo(function PierreDiffView({
     () => countParsedLines(fileDiff ? [fileDiff] : patchFiles.map(({ file }) => file)),
     [fileDiff, patchFiles],
   );
+  const focusedPatch = useMemo(
+    () =>
+      focus && !diffInput
+        ? patchFiles.find(({ file }) =>
+            fileFocusMatchesPaths(focus.path, [file.name, file.prevName ?? ""]),
+          )
+        : undefined,
+    [diffInput, focus, patchFiles],
+  );
+  const focusResolution = useMemo(() => {
+    if (!focus) return;
+    if (diffInput) return resolveDiffFileFocus(data, focus);
+    if (!focusedPatch?.raw) {
+      if (focus.start === undefined && focus.end === undefined && !focus.excerpt?.trim()) return;
+      return { kind: "unavailable" } as const;
+    }
+    return resolveDiffFileFocus({ ...data, diff: focusedPatch.raw }, focus);
+  }, [data, diffInput, focus, focusedPatch]);
+  const requested = useMemo<DiffSelection | undefined>(() => {
+    if (focusResolution?.kind !== "match") return;
+    const { start, end, side } = focusResolution;
+    return { range: { start, end, side, endSide: side }, patch: focusedPatch?.file.cacheKey };
+  }, [focusResolution, focusedPatch]);
+  const [manual, setManual] = useState<{
+    data: WorkspaceGitDiffResponse;
+    requested?: DiffSelection;
+    selection?: DiffSelection;
+  }>();
+  const [expansion, setExpansion] = useState<{ requested?: DiffSelection; expanded: boolean }>();
+  const expandAll =
+    expansion && expansion.requested === requested ? expansion.expanded : !!requested;
+  const selection =
+    manual?.data === data && manual.requested === requested ? manual.selection : requested;
+  const setSelection = useCallback(
+    (selection?: DiffSelection) => setManual({ data, requested, selection }),
+    [data, requested],
+  );
   const options = useMemo<FileDiffOptions<undefined, undefined>>(
     () => ({
       theme: PIERRE_THEMES,
@@ -330,7 +379,7 @@ export const PierreDiffView = memo(function PierreDiffView({
       tokenizeMaxLineLength: 1000,
       unsafeCSS: EEVEE_DIFFS_UNSAFE_CSS,
     }),
-    [scheme, diffStyle, wrap, expandAll, quote],
+    [scheme, diffStyle, wrap, expandAll, quote, setSelection],
   );
 
   const extracted = useMemo(() => {
@@ -350,37 +399,19 @@ export const PierreDiffView = memo(function PierreDiffView({
     path: quoteRelPath,
     ...(oldSide ? { revision: "HEAD" } : {}),
   };
-  const focusResolution = useMemo(
-    () => (focus ? resolveDiffFileFocus(data, focus) : undefined),
-    [data, focus],
-  );
-  useEffect(() => {
-    if (!focus || !focusResolution || focusResolution.kind !== "match") return;
-    const key = `${focus.workspace}:${focus.path}:${focusResolution.side}:${focusResolution.start}-${focusResolution.end}:${relPath}`;
-    if (appliedFocus.current === key) return;
-    appliedFocus.current = key;
-    const range: SelectedLineRange = {
-      start: focusResolution.start,
-      side: focusResolution.side,
-      end: focusResolution.end,
-      endSide: focusResolution.side,
-    };
-    if (diffInput) {
-      setSelection({ range });
-    } else {
-      const section = patchFiles.find(({ file }) =>
-        fileFocusMatchesPaths(focus.path, [file.name, file.prevName ?? ""]),
-      );
-      if (section) setSelection({ range, patch: section.file.cacheKey });
-    }
-    setExpandAll(true);
-    scrollPierreLine(scopeRef.current, focusResolution.start);
-  }, [diffInput, focus, focusResolution, patchFiles, relPath]);
   const hostStyle = useMemo<CSSProperties>(() => ({ colorScheme: scheme }), [scheme]);
   const modeChange = diff.includes("\nold mode ") && diff.includes("\nnew mode ");
   const hasEmptyContents =
     (oldContent != null || newContent != null) &&
     (status === "A" || status === "U" || status === "D" || oldContent === newContent);
+
+  if (focus && patchFiles.length && !focusedPatch) {
+    return (
+      <div className="file-diff-banner" role="status">
+        {t("Diff content is unavailable.")}
+      </div>
+    );
+  }
 
   const setMode = (next: "unified" | "split") => {
     setDiffStyle(next);
@@ -389,7 +420,7 @@ export const PierreDiffView = memo(function PierreDiffView({
 
   return (
     <PierreWorkerScope>
-      <div ref={scopeRef} style={{ display: "contents" }}>
+      <div style={{ display: "contents" }}>
         <div className="pierre-diff-toolbar">
           <fieldset className="pierre-diff-segment" aria-label={t("Diff layout")}>
             <button
@@ -443,7 +474,7 @@ export const PierreDiffView = memo(function PierreDiffView({
                 aria-label={t("Expand unchanged lines")}
                 title={t("Expand unchanged lines")}
                 aria-pressed={expandAll}
-                onClick={() => setExpandAll((current) => !current)}
+                onClick={() => setExpansion({ requested, expanded: !expandAll })}
               >
                 <UnfoldVertical />
               </button>
@@ -471,7 +502,8 @@ export const PierreDiffView = memo(function PierreDiffView({
         {fileDiff || patchFiles.length ? (
           <Virtualizer className="pierre-diff-scroll scroll" style={hostStyle}>
             {fileDiff ? (
-              <FileDiff
+              <FocusedDiff
+                target={requested?.range}
                 fileDiff={fileDiff}
                 options={options}
                 selectedLines={selection?.range ?? null}
@@ -479,7 +511,8 @@ export const PierreDiffView = memo(function PierreDiffView({
               />
             ) : (
               patchFiles.map(({ file, raw }) => (
-                <FileDiff
+                <FocusedDiff
+                  target={requested?.patch === file.cacheKey ? requested?.range : undefined}
                   key={file.cacheKey}
                   fileDiff={file}
                   options={{
@@ -543,8 +576,6 @@ export const PierreCodeView = memo(function PierreCodeView({
   const { t } = useI18n();
   const [wrap, setWrap] = useState(false);
   const [selectedLines, setSelectedLines] = useState<SelectedLineRange | null>(null);
-  const scopeRef = useRef<HTMLDivElement>(null);
-  const appliedFocus = useRef<string | undefined>(undefined);
 
   const file = useMemo<FileContents>(
     () => ({
@@ -555,18 +586,8 @@ export const PierreCodeView = memo(function PierreCodeView({
     [name, content, projectId, workspace, relPath],
   );
   useEffect(() => {
-    if (file) setSelectedLines(null);
-  }, [file]);
-  const focusStart = focusRange?.start;
-  const focusEnd = focusRange?.end;
-  useEffect(() => {
-    if (focusStart === undefined || focusEnd === undefined) return;
-    const key = `${file.cacheKey}:${focusStart}-${focusEnd}`;
-    if (appliedFocus.current === key) return;
-    appliedFocus.current = key;
-    setSelectedLines({ start: focusStart, end: focusEnd });
-    scrollPierreLine(scopeRef.current, focusStart);
-  }, [file.cacheKey, focusEnd, focusStart]);
+    if (file) setSelectedLines(focusRange ?? null);
+  }, [file, focusRange]);
 
   const options = useMemo<FileOptions<undefined, undefined>>(
     () => ({
@@ -589,7 +610,7 @@ export const PierreCodeView = memo(function PierreCodeView({
 
   return (
     <PierreWorkerScope>
-      <div className="pierre-code-shell" data-pierre-code="" ref={scopeRef}>
+      <div className="pierre-code-shell" data-pierre-code="">
         <div className="pierre-diff-toolbar">
           <div className="pierre-diff-actions">
             {quote && extracted && (
@@ -616,7 +637,8 @@ export const PierreCodeView = memo(function PierreCodeView({
           </div>
         </div>
         <Virtualizer className="pierre-diff-scroll scroll" style={hostStyle}>
-          <PierreFile
+          <FocusedFile
+            target={focusRange}
             file={file}
             options={options}
             selectedLines={selectedLines}

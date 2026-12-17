@@ -1,4 +1,5 @@
 import type { WorkspaceFile } from "@eevee/protocol";
+import { type PreviewRange, sourceSelection } from "./preview-focus.ts";
 
 const extMime: Record<string, string> = {
   astro: "text/x-astro",
@@ -175,8 +176,10 @@ export function workspaceImageUrl(
     : undefined;
 }
 
-export function parseTable(source: string, delimiter: "," | "\t", limit = 250): string[][] {
-  const rows: string[][] = [];
+export function parseTable(source: string, delimiter: "," | "\t", limit = 250) {
+  const rows: { cells: string[]; start: number; end: number }[] = [];
+  let start = 1;
+  let line = 1;
   let row: string[] = [];
   let cell = "";
   let quoted = false;
@@ -193,15 +196,27 @@ export function parseTable(source: string, delimiter: "," | "\t", limit = 250): 
       cell = "";
     } else if (!quoted && (char === "\n" || char === "\r")) {
       if (char === "\r" && source[index + 1] === "\n") index++;
-      rows.push([...row, cell]);
+      rows.push({ cells: [...row, cell], start, end: line });
       if (rows.length >= limit) return rows;
+      start = ++line;
       row = [];
       cell = "";
       end = index + 1;
     } else {
+      if (char === "\n" || (char === "\r" && source[index + 1] !== "\n")) line++;
       cell += char;
     }
   }
-  if (end < source.length) rows.push([...row, cell]);
+  if (end < source.length) rows.push({ cells: [...row, cell], start, end: line });
   return rows;
+}
+
+export function tablePreview(source: string, delimiter: "," | "\t", focus?: PreviewRange) {
+  const rows = parseTable(source, delimiter, 251);
+  const truncated = rows.length > 250;
+  if (truncated) rows.pop();
+  if (focus && focus.end > (rows.at(-1)?.end ?? 0)) {
+    return { selection: sourceSelection(source, focus) };
+  }
+  return { rows, truncated };
 }

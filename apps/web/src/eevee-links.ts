@@ -1,26 +1,22 @@
-import { parseReportId, type QuoteAnchor } from "@eevee/protocol";
+import {
+  type EeveeFileRef as FileRef,
+  parseEeveeRef as parseRef,
+  parseReportId,
+  type QuoteAnchor,
+  type ResolveProjectFileQuery,
+  resolveWorkspaceIndex,
+  type EeveeTicketRef as TicketRef,
+  type WorkspaceFile,
+  workspaceBaseName,
+} from "@eevee/protocol";
 import { Marked, type Token, type Tokens } from "marked";
 import type { BoardSelection } from "./board.ts";
 import { plainText } from "./markdown-text.ts";
 import { isPlaceholderImageUrl, workspaceUrl } from "./preview.ts";
 
-export type EeveeTicketRef = {
-  readonly kind: "ticket";
-  readonly ticketId: string;
-  readonly selection: BoardSelection;
-  readonly revision?: number;
-  readonly artifactId?: string;
-  readonly reportId?: string;
-};
+export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
 
-export type EeveeFileRef = {
-  readonly kind: "file";
-  readonly path: string;
-  readonly workspace?: string;
-  readonly start?: number;
-  readonly end?: number;
-  readonly diff?: true;
-};
+export type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
 
 export type EeveeRef = EeveeTicketRef | EeveeFileRef;
 
@@ -51,46 +47,22 @@ export type RichMarkdownSegment =
   | { readonly key: string; readonly kind: "cards"; readonly items: readonly RichCardItem[] }
   | { readonly key: string; readonly kind: "images"; readonly items: readonly RichImageItem[] };
 
-const TICKET_LINK = /^eevee:(tk-[a-z0-9]{8})(?:\/([1-9]\d*)(?:\/([0-9a-f]{16}))?)?$/;
-const REPORT_LINK = /^eevee:(tk-[a-z0-9]{8})\/report\/(R-[0-9]{5,})$/;
-const LINE_HASH = /^L([1-9]\d*)(?:-L?([1-9]\d*))?$/;
 const SAFE_EXTERNAL_URL = /^https?:\/\//i;
 const REF_DEF_PATTERN = /^\s*\[[^\]]+\]:/m;
 const HAS_RICH_CANDIDATE = /(?:eevee:|https?:\/\/)/i;
 
-function safePositiveInt(raw: string): number | undefined {
-  const value = Number(raw);
-  return Number.isSafeInteger(value) && value >= 1 && value < Number.MAX_SAFE_INTEGER
-    ? value
-    : undefined;
-}
-
-function parseTicketRef(href: string): EeveeTicketRef | undefined {
-  const reportMatch = REPORT_LINK.exec(href);
-  if (reportMatch?.[1] && reportMatch[2]) {
-    const run = parseReportId(reportMatch[2]);
-    if (run === undefined) return undefined;
-    const ticketId = reportMatch[1];
-    return {
-      kind: "ticket",
-      ticketId,
-      reportId: reportMatch[2],
-      selection: { kind: "ticket", id: ticketId, resultFocus: { run } },
-    };
-  }
-  const match = TICKET_LINK.exec(href);
-  if (!match?.[1]) return undefined;
-  const [, ticketId, rawRevision, artifactId] = match;
-  const revision = rawRevision === undefined ? undefined : safePositiveInt(rawRevision);
-  if (rawRevision !== undefined && revision === undefined) return undefined;
+export function parseEeveeRef(href: string, routerEntryId?: number): EeveeRef | undefined {
+  const ref = parseRef(href);
+  if (ref?.kind === "file" && routerEntryId !== undefined) return { ...ref, routerEntryId };
+  if (ref?.kind !== "ticket") return ref;
+  const { ticketId, revision, artifactId, reportId } = ref;
+  const run = reportId === undefined ? undefined : parseReportId(reportId);
   return {
-    kind: "ticket",
-    ticketId,
-    ...(revision !== undefined && { revision }),
-    ...(artifactId && { artifactId }),
+    ...ref,
     selection: {
       kind: "ticket",
       id: ticketId,
+      ...(run !== undefined && { resultFocus: { run } }),
       ...(revision !== undefined && {
         delivery: { revision, ...(artifactId && { artifactId }) },
       }),
@@ -98,116 +70,11 @@ function parseTicketRef(href: string): EeveeTicketRef | undefined {
   };
 }
 
-function normalizeRelativeFilePath(raw: string): string | undefined {
-  if (!raw || raw.startsWith("/") || raw.startsWith("\\")) return undefined;
-  const parts = raw.replaceAll("\\", "/").split("/");
-  const clean: string[] = [];
-  for (const part of parts) {
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(part);
-    } catch {
-      return undefined;
-    }
-    if (!decoded || decoded === ".") continue;
-    if (
-      decoded === ".." ||
-      decoded.includes("\0") ||
-      decoded.includes("/") ||
-      decoded.includes("\\")
-    ) {
-      return undefined;
-    }
-    if (clean.length === 0 && /^[a-zA-Z]:/.test(decoded)) return undefined;
-    clean.push(decoded);
-  }
-  return clean.length ? clean.join("/") : undefined;
-}
-
-function parseFileRef(href: string): EeveeFileRef | undefined {
-  if (!href.startsWith("eevee:file/")) return undefined;
-  let rest = href.slice("eevee:file/".length);
-  let start: number | undefined;
-  let end: number | undefined;
-  const hashIndex = rest.indexOf("#");
-  if (hashIndex >= 0) {
-    const hash = rest.slice(hashIndex + 1);
-    rest = rest.slice(0, hashIndex);
-    const match = LINE_HASH.exec(hash);
-    if (!match?.[1]) return undefined;
-    start = safePositiveInt(match[1]);
-    if (start === undefined) return undefined;
-    if (match[2] !== undefined) {
-      end = safePositiveInt(match[2]);
-      if (end === undefined || end < start) return undefined;
-    }
-  }
-  let workspace: string | undefined;
-  let diff: true | undefined;
-  const queryIndex = rest.indexOf("?");
-  if (queryIndex >= 0) {
-    const query = rest.slice(queryIndex + 1);
-    rest = rest.slice(0, queryIndex);
-    const params = new URLSearchParams(query);
-    for (const [key, value] of params.entries()) {
-      if (key === "diff") {
-        if (value === "" || value === "1" || value === "true") diff = true;
-        else return undefined;
-      } else if (key === "mode") {
-        if (value === "diff") diff = true;
-        else return undefined;
-      } else if (key === "workspace") {
-        if (!value || value.includes("\0")) return undefined;
-        workspace = value;
-      } else {
-        return undefined;
-      }
-    }
-  }
-  const path = normalizeRelativeFilePath(rest);
-  if (!path) return undefined;
-  return {
-    kind: "file",
-    path,
-    ...(workspace !== undefined && { workspace }),
-    ...(start !== undefined && { start }),
-    ...(start !== undefined && end !== undefined && end > start && { end }),
-    ...(diff && { diff }),
-  };
-}
-
-export function parseEeveeRef(href: string): EeveeRef | undefined {
-  if (!href.startsWith("eevee:")) return undefined;
-  return href.startsWith("eevee:file/") ? parseFileRef(href) : parseTicketRef(href);
-}
-
-function workspaceBaseName(root: string): string {
-  const trimmed = root.replace(/[\\/]+$/, "");
-  const parts = trimmed.split(/[\\/]/);
-  return parts.at(-1) ?? trimmed;
-}
-
-function resolveWorkspaceIndex(workspaces: readonly string[], hint: string): number | undefined {
-  if (/^\d+$/.test(hint)) {
-    const index = Number(hint);
-    return index >= 0 && index < workspaces.length ? index : undefined;
-  }
-  const exact = workspaces.indexOf(hint);
-  if (exact >= 0) return exact;
-  const named = workspaces.flatMap((root, index) =>
-    workspaceBaseName(root) === hint ? [index] : [],
-  );
-  if (named.length === 1) return named[0];
-  const insensitive = workspaces.flatMap((root, index) =>
-    workspaceBaseName(root).toLowerCase() === hint.toLowerCase() ? [index] : [],
-  );
-  return insensitive.length === 1 ? insensitive[0] : undefined;
-}
-
 export function eeveeFileToQuoteAnchor(
   ref: EeveeFileRef,
   workspaces: readonly string[],
-): Extract<QuoteAnchor, { kind: "file" }> {
+): Extract<QuoteAnchor, { kind: "file" }> & { routerEntryId?: number } {
+  if (ref.routerEntryId !== undefined) return ref;
   const workspaceIndex =
     ref.workspace === undefined ? undefined : resolveWorkspaceIndex(workspaces, ref.workspace);
   const workspace = workspaceIndex !== undefined ? workspaces[workspaceIndex] : ref.workspace;
@@ -221,32 +88,92 @@ export function eeveeFileToQuoteAnchor(
   };
 }
 
-export function fastWorkspaceImageUrl(
+export type WorkspaceImage = { readonly url: string; readonly ref: EeveeFileRef };
+
+export type WorkspaceImageSources = ReadonlyMap<string, WorkspaceImage | null | undefined>;
+
+export type WorkspaceImageSnapshot = {
+  readonly projectId?: string;
+  readonly routerEntryId?: number;
+  readonly sources: WorkspaceImageSources;
+};
+
+export function retainWorkspaceImages(
+  nextInitial: WorkspaceImageSources,
+  previous: WorkspaceImageSnapshot | undefined,
+  current: { readonly projectId?: string; readonly routerEntryId?: number },
+): WorkspaceImageSources {
+  if (
+    !previous ||
+    !current.projectId ||
+    previous.projectId !== current.projectId ||
+    (previous.routerEntryId !== undefined && previous.routerEntryId !== current.routerEntryId)
+  ) {
+    return nextInitial;
+  }
+  let merged: Map<string, WorkspaceImage | null | undefined> | undefined;
+  for (const [href, value] of nextInitial) {
+    if (value !== null) continue;
+    const retained = previous.sources.get(href);
+    if (!retained) continue;
+    merged ??= new Map(nextInitial);
+    merged.set(href, retained);
+  }
+  return merged ?? nextInitial;
+}
+
+type ImageFile = Pick<WorkspaceFile, "workspace" | "path">;
+
+function workspaceImage(
   projectId: string,
   workspaces: readonly string[],
   ref: EeveeFileRef,
-): { readonly url: string; readonly exact: boolean } | undefined {
-  if (!workspaces.length || isPlaceholderImageUrl(ref.path)) return undefined;
-  if (ref.workspace !== undefined) {
-    const index = resolveWorkspaceIndex(workspaces, ref.workspace);
-    if (index === undefined) return undefined;
-    return { url: workspaceUrl(projectId, { workspace: index, path: ref.path }), exact: true };
-  }
-  if (workspaces.length > 1) {
+  file: ImageFile,
+): WorkspaceImage | undefined {
+  const workspace = workspaces[file.workspace];
+  if (!workspace) return undefined;
+  const { routerEntryId: _, ...source } = ref;
+  return { url: workspaceUrl(projectId, file), ref: { ...source, workspace, path: file.path } };
+}
+
+export function directWorkspaceImage(
+  projectId: string,
+  workspaces: readonly string[],
+  ref: EeveeFileRef,
+): WorkspaceImage | undefined {
+  if (ref.routerEntryId !== undefined || !workspaces.length || isPlaceholderImageUrl(ref.path))
+    return undefined;
+  if (ref.workspace === undefined && workspaces.length > 1) {
     const slash = ref.path.indexOf("/");
-    if (slash > 0) {
-      const prefix = ref.path.slice(0, slash);
-      const rest = ref.path.slice(slash + 1);
-      const named = resolveWorkspaceIndex(workspaces, prefix);
-      if (named !== undefined && rest) {
-        return { url: workspaceUrl(projectId, { workspace: named, path: rest }), exact: false };
-      }
-    }
+    if (
+      slash > 0 &&
+      workspaces.some((root) => workspaceBaseName(root) === ref.path.slice(0, slash))
+    )
+      return undefined;
   }
-  return {
-    url: workspaceUrl(projectId, { workspace: 0, path: ref.path }),
-    exact: workspaces.length === 1,
-  };
+  const workspace =
+    ref.workspace === undefined ? 0 : resolveWorkspaceIndex(workspaces, ref.workspace);
+  if (workspace === undefined) return undefined;
+  return workspaceImage(projectId, workspaces, ref, { workspace, path: ref.path });
+}
+
+export async function resolveWorkspaceImage(
+  projectId: string,
+  workspaces: readonly string[],
+  ref: EeveeFileRef,
+  resolveFile: (ref: ResolveProjectFileQuery) => Promise<ImageFile>,
+): Promise<WorkspaceImage | undefined> {
+  const { path, workspace, routerEntryId } = eeveeFileToQuoteAnchor(ref, workspaces);
+  try {
+    const file = await resolveFile({
+      path,
+      ...(workspace && { workspace }),
+      ...(routerEntryId && { routerEntryId }),
+    });
+    return workspaceImage(projectId, workspaces, ref, file);
+  } catch {
+    return undefined;
+  }
 }
 
 export function formatFileRefLocation(ref: EeveeFileRef): string {
@@ -291,6 +218,7 @@ function isWhitespaceToken(token: Token): boolean {
 function classifyStandaloneParagraph(
   token: Tokens.Paragraph,
   offset: number,
+  routerEntryId?: number,
 ): Extract<RichMarkdownSegment, { kind: "cards" | "images" }> | undefined {
   const children = token.tokens;
   if (!children?.length) return undefined;
@@ -302,7 +230,7 @@ function classifyStandaloneParagraph(
     const items: RichImageItem[] = [];
     for (const child of significant) {
       if (isPlaceholderImageUrl(child.href)) return undefined;
-      const ref = parseEeveeRef(child.href);
+      const ref = parseEeveeRef(child.href, routerEntryId);
       if (ref?.kind !== "file") return undefined;
       const seen = counts.get(child.href) ?? 0;
       counts.set(child.href, seen + 1);
@@ -318,7 +246,7 @@ function classifyStandaloneParagraph(
       const seen = counts.get(child.href) ?? 0;
       counts.set(child.href, seen + 1);
       const key = `${child.href}#${seen}`;
-      const ref = parseEeveeRef(child.href);
+      const ref = parseEeveeRef(child.href, routerEntryId);
       const label = plainText(child.text) || child.text.trim();
       if (ref) {
         items.push({ key, kind: "eevee", href: child.href, label: label || child.href, ref });
@@ -336,12 +264,27 @@ function classifyStandaloneParagraph(
   return undefined;
 }
 
-export function extractRichBlocks(source: string): readonly RichMarkdownSegment[] {
+export function extractRichBlocks(
+  source: string,
+  onImage?: (href: string) => void,
+  routerEntryId?: number,
+): readonly RichMarkdownSegment[] {
   const cleaned = source.replace(/^\uFEFF/, "");
-  if (!HAS_RICH_CANDIDATE.test(cleaned) || REF_DEF_PATTERN.test(cleaned)) {
+  if (!HAS_RICH_CANDIDATE.test(cleaned)) {
     return [{ key: "md:0", kind: "markdown", raw: cleaned }];
   }
   const tokens = blockLexer.lexer(cleaned);
+  if (onImage && cleaned.includes("eevee:file/") && cleaned.includes("![")) {
+    blockLexer.walkTokens(tokens, (token) => {
+      if (
+        token.type === "image" &&
+        token.href.startsWith("eevee:file/") &&
+        !isPlaceholderImageUrl(token.href)
+      )
+        onImage(token.href);
+    });
+  }
+  if (REF_DEF_PATTERN.test(cleaned)) return [{ key: "md:0", kind: "markdown", raw: cleaned }];
   const segments: RichMarkdownSegment[] = [];
   let prose = "";
   let proseOffset = 0;
@@ -362,7 +305,7 @@ export function extractRichBlocks(source: string): readonly RichMarkdownSegment[
     offset += token.raw.length;
     const rich =
       token.type === "paragraph"
-        ? classifyStandaloneParagraph(token as Tokens.Paragraph, tokenOffset)
+        ? classifyStandaloneParagraph(token as Tokens.Paragraph, tokenOffset, routerEntryId)
         : undefined;
     if (rich) {
       hasRich = true;

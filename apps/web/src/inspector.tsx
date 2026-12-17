@@ -32,6 +32,7 @@ export const Inspector = memo(function Inspector({
   closePane,
   quote,
   fileFocus,
+  clearFileFocus,
   backFromFile,
 }: {
   project: ProjectSummary;
@@ -49,6 +50,7 @@ export const Inspector = memo(function Inspector({
   closePane?: () => void;
   quote?: Quote;
   fileFocus?: FileFocus;
+  clearFileFocus?: () => void;
   backFromFile?: () => void;
 }) {
   const { t } = useI18n();
@@ -109,6 +111,7 @@ export const Inspector = memo(function Inspector({
             active={!closed && tab === "document"}
             quote={quote}
             fileFocus={fileFocus}
+            clearFileFocus={clearFileFocus}
           />
         </PanelBoundary>
       </div>

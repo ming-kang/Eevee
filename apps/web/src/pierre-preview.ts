@@ -3,6 +3,9 @@ import {
   type FileDiffMetadata,
   parseDiffFromFile,
   parsePatchFiles,
+  type SelectedLineRange,
+  type VirtualizedFileDiff,
+  type Virtualizer,
 } from "@pierre/diffs";
 
 export function pierreCacheKey(
@@ -89,4 +92,22 @@ export function readPatchSections(
     }).flatMap((entry) => entry.files);
     return files.map((file) => ({ file, raw: files.length === 1 ? raw : "" }));
   });
+}
+
+export function revealPierreRange(
+  virtualizer: Pick<Virtualizer, "scrollSpanIntoView" | "cancelScroll">,
+  view: Pick<VirtualizedFileDiff, "getLinePosition" | "top" | "scale">,
+  range: SelectedLineRange,
+) {
+  const onDone = () => {};
+  virtualizer.scrollSpanIntoView({
+    align: "center",
+    resolveSpan() {
+      const line = view.getLinePosition(range.start, range.side);
+      if (!line) return;
+      return { top: (view.top ?? 0) + line.top * view.scale, height: line.height * view.scale };
+    },
+    onDone,
+  });
+  return () => virtualizer.cancelScroll(onDone);
 }

@@ -67,6 +67,7 @@ import {
   resolveRouterCompactionSettings,
 } from "./role-config.ts";
 import { RouterFeed } from "./router-feed.ts";
+import { RouterFiles } from "./router-files.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { SerialPass } from "./serial-pass.ts";
 import {
@@ -94,6 +95,7 @@ import {
 } from "./usage.ts";
 import { readProjectSnapshot, readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
+import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
 
 const ROUTER_SCAN_PAGE = 200;
 
@@ -180,6 +182,7 @@ export class ProjectRuntime {
   #root: Conversation | undefined;
   #unbindMcp: (() => void) | undefined;
   #unsubscribeMcp: (() => void) | undefined;
+  #files: RouterFiles | undefined;
   #events: ProjectEventFeed | undefined;
   #scheduler: RunScheduler | undefined;
   #routerFeed: RouterFeed | undefined;
@@ -294,7 +297,15 @@ export class ProjectRuntime {
 
       const onError = this.#reportUnlessClosed();
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
+      const files = new RouterFiles(
+        harness,
+        root,
+        () => this.#config().workspaces,
+        this.#deps.onError,
+      );
+      this.#files = files;
       this.#events = await ProjectEventFeed.open(harness, {
+        onAssistantEntry: (entry) => files.capture(entry),
         context: this.#livingContext,
         ...reportError,
       });
@@ -348,7 +359,12 @@ export class ProjectRuntime {
   }
 
   async settled(): Promise<void> {
-    await Promise.all([this.#scheduler?.idle(), this.#routerFeed?.idle(), this.#events?.idle()]);
+    await Promise.all([
+      this.#scheduler?.idle(),
+      this.#routerFeed?.idle(),
+      this.#events?.idle(),
+      this.#files?.idle(),
+    ]);
   }
 
   get busy(): boolean {
@@ -364,6 +380,14 @@ export class ProjectRuntime {
     await this.#mcpSyncPass?.idle();
     context.abortSignal?.throwIfAborted();
     if (this.#configError !== undefined) throw this.#configError;
+  }
+
+  async routerFileTarget(
+    entryId: number,
+    ref: WorkspaceFileRef,
+    context: Context,
+  ): Promise<WorkspacePath | undefined> {
+    return this.#files?.target(entryId, ref, context);
   }
 
   async findRouterSubmission(
@@ -742,6 +766,7 @@ export class ProjectRuntime {
     this.#mcpSyncPass?.close();
     await this.#mcpSyncPass?.idle();
     await this.#events?.close();
+    await this.#files?.idle();
     this.#scheduler?.close();
     await this.#scheduler?.idle();
     this.#routerFeed?.close();

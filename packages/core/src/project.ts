@@ -86,6 +86,7 @@ import { listTicketAcceptances, listTicketResults, readTicketResult } from "./ti
 import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./today-ops.ts";
 import type { DailyUsageBucket, TicketUsageTotals } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
+import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
 
 export type { UserInput } from "@earendil-works/pi-durable";
 export type { OutputReadOptions } from "@eevee/agent";
@@ -119,6 +120,11 @@ type ProjectRouterHandle = {
     context?: Context,
     options?: RouterSendOptions,
   ): Promise<RouterSendResult>;
+  fileTarget(
+    entryId: number,
+    ref: WorkspaceFileRef,
+    context?: Context,
+  ): Promise<WorkspacePath | undefined>;
   submission(requestId: string, context?: Context): Promise<RouterSubmissionReceipt | undefined>;
   pause(context?: Context): Promise<RouterSummary>;
   restoreInputs(id?: number, context?: Context): Promise<RestoreRouterInputsResponse>;
@@ -281,6 +287,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     work: runtime.work,
     send: (content, context = BACKGROUND_CONTEXT, options) =>
       runtime.sendRouterMessage(content, context, options),
+    fileTarget: (entryId, ref, context = BACKGROUND_CONTEXT) =>
+      runtime.routerFileTarget(entryId, ref, context),
     submission: (requestId, context = BACKGROUND_CONTEXT) =>
       runtime.findRouterSubmission(requestId, context),
     pause: (context = BACKGROUND_CONTEXT) => runtime.pauseRouter(context),

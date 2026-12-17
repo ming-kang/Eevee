@@ -146,7 +146,7 @@ export function parseUnifiedDiff(raw: string): DiffLine[] {
 
 function splitContentLines(content: string): string[] {
   if (content.length === 0) return [];
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const lines = content.replace(/\r\n?/g, "\n").split("\n");
   if (lines.at(-1) === "") lines.pop();
   return lines;
 }
@@ -345,25 +345,29 @@ export function resolveDiffFileFocus(
       ? [{ line: line.newLine, text: line.text }]
       : [];
   });
-  if (focus.start !== undefined || focus.end !== undefined) {
-    const extracted = extractSelectedDiffLines(data, {
-      start: focus.start ?? focus.end ?? 0,
-      end: focus.end ?? focus.start ?? 0,
-      side,
-      endSide: side,
-    });
-    if (!extracted) return { kind: entries.length ? "changed" : "unavailable", side };
-    const excerpt = focus.excerpt === undefined ? "" : normalizedExcerpt(focus.excerpt);
-    if (excerpt && extracted.text.trim() !== excerpt) return { kind: "changed", side };
-    return {
-      kind: "match",
-      side,
-      start: extracted.start,
-      end: extracted.end,
-      verified: excerpt !== "",
-    };
-  }
   const excerpt = focus.excerpt === undefined ? "" : normalizedExcerpt(focus.excerpt);
+  if (focus.start !== undefined || focus.end !== undefined) {
+    const first = focus.start ?? focus.end ?? 0;
+    const last = focus.end ?? first;
+    const start = Math.min(first, last);
+    const end = Math.max(first, last);
+    const selected = entries.filter((entry) => entry.line >= start && entry.line <= end);
+    if (
+      selected.length !== end - start + 1 ||
+      selected.some((entry, index) => entry.line !== start + index)
+    ) {
+      return { kind: "unavailable", side };
+    }
+    if (
+      excerpt &&
+      selected
+        .map((entry) => entry.text)
+        .join("\n")
+        .trim() !== excerpt
+    )
+      return { kind: "changed", side };
+    return { kind: "match", side, start, end, verified: excerpt !== "" };
+  }
   if (!excerpt) return { kind: "none", side };
   if (!entries.length) return { kind: "unavailable", side };
   const haystack = entries.map((entry) => entry.text).join("\n");

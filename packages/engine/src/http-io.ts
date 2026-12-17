@@ -333,6 +333,7 @@ export function parseResolveProjectFileQuery(url: URL): ResolveProjectFileQuery 
   return parseQueryWithSchema(url, ResolveProjectFileQuerySchema, {
     path: queryString,
     workspace: queryOptionalNonEmptyString,
+    routerEntryId: queryInt,
   });
 }
 

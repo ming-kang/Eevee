@@ -1,4 +1,4 @@
-import type { TicketSummary, WorkspaceFile } from "@eevee/protocol";
+import type { ResolveProjectFileQuery, TicketSummary, WorkspaceFile } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
 import type { MessageFocus, QuoteAnchor } from "./quote.ts";
@@ -11,15 +11,17 @@ export type SourceTarget =
   | { readonly kind: "file"; readonly file: WorkspaceFile; readonly focus: FileFocus }
   | { readonly kind: "unavailable" };
 
+export type SourceAnchor = QuoteAnchor & { readonly routerEntryId?: number };
+
 export type SourceContext = {
   readonly tickets: readonly Pick<TicketSummary, "id" | "specVersion">[];
-  readonly resolveFile: (ref: { path: string; workspace?: string }) => Promise<WorkspaceFile>;
+  readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<WorkspaceFile>;
   readonly excerpt?: string;
   readonly deliveredAt?: number;
 };
 
 export async function resolveSource(
-  anchor: QuoteAnchor,
+  anchor: SourceAnchor,
   context: SourceContext,
 ): Promise<SourceTarget> {
   const ticket = (id: string, selection: Omit<BoardSelection, "kind" | "id">): SourceTarget =>
@@ -55,14 +57,15 @@ export async function resolveSource(
           })
         : { kind: "router", focus: { ...anchor } };
     case "file": {
+      const { workspace, routerEntryId, ...focus } = anchor;
       const file = await context
         .resolveFile({
           path: anchor.path,
-          ...(anchor.workspace && { workspace: anchor.workspace }),
+          ...(workspace && { workspace }),
+          ...(routerEntryId && { routerEntryId }),
         })
         .catch(() => undefined);
       if (!file) return { kind: "unavailable" };
-      const { workspace: _, ...focus } = anchor;
       return {
         kind: "file",
         file,

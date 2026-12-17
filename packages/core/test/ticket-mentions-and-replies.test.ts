@@ -122,6 +122,9 @@ test("listTicketMentions indexes Router links and User annotations/references wi
             `Updated findings in [Figure 6](eevee:${firstTicket}/report/R-00001) and [Paper check](eevee:${firstTicket}).`,
           );
         }
+        if (step === 5) return reply(`~~~md\n[Example](eevee:${firstTicket})\n~~~`);
+        if (step === 6) return reply(`[Invalid](eevee:${firstTicket}/report/R-00000)`);
+        if (step === 7) return reply(`[Report][r]\n\n[r]: eevee:${firstTicket}/report/R-00002`);
         return reply("Noted without linking any ticket.");
       }
       return reply("Done.");
@@ -177,4 +180,19 @@ test("listTicketMentions indexes Router links and User annotations/references wi
   const other = await f.project.tickets.mentions(secondTicket);
   assert.equal(other.mentions.length, 1);
   assert.equal(other.mentions[0]?.role, "assistant");
+
+  await f.project.router.send(`\`${withEnvelope.split("\n")[0]}\`\n\n~~~\n${withEnvelope}\n~~~`);
+  await waitFor(() => isProjectQuiet(f.project), "sample envelopes settled");
+  await f.project.router.send(`eevee:${firstTicket} and [invalid](eevee:${firstTicket}/0)`);
+  await waitFor(() => isProjectQuiet(f.project), "malformed links settled");
+  assert.deepEqual((await f.project.tickets.mentions(firstTicket)).mentions, all.mentions);
+
+  await f.project.router.send(`[Artifact](eevee:${firstTicket}/2/0123456789abcdef)`);
+  await waitFor(() => isProjectQuiet(f.project), "artifact and report settled");
+  const updated = await f.project.tickets.mentions(firstTicket);
+  assert.deepEqual(
+    updated.mentions.slice(0, 2).map((item) => item.role),
+    ["assistant", "user"],
+  );
+  assert.deepEqual(updated.mentions.slice(2), all.mentions);
 });
