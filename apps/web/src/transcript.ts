@@ -768,22 +768,22 @@ export function reduceTranscript(entries: readonly EntryRecordPayload[], live?: 
   return tail.length ? [...prefix, ...tail] : prefix;
 }
 
-export type TurnOrigin = "user" | "background";
+export type TurnOrigin = "user" | "background" | "unknown";
 
 export function silenceBackgroundCoordination(
   items: readonly TranscriptItem[],
   initial?: TurnOrigin,
 ): readonly TranscriptItem[] {
-  let background = initial === "background";
+  let origin: TurnOrigin = initial ?? "user";
   const result: TranscriptItem[] = [];
   for (const item of items) {
     if (item.kind === "notice") {
-      background = true;
+      origin = "background";
       continue;
     }
-    if (item.kind === "user") background = false;
+    if (item.kind === "user") origin = "user";
     if (item.kind === "worked") {
-      if (!background) {
+      if (origin === "user") {
         const steps = item.steps.filter(
           (step) => step.kind === "thought" || step.name !== "end_turn" || step.status === "failed",
         );
@@ -793,7 +793,8 @@ export function silenceBackgroundCoordination(
       if (item.liveThinking) result.push(streamingThought(item.liveThinking, item.live));
       continue;
     }
-    if (background && item.kind === "assistant" && !item.text.trim() && !item.streaming) continue;
+    if (origin !== "user" && item.kind === "assistant" && !item.text.trim() && !item.streaming)
+      continue;
     result.push(item);
   }
   return result;

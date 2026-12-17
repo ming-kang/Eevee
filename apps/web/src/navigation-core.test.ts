@@ -47,6 +47,16 @@ test("a slower navigation is abandoned once a newer one happens, but in-place ch
   assert.equal(report(), false);
 });
 
+test("starting a second async navigation immediately supersedes the first before either resolves", () => {
+  const h = createReadingHistory<undefined>(board);
+  const firstFile = h.pending();
+  const secondFile = h.pending();
+  assert.equal(firstFile(), false);
+  assert.equal(secondFile(), true);
+  h.go({ tab: "document", fileFocus: { path: "b.md", workspace: 0 } }, "push");
+  assert.equal(secondFile(), false);
+});
+
 test("starting over from a top-level view forgets the reading trail", () => {
   const h = createReadingHistory<undefined>(board);
   h.go({ selection: history("tk-00000001") }, "push");

@@ -210,3 +210,59 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
     }, options);
   });
 });
+
+test("project summary stream propagates visible Router replies and ticket mentions endpoint indexes Router links", async () => {
+  await withTempDir(async (dir) => {
+    const workspace = join(dir, "workspace");
+    await mkdir(workspace);
+    let ticketId = "";
+    const responseFactory: FauxResponseFactory = (context) => {
+      const last = lastMessage(context);
+      const text = last?.role === "user" ? messageText(last) : "";
+      if (text === "Share summary") {
+        return fauxAssistantMessage(`Summary ready in [Shared](eevee:${ticketId}).`);
+      }
+      return fauxAssistantMessage("OK.");
+    };
+    await withTestEngine(
+      async ({ client, engine }) => {
+        const projectId = (
+          await client.createProject({ title: "Mentions", workspaces: [workspace] })
+        ).project.id;
+        const work = await createRouterWork(engine, projectId);
+        ticketId = (await work.create({ title: "Shared" })).id;
+        const abort = new AbortController();
+        let latest: ProjectActivitySummary | undefined;
+        const pump = (async () => {
+          for await (const event of client.streamProjectSummaries({ signal: abort.signal })) {
+            const summary =
+              event.type === "snapshot"
+                ? event.summaries[projectId]
+                : event.type === "summary" && event.projectId === projectId
+                  ? event.summary
+                  : undefined;
+            if (summary) latest = summary;
+          }
+        })();
+        try {
+          await waitFor(() => latest !== undefined, "initial summary");
+          assert.equal(latest?.lastRouterReplyAt, undefined);
+          await client.sendRouterMessage(projectId, { text: "Share summary" });
+          await waitFor(
+            () => typeof latest?.lastRouterReplyAt === "number" && latest.lastRouterReplyAt > 0,
+            "summary stream receives lastRouterReplyAt",
+          );
+          const { mentions, more } = await client.listTicketMentions(projectId, ticketId);
+          assert.equal(more, false);
+          assert.equal(mentions.length, 1);
+          assert.equal(mentions[0]?.role, "assistant");
+          assert.match(mentions[0]?.excerpt ?? "", /Summary ready in Shared/);
+        } finally {
+          abort.abort();
+          await pump;
+        }
+      },
+      { dir, responseFactory },
+    );
+  });
+});

@@ -88,6 +88,7 @@ const RouterSummarySchema = obj({
   activity: RouterActivitySchema,
   model: opt(ModelChoiceSchema),
   runFailure: opt(RunFailureSummarySchema),
+  lastReplyAt: opt(num()),
 });
 export type RouterSummary = Static<typeof RouterSummarySchema>;
 
@@ -117,7 +118,7 @@ const ProjectActivitySummarySchema = obj({
   routerActivity: RouterActivitySchema,
   runningTicketCount: int({ minimum: 0 }),
   pendingQuestionCount: int({ minimum: 0 }),
-  lastDeliveryAt: opt(num()),
+  lastRouterReplyAt: opt(num()),
   failedCount: int({ minimum: 0 }),
 });
 export type ProjectActivitySummary = Static<typeof ProjectActivitySummarySchema>;

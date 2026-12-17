@@ -13,6 +13,7 @@ export * from "./project-config.ts";
 export * from "./question-ops.ts";
 export * from "./role-config.ts";
 export * from "./roles.ts";
+export * from "./ticket-mentions.ts";
 export * from "./ticket-results.ts";
 export * from "./usage.ts";
 export * from "./views.ts";

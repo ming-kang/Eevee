@@ -38,6 +38,8 @@ export const TicketEventsQuerySchema = obj(ticketPage);
 export type TicketEventsQuery = Static<typeof TicketEventsQuerySchema>;
 export const TicketAcceptancesQuerySchema = obj(ticketPage);
 export type TicketAcceptancesQuery = Static<typeof TicketAcceptancesQuerySchema>;
+export const TicketMentionsQuerySchema = obj(ticketPage);
+export type TicketMentionsQuery = Static<typeof TicketMentionsQuerySchema>;
 
 export const TICKET_RESULT_PAGE_SIZE = 20;
 export const TicketResultsQuerySchema = obj({

@@ -1,16 +1,15 @@
 import {
-  createContext,
   type MouseEvent,
   memo,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { type BoardSelection, ticketLink } from "./board.ts";
+import { ticketLink } from "./board.ts";
+import { extractRichBlocks, fastWorkspaceImageUrl, parseEeveeRef } from "./eevee-links.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
 import {
@@ -26,7 +25,10 @@ import {
   subscribeHighlighter,
   subscribeKatex,
 } from "./render-markdown.ts";
+import { EeveeCardGroup, useRichMarkdown, WorkspaceImageGroup } from "./rich-markdown.tsx";
 import { showToast } from "./toast.tsx";
+
+export { type RichMarkdownEnv, RichMarkdownProvider } from "./rich-markdown.tsx";
 
 const frontmatterLead = /^\uFEFF?---[ \t]*\r?\n/;
 let frontmatterParser:
@@ -85,19 +87,41 @@ async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate)
   }, 1500);
 }
 
-export const TicketNavigation = createContext<((selection: BoardSelection) => void) | undefined>(
-  undefined,
-);
+const MarkdownChunk = memo(function MarkdownChunk({
+  source,
+  locale,
+  resolveImage,
+  activeMath,
+  activeCode,
+}: {
+  source: string;
+  locale: "en" | "zh-CN";
+  resolveImage?: ((href: string) => string | undefined) | undefined;
+  activeMath: boolean;
+  activeCode: boolean;
+}) {
+  const html = useMemo(() => {
+    void activeMath;
+    void activeCode;
+    return { __html: renderMarkdown(source, locale, resolveImage) };
+  }, [source, locale, resolveImage, activeMath, activeCode]);
+  // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
+  return <div className="markdown-chunk" dangerouslySetInnerHTML={html} />;
+});
+
 export const Markdown = memo(function Markdown({
   source,
   resolveImage,
   streaming = false,
+  richBlocks = true,
 }: {
   source: string;
   resolveImage?: ((href: string) => string | undefined) | undefined;
   streaming?: boolean;
+  richBlocks?: boolean;
 }) {
   const { locale, t } = useI18n();
+  const rich = useRichMarkdown();
   const needsMath = hasMathSyntax(source);
   const needsCode = hasFencedCode(source);
   const katexReady = useSyncExternalStore(subscribeKatex, isKatexReady);
@@ -115,33 +139,90 @@ export const Markdown = memo(function Markdown({
   const activeMath = needsMath && katexReady;
   const activeCode = needsCode && hlReady;
 
+  const effectiveImageResolver = useMemo(() => {
+    if (resolveImage) return resolveImage;
+    if (!rich || !richBlocks) return undefined;
+    return (href: string) => {
+      const ref = parseEeveeRef(href);
+      if (ref?.kind !== "file") return undefined;
+      return fastWorkspaceImageUrl(rich.projectId, rich.workspaces, ref)?.url;
+    };
+  }, [resolveImage, rich, richBlocks]);
+
+  const segments = useMemo(
+    () => (rich && richBlocks ? extractRichBlocks(source) : undefined),
+    [rich, richBlocks, source],
+  );
+  const hasRichSegments =
+    segments !== undefined && (segments.length > 1 || segments[0]?.kind !== "markdown");
+
   const html = useMemo(() => {
+    if (hasRichSegments) {
+      streamState.current = undefined;
+      return undefined;
+    }
     void activeMath;
     void activeCode;
     if (streaming) {
-      const next = renderMarkdownIncremental(source, locale, streamState.current, resolveImage);
+      const next = renderMarkdownIncremental(
+        source,
+        locale,
+        streamState.current,
+        effectiveImageResolver,
+      );
       streamState.current = next.state;
       return { __html: next.html };
     }
     streamState.current = undefined;
-    return { __html: renderMarkdown(source, locale, resolveImage) };
-  }, [source, locale, resolveImage, streaming, activeMath, activeCode]);
+    return { __html: renderMarkdown(source, locale, effectiveImageResolver) };
+  }, [hasRichSegments, source, locale, effectiveImageResolver, streaming, activeMath, activeCode]);
 
-  const openTicket = useContext(TicketNavigation);
   const onClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       if (event.target instanceof Element) {
-        const link = event.target.closest<HTMLButtonElement>("button[data-ticket-link]");
-        const selection = link && ticketLink(link.dataset.ticketLink ?? "");
-        if (selection && openTicket) {
-          openTicket(selection);
+        const ticketButton = event.target.closest<HTMLButtonElement>("button[data-ticket-link]");
+        const selection = ticketButton && ticketLink(ticketButton.dataset.ticketLink ?? "");
+        if (selection && rich) {
+          rich.openBoardItem(selection);
+          return;
+        }
+        const fileButton = event.target.closest<HTMLButtonElement>("button[data-eevee-file]");
+        const ref = fileButton && parseEeveeRef(fileButton.dataset.eeveeFile ?? "");
+        if (ref?.kind === "file" && rich) {
+          rich.openFileRef(ref);
           return;
         }
       }
       void handleCodeAction(event, t);
     },
-    [t, openTicket],
+    [t, rich],
   );
+
+  if (hasRichSegments && rich && segments) {
+    return (
+      // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegates native button activation.
+      <div className="markdown" data-streaming={streaming || undefined} onClick={onClick}>
+        {segments.map((segment) => {
+          if (segment.kind === "cards") {
+            return <EeveeCardGroup key={segment.key} items={segment.items} env={rich} />;
+          }
+          if (segment.kind === "images") {
+            return <WorkspaceImageGroup key={segment.key} items={segment.items} env={rich} />;
+          }
+          return (
+            <MarkdownChunk
+              key={segment.key}
+              source={segment.raw}
+              locale={locale}
+              resolveImage={effectiveImageResolver}
+              activeMath={activeMath}
+              activeCode={activeCode}
+            />
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegates native button activation.
@@ -195,7 +276,7 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
           ))}
         </dl>
       )}
-      <Markdown source={body} resolveImage={resolveImage} />
+      <Markdown source={body} resolveImage={resolveImage} richBlocks={false} />
     </>
   );
 });

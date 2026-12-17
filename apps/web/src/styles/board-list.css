@@ -1,4 +1,14 @@
 @layer components {
+  .board-list-toolbar { @apply mb-3 flex items-center gap-1.5; }
+  .board-search {
+    @apply flex min-h-8 flex-1 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink focus-within:border-accent;
+  }
+  .board-search > svg { @apply size-3.5 shrink-0 text-subtle; }
+  .board-search > input {
+    @apply min-w-0 flex-1 bg-transparent py-1 text-xs text-ink outline-none placeholder:text-subtle;
+  }
+  .board-search > .icon { @apply size-6; }
+  .board-search-empty { @apply px-2 py-4 text-xs text-muted; }
   .board-list-section + .board-list-section { @apply mt-4; }
   .board-list-heading {
     @apply mb-1 flex min-h-8 items-center gap-1 px-2 text-xs font-medium text-muted;

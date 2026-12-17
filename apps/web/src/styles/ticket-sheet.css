@@ -46,6 +46,16 @@
   .ticket-progress-text { @apply text-[13px] leading-5 text-muted; }
   .ticket-worker-link { @apply items-center justify-between text-[13px]; }
   .ticket-sections { @apply border-t border-line pt-2; }
+  .ticket-mentions { @apply grid gap-2; }
+  .ticket-mention-row {
+    @apply flex w-full min-w-0 flex-col gap-1 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm transition-colors can-hover-or-open:border-accent/40 can-hover-or-open:bg-fill;
+  }
+  .ticket-mention-head { @apply flex items-center gap-2 text-xs text-subtle; }
+  .ticket-mention-role { @apply inline-flex items-center gap-1 font-medium text-ink; }
+  .ticket-mention-role > svg, .ticket-mention-head > svg { @apply size-3.5 shrink-0 text-subtle; }
+  .ticket-mention-head > svg { @apply ml-auto; }
+  .ticket-mention-excerpt { @apply line-clamp-2 text-[13px] leading-5 text-muted wrap-anywhere; }
+  .ticket-mentions-pager { @apply flex items-center justify-between gap-2 pt-1 text-xs; }
   .ticket-section > .ticket-disclosure { @apply text-[13px]; }
   .ticket-section .ticket-timeline { @apply overflow-visible px-0 py-1; }
   .ticket-section .acceptance-history > h3 { @apply sr-only; }

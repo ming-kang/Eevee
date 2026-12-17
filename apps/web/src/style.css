@@ -15,6 +15,7 @@
 @import "./styles/board-list.css";
 @import "./styles/ticket-tasks.css";
 @import "./styles/ticket-sheet.css";
+@import "./styles/rich-markdown.css";
 
 @layer components {
   .document-tabs { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2; }

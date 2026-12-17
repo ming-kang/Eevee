@@ -124,6 +124,22 @@ export const TicketAcceptancesResponseSchema = obj({
 });
 export type TicketAcceptancesResponse = Static<typeof TicketAcceptancesResponseSchema>;
 
+export const TicketMentionSchema = obj({
+  entryId: int({ minimum: 1 }),
+  conversationId: int({ minimum: 1 }),
+  key: str({ minLength: 1 }),
+  role: oneOf(["user", "assistant"]),
+  excerpt: str(),
+  at: opt(num()),
+});
+export type TicketMention = Static<typeof TicketMentionSchema>;
+export const TicketMentionsResponseSchema = obj({
+  mentions: arr(TicketMentionSchema),
+  more: bool(),
+  nextBefore: opt(int({ minimum: 1 })),
+});
+export type TicketMentionsResponse = Static<typeof TicketMentionsResponseSchema>;
+
 export const REPORT_DESCRIPTION_CHARS = 280;
 export const ReportDescriptionSchema = str({
   maxLength: REPORT_DESCRIPTION_CHARS,

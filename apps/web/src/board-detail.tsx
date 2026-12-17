@@ -32,6 +32,7 @@ import {
   type DeliveryActions,
   useDelivery,
 } from "./ticket-acceptance.tsx";
+import { TicketMentions } from "./ticket-mentions.tsx";
 import { ReportActions, TicketReports, TicketResultDetails } from "./ticket-results.tsx";
 import { TicketStopDialog, TicketTasks } from "./ticket-tasks.tsx";
 import { TicketTimeline } from "./ticket-timeline.tsx";
@@ -65,6 +66,7 @@ const sections = {
   workers: "All Workers",
   timeline: "Timeline",
   history: "Acceptance history",
+  mentions: "Related conversations",
 } as const;
 
 function ticketSource(ticket: Ticket, todoId?: string): QuoteAnchor {
@@ -258,6 +260,7 @@ function TicketOverview({
   const available: (keyof typeof sections)[] = isClosedTicket(ticket) ? ["requirements"] : [];
   if (ticket.workers.length) available.push("reports", "workers", "timeline");
   if (ticket.closedThrough || ticket.acceptance) available.push("history");
+  available.push("mentions");
   return (
     <>
       {questions
@@ -455,6 +458,16 @@ export function BoardDetail(props: BoardDetailProps) {
         return <AcceptanceHistory projectId={projectId} ticket={ticket} actions={actions} />;
       case "timeline":
         return <TicketTimeline projectId={projectId} ticket={ticket} open={open} />;
+      case "mentions":
+        return (
+          <TicketMentions
+            projectId={projectId}
+            ticket={ticket}
+            openMessage={(conversationId, key) =>
+              openSource({ kind: "message", conversationId, key })
+            }
+          />
+        );
       case "workers":
         return (
           <div>

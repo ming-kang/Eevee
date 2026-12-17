@@ -5,6 +5,7 @@ import {
   boardListActionSelection,
   boardListContent,
   boardTicketGroups,
+  filterBoardTickets,
   outcomeHttpUrl,
   ticketTodoProgress,
 } from "./board-list-core.ts";
@@ -56,7 +57,7 @@ function question(
   };
 }
 
-test("board groups keep every ticket once and limit recent accepted deliveries", () => {
+test("board groups keep every ticket once and list the latest closed work under recent", () => {
   const tickets = [
     ticket("draft", "draft", 100),
     ticket("blocked", "blocked", 10),
@@ -82,15 +83,86 @@ test("board groups keep every ticket once and limit recent accepted deliveries",
   );
   assert.deepEqual(
     groups.recent.map(({ id }) => id),
-    ["tk-d6", "tk-d5", "tk-d4", "tk-d3", "tk-d2"],
+    ["tk-stopped", "tk-manual", "tk-d6", "tk-d5", "tk-d4"],
   );
   assert.deepEqual(
     groups.earlier.map(({ id }) => id),
-    ["tk-stopped", "tk-manual", "tk-d1"],
+    ["tk-d3", "tk-d2", "tk-d1"],
   );
   const grouped = [...groups.ongoing, ...groups.recent, ...groups.earlier].map(({ id }) => id);
   assert.equal(new Set(grouped).size, tickets.length);
   assert.deepEqual([...grouped].sort(), tickets.map(({ id }) => id).sort());
+});
+
+test("internal accepted tickets without conclusion or artifacts do not fall back to requirements or fake deliveries", () => {
+  const internal = {
+    ...accepted("env", 20, 1),
+    preview: "Check whether LaTeX compiles.",
+  };
+  const content = boardListContent(internal, []);
+  assert.deepEqual(content.message, { kind: "acceptance", text: undefined });
+  assert.deepEqual(content.actions, []);
+
+  const withArtifacts = {
+    ...accepted("figs", 25, 2),
+    acceptance: {
+      runs: [2],
+      revision: 1,
+      specVersion: 1,
+      by: "router" as const,
+      at: 25,
+      artifacts: [
+        { id: "0123456789abcdef", title: "Revised paper.pdf", path: "out/paper.pdf" },
+        { id: "fedcba9876543210", title: "Live preview", href: "https://example.com/live" },
+      ],
+    },
+    preview: "Original requirements.",
+  };
+  const artifactContent = boardListContent(withArtifacts, []);
+  assert.deepEqual(artifactContent.message, {
+    kind: "acceptance",
+    text: "Revised paper.pdf · Live preview",
+  });
+  assert.deepEqual(artifactContent.actions, [
+    { kind: "delivery", revision: 1 },
+    { kind: "link", href: "https://example.com/live" },
+  ]);
+});
+
+test("board search matches across title, id, conclusion, artifacts and active worker progress", () => {
+  const first = {
+    ...accepted("paper", 100, 1),
+    title: "Paper check",
+    acceptance: {
+      runs: [1],
+      revision: 1,
+      specVersion: 1,
+      by: "router" as const,
+      at: 100,
+      conclusion: "Fixed 7 layout issues",
+      artifacts: [{ id: "0123456789abcdef", title: "Figure 6", path: "figs/fig6.png" }],
+    },
+  };
+  const second = {
+    ...ticket("env", "running", 200),
+    title: "LaTeX build",
+    workerProgress: [
+      { conversationId: 2, run: 1, title: "Compiler", progress: "Running pdflatex" },
+    ],
+  };
+  assert.equal(filterBoardTickets([first, second], "   "), undefined);
+  assert.deepEqual(
+    filterBoardTickets([first, second], "fig6")?.map((item) => item.id),
+    ["tk-paper"],
+  );
+  assert.deepEqual(
+    filterBoardTickets([first, second], "pdflatex latex")?.map((item) => item.id),
+    ["tk-env"],
+  );
+  assert.deepEqual(
+    filterBoardTickets([first, second], "tk-paper")?.map((item) => item.id),
+    ["tk-paper"],
+  );
 });
 
 test("the latest pending question for the Ticket outranks progress and services", () => {

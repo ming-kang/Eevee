@@ -19,7 +19,7 @@ export function attentionBadge(activity: ProjectActivity): number {
 
 type AttentionEvent =
   | { kind: "question"; projectId: string; count: number }
-  | { kind: "ticket-finished"; projectId: string }
+  | { kind: "router-reply"; projectId: string }
   | { kind: "router-failed"; projectId: string };
 
 export function attentionEvents(
@@ -30,7 +30,8 @@ export function attentionEvents(
   for (const [projectId, summary] of Object.entries(next)) {
     const before = previous[projectId];
     if (!before) continue;
-    if (summary.pendingQuestionCount > before.pendingQuestionCount)
+    const asked = summary.pendingQuestionCount > before.pendingQuestionCount;
+    if (asked)
       events.push({
         kind: "question",
         projectId,
@@ -38,8 +39,8 @@ export function attentionEvents(
       });
     if (summary.routerActivity === "failed" && before.routerActivity !== "failed")
       events.push({ kind: "router-failed", projectId });
-    if ((summary.lastDeliveryAt ?? 0) > (before.lastDeliveryAt ?? 0))
-      events.push({ kind: "ticket-finished", projectId });
+    if (!asked && (summary.lastRouterReplyAt ?? 0) > (before.lastRouterReplyAt ?? 0))
+      events.push({ kind: "router-reply", projectId });
   }
   return events;
 }

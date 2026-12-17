@@ -1,6 +1,7 @@
 import type { ProjectHandle } from "@eevee/core";
 import {
   applyEvent,
+  deepEqualJson,
   type EeveeEvent,
   type ProjectId,
   type ProjectState,
@@ -240,7 +241,12 @@ export class EventHub {
     if (this.#closed || !this.#isLive(projectId)) return;
     const next = signature(state);
     const existing = this.#cache.get(projectId);
-    if (existing !== undefined && existing.signature === next && existing.state.seq === state.seq) {
+    if (
+      existing !== undefined &&
+      existing.signature === next &&
+      existing.state.seq === state.seq &&
+      deepEqualJson(existing.state.router, state.router)
+    ) {
       return;
     }
     this.#cache.set(projectId, { state, signature: next });

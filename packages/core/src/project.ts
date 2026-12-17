@@ -46,6 +46,8 @@ import type {
   TicketAcceptancesQuery,
   TicketAcceptancesResponse,
   TicketEventsResponse,
+  TicketMentionsQuery,
+  TicketMentionsResponse,
   TicketResult,
   TicketResultsQuery,
   TicketResultsResponse,
@@ -78,6 +80,7 @@ import {
   subscribeTaskStream,
   type TaskOwner,
 } from "./task-ops.ts";
+import { listTicketMentions } from "./ticket-mentions.ts";
 import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
 import { listTicketAcceptances, listTicketResults, readTicketResult } from "./ticket-results.ts";
 import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./today-ops.ts";
@@ -158,6 +161,11 @@ type ProjectTicketsHandle = {
     options?: TicketAcceptancesQuery,
     context?: Context,
   ): Promise<TicketAcceptancesResponse>;
+  mentions(
+    ticketId: string,
+    options?: TicketMentionsQuery,
+    context?: Context,
+  ): Promise<TicketMentionsResponse>;
   result(ticketId: string, run: number, context?: Context): Promise<TicketResult>;
   stop(ticketId: string, input: StopTicketRequest, context?: Context): Promise<Ticket>;
   delete(ticketId: string, context?: Context, input?: DeleteRequest): Promise<string>;
@@ -302,6 +310,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       listTicketResults(harness, id, options, context),
     acceptances: (id, options = {}, context = BACKGROUND_CONTEXT) =>
       listTicketAcceptances(harness, id, options, context),
+    mentions: (id, options = {}, context = BACKGROUND_CONTEXT) =>
+      listTicketMentions(harness, root, id, options, context),
     result: (id, run, context = BACKGROUND_CONTEXT) => readTicketResult(harness, id, run, context),
     stop: (id, input, context = BACKGROUND_CONTEXT) => runtime.stopTicket(id, input, context),
     delete: (ticketId, context = BACKGROUND_CONTEXT, input) =>

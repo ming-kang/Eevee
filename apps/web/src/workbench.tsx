@@ -21,6 +21,7 @@ import {
   parseDocumentTabs,
   pruneDocumentTabs,
 } from "./document-tabs.ts";
+import { type EeveeFileRef, eeveeFileToQuoteAnchor } from "./eevee-links.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import {
   type Command,
@@ -30,7 +31,7 @@ import {
 import { useI18n } from "./i18n.tsx";
 import { Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
-import { TicketNavigation } from "./markdown.tsx";
+import { RichMarkdownProvider } from "./markdown.tsx";
 import {
   type InspectorTab,
   type Place,
@@ -628,10 +629,34 @@ export function Workbench({
     [layout.inspectorClosed, layout.openInspector, t],
   );
 
+  const ticketIndex = useMemo(() => new Map(tickets.map((item) => [item.id, item])), [tickets]);
+  const openFileRef = useCallback(
+    (ref: EeveeFileRef) => {
+      openQuoteAnchor(eeveeFileToQuoteAnchor(ref, project.workspaces));
+    },
+    [openQuoteAnchor, project.workspaces],
+  );
+  const resolveProjectFile = useCallback(
+    async (ref: { path: string; workspace?: string }) =>
+      (await api.resolveProjectFile(project.id, ref)).file,
+    [project.id],
+  );
+  const richMarkdown = useMemo(
+    () => ({
+      projectId: project.id,
+      workspaces: project.workspaces,
+      tickets: ticketIndex,
+      openBoardItem,
+      openFileRef,
+      resolveFile: resolveProjectFile,
+    }),
+    [project.id, project.workspaces, ticketIndex, openBoardItem, openFileRef, resolveProjectFile],
+  );
+
   return (
     <ProjectSignalsProvider value={feed.subscribe}>
       <ReadingProvider value={nav.scope}>
-        <TicketNavigation value={openBoardItem}>
+        <RichMarkdownProvider value={richMarkdown}>
           <nav className="mobile-nav" aria-label={t("Workbench columns")}>
             {(["sidebar", "center", "inspector"] as const).map((column, index) => (
               <button
@@ -842,7 +867,7 @@ export function Workbench({
               />
             </Suspense>
           )}
-        </TicketNavigation>
+        </RichMarkdownProvider>
       </ReadingProvider>
     </ProjectSignalsProvider>
   );

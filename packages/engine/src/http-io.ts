@@ -30,6 +30,8 @@ import {
   TicketAcceptancesQuerySchema,
   type TicketEventsQuery,
   TicketEventsQuerySchema,
+  type TicketMentionsQuery,
+  TicketMentionsQuerySchema,
   type TicketResultsQuery,
   TicketResultsQuerySchema,
   TodayDateSchema,
@@ -260,6 +262,13 @@ export function parseTicketEventsQuery(url: URL): TicketEventsQuery {
 
 export function parseTicketAcceptancesQuery(url: URL): TicketAcceptancesQuery {
   return parseQueryWithSchema(url, TicketAcceptancesQuerySchema, {
+    before: queryInt,
+    limit: queryInt,
+  });
+}
+
+export function parseTicketMentionsQuery(url: URL): TicketMentionsQuery {
+  return parseQueryWithSchema(url, TicketMentionsQuerySchema, {
     before: queryInt,
     limit: queryInt,
   });

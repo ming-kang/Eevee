@@ -17,7 +17,7 @@ import {
   type RunFailureSummary,
   summarizeTicket,
 } from "@eevee/protocol";
-import { readRouterQuestions } from "./docs.ts";
+import { ProjectIndexDoc, readRouterQuestions } from "./docs.ts";
 import { EventsDoc, readLatestSeq } from "./events.ts";
 import { listTickets } from "./ticket-ops.ts";
 import { listTodaySummaries } from "./today-ops.ts";
@@ -46,9 +46,10 @@ export async function readRouterSummary(
   reader: DocumentReader,
   context: Context,
 ): Promise<RouterSummary> {
-  const [live, agentState] = await Promise.all([
+  const [live, agentState, index] = await Promise.all([
     reader.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context),
     reader.snapshot(AgentDoc, ROOT_CONVERSATION_ID, context),
+    reader.snapshot(ProjectIndexDoc, context),
   ]);
   const activity = deriveRouterActivity(live);
   const runFailure = activity === "failed" ? extractRunFailure(live) : undefined;
@@ -66,6 +67,7 @@ export async function readRouterSummary(
     activity,
     ...(model === undefined ? {} : { model }),
     ...(runFailure === undefined ? {} : { runFailure }),
+    ...(index?.lastRouterReplyAt === undefined ? {} : { lastReplyAt: index.lastRouterReplyAt }),
   };
 }
 
@@ -107,10 +109,8 @@ export async function readProjectSnapshot(
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
   let runningTicketCount = 0;
-  let lastDeliveryAt = 0;
   let failedCount = state.router.activity === "failed" ? 1 : 0;
   for (const ticket of state.tickets) {
-    if (ticket.acceptance) lastDeliveryAt = Math.max(lastDeliveryAt, ticket.acceptance.at);
     if (ticket.status === "running" || ticket.status === "stopping") runningTicketCount++;
     else if (ticket.status === "failed") failedCount++;
   }
@@ -123,7 +123,7 @@ export function deriveProjectActivitySummary(state: ProjectState): ProjectActivi
     routerActivity: state.router.activity,
     runningTicketCount,
     pendingQuestionCount,
-    ...(lastDeliveryAt && { lastDeliveryAt }),
+    ...(state.router.lastReplyAt !== undefined && { lastRouterReplyAt: state.router.lastReplyAt }),
     failedCount,
   };
 }

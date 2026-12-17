@@ -199,7 +199,9 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
               break;
           }
           const links =
-            ticket.acceptance && input.action === "accept"
+            ticket.acceptance &&
+            input.action === "accept" &&
+            (ticket.acceptance.conclusion?.trim() || ticket.acceptance.artifacts?.length)
               ? [
                   `Delivery: eevee:${ticket.id}/${ticket.acceptance.revision}`,
                   ...(ticket.acceptance.artifacts ?? []).map(

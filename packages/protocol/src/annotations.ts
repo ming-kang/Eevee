@@ -6,6 +6,7 @@ export type QuoteAnchor =
       start?: number;
       end?: number;
       revision?: "HEAD";
+      diff?: true;
     }
   | { kind: "note"; id: string; title?: string }
   | { kind: "today"; date: string; nodeId: string }
@@ -56,7 +57,8 @@ function validSource(value: unknown): value is QuoteAnchor {
         (a.workspace === undefined || typeof a.workspace === "string") &&
         (a.start === undefined || positive(a.start)) &&
         (a.end === undefined || positive(a.end)) &&
-        (a.revision === undefined || a.revision === "HEAD")
+        (a.revision === undefined || a.revision === "HEAD") &&
+        (a.diff === undefined || a.diff === true)
       );
     case "note":
       return typeof a.id === "string" && (a.title === undefined || typeof a.title === "string");

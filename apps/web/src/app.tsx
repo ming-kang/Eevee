@@ -98,8 +98,8 @@ export function App() {
       else
         notifyAttention(
           "Eevee",
-          t("Ticket finished in {project}", { project: projectName }),
-          `ticket-finished:${event.projectId}`,
+          t("Router replied in {project}", { project: projectName }),
+          `router-reply:${event.projectId}`,
         );
     }
   }, [activity, projects, t]);

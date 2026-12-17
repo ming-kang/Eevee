@@ -41,6 +41,7 @@ export type ProjectIndexState = {
   routerInputDate?: string;
   todayDates?: string[];
   routerTodayRead?: { date: string; revision: number };
+  lastRouterReplyAt?: number;
 };
 
 export type RouterQuestionDocState = RouterQuestion;

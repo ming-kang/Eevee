@@ -61,6 +61,7 @@ import {
   parseStreamTaskQuery,
   parseTicketAcceptancesQuery,
   parseTicketEventsQuery,
+  parseTicketMentionsQuery,
   parseTicketResultsQuery,
   parseWindowParams,
   prefixedRoute,
@@ -720,6 +721,21 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
             params.projectId,
             params.ticketId,
             parseTicketAcceptancesQuery(url),
+          ),
+        );
+      },
+    ),
+    route(
+      "GET",
+      "/projects/:projectId/tickets/:ticketId/mentions",
+      async ({ res, url, params }) => {
+        sendJson(
+          res,
+          200,
+          await projects.listTicketMentions(
+            params.projectId,
+            params.ticketId,
+            parseTicketMentionsQuery(url),
           ),
         );
       },

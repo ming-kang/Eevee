@@ -163,7 +163,7 @@ function collapsedCodeLines(text: string): number {
   return hidden >= MIN_HIDDEN_CODE_LINES ? hidden : 0;
 }
 
-import { ticketLink } from "./board.ts";
+import { formatFileRefLocation, parseEeveeRef } from "./eevee-links.ts";
 
 let activeImageResolver: ((href: string) => string | undefined) | undefined;
 
@@ -176,8 +176,11 @@ function createMarkdown(locale: Locale) {
   renderer.html = ({ text }) => escapeHtml(text);
   renderer.link = function ({ href, tokens }) {
     const label = this.parser.parseInline(tokens);
-    if (ticketLink(href))
+    const ref = parseEeveeRef(href);
+    if (ref?.kind === "ticket")
       return `<button type="button" class="ticket-link" data-ticket-link="${escapeHtml(href)}">${label}</button>`;
+    if (ref?.kind === "file")
+      return `<button type="button" class="eevee-file-link" data-eevee-file="${escapeHtml(href)}" title="${escapeHtml(formatFileRefLocation(ref))}">${label}</button>`;
     return /^(https?:\/\/|mailto:)/i.test(href)
       ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
       : label;

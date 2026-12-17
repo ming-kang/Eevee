@@ -11,6 +11,7 @@ import {
   type QuestionRow,
   silenceBackgroundCoordination,
   type TranscriptItem,
+  type TurnOrigin,
   turnOriginAfter,
 } from "./transcript.ts";
 import type { TranscriptTarget } from "./transcript-targets.ts";
@@ -20,6 +21,7 @@ export function useQuestionRows(
   questions?: readonly RouterQuestion[],
   selected?: { id: string },
   chat = false,
+  canLoadEarlier = false,
 ) {
   const index = useMemo(() => new Map(questions?.map((item) => [item.id, item])), [questions]);
   const prefix = useMemo(
@@ -30,23 +32,33 @@ export function useQuestionRows(
     () => questionRows(rows.tail, index, prefix.seen, chat),
     [rows.tail, index, prefix.seen, chat],
   );
+  const questionFound = Boolean(selected && tail.seen.has(selected.id));
+  const questionNeedsEarlier = Boolean(
+    selected && !questionFound && canLoadEarlier && index.has(selected.id),
+  );
   const withFallback = useMemo(() => {
-    const fallback = missingQuestion(index, tail.seen, selected?.id);
+    const fallback = missingQuestion(index, tail.seen, selected?.id, canLoadEarlier);
     return fallback ? [fallback, ...prefix.rows] : prefix.rows;
-  }, [index, prefix.rows, tail.seen, selected?.id]);
+  }, [index, prefix.rows, tail.seen, selected?.id, canLoadEarlier]);
+  const initialOrigin: TurnOrigin | undefined = canLoadEarlier ? "unknown" : undefined;
   const visible = useMemo(() => {
     if (!chat) return { prefix: withFallback, tail: tail.rows };
+    const tailOrigin = turnOriginAfter(withFallback) ?? initialOrigin;
     return {
-      prefix: silenceBackgroundCoordination(withFallback),
-      tail: silenceBackgroundCoordination(tail.rows, turnOriginAfter(withFallback)),
+      prefix: silenceBackgroundCoordination(withFallback, initialOrigin),
+      tail: silenceBackgroundCoordination(tail.rows, tailOrigin),
     };
-  }, [chat, withFallback, tail.rows]);
-  const focus = useMemo(() => selected && { key: questionKey(selected.id) }, [selected]);
+  }, [chat, withFallback, tail.rows, initialOrigin]);
+  const focus = useMemo(
+    () => (selected && !questionNeedsEarlier ? { key: questionKey(selected.id) } : undefined),
+    [selected, questionNeedsEarlier],
+  );
   const origin = turnOriginAfter(rows.tail) ?? turnOriginAfter(rows.prefix);
   return {
     prefix: visible.prefix,
     tail: visible.tail,
     focus,
+    questionNeedsEarlier,
     background: chat && origin === "background",
   };
 }

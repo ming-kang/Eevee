@@ -108,6 +108,7 @@ export function AcceptedWork({
     return <ErrorLine message={t("This delivery item is unavailable.")} />;
   const run = selected?.reportId && parseReportId(selected.reportId);
   const evidence = run ? [run] : record.runs;
+  const hasOutcome = Boolean(record.conclusion?.trim() || record.artifacts?.length);
   return (
     <article className="ticket-acceptance">
       <div className="ticket-result-meta">
@@ -144,7 +145,7 @@ export function AcceptedWork({
           )}
         </>
       )}
-      {overview ? (
+      {overview && hasOutcome ? (
         <button
           type="button"
           className="ticket-link"

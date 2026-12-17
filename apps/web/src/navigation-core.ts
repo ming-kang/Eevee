@@ -63,6 +63,7 @@ export function createReadingHistory<Frame>(initial: Place) {
       return current;
     },
     pending() {
+      epoch += 1;
       const started = epoch;
       return () => started === epoch;
     },

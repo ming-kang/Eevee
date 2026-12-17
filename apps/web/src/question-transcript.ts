@@ -99,7 +99,13 @@ export function questionRows(
   return { rows: result, seen: seen.size === previous.size ? previous : seen };
 }
 
-export function missingQuestion(questions: QuestionIndex, seen: ReadonlySet<string>, id?: string) {
+export function missingQuestion(
+  questions: QuestionIndex,
+  seen: ReadonlySet<string>,
+  id?: string,
+  canLoadEarlier = false,
+) {
+  if (canLoadEarlier) return undefined;
   const item = id && !seen.has(id) ? questions.get(id) : undefined;
   return item && row(item);
 }

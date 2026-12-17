@@ -27,18 +27,19 @@ test("badge totals pending questions across projects and titles the document", (
   assert.equal(attentionTitle(2), "(2) Eevee");
 });
 
-test("events fire only on increases and finishes, never for a first snapshot", () => {
-  const before = { a: summary("a", 0, 2, 0), b: summary("b", 1, 0, 0) };
+test("events fire on new questions, Router replies and failures, never for a first snapshot", () => {
+  const before = { a: summary("a", 0, 2, 0), b: summary("b", 1, 0, 0), d: summary("d", 0, 1, 0) };
   assert.deepEqual(attentionEvents({}, before), []);
   const after = {
-    a: { ...summary("a", 2, 1, 0), lastDeliveryAt: 100 },
+    a: { ...summary("a", 2, 1, 0), lastRouterReplyAt: 100 },
     b: { ...summary("b", 1, 0, 1), routerActivity: "failed" as const },
     c: summary("c", 3),
+    d: { ...summary("d", 0, 0, 0), lastRouterReplyAt: 200 },
   };
   assert.deepEqual(attentionEvents(before, after), [
     { kind: "question", projectId: "a", count: 2 },
-    { kind: "ticket-finished", projectId: "a" },
     { kind: "router-failed", projectId: "b" },
+    { kind: "router-reply", projectId: "d" },
   ]);
   assert.deepEqual(attentionEvents(after, after), []);
 });

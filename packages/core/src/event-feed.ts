@@ -1,12 +1,20 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
   AgentDoc,
+  AssistantEntry,
   type CommitObservation,
+  type EntryRecord,
   type Harness,
   LiveDoc,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import { deepEqualJson, type EeveeEvent, type RouterSummary } from "@eevee/protocol";
+import {
+  deepEqualJson,
+  type EeveeEvent,
+  extractContentText,
+  type RouterSummary,
+} from "@eevee/protocol";
+import { ProjectIndexDoc } from "./docs.ts";
 import { appendEvents, type EventDraft, EventsDoc, readLatestSeq } from "./events.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { DELIBERATE_FAILURE_REASONS, readRouterSummary } from "./views.ts";
@@ -26,6 +34,23 @@ function runMark(value: Record<string, unknown>): RunMark {
   };
 }
 
+function visibleReplyTimestamp(entry: EntryRecord): number | undefined {
+  let at: number | undefined;
+  for (const message of entry.model ?? []) {
+    if (
+      message.role !== "assistant" ||
+      message.stopReason === "toolUse" ||
+      message.stopReason === "error" ||
+      message.stopReason === "aborted"
+    ) {
+      continue;
+    }
+    if (!extractContentText(message.content).trim()) continue;
+    at = Math.max(at ?? 0, typeof message.timestamp === "number" ? message.timestamp : Date.now());
+  }
+  return at;
+}
+
 export class ProjectEventFeed {
   readonly #harness: Harness;
   readonly #context: Context;
@@ -33,6 +58,7 @@ export class ProjectEventFeed {
   readonly #observation: CommitObservation;
   readonly #routerPass: SerialPass;
   readonly #routerEvents: EventDraft[] = [];
+  #pendingReplyAt: number | undefined;
   #lastSeq: number;
   #router: RouterSummary;
   #routerRunning: boolean;
@@ -57,6 +83,18 @@ export class ProjectEventFeed {
         const fresh: EeveeEvent[] = [];
         let routerTouched = false;
         for (const change of publication.changes) {
+          if (
+            change.type === "entry" &&
+            change.value.conversationId === ROOT_CONVERSATION_ID &&
+            AssistantEntry.is(change.value)
+          ) {
+            const replyAt = visibleReplyTimestamp(change.value);
+            if (replyAt !== undefined) {
+              this.#pendingReplyAt = Math.max(this.#pendingReplyAt ?? 0, replyAt);
+              routerTouched = true;
+            }
+            continue;
+          }
           if (change.type !== "document" || change.kind !== "change") continue;
           const kind = change.record.kind;
           if (kind === EventsDoc.definition.kind) {
@@ -165,8 +203,16 @@ export class ProjectEventFeed {
   async #syncRouter(): Promise<void> {
     if (this.#closed) return;
     const drafts = this.#routerEvents.splice(0, this.#routerEvents.length);
-    if (drafts.length > 0) {
-      await this.#harness.commit((tx) => appendEvents(tx, drafts), this.#context);
+    const replyAt = this.#pendingReplyAt;
+    this.#pendingReplyAt = undefined;
+    if (drafts.length > 0 || replyAt !== undefined) {
+      await this.#harness.commit(async (tx) => {
+        if (drafts.length > 0) await appendEvents(tx, drafts);
+        if (replyAt !== undefined) {
+          const index = await tx.doc(ProjectIndexDoc);
+          index.lastRouterReplyAt = Math.max(replyAt, (index.lastRouterReplyAt ?? 0) + 1);
+        }
+      }, this.#context);
     }
     const router = await readRouterSummary(this.#harness, this.#context);
     if (deepEqualJson(router, this.#router)) return;

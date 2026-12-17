@@ -438,15 +438,18 @@ export const Transcript = memo(function Transcript({
     [retryTurn, settledTranscript, live],
   );
   const chat = mode === "chat";
+  const before = older[0]?.id ?? view?.entries[0]?.id;
+  const canLoadEarlier = !!view?.before && !!before && !exhausted;
   const rawRows = useMemo(
     () => splitLiveTranscript(settledTranscript, live),
     [settledTranscript, live],
   );
-  const { prefix, tail, focus, background } = useQuestionRows(
+  const { prefix, tail, focus, questionNeedsEarlier, background } = useQuestionRows(
     rawRows,
     questions,
     questionFocus,
     chat,
+    canLoadEarlier && !history.error,
   );
   const quoteHistory = tail.some((item) => item.kind === "user") ? prefix.concat(tail) : prefix;
   const quoteTargets = useMemo(
@@ -516,7 +519,6 @@ export const Transcript = memo(function Transcript({
   }, [findOpen]);
 
   const visibleItems = useMemo(() => [...prefix, ...tail], [prefix, tail]);
-  const before = older[0]?.id ?? view?.entries[0]?.id;
   const conversationId = view?.conversation.id;
   const messageFound =
     !!messageFocus &&
@@ -554,7 +556,6 @@ export const Transcript = memo(function Transcript({
     [ref, reader],
   );
   const readable = readableCount(visibleItems, chat);
-  const canLoadEarlier = !!view?.before && !!before && !exhausted;
   function more() {
     if (!before || loading.current) return;
     loading.current = true;
@@ -577,6 +578,10 @@ export const Transcript = memo(function Transcript({
   }
   useEffect(() => {
     if (hidden || !canLoadEarlier || history.busy || history.error || readable >= wanted) return;
+    more();
+  });
+  useEffect(() => {
+    if (hidden || !view || !questionNeedsEarlier || history.busy || history.error) return;
     more();
   });
   const handled = useRef<MessageFocus | undefined>(undefined);

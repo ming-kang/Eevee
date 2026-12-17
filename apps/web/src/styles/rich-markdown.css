@@ -1,0 +1,129 @@
+@layer components {
+  .markdown-chunk > :first-child { @apply mt-0; }
+  .markdown-chunk > :last-child { @apply mb-0; }
+
+  .eevee-card-group {
+    @apply my-3 grid grid-cols-1 gap-2;
+  }
+
+  .eevee-card {
+    @apply flex w-full min-w-0 items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-left transition-colors;
+    font-family: var(--ev-font-system-sans);
+    text-decoration: none;
+  }
+  .markdown a.eevee-card {
+    color: inherit;
+    font-weight: inherit;
+    text-decoration: none;
+  }
+  .markdown a.eevee-card:is(:hover, :focus-visible) {
+    text-decoration: none;
+  }
+  .eevee-card:is(:hover, :focus-visible) {
+    border-color: color-mix(in oklab, var(--ev-accent) 38%, var(--ev-border));
+    background: color-mix(in oklab, var(--ev-accent) 4%, var(--ev-surface));
+  }
+
+  .eevee-card-icon {
+    @apply grid size-8 shrink-0 place-items-center rounded-lg bg-fill text-muted;
+  }
+  .eevee-card-icon > svg {
+    @apply size-4;
+  }
+  .eevee-card-icon[data-kind="diff"] {
+    background: var(--ev-warning-soft);
+    color: var(--ev-warning-fg);
+  }
+  .eevee-card-icon[data-kind="delivery"],
+  .eevee-card-icon[data-kind="report"] {
+    background: var(--ev-accent-soft);
+    color: var(--ev-accent);
+  }
+
+  .eevee-card-body {
+    @apply flex min-w-0 flex-1 flex-col gap-0.5;
+  }
+  .eevee-card-title-row {
+    @apply flex min-w-0 items-center gap-1.5;
+  }
+  .eevee-card-title {
+    @apply min-w-0 truncate text-sm font-medium text-ink;
+  }
+  .eevee-card-badge {
+    @apply shrink-0 rounded-md bg-fill px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted;
+  }
+  .eevee-card-subtitle {
+    @apply truncate text-xs leading-4 text-muted;
+  }
+  .eevee-card-action {
+    @apply inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-subtle transition-colors;
+  }
+  .eevee-card-action > svg {
+    @apply size-3.5;
+  }
+  .eevee-card:is(:hover, :focus-visible) .eevee-card-action {
+    @apply text-ink;
+  }
+
+  .eevee-image-group {
+    @apply my-3 grid grid-cols-1 gap-2.5;
+  }
+  .eevee-image-group[data-count="multi"] {
+    @apply sm:grid-cols-2;
+  }
+  .eevee-image-card {
+    @apply m-0 overflow-hidden rounded-xl border border-line bg-surface;
+    font-family: var(--ev-font-system-sans);
+  }
+  .eevee-image-preview {
+    @apply block w-full cursor-pointer bg-canvas p-0 text-left;
+  }
+  .eevee-image-preview > img {
+    @apply block max-h-96 w-full rounded-none object-contain;
+  }
+  .eevee-image-caption {
+    @apply flex items-center justify-between gap-2 border-t border-line px-3 py-2 text-xs;
+  }
+  .eevee-image-caption-text {
+    @apply flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5;
+  }
+  .eevee-image-alt {
+    @apply truncate font-medium text-ink;
+  }
+  .eevee-image-path {
+    @apply truncate font-mono text-[11px] text-subtle;
+  }
+  .eevee-image-open {
+    @apply inline-flex shrink-0 items-center gap-0.5 font-medium text-muted can-hover-or-open:text-ink;
+  }
+  .eevee-image-open > svg {
+    @apply size-3.5;
+  }
+  .eevee-image-missing {
+    @apply flex items-center gap-2.5 px-3 py-3 text-xs text-muted;
+  }
+  .eevee-image-missing > svg {
+    @apply size-4 shrink-0 text-subtle;
+  }
+  .eevee-image-missing-text {
+    @apply flex min-w-0 flex-col gap-0.5;
+  }
+  .eevee-image-missing-text > span {
+    @apply truncate font-medium text-ink;
+  }
+  .eevee-image-missing-text > small {
+    @apply truncate text-[11px] text-subtle;
+  }
+
+  .markdown .eevee-file-link {
+    @apply inline rounded-md px-1.5 py-0.5 align-baseline font-medium text-accent transition-colors;
+    background: var(--ev-accent-soft);
+    font-size: 0.93em;
+  }
+  .markdown .eevee-file-link:is(:hover, :focus-visible) {
+    background: color-mix(in oklab, var(--ev-accent) 18%, transparent);
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-underline-offset: 2px;
+  }
+}

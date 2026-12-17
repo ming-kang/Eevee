@@ -76,6 +76,8 @@ import {
   type TicketAcceptancesResponse,
   type TicketEventsQuery,
   type TicketEventsResponse,
+  type TicketMentionsQuery,
+  type TicketMentionsResponse,
   type TicketResponse,
   type TicketResultResponse,
   type TicketResultsQuery,
@@ -135,6 +137,11 @@ export type ProjectsHandle = {
     ticketId: string,
     query?: TicketAcceptancesQuery,
   ): Promise<TicketAcceptancesResponse>;
+  listTicketMentions(
+    projectId: string,
+    ticketId: string,
+    query?: TicketMentionsQuery,
+  ): Promise<TicketMentionsResponse>;
   listTicketResults(
     projectId: string,
     ticketId: string,
@@ -455,6 +462,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     listTicketAcceptances: (projectId, ticketId, query) =>
       inProject(deps, projectId, (handle) => handle.tickets.acceptances(ticketId, query)),
+
+    listTicketMentions: (projectId, ticketId, query) =>
+      inProject(deps, projectId, (handle) => handle.tickets.mentions(ticketId, query)),
 
     listTicketResults: (projectId, ticketId, query) =>
       inProject(deps, projectId, (handle) => handle.tickets.results(ticketId, query)),

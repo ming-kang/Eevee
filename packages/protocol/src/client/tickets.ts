@@ -6,6 +6,7 @@ import {
   ListTicketsResponseSchema,
   type StopTicketRequest,
   TicketAcceptancesResponseSchema,
+  TicketMentionsResponseSchema,
   TicketResponseSchema,
   TicketResultResponseSchema,
   TicketResultsResponseSchema,
@@ -59,6 +60,16 @@ export function createTicketsClient(transport: HttpTransport) {
       transport.get(
         `${path(projectId, ticketId)}/acceptances${buildQuery({ before: opts?.before, limit: opts?.limit })}`,
         TicketAcceptancesResponseSchema,
+        opts?.signal,
+      ),
+    listTicketMentions: (
+      projectId: string,
+      ticketId: string,
+      opts?: { readonly before?: number; readonly limit?: number; readonly signal?: AbortSignal },
+    ) =>
+      transport.get(
+        `${path(projectId, ticketId)}/mentions${buildQuery({ before: opts?.before, limit: opts?.limit })}`,
+        TicketMentionsResponseSchema,
         opts?.signal,
       ),
     listTicketResults: (

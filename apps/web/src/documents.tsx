@@ -294,15 +294,16 @@ const FilePreview = memo(function FilePreview({
   const focusEnd = focus?.end;
   const focusExcerpt = focus?.excerpt;
   const focusRevision = focus?.revision;
+  const focusDiff = focus?.diff;
   useEffect(() => {
-    if (!focus || focusRevision !== "HEAD") return;
+    if (!focus || (focusRevision !== "HEAD" && !focusDiff)) return;
     if (!gitStatus) return;
-    const key = `${focus.workspace}:${focus.path}:${focusStart ?? ""}-${focusEnd ?? ""}:${focusExcerpt ?? ""}`;
+    const key = `${focus.workspace}:${focus.path}:${focusStart ?? ""}-${focusEnd ?? ""}:${focusExcerpt ?? ""}:${focusDiff ?? ""}`;
     if (appliedHeadFocus.current === key) return;
     appliedHeadFocus.current = key;
     if (dirty || gitStatus === "D") return;
     setDiffMode(true);
-  }, [dirty, focus, focusEnd, focusExcerpt, focusRevision, focusStart, gitStatus]);
+  }, [dirty, focus, focusDiff, focusEnd, focusExcerpt, focusRevision, focusStart, gitStatus]);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1600);

@@ -226,6 +226,7 @@ export type FileFocus = {
   end?: number;
   excerpt?: string;
   revision?: "HEAD";
+  diff?: true;
 };
 
 export type FileFocusResolution =

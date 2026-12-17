@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { EntryRecordPayload, RouterQuestion } from "@eevee/protocol";
 import { missingQuestion, questionRows } from "./question-transcript.ts";
-import { reduceSettledTranscript, reduceTranscript, splitLiveTranscript } from "./transcript.ts";
+import {
+  reduceSettledTranscript,
+  reduceTranscript,
+  silenceBackgroundCoordination,
+  splitLiveTranscript,
+} from "./transcript.ts";
 import { buildQuotedTargets, findMatches } from "./transcript-targets.ts";
 
 const question: RouterQuestion = {
@@ -205,4 +210,47 @@ test("search and quotes address the rendered question row, not the removed notic
   const quotes = buildQuotedTargets(result.rows, (text) => /^> (.+)/.exec(text)?.[1]);
   assert.equal(quotes.get("3:0")?.key, "question:q-1");
   assert.equal(findMatches(result.rows, "appendix")[0]?.key, "question:q-1");
+});
+
+test("paginated chat slices hide leading worked blocks whose turn origin is above the window", () => {
+  const bgStep: EntryRecordPayload = {
+    id: 50,
+    conversationId: 1,
+    kind: "pi.assistant",
+    model: [
+      { role: "assistant", content: [call("r", "report")] },
+      { role: "toolResult", toolCallId: "r", toolName: "report", content: "Approved" },
+      { role: "assistant", content: [call("e", "end_turn")] },
+      { role: "toolResult", toolCallId: "e", toolName: "end_turn", content: "Ended" },
+    ],
+  };
+  const userTurn: EntryRecordPayload = {
+    id: 51,
+    conversationId: 1,
+    kind: "pi.user",
+    model: [{ role: "user", content: "Status?" }],
+  };
+  const replyTurn: EntryRecordPayload = {
+    id: 52,
+    conversationId: 1,
+    kind: "pi.assistant",
+    model: [{ role: "assistant", content: "All clear." }],
+  };
+  const raw = reduceTranscript([bgStep, userTurn, replyTurn]);
+  const paginated = silenceBackgroundCoordination(raw, "unknown");
+  assert.deepEqual(
+    paginated.map((item) => item.kind),
+    ["user", "assistant"],
+  );
+  const fromStart = silenceBackgroundCoordination(raw, "user");
+  assert.deepEqual(
+    fromStart.map((item) => item.kind),
+    ["worked", "user", "assistant"],
+  );
+});
+
+test("missingQuestion does not hoist an older question while earlier history can still load", () => {
+  const records = index(question);
+  assert.equal(missingQuestion(records, new Set(), question.id, true), undefined);
+  assert.equal(missingQuestion(records, new Set(), question.id, false)?.item, question);
 });

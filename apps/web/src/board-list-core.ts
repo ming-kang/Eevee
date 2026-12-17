@@ -7,7 +7,7 @@ import type { BoardSelection } from "./board.ts";
 import { type BoardOrder, sortDoneTickets, sortOpenTickets } from "./board-order.ts";
 import { plainText } from "./markdown-text.ts";
 
-const RECENT_DELIVERY_LIMIT = 5;
+const RECENT_CLOSED_LIMIT = 5;
 const QUESTION_SUBJECT_CHARACTERS = 160;
 
 export type BoardListAction =
@@ -38,19 +38,40 @@ type BoardListContent = {
 export function boardTicketGroups(
   tickets: readonly Ticket[],
   order: BoardOrder,
-  recentLimit = RECENT_DELIVERY_LIMIT,
+  recentLimit = RECENT_CLOSED_LIMIT,
 ) {
   const closed = sortDoneTickets(tickets);
-  const delivered = closed.filter(
-    (ticket) => ticket.status === "done" && ticket.acceptance !== undefined,
-  );
-  const recent = delivered.slice(0, Math.max(0, recentLimit));
-  const recentIds = new Set(recent.map((ticket) => ticket.id));
+  const limit = Math.max(0, recentLimit);
   return {
     ongoing: sortOpenTickets(tickets, order),
-    recent,
-    earlier: closed.filter((ticket) => !recentIds.has(ticket.id)),
+    recent: closed.slice(0, limit),
+    earlier: closed.slice(limit),
   };
+}
+
+export function filterBoardTickets(
+  tickets: readonly Ticket[],
+  query: string,
+): readonly Ticket[] | undefined {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return undefined;
+  return tickets
+    .filter((ticket) => {
+      const haystack = [
+        ticket.id,
+        ticket.title,
+        ticket.preview,
+        ticket.acceptance?.conclusion,
+        ...(ticket.acceptance?.artifacts?.flatMap((item) => [item.title, item.path, item.detail]) ??
+          []),
+        ...(ticket.workerProgress?.flatMap((worker) => [worker.title, worker.progress]) ?? []),
+      ]
+        .filter(Boolean)
+        .join("\n")
+        .toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    })
+    .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id));
 }
 
 function pendingBoardQuestion(
@@ -145,14 +166,19 @@ export function boardListContent(
 
   const acceptance = ticket.status === "done" ? ticket.acceptance : undefined;
   if (acceptance) {
-    const actions: BoardListAction[] = [{ kind: "delivery", revision: acceptance.revision }];
-    const href = outcomeHttpUrl(acceptance.conclusion);
+    const conclusion = plainText(acceptance.conclusion ?? "");
+    const artifacts = acceptance.artifacts ?? [];
+    const hasOutcome = Boolean(conclusion || artifacts.length);
+    const actions: BoardListAction[] = hasOutcome
+      ? [{ kind: "delivery", revision: acceptance.revision }]
+      : [];
+    const href = outcomeHttpUrl(acceptance.conclusion) ?? artifacts.find((item) => item.href)?.href;
     if (href) actions.push({ kind: "link", href });
+    const artifactSummary = artifacts.map((item) => item.title).join(" · ");
     return {
       message: {
         kind: "acceptance",
-        text:
-          plainText(acceptance.conclusion ?? "") || plainText(ticket.preview ?? "") || undefined,
+        text: conclusion || artifactSummary || undefined,
       },
       actions,
     };

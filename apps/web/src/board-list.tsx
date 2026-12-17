@@ -7,6 +7,8 @@ import {
   Pin,
   PinOff,
   RotateCcw,
+  Search,
+  X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { type BoardSelection, workerStatusLabel } from "./board.ts";
@@ -16,6 +18,7 @@ import {
   boardListActionSelection,
   boardListContent,
   boardTicketGroups,
+  filterBoardTickets,
   ticketTodoProgress,
 } from "./board-list-core.ts";
 import {
@@ -75,6 +78,7 @@ export function BoardList({
 }) {
   const { t, locale } = useI18n();
   const [earlierOpen, setEarlierOpen] = useViewState("board:earlier", false);
+  const [query, setQuery] = useViewState("board:query", "");
   const reader = useReadingMemory<HTMLElement>("board");
   const now = useNow(AGE_TICK_MS);
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
@@ -89,6 +93,7 @@ export function BoardList({
     () => boardTicketGroups(tickets, boardOrder),
     [tickets, boardOrder],
   );
+  const filtered = useMemo(() => filterBoardTickets(tickets, query), [tickets, query]);
 
   function actionLabel(item: BoardListAction): string {
     if (item.kind === "services") return t("Manage services");
@@ -277,51 +282,92 @@ export function BoardList({
 
   return (
     <section ref={reader} className="board-list scroll" aria-label={t("Board")}>
-      {(boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
-        <div className="board-list-order-tools">
-          <button
-            type="button"
-            className="icon ticket-order-reset"
-            aria-label={t("Reset ticket order")}
-            title={t("Reset ticket order")}
-            onClick={() => applyOrder({ order: [], pinned: [] })}
-          >
-            <RotateCcw />
-          </button>
+      {tickets.length > 0 && (
+        <div className="board-list-toolbar">
+          <div className="board-search">
+            <Search aria-hidden="true" />
+            <input
+              type="search"
+              value={query}
+              placeholder={t("Search tickets, conclusions, files…")}
+              aria-label={t("Search tickets")}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                className="icon"
+                aria-label={t("Clear search")}
+                onClick={() => setQuery("")}
+              >
+                <X />
+              </button>
+            )}
+          </div>
+          {!filtered && (boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
+            <button
+              type="button"
+              className="icon ticket-order-reset"
+              aria-label={t("Reset ticket order")}
+              title={t("Reset ticket order")}
+              onClick={() => applyOrder({ order: [], pinned: [] })}
+            >
+              <RotateCcw />
+            </button>
+          )}
         </div>
       )}
-      {ongoing.length > 0 && (
-        <section className="board-list-section" aria-label={t("In progress")}>
+      {filtered ? (
+        <section className="board-list-section" aria-label={t("Matching tickets")}>
           <h2 className="board-list-heading">
-            {t("In progress")}
-            <span className="board-group-count">· {ongoing.length}</span>
+            {t("Matching tickets")}
+            <span className="board-group-count">· {filtered.length}</span>
           </h2>
-          {ongoing.map((ticket) => ticketCard(ticket, true))}
+          {filtered.length > 0 ? (
+            filtered.map((ticket) => ticketCard(ticket))
+          ) : (
+            <p className="board-search-empty">{t("No matching tickets.")}</p>
+          )}
         </section>
-      )}
-      {recent.length > 0 && (
-        <section className="board-list-section" aria-label={t("Recent deliveries")}>
-          <h2 className="board-list-heading">
-            {t("Recent deliveries")}
-            <span className="board-group-count">· {recent.length}</span>
-          </h2>
-          {recent.map((ticket) => ticketCard(ticket))}
-        </section>
-      )}
-      {earlier.length > 0 && (
-        <section className="board-list-section board-list-earlier" aria-label={t("Earlier work")}>
-          <button
-            type="button"
-            className="board-group"
-            aria-expanded={earlierOpen}
-            onClick={() => setEarlierOpen(!earlierOpen)}
-          >
-            {t("Earlier work")}
-            <span className="board-group-count">· {earlier.length}</span>
-            <ChevronDown />
-          </button>
-          {earlierOpen && earlier.map((ticket) => ticketCard(ticket))}
-        </section>
+      ) : (
+        <>
+          {ongoing.length > 0 && (
+            <section className="board-list-section" aria-label={t("In progress")}>
+              <h2 className="board-list-heading">
+                {t("In progress")}
+                <span className="board-group-count">· {ongoing.length}</span>
+              </h2>
+              {ongoing.map((ticket) => ticketCard(ticket, true))}
+            </section>
+          )}
+          {recent.length > 0 && (
+            <section className="board-list-section" aria-label={t("Recent")}>
+              <h2 className="board-list-heading">
+                {t("Recent")}
+                <span className="board-group-count">· {recent.length}</span>
+              </h2>
+              {recent.map((ticket) => ticketCard(ticket))}
+            </section>
+          )}
+          {earlier.length > 0 && (
+            <section
+              className="board-list-section board-list-earlier"
+              aria-label={t("Earlier work")}
+            >
+              <button
+                type="button"
+                className="board-group"
+                aria-expanded={earlierOpen}
+                onClick={() => setEarlierOpen(!earlierOpen)}
+              >
+                {t("Earlier work")}
+                <span className="board-group-count">· {earlier.length}</span>
+                <ChevronDown />
+              </button>
+              {earlierOpen && earlier.map((ticket) => ticketCard(ticket))}
+            </section>
+          )}
+        </>
       )}
     </section>
   );
