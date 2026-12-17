@@ -91,7 +91,10 @@ function Execution({
   const view = record ? saved.data : live.view;
   const error = record ? saved.error : live.error;
   const loadEarlier = useCallback(
-    async (before: number) => ({ entries: (await entries(before - 1)).entries.toReversed() }),
+    async (before: number) => {
+      const page = await entries(before - 1);
+      return { entries: page.entries.toReversed(), more: !!page.nextCursor };
+    },
     [entries],
   );
   useEffect(() => {

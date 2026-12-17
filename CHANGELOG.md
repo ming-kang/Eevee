@@ -5,7 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
-- Talk to the Router throughout a project. It creates and revises Tickets, assigns work, reviews reports and delivers results in the conversation. Internal coordination stays out of the chat. Expand the work summary on your own turns to see tool calls.
+- Talk to the Router throughout a project. It creates and revises Tickets, assigns work, reviews reports and delivers results in the conversation. Internal coordination stays out of the chat, and the conversation loads earlier history until your latest visible messages appear. Expand the work summary on your own turns to see tool calls.
 - Quote passages from documents, diffs, Today, Tickets, reports and conversation history. Add feedback without leaving the page, then edit and send the annotations together from the project’s Router draft.
 - Answer questions where the Router asked them. Choose an option, write your own answer or come back later. Pending questions link back to the same place, with your choices and current step saved. Withdrawn questions are not recorded as decisions.
 - The Board groups ongoing work, recent deliveries and earlier work. See which Workers are queued, executing or waiting for the Router. You can inspect individual runs and stop a Worker, an entire Ticket or a background service.

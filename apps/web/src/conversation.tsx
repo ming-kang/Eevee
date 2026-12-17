@@ -42,6 +42,7 @@ import {
   isGroupedMessage,
   latestRouterRetryKey,
   type Prose,
+  readableCount,
   reduceSettledTranscript,
   splitLiveTranscript,
   type TranscriptItem,
@@ -391,7 +392,7 @@ export const Transcript = memo(function Transcript({
 }: {
   view?: ConversationViewPayload;
   projectId: string;
-  loadEarlier: (before: number) => Promise<{ entries: EntryRecordPayload[] }>;
+  loadEarlier: (before: number) => Promise<{ entries: EntryRecordPayload[]; more: boolean }>;
   empty?: ReactNode;
   hidden?: boolean;
   mode?: "chat" | "log";
@@ -408,6 +409,8 @@ export const Transcript = memo(function Transcript({
   const { t } = useI18n();
   const [older, setOlder] = useState<EntryRecordPayload[]>([]);
   const [exhausted, setExhausted] = useState(false);
+  const [wanted, setWanted] = useState(1);
+  const loading = useRef(false);
   const frame = useRef<HTMLDivElement>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -550,15 +553,32 @@ export const Transcript = memo(function Transcript({
     },
     [ref, reader],
   );
+  const readable = readableCount(visibleItems, chat);
+  const canLoadEarlier = !!view?.before && !!before && !exhausted;
   function more() {
-    if (!before || history.busy) return;
+    if (!before || loading.current) return;
+    loading.current = true;
     void history.run(async () => {
-      const result = await loadEarlier(before);
-      viewport.beforePrepend();
-      if (!result.entries.length || result.entries[0]?.id === before) setExhausted(true);
-      else setOlder((current) => [...result.entries, ...current]);
+      try {
+        const result = await loadEarlier(before);
+        viewport.beforePrepend();
+        if (!result.more || !result.entries.length || result.entries[0]?.id === before)
+          setExhausted(true);
+        if (result.entries.length && result.entries[0]?.id !== before)
+          setOlder((current) => [...result.entries, ...current]);
+      } finally {
+        loading.current = false;
+      }
     });
   }
+  function showEarlier() {
+    setWanted(readable + 1);
+    more();
+  }
+  useEffect(() => {
+    if (hidden || !canLoadEarlier || history.busy || history.error || readable >= wanted) return;
+    more();
+  });
   const handled = useRef<MessageFocus | undefined>(undefined);
   useEffect(() => {
     if (hidden || !view || !messageFocus || handled.current === messageFocus || history.busy)
@@ -763,12 +783,12 @@ export const Transcript = memo(function Transcript({
       )}
       <div className="transcript scroll" ref={transcriptRef} {...viewport.events}>
         <div className="transcript-inner" ref={inner}>
-          {view?.before && before && !exhausted ? (
+          {canLoadEarlier ? (
             <button
               className="button self-center"
               type="button"
               disabled={history.busy}
-              onClick={more}
+              onClick={showEarlier}
             >
               <ChevronUp /> {t("Earlier messages")}
             </button>

@@ -799,6 +799,15 @@ export function silenceBackgroundCoordination(
   return result;
 }
 
+function isConversationMessage(item: TranscriptItem) {
+  if (item.kind === "assistant") return !!item.text.trim() || !!item.streaming;
+  return item.kind === "user" || item.kind === "question" || item.kind === "error";
+}
+
+export function readableCount(items: readonly TranscriptItem[], chat: boolean) {
+  return items.filter((item) => (chat ? isConversationMessage(item) : item.kind !== "date")).length;
+}
+
 export function turnOriginAfter(items: readonly TranscriptItem[]): TurnOrigin | undefined {
   let origin: TurnOrigin | undefined;
   for (const item of items) {

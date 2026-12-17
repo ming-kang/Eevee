@@ -428,7 +428,7 @@ export const Router = memo(function Router({
         order: "descending",
         limit: 60,
       });
-      return { entries: [...result.entries].reverse() };
+      return { entries: [...result.entries].reverse(), more: !!result.nextCursor };
     },
     [projectId],
   );

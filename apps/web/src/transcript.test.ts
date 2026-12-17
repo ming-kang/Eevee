@@ -6,6 +6,7 @@ import {
   formatMessageTime,
   isGroupedMessage,
   parseUserReferences as parseRefs,
+  readableCount,
   reduceTranscript as reduce,
   latestRouterRetryKey as retryKey,
   reduceSettledTranscript as settledOf,
@@ -131,6 +132,23 @@ test("background coordination is silent in chat while user turns and real replie
     visible.flatMap((item) => (item.kind === "worked" ? item.steps.map((s) => s.key) : [])),
     ["start"],
   );
+});
+
+test("silent coordination is not readable in chat, so the Router transcript needs earlier history", () => {
+  const coordination = [
+    e(10, [u("Ticket tk-1 [review] (Worker 2, R-00001):\n\nDone.")], "eevee.notice"),
+    ...Array.from({ length: 5 }, (_, index) => [
+      e(11 + index * 2, [a([c(`list-${index}`, "ticket", { action: "list" })])]),
+      e(12 + index * 2, [r(`list-${index}`, "- tk-1 | [review]")]),
+    ]).flat(),
+    e(30, [a([c("end", "end_turn")])]),
+    e(31, [r("end", "ok")]),
+  ];
+  const page = reduce(coordination.slice(1));
+  assert.equal(readableCount(silenceBackgroundCoordination(page), true), 0);
+  assert.ok(readableCount(page, false) > 0);
+  const earlier = reduce([e(1, [u0]), e(2, [reply]), ...coordination]);
+  assert.equal(readableCount(silenceBackgroundCoordination(earlier), true), 2);
 });
 
 test("annotation pairs are searchable alongside attached files without leaking source JSON into the chat", () => {
