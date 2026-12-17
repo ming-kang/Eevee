@@ -162,7 +162,7 @@ const DiffView = memo(function DiffView({
   workspace,
   relPath,
   revision,
-  quotePath,
+  quoteRoot,
   quote,
   focus,
 }: {
@@ -170,7 +170,7 @@ const DiffView = memo(function DiffView({
   workspace: number;
   relPath: string;
   revision: number;
-  quotePath: string;
+  quoteRoot: string;
   quote?: Quote;
   focus?: FileFocus;
 }) {
@@ -193,7 +193,7 @@ const DiffView = memo(function DiffView({
         <PierreDiffView
           projectId={projectId}
           data={diffResult.data}
-          quotePath={quotePath}
+          quoteRoot={quoteRoot}
           quote={quote}
           focus={focus}
         />
@@ -579,7 +579,7 @@ const FilePreview = memo(function FilePreview({
           workspace={file.workspace}
           relPath={file.path}
           revision={revision}
-          quotePath={file.label || file.path}
+          quoteRoot={directory}
           quote={quote}
           focus={focus}
         />
@@ -671,7 +671,7 @@ const FilePreview = memo(function FilePreview({
                     relPath={file.path}
                     name={file.name}
                     content={result.data.content}
-                    quotePath={file.label || file.path}
+                    quoteRoot={directory}
                     quote={quote}
                     focusRange={focusRange}
                   />
@@ -691,7 +691,8 @@ const FilePreview = memo(function FilePreview({
               text: source,
               source: {
                 kind: "file",
-                path: file.label || file.path,
+                workspace: directory,
+                path: file.path,
                 ...(start === undefined ? {} : { start, end }),
               },
             };

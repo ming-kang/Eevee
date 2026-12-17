@@ -43,7 +43,7 @@ export const ReportActions = createContext<
       open: (panel: TicketPanel) => void;
       quote: Quote;
       report: (run: number) => void;
-      file: (path: string, at: number) => void;
+      file: (path: string, at: number, conversationId: number) => void;
     }
   | undefined
 >(undefined);
@@ -322,7 +322,7 @@ export function TicketResultDetails({
                     <button
                       type="button"
                       className="ticket-link"
-                      onClick={() => actions?.file(path, result.at)}
+                      onClick={() => actions?.file(path, result.at, result.conversationId)}
                     >
                       <code>{path}</code>
                     </button>

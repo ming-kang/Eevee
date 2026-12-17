@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { annotationBlock, splitAnnotations } from "@eevee/protocol";
@@ -23,6 +25,7 @@ test("a user can correct an ongoing check and resume it after restart through th
   const briefs: string[] = [];
   const errors: string[] = [];
   const f = await openTestProject({
+    setup: (dir) => writeFile(join(dir, "paper.md"), "# Paper\n\nFigure 6\n"),
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";

@@ -1,5 +1,12 @@
 export type QuoteAnchor =
-  | { kind: "file"; path: string; start?: number; end?: number; revision?: "HEAD" }
+  | {
+      kind: "file";
+      path: string;
+      workspace?: string;
+      start?: number;
+      end?: number;
+      revision?: "HEAD";
+    }
   | { kind: "note"; id: string; title?: string }
   | { kind: "today"; date: string; nodeId: string }
   | { kind: "ticket"; ticketId: string; title: string; specVersion: number; todoId?: string }
@@ -46,6 +53,7 @@ function validSource(value: unknown): value is QuoteAnchor {
     case "file":
       return (
         typeof a.path === "string" &&
+        (a.workspace === undefined || typeof a.workspace === "string") &&
         (a.start === undefined || positive(a.start)) &&
         (a.end === undefined || positive(a.end)) &&
         (a.revision === undefined || a.revision === "HEAD")

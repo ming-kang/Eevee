@@ -239,13 +239,13 @@ function QuotePill({
 export const PierreDiffView = memo(function PierreDiffView({
   projectId,
   data,
-  quotePath,
+  quoteRoot,
   quote,
   focus,
 }: {
   projectId: string;
   data: WorkspaceGitDiffResponse;
-  quotePath: string;
+  quoteRoot: string;
   quote?: QuoteAction;
   focus?: FileFocus;
 }) {
@@ -346,9 +346,8 @@ export const PierreDiffView = memo(function PierreDiffView({
   const quoteRelPath = selection ? diffQuotePath(data, selection.range) : relPath;
   const anchor: FileAnchor = {
     kind: "file",
-    path: quotePath.endsWith(relPath)
-      ? quotePath.slice(0, quotePath.length - relPath.length) + quoteRelPath
-      : quoteRelPath,
+    workspace: quoteRoot,
+    path: quoteRelPath,
     ...(oldSide ? { revision: "HEAD" } : {}),
   };
   const focusResolution = useMemo(
@@ -527,7 +526,7 @@ export const PierreCodeView = memo(function PierreCodeView({
   relPath,
   name,
   content,
-  quotePath,
+  quoteRoot,
   quote,
   focusRange,
 }: {
@@ -536,7 +535,7 @@ export const PierreCodeView = memo(function PierreCodeView({
   relPath: string;
   name: string;
   content: string;
-  quotePath: string;
+  quoteRoot: string;
   quote?: QuoteAction;
   focusRange?: { start: number; end: number };
 }) {
@@ -595,7 +594,7 @@ export const PierreCodeView = memo(function PierreCodeView({
           <div className="pierre-diff-actions">
             {quote && extracted && (
               <QuotePill
-                anchor={{ kind: "file", path: quotePath }}
+                anchor={{ kind: "file", workspace: quoteRoot, path: relPath }}
                 selection={extracted}
                 quote={quote}
                 clear={() => setSelectedLines(null)}

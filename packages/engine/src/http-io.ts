@@ -22,6 +22,8 @@ import {
   type QuestionId,
   QuestionIdSchema,
   ReadTaskQuerySchema,
+  type ResolveProjectFileQuery,
+  ResolveProjectFileQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
   type TicketAcceptancesQuery,
@@ -315,6 +317,13 @@ export function parseProjectFilesQuery(url: URL): ProjectFilesQuery {
     q: queryString,
     workspace: queryInt,
     limit: queryInt,
+  });
+}
+
+export function parseResolveProjectFileQuery(url: URL): ResolveProjectFileQuery {
+  return parseQueryWithSchema(url, ResolveProjectFileQuerySchema, {
+    path: queryString,
+    workspace: queryOptionalNonEmptyString,
   });
 }
 

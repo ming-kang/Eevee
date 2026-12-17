@@ -219,6 +219,9 @@ export const ListProjectFilesResponseSchema = obj({
 });
 export type ListProjectFilesResponse = Static<typeof ListProjectFilesResponseSchema>;
 
+export const ResolveProjectFileResponseSchema = obj({ file: WorkspaceFileSchema });
+export type ResolveProjectFileResponse = Static<typeof ResolveProjectFileResponseSchema>;
+
 const WorkspaceTreeSnapshotSchema = obj({
   workspace: int({ minimum: 0 }),
   rootName: str({ minLength: 1 }),

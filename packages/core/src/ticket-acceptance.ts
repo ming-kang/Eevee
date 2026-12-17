@@ -13,33 +13,62 @@ import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
 import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
+import { pinWorkspaceFile, type WorkspacePath } from "./workspace-paths.ts";
 
-function artifactsOf(input: TicketAcceptanceInput): TicketArtifact[] | undefined {
+export type DeliveredFiles = ReadonlyMap<string, WorkspacePath>;
+
+export async function pinDeliveredFiles(
+  input: TicketAcceptanceInput,
+  workspaces: readonly string[],
+): Promise<DeliveredFiles> {
+  const pinned = new Map<string, WorkspacePath>();
+  for (const { path } of input.artifacts ?? [])
+    if (path !== undefined && !pinned.has(path))
+      pinned.set(path, await pinWorkspaceFile(workspaces, path));
+  return pinned;
+}
+
+function artifactsOf(
+  input: TicketAcceptanceInput,
+  files: DeliveredFiles,
+): TicketArtifact[] | undefined {
   if (!input.artifacts?.length) return;
   const ids = new Set<string>();
   const reports = new Set(input.runs.map(formatReportId));
-  return input.artifacts.map((item) => {
+  return input.artifacts.map(({ path: given, ...item }) => {
     if (item.reportId && !reports.has(item.reportId))
       throw new ProjectError("invalid_message", "Link findings only to cited evidence.");
-    if (item.line && !item.path)
+    if (item.line && !given)
       throw new ProjectError("invalid_message", "A line number needs a workspace file.");
     if (item.href && !URL.canParse(item.href))
       throw new ProjectError("invalid_message", "Provide a valid HTTP(S) link.");
+    const file = given === undefined ? undefined : files.get(given);
+    if (given !== undefined && !file)
+      throw new ProjectError("invalid_message", `Delivered file ${given} was not checked.`);
     const id = createHash("sha256")
       .update(
-        JSON.stringify([item.title, item.detail, item.path, item.line, item.href, item.reportId]),
+        JSON.stringify([
+          item.title,
+          item.detail,
+          file?.path,
+          item.line,
+          item.href,
+          item.reportId,
+          file?.workspace,
+        ]),
       )
       .digest("hex")
       .slice(0, 16);
     if (ids.has(id)) throw new ProjectError("invalid_message", "Duplicate delivery item.");
     ids.add(id);
-    return { ...item, id };
+    return { ...item, ...(file && { path: file.path, workspace: file.workspace }), id };
   });
 }
 
 export function isCompletionReplay(
   ticket: StoredTicket,
   { status, expectedRevision, acceptance }: CompleteTicketRequest,
+  files: DeliveredFiles,
 ): boolean {
   if (
     ticket.status !== status ||
@@ -51,7 +80,7 @@ export function isCompletionReplay(
   if (!saved) return false;
   return (
     saved.artifacts?.map((item) => item.id).join() ===
-      artifactsOf(acceptance)
+      artifactsOf(acceptance, files)
         ?.map((item) => item.id)
         .join() &&
     saved.conclusion === (acceptance.conclusion?.trim() || undefined) &&
@@ -95,6 +124,7 @@ export async function completeTicketInTx(
   ticket: StoredTicket,
   input: CompleteTicketRequest,
   now: number,
+  files: DeliveredFiles,
 ): Promise<TicketEventDraft[]> {
   const from = ticket.status;
   if (ticket.activeTasks || from === "stopping" || ticket.workers.some(hasActiveRun))
@@ -107,7 +137,7 @@ export async function completeTicketInTx(
   const history = await tx.doc(TicketResultsDoc, ticket.id, null);
   await verifyEvidence(tx, ticket, input.acceptance);
   const conclusion = input.acceptance.conclusion?.trim();
-  const artifacts = artifactsOf(input.acceptance);
+  const artifacts = artifactsOf(input.acceptance, files);
   const acceptance: TicketAcceptance = {
     revision: ticket.revision + 1,
     by: "router",

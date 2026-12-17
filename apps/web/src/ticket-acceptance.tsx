@@ -58,7 +58,7 @@ function FileLink({
   actions: DeliveryActions;
   at: number;
 }) {
-  const { path, href, line } = item;
+  const { path, href, line, workspace } = item;
   const { t } = useI18n();
   return (
     <>
@@ -66,7 +66,13 @@ function FileLink({
         <button
           type="button"
           className="ticket-link"
-          onClick={() => actions.openSource({ kind: "file", path, start: line }, undefined, at)}
+          onClick={() =>
+            actions.openSource(
+              { kind: "file", path, start: line, ...(workspace && { workspace }) },
+              undefined,
+              at,
+            )
+          }
         >
           <FileText />
           {path}

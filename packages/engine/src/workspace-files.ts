@@ -2,6 +2,7 @@ import type { Stats } from "node:fs";
 import { access, constants, lstat, opendir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createIgnoreRule, errorCode, type IgnoreRule, isIgnoredByRules } from "@eevee/agent";
+import { type WorkspaceFileRef, workspacePathCandidates } from "@eevee/core";
 import type { ProjectFileTreeResponse, WorkspaceFile } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
@@ -152,6 +153,34 @@ export async function resolveInsideWorkspace(root: string, relPath: string): Pro
     throw new EngineError(400, "invalid_path", `Symlink escapes workspace: ${relPath}`);
   }
   return realCandidate;
+}
+
+export async function resolveWorkspaceFileRef(
+  workspaces: readonly string[],
+  ref: WorkspaceFileRef,
+): Promise<WorkspaceFile> {
+  for (const candidate of workspacePathCandidates(workspaces, ref)) {
+    const workspace = workspaces.indexOf(candidate.workspace);
+    const found = await resolveInsideWorkspace(candidate.workspace, candidate.path)
+      .then((path) => stat(path))
+      .catch(() => undefined);
+    if (workspace < 0 || !found?.isFile()) continue;
+    const name = basename(candidate.path);
+    const label =
+      workspaces.length > 1
+        ? `${basename(resolve(candidate.workspace))}/${candidate.path}`
+        : candidate.path;
+    return {
+      workspace,
+      path: candidate.path,
+      name,
+      dir: label.slice(0, Math.max(0, label.length - name.length - 1)),
+      label,
+      mimeType: mimeForPath(candidate.path),
+      size: found.size,
+    };
+  }
+  throw new EngineError(404, "file_not_found", `Workspace file not found: ${ref.path}`);
 }
 
 type IndexedWorkspaceFile = {

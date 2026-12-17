@@ -50,7 +50,7 @@ import {
 } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
-import { completeTicketInTx, isCompletionReplay } from "./ticket-acceptance.ts";
+import { completeTicketInTx, isCompletionReplay, pinDeliveredFiles } from "./ticket-acceptance.ts";
 import { applyTodoList, editTicket, setProgress, ticketTitle } from "./ticket-edits.ts";
 import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
 import { type StopTarget, stopTicketInTx } from "./ticket-stop.ts";
@@ -293,7 +293,10 @@ export async function withdrawTicketMessagesInTx(
   }
 }
 
-export type TicketUpdateOptions = { readonly by: TicketCloser };
+export type TicketUpdateOptions = {
+  readonly by: TicketCloser;
+  readonly workspaces?: readonly string[];
+};
 
 export async function updateTicket(
   harness: Harness,
@@ -302,6 +305,12 @@ export async function updateTicket(
   context: Context,
   options: TicketUpdateOptions,
 ): Promise<Ticket> {
+  const files =
+    "status" in input &&
+    input.status === "done" &&
+    validateWithSchema(UpdateTicketRequestSchema, input).ok
+      ? await pinDeliveredFiles(input.acceptance, options.workspaces ?? [])
+      : new Map();
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     if (
@@ -316,7 +325,7 @@ export async function updateTicket(
       );
     const { by } = options;
     const complete = "status" in input && input.status === "done";
-    if (complete && isCompletionReplay(ticket, input)) return toTicket(ticket);
+    if (complete && isCompletionReplay(ticket, input, files)) return toTicket(ticket);
     assertExpectedRevision(`Ticket ${ticket.id}`, ticket, input.expectedRevision);
     const now = Date.now();
     const priorSpec = ticket.specVersion;
@@ -336,7 +345,7 @@ export async function updateTicket(
       delete ticket.wholeStopRequested;
       events = [{ type: "ticket.status", data: { from, to: "draft" } }];
     } else if (complete) {
-      events = await completeTicketInTx(tx, ticket, input, now);
+      events = await completeTicketInTx(tx, ticket, input, now, files);
       closed = "all";
     } else if ("status" in input && input.status === "stopped") {
       const target =

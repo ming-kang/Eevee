@@ -89,6 +89,12 @@ export const ProjectFilesQuerySchema = obj({
 });
 export type ProjectFilesQuery = Static<typeof ProjectFilesQuerySchema>;
 
+export const ResolveProjectFileQuerySchema = obj({
+  path: str({ minLength: 1 }),
+  workspace: opt(str({ minLength: 1 })),
+});
+export type ResolveProjectFileQuery = Static<typeof ResolveProjectFileQuerySchema>;
+
 export const ProjectFileTreeQuerySchema = obj({
   workspace: opt(int({ minimum: 0 })),
   refresh: opt(bool()),

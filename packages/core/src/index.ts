@@ -17,3 +17,4 @@ export * from "./ticket-results.ts";
 export * from "./usage.ts";
 export * from "./views.ts";
 export * from "./worker-launcher.ts";
+export * from "./workspace-paths.ts";

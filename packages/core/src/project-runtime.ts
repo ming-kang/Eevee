@@ -532,6 +532,7 @@ export class ProjectRuntime {
     ) => {
       const ticket = await updateTicket(this.#requireHarness(), id, input, context, {
         by: "router",
+        workspaces: this.#config().workspaces,
       });
       this.#scheduler?.request();
       return ticket;

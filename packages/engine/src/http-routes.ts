@@ -57,6 +57,7 @@ import {
   parseProjectFilesQuery,
   parseProjectFileTreeQuery,
   parseReadTaskQuery,
+  parseResolveProjectFileQuery,
   parseStreamTaskQuery,
   parseTicketAcceptancesQuery,
   parseTicketEventsQuery,
@@ -563,6 +564,10 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         );
       },
     ),
+    route("GET", "/projects/:projectId/files/resolve", async ({ res, url, params }) => {
+      const ref = parseResolveProjectFileQuery(url);
+      sendJson(res, 200, await projects.resolveFile(params.projectId, ref));
+    }),
     route("GET", "/projects/:projectId/files/tree", async ({ res, url, params }) => {
       const query = parseProjectFileTreeQuery(url);
       sendJson(res, 200, await projects.listFileTree(params.projectId, query));

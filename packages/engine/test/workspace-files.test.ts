@@ -670,3 +670,56 @@ test("does not read a JPEG frame beyond the 64 KiB header budget", () => {
   const jpeg = Buffer.concat([preamble, Buffer.from("ffc0000b080010002001011100", "hex")]);
   assert.match(imageHeaderIssue("image/jpeg", jpeg.toString("base64")) ?? "", /invalid/);
 });
+
+test("file references resolve exactly, never to a similarly named file elsewhere", async () => {
+  await withTempDir(async (dir) => {
+    const first = join(dir, "first");
+    const second = join(dir, "second");
+    await mkdir(join(first, "out"), { recursive: true });
+    await mkdir(join(second, "out"), { recursive: true });
+    await writeFile(join(first, "out", "paper.md"), "first");
+    await writeFile(join(second, "paper.md"), "second");
+    await writeFile(join(second, "out", "paper.md"), "second output");
+    const missing = (error: unknown) =>
+      error instanceof EeveeApiError && error.error.code === "file_not_found";
+    const engine = await Engine.open({ dataDir: join(dir, "data") });
+    const server = await startEngineHttpServer(engine, { port: 0, webDistDir: false });
+    try {
+      const client = createEeveeClient({ baseUrl: server.url });
+      const { project } = await client.createProject({ title: "Paper", workspaces: [first] });
+      const output = await client.resolveProjectFile(project.id, {
+        workspace: first,
+        path: "out/paper.md",
+      });
+      assert.deepEqual(
+        [output.file.workspace, output.file.path, output.file.label],
+        [0, "out/paper.md", "out/paper.md"],
+      );
+      await assert.rejects(client.resolveProjectFile(project.id, { path: "paper.md" }), missing);
+      await client.updateProject(project.id, { workspaces: [second] });
+      await assert.rejects(
+        client.resolveProjectFile(project.id, { workspace: first, path: "out/paper.md" }),
+        missing,
+      );
+      await assert.rejects(
+        client.resolveProjectFile(project.id, { path: join(first, "out", "paper.md") }),
+        missing,
+      );
+      await client.updateProject(project.id, { workspaces: [second, first] });
+      const absolute = await client.resolveProjectFile(project.id, {
+        path: join(first, "out", "paper.md"),
+      });
+      assert.deepEqual(
+        [absolute.file.workspace, absolute.file.path, absolute.file.label],
+        [1, "out/paper.md", "first/out/paper.md"],
+      );
+      const labelled = await client.resolveProjectFile(project.id, { path: "first/out/paper.md" });
+      assert.equal(labelled.file.workspace, 1);
+      const primary = await client.resolveProjectFile(project.id, { path: "paper.md" });
+      assert.deepEqual([primary.file.workspace, primary.file.path], [0, "paper.md"]);
+    } finally {
+      await server.close();
+      await engine.close();
+    }
+  });
+});

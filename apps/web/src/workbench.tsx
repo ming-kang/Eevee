@@ -454,7 +454,6 @@ export function Workbench({
           return;
         }
         case "file": {
-          const target = anchor.path.replaceAll("\\", "/");
           const position = readingPosition({
             selection,
             expanded,
@@ -466,11 +465,12 @@ export function Workbench({
             today: todayRequest,
           });
           void api
-            .listProjectFiles(project.id, { q: target.split("/").at(-1), limit: 100 })
-            .then(({ files }) => {
-              const matches = files.filter((file) => file.label === target || file.path === target);
-              const file = matches.length === 1 ? matches[0] : undefined;
-              if (!file || !shell.current) return unavailable();
+            .resolveProjectFile(project.id, {
+              path: anchor.path,
+              ...(anchor.workspace && { workspace: anchor.workspace }),
+            })
+            .then(({ file }) => {
+              if (!shell.current) return;
               const workspaceId = project.workspaces[file.workspace];
               if (!workspaceId) return unavailable();
               trail.current.push(position);
@@ -478,7 +478,8 @@ export function Workbench({
               setDocuments((current) =>
                 openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
               );
-              setFileFocus({ ...anchor, path: file.path, workspace, excerpt, deliveredAt });
+              const { workspace: _, ...focus } = anchor;
+              setFileFocus({ ...focus, path: file.path, workspace, excerpt, deliveredAt });
               setExpanded(false);
               setSelection(undefined);
               setTab("document");

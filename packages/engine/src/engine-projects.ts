@@ -59,6 +59,9 @@ import {
   type PutProjectMemoryRequest,
   type QuestionId,
   type ReadTaskResponse,
+  type ResolveProjectFileQuery,
+  ResolveProjectFileQuerySchema,
+  type ResolveProjectFileResponse,
   type RestoreRouterInputsResponse,
   type RouterQuestionResponse,
   type ScanOrder,
@@ -104,6 +107,7 @@ import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
+import { resolveWorkspaceFileRef } from "./workspace-files.ts";
 
 export type ListEntriesParams = {
   readonly order?: ScanOrder;
@@ -144,6 +148,7 @@ export type ProjectsHandle = {
   getTicketUsage(projectId: string): Promise<ProjectTicketUsageResponse>;
   listFiles(projectId: string, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
   listFileTree(projectId: string, params?: ProjectFileTreeQuery): Promise<ProjectFileTreeResponse>;
+  resolveFile(projectId: string, ref: ResolveProjectFileQuery): Promise<ResolveProjectFileResponse>;
 
   sendRouterMessage(
     projectId: string,
@@ -513,6 +518,12 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       return {
         files: workspace === undefined ? files : files.map((file) => ({ ...file, workspace })),
       };
+    }),
+
+    resolveFile: guardAsync(assertOpen, async (projectId, ref) => {
+      const project = deps.requireProject(projectId);
+      parseQueryParams(ResolveProjectFileQuerySchema, ref);
+      return { file: await resolveWorkspaceFileRef(project.workspaces, ref) };
     }),
 
     listFileTree: guardAsync(assertOpen, async (projectId, params = {}) => {

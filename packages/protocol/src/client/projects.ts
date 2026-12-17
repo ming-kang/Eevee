@@ -39,6 +39,8 @@ import {
   type ProjectUsageResponse,
   ProjectUsageResponseSchema,
   type PutProjectMemoryRequest,
+  type ResolveProjectFileResponse,
+  ResolveProjectFileResponseSchema,
   type RouterSummary,
   type UpdateProjectRequest,
   type WorkspaceFile,
@@ -47,6 +49,7 @@ import {
   type WriteWorkspaceFileResponse,
   WriteWorkspaceFileResponseSchema,
 } from "../schemas/project.ts";
+import type { ResolveProjectFileQuery } from "../schemas/queries.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export type ProjectEventsStreamEvent =
@@ -313,6 +316,19 @@ export function createProjectsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(projectId)}/files${query}`,
         ListProjectFilesResponseSchema,
         opts?.signal,
+      );
+    },
+
+    resolveProjectFile(
+      projectId: string,
+      ref: ResolveProjectFileQuery,
+      signal?: AbortSignal,
+    ): Promise<ResolveProjectFileResponse> {
+      const query = buildQuery({ path: ref.path, workspace: ref.workspace });
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/files/resolve${query}`,
+        ResolveProjectFileResponseSchema,
+        signal,
       );
     },
 

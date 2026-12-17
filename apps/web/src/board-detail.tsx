@@ -550,7 +550,16 @@ export function BoardDetail(props: BoardDetailProps) {
                   open,
                   quote,
                   report: actions.report,
-                  file: (path, at) => openSource({ kind: "file", path }, undefined, at),
+                  file: (path, at, conversationId) => {
+                    const workspace = ticket.workers.find(
+                      (worker) => worker.conversationId === conversationId,
+                    )?.cwd;
+                    openSource(
+                      { kind: "file", path, ...(workspace && { workspace }) },
+                      undefined,
+                      at,
+                    );
+                  },
                 }}
               >
                 {content(ticket)}

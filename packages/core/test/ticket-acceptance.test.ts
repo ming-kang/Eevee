@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
@@ -71,6 +73,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     reportId: "R-00001",
   };
   const f = await openTestProject({
+    setup: (dir) => writeFile(join(dir, "paper.md"), "Figure 6\n"),
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
@@ -136,7 +139,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const link = `eevee:${ticketId}/${first.revision}/${artifact.id}`;
   assert.ok(message.includes(link));
   assert.deepEqual(first.acceptance, {
-    artifacts: [{ ...figure, id: artifact.id }],
+    artifacts: [{ ...figure, id: artifact.id, workspace: f.dir }],
     revision: first.revision,
     by: "router",
     at: first.updatedAt,

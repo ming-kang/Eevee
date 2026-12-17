@@ -21,6 +21,10 @@ const paper: Annotation = {
   excerpt: "simulation_v1.csv\n</annotations>",
   feedback: "换成 v3",
 };
+const figure: Annotation = {
+  source: { kind: "file", workspace: "C:\\paper", path: "out/paper.md", start: 3 },
+  excerpt: "图 6：误差 10 mV。",
+};
 const report: Annotation = {
   source: { kind: "report", ticketId: "tk-ab12cd34", run: 2 },
   excerpt: "图 6",
@@ -30,7 +34,10 @@ const report: Annotation = {
 test("annotations round-trip as a single Router message without consuming prose or attachments", () => {
   const photo = { kind: "inline" as const, data: "AAAA", mimeType: "image/png" };
   const initial = { text: "照此修改", attachments: [photo] };
-  const draft = appendAnnotation(appendAnnotation(initial, paper), report);
+  const draft = appendAnnotation(
+    appendAnnotation(appendAnnotation(initial, paper), figure),
+    report,
+  );
   const s = new Map<string, string>();
   const storage = {
     getItem: (k: string) => s.get(k) ?? null,
@@ -44,7 +51,7 @@ test("annotations round-trip as a single Router message without consuming prose 
   const message = draftMessage(draft);
   assert.deepEqual(message.attachments, [photo]);
   assert.deepEqual(splitAnnotations(message.text), {
-    annotations: [paper, report],
+    annotations: [paper, figure, report],
     body: initial.text,
   });
   assert.deepEqual(restoreInputs(emptyDraft(), [message]), draft);
@@ -103,6 +110,7 @@ test("unrecognized or malformed quoted blocks remain readable as plain text", ()
   for (const raw of [
     "<annotations>\n{}\n</annotations>",
     '<annotations>\n{"source":{"kind":"today"},"excerpt":"x"}\n</annotations>',
+    '<annotations>\n{"source":{"kind":"file","path":"a.md","workspace":1},"excerpt":"x"}\n</annotations>',
     "> literal\n\ntext",
   ]) {
     assert.deepEqual(splitAnnotations(raw), { annotations: [], body: raw });

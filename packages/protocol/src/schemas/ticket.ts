@@ -60,7 +60,8 @@ const artifactFields = {
     str({
       minLength: 1,
       maxLength: 1024,
-      description: "Workspace-relative path, as shown in the project.",
+      description:
+        "Path relative to your working directory, or an absolute path inside a workspace.",
     }),
   ),
   line: opt(int({ minimum: 1 })),
@@ -74,7 +75,13 @@ export const ArtifactInputsSchema = arr(obj(artifactFields), {
   description:
     "Optional files, links, document locations or findings worth opening from the conversation.",
 });
-const TicketArtifactSchema = obj({ ...artifactFields, id: str({ pattern: "^[a-f0-9]{16}$" }) });
+const TicketArtifactSchema = obj({
+  ...artifactFields,
+  id: str({ pattern: "^[a-f0-9]{16}$" }),
+  workspace: opt(
+    str({ minLength: 1, description: "Workspace root that held the file when delivered." }),
+  ),
+});
 export type TicketArtifact = Static<typeof TicketArtifactSchema>;
 
 const evidence = {
