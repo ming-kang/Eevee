@@ -5,6 +5,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Settings → Providers saves new custom providers and their models together, keeping API keys in `auth.json` instead of `models.json`. Removing a custom provider also clears its saved credentials. Reverting a built-in provider's overrides keeps its login.
+- Model discovery follows Google catalog pages, skips non-chat Google models, and uses the same endpoint for discovery and import. Choose the API when a provider uses several.
 - Find messages from the conversation header and use the composer toolbar to reference files or Tickets and open slash commands. The Board shows open Ticket counts, to-do progress and actions separately from summaries, and search now matches pending questions.
 - Talk to the Router throughout a project. It creates and revises Tickets, assigns work, reviews reports and delivers results in the conversation. Internal coordination stays out of the chat, and the conversation loads earlier history until your latest visible messages appear. Expand the work summary on your own turns to see tool calls.
 - Router messages render workspace files, line ranges, Git diffs, workspace images, Tickets, deliveries, reports and preview links as native cards and inline chips. Historical file and image links stay tied to the workspace they resolved to at reply time across workspace reordering or removal.

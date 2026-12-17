@@ -55,6 +55,7 @@ function hostnameOf(rawUrl: string): string | undefined {
 export function providerPresetForUrl(
   rawUrl: string,
   supportedApis: readonly string[] = [],
+  taken?: ReadonlySet<string>,
 ): ProviderPreset | undefined {
   const host = hostnameOf(rawUrl);
   if (!host) return undefined;
@@ -63,9 +64,15 @@ export function providerPresetForUrl(
   const api =
     rule.apis.find((candidate) => supportedApis.includes(candidate)) ??
     (supportedApis.length === 0 ? rule.apis[0] : undefined);
+  const base = providerSlug(rule.name);
+  let slug = base;
+  if (taken?.has(slug)) {
+    slug = `${base}-custom`;
+    for (let n = 2; taken.has(slug); n++) slug = `${base}-custom-${n}`;
+  }
   return {
     name: rule.name,
-    slug: providerSlug(rule.name),
+    slug,
     ...(api ? { api } : {}),
   };
 }

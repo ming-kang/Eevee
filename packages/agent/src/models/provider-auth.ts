@@ -71,19 +71,8 @@ export function hasRecognizedAuthHeader(
   headers: Readonly<Record<string, string>> | undefined,
 ): boolean {
   if (!headers) return false;
-  return Object.keys(headers).some((name) => REQUEST_AUTH_HEADER_NAMES.has(name.toLowerCase()));
-}
-
-function hasConfiguredAuthHeader(
-  headers: Readonly<Record<string, string>> | undefined,
-  env?: ComposeEnvironment,
-): boolean {
-  if (!headers) return false;
   return Object.entries(headers).some(
-    ([name, value]) =>
-      REQUEST_AUTH_HEADER_NAMES.has(name.toLowerCase()) &&
-      value.trim().length > 0 &&
-      isConfigValueConfigured(value, env),
+    ([name, value]) => REQUEST_AUTH_HEADER_NAMES.has(name.toLowerCase()) && value.trim().length > 0,
   );
 }
 
@@ -159,13 +148,7 @@ export function wrapApiKeyAuth(
       }
       if (hasRecognizedAuthHeader(config.headers)) {
         const resolvedHeaders = resolveProviderAuthHeaders(config, env);
-        if (
-          resolvedHeaders &&
-          Object.entries(resolvedHeaders).some(
-            ([name, value]) =>
-              REQUEST_AUTH_HEADER_NAMES.has(name.toLowerCase()) && value.trim().length > 0,
-          )
-        ) {
+        if (resolvedHeaders && hasRecognizedAuthHeader(resolvedHeaders)) {
           return {
             auth: { headers: resolvedHeaders },
             source: "models.json",
@@ -176,6 +159,11 @@ export function wrapApiKeyAuth(
     },
     check: async (input): Promise<AuthCheck | undefined> => {
       input.signal.throwIfAborted();
+      if (
+        Object.values(config.headers ?? {}).some((value) => !isConfigValueConfigured(value, env))
+      ) {
+        return undefined;
+      }
       if (typeof input.credential?.key === "string" && input.credential.key.length > 0) {
         return { type: "api_key", source: "stored credential" };
       }
@@ -189,7 +177,7 @@ export function wrapApiKeyAuth(
         const result = await delegate.resolve(input);
         if (result) return { type: "api_key", source: result.source };
       }
-      if (hasConfiguredAuthHeader(config.headers, env)) {
+      if (hasRecognizedAuthHeader(config.headers)) {
         return { type: "api_key", source: "models.json" };
       }
       return undefined;

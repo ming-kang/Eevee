@@ -6,6 +6,7 @@ import {
   CompactConversationRequestSchema,
   CreateDirectoryRequestSchema,
   CreateProjectRequestSchema,
+  CreateProviderRequestSchema,
   DeleteRequestSchema,
   EditTodayRequestSchema,
   EngineSettingsPatchSchema,
@@ -266,7 +267,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       });
     }),
     route("POST", "/providers", async ({ req, res }) => {
-      const input = await readBody(req, UpsertProviderRequestSchema, "UpsertProviderRequest");
+      const input = await readBody(req, CreateProviderRequestSchema, "CreateProviderRequest");
       sendJson(res, 201, await providers.create(input));
     }),
     route("GET", "/providers/:providerId", async ({ res, params }) => {

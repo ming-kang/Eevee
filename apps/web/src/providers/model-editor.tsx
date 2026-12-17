@@ -1,14 +1,15 @@
-import type {
-  BuiltinModelCandidate,
-  ModelDetail,
-  ProviderCatalogResponse,
-  ProviderDetail,
+import {
+  type BuiltinModelCandidate,
+  type ModelDetail,
+  type ProviderCatalogResponse,
+  type ProviderDetail,
+  providerBaseUrlPlaceholder,
 } from "@eevee/protocol";
 import { Plus, ScanSearch, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { api, invalidateModelCatalog, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
-import { isJsonObject } from "../provider-form.ts";
+import { isJsonObject, providerBaseUrlError } from "../provider-form.ts";
 import { showToast } from "../toast.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
 import { compatDraftError } from "./compat-draft.ts";
@@ -65,7 +66,7 @@ export function ModelEditor({
   const isCustom = !model || model.isCustom;
   const thinking = fields.thinkingLevels ?? emptyThinkingLevels();
   const query = matchQuery.trim() || fields.id.trim();
-  const defaults = modelProviderDefaults(provider);
+  const defaults = modelProviderDefaults(provider, model);
   const effectiveApi = fields.api.trim() || defaults.api || model?.api || "";
   const compatFields = catalog?.compatSchemas[effectiveApi] ?? [];
   const activeAdvanced = ADVANCED_JSON_FIELDS.filter(
@@ -74,6 +75,12 @@ export function ModelEditor({
   const availableAdvanced = ADVANCED_JSON_FIELDS.filter(
     (key) => !fields.advanced[key].trim() && !openAdvanced.includes(key),
   );
+  const baseUrlError = isCustom
+    ? providerBaseUrlError(fields.baseUrl, model !== undefined && !defaults.baseUrl, t)
+    : undefined;
+  const missingEndpoint =
+    isCustom &&
+    ((!defaults.api && !fields.api.trim()) || (!defaults.baseUrl && !fields.baseUrl.trim()));
   const compatError = compatDraftError(fields.compat, compatFields, t);
   const advancedInvalid = activeAdvanced.some(
     (key) => fields.advanced[key].trim() !== "" && !isJsonObject(fields.advanced[key]),
@@ -205,15 +212,21 @@ export function ModelEditor({
                 {t("Base URL")}
                 <input
                   name="modelBaseUrl"
+                  aria-invalid={baseUrlError !== undefined || undefined}
                   value={fields.baseUrl}
                   placeholder={
                     defaults.baseUrl
                       ? t("Inherit: {value}", { value: defaults.baseUrl })
-                      : "https://api.example.com/v1"
+                      : providerBaseUrlPlaceholder(effectiveApi || undefined)
                   }
                   onChange={(event) => setFields({ ...fields, baseUrl: event.target.value })}
                 />
               </label>
+              {baseUrlError && (
+                <p className="field-error" role="alert">
+                  {baseUrlError}
+                </p>
+              )}
             </div>
           )}
           <div className="provider-fields">
@@ -222,7 +235,7 @@ export function ModelEditor({
               <input
                 type="number"
                 name="contextWindow"
-                min="0"
+                min="1"
                 step="1"
                 value={fields.contextWindow}
                 placeholder="200000"
@@ -234,7 +247,7 @@ export function ModelEditor({
               <input
                 type="number"
                 name="maxTokens"
-                min="0"
+                min="1"
                 step="1"
                 value={fields.maxTokens}
                 placeholder="64000"
@@ -427,7 +440,14 @@ export function ModelEditor({
           <button
             className="primary"
             type="submit"
-            disabled={busy || confirm || compatError !== undefined || advancedInvalid}
+            disabled={
+              busy ||
+              confirm ||
+              missingEndpoint ||
+              baseUrlError !== undefined ||
+              compatError !== undefined ||
+              advancedInvalid
+            }
           >
             {t(model ? "Save model" : "Add model")}
           </button>

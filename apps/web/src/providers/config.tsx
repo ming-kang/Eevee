@@ -1,9 +1,9 @@
 import {
   type AffectedModelReference,
-  deepEqualJson,
+  describeProviderConnectionNote,
   type ProviderCatalogResponse,
   type ProviderDetail,
-  REDACTED_SECRET,
+  providerBaseUrlPlaceholder,
 } from "@eevee/protocol";
 import { useState } from "react";
 import { api, invalidateModelCatalog, useAction } from "../api.ts";
@@ -11,8 +11,9 @@ import { useI18n } from "../i18n.tsx";
 import {
   connectionDefaults,
   headerRows,
-  headerValues,
-  providerFieldPatch,
+  parseHeaders,
+  providerBaseUrlError,
+  providerConfigPatch,
 } from "../provider-form.ts";
 import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
@@ -20,6 +21,17 @@ import { ErrorLine } from "../ui.tsx";
 import { buildCompatPayload, compatDraftError, compatDraftFrom } from "./compat-draft.ts";
 import { CompatEditor } from "./compat-editor.tsx";
 import { ApiSelect, HeadersEditor } from "./fields.tsx";
+
+function configDraft(config: ProviderDetail["config"]) {
+  return {
+    name: config?.name ?? "",
+    baseUrl: config?.baseUrl ?? "",
+    api: config?.api ?? "",
+    authHeader: config?.authHeader,
+    headers: headerRows(config?.headers),
+    compat: compatDraftFrom(config?.compat),
+  };
+}
 
 export function ProviderConfig({
   provider,
@@ -31,67 +43,64 @@ export function ProviderConfig({
   change: (provider: ProviderDetail, roles?: AffectedModelReference[]) => void;
 }) {
   const { t } = useI18n();
-  const initial = {
-    name: provider.config?.name ?? "",
-    baseUrl: provider.config?.baseUrl ?? "",
-    api: provider.config?.api ?? "",
-  };
-  const [fields, setFields] = useState(initial);
-  const [authHeader, setAuthHeader] = useState(provider.config?.authHeader);
-  const [headers, setHeaders] = useState(() => headerRows(provider.config?.headers));
-  const [compat, setCompat] = useState(() => compatDraftFrom(provider.config?.compat));
+  const [fields, setFields] = useState(() => configDraft(provider.config));
   const [saved, setSaved] = useState(false);
-  const defaults = connectionDefaults(provider);
-  const compatFields = catalog?.compatSchemas[fields.api || defaults.api || ""] ?? [];
-  const preservedRedacted = new Set(
-    Object.entries(provider.config?.headers ?? {})
-      .filter(([, value]) => value === REDACTED_SECRET)
-      .map(([key]) => key.toLowerCase()),
-  );
-  const compatError = compatDraftError(compat, compatFields, t);
-  let headersError: string | undefined;
-  try {
-    headerValues(headers, t, preservedRedacted);
-  } catch (error) {
-    headersError = error instanceof Error ? error.message : String(error);
-  }
   const action = useAction();
+
+  const builtin = catalog?.providers.find((item) => item.id === provider.id);
+  const defaults = connectionDefaults(provider, builtin);
+  const isCustom = provider.kind === "custom";
+  const requiresBaseUrl =
+    isCustom && (provider.config?.baseUrl !== undefined || provider.models.length === 0);
+  const requiresApi =
+    isCustom &&
+    !provider.config?.oauth &&
+    (provider.config?.api !== undefined || provider.models.length === 0);
+  const effectiveApi = fields.api || defaults.api || "";
+  const compatFields = catalog?.compatSchemas[effectiveApi] ?? [];
+  const parsed = parseHeaders(fields.headers, t, provider.config?.headers);
+  const baseUrlError = providerBaseUrlError(fields.baseUrl, requiresBaseUrl, t);
+  const connectionNote = describeProviderConnectionNote(
+    fields.baseUrl.trim() || defaults.baseUrl,
+    effectiveApi || undefined,
+  );
+  const valid =
+    !baseUrlError &&
+    (!requiresApi || !!fields.api) &&
+    !compatDraftError(fields.compat, compatFields, t);
+  const patch =
+    valid && parsed.headers
+      ? providerConfigPatch(
+          {
+            ...fields,
+            headers: parsed.headers,
+            compat: buildCompatPayload(fields.compat, compatFields, t),
+          },
+          provider.config,
+        )
+      : undefined;
+  const dirty = !patch || Object.keys(patch).length > 0;
+
+  function edit(next: Partial<typeof fields>) {
+    setFields({ ...fields, ...next });
+    setSaved(false);
+    action.clear();
+  }
+
   return (
     <section className="settings-section">
       <h4>{t("Configuration")}</h4>
       <form
         className="grid gap-3"
-        onChange={() => setSaved(false)}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
+          if (!patch || !dirty || action.busy) return;
           void action.run(async () => {
-            const patch = providerFieldPatch(fields, initial);
-            if (authHeader !== provider.config?.authHeader) patch.authHeader = authHeader ?? null;
-            const nextHeaders = headerValues(headers, t, preservedRedacted);
-            const previous = provider.config?.headers ?? {};
-            if (
-              Object.keys(nextHeaders).length !== Object.keys(previous).length ||
-              Object.entries(nextHeaders).some(([key, value]) => previous[key] !== value)
-            )
-              patch.headers = Object.keys(nextHeaders).length ? nextHeaders : null;
-            const nextCompat = buildCompatPayload(compat, compatFields, t);
-            const previousCompat = provider.config?.compat ?? {};
-            if (!deepEqualJson(nextCompat, previousCompat))
-              patch.compat = Object.keys(nextCompat).length ? nextCompat : null;
-            if (Object.keys(patch).length) {
-              const response = await api.updateProvider(provider.id, patch);
-              invalidateModelCatalog();
-              const config = response.provider.config;
-              setFields({
-                name: config?.name ?? "",
-                baseUrl: config?.baseUrl ?? "",
-                api: config?.api ?? "",
-              });
-              setAuthHeader(config?.authHeader);
-              setHeaders(headerRows(config?.headers));
-              setCompat(compatDraftFrom(config?.compat));
-              change(response.provider, response.affectedRoles);
-            }
+            const response = await api.updateProvider(provider.id, patch);
+            invalidateModelCatalog();
+            setFields(configDraft(response.provider.config));
+            change(response.provider, response.affectedRoles);
             setSaved(true);
             showToast("Provider saved");
           });
@@ -104,16 +113,25 @@ export function ProviderConfig({
               <input
                 type="url"
                 name="baseUrl"
-                placeholder={defaults.baseUrl ?? "https://api.example.com/v1"}
+                aria-invalid={baseUrlError !== undefined || undefined}
+                placeholder={
+                  defaults.baseUrl ?? providerBaseUrlPlaceholder(effectiveApi || undefined)
+                }
                 value={fields.baseUrl}
-                onChange={(event) => setFields({ ...fields, baseUrl: event.target.value })}
+                onChange={(event) => edit({ baseUrl: event.target.value })}
               />
             </label>
             <ApiSelect
               apis={catalog?.supportedApis ?? []}
               value={fields.api}
-              fallback={defaults.api ? `${t("Default")} · ${defaults.api}` : t("Use model default")}
-              change={(value) => setFields({ ...fields, api: value })}
+              fallback={
+                requiresApi
+                  ? undefined
+                  : defaults.api
+                    ? `${t("Default")} · ${defaults.api}`
+                    : t("Use model default")
+              }
+              change={(api) => edit({ api })}
             />
             <label>
               {t("Display name")}
@@ -121,7 +139,7 @@ export function ProviderConfig({
                 name="displayName"
                 value={fields.name}
                 placeholder={provider.name}
-                onChange={(event) => setFields({ ...fields, name: event.target.value })}
+                onChange={(event) => edit({ name: event.target.value })}
               />
             </label>
             <div className="field">
@@ -129,42 +147,48 @@ export function ProviderConfig({
               <Select
                 variant="field"
                 ariaLabel={t("Auth header")}
-                value={authHeader === undefined ? "" : String(authHeader)}
+                value={fields.authHeader === undefined ? "" : String(fields.authHeader)}
                 options={[
                   { value: "", label: t("Default") },
                   { value: "true", label: t("Force Bearer authorization") },
                   { value: "false", label: t("Use API authentication") },
                 ]}
-                onChange={(next) => setAuthHeader(next === "" ? undefined : next === "true")}
+                onChange={(next) => edit({ authHeader: next === "" ? undefined : next === "true" })}
               />
             </div>
           </div>
-          {provider.connectionNote?.warning && (
+          {(baseUrlError || connectionNote?.warning) && (
             <p className="field-error" role="alert">
-              {provider.connectionNote.text}
+              {baseUrlError ?? connectionNote?.text}
             </p>
           )}
-          <CompatEditor compatFields={compatFields} draft={compat} change={setCompat} />
+          <CompatEditor
+            compatFields={compatFields}
+            draft={fields.compat}
+            change={(compat) => edit({ compat })}
+          />
           <p className="font-medium">{t("Custom headers")}</p>
-          <HeadersEditor rows={headers} change={setHeaders} />
-          {headersError && (
+          <HeadersEditor rows={fields.headers} change={(headers) => edit({ headers })} />
+          {parsed.error && (
             <p className="field-error" role="alert">
-              {headersError}
+              {parsed.error}
             </p>
           )}
         </fieldset>
         <ErrorLine message={action.error} />
         <div className="settings-actions">
-          {saved && (
-            <span className="status" role="status" data-status="finished">
-              {t("Saved")}
+          {dirty ? (
+            <span className="status" role="status" data-status="degraded">
+              {t("Unsaved changes")}
             </span>
+          ) : (
+            saved && (
+              <span className="status" role="status" data-status="finished">
+                {t("Saved")}
+              </span>
+            )
           )}
-          <button
-            type="submit"
-            className="primary"
-            disabled={action.busy || compatError !== undefined || headersError !== undefined}
-          >
+          <button type="submit" className="primary" disabled={action.busy || !dirty || !patch}>
             {t("Save configuration")}
           </button>
         </div>

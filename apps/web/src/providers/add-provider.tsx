@@ -1,13 +1,15 @@
-import type {
-  ProbeProviderResponse,
-  ProviderCatalogResponse,
-  ProviderDetail,
+import {
+  describeProviderConnectionNote,
+  type ProbeProviderResponse,
+  type ProviderCatalogResponse,
+  type ProviderDetail,
+  providerBaseUrlPlaceholder,
 } from "@eevee/protocol";
 import { ScanSearch } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { api, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
-import { headerRows, headerValues } from "../provider-form.ts";
+import { headerRows, parseHeaders, providerBaseUrlError } from "../provider-form.ts";
 import { Select } from "../select.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
@@ -16,10 +18,12 @@ import { providerPresetForUrl, providerSlug, providerSlugFromUrl } from "./provi
 
 export function AddProvider({
   catalog,
+  taken,
   close,
   added,
 }: {
   catalog?: ProviderCatalogResponse;
+  taken: ReadonlySet<string>;
   close: () => void;
   added: (provider: ProviderDetail) => void;
 }) {
@@ -49,7 +53,7 @@ export function AddProvider({
         {mode === "builtin" ? (
           <Builtin catalog={catalog} added={added} />
         ) : (
-          <Custom catalog={catalog} added={added} />
+          <Custom catalog={catalog} taken={taken} added={added} />
         )}
       </div>
     </Dialog>
@@ -107,7 +111,11 @@ function Builtin({
       {provider && (
         <>
           <div className="flex flex-wrap gap-2">
-            <span className="status">{t("{count} models", { count: provider.modelCount })}</span>
+            <span className="status">
+              {provider.modelCount === 1
+                ? t("1 model")
+                : t("{count} models", { count: provider.modelCount })}
+            </span>
             {provider.apis.map((apiType) => (
               <span className="status" key={apiType}>
                 {apiType}
@@ -136,52 +144,50 @@ function Builtin({
 
 function Custom({
   catalog,
+  taken,
   added,
 }: {
   catalog?: ProviderCatalogResponse;
+  taken: ReadonlySet<string>;
   added: (provider: ProviderDetail) => void;
 }) {
   const { t } = useI18n();
-  const [id, setId] = useState("");
-  const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
-  const [apiType, setApiType] = useState("");
+  const [customId, setId] = useState<string>();
+  const [customName, setName] = useState<string>();
+  const [customApi, setApiType] = useState<string>();
   const [key, setKey] = useState("");
   const [authHeader, setAuthHeader] = useState(false);
   const [headers, setHeaders] = useState(headerRows);
   const [result, setResult] = useState<ProbeProviderResponse>();
   const [selected, setSelected] = useState<DiscoveredModels>([]);
-  const idTouched = useRef(false);
-  const nameTouched = useRef(false);
-  const apiTouched = useRef(false);
-  const presetSlug = useRef("");
   const action = useAction();
   const probe = useAction();
-  function connection() {
-    if (!baseUrl.trim()) throw new Error(t("Base URL is required."));
-    if (!URL.canParse(baseUrl.trim())) throw new Error(t("Enter a valid base URL."));
-    return {
-      baseUrl: baseUrl.trim(),
-      api: apiType,
-      apiKey: key.trim() || undefined,
-      authHeader: authHeader || undefined,
-      headers: headerValues(headers, t),
-    };
-  }
-  function applyPreset(url: string) {
-    const preset = providerPresetForUrl(url, catalog?.supportedApis ?? []);
-    if (!preset) {
-      presetSlug.current = "";
-      return;
-    }
-    if (!nameTouched.current && !name.trim()) setName(preset.name);
-    if (preset.api && !apiTouched.current) setApiType(preset.api);
-    if (!idTouched.current && (!id.trim() || id === presetSlug.current)) setId(preset.slug);
-    presetSlug.current = preset.slug;
-  }
+  const preset = providerPresetForUrl(baseUrl, catalog?.supportedApis, taken);
+  const name = customName ?? preset?.name ?? "";
+  const id = customId ?? preset?.slug ?? "";
+  const apiType = customApi ?? preset?.api ?? "";
+  const resolvedId = id.trim() || providerSlug(name) || providerSlugFromUrl(baseUrl);
+  const duplicate = taken.has(resolvedId);
+  const urlError = providerBaseUrlError(baseUrl, false, t);
+  const connectionNote = describeProviderConnectionNote(baseUrl.trim(), apiType);
+  const parsed = parseHeaders(headers, t);
+  const busy = action.busy || probe.busy;
+  const connection =
+    baseUrl.trim() && apiType && !urlError && parsed.headers
+      ? {
+          baseUrl: baseUrl.trim(),
+          api: apiType,
+          authHeader: authHeader || undefined,
+          headers: parsed.headers,
+        }
+      : undefined;
+
   function resetProbe() {
     setResult(undefined);
     setSelected([]);
+    action.clear();
+    probe.clear();
   }
   return (
     <form
@@ -189,44 +195,32 @@ function Custom({
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
+        if (!connection || busy || duplicate) return;
         void action.run(async () => {
-          const resolvedId =
-            id.trim() ||
-            providerSlug(name) ||
-            providerSlugFromUrl(baseUrl) ||
-            providerPresetForUrl(baseUrl)?.slug ||
-            "";
           if (!resolvedId) throw new Error(t("Provider ID is required."));
           const response = await api.createProvider({
-            ...connection(),
+            ...connection,
             id: resolvedId,
             name: name.trim() || undefined,
-            models: selected.map(
-              ({ id: modelId, name: modelName, contextWindow, maxTokens, input, reasoning }) => ({
-                id: modelId,
-                name: modelName,
-                contextWindow,
-                maxTokens,
-                input,
-                reasoning,
-              }),
-            ),
+            credential: key.trim() ? { key: key.trim() } : undefined,
+            models: selected,
           });
           added(response.provider);
         });
       }}
     >
-      <fieldset className="grid gap-3" disabled={action.busy || probe.busy} onChange={resetProbe}>
+      <fieldset className="grid gap-3" disabled={busy}>
         <div className="provider-fields">
           <label>
             {t("Provider ID")}
             <input
               name="providerId"
               value={id}
+              aria-invalid={duplicate || undefined}
               required
               placeholder="example-provider"
               onChange={(event) => {
-                idTouched.current = true;
+                action.clear();
                 setId(event.target.value);
               }}
             />
@@ -238,7 +232,7 @@ function Custom({
               value={name}
               placeholder={t("Provider name")}
               onChange={(event) => {
-                nameTouched.current = true;
+                action.clear();
                 setName(event.target.value);
               }}
             />
@@ -249,11 +243,12 @@ function Custom({
               type="url"
               name="baseUrl"
               required
+              aria-invalid={urlError !== undefined || undefined}
               value={baseUrl}
-              placeholder="https://api.example.com/v1"
+              placeholder={providerBaseUrlPlaceholder(apiType || undefined)}
               onChange={(event) => {
                 setBaseUrl(event.target.value);
-                applyPreset(event.target.value);
+                resetProbe();
               }}
             />
           </label>
@@ -261,15 +256,31 @@ function Custom({
             apis={catalog?.supportedApis ?? []}
             value={apiType}
             change={(next) => {
-              apiTouched.current = true;
               setApiType(next);
               resetProbe();
             }}
           />
         </div>
+        {duplicate && (
+          <p className="field-error" role="alert">
+            {t("Provider ID is already in use.")}
+          </p>
+        )}
+        {(urlError || connectionNote?.warning) && (
+          <p className="field-error" role="alert">
+            {urlError ?? connectionNote?.text}
+          </p>
+        )}
         <div className="grid gap-1.5">
           <p className="font-medium">{t("API key")}</p>
-          <SecretInput value={key} change={setKey} placeholder={t("Optional")} />
+          <SecretInput
+            value={key}
+            change={(value) => {
+              setKey(value);
+              resetProbe();
+            }}
+            placeholder={t("Optional")}
+          />
         </div>
         <details className="provider-advanced">
           <summary>{t("Advanced options")}</summary>
@@ -282,7 +293,10 @@ function Custom({
               className="switch"
               name="authHeader"
               checked={authHeader}
-              onChange={(event) => setAuthHeader(event.target.checked)}
+              onChange={(event) => {
+                setAuthHeader(event.target.checked);
+                resetProbe();
+              }}
             />
           </label>
           <p className="font-medium">{t("Custom headers")}</p>
@@ -293,6 +307,11 @@ function Custom({
               resetProbe();
             }}
           />
+          {parsed.error && (
+            <p className="field-error" role="alert">
+              {parsed.error}
+            </p>
+          )}
         </details>
       </fieldset>
       <ErrorLine message={probe.error || action.error} />
@@ -301,19 +320,23 @@ function Custom({
         <button
           type="button"
           className="button"
-          disabled={!baseUrl.trim() || !apiType || action.busy || probe.busy}
+          disabled={!connection || busy}
           onClick={() => {
+            if (!connection) return;
             void probe.run(async () => {
               resetProbe();
-              setResult(await api.probeDraftProvider(connection()));
+              setResult(
+                await api.probeDraftProvider({ ...connection, apiKey: key.trim() || undefined }),
+              );
             });
           }}
         >
           <ScanSearch /> {t(probe.busy ? "Probing…" : "Probe draft")}
         </button>
-        <button type="submit" className="primary" disabled={!apiType || action.busy || probe.busy}>
+        <button type="submit" className="primary" disabled={!connection || busy || duplicate}>
           {t("Add provider")}
-          {selected.length > 0 && ` + ${t("{count} models", { count: selected.length })}`}
+          {selected.length > 0 &&
+            ` + ${selected.length === 1 ? t("1 model") : t("{count} models", { count: selected.length })}`}
         </button>
       </div>
     </form>

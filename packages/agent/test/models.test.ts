@@ -888,6 +888,34 @@ test("ModelRuntime.applyPreparedConfig reuses prepared providers without re-read
       radiusPrepared.providers.find((provider) => provider.id === "radius"),
     );
     assert.ok(runtime.resolveModel({ provider: "radius", modelId: "stored-radius" }));
+
+    const nextPrepared = prepareModelsConfig(
+      parseModelsConfig(
+        JSON.stringify({
+          providers: {
+            p2: {
+              baseUrl: "http://localhost:3/v1",
+              api: "openai-completions",
+              models: [{ id: "m2" }],
+            },
+          },
+        }),
+      ),
+      { env: {} },
+    );
+    const originalHydrate = runtime.hydrateStoredCatalogs.bind(runtime);
+    runtime.hydrateStoredCatalogs = async () => {
+      throw new Error("simulated hydration failure");
+    };
+    await assert.rejects(runtime.applyPreparedConfig(nextPrepared), /simulated hydration failure/);
+    assert.ok(runtime.resolveModel({ provider: "radius", modelId: "stored-radius" }));
+    assert.equal(runtime.resolveModel({ provider: "p2", modelId: "m2" }), undefined);
+    assert.equal(runtime.config(), radiusPrepared.config);
+    assert.equal(runtime.configDiagnostics(), radiusPrepared.diagnostics);
+    runtime.hydrateStoredCatalogs = originalHydrate;
+    await runtime.applyPreparedConfig(nextPrepared);
+    assert.ok(runtime.resolveModel({ provider: "p2", modelId: "m2" }));
+    assert.equal(runtime.config().providers.radius, undefined);
   });
 });
 
@@ -912,58 +940,6 @@ test("model edits share the runtime queue and environment without reloading the 
       parseModelsConfig(await readFile(join(dir, "models.json"), "utf8")),
       runtime.config(),
     );
-  });
-});
-
-test("ModelRuntime.applyPreparedConfig preserves previous state when catalog hydration fails", async () => {
-  await withTempDir(async (dir) => {
-    await writeFile(join(dir, "models.json"), JSON.stringify({ providers: {} }));
-    const runtime = await ModelRuntime.open({ dir, env: {} });
-    const firstPrepared = prepareModelsConfig(
-      parseModelsConfig(
-        JSON.stringify({
-          providers: {
-            p1: {
-              baseUrl: "http://localhost:1/v1",
-              api: "openai-completions",
-              models: [{ id: "m1" }],
-            },
-          },
-        }),
-      ),
-      { env: {} },
-    );
-    await runtime.applyPreparedConfig(firstPrepared);
-    const firstProvider = runtime.models().getProvider("p1");
-    assert.ok(firstProvider);
-
-    const nextPrepared = prepareModelsConfig(
-      parseModelsConfig(
-        JSON.stringify({
-          providers: {
-            p2: {
-              baseUrl: "http://localhost:2/v1",
-              api: "openai-completions",
-              models: [{ id: "m2" }],
-            },
-          },
-        }),
-      ),
-      { env: {} },
-    );
-    const originalHydrate = runtime.hydrateStoredCatalogs.bind(runtime);
-    runtime.hydrateStoredCatalogs = async () => {
-      throw new Error("simulated hydration failure");
-    };
-    await assert.rejects(runtime.applyPreparedConfig(nextPrepared), /simulated hydration failure/);
-    assert.equal(runtime.models().getProvider("p1"), firstProvider);
-    assert.deepEqual(Object.keys(runtime.config().providers), ["p1"]);
-    assert.deepEqual(runtime.configDiagnostics(), []);
-
-    runtime.hydrateStoredCatalogs = originalHydrate;
-    await runtime.applyPreparedConfig(nextPrepared);
-    assert.ok(runtime.resolveModel({ provider: "p2", modelId: "m2" }));
-    assert.equal(runtime.models().getProvider("p1"), undefined);
   });
 });
 

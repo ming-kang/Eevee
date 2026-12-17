@@ -9,7 +9,6 @@ import {
   compatFieldsForApi,
   computeBuiltinFieldDiffs,
   decodeThinkingLevelConfig,
-  describeConnectionUrl,
   getBuiltinProviderIds,
   getBuiltinProviderInfo,
   isBuiltinProviderId,
@@ -24,6 +23,7 @@ import {
   type AffectedModelRole,
   type BuiltinModelMatchRequest,
   type BuiltinModelMatchResponse,
+  describeProviderConnectionNote,
   type ListModelsResponse,
   type ListProvidersResponse,
   type ModelChoice,
@@ -37,8 +37,10 @@ import {
 } from "@eevee/protocol";
 import { readEngineSettings, readModelProfiles } from "./engine-config.ts";
 import {
+  hasLiteralApiKey,
   modelOrThrow,
   type ProviderDeps,
+  providerEndpoint,
   providerModels,
   providerOrThrow,
 } from "./engine-providers.ts";
@@ -209,21 +211,25 @@ export async function getProviderDetail(
   deps: ProviderDeps,
   providerId: string,
 ): Promise<ProviderDetailResponse> {
-  const provider = providerOrThrow(deps, providerId);
+  const provider = providerOrThrow(deps.models(), providerId);
   const summary = await summarizeProvider(deps, provider);
   const config = deps.runtime?.().config().providers[providerId];
   const available = new Set(
     (await deps.models().getAvailable(providerId)).map((model) => model.id),
   );
-  const models = providerModels(provider).map((model) =>
+  const rawModels = providerModels(provider);
+  const models = rawModels.map((model) =>
     toModelDetail(model, available.has(model.id), config, isBuiltinProviderId(providerId)),
   );
   const apiKeyRef =
     config?.apiKey !== undefined && /^[$!]/.test(config.apiKey) ? config.apiKey : undefined;
   const configHeaders = redactHeaders(config?.headers);
-  const connectionNote = describeConnectionUrl(config?.api, provider.baseUrl);
+  const endpoint = providerEndpoint(provider, config, rawModels);
+  const connectionNote = describeProviderConnectionNote(endpoint.baseUrl, endpoint.api);
   const detail: ProviderDetail = {
     ...summary,
+    ...endpoint,
+    canSignOut: summary.authSource === "auth.json" || hasLiteralApiKey(config),
     ...(config === undefined
       ? {}
       : {

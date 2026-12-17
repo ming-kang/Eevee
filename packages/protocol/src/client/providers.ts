@@ -3,6 +3,7 @@ import {
   type BuiltinModelMatchRequest,
   type BuiltinModelMatchResponse,
   BuiltinModelMatchResponseSchema,
+  type CreateProviderRequest,
   type DeleteProviderResponse,
   DeleteProviderResponseSchema,
   type ImportProviderModelsRequest,
@@ -181,7 +182,7 @@ export function createProvidersClient(transport: HttpTransport) {
     },
 
     createProvider(
-      input: UpsertProviderRequest,
+      input: CreateProviderRequest,
       signal?: AbortSignal,
     ): Promise<ProviderDetailResponse> {
       return transport.post("/providers", ProviderDetailResponseSchema, input, signal);

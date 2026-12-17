@@ -71,7 +71,11 @@ export function ProvidersTab() {
                 <span className="truncate">{provider.name}</span>
                 <span
                   className="settings-list-count"
-                  title={t("{count} models", { count: provider.modelCount })}
+                  title={
+                    provider.modelCount === 1
+                      ? t("1 model")
+                      : t("{count} models", { count: provider.modelCount })
+                  }
                 >
                   {provider.modelCount}
                 </span>
@@ -127,6 +131,7 @@ export function ProvidersTab() {
       {added && (
         <AddProvider
           catalog={catalog.data}
+          taken={new Set(providers.map(({ id }) => id))}
           close={() => setAdded(false)}
           added={(provider) => {
             invalidateModelCatalog();
@@ -239,7 +244,7 @@ function ProviderPane({
           <p>
             {t(
               provider.kind === "custom"
-                ? "Delete {provider}? This may affect assigned roles."
+                ? "Delete {provider} and its saved credentials? This may affect assigned roles."
                 : "Revert overrides for {provider}? This may affect assigned roles.",
               { provider: provider.name },
             )}

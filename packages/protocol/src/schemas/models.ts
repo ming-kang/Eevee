@@ -148,6 +148,8 @@ export const PartialModelCostSchema = obj({
 });
 export type PartialModelCostPayload = Static<typeof PartialModelCostSchema>;
 
+export const TokenCountSchema = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+
 const MODEL_COMMON_CONFIG_FIELDS = {
   name: opt(str({ minLength: 1 })),
   reasoning: opt(bool()),
@@ -155,8 +157,8 @@ const MODEL_COMMON_CONFIG_FIELDS = {
   input: opt(InputModalitiesSchema),
   inputLimits: opt(ModelInputLimitsSchema),
   promptCache: opt(ModelPromptCacheSchema),
-  contextWindow: opt(num({ exclusiveMinimum: 0 })),
-  maxTokens: opt(num({ exclusiveMinimum: 0 })),
+  contextWindow: opt(TokenCountSchema),
+  maxTokens: opt(TokenCountSchema),
   samplingParams: opt(SamplingParamsSchema),
   samplingParamsByThinkingLevel: opt(SamplingParamsByThinkingLevelSchema),
   headers: opt(map(str())),

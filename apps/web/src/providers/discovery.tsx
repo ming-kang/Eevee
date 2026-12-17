@@ -6,6 +6,10 @@ import { Empty, ErrorLine } from "../ui.tsx";
 
 export type DiscoveredModels = ImportProviderModelsRequest["models"];
 
+function importEntry({ exists: _exists, ...model }: ProbeProviderResponse["models"][number]) {
+  return model;
+}
+
 export function Discovery({
   result,
   selected,
@@ -17,7 +21,14 @@ export function Discovery({
 }) {
   const { t } = useI18n();
   const [search, setSearch] = useState("");
-  if (!result.ok) return <ErrorLine message={result.error ?? t("Could not discover models.")} />;
+  if (!result.ok) {
+    const message = result.error ?? t("Could not discover models.");
+    const detail =
+      result.catalogUrl && !message.includes(result.catalogUrl)
+        ? `${message} (${result.catalogUrl})`
+        : message;
+    return <ErrorLine message={detail} />;
+  }
   const query = search.trim().toLowerCase();
   const matches = result.models.filter(({ id, name }) =>
     `${id} ${name ?? ""}`.toLowerCase().includes(query),
@@ -48,7 +59,10 @@ export function Discovery({
             change(
               all
                 ? selected.filter(({ id }) => !shown.has(id))
-                : [...selected, ...selectable.filter(({ id }) => !selectedIds.has(id))],
+                : [
+                    ...selected,
+                    ...selectable.filter(({ id }) => !selectedIds.has(id)).map(importEntry),
+                  ],
             );
           }}
         >
@@ -69,7 +83,7 @@ export function Discovery({
               onChange={(event) =>
                 change(
                   event.target.checked
-                    ? [...selected, model]
+                    ? [...selected, importEntry(model)]
                     : selected.filter(({ id }) => id !== model.id),
                 )
               }

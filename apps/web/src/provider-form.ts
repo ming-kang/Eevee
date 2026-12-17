@@ -1,43 +1,79 @@
 import {
+  deepEqualJson,
+  type ProviderCatalogResponse,
   type ProviderDetail,
   type ProviderSummary,
   REDACTED_SECRET,
   type UpsertProviderRequest,
+  validateProviderBaseUrlCode,
 } from "@eevee/protocol";
 import { type Translate, translate } from "./i18n-core.ts";
 
-type ProviderFormSource = Pick<ProviderDetail, "name" | "baseUrl" | "api" | "config"> & {
-  models: readonly Pick<ProviderDetail["models"][number], "baseUrl" | "api">[];
+type ProviderFormSource = Pick<ProviderDetail, "kind" | "baseUrl" | "api" | "config">;
+
+type BuiltinCatalogEntry = Pick<ProviderCatalogResponse["providers"][number], "baseUrl" | "apis">;
+
+type ProviderFields = {
+  name: string;
+  baseUrl: string;
+  api: string;
+  authHeader: boolean | undefined;
+  headers: Record<string, string>;
+  compat: Record<string, unknown>;
 };
 
-export function providerFields(provider?: ProviderFormSource) {
-  return {
-    name: provider?.config?.name ?? provider?.name ?? "",
-    baseUrl: provider?.config?.baseUrl ?? provider?.baseUrl ?? "",
-    api: provider?.config?.api ?? provider?.api ?? "",
-  };
-}
-
-type Fields = ReturnType<typeof providerFields>;
-
-export function providerFieldPatch(fields: Fields, original?: Fields): UpsertProviderRequest {
-  const input: UpsertProviderRequest = {};
+export function providerConfigPatch(
+  fields: ProviderFields,
+  previous: ProviderDetail["config"],
+): UpsertProviderRequest {
+  const patch: UpsertProviderRequest = {};
   for (const field of ["name", "baseUrl", "api"] as const) {
     const value = fields[field].trim();
-    if (value !== original?.[field].trim()) input[field] = value || null;
+    if (value !== (previous?.[field] ?? "").trim()) patch[field] = value || null;
   }
-  return input;
+  if (fields.authHeader !== previous?.authHeader) patch.authHeader = fields.authHeader ?? null;
+  if (!deepEqualJson(fields.headers, previous?.headers ?? {})) {
+    patch.headers = Object.keys(fields.headers).length ? fields.headers : null;
+  }
+  if (!deepEqualJson(fields.compat, previous?.compat ?? {})) {
+    patch.compat = Object.keys(fields.compat).length ? fields.compat : null;
+  }
+  return patch;
 }
 
-export function connectionDefaults(provider: ProviderFormSource) {
-  const uniform = (field: "baseUrl" | "api") => {
-    const value = provider.models[0]?.[field];
-    return (
-      provider[field] ??
-      (value && provider.models.every((model) => model[field] === value) ? value : undefined)
-    );
+export function providerBaseUrlError(
+  raw: string,
+  required: boolean,
+  t: Translate = translate.bind(undefined, "en"),
+): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return required ? t("Base URL is required.") : undefined;
+  switch (validateProviderBaseUrlCode(trimmed)) {
+    case undefined:
+      return undefined;
+    case "protocol":
+      return t("Base URL must use http:// or https://.");
+    case "credentials":
+      return t("Base URL must not contain credentials.");
+    case "query_or_fragment":
+      return t("Base URL must not contain a query string or fragment.");
+    default:
+      return t("Enter a valid base URL.");
+  }
+}
+
+export function connectionDefaults(provider: ProviderFormSource, builtin?: BuiltinCatalogEntry) {
+  if (provider.kind === "custom") return { baseUrl: undefined, api: undefined };
+  return {
+    baseUrl:
+      builtin?.baseUrl ?? (provider.config?.baseUrl === undefined ? provider.baseUrl : undefined),
+    api:
+      builtin?.apis.length === 1
+        ? builtin.apis[0]
+        : provider.config?.api === undefined
+          ? provider.api
+          : undefined,
   };
-  return { baseUrl: uniform("baseUrl"), api: uniform("api") };
 }
 
 export function credentialSource(provider: Pick<ProviderDetail, "authSource" | "config">) {
@@ -66,8 +102,13 @@ export function headerRows(headers?: Record<string, string>): HeaderRow[] {
 export function headerValues(
   rows: HeaderRow[],
   t: Translate = translate.bind(undefined, "en"),
-  preservedRedacted?: ReadonlySet<string>,
+  previous?: Readonly<Record<string, string>>,
 ) {
+  const preservedRedacted = new Set(
+    Object.entries(previous ?? {})
+      .filter(([, value]) => value === REDACTED_SECRET)
+      .map(([key]) => key.toLowerCase()),
+  );
   const entries = new Map<string, string>();
   const usedNames = new Set<string>();
   for (const { name, value } of rows) {
@@ -78,12 +119,24 @@ export function headerValues(
       throw new Error(t("Enter a valid HTTP header name."));
     if (usedNames.has(key.toLowerCase()))
       throw new Error(t("Duplicate HTTP header: {name}", { name: key }));
-    if (trimmed === REDACTED_SECRET && !preservedRedacted?.has(key.toLowerCase()))
+    if (trimmed === REDACTED_SECRET && !preservedRedacted.has(key.toLowerCase()))
       throw new Error(t("Enter the real value for header {name}.", { name: key }));
     usedNames.add(key.toLowerCase());
     entries.set(key, trimmed);
   }
   return Object.fromEntries(entries);
+}
+
+export function parseHeaders(
+  rows: HeaderRow[],
+  t: Translate,
+  previous?: Readonly<Record<string, string>>,
+) {
+  try {
+    return { headers: headerValues(rows, t, previous) };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 export function jsonText(value: Readonly<Record<string, unknown>> | undefined): string {

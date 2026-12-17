@@ -6,16 +6,8 @@ import {
   getBuiltinProviders,
 } from "@earendil-works/pi-ai/providers/all";
 import { CompatSchemasByApi } from "@earendil-works/pi-ai/providers/compat-schema";
-import {
-  providerBaseUrlPlaceholder as baseUrlPlaceholder,
-  type ConnectionNote,
-  describeProviderConnectionNote,
-  validateProviderBaseUrl as validateBaseUrl,
-} from "@eevee/protocol";
 import type { ModelEntryConfig, ModelOverrideConfig } from "./model-config.ts";
 import { CHAT_API_STREAMS } from "./provider-composer.ts";
-
-export { baseUrlPlaceholder, validateBaseUrl };
 
 export const SUPPORTED_CHAT_APIS: readonly KnownApi[] = Object.freeze(
   Object.keys(CHAT_API_STREAMS) as KnownApi[],
@@ -104,13 +96,6 @@ export function getBuiltinProviderInfo(id: string): BuiltinProviderInfo | undefi
   };
   cachedBuiltinProviderInfo.set(id, info);
   return info;
-}
-
-export function describeConnectionUrl(
-  api: string | undefined,
-  baseUrl: string | undefined,
-): ConnectionNote | undefined {
-  return describeProviderConnectionNote(baseUrl, api);
 }
 
 export type CompatFieldInfo = {

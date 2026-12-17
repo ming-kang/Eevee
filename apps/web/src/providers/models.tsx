@@ -12,6 +12,7 @@ import { useI18n } from "../i18n.tsx";
 import { showToast } from "../toast.tsx";
 import { Dialog, Empty, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
+import { ApiSelect } from "./fields.tsx";
 import { ModelEditor } from "./model-editor.tsx";
 import { formatContextWindow } from "./model-form.ts";
 
@@ -19,21 +20,25 @@ type Change = (provider: ProviderDetail, roles?: AffectedModelReference[]) => vo
 
 function ProbeModels({
   provider,
+  apis,
   close,
   change,
 }: {
   provider: ProviderDetail;
+  apis: string[];
   close: () => void;
   change: Change;
 }) {
   const { t } = useI18n();
   const [revision, setRevision] = useState(0);
+  const [apiType, setApiType] = useState("");
+  const ready = !!(provider.api || apiType);
   const [selected, setSelected] = useState<DiscoveredModels>([]);
   const load = useCallback(
-    (signal: AbortSignal) => api.probeProvider(provider.id, {}, signal),
-    [provider.id],
+    (signal: AbortSignal) => api.probeProvider(provider.id, { api: apiType || undefined }, signal),
+    [provider.id, apiType],
   );
-  const { data, error } = useQuery(load, revision);
+  const { data, error } = useQuery(load, revision, ready);
   const action = useAction();
   return (
     <Dialog title={t("Probe & import models")} className="provider-modal" onClose={close}>
@@ -52,7 +57,18 @@ function ProbeModels({
             <ScanSearch /> {t("Probe again")}
           </button>
         </div>
-        {!data && !error && <Empty>{t("Discovering models…")}</Empty>}
+        {!provider.api && (
+          <ApiSelect
+            apis={apis}
+            value={apiType}
+            change={(next) => {
+              setApiType(next);
+              setSelected([]);
+              action.clear();
+            }}
+          />
+        )}
+        {ready && !data && !error && <Empty>{t("Discovering models…")}</Empty>}
         <ErrorLine message={error || action.error} />
         {data && <Discovery result={data} selected={selected} change={setSelected} />}
         <div className="settings-actions">
@@ -65,18 +81,10 @@ function ProbeModels({
             disabled={!selected.length || action.busy}
             onClick={() =>
               void action.run(async () => {
-                const models = selected.map(
-                  ({ id, name, contextWindow, maxTokens, input, reasoning }) => ({
-                    id,
-                    name,
-                    contextWindow,
-                    maxTokens,
-                    input,
-                    reasoning,
-                  }),
-                );
                 const { provider: updated } = await api.importProviderModels(provider.id, {
-                  models,
+                  models: apiType
+                    ? selected.map((model) => ({ ...model, api: apiType }))
+                    : selected,
                 });
                 invalidateModelCatalog();
                 change(updated);
@@ -85,9 +93,11 @@ function ProbeModels({
               })
             }
           >
-            {selected.length > 0
-              ? t("Import {count} models", { count: selected.length })
-              : t("Import models")}
+            {selected.length === 1
+              ? t("Import 1 model")
+              : selected.length > 0
+                ? t("Import {count} models", { count: selected.length })
+                : t("Import models")}
           </button>
         </div>
       </div>
@@ -226,7 +236,14 @@ export function ProviderModels({
           }}
         />
       )}
-      {probe && <ProbeModels provider={provider} change={change} close={() => setProbe(false)} />}
+      {probe && (
+        <ProbeModels
+          provider={provider}
+          apis={catalog?.supportedApis ?? [...new Set(provider.models.map((model) => model.api))]}
+          change={change}
+          close={() => setProbe(false)}
+        />
+      )}
     </section>
   );
 }

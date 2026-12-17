@@ -1,15 +1,12 @@
 export { AuthStorage } from "./auth-storage.ts";
 export {
-  baseUrlPlaceholder,
   compatFieldsForApi,
   computeBuiltinFieldDiffs,
-  describeConnectionUrl,
   getBuiltinProviderIds,
   getBuiltinProviderInfo,
   isBuiltinProviderId,
   matchBuiltinModels,
   SUPPORTED_CHAT_APIS,
-  validateBaseUrl,
 } from "./catalog.ts";
 export {
   type ModelEntryConfig,
@@ -34,7 +31,7 @@ export {
   upsertProviderConfig,
   writeModelsJsonFile,
 } from "./models-json-store.ts";
-export { modelCatalogUrl, probeProviderModels } from "./probe.ts";
+export { probeProviderModels } from "./probe.ts";
 export {
   type ComposeEnvironment,
   resolveProviderAuthHeaders,

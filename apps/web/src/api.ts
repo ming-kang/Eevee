@@ -317,6 +317,7 @@ export function useStream<T>(
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const clear = useCallback(() => setError(""), []);
   const run = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -328,5 +329,5 @@ export function useAction() {
       setBusy(false);
     }
   }, []);
-  return { busy, error, run };
+  return { busy, error, clear, run };
 }

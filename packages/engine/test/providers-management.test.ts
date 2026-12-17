@@ -102,6 +102,22 @@ test("custom provider HTTP CRUD redacts secrets, round-trips thinking levels, an
   assert.equal(listed.models[0]?.isCustom, true);
 
   await assert.rejects(client.updateProvider("custom", { api: "unsupported-api" }), apiError(400));
+  await assert.rejects(
+    client.createProviderModel("custom", { id: "bad-url", baseUrl: "file:///tmp/x" }),
+    apiError(400),
+  );
+  await assert.rejects(
+    client.updateProviderModel("custom", "vendor/model", { contextWindow: 0 }),
+    apiError(400),
+  );
+  await assert.rejects(
+    client.updateProviderModel("custom", "vendor/model", { contextWindow: 1.5 }),
+    apiError(400),
+  );
+  await assert.rejects(
+    client.importProviderModels("custom", { models: [{ id: "fraction", maxTokens: 2.5 }] }),
+    apiError(400),
+  );
   assert.equal(
     (await client.deleteProviderModel("custom", "vendor/model")).provider.models.length,
     0,
@@ -138,9 +154,44 @@ test("builtin model overrides and builtin matching are manageable without replac
   assert.equal((await client.getProviderDetail(providerId)).provider.config, undefined);
 });
 
+test("catalog discovery and import share unambiguous model endpoints and never pick a random host", async () => {
+  const { client } = shared;
+  const baseUrl = "https://catalog.test";
+  const api = "anthropic-messages";
+  const id = "model-endpoints";
+  const created = await client.createProvider({ id, models: [{ id: "one", baseUrl, api }] });
+  assert.equal(created.provider.connectionNote?.text, `${baseUrl}/v1/models`);
+  assert.equal(created.provider.api, api);
+  assert.equal(created.provider.baseUrl, baseUrl);
+  assert.equal(created.provider.config?.api, undefined);
+  const { provider } = await client.importProviderModels(id, { models: [{ id: "two" }] });
+  assert.equal(provider.models[1]?.baseUrl, baseUrl);
+  assert.equal(provider.models[1]?.api, api);
+  const mixed = await client.updateProviderModel(id, "two", { api: "openai-completions" });
+  assert.equal(mixed.provider.api, undefined);
+  const added = await client.importProviderModels(id, { models: [{ id: "three", api }] });
+  assert.equal(added.provider.models.at(-1)?.api, api);
+  await client.updateProviderModel(id, "two", { baseUrl: "https://other.test" });
+  assert.equal((await client.getProviderDetail(id)).provider.connectionNote, undefined);
+  const result = await client.probeProvider(id);
+  assert.equal(result.ok, false);
+  assert.equal(result.catalogUrl, undefined);
+  await client.deleteProvider(id);
+});
+
+test("invalid draft URLs are rejected without echoing credentials", async () => {
+  const probe = await shared.client.probeDraftProvider({
+    baseUrl: "https://user:private@host.test",
+  });
+  assert.equal(probe.ok, false);
+  assert.match(probe.error ?? "", /credentials/);
+  assert.equal(probe.catalogUrl, undefined);
+  assert.equal(JSON.stringify(probe).includes("private"), false);
+});
+
 test("saved-provider probe, atomic model import, and smoke test work against an OpenAI-compatible stub", async () => {
   const { client } = shared;
-  const requests: { url: string; authorization: string | null }[] = [];
+  const requests: { url: string; headers: Record<string, string | string[] | undefined> }[] = [];
   const chunk = (content: string, finish: string | null, usage?: unknown) =>
     `data: ${JSON.stringify({
       id: "chatcmpl-test",
@@ -151,7 +202,7 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
       ...(usage === undefined ? {} : { usage }),
     })}\n\n`;
   const stub = createServer((req, res) => {
-    requests.push({ url: req.url ?? "", authorization: req.headers.authorization ?? null });
+    requests.push({ url: req.url ?? "", headers: req.headers });
     if (req.url === "/v1/models") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(
@@ -187,6 +238,7 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
       baseUrl: `${baseUrl}/v1`,
       api: "openai-completions",
       apiKey: "sk-stub",
+      headers: { "X-Saved": "keep" },
       models: [{ id: "existing" }],
     });
     const probed = await client.probeProvider("stub");
@@ -194,6 +246,10 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
     assert.equal(probed.catalogUrl, `${baseUrl}/v1/models`);
     assert.equal(probed.models.find((m) => m.id === "existing")?.exists, true);
     assert.equal(probed.models.find((m) => m.id === "vendor/model")?.exists, false);
+    assert.equal(requests.at(-1)?.headers["x-saved"], "keep");
+
+    await client.probeProvider("stub", { headers: {} });
+    assert.equal(requests.at(-1)?.headers["x-saved"], undefined);
 
     const imported = await client.importProviderModels("stub", {
       models: [
@@ -214,7 +270,48 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
     assert.equal(smoke.replyPreview, "OK");
     assert.equal(smoke.usage?.totalTokens, 5);
     assert.ok(requests.some((r) => r.url === "/v1/chat/completions"));
-    assert.ok(requests.every((r) => r.authorization === "Bearer sk-stub"));
+    assert.ok(requests.every((r) => r.headers.authorization === "Bearer sk-stub"));
+
+    const multi = await client.createProvider({
+      id: "stub-anthropic",
+      baseUrl,
+      apiKey: "sk-ant",
+      models: [
+        { id: "m1", api: "anthropic-messages" },
+        { id: "m2", api: "anthropic-messages" },
+      ],
+    });
+    assert.equal(multi.provider.connectionNote?.text, `${baseUrl}/v1/models`);
+    const antProbe = await client.probeProvider("stub-anthropic");
+    assert.equal(antProbe.ok, true, antProbe.error);
+    assert.equal(antProbe.catalogUrl, `${baseUrl}/v1/models`);
+    assert.equal(requests.at(-1)?.headers["x-api-key"], "sk-ant");
+    assert.equal(requests.at(-1)?.headers["anthropic-version"], "2023-06-01");
+    const extra = await client.importProviderModels("stub-anthropic", {
+      models: [{ id: "vendor/model" }],
+    });
+    assert.equal(extra.provider.models.at(-1)?.api, "anthropic-messages");
+    await client.updateProvider("stub-anthropic", {
+      authHeader: true,
+      headers: { "X-Saved": "tag", "X-Token": "test-token" },
+    });
+    const redacted = await client.probeProvider("stub-anthropic", {
+      headers: { "x-token": REDACTED_SECRET },
+    });
+    assert.equal(redacted.ok, true, redacted.error);
+    assert.equal(requests.at(-1)?.headers["x-saved"], undefined);
+    assert.equal(requests.at(-1)?.headers["x-token"], "test-token");
+    assert.equal(requests.at(-1)?.headers.authorization, "Bearer sk-ant");
+    const explicit = await client.probeProvider("stub-anthropic", {
+      headers: {},
+      authHeader: false,
+    });
+    assert.equal(explicit.ok, true, explicit.error);
+    assert.equal(requests.at(-1)?.headers["x-api-key"], "sk-ant");
+    assert.equal(requests.at(-1)?.headers.authorization, undefined);
+    const moved = await client.updateProvider("stub-anthropic", { baseUrl: `${baseUrl}/proxy` });
+    assert.equal(moved.provider.models.at(-1)?.baseUrl, `${baseUrl}/proxy`);
+    await client.deleteProvider("stub-anthropic");
   } finally {
     await new Promise<void>((resolve, reject) =>
       stub.close((error) => (error ? reject(error) : resolve())),

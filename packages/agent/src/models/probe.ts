@@ -1,10 +1,8 @@
 import type { ModelAuth, ModelInputModality } from "@earendil-works/pi-ai";
-import { modelCatalogUrl } from "@eevee/protocol";
+import { modelCatalogUrl, validateProviderBaseUrl } from "@eevee/protocol";
 import { errorMessage, isRecord } from "../shared/guards.ts";
 import { AUTH_HEADERS } from "./auth-headers.ts";
 import { extractAuthSecrets, redactSecrets, withAbortTimeout } from "./sanitize.ts";
-
-export { modelCatalogUrl };
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -133,33 +131,61 @@ async function readBoundedBody(
   return { text: new TextDecoder().decode(bytes), truncated };
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-function modelInput(entry: Record<string, unknown>): readonly ModelInputModality[] | undefined {
-  const capabilities = entry.capabilities as Record<string, unknown> | undefined;
-  const value = entry.input ?? entry.input_modalities ?? capabilities?.input;
-  if (!Array.isArray(value)) return undefined;
-  const input = value.filter(
-    (modality): modality is ModelInputModality => modality === "text" || modality === "image",
-  );
-  return input.length > 0 ? [...new Set(input)] : undefined;
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-function modelReasoning(entry: Record<string, unknown>): boolean | undefined {
-  if (typeof entry.reasoning === "boolean") return entry.reasoning;
-  const capabilities = entry.capabilities as Record<string, unknown> | undefined;
-  if (typeof capabilities?.reasoning === "boolean") return capabilities.reasoning;
-  if (Array.isArray(entry.supported_features)) {
-    return entry.supported_features.some(
-      (feature) => feature === "reasoning" || feature === "thinking",
-    );
-  }
-  return undefined;
+function parseModel(entry: Record<string, unknown>, google: boolean): ProbedModel | undefined {
+  const methods = entry.supportedGenerationMethods;
+  if (google && Array.isArray(methods) && !methods.includes("generateContent")) return undefined;
+
+  const explicitId = text(entry.id);
+  const name = text(entry.name);
+  const id = explicitId ?? (google ? name?.replace(/^models\//, "") : undefined);
+  if (!id) return undefined;
+  const displayName = text(entry.displayName) ?? text(entry.display_name) ?? (explicitId && name);
+  const contextWindow =
+    tokenCount(entry.contextWindow) ??
+    tokenCount(entry.context_window) ??
+    tokenCount(entry.context_length) ??
+    tokenCount(entry.inputTokenLimit);
+  const maxTokens =
+    tokenCount(entry.maxTokens) ??
+    tokenCount(entry.max_output_tokens) ??
+    tokenCount(entry.max_tokens) ??
+    tokenCount(entry.outputTokenLimit);
+  const capabilities = isRecord(entry.capabilities) ? entry.capabilities : undefined;
+  const modalities = entry.input ?? entry.input_modalities ?? capabilities?.input;
+  const input = Array.isArray(modalities)
+    ? modalities.filter(
+        (value): value is ModelInputModality => value === "text" || value === "image",
+      )
+    : [];
+  const reasoning =
+    [entry.reasoning, entry.thinking, capabilities?.reasoning].find(
+      (value) => typeof value === "boolean",
+    ) ??
+    (Array.isArray(entry.supported_features)
+      ? entry.supported_features.some(
+          (feature) => feature === "reasoning" || feature === "thinking",
+        )
+      : undefined);
+
+  return {
+    id,
+    ...(displayName && { name: displayName }),
+    ...(contextWindow && { contextWindow }),
+    ...(maxTokens && { maxTokens }),
+    ...(input.length > 0 && { input: [...new Set(input)] }),
+    ...(reasoning !== undefined && { reasoning }),
+  };
 }
 
-function parseModels(payload: unknown): readonly ProbedModel[] {
+function parsePage(payload: unknown, api: string | undefined) {
   if (!isRecord(payload)) {
     throw new Error("Model catalog response must be a JSON object");
   }
@@ -167,36 +193,29 @@ function parseModels(payload: unknown): readonly ProbedModel[] {
   if (!Array.isArray(entries)) {
     throw new Error("Model catalog response has no data[] or models[] array");
   }
+  const google =
+    api === "google-generative-ai" ||
+    (api === undefined &&
+      entries === payload.models &&
+      entries.some((entry) => isRecord(entry) && text(entry.name)?.startsWith("models/")));
   const models: ProbedModel[] = [];
-  for (const value of entries) {
-    if (!isRecord(value)) continue;
-    if (typeof value.id !== "string" || value.id.length === 0) continue;
-    const name =
-      typeof value.name === "string"
-        ? value.name
-        : typeof value.display_name === "string"
-          ? value.display_name
-          : undefined;
-    const contextWindow =
-      finiteNumber(value.contextWindow) ??
-      finiteNumber(value.context_window) ??
-      finiteNumber(value.context_length);
-    const maxTokens =
-      finiteNumber(value.maxTokens) ??
-      finiteNumber(value.max_output_tokens) ??
-      finiteNumber(value.max_tokens);
-    const input = modelInput(value);
-    const reasoning = modelReasoning(value);
-    models.push({
-      id: value.id,
-      ...(name ? { name } : {}),
-      ...(contextWindow ? { contextWindow } : {}),
-      ...(maxTokens ? { maxTokens } : {}),
-      ...(input ? { input } : {}),
-      ...(reasoning !== undefined ? { reasoning } : {}),
-    });
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue;
+    const model = parseModel(entry, google);
+    if (model) models.push(model);
   }
-  return models;
+  let next: [string, string] | undefined;
+  if (google && typeof payload.nextPageToken === "string" && payload.nextPageToken) {
+    next = ["pageToken", payload.nextPageToken];
+  } else if (
+    (api === undefined || api === "anthropic-messages") &&
+    payload.has_more === true &&
+    typeof payload.last_id === "string" &&
+    payload.last_id
+  ) {
+    next = ["after_id", payload.last_id];
+  }
+  return { models, next };
 }
 
 function fallbackUrl(url: URL): URL {
@@ -208,13 +227,9 @@ function fallbackUrl(url: URL): URL {
 export async function probeProviderModels(
   options: ProbeProviderModelsOptions,
 ): Promise<ProviderProbeResult> {
-  let base: URL;
-  try {
-    base = new URL(options.baseUrl);
-    if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error();
-  } catch {
-    throw new Error("Provider probe requires an absolute HTTP(S) base URL");
-  }
+  const error = validateProviderBaseUrl(options.baseUrl);
+  if (error) throw new Error(error);
+  const base = new URL(options.baseUrl);
 
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -222,7 +237,8 @@ export async function probeProviderModels(
 
   return withAbortTimeout(timeoutMs, options.signal, async ({ signal, timedOut }) => {
     try {
-      let current = modelCatalogUrl(base, options.api);
+      let catalog = modelCatalogUrl(base, options.api);
+      let current = catalog;
       let bearerFallback = false;
       let pageCount = 0;
       let truncated = false;
@@ -243,22 +259,26 @@ export async function probeProviderModels(
             page === 0 &&
             [401, 403, 404].includes(response.status);
           if (canFallback) {
-            current = fallbackUrl(current);
+            catalog = fallbackUrl(catalog);
+            current = catalog;
             bearerFallback = true;
             page--;
             continue;
           }
+          const detail = body.text.trim();
+          const suffix = detail
+            ? `: ${detail.slice(0, MAX_ERROR_BYTES)}${body.truncated ? "…" : ""}`
+            : "";
           throw new Error(
-            `Provider probe failed (${response.status}): ${body.text.slice(0, MAX_ERROR_BYTES)}${body.truncated ? "…" : ""}`,
+            `Provider probe failed (${response.status}) at ${catalog.toString()}${suffix}`,
           );
         }
 
         const body = await readBoundedBody(response, MAX_BODY_BYTES, signal);
         if (body.truncated) throw new Error("Provider model catalog exceeded 8 MiB");
-        const payload: unknown = JSON.parse(body.text);
-        const parsed = parseModels(payload);
+        const parsed = parsePage(JSON.parse(body.text), options.api);
         pageCount++;
-        for (const model of parsed) {
+        for (const model of parsed.models) {
           if (seen.has(model.id)) continue;
           seen.add(model.id);
           models.push(model);
@@ -269,19 +289,16 @@ export async function probeProviderModels(
           break;
         }
 
-        const record = payload as Record<string, unknown>;
-        const canPaginate =
-          (options.api === undefined || options.api === "anthropic-messages") && !bearerFallback;
-        if (!canPaginate || record.has_more !== true || typeof record.last_id !== "string") break;
+        if (!parsed.next || bearerFallback) break;
         if (page + 1 === MAX_PAGES) {
           truncated = true;
           break;
         }
-        current = new URL(current);
-        current.searchParams.set("after_id", record.last_id);
+        current = new URL(catalog);
+        current.searchParams.set(...parsed.next);
       }
 
-      return { models, url: current.toString(), pageCount, truncated };
+      return { models, url: catalog.toString(), pageCount, truncated };
     } catch (error) {
       if (timedOut()) {
         throw new Error(

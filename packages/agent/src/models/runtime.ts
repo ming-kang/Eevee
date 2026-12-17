@@ -6,6 +6,7 @@ import {
   type ClientIdentity,
   createModels,
   type Model,
+  type ModelAuth,
   type Models,
   type ModelsRefreshResult,
   type MutableModels,
@@ -20,11 +21,13 @@ import { AuthStorage } from "./auth-storage.ts";
 import {
   type LenientModelsConfigParseResult,
   type ModelsConfig,
+  type ProviderConfig,
   parseModelsConfig,
   parseModelsConfigLenient,
 } from "./model-config.ts";
 import { type ModelsMutation, mutateModelsJson } from "./models-json-store.ts";
 import { FileModelsStore } from "./models-store.ts";
+import { withConfigHeaders } from "./provider-auth.ts";
 import { type PreparedModelsConfig, prepareModelsConfig } from "./provider-composer.ts";
 
 const AUTH_FILE = "auth.json";
@@ -39,6 +42,8 @@ type ModelRuntimeOptions = {
   readonly identity?: ClientIdentity;
   readonly strict?: boolean;
 };
+
+type CredentialChange = (models: Models) => Promise<void>;
 
 type ProviderAuthSummary = {
   readonly configured: boolean;
@@ -169,12 +174,12 @@ export class ModelRuntime {
     });
   }
 
-  editConfig<T>(edit: ModelsMutation<T>): Promise<T> {
+  editConfig<T>(edit: ModelsMutation<T>, changeCredential?: CredentialChange): Promise<T> {
     return this.#serialize(async () => {
-      const { prepared, value } = await mutateModelsJson(join(this.dir, MODELS_FILE), edit, {
+      const { value } = await mutateModelsJson(join(this.dir, MODELS_FILE), edit, {
         env: this.#env,
+        apply: (prepared) => this.#install(prepared, changeCredential),
       });
-      await this.#install(prepared);
       return value;
     });
   }
@@ -183,9 +188,13 @@ export class ModelRuntime {
     return this.#serialize(() => this.#install(prepared));
   }
 
-  async #install(prepared: PreparedModelsConfig): Promise<void> {
+  async #install(
+    prepared: PreparedModelsConfig,
+    changeCredential?: CredentialChange,
+  ): Promise<void> {
     const models = this.buildModels(prepared.providers);
     await this.hydrateStoredCatalogs(models);
+    await changeCredential?.(models);
     this.#config = prepared.config;
     this.#models = models;
     this.#diagnostics = prepared.diagnostics;
@@ -193,6 +202,25 @@ export class ModelRuntime {
 
   async hydrateStoredCatalogs(models = this.#models): Promise<ModelsRefreshResult> {
     return models.refresh({ allowNetwork: false });
+  }
+
+  async getProbeAuth(
+    providerId: string,
+    draft: Pick<ProviderConfig, "apiKey" | "headers" | "authHeader">,
+    signal?: AbortSignal,
+  ): Promise<ModelAuth> {
+    const { apiKey, ...overrides } = draft;
+    const config = { ...this.#config.providers[providerId], ...overrides };
+    let models = this.#models;
+    if (overrides.headers !== undefined || overrides.authHeader !== undefined) {
+      const prepared = prepareModelsConfig(
+        { providers: { [providerId]: config } },
+        { env: this.#env },
+      );
+      models = this.buildModels(prepared.providers);
+    }
+    const result = await models.getAuth(providerId, { apiKey, signal });
+    return result?.auth ?? withConfigHeaders({ apiKey }, config, this.#env);
   }
 
   async getAuthSummary(providerId: string): Promise<ProviderAuthSummary> {

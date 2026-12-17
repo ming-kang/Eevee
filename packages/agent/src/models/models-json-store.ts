@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   applyEdits,
@@ -174,14 +174,25 @@ async function commitModelsJson<T>(
     readonly nextText?: string;
     readonly existingRawText?: string;
   }>,
+  apply?: (result: T) => Promise<void>,
 ): Promise<T> {
   return withFileLock(filePath, async () => {
     const { result, nextText, existingRawText } = await build();
-    if (nextText === undefined) return result;
+    if (nextText === undefined) {
+      await apply?.(result);
+      return result;
+    }
     if (existingRawText !== undefined && !(await backupExists(filePath))) {
       await writeFileAtomic(`${filePath}.bak`, existingRawText, 0o600);
     }
     await writeFileAtomic(filePath, nextText, 0o600);
+    try {
+      await apply?.(result);
+    } catch (error) {
+      if (existingRawText === undefined) await rm(filePath, { force: true });
+      else await writeFileAtomic(filePath, existingRawText, 0o600);
+      throw error;
+    }
     return result;
   });
 }
@@ -191,44 +202,51 @@ export type ModelsMutation<T = void> = (draft: MutableModelsConfig) => T;
 export async function mutateModelsJson<T>(
   filePath: string,
   mutator: ModelsMutation<T>,
-  options?: ComposeOptions,
+  options?: ComposeOptions & { apply?: (prepared: PreparedModelsConfig) => Promise<void> },
 ): Promise<{ prepared: PreparedModelsConfig; value: T }> {
-  return commitModelsJson(filePath, async () => {
-    const document = await readModelsJsonDocument(filePath);
-    const draft = structuredClone(document.config) as MutableModelsConfig;
-    const value = mutator(draft);
-    pruneDraft(draft);
-    const candidate = parseModelsConfigValue(draft);
-    const result = { prepared: prepareModelsConfig(candidate, options), value };
-    if (isDeepStrictEqual(document.config, candidate)) return { result };
+  return commitModelsJson(
+    filePath,
+    async () => {
+      const document = await readModelsJsonDocument(filePath);
+      const draft = structuredClone(document.config) as MutableModelsConfig;
+      const value = mutator(draft);
+      pruneDraft(draft);
+      const candidate = parseModelsConfigValue(draft);
+      const result = { prepared: prepareModelsConfig(candidate, options), value };
+      if (isDeepStrictEqual(document.config, candidate)) return { result };
 
-    let nextText: string;
-    if (!document.exists || document.rawText.trim().length === 0) {
-      const compact = JSON.stringify(candidate);
-      const options = { insertSpaces: true, tabSize: 2, eol: "\n" };
-      nextText = `${applyEdits(compact, format(compact, undefined, options))}\n`;
-    } else {
-      const bom = document.rawText.charCodeAt(0) === 0xfeff ? "\ufeff" : "";
-      const body = bom ? document.rawText.slice(1) : document.rawText;
-      nextText = bom + applyMinimalEdits(body, document.config, candidate, formattingOptions(body));
-    }
+      let nextText: string;
+      if (!document.exists || document.rawText.trim().length === 0) {
+        const compact = JSON.stringify(candidate);
+        const options = { insertSpaces: true, tabSize: 2, eol: "\n" };
+        nextText = `${applyEdits(compact, format(compact, undefined, options))}\n`;
+      } else {
+        const bom = document.rawText.charCodeAt(0) === 0xfeff ? "\ufeff" : "";
+        const body = bom ? document.rawText.slice(1) : document.rawText;
+        nextText =
+          bom + applyMinimalEdits(body, document.config, candidate, formattingOptions(body));
+      }
 
-    const parseErrors: ParseError[] = [];
-    const tree = parseTree(
-      nextText.charCodeAt(0) === 0xfeff ? nextText.slice(1) : nextText,
-      parseErrors,
-      { allowTrailingComma: true },
-    );
-    if (!tree || parseErrors.length > 0 || !findNodeAtLocation(tree, ["providers"])) {
-      throw new Error("Refusing to write models.json: generated document has no providers object");
-    }
+      const parseErrors: ParseError[] = [];
+      const tree = parseTree(
+        nextText.charCodeAt(0) === 0xfeff ? nextText.slice(1) : nextText,
+        parseErrors,
+        { allowTrailingComma: true },
+      );
+      if (!tree || parseErrors.length > 0 || !findNodeAtLocation(tree, ["providers"])) {
+        throw new Error(
+          "Refusing to write models.json: generated document has no providers object",
+        );
+      }
 
-    return {
-      result,
-      nextText,
-      existingRawText: document.exists ? document.rawText : undefined,
-    };
-  });
+      return {
+        result,
+        nextText,
+        existingRawText: document.exists ? document.rawText : undefined,
+      };
+    },
+    async ({ prepared }) => options?.apply?.(prepared),
+  );
 }
 
 export async function writeModelsJsonFile(

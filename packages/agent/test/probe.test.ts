@@ -9,13 +9,9 @@ import {
   type ModelsSimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import {
-  baseUrlPlaceholder,
   computeBuiltinFieldDiffs,
-  describeConnectionUrl,
-  modelCatalogUrl,
   probeProviderModels,
   runModelSmokeTest,
-  validateBaseUrl,
 } from "../src/models/index.ts";
 
 function response(payload: unknown, status = 200): Response {
@@ -40,24 +36,7 @@ function model(id: string, provider = "local", api = "openai-completions"): Mode
   };
 }
 
-test("modelCatalogUrl and connection previews handle Anthropic and doubled /v1", () => {
-  assert.equal(
-    modelCatalogUrl(new URL("https://api.anthropic.com"), "anthropic-messages").toString(),
-    "https://api.anthropic.com/v1/models",
-  );
-  assert.equal(
-    modelCatalogUrl(new URL("https://gateway.test/v1/"), "openai-completions").toString(),
-    "https://gateway.test/v1/models",
-  );
-  assert.deepEqual(describeConnectionUrl("openai-completions", "https://x.test/v1/v1"), {
-    text: "https://x.test/v1/v1/models",
-    warning: true,
-  });
-  assert.equal(validateBaseUrl("file:///tmp/models"), "Base URL must use http or https");
-  assert.equal(baseUrlPlaceholder("anthropic-messages"), "https://api.anthropic.com");
-});
-
-test("probeProviderModels parses OpenAI models, paginates Anthropic, retries as OpenAI, and caps catalogs", async () => {
+test("probeProviderModels parses OpenAI and Google catalogs, paginates Anthropic, retries, and caps", async () => {
   let authorization: string | null = null;
   const parsed = await probeProviderModels({
     baseUrl: "https://gateway.test/v1",
@@ -132,6 +111,32 @@ test("probeProviderModels parses OpenAI models, paginates Anthropic, retries as 
     ["ok"],
   );
 
+  const gemini = await probeProviderModels({
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    api: "google-generative-ai",
+    fetch: async () =>
+      response({
+        models: [
+          {
+            name: "models/gemini-2.5-pro",
+            displayName: "Gemini 2.5 Pro",
+            inputTokenLimit: 1_048_576,
+            outputTokenLimit: 65_536,
+            thinking: true,
+          },
+        ],
+      }),
+  });
+  assert.deepEqual(gemini.models, [
+    {
+      id: "gemini-2.5-pro",
+      name: "Gemini 2.5 Pro",
+      contextWindow: 1_048_576,
+      maxTokens: 65_536,
+      reasoning: true,
+    },
+  ]);
+
   const capped = await probeProviderModels({
     baseUrl: "https://gateway.test/v1",
     fetch: async () =>
@@ -140,6 +145,51 @@ test("probeProviderModels parses OpenAI models, paginates Anthropic, retries as 
   assert.equal(capped.models.length, 2000);
   assert.equal(capped.truncated, true);
   assert.equal(capped.models.at(-1)?.id, "m-1999");
+
+  await assert.rejects(
+    probeProviderModels({
+      baseUrl: "https://x.test/v1",
+      fetch: async () => new Response("", { status: 404 }),
+    }),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.message === "Provider probe failed (404) at https://x.test/v1/models",
+  );
+});
+
+test("Google pagination follows opaque tokens without publishing them, and normalizes chat models", async () => {
+  const urls: string[] = [];
+  const catalog = await probeProviderModels({
+    baseUrl: "https://catalog.test/v1beta",
+    api: "google-generative-ai",
+    fetch: async (url) => {
+      urls.push(String(url));
+      return urls.length === 1
+        ? response({
+            models: [
+              { name: "models/a", inputTokenLimit: 1.5, outputTokenLimit: 128 },
+              { name: "models/embed", supportedGenerationMethods: ["embedContent"] },
+            ],
+            nextPageToken: "next+/=",
+          })
+        : response({
+            models: [
+              { name: "models/a" },
+              { name: "models/b", supportedGenerationMethods: ["generateContent"] },
+            ],
+          });
+    },
+  });
+  assert.equal(catalog.pageCount, 2);
+  assert.equal(new URL(urls[1] ?? "").searchParams.get("pageToken"), "next+/=");
+  assert.equal(catalog.url, "https://catalog.test/v1beta/models");
+  assert.deepEqual(catalog.models, [{ id: "a", maxTokens: 128 }, { id: "b" }]);
+  const other = await probeProviderModels({
+    baseUrl: "https://catalog.test",
+    api: "openai-completions",
+    fetch: async () => response({ data: [{ name: "Display name only" }, { id: "chat" }] }),
+  });
+  assert.deepEqual(other.models, [{ id: "chat" }]);
 });
 
 test("probeProviderModels honors timeout and cancellation and redacts secrets including Google keys", async () => {

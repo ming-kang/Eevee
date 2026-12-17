@@ -288,6 +288,7 @@ export function ProviderAuth({
             change={(value) => {
               setKey(value);
               setSaved(undefined);
+              action.clear();
             }}
             placeholder={provider.authPreview ?? t("Enter API key")}
           />
@@ -309,7 +310,7 @@ export function ProviderAuth({
           onComplete={() => showToast("Provider saved")}
         />
       )}
-      {provider.authSource === "auth.json" && (
+      {provider.canSignOut && (
         <button
           type="button"
           className="button justify-self-start"

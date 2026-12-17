@@ -1,4 +1,4 @@
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, Model, Models, Provider } from "@earendil-works/pi-ai";
 import {
   deleteCustomModel,
   deleteModelOverride,
@@ -6,6 +6,7 @@ import {
   encodeThinkingLevelConfig,
   getBuiltinProviderInfo,
   importCustomModels,
+  isBuiltinProviderId,
   type ModelEntryConfig,
   type ModelEntryPatch,
   type ModelOverridePatch,
@@ -22,21 +23,25 @@ import {
   ModelInputLimitsSchema,
   ModelPromptCacheSchema,
   mergeRedactedHeaders,
+  type OkResponse,
   type ProviderDetailResponse,
   parseWithSchema,
   REDACTED_SECRET,
   SamplingParamsByThinkingLevelSchema,
+  type SetApiKeyRequest,
   type UpsertProviderModelRequest,
   type UpsertProviderRequest,
   validateProviderBaseUrl,
 } from "@eevee/protocol";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import {
-  logoutProvider,
+  hasLiteralApiKey,
   modelOrThrow,
   type ProviderDeps,
   type ProvidersHandle,
   probeProviderCatalog,
+  providerEndpoint,
+  providerModels,
   providerOrThrow,
   refreshModels,
   requireModelRuntime,
@@ -59,9 +64,9 @@ export type { ProvidersHandle } from "./engine-providers.ts";
 
 type MutablePatch<T> = { -readonly [K in keyof T]: T[K] };
 
-function validateProviderInput(input: UpsertProviderRequest): void {
-  if (typeof input.baseUrl === "string") {
-    const error = validateProviderBaseUrl(input.baseUrl);
+function validateBaseUrlInput(baseUrl: string | null | undefined): void {
+  if (typeof baseUrl === "string") {
+    const error = validateProviderBaseUrl(baseUrl);
     if (error !== undefined) throw new EngineError(400, "invalid_request", error);
   }
 }
@@ -70,6 +75,7 @@ function buildProviderPatch(
   input: UpsertProviderRequest,
   existing?: ProviderConfig,
 ): ProviderConfigPatch {
+  validateBaseUrlInput(input.baseUrl);
   const patch: MutablePatch<ProviderConfigPatch> = {};
   if (input.name !== undefined) patch.name = input.name;
   if (input.baseUrl !== undefined) patch.baseUrl = input.baseUrl;
@@ -94,6 +100,7 @@ function buildProviderPatch(
     const existingById = new Map((existing?.models ?? []).map((entry) => [entry.id, entry]));
     patch.models = input.models.map((rawModel): ModelEntryConfig => {
       const parsed = parseWithSchema(ModelEntryConfigSchema, rawModel, "provider model");
+      validateBaseUrlInput(parsed.baseUrl);
       if (parsed.headers === undefined) return parsed;
       const merged = mergeRedactedHeaders(parsed.headers, existingById.get(parsed.id)?.headers);
       const { headers: _omit, ...rest } = parsed;
@@ -169,6 +176,7 @@ function buildCustomModelPatch(
   existingHeaders?: Readonly<Record<string, string>>,
   effectiveApi?: string,
 ): ModelEntryPatch {
+  validateBaseUrlInput(input.baseUrl);
   const patch: MutablePatch<ModelEntryPatch> = {
     ...buildCommonModelPatch(input, { existingHeaders, effectiveApi }),
   };
@@ -180,6 +188,14 @@ function buildCustomModelPatch(
     patch.cost = parseWithSchema(ModelCostSchema, input.cost, "model cost");
   }
   return patch;
+}
+
+function newModelDefaults(provider: Provider, config: ProviderConfig | undefined) {
+  const { api, baseUrl } = providerEndpoint(provider, config, providerModels(provider));
+  return {
+    ...(config?.api === undefined && api !== undefined ? { api } : {}),
+    ...(config?.baseUrl === undefined && baseUrl !== undefined ? { baseUrl } : {}),
+  };
 }
 
 function buildModelOverridePatch(
@@ -227,50 +243,74 @@ export type ProvidersHandleDeps = {
 
 export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandle {
   const { providerDeps, loginSessions, mutationQueue, assertOpen } = deps;
-  const edit = <T>(mutation: ModelsMutation<T>) =>
-    requireModelRuntime(providerDeps).editConfig(mutation);
+  const edit = <T>(
+    mutation: ModelsMutation<T>,
+    changeCredential?: (models: Models) => Promise<void>,
+  ) => requireModelRuntime(providerDeps).editConfig(mutation, changeCredential);
   const inGlobalMutation = <T>(fn: () => Promise<T>): Promise<T> =>
     mutationQueue.enqueue("global", async () => {
       assertOpen();
       return fn();
     });
   const inProviderAuthMutation = <T>(providerId: string, fn: () => Promise<T>): Promise<T> =>
-    mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {
-      assertOpen();
-      if (loginSessions.hasActiveForProvider(providerId)) {
-        throw new EngineError(
-          409,
-          "auth_in_progress",
-          `Authentication is already in progress for provider ${providerId}`,
-        );
+    inGlobalMutation(() =>
+      mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {
+        assertOpen();
+        if (loginSessions.hasActiveForProvider(providerId)) {
+          throw new EngineError(
+            409,
+            "auth_in_progress",
+            `Authentication is already in progress for provider ${providerId}`,
+          );
+        }
+        return fn();
+      }),
+    );
+  const saveKey = (id: string, input: SetApiKeyRequest) => (models: Models) =>
+    setProviderApiKey(models, providerDeps.credentials(), id, input);
+  const changeAuth = (id: string, change: (models: Models) => Promise<void>): Promise<OkResponse> =>
+    inProviderAuthMutation(id, async () => {
+      providerOrThrow(providerDeps.models(), id);
+      if (hasLiteralApiKey(providerDeps.runtime?.().config().providers[id])) {
+        await edit(upsertProviderConfig(id, { apiKey: null }), change);
+      } else {
+        await change(providerDeps.models());
       }
-      return fn();
+      return { ok: true };
     });
 
   return {
     catalog: guardAsync(assertOpen, () => getProviderCatalog(providerDeps)),
     detail: guardAsync(assertOpen, (providerId) => getProviderDetail(providerDeps, providerId)),
 
-    create: guardAsync(assertOpen, (input) =>
-      inGlobalMutation(async () => {
-        const id = input.id?.trim();
-        if (!id) throw new EngineError(400, "invalid_request", "Provider id is required");
+    create: guardAsync(assertOpen, (input) => {
+      const id = input.id?.trim();
+      if (!id) throw new EngineError(400, "invalid_request", "Provider id is required");
+      if (input.credential && input.apiKey != null) {
+        throw new EngineError(
+          400,
+          "invalid_request",
+          "Specify either credential or apiKey, not both",
+        );
+      }
+      return inProviderAuthMutation(id, async () => {
         if (providerDeps.models().getProvider(id) !== undefined) {
           throw new EngineError(409, "provider_exists", `Provider ${id} already exists`);
         }
-        validateProviderInput(input);
-        await edit(upsertProviderConfig(id, buildProviderPatch(input)));
+        await edit(
+          upsertProviderConfig(id, buildProviderPatch(input)),
+          input.credential && saveKey(id, input.credential),
+        );
         return finishProviderMutation(providerDeps, id);
-      }),
-    ),
+      });
+    }),
 
     update: guardAsync(assertOpen, (providerId, input) =>
       inGlobalMutation(async () => {
-        providerOrThrow(providerDeps, providerId);
+        providerOrThrow(providerDeps.models(), providerId);
         if (input.id !== undefined && input.id !== providerId) {
           throw new EngineError(400, "invalid_request", "Provider id cannot be changed");
         }
-        validateProviderInput(input);
         const existing = requireModelRuntime(providerDeps).config().providers[providerId];
         await edit(upsertProviderConfig(providerId, buildProviderPatch(input, existing)));
         return finishProviderMutation(providerDeps, providerId, { action: "provider_updated" });
@@ -278,9 +318,13 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
     ),
 
     delete: guardAsync(assertOpen, (providerId) =>
-      inGlobalMutation(async () => {
-        providerOrThrow(providerDeps, providerId);
-        await edit(deleteProviderConfig(providerId));
+      inProviderAuthMutation(providerId, async () => {
+        const models = providerDeps.models();
+        providerOrThrow(models, providerId);
+        await edit(
+          deleteProviderConfig(providerId),
+          isBuiltinProviderId(providerId) ? undefined : () => models.logout(providerId),
+        );
         const affectedRoles = findAffectedModelRoles(providerDeps, providerId, "provider_deleted");
         return { ok: true, ...(affectedRoles.length === 0 ? {} : { affectedRoles }) };
       }),
@@ -288,7 +332,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
 
     createModel: guardAsync(assertOpen, (providerId, input) =>
       inGlobalMutation(async () => {
-        providerOrThrow(providerDeps, providerId);
+        const provider = providerOrThrow(providerDeps.models(), providerId);
         const modelId = input.id?.trim();
         if (!modelId) throw new EngineError(400, "invalid_request", "Model id is required");
         if (providerDeps.models().getModel(providerId, modelId) !== undefined) {
@@ -299,8 +343,13 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
           );
         }
         const config = requireModelRuntime(providerDeps).config().providers[providerId];
-        const patch = buildCustomModelPatch(input, undefined, input.api ?? config?.api);
-        await edit(patchCustomModel(providerId, modelId, patch));
+        const defaults = newModelDefaults(provider, config);
+        const patch = buildCustomModelPatch(
+          input,
+          undefined,
+          input.api ?? config?.api ?? defaults.api,
+        );
+        await edit(patchCustomModel(providerId, modelId, { ...defaults, ...patch }));
         return finishProviderMutation(providerDeps, providerId);
       }),
     ),
@@ -371,8 +420,14 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
 
     importModels: guardAsync(assertOpen, (providerId, input) =>
       inGlobalMutation(async () => {
-        providerOrThrow(providerDeps, providerId);
-        const imported = await edit(importCustomModels(providerId, input.models));
+        const provider = providerOrThrow(providerDeps.models(), providerId);
+        const config = requireModelRuntime(providerDeps).config().providers[providerId];
+        const defaults = newModelDefaults(provider, config);
+        const entries = input.models.map((model) => {
+          validateBaseUrlInput(model.baseUrl);
+          return { ...defaults, ...model };
+        });
+        const imported = await edit(importCustomModels(providerId, entries));
         return {
           imported,
           provider: (await getProviderDetail(providerDeps, providerId)).provider,
@@ -388,10 +443,10 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
     ),
     list: guardAsync(assertOpen, () => listProviders(providerDeps)),
     setApiKey: guardAsync(assertOpen, (providerId, input) =>
-      inProviderAuthMutation(providerId, () => setProviderApiKey(providerDeps, providerId, input)),
+      changeAuth(providerId, saveKey(providerId, input)),
     ),
     logout: guardAsync(assertOpen, (providerId) =>
-      inProviderAuthMutation(providerId, () => logoutProvider(providerDeps, providerId)),
+      changeAuth(providerId, (models) => models.logout(providerId)),
     ),
     startLogin: guardAsync(assertOpen, (providerId, input) =>
       mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {

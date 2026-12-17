@@ -1,16 +1,9 @@
-import type {
-  Api,
-  CredentialStore,
-  Model,
-  ModelAuth,
-  Models,
-  Provider,
-} from "@earendil-works/pi-ai";
+import type { Api, CredentialStore, Model, Models, Provider } from "@earendil-works/pi-ai";
+import { getConfigValueEnvVarNames } from "@eevee/agent";
 import {
   type ComposeEnvironment,
-  describeConnectionUrl,
   type ModelRuntime,
-  modelCatalogUrl,
+  type ProviderConfig,
   probeProviderModels,
   runModelSmokeTest,
   withConfigHeaders,
@@ -18,9 +11,12 @@ import {
 import {
   type BuiltinModelMatchRequest,
   type BuiltinModelMatchResponse,
+  type CreateProviderRequest,
   type DeleteProviderResponse,
+  describeProviderConnectionNote,
   type ImportProviderModelsRequest,
   type ImportProviderModelsResponse,
+  isSecretReference,
   type ListModelsResponse,
   type ListProvidersResponse,
   type LoginInputRequest,
@@ -41,6 +37,7 @@ import {
   type StartLoginResponse,
   type UpsertProviderModelRequest,
   type UpsertProviderRequest,
+  validateProviderBaseUrl,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import type { LoginSseFrame } from "./provider-login.ts";
@@ -49,7 +46,7 @@ import type { EngineStore } from "./store.ts";
 export type ProvidersHandle = {
   catalog(): Promise<ProviderCatalogResponse>;
   detail(providerId: string): Promise<ProviderDetailResponse>;
-  create(input: UpsertProviderRequest): Promise<ProviderDetailResponse>;
+  create(input: CreateProviderRequest): Promise<ProviderDetailResponse>;
   update(id: string, input: UpsertProviderRequest): Promise<ProviderDetailResponse>;
   delete(providerId: string): Promise<DeleteProviderResponse>;
   createModel(
@@ -119,8 +116,8 @@ export function requireModelRuntime(deps: ProviderDeps): ModelRuntime {
   return value;
 }
 
-export function providerOrThrow(deps: ProviderDeps, providerId: string): Provider {
-  const provider = deps.models().getProvider(providerId);
+export function providerOrThrow(models: Models, providerId: string): Provider {
+  const provider = models.getProvider(providerId);
   if (provider === undefined) {
     throw new EngineError(404, "provider_not_found", `Unknown provider ${providerId}`);
   }
@@ -128,7 +125,7 @@ export function providerOrThrow(deps: ProviderDeps, providerId: string): Provide
 }
 
 export function modelOrThrow(deps: ProviderDeps, providerId: string, modelId: string): Model<Api> {
-  providerOrThrow(deps, providerId);
+  providerOrThrow(deps.models(), providerId);
   const model = deps.models().getModel(providerId, modelId);
   if (model === undefined) {
     throw new EngineError(
@@ -148,13 +145,35 @@ export function providerModels(provider: Provider): readonly Model<Api>[] {
   }
 }
 
+export function providerEndpoint(
+  provider: Provider | undefined,
+  config: ProviderConfig | undefined,
+  models: readonly Model<Api>[],
+) {
+  function common(field: "api" | "baseUrl") {
+    const first = models[0]?.[field];
+    return models.every((model) => model[field] === first) ? first : undefined;
+  }
+  return {
+    baseUrl: config?.baseUrl ?? provider?.baseUrl ?? common("baseUrl"),
+    api: config?.api ?? common("api"),
+  };
+}
+
+export function hasLiteralApiKey(config: ProviderConfig | undefined): boolean {
+  const key = config?.apiKey;
+  return (
+    key !== undefined && !isSecretReference(key) && getConfigValueEnvVarNames(key).length === 0
+  );
+}
+
 export async function setProviderApiKey(
-  deps: ProviderDeps,
+  models: Models,
+  credentials: CredentialStore | undefined,
   providerId: string,
   input: SetApiKeyRequest,
-): Promise<OkResponse> {
-  const models = deps.models();
-  const provider = providerOrThrow(deps, providerId);
+): Promise<void> {
+  const provider = providerOrThrow(models, providerId);
   if (provider.auth.apiKey === undefined) {
     throw new EngineError(
       400,
@@ -162,21 +181,17 @@ export async function setProviderApiKey(
       `Provider ${providerId} does not support API key authentication`,
     );
   }
-  if (
-    (input.key === undefined && input.env === undefined) ||
-    (input.key !== undefined && input.key.length === 0 && input.env === undefined)
-  ) {
+  if (!input.key && input.env === undefined) {
     throw new EngineError(400, "invalid_request", "API key request must provide key or env");
   }
 
-  const credentials = deps.credentials();
   if (credentials !== undefined) {
     await credentials.modify(providerId, async () => ({
       type: "api_key",
       ...(input.key === undefined ? {} : { key: input.key }),
       ...(input.env === undefined ? {} : { env: input.env }),
     }));
-    return { ok: true };
+    return;
   }
 
   if (provider.auth.apiKey.login !== undefined && input.key !== undefined) {
@@ -184,7 +199,7 @@ export async function setProviderApiKey(
       prompt: async () => input.key ?? "",
       notify: () => {},
     });
-    return { ok: true };
+    return;
   }
 
   throw new EngineError(
@@ -192,12 +207,6 @@ export async function setProviderApiKey(
     "credentials_unavailable",
     `Credential store is unavailable for provider ${providerId}`,
   );
-}
-
-export async function logoutProvider(deps: ProviderDeps, providerId: string): Promise<OkResponse> {
-  providerOrThrow(deps, providerId);
-  await deps.models().logout(providerId);
-  return { ok: true };
 }
 
 export async function refreshModels(
@@ -219,78 +228,50 @@ export async function refreshModels(
   return { refreshed: true, errors };
 }
 
-function draftAuth(
-  input: ProbeProviderRequest,
-  saved?: ModelAuth,
-  env?: ComposeEnvironment,
-): ModelAuth | undefined {
-  const savedStringHeaders =
-    saved?.headers === undefined
-      ? undefined
-      : Object.fromEntries(
-          Object.entries(saved.headers).filter(
-            (entry): entry is [string, string] => typeof entry[1] === "string",
-          ),
-        );
-  const mergedInputHeaders = mergeRedactedHeaders(input.headers, savedStringHeaders);
-  const baseAuth: ModelAuth = {
-    ...(saved?.apiKey === undefined ? {} : { apiKey: saved.apiKey }),
-    ...(input.apiKey === undefined || input.apiKey === REDACTED_SECRET
-      ? {}
-      : { apiKey: input.apiKey }),
-    ...(saved?.headers === undefined ? {} : { headers: saved.headers }),
-  };
-  const auth = withConfigHeaders(
-    baseAuth,
-    {
-      ...(mergedInputHeaders === undefined ? {} : { headers: mergedInputHeaders }),
-      ...(input.authHeader === undefined ? {} : { authHeader: input.authHeader }),
-    },
-    env,
-  );
-  if (auth.apiKey === undefined && Object.keys(auth.headers ?? {}).length === 0) return undefined;
-  return auth;
-}
-
 export async function probeProviderCatalog(
   deps: ProviderDeps,
   input: ProbeProviderRequest,
   signal: AbortSignal | undefined,
   providerId?: string,
 ): Promise<ProbeProviderResponse> {
-  const provider = providerId === undefined ? undefined : providerOrThrow(deps, providerId);
+  const provider =
+    providerId === undefined ? undefined : providerOrThrow(deps.models(), providerId);
   const config =
-    providerId === undefined ? undefined : requireModelRuntime(deps).config().providers[providerId];
+    providerId === undefined ? undefined : deps.runtime?.().config().providers[providerId];
   const currentModels = provider === undefined ? [] : providerModels(provider);
-  const saved =
-    providerId === undefined
-      ? undefined
-      : (
-          await deps.models().getAuth(providerId, {
-            ...(signal === undefined ? {} : { signal }),
-            ...(input.apiKey === undefined || input.apiKey === REDACTED_SECRET
-              ? {}
-              : { apiKey: input.apiKey }),
-          })
-        )?.auth;
-  const baseUrl = input.baseUrl ?? provider?.baseUrl ?? currentModels[0]?.baseUrl;
-  const api =
-    input.api ?? config?.api ?? (currentModels.length === 1 ? currentModels[0]?.api : undefined);
-  const connectionNote = describeConnectionUrl(api, baseUrl);
-  if (baseUrl === undefined) {
+  const endpoint = providerEndpoint(provider, config, currentModels);
+  const baseUrl = input.baseUrl ?? endpoint.baseUrl;
+  const api = input.api ?? endpoint.api;
+  const connectionNote = describeProviderConnectionNote(baseUrl, api);
+  if (baseUrl === undefined || !connectionNote) {
     return {
       ok: false,
-      ...(connectionNote === undefined ? {} : { connectionNote }),
       models: [],
       truncated: false,
-      error: "Provider base URL is required",
+      error:
+        baseUrl === undefined ? "Provider base URL is required" : validateProviderBaseUrl(baseUrl),
     };
   }
   try {
+    const apiKey = input.apiKey === REDACTED_SECRET ? undefined : input.apiKey;
+    const overrides = {
+      ...(input.headers === undefined
+        ? {}
+        : { headers: mergeRedactedHeaders(input.headers, config?.headers) }),
+      ...(input.authHeader === undefined ? {} : { authHeader: input.authHeader }),
+    };
+    const auth =
+      providerId === undefined
+        ? withConfigHeaders({ apiKey }, overrides, deps.env)
+        : await requireModelRuntime(deps).getProbeAuth(
+            providerId,
+            { apiKey, ...overrides },
+            signal,
+          );
     const result = await probeProviderModels({
       baseUrl,
       ...(api === undefined ? {} : { api }),
-      auth: draftAuth(input, saved, deps.env),
+      auth,
       ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
       ...(signal === undefined ? {} : { signal }),
     });
@@ -298,7 +279,7 @@ export async function probeProviderCatalog(
     return {
       ok: true,
       catalogUrl: result.url,
-      ...(connectionNote === undefined ? {} : { connectionNote }),
+      connectionNote,
       models: result.models.map((model) => ({
         id: model.id,
         ...(model.name === undefined ? {} : { name: model.name }),
@@ -311,14 +292,10 @@ export async function probeProviderCatalog(
       truncated: result.truncated,
     };
   } catch (error) {
-    let catalogUrl: string | undefined;
-    try {
-      catalogUrl = modelCatalogUrl(new URL(baseUrl), api).toString();
-    } catch {}
     return {
       ok: false,
-      ...(catalogUrl === undefined ? {} : { catalogUrl }),
-      ...(connectionNote === undefined ? {} : { connectionNote }),
+      catalogUrl: connectionNote.text,
+      connectionNote,
       models: [],
       truncated: false,
       error: error instanceof Error ? error.message : String(error),

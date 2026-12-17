@@ -5,13 +5,18 @@ import {
   type ModelDetail,
   type PartialModelCostPayload,
   type ProviderDetail,
-  REDACTED_SECRET,
   THINKING_LEVELS,
   type ThinkingLevelConfig,
   type UpsertProviderModelRequest,
 } from "@eevee/protocol";
 import { type Translate, translate } from "../i18n-core.ts";
-import { headerRows, headerValues, jsonObject, jsonText } from "../provider-form.ts";
+import {
+  headerRows,
+  headerValues,
+  jsonObject,
+  jsonText,
+  providerBaseUrlError,
+} from "../provider-form.ts";
 import { buildCompatPayload, compatDraftFrom } from "./compat-draft.ts";
 
 export function formatContextWindow(tokens: number): string {
@@ -22,10 +27,11 @@ export function formatContextWindow(tokens: number): string {
 
 type ProviderContext = Pick<ProviderDetail, "api" | "baseUrl" | "config">;
 
-export function modelProviderDefaults(provider?: ProviderContext) {
+export function modelProviderDefaults(provider?: ProviderContext, model?: ModelDetail) {
+  const defaults = model?.isCustom ? provider?.config : provider;
   return {
-    api: provider?.config?.api ?? provider?.api ?? "",
-    baseUrl: provider?.config?.baseUrl ?? provider?.baseUrl ?? "",
+    api: provider?.config?.api ?? defaults?.api ?? "",
+    baseUrl: provider?.config?.baseUrl ?? defaults?.baseUrl ?? "",
   };
 }
 
@@ -55,7 +61,7 @@ export function inheritedCompat(
 }
 
 export function modelFields(model?: ModelDetail, provider?: ProviderContext) {
-  const defaults = modelProviderDefaults(provider);
+  const defaults = modelProviderDefaults(provider, model);
   const editable = !model || model.isCustom;
   return {
     id: model?.id ?? "",
@@ -179,14 +185,19 @@ export function modelPatch(
   for (const key of ["contextWindow", "maxTokens"] as const) {
     if (fields[key] !== initial[key]) {
       const value = fields[key] === "" ? null : Number(fields[key]);
-      if (value !== null && (!Number.isSafeInteger(value) || value < 0))
-        throw new Error(t("Token counts must be nonnegative integers."));
+      if (value !== null && (!Number.isSafeInteger(value) || value <= 0))
+        throw new Error(t("Token counts must be positive integers."));
       request[key] = value;
     }
   }
   if (isCustom) {
+    const defaults = modelProviderDefaults(context.provider, model);
     if (fields.api.trim() !== initial.api) request.api = fields.api.trim() || null;
-    if (fields.baseUrl.trim() !== initial.baseUrl) request.baseUrl = fields.baseUrl.trim() || null;
+    if (fields.baseUrl.trim() !== initial.baseUrl) {
+      const error = providerBaseUrlError(fields.baseUrl, !defaults.baseUrl, t);
+      if (error) throw new Error(error);
+      request.baseUrl = fields.baseUrl.trim() || null;
+    }
   }
   if (!deepEqualJson(fields.input, initial.input)) {
     if (!fields.input.length) throw new Error(t("Select at least one input type."));
@@ -217,13 +228,8 @@ export function modelPatch(
   const initialCompat = buildCompatPayload(initial.compat, context.compatFields ?? [], t);
   if (!deepEqualJson(compat, initialCompat)) request.compat = compat;
 
-  const preservedRedacted = new Set(
-    Object.entries(model?.headers ?? {})
-      .filter(([, value]) => value === REDACTED_SECRET)
-      .map(([key]) => key.toLowerCase()),
-  );
-  const headers = headerValues(fields.headers, t, preservedRedacted);
-  if (!deepEqualJson(headers, headerValues(initial.headers, t, preservedRedacted)))
+  const headers = headerValues(fields.headers, t, model?.headers);
+  if (!deepEqualJson(headers, headerValues(initial.headers, t, model?.headers)))
     request.headers = headers;
 
   const advancedLabels = {

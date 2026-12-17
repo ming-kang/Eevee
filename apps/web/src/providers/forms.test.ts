@@ -9,10 +9,11 @@ import type {
 } from "@eevee/protocol";
 import {
   configuredProviders,
+  connectionDefaults,
   headerRows,
   headerValues,
-  providerFieldPatch,
-  providerFields,
+  providerBaseUrlError,
+  providerConfigPatch,
 } from "../provider-form.ts";
 import {
   buildCompatPayload,
@@ -64,17 +65,18 @@ function detail(x: Partial<ModelDetail>): ModelDetail {
   };
 }
 
-test("create patch includes only changed metadata, preserves zero, and rejects bad numbers/inputs", () => {
-  const f = { ...modelFields(), id: " model-id ", maxTokens: "0", reasoning: true };
+test("create patch includes only changed metadata and rejects non-positive counts or bad inputs", () => {
+  const f = { ...modelFields(), id: " model-id ", maxTokens: "1024", reasoning: true };
   f.thinkingLevels = emptyThinkingLevels();
   assert.deepEqual(modelPatch(f), {
     id: "model-id",
-    maxTokens: 0,
+    maxTokens: 1024,
     reasoning: true,
     thinkingLevels: f.thinkingLevels,
     cost: ZERO,
   });
-  assert.throws(() => modelPatch({ ...f, maxTokens: "-1" }), /nonnegative integers/);
+  assert.throws(() => modelPatch({ ...f, maxTokens: "0" }), /positive integers/);
+  assert.throws(() => modelPatch({ ...f, maxTokens: "-1" }), /positive integers/);
   assert.throws(() => modelPatch({ ...f, input: [] }), /input type/);
 });
 
@@ -138,6 +140,15 @@ test("modelPatch sends changed fields, clears removed ones with null, and reject
   });
   assert.deepEqual(patch.compat, { supportsStrictMode: false });
   assert.deepEqual(patch.inputLimits, { maxImageBytes: 100 });
+});
+
+test("editing an existing model shows its own endpoint even when it matches the catalog endpoint", () => {
+  const model = detail({ isCustom: true, isBuiltin: false });
+  const provider = { api: model.api, baseUrl: model.baseUrl, config: {} };
+  const fields = modelFields(model, provider);
+  assert.equal(fields.api, model.api);
+  assert.equal(fields.baseUrl, model.baseUrl);
+  assert.deepEqual(modelPatch(fields, model, { provider }), {});
 });
 
 test("inheritedCompat separates provider values from model-owned overrides", () => {
@@ -215,20 +226,75 @@ test("provider presets pick a supported API, omit unsupported ones, and slugify 
   });
 });
 
-test("provider fields show effective values; patch is empty when unchanged and nulls cleared api", () => {
-  const initial = providerFields({
-    name: "P",
-    baseUrl: "https://example.com",
-    api: "openai-completions",
-    config: { api: "openai-responses" },
-    models: [],
-  });
-  assert.deepEqual(initial, { name: "P", baseUrl: "https://example.com", api: "openai-responses" });
-  assert.deepEqual(providerFieldPatch(initial, initial), {});
-  assert.deepEqual(providerFieldPatch({ ...initial, name: " Updated ", api: "" }, initial), {
-    name: "Updated",
-    api: null,
-  });
+test("preset suggestions avoid built-in and configured provider IDs", () => {
+  const taken = new Set(["openai", "openai-custom"]);
+  assert.equal(
+    providerPresetForUrl("https://api.openai.com/v1", ["openai-responses"], taken)?.slug,
+    "openai-custom-2",
+  );
+  assert.equal(
+    providerPresetForUrl("https://api.anthropic.com", [], new Set(["anthropic"]))?.slug,
+    "anthropic-custom",
+  );
+});
+
+test("connectionDefaults isolates custom providers and validates base URLs", () => {
+  assert.deepEqual(
+    connectionDefaults({
+      kind: "custom",
+      baseUrl: "http://127.0.0.1:8317",
+      api: "openai-responses",
+      config: { baseUrl: "http://127.0.0.1:8317", api: "openai-responses" },
+    }),
+    { baseUrl: undefined, api: undefined },
+  );
+  assert.deepEqual(
+    connectionDefaults(
+      {
+        kind: "builtin",
+        baseUrl: "https://proxy.test",
+        api: "openai-completions",
+        config: { baseUrl: "https://proxy.test", api: "openai-completions" },
+      },
+      { baseUrl: "https://api.anthropic.com", apis: ["anthropic-messages"] },
+    ),
+    { baseUrl: "https://api.anthropic.com", api: "anthropic-messages" },
+  );
+
+  assert.equal(providerBaseUrlError("", true), "Base URL is required.");
+  assert.equal(providerBaseUrlError("", false), undefined);
+  assert.match(providerBaseUrlError("ftp://x.test", true) ?? "", /http:\/\/ or https:\/\//);
+  assert.equal(providerBaseUrlError("http://127.0.0.1:8317/v1", true), undefined);
+});
+
+test("provider patches compare the normalized draft with the saved configuration", () => {
+  const initial = { name: "CPA", baseUrl: "http://127.0.0.1:8317", api: "openai-responses" };
+  const fields = { ...initial, authHeader: undefined, headers: {}, compat: {} };
+  assert.deepEqual(providerConfigPatch(fields, initial), {});
+  assert.deepEqual(
+    providerConfigPatch(
+      {
+        ...fields,
+        baseUrl: " http://127.0.0.1:8317/v1 ",
+        authHeader: true,
+        compat: { store: false },
+      },
+      { ...initial, headers: { "X-Old": "1" } },
+    ),
+    {
+      baseUrl: "http://127.0.0.1:8317/v1",
+      authHeader: true,
+      headers: null,
+      compat: { store: false },
+    },
+  );
+  assert.deepEqual(
+    providerConfigPatch(
+      { ...fields, api: "" },
+      { ...initial, authHeader: false, compat: { store: false } },
+    ),
+    { api: null, authHeader: null, compat: null },
+  );
 });
 
 test("only configured/local providers appear, sorted by name and searchable", () => {
@@ -268,7 +334,11 @@ test("headers round-trip, reject duplicates, and guard redacted secrets", () => 
   const rows = headerRows({ "X-Trace": "test" });
   assert.deepEqual(headerValues([...rows, { id: 1, name: "", value: "" }]), { "X-Trace": "test" });
   assert.throws(() => headerValues([...rows, { id: 1, name: "x-trace", value: "v" }]), /Duplicate/);
-  const preserved = new Set(["x-api-key"]);
+  const preserved = { "X-Api-Key": "[REDACTED]" };
+  assert.deepEqual(
+    headerValues(headerRows(preserved), (k) => k, preserved),
+    preserved,
+  );
   assert.throws(
     () => headerValues(headerRows({ "X-New": "[REDACTED]" }), (k) => k, preserved),
     /real value/,

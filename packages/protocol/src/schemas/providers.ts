@@ -21,6 +21,7 @@ import {
   ModelsConfigDiagnosticSchema,
   PartialModelCostSchema,
   ThinkingLevelConfigSchema,
+  TokenCountSchema,
 } from "./models.ts";
 
 export * from "./models.ts";
@@ -167,6 +168,7 @@ export type ProviderCatalogResponse = Static<typeof ProviderCatalogResponseSchem
 
 const ProviderDetailSchema = obj({
   ...PROVIDER_SUMMARY_FIELDS,
+  canSignOut: opt(bool()),
   config: opt(
     obj({
       name: opt(str()),
@@ -209,7 +211,7 @@ export const DeleteProviderResponseSchema = obj({
 });
 export type DeleteProviderResponse = Static<typeof DeleteProviderResponseSchema>;
 
-export const UpsertProviderRequestSchema = obj({
+const PROVIDER_CONFIG_FIELDS = {
   id: opt(str()),
   name: opt(nullable(str())),
   baseUrl: opt(nullable(str())),
@@ -220,7 +222,15 @@ export const UpsertProviderRequestSchema = obj({
   headers: opt(nullable(map(str()))),
   compat: opt(nullable(obj({}, { open: true }))),
   models: opt(arr(obj({}, { open: true }))),
+};
+
+export const CreateProviderRequestSchema = obj({
+  ...PROVIDER_CONFIG_FIELDS,
+  credential: opt(SetApiKeyRequestSchema),
 });
+export type CreateProviderRequest = Static<typeof CreateProviderRequestSchema>;
+
+export const UpsertProviderRequestSchema = obj(PROVIDER_CONFIG_FIELDS);
 export type UpsertProviderRequest = Static<typeof UpsertProviderRequestSchema>;
 
 export const UpsertProviderModelRequestSchema = obj({
@@ -231,8 +241,8 @@ export const UpsertProviderModelRequestSchema = obj({
   reasoning: opt(nullable(bool())),
   thinkingLevels: opt(nullable(ThinkingLevelConfigSchema)),
   input: opt(nullable(InputModalitiesSchema)),
-  contextWindow: opt(nullable(num({ minimum: 0 }))),
-  maxTokens: opt(nullable(num({ minimum: 0 }))),
+  contextWindow: opt(nullable(TokenCountSchema)),
+  maxTokens: opt(nullable(TokenCountSchema)),
   cost: opt(nullable(PartialModelCostSchema)),
   promptCache: opt(nullable(obj({}, { open: true }))),
   inputLimits: opt(nullable(obj({}, { open: true }))),
@@ -255,8 +265,8 @@ export type ProbeProviderRequest = Static<typeof ProbeProviderRequestSchema>;
 const ProbedModelSchema = obj({
   id: str({ minLength: 1 }),
   name: opt(str()),
-  contextWindow: opt(num({ minimum: 0 })),
-  maxTokens: opt(num({ minimum: 0 })),
+  contextWindow: opt(TokenCountSchema),
+  maxTokens: opt(TokenCountSchema),
   input: opt(InputModalitiesSchema),
   reasoning: opt(bool()),
   exists: bool(),
@@ -277,8 +287,8 @@ export const ImportProviderModelsRequestSchema = obj({
     obj({
       id: str({ minLength: 1 }),
       name: opt(str()),
-      contextWindow: opt(num({ minimum: 0 })),
-      maxTokens: opt(num({ minimum: 0 })),
+      contextWindow: opt(TokenCountSchema),
+      maxTokens: opt(TokenCountSchema),
       input: opt(InputModalitiesSchema),
       reasoning: opt(bool()),
       api: opt(str()),
