@@ -92,7 +92,7 @@ export function parseDocumentTabs(raw: string | null): DocumentTabs {
   }
 }
 
-export type PreviewMode = {
+type PreviewMode = {
   focus?: FileFocus;
   visit?: number;
   mode: "file" | "diff" | "pending" | "dirty" | "unavailable";

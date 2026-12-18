@@ -42,7 +42,7 @@ export type RichImageItem = {
   readonly ref: EeveeFileRef;
 };
 
-export type RichMarkdownSegment =
+type RichMarkdownSegment =
   | { readonly key: string; readonly kind: "markdown"; readonly raw: string }
   | { readonly key: string; readonly kind: "cards"; readonly items: readonly RichCardItem[] }
   | { readonly key: string; readonly kind: "images"; readonly items: readonly RichImageItem[] };

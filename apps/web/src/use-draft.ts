@@ -151,7 +151,7 @@ type DraftStore = ReturnType<typeof openDraft>;
 
 const drafts = new Map<string, DraftStore>();
 
-export function discardDraft(key: string) {
+function discardDraft(key: string) {
   const store = drafts.get(key);
   if (store) {
     store.discard();

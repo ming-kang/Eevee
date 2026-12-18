@@ -502,7 +502,7 @@ export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticke
   };
 }
 
-export function mergeTimelineEvents(
+function mergeTimelineEvents(
   current: readonly EeveeEvent[],
   incoming: readonly EeveeEvent[],
 ): EeveeEvent[] {
@@ -531,7 +531,7 @@ export const EMPTY_TIMELINE_WINDOW: TimelineWindow = {
   trimmed: false,
 };
 
-export type TimelineRefreshResult = {
+type TimelineRefreshResult = {
   readonly events: readonly EeveeEvent[];
   readonly more: boolean;
   readonly trimmedBefore?: number;

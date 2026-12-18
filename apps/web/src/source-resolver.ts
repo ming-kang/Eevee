@@ -4,7 +4,7 @@ import type { FileFocus } from "./document-quote.ts";
 import type { MessageFocus, QuoteAnchor } from "./quote.ts";
 import type { TodayRequest } from "./today-view.tsx";
 
-export type SourceTarget =
+type SourceTarget =
   | { readonly kind: "board"; readonly selection: BoardSelection; readonly changed?: true }
   | { readonly kind: "router"; readonly focus: MessageFocus }
   | { readonly kind: "today"; readonly request: TodayRequest }
@@ -13,7 +13,7 @@ export type SourceTarget =
 
 export type SourceAnchor = QuoteAnchor & { readonly routerEntryId?: number };
 
-export type SourceContext = {
+type SourceContext = {
   readonly tickets: readonly Pick<TicketSummary, "id" | "specVersion">[];
   readonly resolveTicket?: (
     id: string,

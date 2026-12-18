@@ -2,7 +2,7 @@ import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
 import type { TodayRequest } from "./today-view.tsx";
 
-export type Surface = "sidebar" | "center" | "inspector";
+type Surface = "sidebar" | "center" | "inspector";
 export type InspectorTab = "document" | "board";
 
 export type Place = {
@@ -69,5 +69,3 @@ export function createReadingHistory<Frame>(initial: Place) {
     },
   };
 }
-
-export type ReadingHistory<Frame> = ReturnType<typeof createReadingHistory<Frame>>;

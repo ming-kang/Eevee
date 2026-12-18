@@ -19,7 +19,7 @@ function duration(ms: number): string {
 
 const sleep = (ms: number) => new Promise<void>((resolveSleep) => setTimeout(resolveSleep, ms));
 
-export async function waitForNpmRelease(options: {
+async function waitForNpmRelease(options: {
   readonly name: string;
   readonly version: string;
   readonly registryUrl?: string;

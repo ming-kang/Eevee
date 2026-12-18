@@ -12,16 +12,16 @@ type Manifest = {
 
 const DEP_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const;
 
-export type ManifestEntry = { file: string; pkg: Manifest };
+type ManifestEntry = { file: string; pkg: Manifest };
 
-export type VersionUpdate = {
+type VersionUpdate = {
   file: string;
   section: (typeof DEP_SECTIONS)[number];
   dependency: string;
   from: string;
 };
 
-export function collectWorkspaceManifests(root: string): ManifestEntry[] {
+function collectWorkspaceManifests(root: string): ManifestEntry[] {
   const entries: ManifestEntry[] = [];
   for (const group of ["packages", "apps"]) {
     const base = join(root, group);

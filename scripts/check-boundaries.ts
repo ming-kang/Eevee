@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
-export const ALLOWED_WORKSPACE_DEPS: Readonly<Record<string, readonly string[]>> = {
+const ALLOWED_WORKSPACE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "@eevee/protocol": [],
   "@eevee/agent": ["@eevee/protocol"],
   "@eevee/mcp": ["@eevee/protocol", "@eevee/agent"],
@@ -46,7 +46,7 @@ const GIT_ALLOWED_SOURCES = new Set(["@eevee/engine:src/workspace-git.ts"]);
 
 const posix = (value: string): string => value.split(sep).join("/");
 
-export function extractSpecifiers(sourceText: string, fileName = "source.ts"): string[] {
+function extractSpecifiers(sourceText: string, fileName = "source.ts"): string[] {
   const ast = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
 
@@ -153,7 +153,7 @@ function extensionDirOf(relPath: string): string | undefined {
   return match?.[1];
 }
 
-export type SourceCheckInput = {
+type SourceCheckInput = {
   workspaceName: string;
   workspaceDir: string;
   file: string;

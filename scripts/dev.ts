@@ -24,12 +24,12 @@ const WEB_INPUT_PATHS = [
   join(root, "packages", "protocol", "src"),
 ];
 
-export type PortSpec =
+type PortSpec =
   | { readonly kind: "default"; readonly port: number }
   | { readonly kind: "explicit"; readonly port: number }
   | { readonly kind: "invalid" };
 
-export type StartPortDeps = {
+type StartPortDeps = {
   readonly isPortAvailable: (port: number) => Promise<boolean>;
   readonly findAvailablePort: (startPort: number) => Promise<number>;
   readonly describePortOccupant: (port: number) => Promise<string>;
@@ -41,7 +41,7 @@ type RunningEngine = {
   readonly url: string;
 };
 
-export function hasHelpOrVersionFlag(args: readonly string[]): boolean {
+function hasHelpOrVersionFlag(args: readonly string[]): boolean {
   return (
     args[0] === "help" || args.some((arg) => ["-h", "--help", "-v", "--version"].includes(arg))
   );

@@ -229,7 +229,7 @@ export type FileFocus = {
   diff?: true;
 };
 
-export type FileFocusResolution =
+type FileFocusResolution =
   | {
       readonly kind: "match";
       readonly start: number;
@@ -309,7 +309,7 @@ export function resolveFileFocus(
   return { kind: "match", start, end: Math.max(start, end), verified: true };
 }
 
-export type DiffFileFocusResolution =
+type DiffFileFocusResolution =
   | {
       readonly kind: "match";
       readonly side: "additions" | "deletions";
