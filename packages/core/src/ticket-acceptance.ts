@@ -17,16 +17,17 @@ import { hasActiveRun } from "./ticket-workers.ts";
 import { pinWorkspaceFile, type WorkspacePath } from "./workspace-paths.ts";
 
 type DeliveredFiles = ReadonlyMap<string, WorkspacePath>;
+type PinnedCompletion = CompleteTicketRequest & { files: DeliveredFiles };
 
 export async function pinDeliveredFiles(
-  input: TicketAcceptanceInput,
+  input: CompleteTicketRequest,
   workspaces: readonly string[],
-): Promise<DeliveredFiles> {
+): Promise<PinnedCompletion> {
   const pinned = new Map<string, WorkspacePath>();
-  for (const { path } of input.artifacts ?? [])
+  for (const { path } of input.acceptance.artifacts ?? [])
     if (path !== undefined && !pinned.has(path))
       pinned.set(path, await pinWorkspaceFile(workspaces, path));
-  return pinned;
+  return { ...input, files: pinned };
 }
 
 function artifactsOf(
@@ -68,8 +69,7 @@ function artifactsOf(
 
 export function isCompletionReplay(
   ticket: StoredTicket,
-  { status, expectedRevision, acceptance }: CompleteTicketRequest,
-  files: DeliveredFiles,
+  { status, expectedRevision, acceptance, files }: PinnedCompletion,
 ): boolean {
   if (
     ticket.status !== status ||
@@ -123,9 +123,8 @@ async function verifyEvidence(
 export async function completeTicketInTx(
   tx: Tx,
   ticket: StoredTicket,
-  input: CompleteTicketRequest,
+  input: PinnedCompletion,
   now: number,
-  files: DeliveredFiles,
 ): Promise<TicketEventDraft[]> {
   const from = ticket.status;
   if (ticket.activeTasks || from === "stopping" || ticket.workers.some(hasActiveRun))
@@ -138,7 +137,7 @@ export async function completeTicketInTx(
   const history = await tx.doc(TicketResultsDoc, ticket.id, null);
   await verifyEvidence(tx, ticket, input.acceptance);
   const conclusion = input.acceptance.conclusion?.trim();
-  const artifacts = artifactsOf(input.acceptance, files);
+  const artifacts = artifactsOf(input.acceptance, input.files);
   const acceptance: TicketAcceptance = {
     revision: ticket.revision + 1,
     by: "router",

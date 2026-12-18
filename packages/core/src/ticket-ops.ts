@@ -47,7 +47,7 @@ import { assertExpectedRevision, bumpRevision } from "./revision.ts";
 import { completeTicketInTx, isCompletionReplay, pinDeliveredFiles } from "./ticket-acceptance.ts";
 import { applyTodoList, editTicket, setProgress, ticketTitle } from "./ticket-edits.ts";
 import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
-import { type StopTarget, stopTicketInTx, withdrawTicketMessagesInTx } from "./ticket-stop.ts";
+import { stopTicketInTx, withdrawTicketMessagesInTx } from "./ticket-stop.ts";
 import {
   ACTIVE_TICKET_STATUSES,
   listStoredTickets,
@@ -250,6 +250,27 @@ type TicketUpdateOptions = {
   readonly workspaces?: readonly string[];
 };
 
+function ticketUpdate(input: UpdateTicketRequest, by: TicketCloser) {
+  const schema = by === "user" ? StopTicketRequestSchema : UpdateTicketRequestSchema;
+  const checked = validateWithSchema(schema, input);
+  if (!checked.ok) return;
+  const { value } = checked;
+  return "status" in value ? value : { ...value, status: "edit" as const };
+}
+
+async function reopenTicketInTx(tx: Tx, ticket: StoredTicket): Promise<TicketEventDraft[]> {
+  const from = ticket.status;
+  if (!isClosedTicket(ticket))
+    throw new ProjectError(
+      "invalid_message",
+      "Only a completed or stopped Ticket can be reopened.",
+    );
+  await setTicketStatus(tx, ticket, "draft");
+  delete ticket.acceptance;
+  delete ticket.wholeStopRequested;
+  return [{ type: "ticket.status", data: { from, to: "draft" } }];
+}
+
 export async function updateTicket(
   harness: Harness,
   ticketId: string,
@@ -257,70 +278,59 @@ export async function updateTicket(
   context: Context,
   options: TicketUpdateOptions,
 ): Promise<Ticket> {
-  const files =
-    "status" in input &&
-    input.status === "done" &&
-    validateWithSchema(UpdateTicketRequestSchema, input).ok
-      ? await pinDeliveredFiles(input.acceptance, options.workspaces ?? [])
-      : new Map();
+  const request = ticketUpdate(input, options.by);
+  const update =
+    request?.status === "done"
+      ? await pinDeliveredFiles(request, options.workspaces ?? [])
+      : request;
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
-    if (
-      !validateWithSchema(
-        options.by === "user" ? StopTicketRequestSchema : UpdateTicketRequestSchema,
-        input,
-      ).ok
-    )
+    if (!update)
       throw new ProjectError(
         "invalid_message",
         "Edit, reopen, stop or accept a Ticket separately.",
       );
-    const { by } = options;
-    const complete = "status" in input && input.status === "done";
-    if (complete && isCompletionReplay(ticket, input, files)) return toTicket(ticket);
-    assertExpectedRevision(`Ticket ${ticket.id}`, ticket, input.expectedRevision);
+    if (update.status === "done" && isCompletionReplay(ticket, update)) return toTicket(ticket);
+    assertExpectedRevision(`Ticket ${ticket.id}`, ticket, update.expectedRevision);
     const now = Date.now();
-    const priorSpec = ticket.specVersion;
     let events: TicketEventDraft[];
-    let closed: StopTarget | undefined;
-    if ("status" in input && input.status === "draft") {
-      const from = ticket.status;
-      if (!isClosedTicket(ticket))
-        throw new ProjectError(
-          "invalid_message",
-          "Only a completed or stopped Ticket can be reopened.",
+    switch (update.status) {
+      case "draft":
+        events = await reopenTicketInTx(tx, ticket);
+        break;
+      case "done":
+        events = await completeTicketInTx(tx, ticket, update, now);
+        await withdrawTicketMessagesInTx(tx, ticket.id, now, "all");
+        break;
+      case "stopped":
+        events = await stopTicketInTx(
+          tx,
+          ticket,
+          "allWorkers" in update ? "all" : update,
+          options.by,
+          now,
         );
-      const last = latestDispatch(ticket);
-      if (last) ticket.closedThrough = last.n;
-      await setTicketStatus(tx, ticket, "draft");
-      delete ticket.acceptance;
-      delete ticket.wholeStopRequested;
-      events = [{ type: "ticket.status", data: { from, to: "draft" } }];
-    } else if (complete) {
-      events = await completeTicketInTx(tx, ticket, input, now, files);
-      closed = "all";
-      await withdrawTicketMessagesInTx(tx, ticket.id, now, closed);
-    } else if ("status" in input && input.status === "stopped") {
-      const target =
-        "allWorkers" in input ? "all" : { conversationId: input.conversationId, run: input.run };
-      events = await stopTicketInTx(tx, ticket, target, by, now);
-      if (events.length) closed = target;
-    } else {
-      events = editTicket(ticket, input);
-      if (isClosedTicket(ticket) && ticket.specVersion !== priorSpec)
-        throw new ProjectError(
-          "invalid_message",
-          "Reopen the Ticket before changing its requirements.",
-        );
+        break;
+      case "edit": {
+        const priorSpec = ticket.specVersion;
+        events = editTicket(ticket, update);
+        if (ticket.specVersion !== priorSpec) {
+          if (isClosedTicket(ticket))
+            throw new ProjectError(
+              "invalid_message",
+              "Reopen the Ticket before changing its requirements.",
+            );
+          if (ticket.status === "running") await queueSpecChangesInTx(tx, ticket);
+          await refreshQueuedReportSpecs(tx, ticket.id, ticket.specVersion);
+        }
+        break;
+      }
     }
     if (!events.length) return toTicket(ticket);
-    if (ticket.specVersion !== priorSpec) {
-      if (ticket.status === "running") await queueSpecChangesInTx(tx, ticket);
-      await refreshQueuedReportSpecs(tx, ticket.id, ticket.specVersion);
-    }
     bumpRevision(ticket, now);
-    if (closed === "all") {
-      ticket.lastCloseRevision = ticket.revision;
+    const closed = update.status === "done" || "allWorkers" in update;
+    if (closed) ticket.lastCloseRevision = ticket.revision;
+    if (closed || update.status === "draft") {
       const last = latestDispatch(ticket);
       if (last) ticket.closedThrough = last.n;
     }

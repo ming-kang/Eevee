@@ -7,7 +7,7 @@ import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import { settleTicketRunInTx } from "./ticket-results.ts";
 import { hasActiveRun, requireWorker, syncTicketActivity } from "./ticket-workers.ts";
 
-export type StopTarget = Exclude<TicketNoticeScope, "deleted">;
+type StopTarget = Exclude<TicketNoticeScope, "deleted">;
 
 function stopTarget(ticket: StoredTicket, target: StopTarget): StoredWorker | undefined {
   if (target === "all") return;
