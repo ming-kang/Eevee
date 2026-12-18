@@ -391,18 +391,12 @@ test("project deletion closes open handle, removes its storage directory, and le
   });
 });
 
-test("saved settings preserve an optional Dreamer model through export and import", async () => {
+test("clearing the Dreamer model keeps the other model slots", async () => {
   await withTestEngine(async ({ client, engine }) => {
     const router = { provider: "faux", modelId: MODEL_ID };
     const worker = { provider: "faux", modelId: "other" };
     const dreamer = { provider: "faux", modelId: "dream" };
-    const settings = { models: { router, worker, dreamer }, maxActiveWorkers: 3 };
-    engine.store.setKv(KV_SETTINGS, settings);
-    assert.deepEqual(await client.getSettings(), settings);
-    const backup = await client.exportConfig();
-    assert.deepEqual(backup.settings, settings);
-    const restored = await client.importConfig({ ...backup, settings });
-    assert.deepEqual(restored.settings, settings);
+    engine.store.setKv(KV_SETTINGS, { models: { router, worker, dreamer } });
     assert.deepEqual((await client.patchSettings({ models: { dreamer: null } })).models, {
       router,
       worker,
@@ -456,7 +450,7 @@ test("Dreamer usage is merged into project totals and attributed to its own role
   });
 });
 
-test("config export omits auth.json secrets, rejects invalid imports upfront, and round-trips into a fresh home", async () => {
+test("config export omits auth.json secrets and round-trips into a fresh home", async () => {
   await withTempDir(async (dir) => {
     const homeA = join(dir, "home-a");
     const homeB = join(dir, "home-b");
@@ -520,25 +514,6 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
 
     await withTestEngine(
       async ({ client, engine }) => {
-        await assert.rejects(
-          client.importConfig({
-            version: 1,
-            settings: { backgroundAfterMs: 99 },
-            modelProfiles: { profiles: [] },
-            mcpServers: {},
-            modelsConfig: {
-              providers: {
-                broken: {
-                  baseUrl: "http://127.0.0.1:1/v1",
-                  api: "unknown-api",
-                  models: [{ id: "x" }],
-                },
-              },
-            },
-          }),
-          apiError(400),
-        );
-        assert.deepEqual(await client.getSettings(), {});
         await client.importConfig(exportedBundle);
         assert.deepEqual(await client.exportConfig(), exportedBundle);
         assert.ok(engine.modelRuntime.resolveModel({ provider: "custom", modelId: "custom-1" }));

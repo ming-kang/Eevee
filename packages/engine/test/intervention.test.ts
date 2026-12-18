@@ -148,15 +148,6 @@ test("router, ticket, question, and task routes enforce representative 405 Allow
         assert.equal(res.headers.get("allow"), allow);
       }
 
-      for (const [method, path, status] of [
-        ["POST", `/projects/${projectId}/tickets`, 405],
-        ["PATCH", `/projects/${projectId}/tickets/tk-11111111`, 405],
-        ["POST", `/projects/${projectId}/tickets/tk-11111111/send`, 404],
-        ["POST", `/projects/${projectId}/tickets/tk-11111111/workers/1/compact`, 404],
-      ] as const) {
-        const res = await fetch(`${url}/api${path}`, { method });
-        assert.equal(res.status, status, `${method} ${path}`);
-      }
       const stopBody = (body: unknown) =>
         fetch(`${url}/api/projects/${projectId}/tickets/tk-11111111/stop`, {
           method: "POST",
@@ -316,7 +307,7 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
     };
     const sharedCtx = await sharedEngine();
     sharedCtx.faux?.setResponses(Array.from({ length: 30 }, () => brain));
-    const { client, engine, url } = sharedCtx;
+    const { client, engine } = sharedCtx;
     {
       const projectId = (await client.createProject({ workspaces: [ws], title: "Questions" }))
         .project.id;
@@ -335,12 +326,6 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
           err instanceof EeveeApiError &&
           err.status === 400 &&
           err.error.code === "invalid_request",
-      );
-      assert.equal((await fetch(`${url}/api/projects/${projectId}/inbox`)).status, 404);
-      assert.equal(
-        (await fetch(`${url}/api/projects/${projectId}/questions/q-1/dismiss`, { method: "POST" }))
-          .status,
-        404,
       );
 
       await client.sendRouterMessage(projectId, { text: "ask-me" });

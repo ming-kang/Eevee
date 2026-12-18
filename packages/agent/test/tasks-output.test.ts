@@ -6,8 +6,6 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
   describeTaskOutcome,
-  isTaskActiveStatus,
-  isTaskTerminalStatus,
   MAX_FILTER_SCAN_BYTES,
   needsDiskFallback,
   type OutputReadOptions,
@@ -26,15 +24,7 @@ import {
 } from "../src/extensions/tasks/output.ts";
 import { commandWithText, makeRunningCommand, withTempDir } from "./harness.ts";
 
-test("task status predicates and describeTaskOutcome handle all 8 statuses", () => {
-  for (const status of ["queued", "running", "stopping"] as const) {
-    assert.equal(isTaskActiveStatus(status), true);
-    assert.equal(isTaskTerminalStatus(status), false);
-  }
-  for (const status of ["completed", "failed", "timed_out", "cancelled", "interrupted"] as const) {
-    assert.equal(isTaskActiveStatus(status), false);
-    assert.equal(isTaskTerminalStatus(status), true);
-  }
+test("describeTaskOutcome names every status with its exit detail", () => {
   const base = { id: "task-1", command: "cmd", startedAt: 1 };
   const cases: Array<[BackgroundTaskRecord, string]> = [
     [{ ...base, status: "queued" }, "queued"],

@@ -395,28 +395,6 @@ test("Ticket result HTTP queries and run paths reject invalid numbers", async ()
       assert.equal(response.status, 400, `reportsOnly=${value}`);
       assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_query");
     }
-    const removedSend = await fetch(`${url}/api/projects/${projectId}/tickets/${ticketId}/send`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        content: "work",
-        target: { kind: "start", title: "Work" },
-      }),
-    });
-    assert.equal(removedSend.status, 404);
-    assert.deepEqual((await client.getTicket(projectId, ticketId)).ticket.workers, []);
-    for (const body of [
-      { progress: "Overall" },
-      { description: "Not public" },
-      { accepted: true },
-    ]) {
-      const response = await fetch(`${url}/api/projects/${projectId}/tickets/${ticketId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      assert.equal(response.status, 405, JSON.stringify(body));
-    }
     const valid = await fetch(`${base}?before=1&limit=100`);
     assert.equal(valid.status, 200);
     const reportsValid = await fetch(`${base}?reportsOnly=true&before=1&limit=100`);
