@@ -27,13 +27,15 @@ import {
   type StoredWorker,
   type TicketReceipt,
   TicketSubmissionsDoc,
+  WorkerBindingDoc,
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type TicketEventDraft, ticketEvent } from "./events.ts";
 import { bumpRevision } from "./revision.ts";
 import { assertFingerprint, retainReceipts, type SubmissionRequest } from "./submissions.ts";
-import { readStoredTicket, readTicket, requireTicketInTx, toTicket } from "./ticket-ops.ts";
+import { readTicket, toTicket } from "./ticket-ops.ts";
+import { readStoredTicket, requireTicketInTx, setTicketStatus } from "./ticket-store.ts";
 import { latestDispatch, requireWorker } from "./ticket-workers.ts";
 import { SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
@@ -120,7 +122,8 @@ async function startWorker(
     updatedAt: now,
   };
   ticket.workers.push(worker);
-  ticket.status = "running";
+  (await tx.doc(WorkerBindingDoc, String(conversation.id), null)).ticketId = ticket.id;
+  await setTicketStatus(tx, ticket, "running");
   return worker;
 }
 
@@ -139,8 +142,9 @@ async function deliver(
       throw new ProjectError("ticket_busy", "This Worker has failed. Start a new Worker instead.");
     delete state.outcome;
     delete state.pendingSpecChange;
-    if (state.question) {
-      state.question.answered = true;
+    if (state.execution.kind === "waiting") {
+      state.resumeTaskId = state.execution.taskId;
+      state.execution = { kind: "running" };
       delete worker.phase;
     }
     if (live.run) {
@@ -149,13 +153,13 @@ async function deliver(
       return;
     }
   }
-  if (!state.pendingPrompt) {
+  if (state.execution.kind === "queued") {
+    state.execution.inputs.push(input);
+  } else {
     const index = await tx.doc(ProjectIndexDoc);
     index.nextTicketQueueSeq = (index.nextTicketQueueSeq ?? 0) + 1;
-    state.queueSeq = index.nextTicketQueueSeq;
-    state.pendingPrompt = [];
+    state.execution = { kind: "queued", seq: index.nextTicketQueueSeq, inputs: [input] };
   }
-  state.pendingPrompt.push(input);
 }
 
 export async function sendTicket(

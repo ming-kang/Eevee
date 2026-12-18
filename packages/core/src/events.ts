@@ -12,11 +12,9 @@ import {
   type EeveeEventType,
   EVENT_PAYLOAD_LIMIT_BYTES,
   EVENT_VERSIONS,
-  type RunOutcome,
   type TicketEventsResponse,
 } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker } from "./docs.ts";
-
 export type EventsState = { events: EeveeEvent[]; trimmedBefore?: number };
 
 export const EventSeqDoc = defineDoc<{ next: number; todayStreams?: string[] }>({
@@ -34,23 +32,6 @@ export const EventsDoc = defineDocFamily<EventsState, null>({
   family: true,
   initial: () => ({ events: [] }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
-});
-
-export type RouterOutboxEntry = {
-  seq: number;
-  ticketId: string;
-  conversationId: number;
-  run: number;
-  at: number;
-  outcome: RunOutcome;
-};
-
-export const RouterOutboxDoc = defineDoc<{ pending: RouterOutboxEntry[] }>({
-  kind: "eevee.router-outbox",
-  version: 1,
-  scope: "session",
-  initial: () => ({ pending: [] }),
-  checkpointWhen: () => true,
 });
 
 export const TODAY_STREAM_DAYS = 14;
@@ -188,21 +169,6 @@ export async function appendEvents(
     const doc = await tx.doc(EventsDoc, stream, null);
     doc.events.push(event);
     trimStream(doc, streamLimit(stream));
-    if (
-      event.type === "run.ended" &&
-      (event.data.outcome !== "stopped" || event.data.by === "user")
-    ) {
-      if (!event.ticketId || event.run === undefined || event.conversationId === undefined)
-        throw new Error("A Worker result requires a Ticket and run.");
-      (await tx.doc(RouterOutboxDoc)).pending.push({
-        seq,
-        ticketId: event.ticketId,
-        conversationId: event.conversationId,
-        run: event.run,
-        at: event.at,
-        outcome: event.data.outcome,
-      });
-    }
     appended.push(event);
   }
   return appended;

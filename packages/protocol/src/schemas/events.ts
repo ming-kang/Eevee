@@ -143,7 +143,7 @@ const RouterRunEndedEventSchema = event("router.run.ended", {
   reason: opt(str()),
 });
 const RouterNotifiedEventSchema = event("router.notified", {
-  eventSeqs: arr(int({ minimum: 1 })),
+  noticeIds: arr(int({ minimum: 1 })),
 });
 const TodayChangedEventSchema = event("today.changed", {
   date: TodayDateSchema,

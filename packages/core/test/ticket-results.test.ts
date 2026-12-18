@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { appendEvents, TicketResultsDoc } from "../src/index.ts";
+import { appendEvents, enqueueSettlementInTx, TicketResultsDoc } from "../src/index.ts";
 import {
   compactTicketWorker,
   fauxResponses,
@@ -59,6 +59,13 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   await routerUpdateTicket(project, id, { todos: [{ text: "B-only follow-up" }] });
   const reportRef = first.entryRef;
   await project.harness.commit(async (tx) => {
+    await enqueueSettlementInTx(
+      tx,
+      { id },
+      { n: 1, conversationId: reportRef.conversationId },
+      Date.now(),
+      "review",
+    );
     await appendEvents(tx, [
       {
         type: "run.ended",

@@ -17,8 +17,8 @@ import {
 } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
 import { DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
-import { RouterOutboxDoc } from "../src/events.ts";
 import { admitNotice, ticketReportNotice } from "../src/notice.ts";
+import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { formatEditedPaths, formatOpenTodos } from "../src/worker-report.ts";
 import {
   conversationEntries,

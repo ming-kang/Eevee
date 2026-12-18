@@ -79,12 +79,8 @@ import {
 import { recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks } from "./task-ops.ts";
 import { sendTicket } from "./ticket-dispatch.ts";
-import {
-  createTicket,
-  readStoredTicket,
-  ticketForConversation,
-  updateTicket,
-} from "./ticket-ops.ts";
+import { createTicket, updateTicket } from "./ticket-ops.ts";
+import { readStoredTicket, ticketForConversation } from "./ticket-store.ts";
 import { requireWorker, verifyWorkerBindings } from "./ticket-workers.ts";
 import {
   type DailyUsageBucket,
@@ -544,47 +540,27 @@ export class ProjectRuntime {
   readonly work = {
     create: (input: CreateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
       createTicket(this.#requireHarness(), input, context),
-    update: async (
-      id: string,
-      input: UpdateTicketRequest,
-      context: Context = BACKGROUND_CONTEXT,
-    ) => {
-      const ticket = await updateTicket(this.#requireHarness(), id, input, context, {
+    update: (id: string, input: UpdateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
+      updateTicket(this.#requireHarness(), id, input, context, {
         by: "router",
         workspaces: this.#config().workspaces,
-      });
-      this.#scheduler?.request();
-      return ticket;
-    },
-    send: async (
+      }),
+    send: (
       id: string,
       target: WorkerTarget,
       content: string,
       callId: string,
       taskId: number,
       context: Context = BACKGROUND_CONTEXT,
-    ) => {
-      const result = await sendTicket(
-        this.#requireHarness(),
-        this.#launcher,
-        id,
-        target,
-        content,
-        context,
-        {
-          callId,
-          request: { requestId: `router/${taskId}`, fingerprint: content },
-        },
-      );
-      this.#scheduler?.request();
-      return result;
-    },
+    ) =>
+      sendTicket(this.#requireHarness(), this.#launcher, id, target, content, context, {
+        callId,
+        request: { requestId: `router/${taskId}`, fingerprint: content },
+      }),
   };
 
-  async stopTicket(id: string, input: StopTicketRequest, context: Context): Promise<Ticket> {
-    const ticket = await updateTicket(this.#requireHarness(), id, input, context, { by: "user" });
-    this.#scheduler?.request();
-    return ticket;
+  stopTicket(id: string, input: StopTicketRequest, context: Context): Promise<Ticket> {
+    return updateTicket(this.#requireHarness(), id, input, context, { by: "user" });
   }
 
   async resolveTicketConversation(

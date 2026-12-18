@@ -29,7 +29,6 @@ import type {
   UpdateTicketRequest,
   WorkerTarget,
 } from "@eevee/protocol";
-import { RouterOutboxDoc } from "../src/events.ts";
 import {
   type OpenProjectDeps,
   openProject,
@@ -39,9 +38,9 @@ import {
   type ProjectLimits,
   resolveProjectLimits,
 } from "../src/index.ts";
-
-import { requireTicketInTx } from "../src/ticket-ops.ts";
+import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { describeReportInTx } from "../src/ticket-results.ts";
+import { requireTicketInTx } from "../src/ticket-store.ts";
 
 export async function reviewReport(
   project: Pick<ProjectHandle, "harness">,

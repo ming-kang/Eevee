@@ -26,10 +26,12 @@ import {
   type TicketResultsResponse,
   validateWithSchema,
 } from "@eevee/protocol";
-import { type StoredTicket, type StoredWorker, TicketsDoc, type WorkerRunState } from "./docs.ts";
+import { type StoredTicket, type StoredWorker, TicketDoc, type WorkerRunState } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type TicketEventDraft } from "./events.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
+import { enqueueSettlementInTx } from "./router-outbox.ts";
+import { readStoredTicket } from "./ticket-store.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
 type StoredResult = Omit<TicketResult, "text" | "editedCount" | "reportId">;
@@ -94,15 +96,14 @@ export async function settleTicketRunInTx(
     ...(entryRef && { entryRef, preview }),
     ...(run.failure && { failure: { ...run.failure } }),
   });
+  await enqueueSettlementInTx(tx, ticket, run, at, outcome, by);
   run.updatedAt = at;
   run.status = outcome;
   delete run.phase;
-  delete state.pendingPrompt;
+  state.execution = { kind: "ended" };
   delete state.pendingSpecChange;
-  delete state.queueSeq;
-  delete state.queuedNoticed;
   delete state.runStartedAt;
-  delete state.question;
+  delete state.resumeTaskId;
   delete state.editedPaths;
   delete state.outcome;
   return {
@@ -125,9 +126,7 @@ export async function listTicketAcceptances(
   { before = Infinity, limit = 20 }: TicketAcceptancesQuery,
   context: Context,
 ): Promise<TicketAcceptancesResponse> {
-  const board = await reader.snapshot(TicketsDoc, context);
-  if (!board?.tickets.some((ticket) => ticket.id === ticketId))
-    throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+  await readStoredTicket(reader, ticketId, context);
   const rows = (await reader.snapshot(TicketResultsDoc, ticketId, context))?.acceptances ?? [];
   const end = rows.findLastIndex((record) => record.revision < before) + 1;
   const start = Math.max(0, end - Math.min(100, Math.max(1, limit)));
@@ -150,9 +149,7 @@ export async function listTicketResults(
   query: TicketResultsQuery,
   context: Context,
 ): Promise<TicketResultsResponse> {
-  const board = await reader.snapshot(TicketsDoc, context);
-  if (!board?.tickets.some((ticket) => ticket.id === ticketId))
-    throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+  await readStoredTicket(reader, ticketId, context);
   const doc = await reader.snapshot(TicketResultsDoc, ticketId, context);
   return resultPage(doc?.results ?? [], query);
 }
@@ -293,8 +290,7 @@ export async function readTicketResult(
   context: Context,
 ): Promise<TicketResult> {
   return host.commit(async (tx) => {
-    const { tickets } = await tx.doc(TicketsDoc);
-    const ticket = tickets.find((t) => t.id === ticketId);
+    const { ticket } = await tx.doc(TicketDoc, ticketId, null);
     const result = ticket && (await ticketResultInTx(tx, ticketId, run));
     if (!ticket || !result)
       throw new ProjectError("ticket_not_found", `Unknown run ${run} for Ticket ${ticketId}.`);

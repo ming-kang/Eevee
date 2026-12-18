@@ -2,7 +2,8 @@ import type { ConversationId, Tx } from "@earendil-works/pi-durable";
 import { type StoredTicket, type StoredWorker, type TicketCloser, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
-import type { TicketNoticeScope } from "./notice.ts";
+import { invalidateTicketReportsInTx, type TicketNoticeScope } from "./notice.ts";
+import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import { settleTicketRunInTx } from "./ticket-results.ts";
 import { hasActiveRun, requireWorker, syncTicketActivity } from "./ticket-workers.ts";
 
@@ -17,6 +18,18 @@ function stopTarget(ticket: StoredTicket, target: StopTarget): StoredWorker | un
   return worker;
 }
 
+export async function withdrawTicketMessagesInTx(
+  tx: Tx,
+  ticketId: string,
+  now: number,
+  scope: TicketNoticeScope,
+): Promise<void> {
+  await invalidateTicketQuestionsInTx(tx, ticketId, now, scope);
+  for (const submission of await invalidateTicketReportsInTx(tx, ticketId, scope)) {
+    tx.settleSubmission(submission, { status: "unanswered", reason: "invalidated" });
+  }
+}
+
 export async function stopTicketInTx(
   tx: Tx,
   ticket: StoredTicket,
@@ -29,6 +42,7 @@ export async function stopTicketInTx(
     throw new ProjectError("invalid_message", "A completed Ticket cannot be stopped.");
   const target = stopTarget(ticket, input);
   if (ticket.wholeStopRequested || (target && target.status !== "running")) return [];
+  await withdrawTicketMessagesInTx(tx, ticket.id, now, input);
   if (!target) ticket.wholeStopRequested = true;
   const events: TicketEventDraft[] = [];
   for (const worker of target ? [target] : ticket.workers) {
@@ -36,19 +50,22 @@ export async function stopTicketInTx(
     const state = await tx.doc(WorkerRunDoc, worker.conversationId as ConversationId);
     state.stopBy = by;
     if (
-      state.pendingPrompt !== undefined &&
+      state.execution.kind === "queued" &&
       state.runStartedAt === undefined &&
       !worker.activeTasks
     ) {
-      events.push(
-        await settleTicketRunInTx(tx, ticket, worker, state, now, { outcome: "stopped" }),
-      );
+      const ended = await settleTicketRunInTx(tx, ticket, worker, state, now, {
+        outcome: "stopped",
+      });
+      events.push(ended);
     } else {
+      state.execution = { kind: "stopping" };
+      delete worker.phase;
       worker.status = "stopping";
       worker.updatedAt = now;
     }
   }
-  const changes = syncTicketActivity(ticket, target);
+  const changes = await syncTicketActivity(tx, ticket, target);
   if (!changes.length && !events.length)
     changes.push({ type: "ticket.status", worker: target, data: { from, to: ticket.status } });
   return [...changes, ...events];

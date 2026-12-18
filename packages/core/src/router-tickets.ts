@@ -140,12 +140,12 @@ export async function workerTextInTx(
     hasActiveRun(worker) || worker.status === "stopped"
       ? await tx.doc(WorkerRunDoc, worker.conversationId as ConversationId)
       : undefined;
-  const question = worker.status === "running" ? state?.question : undefined;
+  const question = state?.execution.kind === "waiting" ? state.execution : undefined;
   const id = worker.reportSpecVersion === undefined ? "" : ` · ${formatReportId(worker.n)}`;
   return [
     `Worker ${worker.conversationId} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${id}${workerReportSpec(worker, specVersion)}`,
     worker.progress && `  Worker progress: ${worker.progress}`,
-    question && !question.answered && `  Awaiting reply: ${question.text}`,
+    question && `  Awaiting reply: ${question.text}`,
     state?.stopBy && `  Stop requested by ${state.stopBy}`,
     worker.activeTasks && `  Background tasks: ${worker.activeTasks} running`,
     worker.failure && `  Failure: ${worker.failure.reason}`,

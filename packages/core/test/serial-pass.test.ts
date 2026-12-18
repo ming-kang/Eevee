@@ -9,9 +9,9 @@ import {
   SessionFailed,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { TicketsDoc } from "../src/docs.ts";
-import { RouterOutboxDoc } from "../src/events.ts";
+import { WorkQueueDoc } from "../src/docs.ts";
 import { RouterFeed } from "../src/router-feed.ts";
+import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { RunScheduler } from "../src/run-scheduler.ts";
 import { SerialPass } from "../src/serial-pass.ts";
 
@@ -21,7 +21,16 @@ async function openHarness(storage = new MemoryStorage()): Promise<Harness> {
   return Harness.open(storage, { models: createModels(), registry: createRegistry() }, CTX);
 }
 
-async function flushMicrotasks(turns = 4): Promise<void> {
+function interceptSnapshot(
+  harness: Harness,
+  intercept: (args: unknown[], next: () => Promise<unknown>) => Promise<unknown>,
+): void {
+  const original = harness.snapshot.bind(harness) as (...args: unknown[]) => Promise<unknown>;
+  harness.snapshot = ((...args: unknown[]) =>
+    intercept(args, () => original(...args))) as Harness["snapshot"];
+}
+
+async function flushMicrotasks(turns = 6): Promise<void> {
   for (let i = 0; i < turns; i++) await Promise.resolve();
 }
 
@@ -32,45 +41,39 @@ test("SerialPass.request inside observeCommits defers Session API calls until ad
   let inAdvance = false;
   let calledDuringAdvance = false;
   let snapshotCalls = 0;
-
-  const originalSnapshot = harness.snapshot.bind(harness) as (
-    ...args: unknown[]
-  ) => Promise<unknown>;
-  harness.snapshot = ((...args: unknown[]) => {
+  interceptSnapshot(harness, (_args, next) => {
     snapshotCalls += 1;
     if (inAdvance) calledDuringAdvance = true;
-    return originalSnapshot(...args);
-  }) as Harness["snapshot"];
+    return next();
+  });
 
   const pass = new SerialPass(async () => {
-    await harness.snapshot(TicketsDoc, CTX);
+    await harness.snapshot(WorkQueueDoc, CTX);
   });
   t.after(() => pass.close());
 
-  let observed = false;
+  const observed = Promise.withResolvers<void>();
   const observation = harness.observeCommits({
     advance: () => {
-      observed = true;
       inAdvance = true;
       try {
         pass.request();
       } finally {
         inAdvance = false;
       }
+      observed.resolve();
     },
     end: () => undefined,
   });
   t.after(() => observation.detach());
 
   await harness.commit(async (tx) => {
-    const doc = await tx.doc(TicketsDoc);
-    doc.tickets = [];
+    await tx.doc(WorkQueueDoc);
   }, CTX);
 
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await observed.promise;
   await pass.idle();
 
-  assert.equal(observed, true);
   assert.ok(snapshotCalls > 0);
   assert.equal(
     calledDuringAdvance,
@@ -86,6 +89,8 @@ test("RouterFeed and RunScheduler never call Session APIs synchronously inside o
   let inAdvance = false;
   let calledDuringAdvance = false;
   let snapshotCalls = 0;
+  let advances = 0;
+  const bothObserved = Promise.withResolvers<void>();
 
   const originalObserveCommits = harness.observeCommits.bind(harness);
   harness.observeCommits = (observer) =>
@@ -97,24 +102,20 @@ test("RouterFeed and RunScheduler never call Session APIs synchronously inside o
         } finally {
           inAdvance = false;
         }
+        advances += 1;
+        if (advances >= 2) bothObserved.resolve();
       },
       end: (end) => observer.end(end),
     });
 
-  const originalSnapshot = harness.snapshot.bind(harness) as (
-    ...args: unknown[]
-  ) => Promise<unknown>;
-  harness.snapshot = ((...args: unknown[]) => {
+  interceptSnapshot(harness, (_args, next) => {
     snapshotCalls += 1;
     if (inAdvance) calledDuringAdvance = true;
-    return originalSnapshot(...args);
-  }) as Harness["snapshot"];
+    return next();
+  });
 
   const feed = new RouterFeed(harness, { context: CTX });
-  const scheduler = new RunScheduler(harness, {
-    context: CTX,
-    stopTasks: async () => 0,
-  });
+  const scheduler = new RunScheduler(harness, { context: CTX, stopTasks: async () => 0 });
   t.after(async () => {
     feed.close();
     scheduler.close();
@@ -123,10 +124,10 @@ test("RouterFeed and RunScheduler never call Session APIs synchronously inside o
 
   await harness.commit(async (tx) => {
     await tx.doc(RouterOutboxDoc);
-    await tx.doc(TicketsDoc);
+    await tx.doc(WorkQueueDoc);
   }, CTX);
 
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await bothObserved.promise;
   await Promise.all([feed.idle(), scheduler.idle()]);
 
   assert.ok(snapshotCalls >= 2);
@@ -137,7 +138,7 @@ test("RouterFeed and RunScheduler never call Session APIs synchronously inside o
   );
 });
 
-test("SerialPass defers execution while preserving active, idle, and coalescing semantics", async () => {
+test("SerialPass defers execution while preserving active, idle, coalescing, and close semantics", async () => {
   const firstEntered = Promise.withResolvers<void>();
   const releaseFirst = Promise.withResolvers<void>();
   let runs = 0;
@@ -174,9 +175,7 @@ test("SerialPass defers execution while preserving active, idle, and coalescing 
   assert.equal(runs, 2);
   assert.equal(pass.active, false);
   assert.equal(idleResolved, true);
-});
 
-test("SerialPass close cancels a pending deferred start and waits only for an in-flight run", async () => {
   let skippedRuns = 0;
   const skipped = new SerialPass(async () => {
     skippedRuns += 1;
@@ -218,7 +217,8 @@ test("SerialPass close cancels a pending deferred start and waits only for an in
   assert.equal(inFlightRuns, 1);
 });
 
-test("non-retry SerialPass does not retry on error and stays unaffected", async () => {
+test("non-retry SerialPass does not retry on error and stays unaffected", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const errors: unknown[] = [];
   let runs = 0;
   const pass = new SerialPass(
@@ -235,12 +235,13 @@ test("non-retry SerialPass does not retry on error and stays unaffected", async 
   assert.equal(runs, 1);
   assert.equal(errors.length, 1);
 
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  t.mock.timers.tick(1_000);
+  await flushMicrotasks();
   assert.equal(runs, 1);
   assert.equal(pass.active, false);
 });
 
-test("opt-in retry applies bounded exponential backoff, resets on success, and avoids hot loops", async (t) => {
+test("opt-in retry applies bounded exponential backoff, resets on success, and stops on close or fatal errors", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const errors: unknown[] = [];
   let runs = 0;
@@ -265,41 +266,22 @@ test("opt-in retry applies bounded exponential backoff, resets on success, and a
   assert.equal(runs, 1);
   assert.equal(pass.active, true, "active stays true while retry timer is armed");
 
-  t.mock.timers.tick(49);
-  await flushMicrotasks();
-  assert.equal(runs, 1);
+  for (const [delay, expectedRuns] of [
+    [50, 2],
+    [100, 3],
+    [150, 4],
+    [150, 5],
+  ] as const) {
+    t.mock.timers.tick(delay - 1);
+    await flushMicrotasks();
+    assert.equal(runs, expectedRuns - 1);
 
-  t.mock.timers.tick(1);
-  await flushMicrotasks();
-  await pass.idle();
-  assert.equal(runs, 2);
-  assert.equal(pass.active, true);
-
-  t.mock.timers.tick(99);
-  await flushMicrotasks();
-  assert.equal(runs, 2);
-
-  t.mock.timers.tick(1);
-  await flushMicrotasks();
-  await pass.idle();
-  assert.equal(runs, 3);
-  assert.equal(pass.active, true);
-
-  t.mock.timers.tick(149);
-  await flushMicrotasks();
-  assert.equal(runs, 3);
-
-  t.mock.timers.tick(1);
-  await flushMicrotasks();
-  await pass.idle();
-  assert.equal(runs, 4);
-  assert.equal(pass.active, true);
-
-  t.mock.timers.tick(150);
-  await flushMicrotasks();
-  await pass.idle();
-  assert.equal(runs, 5);
-  assert.equal(pass.active, false, "gives up after maxRetries");
+    t.mock.timers.tick(1);
+    await flushMicrotasks();
+    await pass.idle();
+    assert.equal(runs, expectedRuns);
+    assert.equal(pass.active, expectedRuns < 5);
+  }
   assert.equal(errors.length, 5);
 
   t.mock.timers.tick(10_000);
@@ -317,10 +299,6 @@ test("opt-in retry applies bounded exponential backoff, resets on success, and a
   await pass.idle();
   assert.equal(runs, 7);
   assert.equal(pass.active, false);
-});
-
-test("SerialPass retry stops on close, non-retryable errors, and bounds external wakeups", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
 
   let closeRuns = 0;
   const closable = new SerialPass(
@@ -372,41 +350,31 @@ test("SerialPass retry stops on close, non-retryable errors, and bounds external
     },
     { retry: { maxRetries: 2, baseDelayMs: 100, maxDelayMs: 500 } },
   );
-  bounded.request();
-  await bounded.idle();
-  assert.equal(wakeupRuns, 1);
-  assert.equal(bounded.active, true);
-
-  bounded.request();
-  await bounded.idle();
-  assert.equal(wakeupRuns, 2);
-  assert.equal(bounded.active, true);
-
-  bounded.request();
-  await bounded.idle();
-  assert.equal(wakeupRuns, 3);
-  assert.equal(bounded.active, false, "external request during backoff must not bypass maxRetries");
+  for (let expected = 1; expected <= 3; expected++) {
+    bounded.request();
+    await bounded.idle();
+    assert.equal(wakeupRuns, expected);
+    assert.equal(bounded.active, expected < 3);
+  }
 });
 
-test("RunScheduler retries a transient non-storage failure and cleans up promptly on close", async (t) => {
+test("RunScheduler retries a transient non-storage WorkQueueDoc failure and cleans up promptly on close", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const harness = await openHarness();
   t.after(() => harness.close(CTX));
 
-  const originalSnapshot = harness.snapshot.bind(harness) as (
-    ...args: unknown[]
-  ) => Promise<unknown>;
   let snapshotCalls = 0;
   let failTimes = 1;
-  harness.snapshot = ((...args: unknown[]) => {
-    if (args[0] === TicketsDoc) {
+  interceptSnapshot(harness, (args, next) => {
+    if (args[0] === WorkQueueDoc) {
       snapshotCalls += 1;
       if (failTimes > 0) {
         failTimes -= 1;
-        return Promise.reject(new Error("transient tickets snapshot error"));
+        return Promise.reject(new Error("transient work queue snapshot error"));
       }
     }
-    return originalSnapshot(...args);
-  }) as Harness["snapshot"];
+    return next();
+  });
 
   const errors: unknown[] = [];
   const scheduler = new RunScheduler(harness, {
@@ -425,7 +393,8 @@ test("RunScheduler retries a transient non-storage failure and cleans up promptl
   assert.equal(errors.length, 1);
   assert.equal(scheduler.active, true);
 
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  t.mock.timers.tick(20);
+  await flushMicrotasks();
   await scheduler.idle();
   assert.equal(snapshotCalls, 2);
   assert.equal(scheduler.active, false);
@@ -441,14 +410,18 @@ test("RunScheduler retries a transient non-storage failure and cleans up promptl
   await slowScheduler.idle();
   assert.equal(slowScheduler.active, true);
 
-  const startedAt = Date.now();
   slowScheduler.close();
   await slowScheduler.idle();
   assert.equal(slowScheduler.active, false);
-  assert.ok(Date.now() - startedAt < 500, "close must cancel retry timer immediately");
+  const callsAfterClose = snapshotCalls;
+  t.mock.timers.tick(10_000);
+  await flushMicrotasks();
+  assert.equal(snapshotCalls, callsAfterClose);
 });
 
-test("RouterFeed and RunScheduler stop retrying immediately on real storage failure or session close", async (t) => {
+test("RouterFeed and RunScheduler stop retrying immediately on real storage failure, direct close, or ReadOnlySession", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
   const storage = new MemoryStorage();
   const harness = await openHarness(storage);
   t.after(() => harness.close(CTX).catch(() => undefined));
@@ -485,63 +458,55 @@ test("RouterFeed and RunScheduler stop retrying immediately on real storage fail
   feed.request();
   await feed.idle();
 
-  const end = await harness.closed;
-  assert.equal(end.kind, "failed");
+  assert.equal((await harness.closed).kind, "failed");
   assert.equal(feed.active, false);
   assert.equal(scheduler.active, false);
   assert.equal(feedErrors.length, 1);
 
   const callsAfterFailure = storageCalls;
-  await new Promise((resolve) => setTimeout(resolve, 80));
+  t.mock.timers.tick(1_000);
+  await flushMicrotasks();
   assert.equal(feedErrors.length, 1, "failed session must not retry RouterFeed");
   assert.equal(schedulerErrors.length, 0, "failed session must not retry RunScheduler");
   assert.equal(storageCalls, callsAfterFailure);
-  assert.equal(feed.active, false);
-  assert.equal(scheduler.active, false);
-});
 
-test("RouterFeed and RunScheduler stop retrying on direct harness close, aborted context, or ReadOnlySession", async (t) => {
-  const harness = await openHarness();
-  t.after(() => harness.close(CTX).catch(() => undefined));
-
-  const originalSnapshot = harness.snapshot.bind(harness) as (
-    ...args: unknown[]
-  ) => Promise<unknown>;
+  const closableHarness = await openHarness();
+  t.after(() => closableHarness.close(CTX).catch(() => undefined));
   let feedAttempts = 0;
-  harness.snapshot = ((...args: unknown[]) => {
+  interceptSnapshot(closableHarness, (args, next) => {
     if (args[0] === RouterOutboxDoc) {
       feedAttempts += 1;
       return Promise.reject(new Error("transient before close"));
     }
-    return originalSnapshot(...args);
-  }) as Harness["snapshot"];
+    return next();
+  });
 
-  const feed = new RouterFeed(harness, {
+  const closableFeed = new RouterFeed(closableHarness, {
     context: CTX,
     retry: { baseDelayMs: 25, maxDelayMs: 100, maxRetries: 5 },
   });
-  feed.request();
-  await feed.idle();
+  closableFeed.request();
+  await closableFeed.idle();
   assert.equal(feedAttempts, 1);
-  assert.equal(feed.active, true);
+  assert.equal(closableFeed.active, true);
 
-  await harness.close(CTX);
-  assert.equal(feed.active, false);
-  await new Promise((resolve) => setTimeout(resolve, 80));
+  await closableHarness.close(CTX);
+  assert.equal(closableFeed.active, false);
+  t.mock.timers.tick(1_000);
+  await flushMicrotasks();
   assert.equal(feedAttempts, 1, "direct harness.close must cancel pending retries");
 
-  const abortedHarness = await openHarness();
-  t.after(() => abortedHarness.close(CTX));
+  const roHarness = await openHarness();
+  t.after(() => roHarness.close(CTX));
   const controller = new AbortController();
-  const living = withAbortSignal(controller.signal, CTX);
   let readOnlyAttempts = 0;
-  abortedHarness.snapshot = (() => {
+  interceptSnapshot(roHarness, () => {
     readOnlyAttempts += 1;
     return Promise.reject(new ReadOnlySession("commit"));
-  }) as Harness["snapshot"];
+  });
 
-  const roScheduler = new RunScheduler(abortedHarness, {
-    context: living,
+  const roScheduler = new RunScheduler(roHarness, {
+    context: withAbortSignal(controller.signal, CTX),
     retry: { baseDelayMs: 10, maxDelayMs: 40, maxRetries: 5 },
     stopTasks: async () => 0,
   });
@@ -554,7 +519,8 @@ test("RouterFeed and RunScheduler stop retrying on direct harness close, aborted
   await roScheduler.idle();
   assert.equal(readOnlyAttempts, 1);
   assert.equal(roScheduler.active, false);
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  t.mock.timers.tick(1_000);
+  await flushMicrotasks();
   assert.equal(readOnlyAttempts, 1);
   controller.abort();
 });

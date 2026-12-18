@@ -19,7 +19,7 @@ import {
   type TicketMentionsQuery,
   type TicketMentionsResponse,
 } from "@eevee/protocol";
-import { TicketsDoc } from "./docs.ts";
+import { TicketDoc, TicketIndexDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { extractMarkdownRefs } from "./markdown-refs.ts";
 
@@ -104,10 +104,9 @@ async function updateIndex(harness: Harness, root: Root, context: Context): Prom
       const progress = await tx.doc(MentionCursor);
       if (last <= progress.through) return;
       if (additions.size) {
-        const board = await tx.doc(TicketsDoc);
-        for (const { id } of board.tickets) {
-          const locations = additions.get(id);
-          if (!locations) continue;
+        const known = new Set((await tx.doc(TicketIndexDoc)).ids);
+        for (const [id, locations] of additions) {
+          if (!known.has(id)) continue;
           const doc = await tx.doc(TicketLocations, id, null);
           for (const location of locations) {
             if (location.entryId > progress.through) doc.locations.push(location);
@@ -140,8 +139,7 @@ export async function listTicketMentions(
   options: TicketMentionsQuery = {},
   context: Context,
 ): Promise<TicketMentionsResponse> {
-  const board = await harness.snapshot(TicketsDoc, context);
-  if (!board?.tickets.some((ticket) => ticket.id === ticketId)) {
+  if (!(await harness.snapshot(TicketDoc, ticketId, context))?.ticket) {
     throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
   }
   if (options.before !== undefined && options.before <= 1) return { mentions: [], more: false };

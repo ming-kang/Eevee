@@ -21,7 +21,7 @@ import {
   type ProjectIndexState,
   type QuestionId,
   RouterQuestionDoc,
-  TicketsDoc,
+  TicketDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type EventDraft } from "./events.ts";
@@ -146,8 +146,7 @@ export async function createRouterQuestion(
 
   return host.commit(async (tx) => {
     if (ticketId !== undefined) {
-      const { tickets } = await tx.doc(TicketsDoc);
-      if (!tickets.some((item) => item.id === ticketId))
+      if (!(await tx.doc(TicketDoc, ticketId, null)).ticket)
         throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
     }
     const index = await tx.doc(ProjectIndexDoc);

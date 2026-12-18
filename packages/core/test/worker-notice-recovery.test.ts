@@ -10,9 +10,9 @@ import {
   type Storage,
 } from "@earendil-works/pi-durable";
 import { extractContentText, parseNoticeData, type TicketReportNoticeData } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND, TicketsDoc, WorkerRunDoc } from "../src/docs.ts";
-import { RouterOutboxDoc } from "../src/events.ts";
+import { NOTICE_ENTRY_KIND, TicketDoc, WorkerRunDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
+import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { finishWorkerRunInTx, formatEditedPaths } from "../src/worker-report.ts";
 import * as fx from "./project-fixture.ts";
 
@@ -31,7 +31,7 @@ type Gate = ReturnType<typeof Promise.withResolvers<void>>;
 
 async function seed(h: Harness, id: string): Promise<Seeded> {
   return h.commit(async (tx) => {
-    const ticket = (await tx.doc(TicketsDoc)).tickets.find((item) => item.id === id);
+    const ticket = (await tx.doc(TicketDoc, id, null)).ticket;
     assert.ok(ticket);
     const [a, b] = ticket.workers;
     assert.ok(a && b);

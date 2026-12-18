@@ -15,7 +15,7 @@ import { localCalendarDate } from "./date-anchor.ts";
 import {
   ProjectIndexDoc,
   readProjectIndex,
-  TicketsDoc,
+  TicketIndexDoc,
   TodayDoc,
   type TodayPageState,
 } from "./docs.ts";
@@ -402,7 +402,7 @@ export async function editToday(
     for (const node of changed) {
       for (const ticketId of ticketMentions(node.text)) {
         if (previous.has(ticketId)) continue;
-        known ??= new Set((await tx.doc(TicketsDoc)).tickets.map((ticket) => ticket.id));
+        known ??= new Set((await tx.doc(TicketIndexDoc)).ids);
         if (known.has(ticketId))
           drafts.push({
             type: "ticket.mentioned",

@@ -5,7 +5,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { parseNoticeData } from "@eevee/protocol";
-import { ProjectIndexDoc, readRouterQuestion, type StoredTicket, TicketsDoc } from "../src/docs.ts";
+import { ProjectIndexDoc, readRouterQuestion, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
 import { ProjectError } from "../src/errors.ts";
 import { EventsDoc } from "../src/events.ts";
 import {
@@ -56,24 +56,24 @@ async function resolvedEvents(harness: Harness) {
 
 async function addTicket(harness: Harness, id: string) {
   await harness.commit(async (tx) => {
-    const { tickets } = await tx.doc(TicketsDoc);
-    if (!tickets.some((ticket) => ticket.id === id)) {
-      tickets.push({
-        id,
-        title: "Ticket",
-        status: "draft",
-        body: "",
-        specVersion: 1,
-        todos: [],
-        workers: [],
-        activeTasks: 0,
-        failedTasks: 0,
-        createdAt: 1,
-        updatedAt: 1,
-        revision: 1,
-        nextTodoSeq: 1,
-      } as unknown as StoredTicket);
-    }
+    const index = await tx.doc(TicketIndexDoc);
+    if (!index.ids.includes(id)) index.ids.push(id);
+    const doc = await tx.doc(TicketDoc, id, null);
+    doc.ticket ??= {
+      id,
+      title: "Ticket",
+      status: "draft",
+      body: "",
+      specVersion: 1,
+      todos: [],
+      workers: [],
+      activeTasks: 0,
+      failedTasks: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      revision: 1,
+      nextTodoSeq: 1,
+    };
   }, BACKGROUND_CONTEXT);
 }
 

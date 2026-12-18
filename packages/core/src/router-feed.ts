@@ -5,9 +5,10 @@ import {
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import { progressSummary, type TicketReportNoticeData, type TicketResult } from "@eevee/protocol";
-import { type StoredTicket, TicketsDoc } from "./docs.ts";
-import { appendEvents, RouterOutboxDoc } from "./events.ts";
+import { type StoredTicket, TicketDoc, WorkQueueDoc } from "./docs.ts";
+import { appendEvents } from "./events.ts";
 import { admitNotice, ticketReportNotice } from "./notice.ts";
+import { RouterOutboxDoc } from "./router-outbox.ts";
 import { durablePass, type SerialPass, type SerialPassRetryOptions } from "./serial-pass.ts";
 import { ticketResultInTx } from "./ticket-results.ts";
 import { formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
@@ -15,7 +16,7 @@ import { formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
 export const REPORT_WINDOW_MS = 350;
 export const MAX_REPORTS_PER_NOTICE = 8;
 
-const WATCHED_KINDS = new Set([RouterOutboxDoc.definition.kind, TicketsDoc.definition.kind]);
+const WATCHED_KINDS = new Set([RouterOutboxDoc.definition.kind, WorkQueueDoc.definition.kind]);
 
 function reportBody(ticket: StoredTicket, result: TicketResult): string {
   const { outcome } = result;
@@ -112,11 +113,9 @@ export class RouterFeed {
     const outbox = await this.#harness.snapshot(RouterOutboxDoc, this.#context);
     const first = outbox?.pending[0];
     if (first === undefined || this.#closed) return;
-    const board = await this.#harness.snapshot(TicketsDoc, this.#context);
+    const queue = await this.#harness.snapshot(WorkQueueDoc, this.#context);
     if (this.#closed) return;
-    const hasActiveTickets = (board?.tickets ?? []).some(
-      (ticket) => ticket.status === "running" || ticket.status === "stopping",
-    );
+    const hasActiveTickets = Boolean(queue?.ticketIds.length);
     const pending = outbox?.pending ?? [];
     const urgent = pending.some(({ outcome }) => outcome !== "review");
     const delay = first.at + REPORT_WINDOW_MS - Date.now();
@@ -136,11 +135,10 @@ export class RouterFeed {
       const head = batch[0];
       if (head === undefined) return;
       doc.pending.splice(0, batch.length);
-      const { tickets } = await tx.doc(TicketsDoc);
       const reports: TicketReportNoticeData[] = [];
-      const eventSeqs: number[] = [];
-      for (const { ticketId, conversationId, run, seq } of batch) {
-        const ticket = tickets.find((item) => item.id === ticketId);
+      const noticeIds: number[] = [];
+      for (const { ticketId, conversationId, run, id } of batch) {
+        const { ticket } = await tx.doc(TicketDoc, ticketId, null);
         if (!ticket) continue;
         const result = await ticketResultInTx(tx, ticketId, run);
         if (!result || result.conversationId !== conversationId) continue;
@@ -159,14 +157,14 @@ export class RouterFeed {
             }),
           editedPaths: result.editedPaths,
         });
-        eventSeqs.push(seq);
+        noticeIds.push(id);
       }
       if (!reports.length) return;
       await admitNotice(tx, root, {
         ...ticketReportNotice(reports),
-        requestId: `eevee.ticket.ended:${head.seq}`,
+        requestId: `eevee.ticket.ended:${head.id}`,
       });
-      await appendEvents(tx, [{ type: "router.notified", data: { eventSeqs } }]);
+      await appendEvents(tx, [{ type: "router.notified", data: { noticeIds } }]);
     }, this.#context);
   }
 }

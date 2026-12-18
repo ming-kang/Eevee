@@ -22,7 +22,7 @@ import {
   type DailyUsageState,
   DreamerUsageDoc,
 } from "./docs.ts";
-import { listStoredTickets } from "./ticket-ops.ts";
+import { listStoredTickets } from "./ticket-store.ts";
 
 export type DailyUsageBucket = Readonly<ProtocolDailyUsageBucket>;
 

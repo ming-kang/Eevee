@@ -1,21 +1,14 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { runningTasksNote } from "@eevee/agent";
-import { formatReportId, type TicketStatus } from "@eevee/protocol";
-import { readRouterQuestions } from "./docs.ts";
+import { formatReportId } from "@eevee/protocol";
+import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
 import { questionSubject } from "./question-ops.ts";
 import { workerReportSpec } from "./router-tickets.ts";
-import { listStoredTickets } from "./ticket-ops.ts";
+import { readTicketsById } from "./ticket-store.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
 import { formatOpenTodos } from "./worker-report.ts";
 
-const OPEN_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set([
-  "running",
-  "stopping",
-  "review",
-  "blocked",
-  "failed",
-]);
 const MAX_SUBJECT_CHARS = 120;
 const RECENT_WORKERS = 5;
 
@@ -25,12 +18,13 @@ const clip = (text: string): string => {
 };
 
 export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
-  const [tickets, pending, tasks] = await Promise.all([
-    listStoredTickets(reader, context),
+  const [open, pending, tasks] = await Promise.all([
+    reader
+      .snapshot(TicketIndexDoc, context)
+      .then((index) => readTicketsById(reader, index?.openIds ?? [], context)),
     readRouterQuestions(reader, context, "pending"),
     runningTasksNote(reader, ROOT_CONVERSATION_ID, context),
   ]);
-  const open = tickets.filter((ticket) => OPEN_TICKET_STATUSES.has(ticket.status));
   const lines = ["<opening>"];
   if (open.length === 0) lines.push("Open Tickets: none");
   else {

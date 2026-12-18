@@ -8,10 +8,8 @@ import {
   WORKER_HISTORIES,
   WorkerTitleSchema,
 } from "@eevee/protocol";
-import { TicketsDoc } from "../docs.ts";
 import { workerTextInTx } from "../router-tickets.ts";
-import { ticketForConversation } from "../ticket-ops.ts";
-import { findWorker } from "../ticket-workers.ts";
+import { ticketForConversation, workerInTx } from "../ticket-store.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
@@ -93,7 +91,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
 
           if (input.action === "read") {
             return await api.commit(async (tx) => {
-              const owner = findWorker((await tx.doc(TicketsDoc)).tickets, input.id);
+              const owner = await workerInTx(tx, input.id);
               if (!owner) return toolErrorResult(`Unknown Worker ${input.id}.`);
               const { ticket, worker } = owner;
               const summary = await workerTextInTx(tx, worker, ticket.specVersion);

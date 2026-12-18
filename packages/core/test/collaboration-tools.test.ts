@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { TicketResultsDoc, TicketsDoc } from "../src/index.ts";
+import { TicketDoc, TicketResultsDoc } from "../src/index.ts";
 import { routerTicketViewInTx } from "../src/router-tickets.ts";
 import {
   fauxResponses,
@@ -121,7 +121,7 @@ test("a long Ticket shows pending reports beyond the first page without listing 
   t.after(() => f.close());
   const { id } = await routerCreateTicket(f.project, { title: "Long history" });
   const summary = await f.project.harness.commit(async (tx) => {
-    const ticket = (await tx.doc(TicketsDoc)).tickets[0];
+    const ticket = (await tx.doc(TicketDoc, id, null)).ticket;
     assert.ok(ticket);
     const doc = await tx.doc(TicketResultsDoc, id, null);
     for (let n = 1; n <= 100; n++) {

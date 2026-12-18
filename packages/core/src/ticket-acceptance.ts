@@ -12,6 +12,7 @@ import type { StoredTicket } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
 import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
+import { setTicketStatus } from "./ticket-store.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
 import { pinWorkspaceFile, type WorkspacePath } from "./workspace-paths.ts";
 
@@ -153,6 +154,6 @@ export async function completeTicketInTx(
     runs: [...acceptance.runs],
     ...(artifacts && { artifacts: artifacts.map((item) => ({ ...item })) }),
   };
-  ticket.status = "done";
+  await setTicketStatus(tx, ticket, "done");
   return [{ type: "ticket.status", data: { from, to: "done", acceptance } }];
 }

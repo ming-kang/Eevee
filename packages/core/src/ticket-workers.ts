@@ -1,9 +1,10 @@
 import type { Context } from "@earendil-works/chord/context";
-import { type Harness, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { type Harness, ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
 import type { TicketWorker } from "@eevee/protocol";
-import { type StoredTicket, type StoredWorker, TicketsDoc } from "./docs.ts";
+import type { StoredTicket, StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
+import { activeTickets, setTicketStatus } from "./ticket-store.ts";
 
 export function latestDispatch(ticket: Readonly<StoredTicket>): StoredWorker | undefined {
   return ticket.workers.at(-1);
@@ -15,7 +16,7 @@ export function hasActiveRun<T extends TicketWorker>(
   return worker.status === "running" || worker.status === "stopping";
 }
 
-function workStatus(ticket: Readonly<StoredTicket>): StoredTicket["status"] {
+export function workStatus(ticket: Readonly<StoredTicket>): StoredTicket["status"] {
   if (ticket.wholeStopRequested)
     return ticket.activeTasks || ticket.workers.some(hasActiveRun) ? "stopping" : "stopped";
   if (ticket.workers.some((w) => w.status === "running")) return "running";
@@ -27,14 +28,15 @@ function workStatus(ticket: Readonly<StoredTicket>): StoredTicket["status"] {
   return current.some((worker) => worker.status === "failed") ? "failed" : "stopped";
 }
 
-export function syncTicketActivity(
+export async function syncTicketActivity(
+  tx: Tx,
   ticket: StoredTicket,
   worker?: StoredWorker,
-): TicketEventDraft[] {
+): Promise<TicketEventDraft[]> {
   const from = ticket.status;
   const to = workStatus(ticket);
   if (from === to) return [];
-  ticket.status = to;
+  await setTicketStatus(tx, ticket, to);
   return [{ type: "ticket.status", data: { from, to }, worker }];
 }
 
@@ -51,14 +53,6 @@ export function requireWorker(
   return worker;
 }
 
-export function findWorker(tickets: readonly StoredTicket[], conversationId: number) {
-  for (const ticket of tickets) {
-    const worker = ticket.workers.find((item) => item.conversationId === conversationId);
-    if (worker) return { ticket, worker };
-  }
-  return undefined;
-}
-
 export function toWorker({ activeTasks: _, ...worker }: StoredWorker): TicketWorker {
   return {
     ...worker,
@@ -71,10 +65,10 @@ export async function verifyWorkerBindings(
   harness: Harness,
   context: Context,
 ): Promise<StoredWorker[]> {
-  const board = await harness.snapshot(TicketsDoc, context);
+  const tickets = await activeTickets(harness, context);
   const active: StoredWorker[] = [];
   const seen = new Set<number>([ROOT_CONVERSATION_ID]);
-  for (const ticket of board?.tickets ?? []) {
+  for (const ticket of tickets) {
     let lastRun = 0;
     let running = false;
     let stopping = false;

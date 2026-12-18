@@ -21,7 +21,6 @@ import {
   type TicketContent,
   type TicketId,
   type TicketResultsResponse,
-  type TicketStatus,
   ticketPreview,
   type UpdateTicketRequest,
   UpdateTicketRequestSchema,
@@ -31,8 +30,9 @@ import {
   type StoredTicket,
   type StoredWorker,
   type TicketCloser,
+  TicketDoc,
+  TicketIndexDoc,
   TicketSubmissionsDoc,
-  TicketsDoc,
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -42,26 +42,27 @@ import {
   type TicketEventDraft,
   ticketEvent,
 } from "./events.ts";
-import {
-  admitNotice,
-  invalidateTicketReportsInTx,
-  refreshQueuedReportSpecs,
-  type TicketNoticeScope,
-} from "./notice.ts";
-import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
+import { admitNotice, refreshQueuedReportSpecs } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
 import { completeTicketInTx, isCompletionReplay, pinDeliveredFiles } from "./ticket-acceptance.ts";
 import { applyTodoList, editTicket, setProgress, ticketTitle } from "./ticket-edits.ts";
 import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
-import { type StopTarget, stopTicketInTx } from "./ticket-stop.ts";
-import { findWorker, latestDispatch, toWorker } from "./ticket-workers.ts";
+import { type StopTarget, stopTicketInTx, withdrawTicketMessagesInTx } from "./ticket-stop.ts";
+import {
+  ACTIVE_TICKET_STATUSES,
+  listStoredTickets,
+  readStoredTicket,
+  requireTicketInTx,
+  retireTicket,
+  setTicketStatus,
+  workerInTx,
+} from "./ticket-store.ts";
+import { latestDispatch, toWorker } from "./ticket-workers.ts";
 import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
 
 type TicketHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
 };
-
-export const ACTIVE_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set(["running", "stopping"]);
 
 export { SPEC_CHANGED_NOTE };
 
@@ -121,28 +122,8 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
   };
 }
 
-export async function listStoredTickets(
-  reader: DocumentReader,
-  context: Context,
-): Promise<StoredTicket[]> {
-  return (await reader.snapshot(TicketsDoc, context))?.tickets ?? [];
-}
-
 export async function listTickets(reader: DocumentReader, context: Context): Promise<Ticket[]> {
-  const doc = await reader.snapshot(TicketsDoc, context);
-  return (doc?.tickets ?? []).map((ticket) => toTicket(ticket));
-}
-
-export async function readStoredTicket(
-  reader: DocumentReader,
-  ticketId: string,
-  context: Context,
-): Promise<StoredTicket> {
-  const id = ticketId.trim();
-  const doc = await reader.snapshot(TicketsDoc, context);
-  const ticket = doc?.tickets.find((item) => item.id === id);
-  if (ticket === undefined) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
-  return ticket;
+  return (await listStoredTickets(reader, context)).map(toTicket);
 }
 
 export async function readTicket(
@@ -153,23 +134,6 @@ export async function readTicket(
   return toTicket(await readStoredTicket(reader, ticketId, context));
 }
 
-export async function ticketForConversation(
-  reader: DocumentReader,
-  conversationId: number,
-  context: Context,
-) {
-  const doc = await reader.snapshot(TicketsDoc, context);
-  return findWorker(doc?.tickets ?? [], conversationId);
-}
-
-export async function requireTicketInTx(tx: Tx, ticketId: string): Promise<StoredTicket> {
-  const { tickets } = await tx.doc(TicketsDoc);
-  const id = ticketId.trim();
-  const ticket = tickets.find((item) => item.id === id);
-  if (ticket === undefined) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
-  return ticket;
-}
-
 export async function createTicketInTx(
   tx: Tx,
   input: CreateTicketRequest,
@@ -177,10 +141,9 @@ export async function createTicketInTx(
 ): Promise<Ticket> {
   const title = ticketTitle(input.title);
   const profile = input.profile?.trim();
-  const doc = await tx.doc(TicketsDoc);
   let id: TicketId;
   do id = `tk-${randomBytes(4).toString("hex")}`;
-  while (doc.tickets.some((item) => item.id === id));
+  while ((await tx.doc(TicketDoc, id, null)).ticket);
   const { todos, nextSeq } = applyTodoList(
     [],
     (input.todos ?? []).map((todo) => ({ text: todo.text, ...(todo.done ? { done: true } : {}) })),
@@ -202,7 +165,8 @@ export async function createTicketInTx(
     specVersion: 1,
     nextTodoSeq: nextSeq,
   };
-  doc.tickets.push(ticket);
+  (await tx.doc(TicketIndexDoc)).ids.push(id);
+  (await tx.doc(TicketDoc, id, null)).ticket = ticket;
   const preview = ticketPreview(ticket.body);
   await appendEvents(tx, [
     ticketEvent(
@@ -281,18 +245,6 @@ export function formatTicketBrief(ticket: TicketContent): string {
     .join("\n");
 }
 
-export async function withdrawTicketMessagesInTx(
-  tx: Tx,
-  ticketId: TicketId,
-  now: number,
-  scope: TicketNoticeScope,
-): Promise<void> {
-  await invalidateTicketQuestionsInTx(tx, ticketId, now, scope);
-  for (const submission of await invalidateTicketReportsInTx(tx, ticketId, scope)) {
-    tx.settleSubmission(submission, { status: "unanswered", reason: "invalidated" });
-  }
-}
-
 export type TicketUpdateOptions = {
   readonly by: TicketCloser;
   readonly workspaces?: readonly string[];
@@ -340,13 +292,14 @@ export async function updateTicket(
         );
       const last = latestDispatch(ticket);
       if (last) ticket.closedThrough = last.n;
-      ticket.status = "draft";
+      await setTicketStatus(tx, ticket, "draft");
       delete ticket.acceptance;
       delete ticket.wholeStopRequested;
       events = [{ type: "ticket.status", data: { from, to: "draft" } }];
     } else if (complete) {
       events = await completeTicketInTx(tx, ticket, input, now, files);
       closed = "all";
+      await withdrawTicketMessagesInTx(tx, ticket.id, now, closed);
     } else if ("status" in input && input.status === "stopped") {
       const target =
         "allWorkers" in input ? "all" : { conversationId: input.conversationId, run: input.run };
@@ -361,7 +314,6 @@ export async function updateTicket(
         );
     }
     if (!events.length) return toTicket(ticket);
-    if (closed !== undefined) await withdrawTicketMessagesInTx(tx, ticket.id, now, closed);
     if (ticket.specVersion !== priorSpec) {
       if (ticket.status === "running") await queueSpecChangesInTx(tx, ticket);
       await refreshQueuedReportSpecs(tx, ticket.id, ticket.specVersion);
@@ -385,7 +337,7 @@ async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void>
     if (worker.status !== "running") continue;
     const id = worker.conversationId as ConversationId;
     const run = await tx.doc(WorkerRunDoc, id);
-    if (run.pendingPrompt) continue;
+    if (run.execution.kind === "queued") continue;
     if ((await tx.doc(LiveDoc, id)).run || worker.activeTasks) run.pendingSpecChange = true;
   }
 }
@@ -398,10 +350,7 @@ export function deleteTicket(
 ): Promise<string> {
   const id = ticketId.trim();
   return host.commit(async (tx) => {
-    const { tickets } = await tx.doc(TicketsDoc);
-    const index = tickets.findIndex((item) => item.id === id);
-    const ticket = tickets[index];
-    if (ticket === undefined) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
+    const ticket = await requireTicketInTx(tx, id);
     assertExpectedRevision(`Ticket ${id}`, ticket, input.expectedRevision);
     if (ACTIVE_TICKET_STATUSES.has(ticket.status)) {
       throw new ProjectError("ticket_busy", `Ticket ${id} is ${ticket.status}; stop it first.`);
@@ -410,7 +359,7 @@ export function deleteTicket(
       throw new ProjectError("ticket_busy", `Stop background tasks before deleting Ticket ${id}.`);
     }
     await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "deleted");
-    tickets.splice(index, 1);
+    await retireTicket(tx, ticket);
     await tx.retireDoc(TicketResultsDoc, id);
     await tx.retireDoc(TicketSubmissionsDoc, id);
     await retireTicketStreamInTx(tx, id);
@@ -435,8 +384,7 @@ export async function markTicketSeen(
 }
 
 export async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
-  const { tickets } = await tx.doc(TicketsDoc);
-  const owner = findWorker(tickets, conversationId);
+  const owner = await workerInTx(tx, conversationId);
   if (!owner)
     throw new ProjectError("not_ticket_worker", "This conversation is not bound to a Ticket.");
   if (owner.worker.status !== "running")
@@ -457,7 +405,7 @@ export function workerReadTicket(api: ToolExecutionApi, context: Context): Promi
 export type WorkerTicketUpdate = { progress: string } | { outcome: "done" | "blocked" };
 
 export function workerUpdateTicket(
-  api: ToolExecutionApi,
+  api: Pick<ToolExecutionApi, "conversationId" | "commit">,
   input: WorkerTicketUpdate,
   context: Context,
 ): Promise<string[]> {
@@ -498,12 +446,12 @@ export async function workerSendMessage(
     const requestId = `eevee.ticket.message:${api.taskId}`;
     if (await tx.submissionByRequest(root.id, requestId)) return;
     const state = await tx.doc(WorkerRunDoc, api.conversationId);
-    if (state.question)
+    if (state.execution.kind === "waiting" || state.resumeTaskId !== undefined)
       throw new ProjectError(
         "ticket_busy",
         "Wait for the pending reply before asking another question.",
       );
-    state.question = { taskId: api.taskId, text: message };
+    state.execution = { kind: "waiting", taskId: api.taskId, text: message };
     worker.phase = "waiting";
     await appendEvents(tx, [ticketEvent(ticket, { type: "run.waiting", worker, data: {} })]);
     await admitNotice(tx, root, {

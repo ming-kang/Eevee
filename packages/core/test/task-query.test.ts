@@ -8,7 +8,9 @@ import {
   RouterQuestionDoc,
   type StoredTicket,
   type StoredWorker,
-  TicketsDoc,
+  TicketDoc,
+  TicketIndexDoc,
+  WorkQueueDoc,
 } from "../src/docs.ts";
 import { routerOpening } from "../src/router-opening.ts";
 import { listProjectTasks } from "../src/task-ops.ts";
@@ -49,15 +51,30 @@ function task(startedAt: number, patch: Partial<BackgroundTaskRecord> = {}): Bac
 }
 
 function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRecord[]>) {
+  const byId = new Map(tickets.map((item) => [item.id, item]));
   const reads: string[] = [];
   const reader = {
-    async snapshot(doc: { definition: { kind: string } }, owner: number, id: string) {
-      const { kind } = doc.definition;
-      if (doc === TicketsDoc) {
-        reads.push("tickets");
-        return { tickets };
+    async snapshot(doc: { definition: { kind: string } }, arg1: unknown, arg2: unknown) {
+      if (doc === WorkQueueDoc) {
+        reads.push("work-queue");
+        return {
+          taskTicketIds: tickets.filter((item) => item.activeTasks > 0).map((item) => item.id),
+        };
       }
+      if (doc === TicketIndexDoc) {
+        reads.push("ticket-index");
+        return { ids: tickets.map((item) => item.id) };
+      }
+      if (doc === TicketDoc) {
+        const ticketId = arg1 as string;
+        reads.push(`ticket:${ticketId}`);
+        const item = byId.get(ticketId);
+        return item === undefined ? undefined : { ticket: item };
+      }
+      const { kind } = doc.definition;
+      const owner = arg1 as number;
       if (kind === TASK_RECORD_DOC_KIND) {
+        const id = arg2 as string;
         reads.push(`${owner}:${id}`);
         return tasks[owner]?.find((task) => task.id === id);
       }
@@ -82,10 +99,10 @@ test("active project queries read only the Router and Workers with live tasks, i
   assert.deepEqual(await listProjectTasks(reader, { status: "active" }), [
     { ...service, conversationId: 10, ticketId: b },
   ]);
-  assert.deepEqual(reads, ["tickets", "board:1", "board:10", "10:task-1"]);
+  assert.deepEqual(reads, ["work-queue", `ticket:${b}`, "board:1", "board:10", "10:task-1"]);
   reads.length = 0;
   assert.deepEqual(await listProjectTasks(reader, { status: "active", ticketId: a }), []);
-  assert.deepEqual(reads, ["tickets"]);
+  assert.deepEqual(reads, [`ticket:${a}`]);
 });
 
 test("scope precedes sorting and limiting, and unfiltered history includes inactive owners", async () => {
@@ -102,12 +119,14 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
   const owners = async (options: Parameters<typeof listProjectTasks>[1]) =>
     (await listProjectTasks(reader, options)).map((item) => item.conversationId);
   assert.deepEqual(await owners({ status: "active", ticketId: a }), [12, 11]);
-  assert.deepEqual(reads, ["tickets", "board:11", "board:12", "11:task-1", "12:task-1"]);
+  assert.deepEqual(reads, [`ticket:${a}`, "board:11", "board:12", "11:task-1", "12:task-1"]);
   assert.deepEqual(await owners({ status: "active", ticketId: a, limit: 1 }), [11]);
   assert.deepEqual(await owners({ status: "active" }), [12, 1, 21, 11]);
   assert.deepEqual(await owners({ status: "active", limit: 2 }), [21, 11]);
   assert.deepEqual(await owners({ ticketId: a }), [12, 11, 13]);
+  reads.length = 0;
   assert.deepEqual(await owners(undefined), [12, 1, 21, 11, 13]);
+  assert.deepEqual(reads.slice(0, 3), ["ticket-index", `ticket:${a}`, `ticket:${b}`]);
 });
 
 test("Router opening limits old Workers without hiding active work or reading closed questions", async () => {
@@ -117,10 +136,17 @@ test("Router opening limits old Workers without hiding active work or reading cl
     ...history,
   ]);
   current.status = "running";
+  const ticketReads: string[] = [];
   const questionReads: string[] = [];
   const reader = {
     async snapshot(doc: unknown, id: string) {
-      if (doc === TicketsDoc) return { tickets: [current] };
+      if (doc === TicketIndexDoc) {
+        return { ids: [current.id, b], openIds: [current.id], failedCount: 0 };
+      }
+      if (doc === TicketDoc) {
+        ticketReads.push(id);
+        return id === current.id ? { ticket: current } : undefined;
+      }
       if (doc === ProjectIndexDoc) return { nextQuestionSeq: 1001, pendingQuestionIds: ["q-999"] };
       if (doc !== RouterQuestionDoc) return;
       questionReads.push(id);
@@ -134,6 +160,7 @@ test("Router opening limits old Workers without hiding active work or reading cl
     },
   } as unknown as DocumentReader;
   const opening = await routerOpening(reader, BACKGROUND_CONTEXT);
+  assert.deepEqual(ticketReads, [current.id]);
   assert.deepEqual(questionReads, ["q-999"]);
   assert.match(opening, /q-999: Ship\?/);
   assert.match(opening, /Still working/);

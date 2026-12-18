@@ -10,7 +10,7 @@ import {
   validateWithSchema,
 } from "@eevee/protocol";
 import { routerDeliveryViewInTx, routerTicketViewInTx, ticketLabel } from "../router-tickets.ts";
-import { listStoredTickets, requireTicketInTx } from "../ticket-ops.ts";
+import { listStoredTickets, requireTicketInTx } from "../ticket-store.ts";
 import { reportIdSchema, reportRun } from "./report.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";

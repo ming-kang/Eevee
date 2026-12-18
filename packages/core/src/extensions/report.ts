@@ -15,8 +15,9 @@ import {
 } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { formatHistoricalResult, routerTicketViewInTx } from "../router-tickets.ts";
-import { formatReportIndex, requireTicketInTx, requireWorkerTicketInTx } from "../ticket-ops.ts";
+import { formatReportIndex, requireWorkerTicketInTx } from "../ticket-ops.ts";
 import { describeReportInTx, reportIndexInTx, ticketResultInTx } from "../ticket-results.ts";
+import { requireTicketInTx } from "../ticket-store.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 export const reportIdSchema = str({

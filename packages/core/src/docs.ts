@@ -13,7 +13,9 @@ import type {
   QuestionId,
   QuestionItem,
   RouterQuestion,
-  Ticket,
+  TicketAcceptance,
+  TicketStatus,
+  TicketTodo,
   TicketWorker,
   TodayNode,
 } from "@eevee/protocol";
@@ -48,8 +50,22 @@ export type RouterQuestionDocState = RouterQuestion;
 
 export type StoredWorker = TicketWorker & { activeTasks: number };
 
-export type StoredTicket = Omit<Ticket, "workers"> & {
+export type StoredTicket = {
+  id: string;
+  title: string;
+  body: string;
+  todos: TicketTodo[];
+  status: TicketStatus;
+  specVersion: number;
+  profile?: string;
   workers: StoredWorker[];
+  activeTasks: number;
+  failedTasks: number;
+  acceptance?: TicketAcceptance;
+  closedThrough?: number;
+  createdAt: number;
+  updatedAt: number;
+  revision: number;
   wholeStopRequested?: true;
   lastCloseRevision?: number;
   nextTodoSeq: number;
@@ -81,11 +97,37 @@ export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   checkpointWhen: () => true,
 });
 
-export const TicketsDoc = defineDoc<{ tickets: StoredTicket[] }>({
-  kind: "eevee.ticket-board",
+export const TicketDoc = defineDocFamily<{ ticket?: StoredTicket }, null>({
+  kind: "eevee.ticket",
   version: 1,
   scope: "session",
-  initial: () => ({ tickets: [] }),
+  family: true,
+  initial: () => ({}),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
+});
+
+export const TicketIndexDoc = defineDoc<{ ids: string[]; openIds: string[]; failedCount: number }>({
+  kind: "eevee.ticket-index",
+  version: 1,
+  scope: "session",
+  initial: () => ({ ids: [], openIds: [], failedCount: 0 }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,
+});
+
+export const WorkQueueDoc = defineDoc<{ ticketIds: string[]; taskTicketIds: string[] }>({
+  kind: "eevee.work-queue",
+  version: 1,
+  scope: "session",
+  initial: () => ({ ticketIds: [], taskTicketIds: [] }),
+  checkpointWhen: () => true,
+});
+
+export const WorkerBindingDoc = defineDocFamily<{ ticketId?: string }, null>({
+  kind: "eevee.worker-binding",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: () => ({}),
   checkpointWhen: () => true,
 });
 
@@ -105,9 +147,16 @@ export const TicketSubmissionsDoc = defineDocFamily<{ receipts: TicketReceipt[] 
   checkpointWhen: () => true,
 });
 
+export type WorkerExecution =
+  | { kind: "queued"; seq: number; inputs: string[]; noticed?: boolean }
+  | { kind: "running" }
+  | { kind: "waiting"; taskId: TaskId; text: string }
+  | { kind: "stopping" }
+  | { kind: "ended" };
+
 export type WorkerRunState = {
-  pendingPrompt?: string[];
-  queueSeq?: number;
+  execution: WorkerExecution;
+  resumeTaskId?: TaskId;
   today?: string;
   specVersionRead?: number;
   pendingSpecChange?: true;
@@ -115,8 +164,6 @@ export type WorkerRunState = {
   stopBy?: TicketCloser;
   editedPaths?: string[];
   runStartedAt?: number;
-  question?: { taskId: TaskId; text: string; answered?: true };
-  queuedNoticed?: boolean;
 };
 
 export const WorkerRunDoc = defineDoc<WorkerRunState>({
@@ -125,7 +172,7 @@ export const WorkerRunDoc = defineDoc<WorkerRunState>({
   scope: "conversation",
   history: "latest",
   fork: "initial",
-  initial: () => ({}),
+  initial: () => ({ execution: { kind: "running" } }),
   checkpointWhen: () => true,
 });
 

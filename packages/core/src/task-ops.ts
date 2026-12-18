@@ -28,8 +28,9 @@ import type {
   ProjectTaskItem,
   TaskCancelReason,
 } from "@eevee/protocol";
+import { WorkQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { listStoredTickets, readStoredTicket } from "./ticket-ops.ts";
+import { listStoredTickets, readStoredTicket, readTicketsById } from "./ticket-store.ts";
 import { requireWorker } from "./ticket-workers.ts";
 
 export type TaskOwner =
@@ -130,8 +131,15 @@ export async function projectTaskOwners(
 ): Promise<ProjectTaskOwner[]> {
   const owners: ProjectTaskOwner[] =
     ticketId === undefined ? [{ conversationId: ROOT_CONVERSATION_ID }] : [];
-  for (const ticket of await listStoredTickets(reader, context)) {
-    if (ticketId !== undefined && ticket.id !== ticketId) continue;
+  const selected = ticketId
+    ? [ticketId]
+    : status === "active"
+      ? ((await reader.snapshot(WorkQueueDoc, context))?.taskTicketIds ?? [])
+      : undefined;
+  const tickets = selected
+    ? await readTicketsById(reader, selected, context)
+    : await listStoredTickets(reader, context);
+  for (const ticket of tickets) {
     if (status === "active" && !ticket.activeTasks) continue;
     for (const worker of ticket.workers) {
       if (status === "active" && !worker.activeTasks) continue;

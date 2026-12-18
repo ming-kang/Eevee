@@ -20,7 +20,8 @@ export async function admitWorkerInputs(
   state: WorkerRunState,
   context?: string,
 ): Promise<void> {
-  const [first, ...rest] = state.pendingPrompt ?? [];
+  if (state.execution.kind !== "queued") throw new Error("Worker is not queued.");
+  const [first, ...rest] = state.execution.inputs;
   if (!first) throw new Error("Cannot admit an empty Ticket queue.");
   await conversation.admit(tx, workerInput(first, context));
   // Durable admits once per commit; append the rest to the same opening turn.
@@ -31,7 +32,5 @@ export async function admitWorkerInputs(
       model: [{ role: "user", content, timestamp: Date.now() }],
     });
   }
-  delete state.pendingPrompt;
-  delete state.queueSeq;
-  delete state.queuedNoticed;
+  state.execution = { kind: "running" };
 }

@@ -15,7 +15,7 @@ import {
 import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { TicketContentSchema } from "@eevee/protocol";
-import { TicketsDoc, WorkerRunDoc } from "../docs.ts";
+import { WorkerRunDoc } from "../docs.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import {
@@ -26,7 +26,7 @@ import {
   workerSendMessage,
   workerUpdateTicket,
 } from "../ticket-ops.ts";
-import { findWorker } from "../ticket-workers.ts";
+import { workerInTx } from "../ticket-store.ts";
 import { readWorkerEdits } from "../worker-edits.ts";
 import { finishWorkerRunInTx } from "../worker-report.ts";
 import { workerReportTool } from "./report.ts";
@@ -149,8 +149,7 @@ export function createWorkerExtension(deps: {
             status: "terminal",
             outcome: { status: "completed", result: null },
           } as const;
-          const { tickets } = await tx.doc(TicketsDoc);
-          const owner = findWorker(tickets, runtime.conversationId);
+          const owner = await workerInTx(tx, runtime.conversationId);
           if (owner?.worker.status !== "running") return completed;
           const { ticket, worker } = owner;
           const state = await tx.doc(WorkerRunDoc, runtime.conversationId);
@@ -160,7 +159,7 @@ export function createWorkerExtension(deps: {
           const inbox = await tx.doc(InboxDoc, runtime.conversationId);
           if (
             state.pendingSpecChange ||
-            state.pendingPrompt !== undefined ||
+            state.execution.kind === "queued" ||
             inbox.items.some((item) => item.mode !== "write")
           ) {
             return completed;

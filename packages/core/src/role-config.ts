@@ -19,7 +19,7 @@ import { ProjectError } from "./errors.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import { historyBudget } from "./memory/view.ts";
 import { buildRoleAgent, type RoleSelection, roleTools, type ToolPolicy } from "./roles.ts";
-import { listStoredTickets } from "./ticket-ops.ts";
+import { activeTickets } from "./ticket-store.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
 import type { WorkerLauncher } from "./worker-launcher.ts";
 
@@ -117,7 +117,7 @@ export async function reconfigureRoles(
 ): Promise<void> {
   const workers =
     openingWorkers ??
-    (await listStoredTickets(harness, context)).flatMap((ticket) =>
+    (await activeTickets(harness, context)).flatMap((ticket) =>
       ticket.workers.filter(hasActiveRun),
     );
   const router =

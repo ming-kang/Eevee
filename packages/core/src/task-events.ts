@@ -1,13 +1,14 @@
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { TaskTransitionHook } from "@eevee/agent";
 import { clipText, FAILED_TASK_STATUSES, TASK_COMMAND_CHARS } from "@eevee/protocol";
-import { TicketsDoc } from "./docs.ts";
 import { appendEvents, type EventDraft } from "./events.ts";
-import { findWorker } from "./ticket-workers.ts";
+import { trackTicketTasks, workerInTx } from "./ticket-store.ts";
 
 export const recordTaskTransition: TaskTransitionHook = async (tx, transition) => {
-  const { tickets } = await tx.doc(TicketsDoc);
-  const found = findWorker(tickets, transition.conversationId);
+  const found =
+    transition.conversationId === ROOT_CONVERSATION_ID
+      ? undefined
+      : await workerInTx(tx, transition.conversationId);
   const ticket = found?.ticket;
   const worker = found?.worker;
   if (found === undefined && transition.conversationId !== ROOT_CONVERSATION_ID) return;
@@ -18,6 +19,7 @@ export const recordTaskTransition: TaskTransitionHook = async (tx, transition) =
     ...(ticket === undefined ? {} : { ticketId: ticket.id }),
     ...(run === undefined ? {} : { run }),
   };
+  const previous = ticket?.activeTasks ?? 0;
   let draft: EventDraft;
   if (transition.kind === "started") {
     if (ticket && worker) {
@@ -55,5 +57,6 @@ export const recordTaskTransition: TaskTransitionHook = async (tx, transition) =
       },
     };
   }
+  if (ticket) await trackTicketTasks(tx, ticket, previous);
   await appendEvents(tx, [draft]);
 };

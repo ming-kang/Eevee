@@ -88,7 +88,7 @@ export async function finishWorkerRunInTx(
   const result = end.outcome === "reply" ? classifyReply(end, state.outcome) : end;
   const now = Date.now();
   const ended = await settleTicketRunInTx(tx, ticket, run, state, now, result);
-  const events = [...syncTicketActivity(ticket, run), ended];
+  const events = [...(await syncTicketActivity(tx, ticket, run)), ended];
   bumpRevision(ticket, now);
   await appendEvents(
     tx,

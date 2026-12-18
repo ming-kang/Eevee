@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import type { ConversationId } from "@earendil-works/pi-durable";
+import {
+  TicketDoc,
+  TicketIndexDoc,
+  WorkerBindingDoc,
+  WorkerRunDoc,
+  WorkQueueDoc,
+} from "../src/docs.ts";
+import { recordTaskTransition } from "../src/task-events.ts";
+import { workerUpdateTicket } from "../src/ticket-ops.ts";
+import { ticketForConversation } from "../src/ticket-store.ts";
+import { openTestProject, routerCreateTicket, startTicket } from "./project-fixture.ts";
+
+test("updating one Worker does not republish unrelated Tickets", async (t) => {
+  const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
+  t.after(() => f.close());
+  const { project } = f;
+  const { harness } = project;
+  const worker = await startTicket(project, { title: "Running", prompt: "Wait" });
+  const archive = await routerCreateTicket(project, { title: "Old", body: "x".repeat(8192) });
+  await project.settled();
+  const writes: string[] = [];
+  const kinds: string[] = [];
+  const watch = harness.observeCommits({
+    advance(publication) {
+      for (const change of publication.changes) {
+        if (change.type === "document" && change.kind === "change") {
+          writes.push(JSON.stringify(change.value));
+          kinds.push(change.record.kind);
+        }
+      }
+    },
+    end() {},
+  });
+  await workerUpdateTicket(
+    {
+      commit: harness.commit.bind(harness),
+      conversationId: worker.conversationId as ConversationId,
+    },
+    { progress: "Working" },
+    context,
+  );
+  assert.ok(kinds.includes(TicketDoc.definition.kind));
+  for (const token of [TicketIndexDoc, WorkQueueDoc, WorkerRunDoc]) {
+    assert.equal(kinds.includes(token.definition.kind), false);
+  }
+  await harness.commit(
+    (tx) =>
+      recordTaskTransition(tx, {
+        kind: "started",
+        at: Date.now(),
+        conversationId: worker.conversationId as ConversationId,
+        taskId: "task-1",
+        command: "echo hello",
+      }),
+    context,
+  );
+  await project.settled();
+  watch.detach();
+  assert.ok(writes.length);
+  assert.equal(
+    writes.some((write) => write.includes(archive.body)),
+    false,
+  );
+  assert.equal((await project.tickets.get(worker.id)).activeTasks, 1);
+  assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.taskTicketIds, [worker.id]);
+});
+
+test("only active Tickets survive in the work queue, with a durable owner per Worker", async (t) => {
+  const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
+  t.after(() => f.close());
+  const { id, conversationId } = await startTicket(f.project, { title: "First", prompt: "Do it" });
+  const { harness, tickets, router } = await f.restart();
+  assert.equal((await ticketForConversation(harness, conversationId, context))?.ticket.id, id);
+  assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.ticketIds, [id]);
+  await router.work.update(id, { status: "stopped", allWorkers: true });
+  assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.ticketIds, []);
+  assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.openIds, []);
+  assert.equal((await tickets.get(id)).status, "stopped");
+  await tickets.delete(id);
+  assert.equal(
+    await harness.snapshot(WorkerBindingDoc, String(conversationId), context),
+    undefined,
+  );
+  assert.equal(await harness.snapshot(TicketDoc, id, context), undefined);
+  assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.ids, []);
+});

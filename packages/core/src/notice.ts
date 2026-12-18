@@ -18,7 +18,7 @@ import {
   type TicketReportNoticeData,
 } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "./docs.ts";
-import { RouterOutboxDoc } from "./events.ts";
+import { RouterOutboxDoc } from "./router-outbox.ts";
 
 import { formatEditedPaths } from "./worker-report.ts";
 
