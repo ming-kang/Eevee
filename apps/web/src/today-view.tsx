@@ -9,11 +9,13 @@ import { useI18n } from "./i18n.tsx";
 import { useReadingMemory } from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
+import type { ProjectHistoryLoader } from "./project-events.tsx";
 import type { Quote } from "./quote.ts";
 import { ToastHost } from "./toast.tsx";
 import { TodayDay, type TodayFocus } from "./today-day.tsx";
 import { createTodayNotebook } from "./today-editor.ts";
 import { earlierTodayDates, formatDay } from "./today-tree.ts";
+import { ErrorLine } from "./ui.tsx";
 
 export type TodayRequest = { date?: string; capture?: boolean; nodeId?: string; excerpt?: string };
 const EARLIER_DAYS_STEP = 7;
@@ -125,6 +127,7 @@ export default memo(function TodayView({
   projectId,
   today,
   pages,
+  todayHistory,
   tickets,
   request,
   close,
@@ -134,6 +137,7 @@ export default memo(function TodayView({
   projectId: string;
   today: string;
   pages: readonly TodaySummary[];
+  todayHistory?: ProjectHistoryLoader;
   tickets: readonly TicketSummary[];
   request: TodayRequest | null;
   close: () => void;
@@ -314,15 +318,37 @@ export default memo(function TodayView({
               </section>
             );
           })}
-          {!focus && earlier.length > earlierShown && (
-            <button
-              type="button"
-              className="today-more"
-              onClick={() => setEarlierShown((count) => count + EARLIER_DAYS_STEP)}
-            >
-              <ChevronDown />
-              {t("Show earlier days")}
-            </button>
+          {!focus && (earlier.length > earlierShown || todayHistory?.hasMore) && (
+            <>
+              <ErrorLine message={todayHistory?.error} />
+              <button
+                type="button"
+                className="today-more"
+                disabled={todayHistory?.loading}
+                onClick={() => {
+                  if (todayHistory?.error) {
+                    void todayHistory.loadMore();
+                    return;
+                  }
+                  const nextShown = earlierShown + EARLIER_DAYS_STEP;
+                  setEarlierShown(nextShown);
+                  if (
+                    earlier.length < nextShown &&
+                    todayHistory?.hasMore &&
+                    !todayHistory.loading
+                  ) {
+                    void todayHistory.loadMore();
+                  }
+                }}
+              >
+                <ChevronDown />
+                {todayHistory?.loading
+                  ? t("Loading…")
+                  : todayHistory?.error
+                    ? t("Retry")
+                    : t("Show earlier days")}
+              </button>
+            </>
           )}
           <button
             type="button"

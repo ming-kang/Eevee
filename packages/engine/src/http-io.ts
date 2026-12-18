@@ -16,6 +16,8 @@ import {
   ProjectFilesQuerySchema,
   type ProjectFileTreeQuery,
   ProjectFileTreeQuerySchema,
+  type ProjectHistoryCursors,
+  ProjectHistoryCursorsSchema,
   ProjectIdSchema,
   parseWithSchema,
   type QuestionId,
@@ -331,6 +333,16 @@ export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {
     workspace: queryInt,
     refresh: queryBool,
   });
+}
+
+export function parseProjectHistoryQuery(url: URL): ProjectHistoryCursors {
+  const fields = { tickets: queryInt, questions: queryInt, today: queryString };
+  for (const key of url.searchParams.keys()) {
+    if (!Object.hasOwn(fields, key) || url.searchParams.getAll(key).length > 1) {
+      throw new EngineError(400, "invalid_query", `Unknown or duplicate history parameter ${key}`);
+    }
+  }
+  return parseQueryWithSchema(url, ProjectHistoryCursorsSchema, fields);
 }
 
 export function parseListDirectoriesQuery(url: URL): ListDirectoriesQuery {

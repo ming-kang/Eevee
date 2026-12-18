@@ -6,7 +6,7 @@ import {
   TaskReadModeSchema,
   TicketIdSchema,
 } from "./common.ts";
-import { TodayTodoStateSchema } from "./today.ts";
+import { TodayDateSchema, TodayTodoStateSchema } from "./today.ts";
 
 export const EntriesQuerySchema = obj({
   order: opt(ScanOrderSchema),
@@ -106,3 +106,10 @@ export const ListDirectoriesQuerySchema = obj({
   limit: opt(int({ minimum: 1, maximum: 200 })),
 });
 export type ListDirectoriesQuery = Static<typeof ListDirectoriesQuerySchema>;
+
+export const ProjectHistoryCursorsSchema = obj({
+  tickets: opt(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+  questions: opt(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+  today: opt(TodayDateSchema),
+});
+export type ProjectHistoryCursors = Static<typeof ProjectHistoryCursorsSchema>;

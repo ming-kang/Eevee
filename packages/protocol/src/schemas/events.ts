@@ -227,6 +227,7 @@ export const TicketWorkerProgressSchema = obj({
 export type TicketWorkerProgress = Static<typeof TicketWorkerProgressSchema>;
 
 export const TicketSummarySchema = obj({
+  partial: opt(lit(true)),
   specVersion: int({ minimum: 1 }),
   id: TicketIdSchema,
   title: str({ minLength: 1 }),

@@ -8,6 +8,18 @@ import type { HttpTransport } from "./transport.ts";
 
 export function createQuestionClient(transport: HttpTransport) {
   return {
+    getQuestion(
+      projectId: string,
+      questionId: QuestionId | string,
+      signal?: AbortSignal,
+    ): Promise<RouterQuestionResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/questions/${encodeURIComponent(questionId)}`,
+        RouterQuestionResponseSchema,
+        signal,
+      );
+    },
+
     answerQuestion(
       projectId: string,
       questionId: QuestionId | string,

@@ -94,7 +94,8 @@ export function applyProjectChange(state: ProjectState, change: ProjectChange): 
     throw new Error("Project change does not follow the current view");
   }
   return {
-    projectId: state.projectId,
+    ...state,
+    ...(change.counts && { counts: change.counts }),
     seq: change.seq,
     router: change.router ?? state.router,
     tickets: mergeRows(state.tickets, change.tickets, (t) => t.id, change.removedTicketIds),

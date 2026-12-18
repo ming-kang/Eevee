@@ -40,6 +40,7 @@ import { plainText } from "./markdown-text.ts";
 import { loadAvailableModels, MessageComposer } from "./message-composer.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
+import type { ProjectHistoryLoader, QuestionLoadState } from "./project-events.tsx";
 import type { MessageFocus, Quote, QuoteAnchor } from "./quote.ts";
 import { RouterTaskStrip } from "./router-tasks.tsx";
 import { showToast } from "./toast.tsx";
@@ -328,6 +329,10 @@ export const Router = memo(function Router({
   failed,
   questions,
   questionFocus,
+  pendingQuestionCount,
+  questionsHistory,
+  ensureQuestion,
+  questionStatus,
   openQuestion,
   messageFocus,
   quote,
@@ -348,6 +353,10 @@ export const Router = memo(function Router({
   failed: boolean;
   questions: readonly RouterQuestion[];
   questionFocus?: { id: string };
+  pendingQuestionCount?: number;
+  questionsHistory?: ProjectHistoryLoader;
+  ensureQuestion?: (id: string, opts?: { readonly force?: boolean }) => void;
+  questionStatus?: ReadonlyMap<string, QuestionLoadState>;
   openQuestion: (id: string) => void;
   messageFocus?: MessageFocus;
   quote: Quote;
@@ -446,6 +455,7 @@ export const Router = memo(function Router({
     [],
   );
   const pending = questions.filter((item) => item.status === "pending");
+  const count = pendingQuestionCount ?? pending.length;
   const loadEarlier = useCallback(
     async (before: number) => {
       const result = await api.listRouterEntries(projectId, {
@@ -529,6 +539,8 @@ export const Router = memo(function Router({
           retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
           questions={questions}
           questionFocus={questionFocus}
+          ensureQuestion={ensureQuestion}
+          questionStatus={questionStatus}
           messageFocus={messageFocus}
           onOpenTask={openRouterTask}
           empty={emptySurface}
@@ -536,18 +548,30 @@ export const Router = memo(function Router({
         />
       </PanelBoundary>
       <div className="composer-dock" data-has-messages={!!view?.entries.length || !!queued.length}>
-        {!!pending.length && (
+        {count > 0 && (
           <nav
             className="question-reminders"
-            aria-label={t("{count} pending questions", { count: pending.length })}
+            aria-label={t("{count} pending questions", { count })}
           >
             <span className="inline-flex items-center gap-2 shrink-0">
               <span className="attention-dot" />
-              {pending.length === 1
-                ? t("1 pending question")
-                : t("{count} pending questions", { count: pending.length })}
+              {count === 1 ? t("1 pending question") : t("{count} pending questions", { count })}
             </span>
             <div className="min-w-0 flex-1 overflow-auto">
+              {questionsHistory?.hasMore && count > pending.length && (
+                <button
+                  type="button"
+                  title={questionsHistory.error}
+                  disabled={questionsHistory.loading}
+                  onClick={() => void questionsHistory.loadMore()}
+                >
+                  {questionsHistory.loading
+                    ? t("Loading…")
+                    : questionsHistory.error
+                      ? t("Retry")
+                      : t("Load earlier questions")}
+                </button>
+              )}
               {pending.map((item) => (
                 <button type="button" key={item.id} onClick={() => openQuestion(item.id)}>
                   <span className="truncate">{plainText(item.items[0]?.question ?? "")}</span>

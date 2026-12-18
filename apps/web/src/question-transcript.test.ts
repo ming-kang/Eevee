@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EntryRecordPayload, RouterQuestion } from "@eevee/protocol";
-import { missingQuestion, questionRows } from "./question-transcript.ts";
+import {
+  missingQuestion,
+  questionRows,
+  questionsNeedingDetails,
+  referencedQuestionIds,
+} from "./question-transcript.ts";
 import {
   reduceSettledTranscript,
   reduceTranscript,
@@ -253,4 +258,61 @@ test("missingQuestion does not hoist an older question while earlier history can
   const records = index(question);
   assert.equal(missingQuestion(records, new Set(), question.id, true), undefined);
   assert.equal(missingQuestion(records, new Set(), question.id, false)?.item, question);
+});
+
+test("questionsNeedingDetails identifies missing transcript questions, partial questions, and focused IDs", () => {
+  const second = { ...question, id: "q-2" };
+  const third = { ...question, id: "q-3" };
+  const rows = reduceTranscript([
+    ask,
+    {
+      ...ask,
+      id: 3,
+      model: [
+        { role: "assistant", content: [call("q2"), call("bad")] },
+        result("q2", second),
+        { ...result("bad", third), isError: true },
+      ],
+    },
+    {
+      ...answeredNotice,
+      id: 4,
+      data: {
+        type: "question_answered",
+        questionId: "q-notice",
+        questions: ["Old?"],
+        answers: ["Yes"],
+      },
+    },
+  ]);
+
+  assert.deepEqual(referencedQuestionIds(rows, "q-focus"), ["q-focus", "q-1", "q-2", "q-notice"]);
+
+  const partialPending: RouterQuestion = { ...question, partial: true };
+  const partialAnswered: RouterQuestion = {
+    ...second,
+    status: "answered",
+    partial: true,
+    answers: undefined,
+  };
+  const fullNotice: RouterQuestion = {
+    id: "q-notice",
+    status: "answered",
+    items: [{ question: "Old?" }],
+    answers: ["Yes"],
+    createdAt: 1,
+    updatedAt: 2,
+  };
+
+  assert.deepEqual(
+    questionsNeedingDetails(rows, index(partialPending, partialAnswered, fullNotice), "q-focus"),
+    ["q-focus", "q-1", "q-2"],
+  );
+  assert.deepEqual(questionsNeedingDetails(rows, index(question, second, fullNotice), "q-1"), []);
+
+  const partialAnchored = questionRows(reduceTranscript([ask]), index(partialPending));
+  const rendered = partialAnchored.rows[1];
+  assert.ok(rendered?.kind === "question");
+  assert.equal(rendered.item.partial, true);
+  assert.equal(rendered.key, "question:q-1");
 });

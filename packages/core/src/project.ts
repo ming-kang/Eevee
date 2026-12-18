@@ -34,6 +34,8 @@ import type {
   EditTodayRequest,
   ListProjectTasksQuery,
   ListTasksQuery,
+  ProjectHistoryCursors,
+  ProjectHistoryPage,
   ProjectId,
   ProjectState,
   ProjectTaskItem,
@@ -56,10 +58,12 @@ import type {
   TodaySummary,
   TodayTodoState,
 } from "@eevee/protocol";
-import { type RouterSubmissionReceipt, readRouterQuestions } from "./docs.ts";
+import { type RouterSubmissionReceipt, readRouterQuestion, readRouterQuestions } from "./docs.ts";
+import { ProjectError } from "./errors.ts";
 import type { ProjectEventListener } from "./event-feed.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
+import { readProjectHistory } from "./project-history.ts";
 import { ProjectRuntime, type RouterSendResult } from "./project-runtime.ts";
 import {
   answerRouterQuestion,
@@ -230,6 +234,7 @@ type ProjectTasksHandle = {
 };
 
 type ProjectQuestionsHandle = {
+  get(id: QuestionId, context?: Context): Promise<RouterQuestion>;
   list(context?: Context): Promise<RouterQuestion[]>;
   create(input: CreateRouterQuestionInput, context?: Context): Promise<RouterQuestion>;
   answer(
@@ -249,6 +254,7 @@ export type ProjectHandle = {
   readonly backgroundTasks: ProjectTasksHandle;
   readonly questions: ProjectQuestionsHandle;
   snapshot(context?: Context): Promise<ProjectState>;
+  history(cursors: ProjectHistoryCursors, context?: Context): Promise<ProjectHistoryPage>;
   subscribeEvents(listener: ProjectEventListener): () => void;
   settled(): Promise<void>;
   readonly busy: boolean;
@@ -363,6 +369,11 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
   };
 
   const questions: ProjectQuestionsHandle = {
+    get: async (id, context = BACKGROUND_CONTEXT) => {
+      const question = await readRouterQuestion(harness, id, context);
+      if (!question) throw new ProjectError("question_not_found", `Unknown question ${id}`);
+      return question;
+    },
     list: (context = BACKGROUND_CONTEXT) => readRouterQuestions(harness, context),
     create: (input, context = BACKGROUND_CONTEXT) => createRouterQuestion(harness, input, context),
     answer: (questionId, input, context = BACKGROUND_CONTEXT) =>
@@ -379,6 +390,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     backgroundTasks,
     questions,
     snapshot: (context = BACKGROUND_CONTEXT) => runtime.snapshot(context),
+    history: (cursors, context = BACKGROUND_CONTEXT) =>
+      readProjectHistory(harness, cursors, context),
     subscribeEvents: (listener) => runtime.subscribeEvents(listener),
     settled: () => runtime.settled(),
     get busy() {

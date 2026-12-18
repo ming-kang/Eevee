@@ -15,6 +15,9 @@ export type SourceAnchor = QuoteAnchor & { readonly routerEntryId?: number };
 
 export type SourceContext = {
   readonly tickets: readonly Pick<TicketSummary, "id" | "specVersion">[];
+  readonly resolveTicket?: (
+    id: string,
+  ) => Promise<Pick<TicketSummary, "id" | "specVersion"> | undefined>;
   readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<WorkspaceFile>;
   readonly excerpt?: string;
   readonly deliveredAt?: number;
@@ -24,8 +27,14 @@ export async function resolveSource(
   anchor: SourceAnchor,
   context: SourceContext,
 ): Promise<SourceTarget> {
-  const ticket = (id: string, selection: Omit<BoardSelection, "kind" | "id">): SourceTarget =>
-    context.tickets.some((item) => item.id === id)
+  const findTicket = async (id: string) =>
+    context.tickets.find((item) => item.id === id) ??
+    (await context.resolveTicket?.(id).catch(() => undefined));
+  const ticket = async (
+    id: string,
+    selection: Omit<BoardSelection, "kind" | "id">,
+  ): Promise<SourceTarget> =>
+    (await findTicket(id))
       ? { kind: "board", selection: { kind: "ticket", id, ...selection } }
       : { kind: "unavailable" };
   switch (anchor.kind) {
@@ -37,11 +46,18 @@ export async function resolveSource(
         request: { date: anchor.date, nodeId: anchor.nodeId, excerpt: context.excerpt },
       };
     case "ticket": {
-      const target = ticket(anchor.ticketId, { section: "requirements", todoId: anchor.todoId });
-      const current = context.tickets.find((item) => item.id === anchor.ticketId);
-      return target.kind === "board" && current?.specVersion !== anchor.specVersion
-        ? { ...target, changed: true }
-        : target;
+      const current = await findTicket(anchor.ticketId);
+      if (!current) return { kind: "unavailable" };
+      const target: SourceTarget = {
+        kind: "board",
+        selection: {
+          kind: "ticket",
+          id: anchor.ticketId,
+          section: "requirements",
+          todoId: anchor.todoId,
+        },
+      };
+      return current.specVersion !== anchor.specVersion ? { ...target, changed: true } : target;
     }
     case "delivery":
       return ticket(anchor.ticketId, {

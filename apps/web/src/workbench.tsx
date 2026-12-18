@@ -144,7 +144,17 @@ export function Workbench({
     cleanupProjectClientState(project.id);
   }, [project.id]);
   const feed = useProjectFeed(project.id, handleRemoved);
-  const { state, removed, error } = feed;
+  const {
+    state,
+    removed,
+    error,
+    ticketsHistory,
+    todayHistory,
+    ensureTicket,
+    ensureQuestion,
+    questionStatus,
+    isTicketDeleted,
+  } = feed;
   const today = state?.today ?? EMPTY_TODAY;
   const todayDate = useTodayDate();
   const openTodos = today.find((page) => page.date === todayDate)?.openTodos ?? 0;
@@ -301,12 +311,8 @@ export function Workbench({
     [go, layout.drawer, layout.inspectorClosed, layout.openInspector],
   );
 
-  const openBoardItem = useCallback(
+  const applyBoardSelection = useCallback(
     (next?: BoardSelection, expand?: boolean, push = true) => {
-      if (next && !tickets.some((ticket) => ticket.id === next.id)) {
-        showToast("Quoted source is unavailable", next.id);
-        return;
-      }
       const place = latest();
       const wide =
         expand ??
@@ -337,6 +343,36 @@ export function Workbench({
       layout.closeInspector,
     ],
   );
+
+  const openBoardItem = useCallback(
+    (next?: BoardSelection, expand?: boolean, push = true) => {
+      if (!next) {
+        applyBoardSelection(undefined, expand, push);
+        return;
+      }
+      if (tickets.some((ticket) => ticket.id === next.id)) {
+        applyBoardSelection(next, expand, push);
+        return;
+      }
+      const current = pending();
+      void ensureTicket(next.id).then((found) => {
+        if (!current()) return;
+        if (!found) {
+          showToast("Quoted source is unavailable", next.id);
+          return;
+        }
+        applyBoardSelection(next, expand, push);
+      });
+    },
+    [tickets, applyBoardSelection, pending, ensureTicket],
+  );
+
+  useEffect(() => {
+    if (!loaded || removed || !selection) return;
+    if (tickets.some((ticket) => ticket.id === selection.id)) return;
+    if (isTicketDeleted(selection.id)) return;
+    void ensureTicket(selection.id);
+  }, [loaded, removed, selection, tickets, isTicketDeleted, ensureTicket]);
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -409,6 +445,7 @@ export function Workbench({
       const current = pending();
       void resolveSource(anchor, {
         tickets,
+        resolveTicket: ensureTicket,
         excerpt,
         deliveredAt,
         resolveFile: resolveProjectFile,
@@ -428,7 +465,7 @@ export function Workbench({
             return;
           case "board":
             if (target.changed) showToast("Requirements changed since this annotation.");
-            openBoardItem(target.selection);
+            applyBoardSelection(target.selection);
             return;
           case "file":
             if (!openDocument(target.file)) {
@@ -449,11 +486,12 @@ export function Workbench({
     [
       resolveProjectFile,
       tickets,
+      ensureTicket,
       pending,
       update,
       go,
       showRouter,
-      openBoardItem,
+      applyBoardSelection,
       openDocument,
       layout.openInspector,
     ],
@@ -741,6 +779,10 @@ export function Workbench({
                   failed={state?.router.activity === "failed"}
                   questions={questions}
                   questionFocus={questionFocus}
+                  pendingQuestionCount={state?.counts.pendingQuestions}
+                  questionsHistory={feed.questionsHistory}
+                  ensureQuestion={ensureQuestion}
+                  questionStatus={questionStatus}
                   messageFocus={messageFocus}
                   openQuestion={openQuestion}
                   quote={quote}
@@ -762,6 +804,7 @@ export function Workbench({
                 setDocuments={setDocuments}
                 tickets={tickets}
                 questions={questions}
+                ticketsHistory={ticketsHistory}
                 openQuestion={openQuestion}
                 visitDraft={visitDraft}
                 tab={tab}
@@ -849,6 +892,7 @@ export function Workbench({
                 projectId={project.id}
                 today={todayDate}
                 pages={today}
+                todayHistory={todayHistory}
                 tickets={tickets}
                 request={todayRequest}
                 close={closeToday}

@@ -6,8 +6,11 @@ import {
   FAILED_TASK_STATUSES,
   isActiveTaskStatus,
   type ProjectChange,
+  type ProjectHistoryCursors,
+  type ProjectHistoryPage,
   type ProjectState,
   progressSummary,
+  type RouterQuestion,
   type Ticket,
   type TicketEventsResponse,
   type TicketSummary,
@@ -335,7 +338,144 @@ export function ticketTimelineStale(signal: ProjectFeedSignal, ticketId: string)
   return signal.change.timelines.includes(ticketId);
 }
 
+export type ProjectHistoryState = {
+  readonly state: ProjectState | undefined;
+  readonly deletedTicketIds: ReadonlySet<string>;
+};
+
+export const EMPTY_PROJECT_HISTORY_STATE: ProjectHistoryState = {
+  state: undefined,
+  deletedTicketIds: new Set(),
+};
+
+type HistoryFoldStep = {
+  readonly current: ProjectHistoryState;
+  readonly signal?: ProjectFeedSignal;
+  readonly gap?: true;
+};
+
+export function foldProjectHistoryFrame(
+  current: ProjectHistoryState,
+  frame: ProjectEventsStreamEvent,
+): HistoryFoldStep {
+  const { state, signal, gap } = foldProjectFrame(current.state, frame);
+  if (gap) return { current, gap };
+  if (!state || !signal) return { current };
+  if (signal.type === "snapshot")
+    return { current: { state, deletedTicketIds: new Set() }, signal };
+  const { change } = signal;
+  let deletedTicketIds = current.deletedTicketIds;
+  if (change.removedTicketIds.length || (deletedTicketIds.size && change.tickets.length)) {
+    const ids = new Set(deletedTicketIds);
+    for (const id of change.removedTicketIds) ids.add(id);
+    for (const ticket of change.tickets) ids.delete(ticket.id);
+    deletedTicketIds = ids;
+  }
+  if (change.questions.some((q) => q.partial)) {
+    const previous = new Map(current.state?.questions.map((q) => [q.id, q]));
+    state.questions = state.questions.map((q) => {
+      const full = previous.get(q.id);
+      return q.partial &&
+        full &&
+        !full.partial &&
+        full.status === q.status &&
+        full.updatedAt === q.updatedAt
+        ? full
+        : q;
+    });
+  }
+  return { current: { state, deletedTicketIds }, signal };
+}
+
+function appendMissing<T>(rows: T[], extra: T[], key: (row: T) => string) {
+  if (!extra.length) return rows;
+  const present = new Set(rows.map(key));
+  const added = extra.filter((row) => !present.has(key(row)));
+  return added.length ? [...rows, ...added] : rows;
+}
+
+export function mergeProjectHistoryPage(
+  current: ProjectHistoryState,
+  requested: ProjectHistoryCursors,
+  page: ProjectHistoryPage,
+): ProjectHistoryState {
+  if (!current.state) return current;
+  const { history: old, ...state } = current.state;
+  const history = { ...old };
+  for (const key of Object.keys(requested) as (keyof ProjectHistoryCursors)[]) {
+    if (old?.[key] !== requested[key]) return current;
+    delete history[key];
+    const next = page.history?.[key];
+    if (next !== undefined && next !== requested[key]) Object.assign(history, { [key]: next });
+  }
+  const tickets = appendMissing(
+    state.tickets,
+    page.tickets.filter((t) => !current.deletedTicketIds.has(t.id)),
+    (t) => t.id,
+  );
+  const questions = appendMissing(state.questions, page.questions, (q) => q.id);
+  const today = appendMissing(state.today, page.today, (d) => d.date);
+  if (today !== state.today) today.sort((a, b) => b.date.localeCompare(a.date));
+  return {
+    ...current,
+    state: { ...state, tickets, questions, today, ...(Object.keys(history).length && { history }) },
+  };
+}
+
+export function mergeFetchedQuestion(
+  current: ProjectHistoryState,
+  item: RouterQuestion,
+): ProjectHistoryState {
+  if (current.state === undefined) return current;
+  const { questions } = current.state;
+  const index = questions.findIndex((existing) => existing.id === item.id);
+  if (index === -1) {
+    return {
+      ...current,
+      state: { ...current.state, questions: [...questions, item] },
+    };
+  }
+  const existing = questions[index];
+  if (
+    !existing?.partial ||
+    item.partial ||
+    item.updatedAt < existing.updatedAt ||
+    (existing.status !== "pending" && item.status === "pending")
+  )
+    return current;
+  return {
+    ...current,
+    state: { ...current.state, questions: questions.with(index, item) },
+  };
+}
+
+export function mergeFetchedTicket(
+  current: ProjectHistoryState,
+  summary: TicketSummary,
+): ProjectHistoryState {
+  if (current.state === undefined || current.deletedTicketIds.has(summary.id)) return current;
+  const { tickets } = current.state;
+  const index = tickets.findIndex((existing) => existing.id === summary.id);
+  if (index === -1) {
+    return {
+      ...current,
+      state: { ...current.state, tickets: [...tickets, summary] },
+    };
+  }
+  const existing = tickets[index];
+  if (!existing) return current;
+  if (existing.revision > summary.revision) return current;
+  if (summary.partial && !existing.partial) return current;
+  if (!existing.partial && existing.revision === summary.revision) return current;
+  return {
+    ...current,
+    state: { ...current.state, tickets: tickets.with(index, summary) },
+  };
+}
+
 export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticket {
+  const partial = summary.partial === true;
+  const acceptance = partial && summary.status === "done" ? detail.acceptance : summary.acceptance;
   return {
     ...detail,
     workers: summary.workerProgress?.length
@@ -350,12 +490,12 @@ export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticke
           return { ...worker, phase: live.phase, progress };
         })
       : detail.workers,
-    title: summary.title,
+    title: partial ? detail.title : summary.title,
     specVersion: Math.max(summary.specVersion, detail.specVersion),
     status: summary.status,
-    acceptance: summary.acceptance,
-    profile: summary.profile,
-    todos: summary.todos,
+    acceptance,
+    profile: partial ? detail.profile : summary.profile,
+    todos: partial ? detail.todos : summary.todos,
     activeTasks: summary.activeTasks,
     failedTasks: summary.failedTasks,
     revision: summary.revision,

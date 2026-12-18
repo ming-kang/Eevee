@@ -40,13 +40,8 @@ function summarizeDiagnosticCounts(state: ProjectState): {
   readonly totalTickets: number;
   readonly pendingQuestions: number;
 } {
-  return {
-    runningTickets: state.tickets.filter(
-      (ticket) => ticket.status === "running" || ticket.status === "stopping",
-    ).length,
-    totalTickets: state.tickets.length,
-    pendingQuestions: state.questions.filter((item) => item.status === "pending").length,
-  };
+  const { runningTickets, totalTickets, pendingQuestions } = state.counts;
+  return { runningTickets, totalTickets, pendingQuestions };
 }
 
 export class Engine {

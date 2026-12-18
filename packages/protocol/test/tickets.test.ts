@@ -328,6 +328,13 @@ const emptyState: ProjectState = {
   projectId: "demo",
   seq: 0,
   router: { activity: "idle" },
+  counts: {
+    runningTickets: 0,
+    totalTickets: 0,
+    pendingQuestions: 0,
+    totalQuestions: 0,
+    failedTickets: 0,
+  },
   today: [],
   tickets: [],
   questions: [],

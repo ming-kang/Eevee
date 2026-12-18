@@ -18,21 +18,30 @@ import {
   type ProjectChange,
   type ProjectState,
   type RouterQuestion,
-  summarizeTicket,
 } from "@eevee/protocol";
 import {
   ProjectIndexDoc,
+  type ProjectIndexState,
   RouterQuestionDoc,
   type StoredTicket,
   TicketDoc,
+  TicketIndexDoc,
   TodayDoc,
   type TodayPageState,
+  WorkQueueDoc,
 } from "./docs.ts";
 import { EventsDoc } from "./events.ts";
+import {
+  boundProjectView,
+  loadProjectRows,
+  questionRow,
+  recentTicketIds,
+  ticketRow,
+} from "./project-history.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import { TicketResultsDoc } from "./ticket-results.ts";
 import { summarizeTodayPage } from "./today-ops.ts";
-import { loadProjectView, routerSummary } from "./views.ts";
+import { readRouterSummary, routerSummary } from "./views.ts";
 
 export type ProjectEventListener = {
   readonly change?: (change: ProjectChange, state: ProjectState) => void;
@@ -67,10 +76,19 @@ export class ProjectEventFeed {
   readonly #replyPass: SerialPass;
   readonly #options: FeedOptions;
   #state: ProjectState;
+  #ticketIds: readonly string[];
+  #dayCount: number;
   #pendingReplyAt = 0;
 
-  private constructor(harness: Harness, initial: ProjectState, options: FeedOptions) {
-    this.#state = initial;
+  private constructor(
+    harness: Harness,
+    initial: ProjectState,
+    rows: Awaited<ReturnType<typeof loadProjectRows>>,
+    options: FeedOptions,
+  ) {
+    this.#ticketIds = rows.ids;
+    this.#dayCount = rows.dayCount;
+    this.#state = boundProjectView(initial, this.#ticketIds, this.#dayCount);
     this.#options = options;
     const context = options.context ?? BACKGROUND_CONTEXT;
     this.#replyPass = durablePass(
@@ -91,12 +109,17 @@ export class ProjectEventFeed {
   }
 
   static async open(harness: Harness, projectId: string, options: FeedOptions = {}) {
-    const initial = await loadProjectView(
+    const context = options.context ?? BACKGROUND_CONTEXT;
+    const [router, rows] = await Promise.all([
+      readRouterSummary(harness, context),
+      loadProjectRows(harness, context),
+    ]);
+    return new ProjectEventFeed(
       harness,
-      projectId,
-      options.context ?? BACKGROUND_CONTEXT,
+      { projectId, seq: 0, router, counts: rows.counts, ...rows.page },
+      rows,
+      options,
     );
-    return new ProjectEventFeed(harness, initial, options);
   }
 
   snapshot(): ProjectState {
@@ -132,6 +155,7 @@ export class ProjectEventFeed {
       results: [],
       routerTasks: false,
     };
+    const counts = { ...this.#state.counts };
     let { activity, runFailure, model, lastReplyAt } = router;
     for (const change of publication.changes) {
       if (
@@ -155,9 +179,21 @@ export class ProjectEventFeed {
       }
       if (kind === TicketDoc.definition.kind) {
         const { ticket } = change.value as { ticket?: StoredTicket };
-        if (ticket) patch.tickets.push(summarizeTicket(ticket));
+        if (ticket) patch.tickets.push(ticketRow(ticket));
+      } else if (kind === TicketIndexDoc.definition.kind) {
+        const board = change.value as { ids: string[]; failedCount: number };
+        this.#ticketIds = recentTicketIds(board.ids);
+        counts.totalTickets = board.ids.length;
+        counts.failedTickets = board.failedCount;
+      } else if (kind === ProjectIndexDoc.definition.kind) {
+        const index = change.value as ProjectIndexState;
+        this.#dayCount = index.todayDates?.length ?? 0;
+        counts.pendingQuestions = index.pendingQuestionIds.length;
+        counts.totalQuestions = index.nextQuestionSeq - 1;
+      } else if (kind === WorkQueueDoc.definition.kind) {
+        counts.runningTickets = (change.value as { ticketIds: string[] }).ticketIds.length;
       } else if (kind === RouterQuestionDoc.definition.kind) {
-        patch.questions.push(change.value as RouterQuestion);
+        patch.questions.push(questionRow(change.value as RouterQuestion));
       } else if (kind === TodayDoc.definition.kind && key) {
         patch.today.push(summarizeTodayPage({ date: key, ...(change.value as TodayPageState) }));
       } else if (kind === TicketResultsDoc.definition.kind && key) {
@@ -181,7 +217,9 @@ export class ProjectEventFeed {
       ...(lastReplyAt !== undefined && { lastReplyAt }),
     };
     if (!deepEqualJson(router, next)) patch.router = next;
+    if (!deepEqualJson(counts, this.#state.counts)) patch.counts = counts;
     if (
+      !patch.counts &&
       !patch.router &&
       !patch.routerTasks &&
       !patch.tickets.length &&
@@ -192,7 +230,14 @@ export class ProjectEventFeed {
       !patch.results.length
     )
       return;
-    const state = applyProjectChange(this.#state, patch);
+    const updated = applyProjectChange(this.#state, patch);
+    const state =
+      patch.tickets.length ||
+      patch.removedTicketIds.length ||
+      patch.questions.length ||
+      patch.today.length
+        ? boundProjectView(updated, this.#ticketIds, this.#dayCount)
+        : updated;
     this.#state = state;
     for (const listener of this.#listeners) {
       queueMicrotask(() => {

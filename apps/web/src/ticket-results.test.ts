@@ -169,6 +169,13 @@ test("ticket result views refresh only on snapshots and changes affecting their 
     projectId: "demo",
     seq: 4,
     router: { activity: "idle" },
+    counts: {
+      runningTickets: 0,
+      totalTickets: 0,
+      pendingQuestions: 0,
+      totalQuestions: 0,
+      failedTickets: 0,
+    },
     today: [],
     tickets: [],
     questions: [],

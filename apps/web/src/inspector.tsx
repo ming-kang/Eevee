@@ -13,6 +13,7 @@ import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
+import type { ProjectHistoryLoader } from "./project-events.tsx";
 import type { Quote } from "./quote.ts";
 
 const tabs = [
@@ -27,6 +28,7 @@ export const Inspector = memo(function Inspector({
   setDocuments,
   tickets,
   questions,
+  ticketsHistory,
   openQuestion,
   visitDraft,
   tab,
@@ -46,6 +48,7 @@ export const Inspector = memo(function Inspector({
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
   tickets: Ticket[];
   questions: readonly RouterQuestion[];
+  ticketsHistory?: ProjectHistoryLoader;
   openQuestion: (id: string) => void;
   visitDraft: () => void;
   tab: Tab;
@@ -135,6 +138,7 @@ export const Inspector = memo(function Inspector({
               projectId={project.id}
               tickets={tickets}
               questions={questions}
+              ticketsHistory={ticketsHistory}
               selection={selection}
               open={openBoardItem}
               openQuestion={openQuestion}

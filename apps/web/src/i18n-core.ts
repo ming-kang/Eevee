@@ -993,6 +993,8 @@ export const zhCN = {
   "Historical result": "历史结果",
   "Earlier results": "更早的结果",
   "Load earlier results": "加载更早的结果",
+  "Load earlier questions": "加载更早的问题",
+  "Load earlier tickets": "加载更早的任务",
   "Based on earlier requirements (v{version})": "基于旧版要求（v{version}）",
   "Based on earlier requirements at delivery (v{version})": "送达时基于旧版要求（v{version}）",
   "Failure reason": "失败原因",

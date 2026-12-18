@@ -4,6 +4,7 @@ import type { DocumentReader, Tx } from "@earendil-works/pi-durable";
 import {
   type Actor,
   type EditTodayRequest,
+  isTodayDate,
   TODAY_NODE_IDS_LIMIT,
   type TodayNode,
   type TodayPage,
@@ -26,7 +27,6 @@ type TodayHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
 };
 
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_SEARCH_MATCHES = 50;
 
 export function currentTodayDate(now: Date = new Date()): string {
@@ -35,7 +35,7 @@ export function currentTodayDate(now: Date = new Date()): string {
 
 export function resolveTodayDate(date: string | undefined): string {
   const value = date?.trim() || currentTodayDate();
-  if (!DATE_PATTERN.test(value)) {
+  if (!isTodayDate(value)) {
     throw new ProjectError("invalid_message", `Invalid date ${value}; use YYYY-MM-DD.`);
   }
   return value;

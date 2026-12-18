@@ -22,12 +22,48 @@ function row(item: RouterQuestion): QuestionRow {
   return { kind: "question", key: questionKey(item.id), item, text: questionText(item) };
 }
 
-function askedQuestion(step: WorkedStep, questions: QuestionIndex) {
+function askedQuestionId(step: WorkedStep): string | undefined {
   if (step.kind === "thought" || step.name !== "ask_user" || step.status !== "done") return;
   const details = asRecord(step.details);
   if (details.kind !== "ask_user") return;
   const id = asRecord(details.item).id;
-  return typeof id === "string" ? questions.get(id) : undefined;
+  return typeof id === "string" ? id : undefined;
+}
+
+function askedQuestion(step: WorkedStep, questions: QuestionIndex) {
+  const id = askedQuestionId(step);
+  return id === undefined ? undefined : questions.get(id);
+}
+
+export function referencedQuestionIds(
+  rows: readonly TranscriptItem[],
+  selectedId?: string,
+): string[] {
+  const ids = new Set<string>();
+  if (selectedId) ids.add(selectedId);
+  for (const item of rows) {
+    if (item.kind === "notice" && item.questionId) {
+      ids.add(item.questionId);
+      continue;
+    }
+    if (item.kind !== "worked") continue;
+    for (const step of item.steps) {
+      const id = askedQuestionId(step);
+      if (id) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
+export function questionsNeedingDetails(
+  rows: readonly TranscriptItem[],
+  questions: QuestionIndex,
+  selectedId?: string,
+): string[] {
+  return referencedQuestionIds(rows, selectedId).filter((id) => {
+    const existing = questions.get(id);
+    return existing === undefined || existing.partial === true;
+  });
 }
 
 function workSlice(row: Worked, start: number, end: number): TranscriptItem[] {

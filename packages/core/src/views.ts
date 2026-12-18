@@ -7,19 +7,15 @@ import {
   type LiveState,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import {
-  type ModelChoice,
-  type ProjectActivitySummary,
-  type ProjectId,
-  type ProjectState,
-  type RouterActivity,
-  type RouterSummary,
-  type RunFailureSummary,
-  summarizeTicket,
+import type {
+  ModelChoice,
+  ProjectActivitySummary,
+  ProjectState,
+  RouterActivity,
+  RouterSummary,
+  RunFailureSummary,
 } from "@eevee/protocol";
-import { ProjectIndexDoc, readRouterQuestions } from "./docs.ts";
-import { listStoredTickets } from "./ticket-store.ts";
-import { listTodaySummaries } from "./today-ops.ts";
+import { ProjectIndexDoc } from "./docs.ts";
 
 export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
 
@@ -29,7 +25,7 @@ function extractRunFailure(live: Readonly<LiveState> | undefined): RunFailureSum
   if (DELIBERATE_FAILURE_REASONS.has(failure.reason)) return undefined;
   return {
     reason: failure.reason,
-    ...(failure.detail === undefined ? {} : { detail: failure.detail }),
+    ...(failure.detail === undefined ? {} : { detail: failure.detail.slice(0, 8192) }),
   };
 }
 
@@ -78,37 +74,14 @@ export function routerSummary(
   };
 }
 
-export async function loadProjectView(
-  reader: DocumentReader,
-  projectId: ProjectId,
-  context: Context,
-): Promise<ProjectState> {
-  const [router, today, tickets, questions] = await Promise.all([
-    readRouterSummary(reader, context),
-    listTodaySummaries(reader, context),
-    listStoredTickets(reader, context),
-    readRouterQuestions(reader, context),
-  ]);
-  return { projectId, seq: 0, router, today, tickets: tickets.map(summarizeTicket), questions };
-}
-
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
-  let runningTicketCount = 0;
-  let failedCount = state.router.activity === "failed" ? 1 : 0;
-  for (const ticket of state.tickets) {
-    if (ticket.status === "running" || ticket.status === "stopping") runningTicketCount++;
-    else if (ticket.status === "failed") failedCount++;
-  }
-  let pendingQuestionCount = 0;
-  for (const item of state.questions) {
-    if (item.status === "pending") pendingQuestionCount++;
-  }
+  const { runningTickets, pendingQuestions, failedTickets } = state.counts;
   return {
     projectId: state.projectId,
     routerActivity: state.router.activity,
-    runningTicketCount,
-    pendingQuestionCount,
+    runningTicketCount: runningTickets,
+    pendingQuestionCount: pendingQuestions,
     ...(state.router.lastReplyAt !== undefined && { lastRouterReplyAt: state.router.lastReplyAt }),
-    failedCount,
+    failedCount: failedTickets + (state.router.activity === "failed" ? 1 : 0),
   };
 }

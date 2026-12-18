@@ -29,6 +29,7 @@ import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
+import type { QuestionLoadState } from "./project-events.tsx";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
 import {
   type MessageFocus,
@@ -398,6 +399,8 @@ export const Transcript = memo(function Transcript({
   findRef,
   questions,
   questionFocus,
+  ensureQuestion,
+  questionStatus,
   messageFocus,
   ticketId,
   onOpenTask,
@@ -415,6 +418,8 @@ export const Transcript = memo(function Transcript({
   findRef?: Ref<() => void>;
   questions?: readonly RouterQuestion[];
   questionFocus?: { id: string };
+  ensureQuestion?: (id: string, opts?: { readonly force?: boolean }) => void;
+  questionStatus?: ReadonlyMap<string, QuestionLoadState>;
   messageFocus?: MessageFocus;
   ticketId?: string;
   onOpenTask?: (taskId: string) => void;
@@ -467,6 +472,7 @@ export const Transcript = memo(function Transcript({
     questionFocus,
     chat,
     canLoadEarlier && !history.error,
+    hidden ? undefined : ensureQuestion,
   );
   const quoteHistory = tail.some((item) => item.kind === "user") ? prefix.concat(tail) : prefix;
   const quoteTargets = useMemo(
@@ -645,6 +651,8 @@ export const Transcript = memo(function Transcript({
           reveal={jump?.key === item.key ? jump : undefined}
           match={matchKey === item.key ? match : undefined}
           flashing={flashingKey === item.key}
+          loadState={questionStatus?.get(item.item.id)}
+          onRetry={ensureQuestion ? () => ensureQuestion(item.item.id, { force: true }) : undefined}
         />
       ) : item.kind === "worked" ? (
         <WorkedGroup
@@ -719,6 +727,8 @@ export const Transcript = memo(function Transcript({
       settled,
       retryKey,
       retryTurn,
+      questionStatus,
+      ensureQuestion,
     ],
   );
   const showTypingDots =

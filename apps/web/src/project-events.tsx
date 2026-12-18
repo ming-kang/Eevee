@@ -1,19 +1,56 @@
-import type { ProjectState } from "@eevee/protocol";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  type ProjectHistoryCursors,
+  type ProjectState,
+  summarizeTicket,
+  type TicketSummary,
+} from "@eevee/protocol";
+import { EeveeApiError } from "@eevee/protocol/client";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "./api.ts";
-import { foldProjectFrame, type ProjectFeedSignal } from "./project-events-core.ts";
+import {
+  EMPTY_PROJECT_HISTORY_STATE,
+  foldProjectHistoryFrame,
+  mergeFetchedQuestion,
+  mergeFetchedTicket,
+  mergeProjectHistoryPage,
+  type ProjectFeedSignal,
+  type ProjectHistoryState,
+} from "./project-events-core.ts";
 
 type SignalListener = (signal: ProjectFeedSignal) => void;
 type Subscribe = (listener: SignalListener) => () => void;
+
+export type ProjectHistoryLoader = {
+  readonly hasMore: boolean;
+  readonly loading: boolean;
+  readonly error: string;
+  readonly loadMore: () => Promise<boolean>;
+};
+
+export type QuestionLoadState = {
+  readonly loading: boolean;
+  readonly error: string;
+};
 
 type ProjectFeed = {
   readonly state: ProjectState | undefined;
   readonly error: string;
   readonly removed: boolean;
   readonly subscribe: Subscribe;
+  readonly ticketsHistory: ProjectHistoryLoader;
+  readonly questionsHistory: ProjectHistoryLoader;
+  readonly todayHistory: ProjectHistoryLoader;
+  readonly ensureTicket: (ticketId: string) => Promise<TicketSummary | undefined>;
+  readonly ensureQuestion: (
+    questionId: string,
+    opts?: { readonly force?: boolean },
+  ) => Promise<void>;
+  readonly questionStatus: ReadonlyMap<string, QuestionLoadState>;
+  readonly isTicketDeleted: (ticketId: string) => boolean;
 };
 
 const RECONNECT_MS = 2000;
+const EMPTY_QUESTION_STATUS: ReadonlyMap<string, QuestionLoadState> = new Map();
 
 const ProjectSignals = createContext<Subscribe>(() => () => {});
 export const ProjectSignalsProvider = ProjectSignals.Provider;
@@ -25,13 +62,37 @@ export function useProjectSignal(listener: SignalListener) {
   useEffect(() => subscribe((signal) => latest.current(signal)), [subscribe]);
 }
 
+type Section = keyof ProjectHistoryCursors;
+function projectReads() {
+  return {
+    controller: new AbortController(),
+    loading: new Set<Section>(),
+    tickets: new Map<string, Promise<TicketSummary | undefined>>(),
+    missing: new Set<string>(),
+    questions: new Map<string, string>(),
+  };
+}
+
 export function useProjectFeed(projectId: string, onRemoved: () => void): ProjectFeed {
   const [state, setState] = useState<ProjectState>();
   const [error, setError] = useState("");
   const [removed, setRemoved] = useState(false);
+  const [historyStatus, setHistoryStatus] = useState<Partial<Record<Section, QuestionLoadState>>>(
+    {},
+  );
+  const [questionStatus, setQuestionStatus] =
+    useState<ReadonlyMap<string, QuestionLoadState>>(EMPTY_QUESTION_STATUS);
+
   const listeners = useRef(new Set<SignalListener>());
   const removedCallback = useRef(onRemoved);
   removedCallback.current = onRemoved;
+  const modelRef = useRef<ProjectHistoryState>(EMPTY_PROJECT_HISTORY_STATE);
+  const reads = useRef<ReturnType<typeof projectReads> | undefined>(undefined);
+  const update = useCallback((next: ProjectHistoryState) => {
+    modelRef.current = next;
+    setState(next.state);
+  }, []);
+
   const [subscribe] = useState<Subscribe>(() => (listener: SignalListener) => {
     listeners.current.add(listener);
     return () => {
@@ -39,11 +100,19 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
     };
   });
 
+  const resetAsyncCaches = useCallback(() => {
+    reads.current?.controller.abort();
+    reads.current = projectReads();
+    setHistoryStatus({});
+    setQuestionStatus(EMPTY_QUESTION_STATUS);
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    let current: ProjectState | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    modelRef.current = EMPTY_PROJECT_HISTORY_STATE;
+    resetAsyncCaches();
     setState(undefined);
     setRemoved(false);
     setError("");
@@ -61,7 +130,7 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
     window.addEventListener(
       "online",
       () => {
-        if (current) emit({ type: "snapshot", state: current });
+        if (modelRef.current.state) emit({ type: "snapshot", state: modelRef.current.state });
       },
       { signal },
     );
@@ -83,16 +152,16 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
             break;
           }
           if (frame.type === "end") break;
-          const step = foldProjectFrame(current, frame);
-          if (frame.type === "snapshot") sawSnapshot = true;
+          if (frame.type === "snapshot") {
+            sawSnapshot = true;
+            resetAsyncCaches();
+          }
+          const step = foldProjectHistoryFrame(modelRef.current, frame);
           if (step.gap) {
             restart = true;
             break;
           }
-          if (step.state !== current) {
-            current = step.state;
-            setState(current);
-          }
+          if (step.current !== modelRef.current) update(step.current);
           if (step.signal !== undefined) emit(step.signal);
         }
         if (!signal.aborted && !restart) setError("Disconnected. Reconnecting…");
@@ -105,11 +174,123 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
     void run();
     return () => {
       controller.abort();
+      reads.current?.controller.abort();
       clearTimeout(retry);
     };
-  }, [projectId]);
+  }, [projectId, resetAsyncCaches, update]);
 
-  return { state, error, removed, subscribe };
+  const historyLoader = (key: Section): ProjectHistoryLoader => {
+    const cursor = state?.history?.[key];
+    return {
+      hasMore: cursor !== undefined,
+      loading: historyStatus[key]?.loading ?? false,
+      error: historyStatus[key]?.error ?? "",
+      async loadMore() {
+        const session = reads.current;
+        if (!session || cursor === undefined || session.loading.has(key)) return false;
+        const { signal } = session.controller;
+        const requested: ProjectHistoryCursors = { [key]: cursor };
+        session.loading.add(key);
+        setHistoryStatus((prev) => ({ ...prev, [key]: { loading: true, error: "" } }));
+        let failure = "";
+        try {
+          const page = await api.getProjectHistory(projectId, requested, signal);
+          if (signal.aborted) return false;
+          update(mergeProjectHistoryPage(modelRef.current, requested, page));
+          return true;
+        } catch (error) {
+          failure = errorMessage(error);
+          return false;
+        } finally {
+          session.loading.delete(key);
+          if (!signal.aborted)
+            setHistoryStatus((prev) => ({ ...prev, [key]: { loading: false, error: failure } }));
+        }
+      },
+    };
+  };
+
+  const ensureTicket = useCallback(
+    async (id: string): Promise<TicketSummary | undefined> => {
+      const session = reads.current;
+      const { state, deletedTicketIds } = modelRef.current;
+      if (!session || !state || deletedTicketIds.has(id)) return;
+      const existing = state.tickets.find((t) => t.id === id);
+      if (existing) return existing;
+      if (session.missing.has(id)) return;
+      const pending = session.tickets.get(id);
+      if (pending) return pending;
+      const { signal } = session.controller;
+      const request = api
+        .getTicket(projectId, id, signal)
+        .then(({ ticket }) => {
+          if (signal.aborted || modelRef.current.deletedTicketIds.has(id)) return;
+          const next = mergeFetchedTicket(modelRef.current, summarizeTicket(ticket));
+          update(next);
+          return next.state?.tickets.find((item) => item.id === id);
+        })
+        .catch((cause) => {
+          if (cause instanceof EeveeApiError && cause.status === 404) session.missing.add(id);
+          return undefined;
+        })
+        .finally(() => session.tickets.delete(id));
+      session.tickets.set(id, request);
+      return request;
+    },
+    [projectId, update],
+  );
+
+  const ensureQuestion = useCallback(
+    async (id: string, opts?: { readonly force?: boolean }) => {
+      const session = reads.current;
+      const { state } = modelRef.current;
+      if (!session || !state) return;
+      const existing = state.questions.find((q) => q.id === id);
+      if (existing && !existing.partial) return;
+      const version = existing ? `${existing.status}:${existing.updatedAt}` : "missing";
+      if (!opts?.force && session.questions.get(id) === version) return;
+      session.questions.set(id, version);
+      const { signal } = session.controller;
+      setQuestionStatus((prev) => new Map(prev).set(id, { loading: true, error: "" }));
+      let failure = "";
+      try {
+        const { item } = await api.getQuestion(projectId, id, signal);
+        if (!signal.aborted && session.questions.get(id) === version)
+          update(mergeFetchedQuestion(modelRef.current, item));
+      } catch (error) {
+        failure = errorMessage(error);
+      } finally {
+        if (!signal.aborted && session.questions.get(id) === version) {
+          setQuestionStatus((prev) => {
+            const next = new Map(prev);
+            if (failure) next.set(id, { loading: false, error: failure });
+            else next.delete(id);
+            return next;
+          });
+        }
+      }
+    },
+    [projectId, update],
+  );
+
+  const isTicketDeleted = useCallback(
+    (ticketId: string) => modelRef.current.deletedTicketIds.has(ticketId),
+    [],
+  );
+
+  return {
+    state,
+    error,
+    removed,
+    subscribe,
+    ticketsHistory: historyLoader("tickets"),
+    questionsHistory: historyLoader("questions"),
+    todayHistory: historyLoader("today"),
+    ensureTicket,
+    ensureQuestion,
+    questionStatus,
+    isTicketDeleted,
+  };
 }
 
 export function useNow(intervalMs: number) {

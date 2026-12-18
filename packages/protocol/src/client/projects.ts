@@ -21,6 +21,8 @@ import {
   ProjectFileTreeResponseSchema,
   type ProjectGitStatusResponse,
   ProjectGitStatusResponseSchema,
+  type ProjectHistoryPage,
+  ProjectHistoryPageSchema,
   type ProjectMemoryResponse,
   ProjectMemoryResponseSchema,
   ProjectSnapshotFrameSchema,
@@ -44,7 +46,7 @@ import {
   type WriteWorkspaceFileResponse,
   WriteWorkspaceFileResponseSchema,
 } from "../schemas/project.ts";
-import type { ResolveProjectFileQuery } from "../schemas/queries.ts";
+import type { ProjectHistoryCursors, ResolveProjectFileQuery } from "../schemas/queries.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export type ProjectEventsStreamEvent =
@@ -135,6 +137,23 @@ export function createProjectsClient(transport: HttpTransport) {
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/state`,
         ProjectStateSchema,
+        signal,
+      );
+    },
+
+    getProjectHistory(
+      projectId: string,
+      cursors: ProjectHistoryCursors,
+      signal?: AbortSignal,
+    ): Promise<ProjectHistoryPage> {
+      const query = buildQuery({
+        tickets: cursors.tickets,
+        questions: cursors.questions,
+        today: cursors.today,
+      });
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/history${query}`,
+        ProjectHistoryPageSchema,
         signal,
       );
     },

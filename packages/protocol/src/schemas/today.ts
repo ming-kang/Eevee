@@ -13,6 +13,11 @@ import {
 
 export const TodayDateSchema = str({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" });
 
+export function isTodayDate(value: string): boolean {
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
 const TodayRevisionSchema = int({ minimum: 0 });
 
 const TodayNodeIdSchema = str({ pattern: "^n-[a-z0-9]{8}$" });

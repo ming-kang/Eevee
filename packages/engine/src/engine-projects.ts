@@ -32,6 +32,7 @@ import {
   type EntryModelMessagePayload,
   type EntryRecordPayload,
   type GetProjectResponse,
+  isTodayDate,
   type ListEntriesResponse,
   type ListProjectFilesResponse,
   type ListProjectTasksQuery,
@@ -51,6 +52,9 @@ import {
   type ProjectFileTreeQuery,
   ProjectFileTreeQuerySchema,
   type ProjectFileTreeResponse,
+  type ProjectHistoryCursors,
+  ProjectHistoryCursorsSchema,
+  type ProjectHistoryPage,
   type ProjectMemoryResponse,
   type ProjectState,
   type ProjectSummary,
@@ -127,6 +131,7 @@ export type ProjectsHandle = {
   update(projectId: string, patch: UpdateProjectRequest): Promise<GetProjectResponse>;
   delete(projectId: string): Promise<DeleteProjectResponse>;
   getState(projectId: string): Promise<ProjectState>;
+  getHistory(projectId: string, cursors: ProjectHistoryCursors): Promise<ProjectHistoryPage>;
   markTicketSeen(projectId: string, ticketId: string): Promise<TicketResponse>;
   listTicketEvents(
     projectId: string,
@@ -234,6 +239,7 @@ export type ProjectsHandle = {
   ): Promise<TaskStream>;
   killTask(projectId: string, owner: TaskOwner, taskId: string): Promise<TaskResponse>;
 
+  getQuestion(projectId: string, questionId: QuestionId): Promise<RouterQuestionResponse>;
   answerQuestion(
     projectId: string,
     questionId: QuestionId,
@@ -290,6 +296,21 @@ function prepareEntriesQuery(
     ...(validated.maxEntryId === undefined ? {} : { maxEntryId: validated.maxEntryId as EntryId }),
   };
   return { query, limit, cursor };
+}
+
+function validateProjectHistoryCursors(cursors: ProjectHistoryCursors): ProjectHistoryCursors {
+  const validated = parseQueryParams(ProjectHistoryCursorsSchema, cursors);
+  if (
+    validated.today === undefined &&
+    validated.tickets === undefined &&
+    validated.questions === undefined
+  ) {
+    throw new EngineError(400, "invalid_query", "History requires at least one cursor");
+  }
+  if (validated.today !== undefined && !isTodayDate(validated.today)) {
+    throw new EngineError(400, "invalid_query", "Expected a valid YYYY-MM-DD date");
+  }
+  return validated;
 }
 
 function validateTaskReadOptions(options?: OutputReadOptions): void {
@@ -478,6 +499,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       deps.pool.cacheState(projectId, state);
       return state;
     },
+
+    getHistory: guardAsync(assertOpen, async (projectId, cursors) => {
+      const validated = validateProjectHistoryCursors(cursors);
+      return inProject(deps, projectId, (handle) => handle.history(validated, BACKGROUND_CONTEXT));
+    }),
 
     getMemory: guardSync(assertOpen, (projectId) => getProjectMemory(deps, projectId)),
     putMemory: guardSync(assertOpen, (projectId, input) =>
@@ -723,6 +749,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     killTask: (projectId, owner, taskId) =>
       inProject(deps, projectId, async (handle) => ({
         task: await handle.backgroundTasks.kill(owner, taskId, BACKGROUND_CONTEXT),
+      })),
+
+    getQuestion: (projectId, questionId) =>
+      inProject(deps, projectId, async (handle) => ({
+        item: await handle.questions.get(questionId, BACKGROUND_CONTEXT),
       })),
 
     answerQuestion: (projectId, questionId, input) =>

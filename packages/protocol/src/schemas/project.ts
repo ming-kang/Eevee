@@ -24,6 +24,7 @@ import {
   UsageStateSchema,
 } from "./common.ts";
 import { TicketSummarySchema } from "./events.ts";
+import { ProjectHistoryCursorsSchema } from "./queries.ts";
 import { RouterQuestionSchema } from "./question.ts";
 import { TodaySummarySchema } from "./today.ts";
 
@@ -93,13 +94,30 @@ const RouterSummarySchema = obj({
 });
 export type RouterSummary = Static<typeof RouterSummarySchema>;
 
+const projectRows = {
+  today: arr(TodaySummarySchema),
+  tickets: arr(TicketSummarySchema),
+  questions: arr(RouterQuestionSchema),
+  history: opt(ProjectHistoryCursorsSchema),
+};
+export const ProjectHistoryPageSchema = obj(projectRows);
+export type ProjectHistoryPage = Static<typeof ProjectHistoryPageSchema>;
+
+const ProjectCountsSchema = obj({
+  totalTickets: int({ minimum: 0 }),
+  runningTickets: int({ minimum: 0 }),
+  failedTickets: int({ minimum: 0 }),
+  pendingQuestions: int({ minimum: 0 }),
+  totalQuestions: int({ minimum: 0 }),
+});
+export type ProjectCounts = Static<typeof ProjectCountsSchema>;
+
 export const ProjectStateSchema = obj({
   projectId: ProjectIdSchema,
   seq: int({ minimum: 0 }),
   router: RouterSummarySchema,
-  today: arr(TodaySummarySchema),
-  tickets: arr(TicketSummarySchema),
-  questions: arr(RouterQuestionSchema),
+  counts: ProjectCountsSchema,
+  ...projectRows,
 });
 export type ProjectState = Static<typeof ProjectStateSchema>;
 
@@ -110,6 +128,7 @@ export const ProjectSnapshotFrameSchema = obj({
 
 export const ProjectChangeSchema = obj({
   previousSeq: int({ minimum: 0 }),
+  counts: opt(ProjectCountsSchema),
   seq: int({ minimum: 1 }),
   tickets: arr(TicketSummarySchema),
   removedTicketIds: arr(TicketIdSchema),
@@ -126,7 +145,7 @@ export const ProjectStateRemovedEventSchema = obj({
   projectId: ProjectIdSchema,
 });
 
-const ProjectActivitySummarySchema = obj({
+export const ProjectActivitySummarySchema = obj({
   projectId: ProjectIdSchema,
   routerActivity: RouterActivitySchema,
   runningTicketCount: int({ minimum: 0 }),

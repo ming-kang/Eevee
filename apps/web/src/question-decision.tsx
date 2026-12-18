@@ -96,7 +96,7 @@ export function QuestionDecision({
   const [done, setDone] = useState(false);
   const requestActive = useRef(false);
   const completed = useRef(false);
-  const unavailable = action.busy || done;
+  const unavailable = action.busy || done || Boolean(item.partial);
   const questions = item.items;
   const questionIndex = questions.length ? Math.min(draft.questionIndex, questions.length - 1) : 0;
   const question = questions[questionIndex];
@@ -104,7 +104,7 @@ export function QuestionDecision({
   const answers = questionAnswers(questions, draft.selections, draft.notes);
 
   async function run(request: () => Promise<unknown>) {
-    if (requestActive.current || completed.current) return;
+    if (item.partial || requestActive.current || completed.current) return;
     requestActive.current = true;
     try {
       await action.run(async () => {

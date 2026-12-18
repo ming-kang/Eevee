@@ -33,8 +33,9 @@ import {
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
 import { useReadingMemory, useViewState } from "./navigation.ts";
-import { useNow } from "./project-events.tsx";
+import { type ProjectHistoryLoader, useNow } from "./project-events.tsx";
 import { shortAge } from "./project-events-core.ts";
+import { ErrorLine } from "./ui.tsx";
 
 const AGE_TICK_MS = 30_000;
 
@@ -61,6 +62,7 @@ export function BoardList({
   projectId,
   tickets,
   questions,
+  ticketsHistory,
   selection,
   open,
   openQuestion,
@@ -69,6 +71,7 @@ export function BoardList({
   projectId: string;
   tickets: Ticket[];
   questions: readonly RouterQuestion[];
+  ticketsHistory?: ProjectHistoryLoader;
   selection?: BoardSelection;
   open: (selection: BoardSelection) => void;
   openQuestion: (id: string) => void;
@@ -97,7 +100,9 @@ export function BoardList({
     [tickets, query, questions],
   );
 
-  if (!tickets.length) {
+  const hasMoreTickets = Boolean(ticketsHistory?.hasMore);
+
+  if (!tickets.length && !hasMoreTickets) {
     return (
       <section className="inspector-empty scroll" aria-label={t("Board")}>
         <KanbanSquare aria-hidden="true" />
@@ -109,6 +114,24 @@ export function BoardList({
       </section>
     );
   }
+
+  const loadMoreTickets = hasMoreTickets && ticketsHistory && (
+    <>
+      <ErrorLine message={ticketsHistory.error} />
+      <button
+        type="button"
+        className="transcript-action timeline-earlier"
+        disabled={ticketsHistory.loading}
+        onClick={() => void ticketsHistory.loadMore()}
+      >
+        {ticketsHistory.loading
+          ? t("Loading…")
+          : ticketsHistory.error
+            ? t("Retry")
+            : t("Load earlier tickets")}
+      </button>
+    </>
+  );
 
   function actionLabel(item: BoardListAction): string {
     if (item.kind === "services") return t("Manage services");
@@ -357,6 +380,7 @@ export function BoardList({
             ) : (
               <p className="board-search-empty">{t("No matching tickets.")}</p>
             )}
+            {loadMoreTickets}
           </section>
         ) : (
           <>
@@ -378,7 +402,7 @@ export function BoardList({
                 {recent.map((ticket) => ticketCard(ticket))}
               </section>
             )}
-            {earlier.length > 0 && (
+            {(earlier.length > 0 || hasMoreTickets) && (
               <section
                 className="board-list-section board-list-earlier"
                 aria-label={t("Earlier work")}
@@ -387,13 +411,31 @@ export function BoardList({
                   type="button"
                   className="board-group"
                   aria-expanded={earlierOpen}
-                  onClick={() => setEarlierOpen(!earlierOpen)}
+                  onClick={() => {
+                    const next = !earlierOpen;
+                    setEarlierOpen(next);
+                    if (
+                      next &&
+                      !earlier.length &&
+                      ticketsHistory?.hasMore &&
+                      !ticketsHistory.loading
+                    ) {
+                      void ticketsHistory.loadMore();
+                    }
+                  }}
                 >
                   {t("Earlier work")}
-                  <span className="board-group-count">{earlier.length}</span>
+                  <span className="board-group-count">
+                    {hasMoreTickets ? `${earlier.length}+` : earlier.length}
+                  </span>
                   <ChevronDown />
                 </button>
-                {earlierOpen && earlier.map((ticket) => ticketCard(ticket))}
+                {earlierOpen && (
+                  <>
+                    {earlier.map((ticket) => ticketCard(ticket))}
+                    {loadMoreTickets}
+                  </>
+                )}
               </section>
             )}
           </>

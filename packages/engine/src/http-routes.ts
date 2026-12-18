@@ -56,6 +56,7 @@ import {
   parseModelsQuery,
   parseProjectFilesQuery,
   parseProjectFileTreeQuery,
+  parseProjectHistoryQuery,
   parseReadTaskQuery,
   parseResolveProjectFileQuery,
   parseStreamTaskQuery,
@@ -472,6 +473,10 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route("GET", "/projects/:projectId/state", async ({ res, params }) => {
       sendJson(res, 200, await projects.getState(params.projectId));
+    }),
+    route("GET", "/projects/:projectId/history", async ({ res, url, params }) => {
+      const query = parseProjectHistoryQuery(url);
+      sendJson(res, 200, await projects.getHistory(params.projectId, query));
     }),
     route("GET", "/projects/:projectId/events", async ({ req, res, params }) => {
       await streams.handleProjectEventsStream(req, res, params.projectId);
@@ -930,6 +935,9 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
   ];
 
   const questionRoutes: readonly Route[] = [
+    route("GET", "/projects/:projectId/questions/:questionId", async ({ res, params }) => {
+      sendJson(res, 200, await projects.getQuestion(params.projectId, params.questionId));
+    }),
     route(
       "POST",
       "/projects/:projectId/questions/:questionId/answer",

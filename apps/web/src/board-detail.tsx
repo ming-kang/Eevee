@@ -385,7 +385,7 @@ export function BoardDetail(props: BoardDetailProps) {
   const placementLabel = t(expanded ? "Dock to right" : "Expand to center");
   const crumbs: { name: string; target?: BoardSelection }[] = [
     { name: t("Board") },
-    { name: summary.title, target: root },
+    { name: ticket?.title ?? summary.title, target: root },
   ];
   if (delivery) {
     crumbs.push({
