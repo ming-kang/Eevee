@@ -103,6 +103,7 @@ export type ProviderDeps = {
   readonly models: () => Models;
   readonly credentials: () => CredentialStore | undefined;
   readonly runtime?: () => ModelRuntime;
+  readonly onModelsRefreshed?: () => void;
   readonly store?: () => EngineStore;
   readonly env?: ComposeEnvironment;
   readonly fetch?: typeof globalThis.fetch;
@@ -217,10 +218,12 @@ export async function refreshModels(
   },
 ): Promise<RefreshModelsResponse> {
   await reloadRuntime();
-  const result = await deps.models().refresh({
+  const models = deps.models();
+  const result = await models.refresh({
     ...(input.providers === undefined ? {} : { providers: input.providers }),
     ...(input.force === undefined ? {} : { force: input.force }),
   });
+  if (models === deps.models()) deps.onModelsRefreshed?.();
   const errors: Record<string, string> = {};
   for (const [providerId, error] of result.errors) {
     errors[providerId] = error.message;

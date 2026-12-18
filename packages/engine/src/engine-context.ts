@@ -25,6 +25,7 @@ import {
 import type { ProviderDeps } from "./engine-providers.ts";
 import { createProvidersHandle, type ProvidersHandle } from "./engine-providers-manage.ts";
 import { createSkillsHandle, type SkillsDeps, type SkillsHandle } from "./engine-skills.ts";
+import { notify } from "./event-hub.ts";
 import { EngineMcpRuntime } from "./mcp-runtime.ts";
 import { bindProcessNetworkProxy, type ProcessNetworkProxy } from "./network-proxy.ts";
 import { type OpenProjectStorage, ProjectPool } from "./project-pool.ts";
@@ -105,7 +106,13 @@ export async function openEngineContext(
     store.subscribe((change) => {
       if (change.scope === "global") proxy.refresh();
     });
-    const modelRuntime = await ModelRuntime.open({ dir: layout.root, env: options.env });
+    const catalogListeners = new Set<() => void>();
+    const publishCatalog = () => notify(catalogListeners, undefined);
+    const modelRuntime = await ModelRuntime.open({
+      dir: layout.root,
+      env: options.env,
+      ...(options.models === undefined && { onPublished: publishCatalog }),
+    });
     mcpRuntime = new EngineMcpRuntime({
       layout,
       store,
@@ -152,6 +159,10 @@ export async function openEngineContext(
       store,
       mcp: mcpRuntimeRef,
       models,
+      subscribeModels: (listener) => {
+        catalogListeners.add(listener);
+        return () => catalogListeners.delete(listener);
+      },
       knobs,
       userHomeDir: options.userHomeDir,
       openProjectStorage: options.openProjectStorage,
@@ -195,6 +206,7 @@ export async function openEngineContext(
 
     const providerDeps: ProviderDeps = {
       models,
+      onModelsRefreshed: publishCatalog,
       store: () => store,
       ...(options.env === undefined ? {} : { env: options.env }),
       ...(options.models === undefined ? { runtime: () => modelRuntime } : {}),

@@ -1,9 +1,7 @@
 import { resolve } from "node:path";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import {
-  type AgentChange,
   type CommitObservation,
-  type CompactionSettings,
   type Conversation,
   type ConversationId,
   createRegistry,
@@ -44,17 +42,13 @@ import { RouterMemory } from "./memory/runtime.ts";
 import { yieldRouterNotice } from "./notice.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
-import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
+import type { ProjectConfig } from "./project-config.ts";
 import {
   type CompactionUsageTracker,
   createCompactionUsageTracker,
   installProjectExtensions,
 } from "./project-extensions.ts";
-import {
-  openRootConversation,
-  reconfigureRoles,
-  resolveRouterCompactionSettings,
-} from "./role-config.ts";
+import { reconcileRoles } from "./role-config.ts";
 import { RouterFeed } from "./router-feed.ts";
 import { RouterFiles } from "./router-files.ts";
 import { RouterOutboxDoc } from "./router-outbox.ts";
@@ -82,20 +76,6 @@ import {
 import { readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
-
-function routerModelChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
-  return (
-    !deepEqualJson(previous.modelSlots?.router, next.modelSlots?.router) ||
-    previous.limits.routerContextTokens !== next.limits.routerContextTokens
-  );
-}
-
-function workerCompactionChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
-  return (
-    !deepEqualJson(defaultWorkerModel(previous), defaultWorkerModel(next)) ||
-    previous.limits.workerContextTokens !== next.limits.workerContextTokens
-  );
-}
 
 export type RouterSubmissionResult = {
   readonly submissionId: number;
@@ -133,7 +113,6 @@ export class ProjectRuntime {
 
   #applied: { config: ProjectConfig; generation: number } | undefined;
   #desiredGeneration = 0;
-  #rolesChangedAt = 0;
   #configError: unknown;
   #configPass: SerialPass | undefined;
   #unsubscribeConfig: (() => void) | undefined;
@@ -180,7 +159,12 @@ export class ProjectRuntime {
     readonly root: Conversation;
   }> {
     try {
-      const config = this.#config();
+      const changed = () => {
+        this.#desiredGeneration++;
+        this.#configPass?.request();
+      };
+      this.#unsubscribeConfig = this.#deps.config.subscribe(changed);
+      this.#unsubscribeMcp = this.#deps.mcp?.subscribe(changed);
       installProjectExtensions({
         registry: this.#registry,
         config: () => this.#config(),
@@ -228,17 +212,9 @@ export class ProjectRuntime {
           this.#labelConversation(harness, conversationId),
         );
 
-      const root = await openRootConversation({
-        harness,
-        registry: this.#registry,
-        cwd: config.workspaces[0],
-        hasModelSlots: config.modelSlots !== undefined,
-        routerModel: config.modelSlots?.router,
-        compaction: this.#routerCompaction(config),
-        toolPolicy: config.toolPolicy,
-        mcp: this.#deps.mcp,
-        context: BACKGROUND_CONTEXT,
-      });
+      const generation = this.#desiredGeneration;
+      const config = this.#config();
+      const root = await this.#reconcileRoles(config, openingWorkers);
       this.#root = root;
       if (this.#deps.openMemoryIndex) {
         try {
@@ -271,25 +247,13 @@ export class ProjectRuntime {
       });
       this.#routerFeed = new RouterFeed(harness, { context: this.#livingContext, ...reportError });
 
-      this.#applied = { config, generation: 0 };
-      const pass = durablePass(() => this.#applyConfigChanges(), this.#livingContext, {
+      this.#applied = { config, generation };
+      this.#configPass = durablePass(() => this.#applyConfigChanges(), this.#livingContext, {
         retry: { maxRetries: 5 },
         onError: (error) => {
           if (!this.#living.signal.aborted) this.#deps.onError?.(error);
         },
       });
-      this.#configPass = pass;
-      const changed = () => {
-        this.#desiredGeneration++;
-        pass.request();
-      };
-      this.#unsubscribeConfig = this.#deps.config.subscribe(changed);
-      this.#unsubscribeMcp = this.#deps.mcp?.subscribe(() => {
-        changed();
-        this.#rolesChangedAt = this.#desiredGeneration;
-      });
-
-      await this.#reconfigureRoles(this.#livingContext, openingWorkers);
       this.#scheduler.request();
       this.#routerFeed.request();
       harness.resume();
@@ -545,11 +509,13 @@ export class ProjectRuntime {
     if (!applied || this.#living.signal.aborted) return;
     const generation = this.#desiredGeneration;
     try {
+      if (generation === applied.generation && this.#configError === undefined) return;
       const next = this.#config();
-      const refreshRoles = this.#rolesChangedAt > applied.generation;
-      if (applied.config !== next || refreshRoles || this.#configError !== undefined) {
-        await this.#reconcileConfig(applied.config, next, refreshRoles);
-      }
+      await this.#reconcileRoles(next);
+      if (!deepEqualJson(applied.config.modelSlots?.dreamer, next.modelSlots?.dreamer))
+        this.#memory?.reconfigure();
+      if (applied.config.limits.maxActiveWorkers !== next.limits.maxActiveWorkers)
+        this.#scheduler?.request();
       this.#applied = { config: next, generation };
       this.#configError = undefined;
     } catch (error) {
@@ -559,71 +525,19 @@ export class ProjectRuntime {
     }
   }
 
-  async #reconcileConfig(
-    previous: ProjectConfig,
-    next: ProjectConfig,
-    refreshRoles: boolean,
-  ): Promise<void> {
-    const context = this.#livingContext;
-    const retry = this.#configError !== undefined;
-    const cwdChanged = retry || previous.workspaces[0] !== next.workspaces[0];
-    const routerChanged = retry || routerModelChanged(previous, next);
-    if (cwdChanged || routerChanged) {
-      await this.#requireRoot().configure(
-        {
-          ...(cwdChanged ? { cwd: next.workspaces[0] } : {}),
-          ...(routerChanged ? this.#routerModelChange(next) : {}),
-        },
-        context,
-      );
-    }
-    if (retry || !deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
-      this.#memory?.reconfigure();
-    }
-    if (
-      retry ||
-      refreshRoles ||
-      !deepEqualJson(previous.toolPolicy, next.toolPolicy) ||
-      workerCompactionChanged(previous, next)
-    ) {
-      await this.#reconfigureRoles(context);
-    }
-    if (retry || previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers)
-      this.#scheduler?.request();
-  }
-
-  #routerModelChange(config: ProjectConfig): AgentChange {
-    const model = config.modelSlots?.router;
-    const compaction = this.#routerCompaction(config);
-    return {
-      model: model === undefined ? null : { provider: model.provider, modelId: model.modelId },
-      thinkingLevel: model?.thinkingLevel ?? null,
-      ...(compaction === undefined ? {} : { compaction }),
-    };
-  }
-
-  #routerCompaction(config: ProjectConfig): CompactionSettings | null | undefined {
-    return resolveRouterCompactionSettings({
-      models: this.#deps.models(),
-      model: config.modelSlots?.router,
-      routerContextTokens: config.limits.routerContextTokens,
-      ...(this.#deps.settings?.compaction === undefined
-        ? {}
-        : { settingsCompaction: this.#deps.settings.compaction }),
-    });
-  }
-
-  #reconfigureRoles(context: Context, openingWorkers?: readonly StoredWorker[]): Promise<void> {
-    return reconfigureRoles(
+  #reconcileRoles(config: ProjectConfig, openingWorkers?: readonly StoredWorker[]) {
+    return reconcileRoles(
       this.#requireHarness(),
-      this.#requireRoot(),
       {
+        config,
+        models: this.#deps.models(),
+        settingsCompaction: this.#deps.settings?.compaction,
         snapshot: this.#registry.snapshot(),
-        toolPolicy: this.#config().toolPolicy,
+        toolPolicy: config.toolPolicy,
         mcp: this.#deps.mcp,
       },
-      this.#launcher,
-      context,
+      this.#livingContext,
+      this.#root,
       openingWorkers,
     );
   }

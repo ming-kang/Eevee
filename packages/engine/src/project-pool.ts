@@ -51,6 +51,7 @@ type ProjectPoolDeps = {
   readonly store: EngineStore;
   readonly mcp: EngineMcpRuntime;
   readonly models: () => Models;
+  readonly subscribeModels?: (listener: () => void) => () => void;
   readonly knobs: EngineKnobs;
   readonly userHomeDir?: string | null;
   readonly openProjectStorage?: OpenProjectStorage;
@@ -432,7 +433,7 @@ export class ProjectPool {
     const openStorage: OpenProjectStorage =
       this.#deps.openProjectStorage ?? ((sessionDbPath) => openNodeSqliteStorage(sessionDbPath));
 
-    const config = createProjectConfigSource(store, knobs, project.id);
+    const config = createProjectConfigSource(store, knobs, project.id, this.#deps.subscribeModels);
     try {
       config.current();
     } catch (error) {

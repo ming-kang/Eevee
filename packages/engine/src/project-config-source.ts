@@ -65,16 +65,22 @@ export function createProjectConfigSource(
   store: EngineStore,
   knobs: EngineKnobs,
   projectId: string,
+  subscribeModels?: (listener: () => void) => () => void,
 ): EngineProjectConfigSource {
   const listeners = new Set<() => void>();
   let latest: EngineProjectSnapshot | undefined;
   let stale = true;
 
-  const unsubscribeStore = store.subscribe((change) => {
-    if (change.scope === "project" && change.projectId !== projectId) return;
+  const invalidate = () => {
     stale = true;
     for (const listener of [...listeners]) listener();
+  };
+
+  const unsubscribeStore = store.subscribe((change) => {
+    if (change.scope === "project" && change.projectId !== projectId) return;
+    invalidate();
   });
+  const unsubscribeModels = subscribeModels?.(invalidate);
 
   const snapshot = (): EngineProjectSnapshot => {
     if (stale || latest === undefined) {
@@ -99,6 +105,7 @@ export function createProjectConfigSource(
     },
     close: () => {
       unsubscribeStore();
+      unsubscribeModels?.();
       listeners.clear();
     },
   };

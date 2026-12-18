@@ -5,7 +5,7 @@ import type { ModelChoice } from "@eevee/agent";
 import { ProjectError } from "./errors.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
-import { resolveWorkerCompactionSettings } from "./role-config.ts";
+import { workerCompaction } from "./role-config.ts";
 import { buildRoleAgent, roleTools } from "./roles.ts";
 import { resolveWorkerModelChoice, type WorkerModelChoice } from "./worker-profile.ts";
 
@@ -46,22 +46,6 @@ export class WorkerLauncher {
     this.#deps = deps;
   }
 
-  defaultWorkerModel(): ModelChoice | undefined {
-    return defaultWorkerModel(this.#deps.config());
-  }
-
-  workerCompaction(model: ModelChoice | undefined): CompactionSettings | null | undefined {
-    const { limits } = this.#deps.config();
-    return resolveWorkerCompactionSettings({
-      models: this.#deps.models(),
-      model,
-      workerContextTokens: limits.workerContextTokens,
-      ...(this.#deps.settingsCompaction === undefined
-        ? {}
-        : { settingsCompaction: this.#deps.settingsCompaction }),
-    });
-  }
-
   assertImageSupport(model: ModelChoice | undefined): void {
     if (
       model &&
@@ -82,7 +66,14 @@ export class WorkerLauncher {
       ...(choice.profileId === undefined ? {} : { profile: choice.profileId }),
       ...(choice.model === undefined ? {} : { model: choice.model }),
     });
-    const compaction = this.workerCompaction(choice.model);
+    const compaction = workerCompaction(
+      {
+        config,
+        models: this.#deps.models(),
+        settingsCompaction: this.#deps.settingsCompaction,
+      },
+      choice.model,
+    );
     const tools = roleTools("worker", {
       snapshot: this.#deps.registry.snapshot(),
       mcp: this.#deps.mcp,

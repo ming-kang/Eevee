@@ -41,6 +41,7 @@ type ModelRuntimeOptions = {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly identity?: ClientIdentity;
   readonly strict?: boolean;
+  readonly onPublished?: (models: Models) => void;
 };
 
 type CredentialChange = (models: Models) => Promise<void>;
@@ -119,9 +120,11 @@ export class ModelRuntime {
   #models: MutableModels;
   #diagnostics: readonly ModelsConfigDiagnostic[];
   #reloadChain: Promise<void> = Promise.resolve();
+  readonly #onPublished?: (models: Models) => void;
 
   private constructor(options: ModelRuntimeOptions, loaded: LenientModelsConfigParseResult) {
     this.dir = options.dir;
+    this.#onPublished = options.onPublished;
     this.credentials = new AuthStorage(join(options.dir, AUTH_FILE), options.env);
     this.modelsStore = new FileModelsStore(join(options.dir, MODELS_STORE_FILE));
     this.#env = options.env;
@@ -208,6 +211,9 @@ export class ModelRuntime {
     this.#config = prepared.config;
     this.#models = models;
     this.#diagnostics = prepared.diagnostics;
+    try {
+      this.#onPublished?.(models);
+    } catch {}
   }
 
   async hydrateStoredCatalogs(models = this.#models): Promise<ModelsRefreshResult> {

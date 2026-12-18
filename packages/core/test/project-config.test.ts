@@ -305,6 +305,56 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
   }
 });
 
+test("running and queued Workers retain their selected model when the context budget changes", async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const faux = fauxProvider({
+    models: [
+      { id: "faux-1", contextWindow: 128_000 },
+      { id: "small", contextWindow: 32_000 },
+    ],
+  });
+  const fixture = await openTestProject({
+    faux,
+    config: { limits: { maxActiveWorkers: 1, workerContextTokens: 64_000 } },
+    responses: fauxResponses(async () => {
+      entered.resolve();
+      await release.promise;
+      return fauxAssistantMessage("Done");
+    }),
+  });
+  try {
+    const { project, config } = fixture;
+    const active = await startTicket(project, { title: "Active", prompt: "Run" });
+    await entered.promise;
+    const queued = await startTicket(project, {
+      title: "Queued",
+      prompt: "Wait",
+      profile: `${faux.provider.id}/small`,
+    });
+    config.update((current) => ({
+      ...current,
+      limits: { ...current.limits, workerContextTokens: 16_000 },
+      modelSlots: {
+        ...current.modelSlots,
+        worker: { provider: faux.provider.id, modelId: "small" },
+      },
+    }));
+    await project.configApplied();
+    const agent = (id: number) =>
+      project.harness.snapshot(AgentDoc, id as ConversationId, BACKGROUND_CONTEXT);
+    const running = await agent(active.conversationId);
+    const waiting = await agent(queued.conversationId);
+    assert.equal(running?.model?.modelId, "faux-1");
+    assert.equal(running?.compaction?.reserveTokens, 112_000);
+    assert.equal(waiting?.model?.modelId, "small");
+    assert.equal(waiting?.compaction?.reserveTokens, 16_000);
+  } finally {
+    release.resolve();
+    await fixture.close();
+  }
+});
+
 test("a new config supersedes a failed in-flight update even when reverting to the original model", async (t) => {
   const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-2" }] });
   const fixture = await openTestProject({ faux });

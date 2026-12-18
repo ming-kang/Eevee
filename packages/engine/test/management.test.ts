@@ -15,6 +15,7 @@ import {
   getCurrentSystemPrompt,
   type Provider,
 } from "@earendil-works/pi-ai";
+import { AgentDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuthStorage } from "@eevee/agent/models";
 import { DreamerUsageDoc } from "@eevee/core";
@@ -125,7 +126,7 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
     );
 
     await withTestEngine(
-      async ({ client, url }) => {
+      async ({ client, url, engine }) => {
         const wrongMethod = await fetch(`${url}/api/providers`, { method: "PUT" });
         assert.equal(wrongMethod.status, 405);
         assert.equal(wrongMethod.headers.get("allow"), "GET, POST");
@@ -140,8 +141,18 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
         assert.equal((await client.listModels({ available: true })).models.length, 0);
 
         await client.setProviderApiKey("refreshable", { key: "sk-refresh" });
+        const router = { provider: "refreshable", modelId: "dynamic-1" };
+        await client.patchSettings({ models: { router } });
+        const { id } = await engine.projects.create({ workspaces: [dir] });
+        const project = await engine.openProject(id);
+        const budget = async () =>
+          (await project.harness.snapshot(AgentDoc, project.root.id, BACKGROUND_CONTEXT))
+            ?.compaction;
+        assert.equal(await budget(), undefined);
         const refreshRes = await client.refreshModels({ providers: ["refreshable"], force: true });
         assert.equal(refreshedOnce, true);
+        await project.configApplied();
+        assert.ok(await budget());
         assert.deepEqual(refreshRes.errors, {});
         assert.equal(
           (await client.listModels({ provider: "refreshable", available: true })).models[0]?.id,

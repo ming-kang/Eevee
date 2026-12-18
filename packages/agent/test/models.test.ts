@@ -12,6 +12,7 @@ import {
   ModelsConfigError,
   normalizeThinkingLevelMapForRuntime,
   parseModelsConfig,
+  patchCustomModel,
   prepareModelsConfig,
   resolveProviderAuthHeaders,
   type ThinkingLevelConfig,
@@ -1025,4 +1026,46 @@ test("off empty sentinel clears builtin nulls and encode/compose/decode round-tr
     decodeThinkingLevelConfig(normalizeThinkingLevelMapForRuntime(builtin, override)),
     desired,
   );
+});
+
+test("ModelRuntime notifies observers only after successfully publishing the catalog", async () => {
+  await withTempDir(async (dir) => {
+    const providers = (contextWindow: number) => ({
+      local: {
+        baseUrl: "http://127.0.0.1:1/v1",
+        api: "openai-completions" as const,
+        models: [{ id: "m1", contextWindow }],
+      },
+    });
+    await writeModels(dir, providers(128_000));
+    const seen: (number | undefined)[] = [];
+    const runtime = await ModelRuntime.open({
+      dir,
+      onPublished: (models) => {
+        seen.push(models.getModel("local", "m1")?.contextWindow);
+        throw new Error("observer failed");
+      },
+    });
+    await runtime.editConfig(patchCustomModel("local", "m1", { contextWindow: 32_000 }));
+    const next = () => ({ providers: providers(64_000) });
+    await assert.rejects(
+      runtime.replaceConfig(next, {
+        stage: () => {},
+        commit: () => {
+          throw new Error("commit failed");
+        },
+      }),
+      /commit failed/,
+    );
+    const hydrate = runtime.hydrateStoredCatalogs.bind(runtime);
+    runtime.hydrateStoredCatalogs = async () => {
+      throw new Error("hydrate failed");
+    };
+    await assert.rejects(runtime.reload(), /hydrate failed/);
+    runtime.hydrateStoredCatalogs = hydrate;
+    assert.deepEqual(seen, [32_000]);
+    await runtime.replaceConfig(next);
+    await runtime.reload();
+    assert.deepEqual(seen, [32_000, 64_000, 64_000]);
+  });
 });

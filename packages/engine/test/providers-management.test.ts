@@ -4,16 +4,25 @@ import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxProvider, type Models, type Provider } from "@earendil-works/pi-ai";
+import { AgentDoc, type ConversationId } from "@earendil-works/pi-durable";
 import {
   getBuiltinProviderIds,
   getBuiltinProviderInfo,
   type ModelRuntime,
 } from "@eevee/agent/models";
+import type { ProjectHandle } from "@eevee/core";
 import { type AffectedModelReference, REDACTED_SECRET } from "@eevee/protocol";
 import type { ProviderDeps } from "../src/engine-providers.ts";
 import { getProviderDetail } from "../src/engine-providers-read.ts";
-import { apiError, startTestEngine, type TestEngineContext, withTestEngine } from "./helpers.ts";
+import {
+  apiError,
+  createRouterWork,
+  startTestEngine,
+  type TestEngineContext,
+  withTestEngine,
+} from "./helpers.ts";
 
 let shared: TestEngineContext;
 before(async () => {
@@ -904,6 +913,143 @@ test("provider, model profile, and global skills writes wait behind an in-flight
       assert.deepEqual(engine.settings.getModelProfiles(), updatedProfiles);
       assert.deepEqual((await engine.skills.list()).globalPolicy, updatedSkills.globalPolicy);
       assert.deepEqual(updatedSkills.globalPolicy, { concurrentSkill: "user" });
+    },
+    { faux: false, userHomeDir: null },
+  );
+});
+
+async function effectiveRouterConfig(handle: ProjectHandle) {
+  const [doc, agent] = await Promise.all([
+    handle.harness.snapshot(AgentDoc, handle.root.id, BACKGROUND_CONTEXT),
+    handle.root.agent(BACKGROUND_CONTEXT),
+  ]);
+  return {
+    model: doc?.model,
+    thinkingLevel: doc?.thinkingLevel,
+    compaction: doc?.compaction,
+    tools: agent.tools.map((tool) => tool.name),
+    callable: agent.callable.map((tool) => tool.name),
+  };
+}
+
+test("catalog updates, reload and import reconcile open roles with fresh projects", async () => {
+  await withTestEngine(
+    async ({ client, engine, dir, home }) => {
+      const choice = {
+        provider: "local-window",
+        modelId: "m-window",
+        thinkingLevel: "medium" as const,
+      };
+      const provider = {
+        name: "Local Window",
+        baseUrl: "http://127.0.0.1:1/v1",
+        api: "openai-completions" as const,
+        models: [{ id: choice.modelId, reasoning: true, contextWindow: 128_000, maxTokens: 4096 }],
+      };
+      await client.createProvider({ ...provider, id: choice.provider, apiKey: "local-key" });
+      await client.putSettings({
+        routerContextTokens: 64_000,
+        workerContextTokens: 64_000,
+        models: { router: choice, worker: choice },
+      });
+      const open = async () => {
+        const { project } = await client.createProject({ workspaces: [dir] });
+        return createRouterWork(engine, project.id);
+      };
+      const work = await open();
+      const { handle } = work;
+      await handle.configApplied();
+      const initial = await effectiveRouterConfig(handle);
+      const ticket = await work.create({ title: "Check queued Worker" });
+      const queued = await work.send(ticket.id, { kind: "start", title: "Worker" }, "Hold");
+      const worker = () =>
+        handle.harness.snapshot(
+          AgentDoc,
+          queued.conversationId as ConversationId,
+          BACKGROUND_CONTEXT,
+        );
+      const original = (await worker())?.compaction;
+      await client.updateProviderModel(choice.provider, choice.modelId, { contextWindow: 32_000 });
+      await handle.configApplied();
+      const fresh = await effectiveRouterConfig((await open()).handle);
+      assert.notDeepEqual(fresh.compaction, initial.compaction);
+      assert.deepEqual(await effectiveRouterConfig(handle), fresh);
+      assert.notDeepEqual((await worker())?.compaction, original);
+      const configure = handle.root.configure.bind(handle.root);
+      handle.root.configure = async () => assert.fail("unchanged role should not be rewritten");
+      await client.patchSettings({ backgroundAfterMs: 15_000 });
+      handle.root.configure = configure;
+      const generation = handle.configStatus.desiredGeneration;
+      await writeFile(join(home, "models.json"), '{"providers": { broken');
+      assert.ok((await client.reloadModels()).diagnostics.length > 0);
+      assert.equal(handle.configStatus.desiredGeneration, generation);
+      await writeFile(join(home, "models.json"), modelsJson({}));
+      await client.reloadModels();
+      await handle.configApplied();
+      assert.equal((await effectiveRouterConfig(handle)).compaction, undefined);
+      assert.equal((await worker())?.compaction, undefined);
+      await writeFile(join(home, "models.json"), modelsJson({ [choice.provider]: provider }));
+      await client.reloadModels();
+      await handle.configApplied();
+      assert.deepEqual(await effectiveRouterConfig(handle), initial);
+      assert.deepEqual((await worker())?.compaction, original);
+      const bundle = await client.exportConfig();
+      await client.importConfig({
+        ...bundle,
+        modelsConfig: {
+          providers: {
+            [choice.provider]: {
+              ...provider,
+              models: [
+                { id: choice.modelId, reasoning: true, contextWindow: 32_000, maxTokens: 4096 },
+              ],
+            },
+          },
+        },
+      });
+      assert.equal(handle.configStatus.appliedGeneration, handle.configStatus.desiredGeneration);
+      assert.deepEqual(await effectiveRouterConfig(handle), fresh);
+    },
+    { faux: false, userHomeDir: null, maxActiveWorkers: 0 },
+  );
+});
+
+test("default profiles track the published catalog and stop refreshing on close", async () => {
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const worker = { provider: "new-model", modelId: "m" };
+      await client.putSettings({ models: { worker } });
+      const { id } = await engine.projects.create({ workspaces: [dir] });
+      const handle = await engine.openProject(id);
+      const profiles = async () => {
+        const agent = await handle.root.agent(BACKGROUND_CONTEXT);
+        return agent.sections
+          .find((s) => s.key === "model-profiles")
+          ?.render(
+            {
+              conversationId: handle.root.id,
+              agent,
+              env: undefined,
+              shown: {},
+              read: handle.harness,
+            },
+            BACKGROUND_CONTEXT,
+          );
+      };
+      assert.equal(await profiles(), undefined);
+      await client.createProvider({
+        id: worker.provider,
+        name: "Profiles",
+        baseUrl: "http://127.0.0.1:1/v1",
+        api: "openai-completions",
+        models: [{ id: "m" }],
+      });
+      await handle.configApplied();
+      assert.match((await profiles()) ?? "", /- Quick:/);
+      await client.deleteProject(id);
+      const previous = handle.configStatus;
+      await client.reloadModels();
+      assert.deepEqual(handle.configStatus, previous);
     },
     { faux: false, userHomeDir: null },
   );
