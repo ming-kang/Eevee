@@ -19,13 +19,15 @@ import {
 import { CompactionEntry, type EntryId, type EntryRecord } from "@earendil-works/pi-durable";
 import {
   type CachedCompactionEvent,
+  keptStart,
+  summaryInstruction,
+} from "../src/extensions/cached-compaction/index.ts";
+import {
   type CachedCompactionOptions,
   checkpointSummary,
   createCachedCompactionExtension,
   createCodingToolsExtension,
   extractFileOps,
-  keptStart,
-  summaryInstruction,
 } from "../src/index.ts";
 import {
   createTestHarness,

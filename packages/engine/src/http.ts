@@ -2,8 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { logOperation } from "@eevee/core";
 import { API_PREFIX } from "@eevee/protocol";
 import { createDirectoryPicker, type DirectoryPicker } from "./directory-picker.ts";
-import { type Engine, EngineError } from "./engine.ts";
-import { toEngineError } from "./engine-error.ts";
+import type { Engine } from "./engine.ts";
+import { EngineError, toEngineError } from "./engine-error.ts";
 import { parsePathParams, RouteTrie, sendApiError, sendMethodNotAllowed } from "./http-io.ts";
 import { createEngineRoutes } from "./http-routes.ts";
 import { createSseStreamHandlers } from "./http-sse.ts";

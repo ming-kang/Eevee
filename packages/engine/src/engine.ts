@@ -28,7 +28,6 @@ import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts
 import type { EngineStore } from "./store.ts";
 import type { WorkspaceFileIndex } from "./workspace-files.ts";
 
-export { EngineError, StoreValidationError } from "./engine-error.ts";
 export type { ScopedMcpHandle } from "./engine-mcp.ts";
 export type { ListEntriesParams } from "./engine-projects.ts";
 export type { ProjectActivityEvent, ProjectFrame } from "./event-hub.ts";

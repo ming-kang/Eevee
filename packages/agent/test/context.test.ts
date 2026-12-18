@@ -6,14 +6,12 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineTool } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import { discoverContext } from "../src/context/discovery.ts";
+import { getToolPromptMeta, renderRulesSection, renderToolsSection } from "../src/context/index.ts";
 import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import {
   createBaseExtension,
   createCodingToolsExtension,
   createTasksExtension,
-  getToolPromptMeta,
-  renderRulesSection,
-  renderToolsSection,
   withToolPromptMeta,
 } from "../src/index.ts";
 import { createTestHarness, promptInput, sectionByKey, withTempDir } from "./harness.ts";

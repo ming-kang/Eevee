@@ -20,8 +20,8 @@ import { AuthStorage } from "@eevee/agent/models";
 import { DreamerUsageDoc } from "@eevee/core";
 import type { ConfigBundle, NetworkProxy } from "@eevee/protocol";
 import type { LoginStreamEvent } from "@eevee/protocol/client";
+import { Engine } from "../src/engine.ts";
 import { engineKnobs, KV_SETTINGS } from "../src/engine-config.ts";
-import { Engine } from "../src/index.ts";
 import { bindProcessNetworkProxy } from "../src/network-proxy.ts";
 import { EngineStore } from "../src/store.ts";
 import {

@@ -10,13 +10,13 @@ import {
 } from "@earendil-works/pi-mcp";
 import {
   McpConnectionPool,
-  type McpConnectionPoolOptions,
   type McpEnv,
   type McpScopeContext,
   type McpServerEntry,
   McpView,
   type TransportSpec,
 } from "../src/index.ts";
+import type { McpConnectionPoolOptions } from "../src/pool.ts";
 
 export type FakeCallHandler = (
   name: string,

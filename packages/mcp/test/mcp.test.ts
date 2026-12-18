@@ -11,24 +11,31 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@eevee/agent";
-import { MCP_SERVERS_CHARACTER_BUDGET, renderMcpServersSection } from "../src/extension.ts";
 import {
-  adaptMcpTools,
-  convertMcpResult,
-  createMcpResultSchema,
   getMcpToolExposure,
-  MCP_EXTENSION,
-  type McpServerEntry,
   type McpStdioServerConfig,
-  mcpServerExtensionName,
-  parseMcpConfig,
-  resolveEffectiveMcpServers,
   resolveServerEnv,
   resolveServerHeaders,
-  sanitizeMcpToolParameters,
+} from "../src/config.ts";
+import {
+  MCP_EXTENSION,
+  MCP_SERVERS_CHARACTER_BUDGET,
+  mcpServerExtensionName,
+  renderMcpServersSection,
+} from "../src/extension.ts";
+import {
+  adaptMcpTools,
+  type McpServerEntry,
+  parseMcpConfig,
+  resolveEffectiveMcpServers,
   synthesizeOfflineMcpSnapshots,
   validateMcpServerEntry,
 } from "../src/index.ts";
+import {
+  convertMcpResult,
+  createMcpResultSchema,
+  sanitizeMcpToolParameters,
+} from "../src/tools.ts";
 import {
   createFakeView,
   createMcpView,

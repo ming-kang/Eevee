@@ -14,21 +14,6 @@
       "eevee-source": "./src/models/index.ts",
       "types": "./dist/models/index.d.ts",
       "import": "./dist/models/index.js"
-    },
-    "./context": {
-      "eevee-source": "./src/context/index.ts",
-      "types": "./dist/context/index.d.ts",
-      "import": "./dist/context/index.js"
-    },
-    "./extensions": {
-      "eevee-source": "./src/extensions/index.ts",
-      "types": "./dist/extensions/index.d.ts",
-      "import": "./dist/extensions/index.js"
-    },
-    "./shell": {
-      "eevee-source": "./src/shell/index.ts",
-      "types": "./dist/shell/index.d.ts",
-      "import": "./dist/shell/index.js"
     }
   },
   "scripts": {

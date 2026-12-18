@@ -3,15 +3,11 @@ export {
   createBaseExtension,
   discoverSkillsWithDiagnostics,
   expandSkillReferences,
-  getToolPromptMeta,
-  renderRulesSection,
-  renderToolsSection,
   resolveSkillTriggerMode,
   withToolPromptMeta,
 } from "./context/index.ts";
 export { discoverPromptTemplates, expandPromptTemplate } from "./context/prompt-templates.ts";
 export {
-  type CachedCompactionEvent,
   type CachedCompactionOptions,
   type CheckpointProvider,
   type ContextSnapshot,
@@ -19,8 +15,6 @@ export {
   computeFileLists,
   createCachedCompactionExtension,
   extractFileOps,
-  keptStart,
-  summaryInstruction,
 } from "./extensions/cached-compaction/index.ts";
 export { createCodemodeExtension } from "./extensions/codemode/index.ts";
 export { createCodingToolsExtension } from "./extensions/coding-tools/index.ts";

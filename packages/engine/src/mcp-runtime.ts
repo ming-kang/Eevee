@@ -9,13 +9,13 @@ import {
   type McpTransportFactory,
   McpView,
 } from "@eevee/mcp";
-import { ENGINE_VERSION } from "./constants.ts";
 import { type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
 import { EngineError } from "./engine-error.ts";
 import { globalMcpEntries } from "./mcp-config.ts";
 import type { ProxyEnvironment } from "./network-proxy.ts";
 import type { EngineProjectConfigSource } from "./project-config-source.ts";
 import { LoginSessionManager } from "./provider-login.ts";
+import { ENGINE_VERSION } from "./runtime.ts";
 import type { EngineStore } from "./store.ts";
 
 type EngineMcpRuntimeOptions = {

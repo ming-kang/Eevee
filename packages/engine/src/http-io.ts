@@ -39,8 +39,8 @@ import {
   WindowQuerySchema,
 } from "@eevee/protocol";
 import { isBlobId } from "./conversation-blobs.ts";
-import { EngineError, type ListEntriesParams } from "./engine.ts";
-import { parseQueryParams } from "./engine-error.ts";
+import type { ListEntriesParams } from "./engine.ts";
+import { EngineError, parseQueryParams } from "./engine-error.ts";
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_MESSAGE_BODY_BYTES = 24 * 1024 * 1024;

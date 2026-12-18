@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { int, obj } from "@earendil-works/pi-schema";
-import { StoreValidationError } from "../src/index.ts";
+import { StoreValidationError } from "../src/engine-error.ts";
 import { EngineStore, IncompatibleStoreError } from "../src/store.ts";
 import { withTempDir } from "./helpers.ts";
 

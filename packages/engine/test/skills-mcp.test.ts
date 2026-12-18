@@ -20,9 +20,10 @@ import {
   SkillsListResponseSchema,
 } from "@eevee/protocol";
 import { EeveeApiError, HttpTransport } from "@eevee/protocol/client";
+import { Engine } from "../src/engine.ts";
 import { readEngineSettings } from "../src/engine-config.ts";
-import { ENGINE_VERSION, Engine } from "../src/index.ts";
 import { getMcpServersRecord, KV_MCP_SERVERS } from "../src/mcp-config.ts";
+import { ENGINE_VERSION } from "../src/runtime.ts";
 import { EngineStore } from "../src/store.ts";
 import {
   apiError,

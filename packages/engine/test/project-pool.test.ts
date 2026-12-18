@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { dataDirLayout, ENGINE_STATE_FILE, projectPaths, resolveDataDir } from "../src/data-dir.ts";
-import { Engine, EngineError } from "../src/index.ts";
+import { Engine } from "../src/engine.ts";
+import { EngineError } from "../src/engine-error.ts";
 import { createRouterWork, FakeMcpServer, mcpTool, waitFor } from "./helpers.ts";
 
 async function withEngine(

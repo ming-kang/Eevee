@@ -7,13 +7,13 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import { LATEST_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
+import { MCP_EXTENSION } from "../src/extension.ts";
+import type { McpRole } from "../src/index.ts";
 import {
   LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME,
   LIST_MCP_RESOURCES_TOOL_NAME,
-  MCP_EXTENSION,
-  type McpRole,
   READ_MCP_RESOURCE_TOOL_NAME,
-} from "../src/index.ts";
+} from "../src/resources.ts";
 import { createFakeView, createMcpView, FakeMcpServer } from "./fake-server.ts";
 import {
   captureExtension,

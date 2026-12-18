@@ -5,14 +5,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { createEeveeClient } from "@eevee/protocol/client";
-import {
-  createDirectoryPicker,
-  Engine,
-  EngineError,
-  listDirectories,
-  type PickerCommandRunner,
-  startEngineHttpServer,
-} from "../src/index.ts";
+import { listDirectories } from "../src/directory-list.ts";
+import { createDirectoryPicker, type PickerCommandRunner } from "../src/directory-picker.ts";
+import { Engine } from "../src/engine.ts";
+import { EngineError } from "../src/engine-error.ts";
+import { startEngineHttpServer } from "../src/http.ts";
 
 test("createDirectoryPicker handles Windows selection, cancel, and busy lock", async () => {
   let resolveSlow: (() => void) | undefined;

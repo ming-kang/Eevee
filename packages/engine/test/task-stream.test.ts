@@ -18,8 +18,8 @@ import {
 } from "@eevee/agent";
 import type { OutputReadOptions, ProjectHandle } from "@eevee/core";
 import { createEeveeClient, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
+import type { Engine } from "../src/engine.ts";
 import { startEngineHttpServer } from "../src/http.ts";
-import type { Engine } from "../src/index.ts";
 import { terminateProcessTree } from "../src/process-tree.ts";
 import { waitFor, withTempDir } from "./helpers.ts";
 

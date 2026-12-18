@@ -9,15 +9,6 @@
       "@eevee/agent/models": [
         "./packages/agent/src/models/index.ts"
       ],
-      "@eevee/agent/context": [
-        "./packages/agent/src/context/index.ts"
-      ],
-      "@eevee/agent/extensions": [
-        "./packages/agent/src/extensions/index.ts"
-      ],
-      "@eevee/agent/shell": [
-        "./packages/agent/src/shell/index.ts"
-      ],
       "@eevee/mcp": [
         "./packages/mcp/src/index.ts"
       ],

@@ -22,16 +22,12 @@ import {
 } from "@earendil-works/pi-ai";
 import { MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError } from "@eevee/protocol/client";
+import { Engine } from "../src/engine.ts";
+import { EngineError } from "../src/engine-error.ts";
+import { startEngineHttpServer } from "../src/http.ts";
 import { imageHeaderIssue } from "../src/image-header.ts";
-import {
-  buildUserMessageContent,
-  Engine,
-  EngineError,
-  resolveFileMentions,
-  resolveInsideWorkspace,
-  startEngineHttpServer,
-} from "../src/index.ts";
-import { WorkspaceFileIndex } from "../src/workspace-files.ts";
+import { buildUserMessageContent, resolveFileMentions } from "../src/workspace-attachments.ts";
+import { resolveInsideWorkspace, WorkspaceFileIndex } from "../src/workspace-files.ts";
 import { writeWorkspaceFile } from "../src/workspace-preview.ts";
 import { waitFor, withTempDir, withTestEngine } from "./helpers.ts";
 

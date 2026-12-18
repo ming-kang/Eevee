@@ -26,11 +26,8 @@ import type {
   WorkerTarget,
 } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
-import {
-  type ForegroundEngineHandle,
-  type StartForegroundEngineOptions,
-  startForegroundEngine,
-} from "../src/index.ts";
+import { startForegroundEngine } from "../src/index.ts";
+import type { ForegroundEngineHandle, StartForegroundEngineOptions } from "../src/server.ts";
 
 export const MODEL_ID = "faux-1";
 

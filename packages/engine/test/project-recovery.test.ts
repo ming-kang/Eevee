@@ -7,7 +7,8 @@ import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-work
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createEeveeClient, type ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import { projectPaths } from "../src/data-dir.ts";
-import { Engine, startForegroundEngine } from "../src/index.ts";
+import { Engine } from "../src/engine.ts";
+import { startForegroundEngine } from "../src/index.ts";
 import {
   createRouterWork,
   lastMessage,

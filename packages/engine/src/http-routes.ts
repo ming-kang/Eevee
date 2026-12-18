@@ -19,6 +19,7 @@ import {
   PatchMcpServerRequestSchema,
   PatchSkillsPolicyRequestSchema,
   PickDirectoryRequestSchema,
+  PROTOCOL_VERSION,
   ProbeProviderRequestSchema,
   type ProjectMcpStateResponse,
   PutGlobalMcpConfigRequestSchema,
@@ -40,7 +41,6 @@ import {
   UpsertProviderRequestSchema,
   WithdrawRouterInputRequestSchema,
 } from "@eevee/protocol";
-import { ENGINE_PROTOCOL_VERSION, ENGINE_VERSION } from "./constants.ts";
 import { createDirectory, listDirectories } from "./directory-list.ts";
 import type { DirectoryPicker } from "./directory-picker.ts";
 import type { Engine, ScopedMcpHandle } from "./engine.ts";
@@ -76,6 +76,7 @@ import {
   sendJson,
 } from "./http-io.ts";
 import type { SseStreamHandlers } from "./http-sse.ts";
+import { ENGINE_VERSION } from "./runtime.ts";
 import { getProjectGitStatus, getWorkspaceGitDiff } from "./workspace-git.ts";
 import {
   serveWorkspaceFile,
@@ -222,7 +223,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("GET", "/health", ({ res }) => {
       sendJson(res, 200, {
         ok: true,
-        protocolVersion: ENGINE_PROTOCOL_VERSION,
+        protocolVersion: PROTOCOL_VERSION,
         engineVersion: ENGINE_VERSION,
         pid: process.pid,
       });

@@ -14,19 +14,17 @@ import {
 } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { createCodemodeExtension } from "@eevee/agent";
+import { isMcpServerEnabledForRole, type McpServerConfig } from "../src/config.ts";
+import { McpServerConnection } from "../src/connection.ts";
+import { MCP_EXTENSION, mcpServerExtensionName } from "../src/extension.ts";
 import {
-  isMcpServerEnabledForRole,
-  MCP_EXTENSION,
   McpConnectionPool,
-  type McpServerConfig,
-  McpServerConnection,
   type McpServerEntry,
-  McpServerLog,
   McpView,
-  mcpServerExtensionName,
   resolveTransportSpec,
   validateMcpServerEntry,
 } from "../src/index.ts";
+import { McpServerLog } from "../src/log.ts";
 import {
   createMcpView,
   FakeMcpServer,

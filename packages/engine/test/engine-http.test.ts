@@ -24,15 +24,12 @@ import {
 } from "@eevee/protocol";
 import type { ConversationStreamEvent, ProjectEventsStreamEvent } from "@eevee/protocol/client";
 import { decodeCursor, encodeCursor } from "../src/cursor.ts";
+import { Engine } from "../src/engine.ts";
+import { EngineError } from "../src/engine-error.ts";
+import { startEngineHttpServer } from "../src/http.ts";
 import { RouteTrie, route } from "../src/http-io.ts";
-import {
-  Engine,
-  EngineError,
-  readEnginePid,
-  readEngineState,
-  startEngineHttpServer,
-  startForegroundEngine,
-} from "../src/index.ts";
+import { startForegroundEngine } from "../src/index.ts";
+import { readEnginePid, readEngineState } from "../src/runtime-state.ts";
 import {
   apiError,
   createRouterWork,
