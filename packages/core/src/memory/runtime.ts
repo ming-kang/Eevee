@@ -155,6 +155,15 @@ export class RouterMemory {
     }
   }
 
+  get busy(): boolean {
+    return (
+      this.#scan.active ||
+      this.#dream.active ||
+      this.#debounce !== undefined ||
+      this.#pending !== undefined
+    );
+  }
+
   reconfigure(): void {
     this.#controller.abort();
     this.#controller = new AbortController();

@@ -47,6 +47,7 @@ import {
   type RouterSubmissionReceipt,
   RouterSubmissionsDoc,
   type StoredWorker,
+  WorkQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
@@ -68,6 +69,7 @@ import {
 } from "./role-config.ts";
 import { RouterFeed } from "./router-feed.ts";
 import { RouterFiles } from "./router-files.ts";
+import { RouterOutboxDoc } from "./router-outbox.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { SerialPass } from "./serial-pass.ts";
 import {
@@ -358,6 +360,34 @@ export class ProjectRuntime {
 
   get busy(): boolean {
     return (this.#scheduler?.active ?? false) || (this.#routerFeed?.active ?? false);
+  }
+
+  async needsRecovery(context: Context = BACKGROUND_CONTEXT): Promise<boolean> {
+    const harness = this.#harness;
+    if (!harness) return false;
+    const wake = harness.wake();
+    if (wake.active || wake.at !== undefined) return true;
+    if (this.tasks.hasPendingWork()) return true;
+    if (this.#events?.active || this.#files?.active || this.#compactionUsage.active) return true;
+    const [queue, outbox, inspection] = await Promise.all([
+      harness.snapshot(WorkQueueDoc, context),
+      harness.snapshot(RouterOutboxDoc, context),
+      harness.inspect(context),
+    ]);
+    return (
+      (queue?.ticketIds.length ?? 0) > 0 ||
+      (queue?.taskTicketIds.length ?? 0) > 0 ||
+      (outbox?.pending.length ?? 0) > 0 ||
+      inspection.tasks.length > 0 ||
+      inspection.submissions.length > 0
+    );
+  }
+
+  async canEvict(context: Context = BACKGROUND_CONTEXT): Promise<boolean> {
+    if (this.busy || this.#configPass?.active || this.#mcpSyncPass?.active || this.#memory?.busy) {
+      return false;
+    }
+    return !(await this.needsRecovery(context));
   }
 
   async configApplied(context: Context): Promise<void> {

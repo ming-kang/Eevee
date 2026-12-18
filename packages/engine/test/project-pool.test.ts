@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { createModels, fauxProvider } from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { dataDirLayout, ENGINE_STATE_FILE, projectPaths, resolveDataDir } from "../src/data-dir.ts";
 import { Engine, EngineError } from "../src/index.ts";
-import { createRouterWork } from "./helpers.ts";
+import { createRouterWork, FakeMcpServer, mcpTool, waitFor } from "./helpers.ts";
 
 async function withEngine(
   run: (engine: Engine, workspace: string) => Promise<void>,
@@ -54,7 +54,7 @@ test("reusing a title never revives an old URL or cursor", async () => {
     await (await createRouterWork(engine, second.id)).create({ title: "Second" });
     assert.notEqual(first.id, second.id);
     await assert.rejects(engine.openProject(first.id), isNotFound);
-    assert.equal(engine.cachedProjectState(first.id), undefined);
+    assert.equal(engine.snapshotAllSummaries()[first.id], undefined);
   });
 });
 
@@ -96,7 +96,7 @@ test("a failed Session is evicted and reopens from the last durable commit", asy
     ["Persisted"],
   );
   await reopened.router.work.create({ title: "Recovered" });
-  assert.ok((await engine.snapshotAllSummaries())[id]);
+  assert.ok(engine.snapshotAllSummaries()[id]);
 });
 
 for (const phase of ["marked", "renamed"] as const) {
@@ -165,7 +165,7 @@ test("unreadable project documents are isolated from listing, recovery and readi
   {
     using db = new DatabaseSync(layout.engineDb);
     const insert = db.prepare(
-      "INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, 1, 1)",
+      "INSERT INTO projects (id, doc_json, created_at, updated_at, activity_json) VALUES (?, ?, 1, 1, '{}')",
     );
     insert.run("corrupt", "{");
     insert.run("invalid", '{"title":42}');
@@ -208,4 +208,98 @@ test("resolveDataDir honors EEVEE_HOME and builds Pi-aligned layout paths", () =
   const project = projectPaths(layout, "demo");
   assert.equal(project.sessionDb, join(root, "projects", "demo", "session.sqlite"));
   assert.equal(project.logsDir, join(root, "projects", "demo", "logs"));
+});
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function openIdleEngine(
+  t: { after: (fn: () => Promise<void>) => void },
+  options: Parameters<typeof Engine.open>[0] = {},
+) {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-idle-"));
+  const engine = await Engine.open({
+    dataDir: join(dir, "home"),
+    userHomeDir: null,
+    projectIdleMs: 40,
+    ...options,
+  });
+  t.after(async () => {
+    await engine.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const { id } = await engine.projects.create({ workspaces: [dir] });
+  return { engine, id };
+}
+
+test("idle projects release their runtime and MCP while leases keep them open", async (t) => {
+  const mcpServer = new FakeMcpServer([mcpTool("ping", "Ping")]);
+  const { engine, id } = await openIdleEngine(t, {
+    createMcpTransport: () => mcpServer.createTransport(),
+  });
+  await engine.mcp().putConfig({ servers: { probe: { command: "fake-probe" } } });
+  const lease = await engine.acquireProject(id);
+  await lease.handle.questions.create({ items: [{ question: "Keep me?" }] });
+  await lease.handle.configApplied();
+  await delay(150);
+  assert.equal(engine.isProjectOpen(id), true);
+  assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
+
+  const closed = mcpServer.closeCount;
+  lease.release();
+  await waitFor(() => !engine.isProjectOpen(id), "idle project evicted");
+  assert.equal(mcpServer.closeCount, closed + 1);
+  assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
+  assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 1);
+});
+
+test("a lease taken while eviction is deciding keeps the same runtime open", async (t) => {
+  const { engine, id } = await openIdleEngine(t);
+  const handle = await engine.openProject(id);
+  const canEvict = handle.canEvict.bind(handle);
+  const entered = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  handle.canEvict = async (context) => {
+    entered.resolve();
+    await proceed.promise;
+    return canEvict(context);
+  };
+  await entered.promise;
+  const lease = await engine.acquireProject(id);
+  proceed.resolve();
+  await delay(100);
+  assert.equal(lease.handle, handle);
+  assert.equal(engine.isProjectOpen(id), true);
+  lease.release();
+});
+
+test("pending Worker runs keep an unattended project open", async (t) => {
+  const gate = Promise.withResolvers<void>();
+  let workerRunning = false;
+  const faux = fauxProvider({ models: [{ id: "faux-1" }] });
+  faux.setResponses([
+    async () => {
+      workerRunning = true;
+      await gate.promise;
+      return fauxAssistantMessage("done");
+    },
+    () => fauxAssistantMessage("router ack"),
+  ]);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const slot = { provider: faux.provider.id, modelId: "faux-1" };
+  const { engine, id } = await openIdleEngine(t, {
+    models,
+    defaultModelSlots: { router: slot, worker: slot },
+  });
+  t.after(async () => gate.resolve());
+  const work = await createRouterWork(engine, id);
+  const ticket = await work.create({ title: "Background work" });
+  await work.send(ticket.id, { kind: "start", title: "Worker" }, "do work");
+  await waitFor(() => workerRunning, "Worker started");
+  await delay(150);
+  assert.equal(engine.isProjectOpen(id), true);
+
+  gate.resolve();
+  await waitFor(() => !engine.isProjectOpen(id), "evicted after the Worker finished");
+  assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
 });

@@ -492,13 +492,8 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
         result: await handle.tickets.result(ticketId, run),
       })),
 
-    getState: async (projectId) => {
-      const state = await inProject(deps, projectId, (handle) =>
-        handle.snapshot(BACKGROUND_CONTEXT),
-      );
-      deps.pool.cacheState(projectId, state);
-      return state;
-    },
+    getState: (projectId) =>
+      inProject(deps, projectId, (handle) => handle.snapshot(BACKGROUND_CONTEXT)),
 
     getHistory: guardAsync(assertOpen, async (projectId, cursors) => {
       const validated = validateProjectHistoryCursors(cursors);

@@ -22,7 +22,7 @@ import type { EngineMcpAccessor } from "./engine-mcp.ts";
 import type { ProjectsHandle } from "./engine-projects.ts";
 import type { ProvidersHandle } from "./engine-providers-manage.ts";
 import type { SkillsHandle } from "./engine-skills.ts";
-import type { PoolStateEvent, ProjectFrame } from "./event-hub.ts";
+import type { ProjectActivityEvent, ProjectFrame } from "./event-hub.ts";
 import type { EngineMcpRuntime } from "./mcp-runtime.ts";
 import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
@@ -31,7 +31,7 @@ import type { WorkspaceFileIndex } from "./workspace-files.ts";
 export { EngineError, StoreValidationError } from "./engine-error.ts";
 export type { ScopedMcpHandle } from "./engine-mcp.ts";
 export type { ListEntriesParams } from "./engine-projects.ts";
-export type { PoolStateEvent, ProjectFrame } from "./event-hub.ts";
+export type { ProjectActivityEvent, ProjectFrame } from "./event-hub.ts";
 export type { OpenProjectStorage } from "./project-pool.ts";
 export type { LoginSseFrame } from "./provider-login.ts";
 
@@ -88,6 +88,11 @@ export class Engine {
     return this.#ctx.models();
   }
 
+  async acquireProject(projectId: string) {
+    this.#ctx.assertOpen();
+    return this.#ctx.pool.acquireProject(projectId);
+  }
+
   async openProject(projectId: string): Promise<ProjectHandle> {
     this.#ctx.assertOpen();
     return this.#ctx.pool.openProject(projectId);
@@ -97,9 +102,9 @@ export class Engine {
     return this.#ctx.pool.isProjectOpen(projectId);
   }
 
-  subscribeStateEvents(listener: (event: PoolStateEvent) => void): () => void {
+  subscribeActivity(listener: (event: ProjectActivityEvent) => void): () => void {
     this.#ctx.assertOpen();
-    return this.#ctx.pool.subscribeStateEvents(listener);
+    return this.#ctx.pool.subscribeActivity(listener);
   }
 
   subscribeProjectFrames(projectId: string, listener: (frame: ProjectFrame) => void): () => void {
@@ -107,15 +112,9 @@ export class Engine {
     return this.#ctx.pool.subscribeProjectFrames(projectId, listener);
   }
 
-  cachedProjectState(projectId: string): ProjectState | undefined {
-    return this.#ctx.pool.getCachedState(projectId);
-  }
-
-  async snapshotAllSummaries(
-    shouldStop?: () => boolean,
-  ): Promise<Record<string, ProjectActivitySummary>> {
+  snapshotAllSummaries(): Record<string, ProjectActivitySummary> {
     this.#ctx.assertOpen();
-    return this.#ctx.pool.snapshotAllSummaries(shouldStop);
+    return this.#ctx.pool.snapshotAllSummaries();
   }
 
   async recoverProjects(): Promise<void> {
@@ -149,29 +148,12 @@ export class Engine {
     const projectStats: ProjectDiagnostic[] = await Promise.all(
       projects.map(async (project) => {
         const handle = this.#ctx.pool.getOpenHandle(project.id);
-        if (handle === undefined) {
-          const cached = this.#ctx.pool.getCachedState(project.id);
-          return {
-            id: project.id,
-            title: project.title,
-            state: "not_open",
-            ...(cached === undefined ? {} : summarizeDiagnosticCounts(cached)),
-          };
-        }
-        const state = await handle
-          .snapshot()
-          .then((live) => {
-            this.#ctx.pool.cacheState(project.id, live);
-            return live;
-          })
-          .catch(() => this.#ctx.pool.getCachedState(project.id));
+        const state = await handle?.snapshot().catch(() => undefined);
         return {
           id: project.id,
           title: project.title,
-          state: "active",
-          ...(state === undefined
-            ? { runningTickets: 0, totalTickets: 0, pendingQuestions: 0 }
-            : summarizeDiagnosticCounts(state)),
+          state: handle === undefined ? "not_open" : "active",
+          ...(state === undefined ? {} : summarizeDiagnosticCounts(state)),
         };
       }),
     );

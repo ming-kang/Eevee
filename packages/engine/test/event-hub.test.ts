@@ -5,7 +5,8 @@ import type { ProjectChange, ProjectState } from "@eevee/protocol";
 import { EventHub } from "../src/event-hub.ts";
 
 test("late initial reads and detached sessions never overwrite a committed view", async () => {
-  const hub = new EventHub(() => true);
+  const hub = new EventHub();
+  const applied: number[] = [];
   const initial: ProjectState = {
     projectId: "p",
     seq: 0,
@@ -23,13 +24,17 @@ test("late initial reads and detached sessions never overwrite a committed view"
   };
   const gate = Promise.withResolvers<ProjectState>();
   let listener: ProjectEventListener | undefined;
-  hub.attach("p", {
-    snapshot: () => gate.promise,
-    subscribeEvents: (l) => {
-      listener = l;
-      return () => {};
+  hub.attach(
+    "p",
+    {
+      snapshot: () => gate.promise,
+      subscribeEvents: (l) => {
+        listener = l;
+        return () => {};
+      },
     },
-  });
+    (state) => applied.push(state.seq),
+  );
   const frames: string[] = [];
   hub.subscribeProject("p", (frame) => frames.push(frame.type));
   const patch: ProjectChange = {
@@ -49,10 +54,9 @@ test("late initial reads and detached sessions never overwrite a committed view"
   listener.change?.(patch, next);
   gate.resolve(initial);
   await gate.promise;
-  assert.deepEqual(hub.get("p"), next);
   hub.detach("p", "reset");
-  listener.change?.(patch, next);
-  assert.equal(hub.get("p"), undefined);
+  listener.change?.(patch, { ...next, seq: 2 });
+  assert.deepEqual(applied, [1]);
   assert.deepEqual(frames, ["change", "reset"]);
   hub.close();
 });

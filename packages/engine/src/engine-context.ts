@@ -39,6 +39,7 @@ export type EngineOptions = {
   readonly models?: Models | (() => Models);
   readonly credentials?: CredentialStore;
   readonly openProjectStorage?: OpenProjectStorage;
+  readonly projectIdleMs?: number;
   readonly createMcpTransport?: McpTransportFactory;
   readonly defaultModelSlots?: ModelSlots;
   readonly maxActiveWorkers?: number;
@@ -152,6 +153,7 @@ export async function openEngineContext(
       knobs,
       userHomeDir: options.userHomeDir,
       openProjectStorage: options.openProjectStorage,
+      projectIdleMs: options.projectIdleMs,
       onReport: options.onReport,
       onPumpError: options.onPumpError,
     });
@@ -175,7 +177,14 @@ export async function openEngineContext(
       mutationQueue,
       assertOpen,
       requireProject,
-      openProject: (projectId) => pool.openProject(projectId),
+      withProject: async (projectId, run) => {
+        const { release } = await pool.acquireProject(projectId);
+        try {
+          return await run();
+        } finally {
+          release();
+        }
+      },
       projectView: (projectId) => pool.getOpenMcpView(projectId),
       projectSnapshot: (projectId) => pool.projectSnapshot(projectId),
       configApplied,

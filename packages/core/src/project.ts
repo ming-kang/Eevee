@@ -258,6 +258,8 @@ export type ProjectHandle = {
   subscribeEvents(listener: ProjectEventListener): () => void;
   settled(): Promise<void>;
   readonly busy: boolean;
+  needsRecovery(context?: Context): Promise<boolean>;
+  canEvict(context?: Context): Promise<boolean>;
   usage(context?: Context): Promise<UsageState>;
   usageReport(context?: Context): ReturnType<ProjectRuntime["usageReport"]>;
   dailyUsage(context?: Context): Promise<DailyUsageBucket[]>;
@@ -397,6 +399,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     get busy() {
       return runtime.busy;
     },
+    needsRecovery: (context = BACKGROUND_CONTEXT) => runtime.needsRecovery(context),
+    canEvict: (context = BACKGROUND_CONTEXT) => runtime.canEvict(context),
     usage: async (context = BACKGROUND_CONTEXT) => (await runtime.usageReport(context)).usage,
     usageReport: (context = BACKGROUND_CONTEXT) => runtime.usageReport(context),
     dailyUsage: (context = BACKGROUND_CONTEXT) => runtime.dailyUsage(context),

@@ -208,6 +208,7 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
   });
 
   const stubEngine = {
+    acquireProject: async () => ({ release: () => {} }),
     projects: {
       subscribeTaskStream: (
         _projectId: string,

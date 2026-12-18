@@ -5,8 +5,8 @@ import type {
   ConversationWatch,
   ConversationWindow,
 } from "@earendil-works/pi-durable";
-import { deriveProjectActivitySummary, type TaskOwner } from "@eevee/core";
-import type { Engine, LoginSseFrame, PoolStateEvent, ProjectFrame } from "./engine.ts";
+import type { TaskOwner } from "@eevee/core";
+import type { Engine, LoginSseFrame, ProjectFrame } from "./engine.ts";
 import type { StreamTaskQuery } from "./http-io.ts";
 
 const SSE_KEEPALIVE_MS = 20_000;
@@ -74,21 +74,6 @@ type SseFrame = {
 type SseOpenOptions = {
   readonly onServerClose?: () => SseFrame | undefined;
 };
-
-const summaryCache = new WeakMap<
-  object,
-  { readonly summary: ReturnType<typeof deriveProjectActivitySummary>; readonly signature: string }
->();
-
-function cachedProjectSummary(state: Extract<PoolStateEvent, { type: "state" }>["state"]) {
-  let cached = summaryCache.get(state);
-  if (cached === undefined) {
-    const summary = deriveProjectActivitySummary(state);
-    cached = { summary, signature: JSON.stringify(summary) };
-    summaryCache.set(state, cached);
-  }
-  return cached;
-}
 
 function encodeSseEvent({ event, data, id }: SseFrame): string {
   const prefix =
@@ -384,54 +369,20 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     res: ServerResponse,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
-      const pending: PoolStateEvent[] = [];
-      let snapshotReady = false;
-      const sentSummaries = new Map<string, string>();
-
-      const emitEvent = (event: PoolStateEvent) => {
-        if (stream.ended) return;
-        if (event.type === "state") {
-          const { summary, signature } = cachedProjectSummary(event.state);
-          if (sentSummaries.get(event.projectId) === signature) return;
-          sentSummaries.set(event.projectId, signature);
-          stream.send("summary", { projectId: event.projectId, summary });
-        } else {
-          if (!sentSummaries.has(event.projectId)) return;
-          sentSummaries.delete(event.projectId);
-          stream.send("removed", { projectId: event.projectId });
-        }
-      };
-
-      stream.addDisposer(
-        engine.subscribeStateEvents((event) => {
-          if (stream.ended) return;
-          if (!snapshotReady) {
-            if (pending.length >= SSE_MAX_BUFFERED_FRAMES) {
-              pending.length = 0;
-              stream.disconnect();
-              return;
-            }
-            pending.push(event);
-            return;
-          }
-          emitEvent(event);
-        }),
-      );
-
-      const shouldStop = () => isClosing() || res.destroyed || req.socket.destroyed;
-      const summaries = await engine.snapshotAllSummaries(shouldStop);
-      if (shouldStop() || !stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
-
-      for (const [projectId, summary] of Object.entries(summaries)) {
-        sentSummaries.set(projectId, JSON.stringify(summary));
-      }
+      const summaries = engine.snapshotAllSummaries();
+      if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
       stream.flush();
       stream.send("snapshot", { summaries });
-      snapshotReady = true;
-      for (const event of pending) {
-        emitEvent(event);
-      }
-      pending.length = 0;
+      stream.addDisposer(
+        engine.subscribeActivity((event) => {
+          if (stream.ended) return;
+          if (event.type === "summary") {
+            stream.send("summary", { projectId: event.projectId, summary: event.summary });
+          } else {
+            stream.send("removed", { projectId: event.projectId });
+          }
+        }),
+      );
     });
   }
 
@@ -441,7 +392,8 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     projectId: string,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
-      const project = await engine.openProject(projectId);
+      const { handle: project, release } = await engine.acquireProject(projectId);
+      stream.addDisposer(release);
       const queued: ProjectFrame[] = [];
       let ready = false;
       let lastSeq = 0;
@@ -500,6 +452,7 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     window: ConversationWindow | undefined,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
+      stream.addDisposer((await engine.acquireProject(projectId)).release);
       let watchClosed = false;
       const watchAbort = new AbortController();
       const context = withAbortSignal(watchAbort.signal, BACKGROUND_CONTEXT);
@@ -589,6 +542,7 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     query: StreamTaskQuery,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
+      stream.addDisposer((await engine.acquireProject(projectId)).release);
       const taskStream = await engine.projects.subscribeTaskStream(projectId, owner, taskId, query);
       stream.addDisposer(() => taskStream.close());
 

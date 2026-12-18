@@ -131,6 +131,10 @@ export class ProjectEventFeed {
     return () => this.#listeners.delete(listener);
   }
 
+  get active(): boolean {
+    return this.#replyPass.active;
+  }
+
   idle(): Promise<void> {
     return this.#replyPass.idle();
   }

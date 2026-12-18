@@ -21,7 +21,7 @@ import type {
 import { type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
 import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
-import { EventHub, type PoolStateEvent, type ProjectFrame } from "./event-hub.ts";
+import { EventHub, notify, type ProjectActivityEvent, type ProjectFrame } from "./event-hub.ts";
 import type { EngineMcpRuntime, ProjectMcpBinding } from "./mcp-runtime.ts";
 import {
   createProjectConfigSource,
@@ -29,44 +29,22 @@ import {
   type EngineProjectSnapshot,
   readEngineProjectSnapshot,
 } from "./project-config-source.ts";
-
 import { createProjectAssertReady } from "./readiness.ts";
 import { openRouterIndex } from "./router-index.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
 
-const POOL_CONCURRENCY = 4;
-
-async function runWithConcurrency<T>(
-  items: readonly T[],
-  shouldStop: () => boolean,
-  fn: (item: T, index: number) => Promise<void>,
-  concurrency = POOL_CONCURRENCY,
-): Promise<void> {
-  if (items.length === 0) return;
-  const workerCount = Math.min(concurrency, items.length);
-  let nextIndex = 0;
-  let failed = false;
-  const worker = async (): Promise<void> => {
-    while (!failed && !shouldStop()) {
-      const current = nextIndex;
-      nextIndex += 1;
-      const item = items[current];
-      if (item === undefined) return;
-      try {
-        await fn(item, current);
-      } catch (error) {
-        failed = true;
-        throw error;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
-}
+const RECOVERY_CONCURRENCY = 4;
+const DEFAULT_PROJECT_IDLE_MS = 5 * 60_000;
 
 export type OpenProjectStorage = (
   sessionDbPath: string,
   project: ProjectSummary,
 ) => Promise<Storage>;
+
+export type ProjectLease = {
+  readonly handle: ProjectHandle;
+  readonly release: () => void;
+};
 
 export type ProjectPoolDeps = {
   readonly layout: DataDirLayout;
@@ -76,6 +54,7 @@ export type ProjectPoolDeps = {
   readonly knobs: EngineKnobs;
   readonly userHomeDir?: string | null;
   readonly openProjectStorage?: OpenProjectStorage;
+  readonly projectIdleMs?: number;
   readonly onReport?: (projectId: string, report: Report) => void;
   readonly onPumpError?: (projectId: string, error: unknown) => void;
 };
@@ -89,11 +68,13 @@ type OpenProject = {
 class ProjectSlot {
   open: OpenProject | undefined;
   deleting = false;
+  leases = 0;
+  usedAt = 0;
   #pending = 0;
   #tail: Promise<unknown> = Promise.resolve();
 
   get idle(): boolean {
-    return this.open === undefined && !this.deleting && this.#pending === 0;
+    return this.open === undefined && !this.deleting && this.leases === 0 && this.#pending === 0;
   }
 
   run<T>(transition: () => Promise<T>): Promise<T> {
@@ -113,8 +94,11 @@ function projectNotFound(projectId: string): EngineError {
 export class ProjectPool {
   readonly #deps: ProjectPoolDeps;
   readonly #assertReady: AssertReadyFn;
+  readonly #idleMs: number;
   readonly #slots = new Map<string, ProjectSlot>();
-  readonly #states = new EventHub((projectId) => this.#isLive(projectId));
+  readonly #frames = new EventHub();
+  readonly #activityListeners = new Set<(event: ProjectActivityEvent) => void>();
+  readonly #idleSweep: ReturnType<typeof setInterval> | undefined;
   #closed = false;
 
   constructor(deps: ProjectPoolDeps) {
@@ -123,26 +107,28 @@ export class ProjectPool {
       models: deps.models,
       knobs: deps.knobs,
     });
-  }
-
-  getCachedState(projectId: string): ProjectState | undefined {
-    return this.#states.get(projectId);
-  }
-
-  cacheState(projectId: string, state: ProjectState): void {
-    this.#states.record(projectId, state);
+    this.#idleMs = deps.projectIdleMs ?? DEFAULT_PROJECT_IDLE_MS;
+    if (this.#idleMs > 0 && Number.isFinite(this.#idleMs)) {
+      this.#idleSweep = setInterval(() => this.#evictIdle(), this.#idleMs);
+      this.#idleSweep.unref?.();
+    }
   }
 
   notifyProjectCreated(projectId: ProjectId): void {
-    this.#states.created(projectId);
+    const summary = this.#deps.store.getProjectActivity(projectId);
+    if (summary !== undefined) {
+      notify(this.#activityListeners, { type: "summary", projectId, summary });
+    }
   }
 
-  subscribeStateEvents(listener: (event: PoolStateEvent) => void): () => void {
-    return this.#states.subscribe(listener);
+  subscribeActivity(listener: (event: ProjectActivityEvent) => void): () => void {
+    if (this.#closed) return () => {};
+    this.#activityListeners.add(listener);
+    return () => this.#activityListeners.delete(listener);
   }
 
   subscribeProjectFrames(projectId: string, listener: (frame: ProjectFrame) => void): () => void {
-    return this.#states.subscribeProject(projectId, listener);
+    return this.#frames.subscribeProject(projectId, listener);
   }
 
   isProjectOpen(projectId: string): boolean {
@@ -171,29 +157,12 @@ export class ProjectPool {
     );
   }
 
+  acquireProject(projectId: string): Promise<ProjectLease> {
+    return this.#enter(projectId, true);
+  }
+
   async openProject(projectId: string): Promise<ProjectHandle> {
-    this.#requireProject(projectId);
-    const existing = this.#slots.get(projectId);
-    if (existing?.open !== undefined) {
-      return existing.open.handle;
-    }
-    const slot = existing ?? this.#slot(projectId);
-    return this.#openTransition(projectId, slot, async () => {
-      if (slot.open === undefined) {
-        const open = await this.#openNow(this.#requireProject(projectId));
-        slot.open = open;
-        this.#states.attach(projectId, open.handle);
-        open.handle.harness.subscribeClose(() => {
-          if (slot.open !== open) return;
-          slot.open = undefined;
-          void this.#run(projectId, slot, async () => {
-            this.#states.detach(projectId, "reset");
-            await this.#dispose(open);
-          }).catch((error) => this.#deps.onPumpError?.(projectId, error));
-        });
-      }
-      return slot.open.handle;
-    });
+    return (await this.#enter(projectId, false)).handle;
   }
 
   async deleteProject<T>(
@@ -206,7 +175,8 @@ export class ProjectPool {
     try {
       const deletion = this.#deps.store.markProjectDeleting(projectId);
       if (deletion === undefined) throw projectNotFound(projectId);
-      this.#states.remove(projectId);
+      this.#frames.detach(projectId, "removed");
+      notify(this.#activityListeners, { type: "removed", projectId });
       return await slot.run(async () => {
         await this.#close(projectId, slot);
         return remove(deletion);
@@ -218,55 +188,23 @@ export class ProjectPool {
   }
 
   async recoverProjects(): Promise<void> {
-    const projectIds = this.#deps.store.listProjectIds();
+    const pending = this.#deps.store.listRecoveryProjectIds();
     const errors: unknown[] = [];
-    await runWithConcurrency(
-      projectIds,
-      () => this.#closed,
-      async (projectId) => {
-        try {
-          await this.openProject(projectId);
-        } catch (error) {
-          errors.push(error);
-        }
-      },
-    );
+    const recoverNext = async (): Promise<void> => {
+      for (let id = pending.shift(); id !== undefined && !this.#closed; id = pending.shift()) {
+        await this.openProject(id).catch((error: unknown) => errors.push(error));
+      }
+    };
+    await Promise.all(Array.from({ length: RECOVERY_CONCURRENCY }, recoverNext));
     if (errors.length > 0) {
       throw new AggregateError(errors, `Failed to recover ${errors.length} project(s)`);
     }
   }
 
-  async snapshotAllSummaries(
-    shouldStop?: () => boolean,
-  ): Promise<Record<string, ProjectActivitySummary>> {
-    const projectIds = this.#deps.store.listProjectIds();
-    const resolved = new Array<ProjectActivitySummary | undefined>(projectIds.length);
-    await runWithConcurrency(
-      projectIds,
-      () => this.#closed || (shouldStop?.() ?? false),
-      async (projectId, index) => {
-        try {
-          const handle = await this.openProject(projectId);
-          const state = await handle.snapshot(BACKGROUND_CONTEXT);
-          this.cacheState(projectId, state);
-          resolved[index] = deriveProjectActivitySummary(state);
-        } catch (error) {
-          if (error instanceof EngineError && error.status === 404) {
-            return;
-          }
-          throw error;
-        }
-      },
+  snapshotAllSummaries(): Record<string, ProjectActivitySummary> {
+    return Object.fromEntries(
+      this.#deps.store.listProjectActivities().map((activity) => [activity.projectId, activity]),
     );
-    const summaries: Record<string, ProjectActivitySummary> = {};
-    for (let i = 0; i < projectIds.length; i += 1) {
-      const projectId = projectIds[i];
-      const summary = resolved[i];
-      if (projectId !== undefined && summary !== undefined) {
-        summaries[projectId] = summary;
-      }
-    }
-    return summaries;
   }
 
   configApplied(projectId?: string): Promise<void> {
@@ -284,10 +222,94 @@ export class ProjectPool {
 
   async closeAll(): Promise<void> {
     this.#closed = true;
-    this.#states.close();
+    clearInterval(this.#idleSweep);
+    this.#frames.close();
+    this.#activityListeners.clear();
     await Promise.allSettled(
       [...this.#slots].map(([projectId, slot]) => slot.run(() => this.#close(projectId, slot))),
     );
+  }
+
+  async #enter(projectId: string, lease: boolean): Promise<ProjectLease> {
+    this.#requireProject(projectId);
+    const slot = this.#slot(projectId);
+    if (slot.open !== undefined) return this.#use(projectId, slot, slot.open, lease);
+    return this.#run(projectId, slot, async () => {
+      this.#assertLive(projectId);
+      const open = await this.#ensureOpen(projectId, slot);
+      this.#assertLive(projectId);
+      return this.#use(projectId, slot, open, lease);
+    });
+  }
+
+  #use(projectId: string, slot: ProjectSlot, open: OpenProject, lease: boolean): ProjectLease {
+    slot.usedAt = Date.now();
+    if (!lease) return { handle: open.handle, release: () => {} };
+    slot.leases += 1;
+    let released = false;
+    return {
+      handle: open.handle,
+      release: () => {
+        if (released) return;
+        released = true;
+        slot.leases -= 1;
+        slot.usedAt = Date.now();
+        this.#prune(projectId, slot);
+      },
+    };
+  }
+
+  #recordActivity(projectId: string, state: ProjectState): void {
+    const slot = this.#slots.get(projectId);
+    if (slot?.open === undefined) return;
+    slot.usedAt = Date.now();
+    this.#saveActivity(state, true);
+  }
+
+  #saveActivity(state: ProjectState, needsRecovery: boolean): void {
+    const summary = deriveProjectActivitySummary(state);
+    if (this.#deps.store.saveProjectActivity(summary, needsRecovery)) {
+      notify(this.#activityListeners, { type: "summary", projectId: summary.projectId, summary });
+    }
+  }
+
+  #expired(slot: ProjectSlot): boolean {
+    return (
+      slot.open !== undefined &&
+      !slot.deleting &&
+      slot.leases === 0 &&
+      Date.now() - slot.usedAt >= this.#idleMs
+    );
+  }
+
+  #evictIdle(): void {
+    for (const [projectId, slot] of this.#slots) {
+      if (!this.#expired(slot)) continue;
+      void this.#run(projectId, slot, async () => {
+        const open = slot.open;
+        if (open === undefined || !this.#expired(slot)) return;
+        const evictable = await open.handle.canEvict().catch(() => false);
+        if (evictable && slot.open === open && this.#expired(slot)) {
+          await this.#close(projectId, slot);
+        }
+      }).catch((error) => this.#deps.onPumpError?.(projectId, error));
+    }
+  }
+
+  async #ensureOpen(projectId: string, slot: ProjectSlot): Promise<OpenProject> {
+    if (slot.open !== undefined) return slot.open;
+    const open = await this.#openNow(this.#requireProject(projectId));
+    slot.open = open;
+    this.#frames.attach(projectId, open.handle, (state) => this.#recordActivity(projectId, state));
+    open.handle.harness.subscribeClose(() => {
+      if (slot.open !== open) return;
+      slot.open = undefined;
+      void this.#run(projectId, slot, async () => {
+        this.#frames.detach(projectId, "reset");
+        await this.#dispose(open);
+      }).catch((error) => this.#deps.onPumpError?.(projectId, error));
+    });
+    return open;
   }
 
   #slot(projectId: string): ProjectSlot {
@@ -303,21 +325,8 @@ export class ProjectPool {
     return slot.run(transition).finally(() => this.#prune(projectId, slot));
   }
 
-  #openTransition<T>(projectId: string, slot: ProjectSlot, open: () => Promise<T>): Promise<T> {
-    return this.#run(projectId, slot, async () => {
-      this.#assertLive(projectId);
-      const result = await open();
-      this.#assertLive(projectId);
-      return result;
-    });
-  }
-
   #prune(projectId: string, slot: ProjectSlot): void {
     if (slot.idle && this.#slots.get(projectId) === slot) this.#slots.delete(projectId);
-  }
-
-  #isLive(projectId: string): boolean {
-    return !this.#closed && !this.isDeleting(projectId);
   }
 
   #assertLive(projectId: string): void {
@@ -336,17 +345,33 @@ export class ProjectPool {
     const open = slot.open;
     if (open === undefined) return;
     slot.open = undefined;
-    this.#states.detach(projectId);
-    await this.#dispose(open);
+    this.#frames.detach(projectId);
+    if (slot.deleting) {
+      await this.#dispose(open);
+      return;
+    }
+    const [state, dirty] = await Promise.all([
+      open.handle.snapshot(BACKGROUND_CONTEXT).catch(() => undefined),
+      open.handle.needsRecovery(BACKGROUND_CONTEXT).catch(() => true),
+    ]);
+    let clean = false;
+    try {
+      clean = await this.#dispose(open);
+    } finally {
+      if (state !== undefined) {
+        this.#saveActivity(state, dirty || !clean);
+      }
+    }
   }
 
-  async #dispose(open: OpenProject): Promise<void> {
+  async #dispose(open: OpenProject): Promise<boolean> {
     open.config.close();
     try {
       await open.handle.close();
     } finally {
       await open.mcp.close();
     }
+    return (await open.handle.harness.closed).kind === "closed";
   }
 
   async #openNow(project: ProjectSummary): Promise<OpenProject> {
@@ -369,6 +394,7 @@ export class ProjectPool {
     try {
       storage = await openStorage(paths.sessionDb, project);
       this.#assertLive(project.id);
+      store.markProjectActive(project.id);
       mcpBinding = mcp.bindProject(project.id, config);
       const handle = await openCoreProject(storage, {
         projectId: project.id,
@@ -390,7 +416,6 @@ export class ProjectPool {
           ? {}
           : { onError: (error) => this.#deps.onPumpError?.(project.id, error) }),
       });
-
       return {
         handle,
         config,

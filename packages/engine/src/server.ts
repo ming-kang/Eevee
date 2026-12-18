@@ -28,6 +28,7 @@ export type StartForegroundEngineOptions = {
   readonly models?: Models | (() => Models);
   readonly credentials?: CredentialStore;
   readonly openProjectStorage?: OpenProjectStorage;
+  readonly projectIdleMs?: number;
   readonly createMcpTransport?: McpTransportFactory;
   readonly defaultModelSlots?: ModelSlots;
   readonly maxActiveWorkers?: number;
@@ -131,6 +132,7 @@ async function startEngine(
     models: options.models,
     credentials: options.credentials,
     openProjectStorage: options.openProjectStorage,
+    projectIdleMs: options.projectIdleMs,
     createMcpTransport: options.createMcpTransport,
     defaultModelSlots: options.defaultModelSlots,
     maxActiveWorkers: options.maxActiveWorkers,

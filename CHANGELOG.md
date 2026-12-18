@@ -6,6 +6,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 - **Breaking:** Project event streams now start with a snapshot and send one `change` per visible commit. Reconnect for a fresh snapshot instead of replaying with `after`. Ticket timelines are display history, not the state sync protocol.
+- **Breaking:** Engine database schema updated to persist project activity summaries and recovery state; start with a new `EEVEE_HOME`. Projects now open on demand, recover selectively on startup, and release idle runtimes automatically.
 - **Breaking:** Project snapshots return recent rows and totals instead of all history. Follow `history` cursors with `GET /projects/:projectId/history`. For rows marked `partial`, read the Ticket or question by ID to get the complete content.
 - **Breaking:** Projects use permanent IDs independent of their titles. Recreating a project cannot reconnect an old tab or reuse its draft. Start with a new `EEVEE_HOME`; older databases are refused without modifying them.
 - Settings → Providers saves new custom providers and their models together, keeping API keys in `auth.json` instead of `models.json`. Removing a custom provider also clears its saved credentials. Reverting a built-in provider's overrides keeps its login.

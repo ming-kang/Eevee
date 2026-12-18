@@ -379,14 +379,16 @@ async function reconnectScope(
     input.server,
   );
   const projectId = scopeProjectId(scope);
-  if (projectId !== undefined) await deps.openProject(projectId);
-  const state = readMcpScope(deps, scope);
-  if (state.view === undefined) {
-    throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
-  }
-  await state.view.reconnect(input.server);
-  await deps.configApplied(projectId);
-  return { status: scopeStatus(deps, state) };
+  const run = async (): Promise<ReconnectMcpResponse> => {
+    const state = readMcpScope(deps, scope);
+    if (state.view === undefined) {
+      throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+    }
+    await state.view.reconnect(input.server);
+    await deps.configApplied(projectId);
+    return { status: scopeStatus(deps, state) };
+  };
+  return projectId === undefined ? run() : deps.withProject(projectId, run);
 }
 
 function getProjectMcpState(deps: EngineMcpDeps, projectId: string): ProjectMcpStateResponse {

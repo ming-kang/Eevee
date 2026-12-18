@@ -21,6 +21,8 @@ import {
   McpServerEntryInputSchema,
   type ModelSlotsOverride,
   type ModelSlotsPatch,
+  type ProjectActivitySummary,
+  ProjectActivitySummarySchema,
   type ProjectDetail,
   ProjectEnvSchema,
   type ProjectSummary,
@@ -69,6 +71,8 @@ type ProjectRow = {
   readonly doc_json: string;
   readonly created_at: number;
   readonly updated_at: number;
+  readonly activity_json: string;
+  readonly needs_recovery: number;
 };
 
 type CachedProjectEntry = {
@@ -76,9 +80,11 @@ type CachedProjectEntry = {
   readonly doc: StoredProjectDoc;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly activity: ProjectActivitySummary;
+  readonly needsRecovery: boolean;
 };
 
-const PROJECT_ROW_COLUMNS = "id, doc_json, created_at, updated_at";
+const PROJECT_ROW_COLUMNS = "id, doc_json, created_at, updated_at, activity_json, needs_recovery";
 
 type KvRow = {
   readonly value_json: string;
@@ -102,7 +108,7 @@ export type ProjectDeletion = {
   readonly deletingAt: number;
 };
 
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
 
 export class IncompatibleStoreError extends Error {
   constructor(message: string) {
@@ -118,7 +124,9 @@ function initializeSchema(db: DatabaseSync): void {
       doc_json TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
-      deleting_at INTEGER
+      deleting_at INTEGER,
+      activity_json TEXT NOT NULL,
+      needs_recovery INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX idx_projects_created_at ON projects(created_at);
     CREATE TABLE kv (
@@ -257,6 +265,30 @@ function readDoc<S extends Schema>(raw: string, schema: S, label: string): Stati
   return parseWithSchema(schema, parseJsonText(raw, label), label);
 }
 
+function idleProjectActivity(projectId: string): ProjectActivitySummary {
+  return {
+    projectId,
+    routerActivity: "idle",
+    runningTicketCount: 0,
+    pendingQuestionCount: 0,
+    failedCount: 0,
+  };
+}
+
+function readProjectActivity(row: ProjectRow): ProjectActivitySummary | undefined {
+  try {
+    const activity = readDoc(
+      row.activity_json,
+      ProjectActivitySummarySchema,
+      `project "${row.id}" activity_json`,
+    );
+    return activity.projectId === row.id ? activity : undefined;
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof SchemaValidationError)) throw error;
+    return undefined;
+  }
+}
+
 function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
   let doc: StoredProjectDoc;
   try {
@@ -270,11 +302,14 @@ function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
     console.warn(`Skipping project "${row.id}": unreadable project document`);
     return undefined;
   }
+  const activity = readProjectActivity(row);
   return {
     id: row.id,
     doc,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    activity: activity ?? idleProjectActivity(row.id),
+    needsRecovery: activity === undefined || row.needs_recovery !== 0,
   };
 }
 
@@ -509,15 +544,18 @@ export class EngineStore {
       "new project doc_json",
     );
 
+    const activity = idleProjectActivity(id);
     return this.transaction(() => {
       this.#stmt(
-        "INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
-      ).run(id, JSON.stringify(doc), now, now);
+        "INSERT INTO projects (id, doc_json, created_at, updated_at, activity_json, needs_recovery) VALUES (?, ?, ?, ?, ?, 0)",
+      ).run(id, JSON.stringify(doc), now, now, JSON.stringify(activity));
       const entry: CachedProjectEntry = {
         id,
         doc,
         createdAt: now,
         updatedAt: now,
+        activity,
+        needsRecovery: false,
       };
       this.#projectCache.set(id, entry);
       this.#projectOrderCache = undefined;
@@ -528,6 +566,41 @@ export class EngineStore {
 
   listProjectIds(): string[] {
     return this.#loadAllProjectEntries().map((entry) => entry.id);
+  }
+
+  listProjectActivities(): ProjectActivitySummary[] {
+    return this.#loadAllProjectEntries().map((entry) => entry.activity);
+  }
+
+  getProjectActivity(projectId: string): ProjectActivitySummary | undefined {
+    return this.#getProjectEntry(projectId)?.activity;
+  }
+
+  listRecoveryProjectIds(): string[] {
+    return this.#loadAllProjectEntries()
+      .filter((entry) => entry.needsRecovery)
+      .map((entry) => entry.id);
+  }
+
+  markProjectActive(projectId: string): void {
+    const existing = this.#getProjectEntry(projectId);
+    if (existing !== undefined) this.saveProjectActivity(existing.activity, true);
+  }
+
+  saveProjectActivity(activity: ProjectActivitySummary, needsRecovery: boolean): boolean {
+    const id = activity.projectId;
+    const existing = this.#getProjectEntry(id);
+    if (existing === undefined) return false;
+    const json = JSON.stringify(activity);
+    const changed = JSON.stringify(existing.activity) !== json;
+    if (!changed && existing.needsRecovery === needsRecovery) return false;
+    this.#stmt("UPDATE projects SET activity_json = ?, needs_recovery = ? WHERE id = ?").run(
+      json,
+      needsRecovery ? 1 : 0,
+      id,
+    );
+    this.#projectCache.set(id, { ...existing, activity, needsRecovery });
+    return changed;
   }
 
   listProjectMcpEntries(): ProjectMcpEntry[] {

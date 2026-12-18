@@ -39,7 +39,7 @@ function captureResponse() {
 
 function sseHandlers(projects: object) {
   return createSseStreamHandlers({
-    engine: { projects } as unknown as Engine,
+    engine: { projects, acquireProject: async () => ({ release: () => {} }) } as unknown as Engine,
     isClosing: () => false,
     trackCloser: () => () => {},
   });
@@ -77,6 +77,7 @@ test("a stalled conversation writer disconnects, stops its watch, and releases i
   let tracked = 0;
   let send: Parameters<ConversationWatch["start"]>[0] | undefined;
   const engine = {
+    acquireProject: async () => ({ release: () => {} }),
     projects: {
       conversationBlobs: () => passthroughBlobs,
       watchRouter: async () =>

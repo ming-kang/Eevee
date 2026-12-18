@@ -26,6 +26,7 @@ import { accumulateUsage } from "./usage.ts";
 
 export type CompactionUsageTracker = {
   record: NonNullable<CachedCompactionOptions["onUsage"]>;
+  readonly active: boolean;
   idle(): Promise<void>;
   flushAndClose(): Promise<void>;
 };
@@ -60,6 +61,9 @@ export function createCompactionUsageTracker(
     record: (model, usage) => {
       pending.push({ modelKey: `${model.provider}/${model.modelId}`, usage });
       pass.request();
+    },
+    get active() {
+      return pass.active || pending.length > 0;
     },
     idle: () => pass.idle(),
     flushAndClose: async () => {

@@ -583,6 +583,10 @@ export class TaskManager {
     return label === undefined || label === "" ? `conv ${conversationId}` : label;
   }
 
+  hasPendingWork(): boolean {
+    return this.#queue.length > 0 || this.#pendingAdoptions.size > 0 || this.activeCount() > 0;
+  }
+
   activeCount(conversationId?: ConversationId): number {
     let count = 0;
     for (const entry of this.#entries.values()) {

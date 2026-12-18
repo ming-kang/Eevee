@@ -629,7 +629,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
   });
 });
 
-test("Engine.recoverProjects opens projects with bounded concurrency and aggregates failures", async () => {
+test("Engine.recoverProjects opens dirty recovery candidates with bounded concurrency and aggregates failures", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -637,8 +637,11 @@ test("Engine.recoverProjects opens projects with bounded concurrency and aggrega
     const setup = await Engine.open({ dataDir: home, userHomeDir: null });
     const ids: string[] = [];
     for (let i = 0; i < 4; i++) {
-      ids.push((await setup.projects.create({ workspaces: [ws], title: `Proj${i}` })).id);
+      const id = (await setup.projects.create({ workspaces: [ws], title: `Proj${i}` })).id;
+      setup.store.markProjectActive(id);
+      ids.push(id);
     }
+    const idleId = (await setup.projects.create({ workspaces: [ws], title: "Idle" })).id;
     await setup.close();
 
     let inFlight = 0;
@@ -661,6 +664,7 @@ test("Engine.recoverProjects opens projects with bounded concurrency and aggrega
       await concurrentEngine.recoverProjects();
       assert.ok(maxInFlight > 1 && maxInFlight <= 4, `maxInFlight=${maxInFlight}`);
       assert.ok(ids.every((id) => concurrentEngine.isProjectOpen(id)));
+      assert.equal(concurrentEngine.isProjectOpen(idleId), false);
     } finally {
       await concurrentEngine.close();
     }
@@ -674,12 +678,18 @@ test("Engine.recoverProjects opens projects with bounded concurrency and aggrega
       },
     });
     try {
+      for (const id of ids) {
+        failingEngine.store.markProjectActive(id);
+      }
       await assert.rejects(
         failingEngine.recoverProjects(),
         (err: unknown) => err instanceof AggregateError && err.errors.length === 2,
       );
       assert.equal(failingEngine.isProjectOpen(ids[0] ?? ""), true);
       assert.equal(failingEngine.isProjectOpen(ids[1] ?? ""), false);
+      assert.equal(failingEngine.isProjectOpen(ids[2] ?? ""), true);
+      assert.equal(failingEngine.isProjectOpen(ids[3] ?? ""), false);
+      assert.equal(failingEngine.isProjectOpen(idleId), false);
     } finally {
       await failingEngine.close();
     }

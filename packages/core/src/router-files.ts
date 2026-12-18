@@ -89,6 +89,10 @@ export class RouterFiles {
     this.#pass.request();
   }
 
+  get active(): boolean {
+    return this.#pass.active || this.#pending.length > 0;
+  }
+
   idle(): Promise<void> {
     return this.#pass.idle();
   }

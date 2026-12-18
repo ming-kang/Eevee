@@ -794,7 +794,7 @@ test("HTTP controls: settings patch, project merge and context settings, env val
           coldStat?.totalTickets,
           coldStat?.pendingQuestions,
         ],
-        ["not_open", 0, 0, 0],
+        ["not_open", undefined, undefined, undefined],
       );
 
       const work = await createRouterWork(engine, projectId);

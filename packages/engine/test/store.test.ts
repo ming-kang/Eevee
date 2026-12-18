@@ -114,8 +114,16 @@ test("EngineStore uses a single project identity and evolves optional project fi
       }
     };
     assert.deepEqual(inspectDb(freshDb), {
-      userVersion: 3,
-      columns: ["id", "doc_json", "created_at", "updated_at", "deleting_at"],
+      userVersion: 4,
+      columns: [
+        "id",
+        "doc_json",
+        "created_at",
+        "updated_at",
+        "deleting_at",
+        "activity_json",
+        "needs_recovery",
+      ],
     });
     const reopened = EngineStore.open(freshDb);
     assert.equal(reopened.getProject(created.id)?.title, "Fresh");
@@ -127,7 +135,9 @@ test("EngineStore uses a single project identity and evolves optional project fi
     EngineStore.open(minimalDb).close();
     const rawDb = new DatabaseSync(minimalDb);
     rawDb
-      .prepare("INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, 1, 1)")
+      .prepare(
+        "INSERT INTO projects (id, doc_json, created_at, updated_at, activity_json) VALUES (?, ?, 1, 1, '{}')",
+      )
       .run("minimal-1", JSON.stringify({ title: "Minimal One", workspaces: [dir] }));
     rawDb.close();
     const minimal = EngineStore.open(minimalDb);
@@ -278,5 +288,58 @@ test("an unknown v1 layout is rejected without advancing user_version", async ()
         .map((row) => row.name),
       ["id"],
     );
+  });
+});
+
+test("project activity persists outside config changes and marks unreadable rows for recovery", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "engine.sqlite");
+    const store = EngineStore.open(file);
+    const first = store.createProject({ workspaces: [dir], title: "One" });
+    const second = store.createProject({ workspaces: [dir], title: "Two" });
+    const changes: unknown[] = [];
+    store.subscribe((change) => changes.push(change));
+    assert.deepEqual(store.listRecoveryProjectIds(), []);
+
+    store.markProjectActive(first.id);
+    store.markProjectActive(second.id);
+    const busy = {
+      projectId: first.id,
+      routerActivity: "running" as const,
+      runningTicketCount: 2,
+      pendingQuestionCount: 1,
+      failedCount: 0,
+    };
+    assert.equal(store.saveProjectActivity(busy, false), true);
+    assert.equal(store.saveProjectActivity(busy, false), false);
+    assert.deepEqual(store.listRecoveryProjectIds(), [second.id]);
+    assert.deepEqual(changes, []);
+    store.close();
+
+    const db = new DatabaseSync(file);
+    db.prepare("UPDATE projects SET activity_json = 'nope', needs_recovery = 0 WHERE id = ?").run(
+      second.id,
+    );
+    db.close();
+
+    const reopened = EngineStore.open(file);
+    try {
+      assert.deepEqual(reopened.listProjectActivities(), [
+        busy,
+        {
+          projectId: second.id,
+          routerActivity: "idle",
+          runningTicketCount: 0,
+          pendingQuestionCount: 0,
+          failedCount: 0,
+        },
+      ]);
+      assert.deepEqual(reopened.listRecoveryProjectIds(), [second.id]);
+      reopened.markProjectDeleting(second.id);
+      assert.equal(reopened.saveProjectActivity({ ...busy, projectId: second.id }, true), false);
+      assert.deepEqual(reopened.listRecoveryProjectIds(), []);
+    } finally {
+      reopened.close();
+    }
   });
 });

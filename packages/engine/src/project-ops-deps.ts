@@ -29,10 +29,12 @@ export async function inProject<T>(
   run: (handle: ProjectHandle) => Promise<T>,
 ): Promise<T> {
   deps.assertOpen();
-  const handle = await deps.pool.openProject(projectId);
+  const { handle, release } = await deps.pool.acquireProject(projectId);
   try {
     return await run(handle);
   } catch (error) {
     throw toEngineError(error);
+  } finally {
+    release();
   }
 }
