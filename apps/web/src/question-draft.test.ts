@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { QuestionItem } from "@eevee/protocol";
+import { QuestionId, type QuestionItem } from "@eevee/protocol";
 import {
   answersComplete,
   clearQuestionDraft,
@@ -10,6 +10,7 @@ import {
   readQuestionDraft,
   writeQuestionDraft,
 } from "./question-draft.ts";
+import { projectA, projectB } from "./test-projects.ts";
 
 function storage() {
   const values = new Map<string, string>();
@@ -62,19 +63,22 @@ test("drafts restore collapse, progress and selections under keys scoped by proj
     selections: [["First"], ["Lint", "Tests"]],
     notes: ["Note", "  Keep whitespace  "],
   };
-  assert.equal(writeQuestionDraft("project:a", "q-1", draft, store), true);
-  assert.deepEqual(readQuestionDraft("project:a", "q-1", store), draft);
-  assert.deepEqual(readQuestionDraft("project", 'a",["q-1', store), emptyQuestionDraft());
-  assert.deepEqual(readQuestionDraft("project:a", "q-2", store), emptyQuestionDraft());
-  assert.notEqual(questionDraftKey("a:b", "c"), questionDraftKey("a", "b:c"));
+  assert.equal(writeQuestionDraft(projectA, QuestionId.from(1), draft, store), true);
+  assert.deepEqual(readQuestionDraft(projectA, QuestionId.from(1), store), draft);
+  assert.deepEqual(readQuestionDraft(projectB, QuestionId.from(1), store), emptyQuestionDraft());
+  assert.deepEqual(readQuestionDraft(projectA, QuestionId.from(2), store), emptyQuestionDraft());
+  assert.notEqual(
+    questionDraftKey(projectA, QuestionId.from(1)),
+    questionDraftKey(projectB, QuestionId.from(1)),
+  );
 
-  clearQuestionDraft("project:a", "q-1", store);
-  assert.deepEqual(readQuestionDraft("project:a", "q-1", store), emptyQuestionDraft());
+  clearQuestionDraft(projectA, QuestionId.from(1), store);
+  assert.deepEqual(readQuestionDraft(projectA, QuestionId.from(1), store), emptyQuestionDraft());
 });
 
 test("invalid or unavailable storage falls back without losing valid fields", () => {
   const store = storage();
-  const key = questionDraftKey("project", "q-1");
+  const key = questionDraftKey(projectA, QuestionId.from(1));
   store.setItem(
     key,
     JSON.stringify({
@@ -85,14 +89,14 @@ test("invalid or unavailable storage falls back without losing valid fields", ()
       response: "Stale field",
     }),
   );
-  assert.deepEqual(readQuestionDraft("project", "q-1", store), {
+  assert.deepEqual(readQuestionDraft(projectA, QuestionId.from(1), store), {
     collapsed: true,
     questionIndex: 2,
     selections: [["Keep"], [], []],
     notes: ["Note", ""],
   });
   store.setItem(key, "not json");
-  assert.deepEqual(readQuestionDraft("project", "q-1", store), emptyQuestionDraft());
+  assert.deepEqual(readQuestionDraft(projectA, QuestionId.from(1), store), emptyQuestionDraft());
 
   const denied = {
     getItem: () => {
@@ -105,7 +109,10 @@ test("invalid or unavailable storage falls back without losing valid fields", ()
       throw new Error("Denied");
     },
   };
-  assert.deepEqual(readQuestionDraft("project", "q-1", denied), emptyQuestionDraft());
-  assert.equal(writeQuestionDraft("project", "q-1", emptyQuestionDraft(), denied), false);
-  assert.doesNotThrow(() => clearQuestionDraft("project", "q-1", denied));
+  assert.deepEqual(readQuestionDraft(projectA, QuestionId.from(1), denied), emptyQuestionDraft());
+  assert.equal(
+    writeQuestionDraft(projectA, QuestionId.from(1), emptyQuestionDraft(), denied),
+    false,
+  );
+  assert.doesNotThrow(() => clearQuestionDraft(projectA, QuestionId.from(1), denied));
 });

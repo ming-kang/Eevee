@@ -1,7 +1,5 @@
-import { randomBytes } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import {
-  type ConversationId,
   type DocumentReader,
   defineSignal,
   type Harness,
@@ -14,19 +12,22 @@ import { lit } from "@earendil-works/pi-schema";
 import {
   type CreateTicketRequest,
   type DeleteRequest,
+  formatEeveeRef,
   isClosedTicket,
   reportSpecLabel,
   StopTicketRequestSchema,
   type Ticket,
   type TicketContent,
-  type TicketId,
+  TicketId,
   type TicketResultsResponse,
   ticketPreview,
   type UpdateTicketRequest,
   UpdateTicketRequestSchema,
   validateWithSchema,
+  WorkerId,
 } from "@eevee/protocol";
 import {
+  nextSerialCounter,
   type StoredTicket,
   type StoredWorker,
   type TicketCloser,
@@ -57,7 +58,7 @@ import {
   setTicketStatus,
   workerInTx,
 } from "./ticket-store.ts";
-import { latestDispatch, toWorker } from "./ticket-workers.ts";
+import { latestDispatch, toWorker, workerConversationId } from "./ticket-workers.ts";
 import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
 
 type TicketHost = DocumentReader & {
@@ -92,7 +93,7 @@ export async function workerBriefInTx(
 ): Promise<TicketContent> {
   return {
     ...ticketContent(ticket, worker),
-    reportIndex: await reportIndexInTx(tx, ticket.id, worker),
+    reportIndex: await reportIndexInTx(tx, ticket, worker),
   };
 }
 
@@ -104,7 +105,7 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
     ...(stored.acceptance && {
       acceptance: {
         ...stored.acceptance,
-        runs: [...stored.acceptance.runs],
+        reportWorkers: [...stored.acceptance.reportWorkers],
         ...(stored.acceptance.artifacts && {
           artifacts: stored.acceptance.artifacts.map((item) => ({ ...item })),
         }),
@@ -128,7 +129,7 @@ export async function listTickets(reader: DocumentReader, context: Context): Pro
 
 export async function readTicket(
   reader: DocumentReader,
-  ticketId: string,
+  ticketId: TicketId,
   context: Context,
 ): Promise<Ticket> {
   return toTicket(await readStoredTicket(reader, ticketId, context));
@@ -141,14 +142,21 @@ async function createTicketInTx(
 ): Promise<Ticket> {
   const title = ticketTitle(input.title);
   const profile = input.profile?.trim();
-  let id: TicketId;
-  do id = `tk-${randomBytes(4).toString("hex")}`;
-  while ((await tx.doc(TicketDoc, id, null)).ticket);
-  const { todos, nextSeq } = applyTodoList(
+  const { todos, lastTodo } = applyTodoList(
     [],
     (input.todos ?? []).map((todo) => ({ text: todo.text, ...(todo.done ? { done: true } : {}) })),
-    1,
+    0,
   );
+  const index = await tx.doc(TicketIndexDoc);
+  const serial = nextSerialCounter(index.lastTicket, "Ticket");
+  const id = TicketId.from(serial);
+  const doc = await tx.doc(TicketDoc, id, null);
+  if (doc.ticket !== undefined || index.ids.includes(id)) {
+    throw new ProjectError(
+      "invalid_action",
+      `Ticket ${id} already exists; refusing to overwrite it.`,
+    );
+  }
   const ticket: StoredTicket = {
     id,
     title,
@@ -163,10 +171,11 @@ async function createTicketInTx(
     updatedAt: now,
     revision: 1,
     specVersion: 1,
-    nextTodoSeq: nextSeq,
+    lastTodo,
   };
-  (await tx.doc(TicketIndexDoc)).ids.push(id);
-  (await tx.doc(TicketDoc, id, null)).ticket = ticket;
+  index.lastTicket = serial;
+  index.ids.push(id);
+  doc.ticket = ticket;
   const preview = ticketPreview(ticket.body);
   await appendEvents(tx, [
     ticketEvent(
@@ -207,16 +216,17 @@ export function formatReportIndex(
   if (!last) return "";
   const priorWork = ticket && !isClosedTicket(ticket) ? (ticket.closedThrough ?? 0) : 0;
   const lines = results.map((row) => {
-    const label = row.description ?? row.workerTitle ?? `Worker ${row.conversationId}`;
+    const label = row.description ?? row.workerTitle ?? `Worker ${row.workerId}`;
     const status = row.outcome === "blocked" ? " [blocked]" : "";
     const spec =
       ticket && row.specVersion !== undefined && ticket.specVersion !== row.specVersion
         ? ` · ${reportSpecLabel(row.specVersion, ticket.specVersion)}`
         : "";
-    const history = row.run <= priorWork ? " [history]" : "";
-    return `${row.reportId}${status} ${escapeAttribute(label)} ${reportReviewLabel(row.accepted)}${history}${spec}`;
+    const history = row.dispatchNo <= priorWork ? " [history]" : "";
+    const link = formatEeveeRef({ kind: "worker", workerId: row.workerId, view: "report" });
+    return `${link}${status} ${escapeAttribute(label)} ${reportReviewLabel(row.accepted)}${history}${spec}`;
   });
-  if (more) lines.push(`Earlier reports: report list before=${last.reportId}`);
+  if (more) lines.push(`Earlier reports: report list before=${last.workerId}`);
   return ["<reportIndex>", ...lines, "</reportIndex>"].join("\n");
 }
 
@@ -273,7 +283,7 @@ async function reopenTicketInTx(tx: Tx, ticket: StoredTicket): Promise<TicketEve
 
 export async function updateTicket(
   harness: Harness,
-  ticketId: string,
+  ticketId: TicketId,
   input: UpdateTicketRequest,
   context: Context,
   options: TicketUpdateOptions,
@@ -332,7 +342,7 @@ export async function updateTicket(
     if (closed) ticket.lastCloseRevision = ticket.revision;
     if (closed || update.status === "draft") {
       const last = latestDispatch(ticket);
-      if (last) ticket.closedThrough = last.n;
+      if (last) ticket.closedThrough = last.dispatchNo;
     }
     await appendEvents(
       tx,
@@ -345,7 +355,7 @@ export async function updateTicket(
 async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void> {
   for (const worker of ticket.workers) {
     if (worker.status !== "running") continue;
-    const id = worker.conversationId as ConversationId;
+    const id = workerConversationId(worker.id);
     const run = await tx.doc(WorkerRunDoc, id);
     if (run.execution.kind === "queued") continue;
     if ((await tx.doc(LiveDoc, id)).run || worker.activeTasks) run.pendingSpecChange = true;
@@ -354,13 +364,13 @@ async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void>
 
 export function deleteTicket(
   host: TicketHost,
-  ticketId: string,
+  ticketId: TicketId,
   context: Context,
   input: DeleteRequest = {},
-): Promise<string> {
-  const id = ticketId.trim();
+): Promise<TicketId> {
   return host.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, id);
+    const ticket = await requireTicketInTx(tx, ticketId);
+    const { id } = ticket;
     assertExpectedRevision(`Ticket ${id}`, ticket, input.expectedRevision);
     if (ACTIVE_TICKET_STATUSES.has(ticket.status)) {
       throw new ProjectError("ticket_busy", `Ticket ${id} is ${ticket.status}; stop it first.`);
@@ -380,7 +390,7 @@ export function deleteTicket(
 
 export async function markTicketSeen(
   host: TicketHost,
-  ticketId: string,
+  ticketId: TicketId,
   context: Context,
 ): Promise<Ticket> {
   return host.commit(async (tx) => {
@@ -394,7 +404,7 @@ export async function markTicketSeen(
 }
 
 export async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
-  const owner = await workerInTx(tx, conversationId);
+  const owner = await workerInTx(tx, WorkerId.from(conversationId));
   if (!owner)
     throw new ProjectError("not_ticket_worker", "This conversation is not bound to a Ticket.");
   if (owner.worker.status !== "running")
@@ -469,10 +479,10 @@ export async function workerSendMessage(
         type: "ticket_message",
         body: message,
         ticketId: ticket.id,
-        conversationId: worker.conversationId,
-        run: worker.n,
+        workerId: worker.id,
+        dispatchNo: worker.dispatchNo,
       },
-      content: `Worker ${worker.conversationId} on Ticket ${ticket.id}:\n\n${message}`,
+      content: `Worker ${worker.id} on Ticket ${ticket.id}:\n\n${message}`,
       requestId,
     });
   }, context);

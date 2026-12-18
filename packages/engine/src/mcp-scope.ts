@@ -1,18 +1,19 @@
 import { type McpScopeContext, type McpServerEntry, type McpView, scopedLogPath } from "@eevee/mcp";
+import type { ProjectId } from "@eevee/protocol";
 import type { EngineMcpDeps } from "./engine-mcp-deps.ts";
 import { globalMcpEntries } from "./mcp-config.ts";
 
 export type McpScope =
   | { readonly kind: "global" }
-  | { readonly kind: "project"; readonly projectId: string };
+  | { readonly kind: "project"; readonly projectId: ProjectId };
 
 export const GLOBAL_MCP_SCOPE: McpScope = { kind: "global" };
 
-export function projectMcpScope(projectId: string): McpScope {
+export function projectMcpScope(projectId: ProjectId): McpScope {
   return { kind: "project", projectId };
 }
 
-export function scopeProjectId(scope: McpScope): string | undefined {
+export function scopeProjectId(scope: McpScope): ProjectId | undefined {
   return scope.kind === "project" ? scope.projectId : undefined;
 }
 

@@ -1,3 +1,4 @@
+import type { ProjectId } from "../ids.ts";
 import type { QuestionId } from "../schemas/common.ts";
 import {
   type AnswerQuestionRequest,
@@ -9,8 +10,8 @@ import type { HttpTransport } from "./transport.ts";
 export function createQuestionClient(transport: HttpTransport) {
   return {
     getQuestion(
-      projectId: string,
-      questionId: QuestionId | string,
+      projectId: ProjectId,
+      questionId: QuestionId,
       signal?: AbortSignal,
     ): Promise<RouterQuestionResponse> {
       return transport.get(
@@ -21,8 +22,8 @@ export function createQuestionClient(transport: HttpTransport) {
     },
 
     answerQuestion(
-      projectId: string,
-      questionId: QuestionId | string,
+      projectId: ProjectId,
+      questionId: QuestionId,
       input: AnswerQuestionRequest,
       signal?: AbortSignal,
     ): Promise<RouterQuestionResponse> {

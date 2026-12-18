@@ -1,11 +1,11 @@
-import type { ConversationId, Tx } from "@earendil-works/pi-durable";
+import type { Tx } from "@earendil-works/pi-durable";
 import { pendingTasksInTx } from "@eevee/agent";
 import { clipText, type TicketTodo } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker, WorkerRunState } from "./docs.ts";
 import { appendEvents, ticketEvent } from "./events.ts";
 import { bumpRevision } from "./revision.ts";
 import { settleTicketRunInTx, type WorkerResult } from "./ticket-results.ts";
-import { syncTicketActivity } from "./ticket-workers.ts";
+import { syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 
 export const MAX_REPORT_CHARS = 4000;
 const MAX_EDITED_BYTES = 1024;
@@ -82,7 +82,7 @@ export async function finishWorkerRunInTx(
 ): Promise<void> {
   if (run.status !== "running" && !(run.status === "stopping" && end.outcome === "stopped")) return;
   const active =
-    run.activeTasks > 0 ? await pendingTasksInTx(tx, run.conversationId as ConversationId) : [];
+    run.activeTasks > 0 ? await pendingTasksInTx(tx, workerConversationId(run.id)) : [];
   if (active.length > 0 && state.outcome === undefined && end.outcome === "reply") return;
   for (const task of active) task.detached = true;
   const result = end.outcome === "reply" ? classifyReply(end, state.outcome) : end;

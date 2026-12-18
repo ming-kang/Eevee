@@ -2,6 +2,7 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ConversationId, Tx } from "@earendil-works/pi-durable";
+import type { BackgroundTaskId } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
 import { alignUtf8End, alignUtf8Start, formatSize } from "../../shared/truncate.ts";
 import {
@@ -65,12 +66,12 @@ export type TaskAcquisition =
 
 type ActiveTaskEntry = {
   readonly conversationId: ConversationId;
-  readonly taskId: string;
+  readonly taskId: BackgroundTaskId;
   readonly command: RunningCommand;
 };
 
 type TaskManagerOptions = {
-  readonly logPath?: (conversationId: ConversationId, taskId: string) => string;
+  readonly logPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
   readonly maxLogBytes?: number;
   readonly logOverflowPolicy?: LogOverflowPolicy;
   readonly maxActivePerConversation?: number;
@@ -83,14 +84,14 @@ type TaskTransition =
   | {
       readonly kind: "started";
       readonly conversationId: ConversationId;
-      readonly taskId: string;
+      readonly taskId: BackgroundTaskId;
       readonly command: string;
       readonly at: number;
     }
   | {
       readonly kind: "ended";
       readonly conversationId: ConversationId;
-      readonly taskId: string;
+      readonly taskId: BackgroundTaskId;
       readonly status: BackgroundTaskStatus;
       readonly exitCode?: number;
       readonly durationMs: number;
@@ -277,7 +278,7 @@ type TaskPhase =
 
 type TaskEntry = {
   readonly conversationId: ConversationId;
-  readonly taskId: string;
+  readonly taskId: BackgroundTaskId;
   state: TaskPhase;
 };
 
@@ -340,7 +341,7 @@ export class TaskManager {
     );
   }
 
-  #key(conversationId: ConversationId, taskId: string): TaskKey {
+  #key(conversationId: ConversationId, taskId: BackgroundTaskId): TaskKey {
     return `${conversationId}:${taskId}`;
   }
 
@@ -374,11 +375,11 @@ export class TaskManager {
     await Promise.all([...gates]);
   }
 
-  logPathOf(conversationId: ConversationId, taskId: string): string | undefined {
+  logPathOf(conversationId: ConversationId, taskId: BackgroundTaskId): string | undefined {
     return this.#logPath?.(conversationId, taskId);
   }
 
-  lastOutputAtOf(conversationId: ConversationId, taskId: string): number | undefined {
+  lastOutputAtOf(conversationId: ConversationId, taskId: BackgroundTaskId): number | undefined {
     const entry = this.#entries.get(this.#key(conversationId, taskId));
     if (entry === undefined) return undefined;
     if (entry.state.phase === "running") return entry.state.running.lastOutputAt;
@@ -403,7 +404,7 @@ export class TaskManager {
     );
   }
 
-  attach(conversationId: ConversationId, taskId: string, running: RunningCommand): void {
+  attach(conversationId: ConversationId, taskId: BackgroundTaskId, running: RunningCommand): void {
     const key = this.#key(conversationId, taskId);
     this.#entries.set(key, {
       conversationId,
@@ -417,7 +418,7 @@ export class TaskManager {
 
   enqueueQueued(
     conversationId: ConversationId,
-    taskId: string,
+    taskId: BackgroundTaskId,
     launch: () => RunningCommand,
   ): Promise<TaskAcquisition> {
     const key = this.#key(conversationId, taskId);
@@ -435,7 +436,7 @@ export class TaskManager {
 
   async acquire(
     conversationId: ConversationId,
-    taskId: string,
+    taskId: BackgroundTaskId,
     request: { signal: AbortSignal } | { cancel: TaskKillReason },
   ): Promise<TaskAcquisition> {
     const key = this.#key(conversationId, taskId);
@@ -461,7 +462,11 @@ export class TaskManager {
     }
   }
 
-  cancelQueued(conversationId: ConversationId, taskId: string, reason?: TaskKillReason): boolean {
+  cancelQueued(
+    conversationId: ConversationId,
+    taskId: BackgroundTaskId,
+    reason?: TaskKillReason,
+  ): boolean {
     const key = this.#key(conversationId, taskId);
     const entry = this.#entries.get(key);
     if (entry?.state.phase !== "queued") return false;
@@ -482,7 +487,7 @@ export class TaskManager {
 
   onTaskStarted(
     conversationId: ConversationId,
-    taskId: string,
+    taskId: BackgroundTaskId,
     listener: (running: RunningCommand) => void,
   ): () => void {
     const entry = this.#entries.get(this.#key(conversationId, taskId));
@@ -530,7 +535,7 @@ export class TaskManager {
     }
   }
 
-  get(conversationId: ConversationId, taskId: string): RunningCommand | undefined {
+  get(conversationId: ConversationId, taskId: BackgroundTaskId): RunningCommand | undefined {
     const entry = this.#entries.get(this.#key(conversationId, taskId));
     return entry?.state.phase === "running" ? entry.state.running : undefined;
   }
@@ -609,7 +614,7 @@ export class TaskManager {
     return active;
   }
 
-  delete(conversationId: ConversationId, taskId: string, retain = true): void {
+  delete(conversationId: ConversationId, taskId: BackgroundTaskId, retain = true): void {
     const key = this.#key(conversationId, taskId);
     const entry = this.#entries.get(key);
     if (entry === undefined) return;
@@ -640,7 +645,11 @@ export class TaskManager {
     this.pumpQueue();
   }
 
-  kill(conversationId: ConversationId, taskId: string, reason: TaskKillReason = "tool"): boolean {
+  kill(
+    conversationId: ConversationId,
+    taskId: BackgroundTaskId,
+    reason: TaskKillReason = "tool",
+  ): boolean {
     const entry = this.#entries.get(this.#key(conversationId, taskId));
     if (entry === undefined) return false;
     if (entry.state.phase === "running") {
@@ -654,14 +663,14 @@ export class TaskManager {
     return openTaskStream(this, options);
   }
 
-  logStatus(conversationId: ConversationId, taskId: string): TaskLogStatus {
+  logStatus(conversationId: ConversationId, taskId: BackgroundTaskId): TaskLogStatus {
     const state = this.#entries.get(this.#key(conversationId, taskId))?.state;
     if (state?.phase === "running" && state.logWriter) return state.logWriter.status();
     if (state?.phase === "retained" && state.logStatus) return state.logStatus;
     return { logTruncated: false };
   }
 
-  async openLog(conversationId: ConversationId, taskId: string, running: RunningCommand) {
+  async openLog(conversationId: ConversationId, taskId: BackgroundTaskId, running: RunningCommand) {
     const path = this.#logPath?.(conversationId, taskId);
     if (path === undefined) return;
     const key = this.#key(conversationId, taskId);
@@ -673,7 +682,11 @@ export class TaskManager {
     await writer.start(path, running);
   }
 
-  async finishLog(conversationId: ConversationId, taskId: string, footer?: string): Promise<void> {
+  async finishLog(
+    conversationId: ConversationId,
+    taskId: BackgroundTaskId,
+    footer?: string,
+  ): Promise<void> {
     const state = this.#entries.get(this.#key(conversationId, taskId))?.state;
     if (state?.phase === "running") await state.logWriter?.close({ footer });
   }
@@ -682,7 +695,11 @@ export class TaskManager {
     await cleanupLog(logPath);
   }
 
-  async evict(conversationId: ConversationId, taskId: string, logPath?: string): Promise<void> {
+  async evict(
+    conversationId: ConversationId,
+    taskId: BackgroundTaskId,
+    logPath?: string,
+  ): Promise<void> {
     const key = this.#key(conversationId, taskId);
     const entry = this.#entries.get(key);
     if (entry?.state.phase === "retained" || entry?.state.phase === "unstarted") {
@@ -695,7 +712,7 @@ export class TaskManager {
 
   async readOutput(
     conversationId: ConversationId,
-    taskId: string,
+    taskId: BackgroundTaskId,
     record: BackgroundTaskRecord,
     options: OutputReadOptions = {},
   ): Promise<OutputSlice> {

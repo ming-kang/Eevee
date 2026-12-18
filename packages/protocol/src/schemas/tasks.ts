@@ -1,14 +1,15 @@
 import { arr, bool, int, num, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import {
+  BackgroundTaskId,
   BackgroundTaskStatusSchema,
   TaskCancelReasonSchema,
   TaskShellSchema,
-  TicketIdSchema,
+  TicketId,
+  WorkerId,
 } from "./common.ts";
 
 const BACKGROUND_TASK_RECORD_PROPERTIES = {
-  id: str({ minLength: 1 }),
-  durableTaskId: opt(int({ minimum: 1 })),
+  id: BackgroundTaskId.schema,
   pid: opt(int({ minimum: 1 })),
   shell: opt(TaskShellSchema),
   command: str(),
@@ -31,8 +32,8 @@ export type BackgroundTaskRecord = Static<typeof BackgroundTaskRecordSchema>;
 
 const ProjectTaskItemSchema = obj({
   ...BACKGROUND_TASK_RECORD_PROPERTIES,
-  ticketId: opt(TicketIdSchema),
-  conversationId: int({ minimum: 1 }),
+  ticketId: opt(TicketId.schema),
+  workerId: opt(WorkerId.schema),
 });
 export type ProjectTaskItem = Static<typeof ProjectTaskItemSchema>;
 

@@ -1,3 +1,5 @@
+import { NodeId, TicketId, TodoId, WorkerId } from "./ids.ts";
+
 export type QuoteAnchor =
   | {
       kind: "file";
@@ -9,11 +11,11 @@ export type QuoteAnchor =
       diff?: true;
     }
   | { kind: "note"; id: string; title?: string }
-  | { kind: "today"; date: string; nodeId: string }
-  | { kind: "ticket"; ticketId: string; title: string; specVersion: number; todoId?: string }
-  | { kind: "delivery"; ticketId: string; revision: number; artifactId?: string }
-  | { kind: "report"; ticketId: string; run: number }
-  | { kind: "message"; ticketId?: string; conversationId: number; key: string };
+  | { kind: "today"; date: string; nodeId: NodeId }
+  | { kind: "ticket"; ticketId: TicketId; title: string; specVersion: number; todoId?: TodoId }
+  | { kind: "delivery"; ticketId: TicketId; revision: number; item?: number }
+  | { kind: "report"; ticketId: TicketId; workerId: WorkerId }
+  | { kind: "message"; ticketId?: TicketId; conversationId: number; key: string };
 
 export type Annotation = { source?: QuoteAnchor; excerpt: string; feedback?: string };
 
@@ -26,31 +28,27 @@ function validSource(value: unknown): value is QuoteAnchor {
   switch (a.kind) {
     case "ticket":
       return (
-        typeof a.ticketId === "string" &&
+        TicketId.is(a.ticketId) &&
         typeof a.title === "string" &&
         positive(a.specVersion) &&
-        (a.todoId === undefined || typeof a.todoId === "string")
+        (a.todoId === undefined || TodoId.is(a.todoId))
       );
     case "delivery":
       return (
-        typeof a.ticketId === "string" &&
+        TicketId.is(a.ticketId) &&
         positive(a.revision) &&
-        (a.artifactId === undefined || typeof a.artifactId === "string")
+        (a.item === undefined || positive(a.item))
       );
     case "report":
-      return typeof a.ticketId === "string" && positive(a.run);
+      return TicketId.is(a.ticketId) && WorkerId.is(a.workerId);
     case "message":
       return (
-        (a.ticketId === undefined || typeof a.ticketId === "string") &&
+        (a.ticketId === undefined || TicketId.is(a.ticketId)) &&
         positive(a.conversationId) &&
         typeof a.key === "string"
       );
     case "today":
-      return (
-        typeof a.date === "string" &&
-        /^\d{4}-\d\d-\d\d$/.test(a.date) &&
-        typeof a.nodeId === "string"
-      );
+      return typeof a.date === "string" && /^\d{4}-\d\d-\d\d$/.test(a.date) && NodeId.is(a.nodeId);
     case "file":
       return (
         typeof a.path === "string" &&

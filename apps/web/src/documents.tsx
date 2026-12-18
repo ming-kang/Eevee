@@ -1,6 +1,7 @@
 import {
   type GitFileStatusCode,
   MAX_PREVIEW_BYTES,
+  type ProjectId,
   type ProjectSummary,
   type WorkspaceFile,
 } from "@eevee/protocol";
@@ -128,7 +129,7 @@ const DiffView = memo(function DiffView({
   quote,
   focus,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   workspace: number;
   relPath: string;
   revision: number;
@@ -179,7 +180,7 @@ const FilePreview = memo(function FilePreview({
   focus,
   visit,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   file: WorkspaceFile;
   directory: string;
   id: string;

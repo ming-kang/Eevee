@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ConversationId } from "@earendil-works/pi-durable";
+import { BackgroundTaskId } from "@eevee/protocol";
 import {
   type BackgroundTaskRecord,
   describeTaskOutcome,
@@ -10,7 +11,6 @@ import {
   needsDiskFallback,
   type OutputReadOptions,
   readOutputFileSlice,
-  resolveTaskId,
   sliceRetainedOutput,
   TaskManager,
   taskStatusPhase,
@@ -25,7 +25,7 @@ import {
 import { commandWithText, makeRunningCommand, withTempDir } from "./harness.ts";
 
 test("describeTaskOutcome names every status with its exit detail", () => {
-  const base = { id: "task-1", command: "cmd", startedAt: 1 };
+  const base = { id: BackgroundTaskId.from(1), command: "cmd", startedAt: 1 };
   const cases: Array<[BackgroundTaskRecord, string]> = [
     [{ ...base, status: "queued" }, "queued"],
     [{ ...base, status: "running" }, "running"],
@@ -43,34 +43,6 @@ test("describeTaskOutcome names every status with its exit detail", () => {
     ],
   ];
   for (const [record, expected] of cases) assert.equal(describeTaskOutcome(record), expected);
-});
-
-test("resolveTaskId resolves exact, case-insensitive, prefix, suffix, ambiguous, and not_found", () => {
-  const records: BackgroundTaskRecord[] = [
-    { id: "task-1", command: "echo 1", status: "completed", startedAt: 1 },
-    { id: "task-2", command: "echo 2", status: "running", startedAt: 2 },
-    { id: "task-10", command: "echo 10", status: "running", startedAt: 3 },
-  ];
-  for (const [query, index] of [
-    ["task-1", 0],
-    ["TASK-2", 1],
-    ["2", 1],
-    ["10", 2],
-    ["task-2", 1],
-  ] as const) {
-    assert.deepEqual(resolveTaskId(records, query), { kind: "match", record: records[index] });
-  }
-  const ambiguous = resolveTaskId(records, "1");
-  assert.equal(ambiguous.kind, "ambiguous");
-  if (ambiguous.kind === "ambiguous") {
-    assert.deepEqual(
-      ambiguous.matches.map((entry) => entry.id),
-      ["task-1", "task-10"],
-    );
-  }
-  assert.equal(resolveTaskId(records, "task-").kind, "ambiguous");
-  assert.deepEqual(resolveTaskId(records, "task-99"), { kind: "not_found" });
-  assert.deepEqual(resolveTaskId(records, "  "), { kind: "not_found" });
 });
 
 function sliceOutputText(text: string, options?: OutputReadOptions) {
@@ -307,7 +279,7 @@ test("a finished task streams its saved output without subscribing to updates", 
     const logPath = join(dir, "done.log");
     await writeFile(logPath, "done\n");
     const record: BackgroundTaskRecord = {
-      id: "done",
+      id: BackgroundTaskId.from(1),
       command: "echo done",
       status: "completed",
       startedAt: 1,
@@ -341,7 +313,7 @@ test("TaskManager.openStream on a queued task attaches live output seamlessly vi
       };
     }),
   });
-  manager.attach(convId, "task-1", blocker);
+  manager.attach(convId, BackgroundTaskId.from(1), blocker);
 
   const listeners = new Set<(chunk: string) => void>();
   let promotedSettled = false;
@@ -366,10 +338,14 @@ test("TaskManager.openStream on a queued task attaches live output seamlessly vi
       return () => listeners.delete(listener);
     },
   });
-  const queuedPromise = manager.enqueueQueued(convId, "task-2", () => promoted.running);
+  const queuedPromise = manager.enqueueQueued(
+    convId,
+    BackgroundTaskId.from(2),
+    () => promoted.running,
+  );
 
   let currentTask: BackgroundTaskRecord = {
-    id: "task-2",
+    id: BackgroundTaskId.from(2),
     command: "promoted",
     status: "queued",
     startedAt: 1,
@@ -408,7 +384,7 @@ test("TaskManager.openStream on a queued task attaches live output seamlessly vi
   currentTask = { ...currentTask, status: "running", startedAt: 2 };
   taskListener?.(currentTask);
   finishPromoted();
-  manager.delete(convId, "task-2");
+  manager.delete(convId, BackgroundTaskId.from(2));
   currentTask = {
     ...currentTask,
     status: "completed",

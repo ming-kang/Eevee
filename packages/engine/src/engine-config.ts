@@ -17,6 +17,7 @@ import {
   type ModelProfilesDocument,
   ModelProfilesDocumentSchema,
   type ModelsConfigInput,
+  type ProjectId,
   parseConfigBackup,
   parseWithSchema,
   type SkillPolicyMap,
@@ -73,7 +74,7 @@ export function readGlobalSkillsPolicy(store: EngineStore): SkillPolicyMap {
   return store.getKvParsed(KV_SKILLS_POLICY, SkillPolicyMapSchema) ?? {};
 }
 
-export function effectiveSkillsPolicy(store: EngineStore, projectId: string): SkillPolicyMap {
+export function effectiveSkillsPolicy(store: EngineStore, projectId: ProjectId): SkillPolicyMap {
   const globalPolicy = readGlobalSkillsPolicy(store);
   const projectPolicy = store.getProjectSkillsPolicy(projectId);
   if (projectPolicy === undefined) return globalPolicy;
@@ -167,7 +168,7 @@ type EngineKnobsSnapshot = {
 export type EngineKnobs = {
   current(): EngineKnobsSnapshot;
   modelProfiles(): ModelProfilesDocument;
-  toolPolicy(projectId: string): ToolsSettings | undefined;
+  toolPolicy(projectId: ProjectId): ToolsSettings | undefined;
 };
 
 function resolveModelSlots(
@@ -274,7 +275,7 @@ async function exportEngineConfig(
 export type ConfigMutationDeps = {
   readonly mutationQueue: KeyedSerialQueue;
   readonly assertOpen: () => void;
-  readonly configApplied: (projectId?: string) => Promise<void>;
+  readonly configApplied: (projectId?: ProjectId) => Promise<void>;
 };
 
 type ImportConfigDeps = ExportConfigDeps &
@@ -294,7 +295,7 @@ export function enqueueConfigMutation<T>(
 
 export async function commitConfig<T>(
   deps: ConfigMutationDeps,
-  projectId: string | undefined,
+  projectId: ProjectId | undefined,
   commit: () => T,
 ): Promise<Awaited<T>> {
   const { value, applied } = await enqueueConfigMutation(deps, async () => {

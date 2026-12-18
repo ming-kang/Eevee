@@ -22,7 +22,9 @@ import {
   type RouterSummary,
   type StopTicketRequest,
   type Ticket,
+  type TicketId,
   type UpdateTicketRequest,
+  type WorkerId,
   type WorkerTarget,
 } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
@@ -48,6 +50,7 @@ import {
   createCompactionUsageTracker,
   installProjectExtensions,
 } from "./project-extensions.ts";
+import { inspectProjectSession, verifyProjectSession } from "./project-session.ts";
 import { reconcileRoles } from "./role-config.ts";
 import { RouterFeed } from "./router-feed.ts";
 import { RouterFiles } from "./router-files.ts";
@@ -65,7 +68,7 @@ import { killConversationTasks } from "./task-ops.ts";
 import { sendTicket } from "./ticket-dispatch.ts";
 import { createTicket, updateTicket } from "./ticket-ops.ts";
 import { readStoredTicket, ticketForConversation } from "./ticket-store.ts";
-import { requireWorker, verifyWorkerBindings } from "./ticket-workers.ts";
+import { requireWorker, verifyWorkerBindings, workerConversationId } from "./ticket-workers.ts";
 import {
   type DailyUsageBucket,
   projectDailyUsage,
@@ -186,6 +189,11 @@ export class ProjectRuntime {
         ...(this.#deps.settings ?? {}),
         steeringMode: this.#deps.settings?.steeringMode ?? "all",
       };
+      const session = await inspectProjectSession(
+        storage,
+        this.projectId,
+        this.#deps.allowSessionCreation,
+      );
       const harness = await Harness.open(
         storage,
         {
@@ -201,6 +209,8 @@ export class ProjectRuntime {
         BACKGROUND_CONTEXT,
       );
       this.#harness = harness;
+      await verifyProjectSession(harness, this.projectId, session);
+      await this.#deps.onSessionVerified?.();
       const openingWorkers = await verifyWorkerBindings(harness, BACKGROUND_CONTEXT);
       this.#operations = observeProjectOperations(
         harness,
@@ -260,6 +270,7 @@ export class ProjectRuntime {
       this.#configPass.request();
       return { harness, root };
     } catch (error) {
+      if (!this.#harness) await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
       await this.close().catch(() => undefined);
       throw error;
     }
@@ -428,13 +439,13 @@ export class ProjectRuntime {
   readonly work = {
     create: (input: CreateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
       createTicket(this.#requireHarness(), input, context),
-    update: (id: string, input: UpdateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
+    update: (id: TicketId, input: UpdateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
       updateTicket(this.#requireHarness(), id, input, context, {
         by: "router",
         workspaces: this.#config().workspaces,
       }),
     send: (
-      id: string,
+      id: TicketId,
       target: WorkerTarget,
       content: string,
       callId: string,
@@ -447,24 +458,21 @@ export class ProjectRuntime {
       }),
   };
 
-  stopTicket(id: string, input: StopTicketRequest, context: Context): Promise<Ticket> {
+  stopTicket(id: TicketId, input: StopTicketRequest, context: Context): Promise<Ticket> {
     return updateTicket(this.#requireHarness(), id, input, context, { by: "user" });
   }
 
   async resolveTicketConversation(
-    id: string,
-    conversationId: number,
+    id: TicketId,
+    workerId: WorkerId,
     context: Context,
   ): Promise<Conversation> {
     const harness = this.#requireHarness();
     const ticket = await readStoredTicket(harness, id, context);
-    const worker = requireWorker(ticket, conversationId);
-    const conversation = await harness.conversation(
-      worker.conversationId as ConversationId,
-      context,
-    );
+    const worker = requireWorker(ticket, workerId);
+    const conversation = await harness.conversation(workerConversationId(worker.id), context);
     if (!conversation)
-      throw new ProjectError("ticket_not_found", `Worker ${conversationId} is unavailable.`);
+      throw new ProjectError("ticket_not_found", `Worker ${workerId} is unavailable.`);
     return conversation;
   }
 
@@ -478,7 +486,7 @@ export class ProjectRuntime {
     );
     return (
       owner &&
-      `Ticket ${owner.ticket.id} "${owner.ticket.title}" · Worker ${conversationId} "${owner.worker.title}"`
+      `Ticket ${owner.ticket.id} "${owner.ticket.title}" · Worker ${owner.worker.id} "${owner.worker.title}"`
     );
   }
 

@@ -3,13 +3,14 @@ import {
   ROOT_CONVERSATION_ID,
   type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
-import { arr, obj, opt, str } from "@earendil-works/pi-schema";
+import { arr, obj, opt } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   type AskUserToolDetails,
-  QuestionIdSchema,
+  QuestionId,
   QuestionItemSchema,
   RouterQuestionStatusSchema,
+  TicketId,
   validateWithSchema,
 } from "@eevee/protocol";
 import {
@@ -19,7 +20,10 @@ import {
 } from "../question-ops.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-const ticketId = opt(str({ minLength: 1, description: "Related Ticket." }));
+const ticketId = opt({
+  ...TicketId.schema,
+  description: "Related Ticket ID, e.g. t-1.",
+});
 const questions = arr(QuestionItemSchema, {
   minItems: 1,
   maxItems: 6,
@@ -35,7 +39,7 @@ export function createAskUserTool() {
         "Ask the user a structured question. Returns immediately; the answer arrives as a notice.",
       parameters: obj({ ticketId, questions }),
       structuredOutputSchema: obj({
-        questionId: str(),
+        questionId: QuestionId.schema,
         status: RouterQuestionStatusSchema,
         ticketId,
       }),
@@ -82,20 +86,20 @@ export function createWithdrawQuestionTool() {
       description:
         "Withdraw a pending question that is no longer needed. This is not a user answer and sends no notice.",
       parameters: obj({
-        questionId: str({
-          minLength: 1,
-          description: "Pending question to withdraw, returned by ask_user.",
-        }),
+        questionId: {
+          ...QuestionId.schema,
+          description: "Pending question to withdraw, e.g. q-1, returned by ask_user.",
+        },
       }),
       structuredOutputSchema: obj({
-        questionId: str(),
+        questionId: QuestionId.schema,
         status: RouterQuestionStatusSchema,
         ticketId,
       }),
       execute: async (args, api, context) => {
         if (api.conversationId !== ROOT_CONVERSATION_ID)
           return toolErrorResult("Only the Router can withdraw a question.");
-        if (!validateWithSchema(QuestionIdSchema, args.questionId).ok)
+        if (!QuestionId.is(args.questionId))
           return toolErrorResult(`Unknown question ${args.questionId}`);
         try {
           const item = await withdrawRouterQuestion(api, args.questionId, context);

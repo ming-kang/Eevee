@@ -1,4 +1,4 @@
-import type { WorkspaceGitDiffResponse } from "@eevee/protocol";
+import type { ProjectId, WorkspaceGitDiffResponse } from "@eevee/protocol";
 import {
   type DiffFileInput,
   type DiffsMessages,
@@ -20,7 +20,7 @@ import {
   WorkerPoolContextProvider,
   type WorkerPoolOptions,
 } from "@pierre/diffs/react";
-import { Check, Columns2, Copy, Quote, Rows2, UnfoldVertical, WrapText, X } from "lucide-react";
+import { Columns2, Quote, Rows2, UnfoldVertical, WrapText, X } from "lucide-react";
 import {
   type ComponentProps,
   type CSSProperties,
@@ -41,7 +41,6 @@ import {
   resolveDiffFileFocus,
 } from "./document-quote.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
 import {
   countParsedLines,
   pierreCacheKey,
@@ -53,7 +52,7 @@ import {
 import type { Quote as QuoteAction, QuoteAnchor } from "./quote.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { useTheme } from "./theme.ts";
-import { useCopyFeedback } from "./ui.tsx";
+import { CopyButton } from "./ui.tsx";
 
 const DIFF_STYLE_STORAGE_KEY = "eevee-diff-style";
 const PIERRE_THEMES = { light: "pierre-light", dark: "pierre-dark" } as const;
@@ -189,31 +188,6 @@ function FocusedDiff({
   return <FileDiff {...props} options={{ ...props.options, onPostRender }} />;
 }
 
-function CopyButton({
-  label,
-  successToast,
-  getText,
-}: {
-  label: LocaleKey;
-  successToast: LocaleKey;
-  getText: () => string;
-}) {
-  const { t } = useI18n();
-  const { feedback, copy } = useCopyFeedback(successToast);
-  const title = t(feedback ?? label);
-  return (
-    <button
-      type="button"
-      className="icon"
-      aria-label={title}
-      title={title}
-      onClick={() => void copy(getText())}
-    >
-      {feedback === "Copied" ? <Check /> : <Copy />}
-    </button>
-  );
-}
-
 type FileAnchor = Extract<QuoteAnchor, { kind: "file" }>;
 
 function QuotePill({
@@ -266,7 +240,7 @@ export const PierreDiffView = memo(function PierreDiffView({
   quote,
   focus,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   data: WorkspaceGitDiffResponse;
   quoteRoot: string;
   quote?: QuoteAction;
@@ -563,7 +537,7 @@ export const PierreCodeView = memo(function PierreCodeView({
   quote,
   focusRange,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   workspace: number;
   relPath: string;
   name: string;

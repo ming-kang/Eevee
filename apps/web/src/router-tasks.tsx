@@ -1,3 +1,4 @@
+import type { BackgroundTaskId, ProjectId } from "@eevee/protocol";
 import type { TaskOwner } from "@eevee/protocol/client";
 import { ChevronRight, SquareTerminal } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
@@ -14,8 +15,8 @@ export function RouterTaskStrip({
   projectId,
   focus,
 }: {
-  projectId: string;
-  focus?: { readonly taskId: string; readonly at: number };
+  projectId: ProjectId;
+  focus?: { readonly taskId: BackgroundTaskId; readonly at: number };
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);

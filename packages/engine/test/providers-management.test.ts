@@ -13,7 +13,7 @@ import {
   type ModelRuntime,
 } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
-import { type AffectedModelReference, REDACTED_SECRET } from "@eevee/protocol";
+import { type AffectedModelReference, REDACTED_SECRET, WorkerId } from "@eevee/protocol";
 import type { ProviderDeps } from "../src/engine-providers.ts";
 import { getProviderDetail } from "../src/engine-providers-read.ts";
 import {
@@ -965,7 +965,7 @@ test("catalog updates, reload and import reconcile open roles with fresh project
       const worker = () =>
         handle.harness.snapshot(
           AgentDoc,
-          queued.conversationId as ConversationId,
+          WorkerId.number(queued.workerId) as ConversationId,
           BACKGROUND_CONTEXT,
         );
       const original = (await worker())?.compaction;

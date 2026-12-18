@@ -5,17 +5,17 @@ import {
   applyProjectChange,
   EeveeEventSchema,
   EVENT_VERSIONS,
-  formatReportId,
   PROGRESS_CHARS,
   type ProjectChange,
+  ProjectId,
   type ProjectState,
-  parseReportId,
   ReportDescribedEventSchema,
   SendTicketResponseSchema,
   StopTicketRequestSchema,
   summarizeTicket,
   type Ticket,
   TicketContentSchema,
+  TicketId,
   TicketResultSchema,
   TicketResultSummarySchema,
   TicketResultsQuerySchema,
@@ -25,18 +25,19 @@ import {
   TicketWorkerSchema,
   TodoCheckedEventSchema,
   UpdateTicketRequestSchema,
+  WorkerId,
   WorkerTargetSchema,
 } from "../src/index.ts";
 
 const ok = (schema: Schema, value: unknown) => assert.equal(compile(schema).check(value), true);
 const bad = (schema: Schema, value: unknown) => assert.equal(compile(schema).check(value), false);
 
-const ticketId = "tk-0a1b2c3d";
+const ticketId = TicketId.from(17);
 
 function worker(overrides: Partial<TicketWorker> = {}): TicketWorker {
   return {
-    n: 1,
-    conversationId: 3,
+    dispatchNo: 1,
+    id: WorkerId.from(3),
     cwd: "/workspace",
     title: "Input",
     status: "running",
@@ -64,7 +65,7 @@ function ticket(overrides: Partial<Ticket> = {}): Ticket {
   };
 }
 
-test("Worker targets, workers, ticket summaries and requests enforce the P4 contract", () => {
+test("Worker targets, workers, ticket summaries and requests enforce the Worker ID contract", () => {
   const target = {
     kind: "start" as const,
     title: "Input",
@@ -75,7 +76,8 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   ok(WorkerTargetSchema, { kind: "start", title: "x" });
   ok(WorkerTargetSchema, { kind: "start", title: "x".repeat(120) });
   ok(WorkerTargetSchema, { kind: "start", title: "Input", history: "ticket" });
-  ok(WorkerTargetSchema, { kind: "send", conversationId: 2 });
+  ok(WorkerTargetSchema, { kind: "send", workerId: "w-2" });
+  bad(WorkerTargetSchema, { kind: "send", conversationId: 2 });
   bad(WorkerTargetSchema, { kind: "start" });
   bad(WorkerTargetSchema, { kind: "start", title: "" });
   bad(WorkerTargetSchema, { kind: "start", title: "Input\nSearch" });
@@ -83,13 +85,12 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   bad(WorkerTargetSchema, { kind: "start", title: "x".repeat(121) });
   bad(WorkerTargetSchema, { kind: "start", title: "Input", history: "all" });
   bad(WorkerTargetSchema, { kind: "send", conversationId: 0 });
-  bad(WorkerTargetSchema, { kind: "send", conversationId: 2, title: "Input" });
+  bad(WorkerTargetSchema, { kind: "send", workerId: "w-2", title: "Input" });
 
   ok(StopTicketRequestSchema, { status: "stopped", allWorkers: true });
   ok(StopTicketRequestSchema, {
     status: "stopped",
-    conversationId: 2,
-    run: 1,
+    workerId: "w-2",
     expectedRevision: 3,
   });
   bad(StopTicketRequestSchema, { status: "stopped" });
@@ -97,8 +98,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   bad(StopTicketRequestSchema, {
     status: "stopped",
     allWorkers: true,
-    conversationId: 2,
-    run: 1,
+    workerId: "w-2",
   });
 
   ok(TicketWorkerSchema, worker());
@@ -119,8 +119,8 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
     reportIndex: {
       results: [
         {
-          run: 1,
-          conversationId: 3,
+          dispatchNo: 1,
+          workerId: "w-3",
           at: 2,
           outcome: "review",
           editedCount: 0,
@@ -135,18 +135,21 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   bad(TicketContentSchema, { ...content, progress: 1 });
   bad(TicketContentSchema, {
     ...content,
-    reportIndex: { results: [{ ...content.reportIndex.results[0], run: 0 }], more: false },
+    reportIndex: { results: [{ ...content.reportIndex.results[0], dispatchNo: 0 }], more: false },
   });
 
   ok(UpdateTicketRequestSchema, { body: "New body", expectedRevision: 1 });
   bad(UpdateTicketRequestSchema, {
     status: "stopped",
-    conversationId: 12,
-    run: 3,
+    workerId: "w-12",
     body: "Saved edit",
   });
   ok(UpdateTicketRequestSchema, { status: "stopped", allWorkers: true });
-  ok(UpdateTicketRequestSchema, { status: "done", acceptance: { runs: [3] }, expectedRevision: 5 });
+  ok(UpdateTicketRequestSchema, {
+    status: "done",
+    acceptance: { reportWorkers: ["w-3"] },
+    expectedRevision: 5,
+  });
   ok(UpdateTicketRequestSchema, { status: "draft", expectedRevision: 2 });
   bad(UpdateTicketRequestSchema, { status: "draft" });
   bad(UpdateTicketRequestSchema, { status: "draft", expectedRevision: 2, body: "Mixed" });
@@ -154,21 +157,21 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   bad(UpdateTicketRequestSchema, {
     status: "stopped",
     allWorkers: true,
-    conversationId: 12,
-    run: 3,
+    workerId: "w-12",
   });
   bad(UpdateTicketRequestSchema, { status: "done", expectedRevision: 2 });
-  bad(UpdateTicketRequestSchema, { status: "done", acceptance: { runs: [1] } });
+  bad(UpdateTicketRequestSchema, { status: "done", acceptance: { reportWorkers: ["w-1"] } });
   bad(UpdateTicketRequestSchema, { status: "done", title: "Cannot change at acceptance" });
-  bad(UpdateTicketRequestSchema, { acceptance: { runs: [1] } });
+  bad(UpdateTicketRequestSchema, { acceptance: { reportWorkers: ["w-1"] } });
   bad(UpdateTicketRequestSchema, { run: 3 });
   bad(UpdateTicketRequestSchema, { progress: "Overall" });
   bad(UpdateTicketRequestSchema, { description: "Internal Router write only" });
   bad(UpdateTicketRequestSchema, { accepted: true });
 
-  const sendResponse = { ticket: ticket(), conversationId: 3, run: 1 };
+  const sendResponse = { ticket: ticket(), workerId: "w-3", dispatchNo: 1 };
   ok(SendTicketResponseSchema, sendResponse);
-  ok(SendTicketResponseSchema, { ...sendResponse, reportId: "R-00001" });
+  ok(SendTicketResponseSchema, { ...sendResponse, reported: true });
+  bad(SendTicketResponseSchema, { ...sendResponse, reportId: "R-00001" });
   bad(SendTicketResponseSchema, { ...sendResponse, reportId: "1" });
 
   const todoChecked = {
@@ -177,7 +180,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
     at: 1,
     ticketId,
     type: "todo.checked" as const,
-    data: { todoId: "t1", text: "Verify", done: true, by: "worker" },
+    data: { todoId: "todo-1", text: "Verify", done: true, by: "worker" },
   };
   bad(TodoCheckedEventSchema, todoChecked);
   bad(TodoCheckedEventSchema, { ...todoChecked, data: { ...todoChecked.data, by: "user" } });
@@ -199,63 +202,25 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   ok(TicketSummarySchema, {
     ...summary,
     workerProgress: [
-      { conversationId: 3, run: 1, title: "Input", progress: "Halfway" },
-      { conversationId: 4, run: 2, title: "Search" },
+      { workerId: "w-3", dispatchNo: 1, title: "Input", progress: "Halfway" },
+      { workerId: "w-4", dispatchNo: 2, title: "Search" },
     ],
   });
   bad(TicketSummarySchema, { ...summary, progress: "Overall" });
   bad(TicketSummarySchema, {
     ...summary,
-    workerProgress: [{ conversationId: 3, run: 1, progress: "Missing title" }],
+    workerProgress: [{ workerId: "w-3", dispatchNo: 1, progress: "Missing title" }],
   });
   bad(TicketSummarySchema, {
     ...summary,
-    workerProgress: [{ conversationId: 3, run: 1, title: "Input", progress: 1 }],
+    workerProgress: [{ workerId: "w-3", dispatchNo: 1, title: "Input", progress: 1 }],
   });
 });
 
-test("report ids and P3b report metadata follow canonical bounds", () => {
-  assert.equal(formatReportId(1), "R-00001");
-  assert.equal(formatReportId(12), "R-00012");
-  assert.equal(formatReportId(9999), "R-09999");
-  assert.equal(formatReportId(10000), "R-10000");
-  assert.equal(formatReportId(123456), "R-123456");
-  assert.equal(formatReportId(Number.MAX_SAFE_INTEGER), "R-9007199254740991");
-  for (const invalid of [
-    0,
-    -1,
-    1.5,
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-    Number.MAX_SAFE_INTEGER + 1,
-  ]) {
-    assert.throws(() => formatReportId(invalid), RangeError);
-  }
-  for (const run of [1, 9, 10, 99, 100, 9999, 10000, 99999, 100000, Number.MAX_SAFE_INTEGER]) {
-    assert.equal(parseReportId(formatReportId(run)), run);
-  }
-  for (const invalid of [
-    "R-00000",
-    "R-0000",
-    "R-0001",
-    "R-01",
-    "R-000001",
-    "R-099999",
-    "R-012345",
-    "r-00001",
-    "R-00001 ",
-    " R-00001",
-    "R-00001\n",
-    "R-9007199254740992",
-    "R-99999999999999999999",
-    "00001",
-  ]) {
-    assert.equal(parseReportId(invalid), undefined, invalid);
-  }
-
+test("report metadata requires a Worker and canonical bounds", () => {
   const resultSummary = {
-    run: 1,
-    conversationId: 3,
+    dispatchNo: 1,
+    workerId: "w-3",
     at: 2,
     outcome: "review" as const,
     editedCount: 2,
@@ -265,8 +230,8 @@ test("report ids and P3b report metadata follow canonical bounds", () => {
   ok(TicketResultSummarySchema, resultSummary);
   ok(TicketResultSchema, { ...resultSummary, text: "Report", editedPaths: ["a.ts"] });
   ok(TicketResultSummarySchema, {
-    run: 1,
-    conversationId: 3,
+    dispatchNo: 1,
+    workerId: "w-3",
     at: 2,
     outcome: "failed",
     editedCount: 0,
@@ -291,8 +256,8 @@ test("report ids and P3b report metadata follow canonical bounds", () => {
     v: 1,
     at: 3,
     ticketId,
-    run: 1,
-    conversationId: 3,
+    dispatchNo: 1,
+    workerId: "w-3",
     type: "report.described" as const,
     data: { description: "Explains the composition break" },
   };
@@ -310,8 +275,8 @@ test("report ids and P3b report metadata follow canonical bounds", () => {
     ...described,
     data: { ...described.data, accepted: "yes" },
   });
-  bad(ReportDescribedEventSchema, { ...described, run: undefined });
-  bad(ReportDescribedEventSchema, { ...described, conversationId: undefined });
+  bad(ReportDescribedEventSchema, { ...described, dispatchNo: undefined });
+  bad(ReportDescribedEventSchema, { ...described, workerId: undefined });
   assert.equal(EVENT_VERSIONS["report.described"], 1);
   bad(ReportDescribedEventSchema, { ...described, data: { description: "x".repeat(281) } });
   bad(ReportDescribedEventSchema, { ...described, data: { description: "a\rb" } });
@@ -319,7 +284,7 @@ test("report ids and P3b report metadata follow canonical bounds", () => {
 });
 
 const emptyState: ProjectState = {
-  projectId: "demo",
+  projectId: ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479"),
   seq: 0,
   router: { activity: "idle" },
   counts: {
@@ -336,13 +301,13 @@ const emptyState: ProjectState = {
 
 test("commit patches replace authoritative summaries without interpreting timeline events", () => {
   const workers = [
-    worker({ n: 2, conversationId: 4, phase: "waiting" }),
+    worker({ dispatchNo: 2, id: WorkerId.from(4), phase: "waiting" }),
     worker({ progress: "x".repeat(PROGRESS_CHARS + 10) }),
   ];
   const row = summarizeTicket(ticket({ workers, activeTasks: 4 }));
   ok(TicketSummarySchema, row);
   assert.deepEqual(
-    row.workerProgress?.map((w) => w.run),
+    row.workerProgress?.map((w) => w.dispatchNo),
     [1, 2],
   );
   assert.equal(row.workerProgress?.[0]?.progress?.length, PROGRESS_CHARS);

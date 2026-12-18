@@ -1,4 +1,4 @@
-import type { GitFileStatusCode, WorkspaceFile } from "@eevee/protocol";
+import type { GitFileStatusCode, ProjectId, WorkspaceFile } from "@eevee/protocol";
 import type { FileFocus } from "./document-quote.ts";
 import { asRecord } from "./transcript.ts";
 
@@ -11,7 +11,7 @@ export type DocumentTab = {
 
 export type DocumentTabs = { tabs: DocumentTab[]; active: string | null };
 
-export const documentTabsKey = (projectId: string) => `eevee:doc-tabs:${projectId}`;
+export const documentTabsKey = (projectId: ProjectId) => `eevee:doc-tabs:${projectId}`;
 
 export function documentTabId(tab: DocumentTab) {
   return `file:${encodeURIComponent(tab.workspaceId)}:${tab.file.path}`;

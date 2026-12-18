@@ -1,3 +1,4 @@
+import type { ProjectId } from "../ids.ts";
 import {
   type EditTodayRequest,
   ListTodayResponseSchema,
@@ -14,18 +15,18 @@ type SearchTodayOptions = {
 };
 
 export function createTodayClient(transport: HttpTransport) {
-  const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/today`;
+  const base = (projectId: ProjectId) => `/projects/${encodeURIComponent(projectId)}/today`;
   return {
-    listTodayPages: (projectId: string, signal?: AbortSignal) =>
+    listTodayPages: (projectId: ProjectId, signal?: AbortSignal) =>
       transport.get(base(projectId), ListTodayResponseSchema, signal),
-    getTodayPage: (projectId: string, date: string, signal?: AbortSignal) =>
+    getTodayPage: (projectId: ProjectId, date: string, signal?: AbortSignal) =>
       transport.get(
         `${base(projectId)}/${encodeURIComponent(date)}`,
         TodayPageResponseSchema,
         signal,
       ),
     editTodayPage: (
-      projectId: string,
+      projectId: ProjectId,
       date: string,
       input: EditTodayRequest,
       signal?: AbortSignal,
@@ -36,7 +37,7 @@ export function createTodayClient(transport: HttpTransport) {
         input,
         signal,
       ),
-    searchToday: (projectId: string, opts?: SearchTodayOptions) =>
+    searchToday: (projectId: ProjectId, opts?: SearchTodayOptions) =>
       transport.get(
         `/projects/${encodeURIComponent(projectId)}/today-search${buildQuery({
           query: opts?.query,

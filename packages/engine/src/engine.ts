@@ -5,6 +5,7 @@ import type { ProjectHandle } from "@eevee/core";
 import type {
   ProjectActivitySummary,
   ProjectDiagnostic,
+  ProjectId,
   ProjectState,
   ReadinessReport,
   SystemDiagnosticsResponse,
@@ -87,17 +88,17 @@ export class Engine {
     return this.#ctx.models();
   }
 
-  async acquireProject(projectId: string) {
+  async acquireProject(projectId: ProjectId) {
     this.#ctx.assertOpen();
     return this.#ctx.pool.acquireProject(projectId);
   }
 
-  async openProject(projectId: string): Promise<ProjectHandle> {
+  async openProject(projectId: ProjectId): Promise<ProjectHandle> {
     this.#ctx.assertOpen();
     return this.#ctx.pool.openProject(projectId);
   }
 
-  isProjectOpen(projectId: string): boolean {
+  isProjectOpen(projectId: ProjectId): boolean {
     return this.#ctx.pool.isProjectOpen(projectId);
   }
 
@@ -106,7 +107,10 @@ export class Engine {
     return this.#ctx.pool.subscribeActivity(listener);
   }
 
-  subscribeProjectFrames(projectId: string, listener: (frame: ProjectFrame) => void): () => void {
+  subscribeProjectFrames(
+    projectId: ProjectId,
+    listener: (frame: ProjectFrame) => void,
+  ): () => void {
     this.#ctx.assertOpen();
     return this.#ctx.pool.subscribeProjectFrames(projectId, listener);
   }

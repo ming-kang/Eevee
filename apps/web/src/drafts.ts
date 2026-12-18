@@ -1,4 +1,4 @@
-import type { InputMode, MessageAttachment } from "@eevee/protocol";
+import type { InputMode, MessageAttachment, ProjectId } from "@eevee/protocol";
 import { type Annotation, annotationBlock, isAnnotation, splitAnnotations } from "./quote.ts";
 import { readStorage, readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
@@ -14,7 +14,7 @@ export type Draft = DraftContent & { paused?: DraftContent; detached?: DraftCont
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
 export const emptyDraft = (): Draft => ({ text: "", attachments: [] });
-export const routerDraftKey = (projectId: string) => `eevee:draft:router:${projectId}`;
+export const routerDraftKey = (projectId: ProjectId) => `eevee:draft:router:${projectId}`;
 function isAttachment(value: unknown): value is DraftAttachment {
   if (value === null || typeof value !== "object" || !("kind" in value)) return false;
   if ("name" in value && typeof value.name !== "string") return false;

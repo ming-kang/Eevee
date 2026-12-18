@@ -1,3 +1,4 @@
+import type { ProjectId } from "@eevee/protocol";
 import { ChevronRight, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -122,7 +123,7 @@ function AnnotationPrompt({
   );
 }
 
-export function useAnnotations(projectId: string, visit: () => void) {
+export function useAnnotations(projectId: ProjectId, visit: () => void) {
   const [prompt, setPrompt] = useState<Prompt>();
   const seq = useRef(0);
   const close = useCallback(() => setPrompt(undefined), []);

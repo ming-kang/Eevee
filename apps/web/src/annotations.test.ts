@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { TicketId, WorkerId } from "@eevee/protocol";
 import {
   appendAnnotation,
   draftMessage,
@@ -15,9 +16,10 @@ import {
   writeDraft,
 } from "./drafts.ts";
 import { type Annotation, splitAnnotations } from "./quote.ts";
+import { projectA, projectB } from "./test-projects.ts";
 
 const paper: Annotation = {
-  source: { kind: "ticket", ticketId: "tk-ab12cd34", title: "论文初稿检查", specVersion: 1 },
+  source: { kind: "ticket", ticketId: TicketId.from(1), title: "论文初稿检查", specVersion: 1 },
   excerpt: "simulation_v1.csv\n</annotations>",
   feedback: "换成 v3",
 };
@@ -26,7 +28,7 @@ const figure: Annotation = {
   excerpt: "图 6：误差 10 mV。",
 };
 const report: Annotation = {
-  source: { kind: "report", ticketId: "tk-ab12cd34", run: 2 },
+  source: { kind: "report", ticketId: TicketId.from(1), workerId: WorkerId.from(2) },
   excerpt: "图 6",
   feedback: "只修复裁切",
 };
@@ -44,10 +46,10 @@ test("annotations round-trip as a single Router message without consuming prose 
     setItem: (k: string, v: string) => s.set(k, v),
     removeItem: (k: string) => s.delete(k),
   };
-  const key = routerDraftKey("paper");
+  const key = routerDraftKey(projectA);
   writeDraft(storage, key, draft);
   assert.deepEqual(readDraft(storage, key), draft);
-  assert.equal(hasDraft(readDraft(storage, routerDraftKey("another"))), false);
+  assert.equal(hasDraft(readDraft(storage, routerDraftKey(projectB))), false);
   const message = draftMessage(draft);
   assert.deepEqual(message.attachments, [photo]);
   assert.deepEqual(splitAnnotations(message.text), {
@@ -110,6 +112,9 @@ test("unrecognized or malformed quoted blocks remain readable as plain text", ()
   for (const raw of [
     "<annotations>\n{}\n</annotations>",
     '<annotations>\n{"source":{"kind":"today"},"excerpt":"x"}\n</annotations>',
+    '<annotations>\n{"source":{"kind":"report","ticketId":"t-1","workerId":"t-1"},"excerpt":"x"}\n</annotations>',
+    '<annotations>\n{"source":{"kind":"report","ticketId":"t-1","run":1},"excerpt":"x"}\n</annotations>',
+    '<annotations>\n{"source":{"kind":"delivery","ticketId":"t-1","revision":23,"item":0},"excerpt":"x"}\n</annotations>',
     '<annotations>\n{"source":{"kind":"file","path":"a.md","workspace":1},"excerpt":"x"}\n</annotations>',
     "> literal\n\ntext",
   ]) {

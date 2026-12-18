@@ -44,14 +44,15 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
 
 export { RETAINED_OUTPUT_BYTES, type RunningCommand, startCommand } from "./command.ts";
 export {
+  BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   describeTaskOutcome,
+  durableTaskIdOf,
   getConversationTask,
   isTaskActiveStatus,
   isTaskTerminalStatus,
   listConversationTasks,
   pendingTasksInTx,
-  resolveTaskId,
   TASK_NOTIFICATION_ENTRY_KIND,
   TASK_RECORD_DOC_KIND,
   TaskRecordDoc,

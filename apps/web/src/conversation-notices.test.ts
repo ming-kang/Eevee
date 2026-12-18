@@ -36,11 +36,11 @@ test("summarizeWork groups by activity counting distinct files, and distinguishe
       step("a", "ticket", { action: "create", title: "Merge env" }),
       step("b", "ticket", {
         action: "accept",
-        ticketId: "tk-1",
-        reports: ["R-00001"],
+        ticketId: "t-1",
+        reportWorkers: ["w-1"],
         expectedRevision: 4,
       }),
-      step("c", "worker", { action: "send", id: 2, message: "Go" }),
+      step("c", "worker", { action: "send", workerId: "w-2", message: "Go" }),
     ]),
     "Created 1 ticket, accepted 1 ticket, messaged 1 Worker",
   );
@@ -81,11 +81,11 @@ test("stepHeading keeps the operand in the verb and adds only what it leaves out
 
 test("structured notices keep the report, version and file list separate from presentation", () => {
   const report = {
-    ticketId: "tk-12345678",
+    ticketId: "t-12345678",
     status: "review",
     title: "Merge: env",
-    conversationId: 4,
-    run: 2,
+    workerId: "w-4",
+    dispatchNo: 2,
     editedPaths: ["src/env, dev.js", "src/env.js"],
     body: "Done.\n\n---\n\nStill part.",
     specVersion: 1,
@@ -95,8 +95,8 @@ test("structured notices keep the report, version and file list separate from pr
     type: "ticket_reports",
     reports: [
       report,
-      { ...report, run: 3, status: "failed", body: "rate limited" },
-      { ...report, run: 4, status: "stopped", body: "" },
+      { ...report, dispatchNo: 3, status: "failed", body: "rate limited" },
+      { ...report, dispatchNo: 4, status: "stopped", body: "" },
     ],
   };
   const parsed = parseNoticeData(data);

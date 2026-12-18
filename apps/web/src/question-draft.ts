@@ -1,4 +1,4 @@
-import type { QuestionItem } from "@eevee/protocol";
+import type { ProjectId, QuestionId, QuestionItem } from "@eevee/protocol";
 import { readStorageJson, removeStorage, removeStoragePrefix, writeStorage } from "./storage.ts";
 
 export type QuestionDraft = {
@@ -65,25 +65,25 @@ function restoreDraft(value: unknown): QuestionDraft {
   };
 }
 
-export function questionDraftKey(projectId: string, questionId: string) {
+export function questionDraftKey(projectId: ProjectId, questionId: QuestionId) {
   return `eevee:question-draft:${JSON.stringify([projectId, questionId])}`;
 }
 
-export function clearProjectQuestions(projectId: string) {
+export function clearProjectQuestions(projectId: ProjectId) {
   removeStoragePrefix(`eevee:question-draft:[${JSON.stringify(projectId)},`);
 }
 
 export function readQuestionDraft(
-  projectId: string,
-  questionId: string,
+  projectId: ProjectId,
+  questionId: QuestionId,
   storage?: Pick<Storage, "getItem">,
 ): QuestionDraft {
   return restoreDraft(readStorageJson(questionDraftKey(projectId, questionId), storage));
 }
 
 export function writeQuestionDraft(
-  projectId: string,
-  questionId: string,
+  projectId: ProjectId,
+  questionId: QuestionId,
   draft: QuestionDraft,
   storage?: Pick<Storage, "setItem">,
 ) {
@@ -91,8 +91,8 @@ export function writeQuestionDraft(
 }
 
 export function clearQuestionDraft(
-  projectId: string,
-  questionId: string,
+  projectId: ProjectId,
+  questionId: QuestionId,
   storage?: Pick<Storage, "removeItem">,
 ) {
   removeStorage(questionDraftKey(projectId, questionId), storage);

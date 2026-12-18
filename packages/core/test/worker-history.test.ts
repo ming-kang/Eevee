@@ -10,6 +10,7 @@ import {
   fauxAssistantMessage as reply,
   type ToolCall,
 } from "@earendil-works/pi-ai";
+import { type TicketId, WorkerId } from "@eevee/protocol";
 import type { ProjectHandle } from "../src/index.ts";
 import { TicketResultsDoc } from "../src/ticket-results.ts";
 import {
@@ -52,13 +53,13 @@ function inspector() {
   }, 80);
   async function inspect(
     project: ProjectHandle,
-    ticketId: string,
+    ticketId: TicketId,
     viewer: "own" | "ticket",
     ...tools: ToolCall[]
   ) {
     results.length = 0;
     calls = tools;
-    const { conversationId } = await routerSendTicket(
+    const { workerId } = await routerSendTicket(
       project,
       ticketId,
       { kind: "start", title: "Inspector", history: viewer },
@@ -66,12 +67,10 @@ function inspector() {
     );
     await waitFor(() => isProjectQuiet(project), "history results");
     assert.equal(results.length, calls.length);
-    return { conversationId, results: [...results] };
+    return { workerId, results: [...results] };
   }
   return { responses, inspect };
 }
-
-const reportId = "R-00001";
 
 test("history follows the report's run across compaction, later runs and restart", async (t) => {
   const { responses, inspect } = inspector();
@@ -82,12 +81,12 @@ test("history follows the report's run across compaction, later runs and restart
   });
   t.after(() => f.close());
   const { project } = f;
-  const { id, conversationId } = await startTicket(project, {
+  const { id, workerId } = await startTicket(project, {
     title: "Focus",
     prompt: "Run experiment one.",
   });
   await waitFor(() => isProjectQuiet(project), "first report");
-  const { items } = await project.tickets.entries(id, conversationId, { order: "ascending" }, 20);
+  const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 20);
   const log = items.find((entry) => entry.model?.[0]?.role === "toolResult");
   assert.ok(log);
   await routerSendTicket(
@@ -97,28 +96,28 @@ test("history follows the report's run across compaction, later runs and restart
     "Other compositionend [1]",
   );
   await waitFor(() => isProjectQuiet(project), "other Worker");
-  await routerSendTicket(
+  const later = await routerSendTicket(
     project,
     id,
     { kind: "start", title: "Later" },
     "Later compositionend [1]",
   );
   await waitFor(() => isProjectQuiet(project), "second experiment");
-  assert.equal(await compactTicketWorker(project, conversationId), true);
+  assert.equal(await compactTicketWorker(project, workerId), true);
   const reopened = await f.restart();
   const { results } = await inspect(
     reopened,
     id,
     "ticket",
-    call("history", { action: "search", reportId, query: "compositionend [1]" }),
-    call("history", { action: "read", reportId, from: 1, to: 99999 }),
-    call("history", { action: "read", reportId, from: log.id, to: log.id }),
-    call("history", { action: "read", reportId: "R-00003" }),
+    call("history", { action: "search", workerId, query: "compositionend [1]" }),
+    call("history", { action: "read", workerId, from: 1, to: 99999 }),
+    call("history", { action: "read", workerId, from: log.id, to: log.id }),
+    call("history", { action: "read", workerId: later.workerId }),
   );
   for (const result of results) assert.equal(result.error, false, result.text);
   const [search, first, excerpt, third] = results.map((r) => r.text);
   assert.ok(search && first && excerpt && third);
-  assert.match(search, new RegExp(`Worker ${conversationId}.*R-00001`));
+  assert.match(search, new RegExp(`${workerId}`));
   assert.match(search, new RegExp(`#${log.id}.*read`));
   assert.match(search, /original compositionend \[1\]/);
   assert.match(
@@ -140,11 +139,12 @@ test("an independent Worker can only read its own history, even after compaction
   const f = await openTestProject({ responses });
   t.after(() => f.close());
   const p = f.project;
-  const { id } = await startTicket(p, {
+  const first = await startTicket(p, {
     title: "Original",
     workerTitle: "Peer title",
     prompt: "Peer experiment",
   });
+  const { id } = first;
   await waitFor(() => isProjectQuiet(p), "original");
   const own = await routerSendTicket(
     p,
@@ -153,15 +153,15 @@ test("an independent Worker can only read its own history, even after compaction
     "Personal observation.",
   );
   await waitFor(() => isProjectQuiet(p), "independent report");
-  assert.equal(await compactTicketWorker(p, own.conversationId), true);
-  const { results, conversationId } = await inspect(
+  assert.equal(await compactTicketWorker(p, own.workerId), true);
+  const { results, workerId } = await inspect(
     p,
     id,
     "own",
-    call("history", { action: "search", reportId, query: "Peer" }),
-    call("history", { action: "read", reportId }),
-    call("history", { action: "read", reportId: "R-00999" }),
-    call("history", { action: "read", reportId: "R-00002" }),
+    call("history", { action: "search", workerId: first.workerId, query: "Peer" }),
+    call("history", { action: "read", workerId: first.workerId }),
+    call("history", { action: "read", workerId: WorkerId.from(999) }),
+    call("history", { action: "read", workerId: own.workerId }),
     call("history", { action: "search", query: "Inspect records" }),
     call("history", { action: "read" }),
   );
@@ -173,7 +173,7 @@ test("an independent Worker can only read its own history, even after compaction
   assert.deepEqual(results[1], results[2]);
   assert.deepEqual(results[3], results[2]);
   for (const result of results.slice(4)) assert.match(result.text, /Inspect records/);
-  const { items } = await p.tickets.entries(id, conversationId, { order: "ascending" }, 50);
+  const { items } = await p.tickets.entries(id, workerId, { order: "ascending" }, 50);
   assert.doesNotMatch(JSON.stringify(items), /Peer experiment|Peer title|Personal observation/);
 });
 
@@ -186,15 +186,15 @@ test("long tool output can be read in order without splitting Unicode characters
   });
   t.after(() => f.close());
   const p = f.project;
-  const { id, conversationId } = await startTicket(p, {
+  const { id, workerId } = await startTicket(p, {
     title: "Focus",
     prompt: "Run experiment one.",
   });
   await waitFor(() => isProjectQuiet(p), "long experiment");
-  const { items } = await p.tickets.entries(id, conversationId, { order: "ascending" }, 20);
+  const { items } = await p.tickets.entries(id, workerId, { order: "ascending" }, 20);
   const entry = items.find((e) => e.model?.[0]?.role === "toolResult");
   assert.ok(entry);
-  const args = { action: "read", reportId, from: entry.id, to: entry.id };
+  const args = { action: "read", workerId, from: entry.id, to: entry.id };
   const first = await inspect(p, id, "ticket", call("history", args));
   const page = first.results[0]?.text ?? "";
   assert.match(page, /start 🧪/);
@@ -249,13 +249,13 @@ test("a Worker can page through its own records before it submits its report", a
   });
   t.after(() => f.close());
   const p = f.project;
-  const { id, conversationId } = await startTicket(p, {
+  const { id, workerId } = await startTicket(p, {
     title: "Review",
     prompt: "First instruction",
     history: "own",
   });
   for (let n = 1; n <= 36; n++) {
-    await routerSendTicket(p, id, { kind: "send", conversationId }, `Instruction ${n}.`);
+    await routerSendTicket(p, id, { kind: "send", workerId }, `Instruction ${n}.`);
   }
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 1 } }));
   await waitFor(() => isProjectQuiet(p), "history pages");
@@ -272,10 +272,11 @@ test("history rejects invalid ranges and stale or mismatched report references",
   const f = await openTestProject({ responses });
   t.after(() => f.close());
   const p = f.project;
-  const { id } = await startTicket(p, { title: "First", prompt: "First source" });
+  const first = await startTicket(p, { title: "First", prompt: "First source" });
+  const { id } = first;
   const second = await startTicket(p, { title: "Second", prompt: "Unrelated source" });
   await waitFor(() => isProjectQuiet(p), "both reports");
-  const other = await p.tickets.result(second.id, 1);
+  const other = await p.tickets.result(second.id, second.workerId);
   assert.ok(other.entryRef);
   for (const entryId of [other.entryRef.entryId, Number.MAX_SAFE_INTEGER]) {
     await p.harness.commit(async (tx) => {
@@ -287,9 +288,9 @@ test("history rejects invalid ranges and stale or mismatched report references",
       p,
       id,
       "ticket",
-      call("history", { action: "read", reportId }),
-      call("history", { action: "search", query: "source", reportId }),
-      call("history", { action: "read", reportId: "R-1" }),
+      call("history", { action: "read", workerId: first.workerId }),
+      call("history", { action: "search", query: "source", workerId: first.workerId }),
+      call("history", { action: "read", workerId: "w-01" }),
       call("history", { action: "read", from: 10, to: 1 }),
       call("history", { action: "search", query: "  " }),
     );

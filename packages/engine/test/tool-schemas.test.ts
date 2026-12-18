@@ -131,17 +131,14 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       ...(mcpView.extension().tools ?? []),
       ...mcpResources,
     ];
-    for (const tool of allTools) {
-      assertProviderCompatibleTool(tool);
-      if (routerTools.includes(tool) || workerTools.includes(tool)) {
-        const parameters = tool.parameters;
-        assert.ok(isRecord(parameters) && isRecord(parameters.properties));
-        for (const [field, schema] of Object.entries(parameters.properties)) {
-          assert.ok(
-            isRecord(schema) && typeof schema.description === "string" && schema.description,
-            `${tool.name}.${field} must describe its parameter`,
-          );
-        }
+    for (const tool of [...routerTools, ...workerTools]) {
+      const parameters = tool.parameters;
+      assert.ok(isRecord(parameters) && isRecord(parameters.properties));
+      for (const [field, schema] of Object.entries(parameters.properties)) {
+        assert.ok(
+          isRecord(schema) && typeof schema.description === "string" && schema.description,
+          `${tool.name}.${field} must describe its parameter`,
+        );
       }
     }
     const properties = (name: string, tools: readonly ToolRegistration[]) => {
@@ -170,20 +167,35 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       "check",
       "uncheck",
       "expectedRevision",
-      "reports",
+      "reportWorkers",
       "artifacts",
       "conclusion",
       "rechecked",
       "revision",
-      "artifactId",
+      "item",
     ]);
-    assert.deepEqual(actions(properties("worker", routerTools).action), [
-      "start",
-      "send",
-      "stop",
-      "read",
+    const routerWorker = properties("worker", routerTools);
+    assert.deepEqual(Object.keys(routerWorker), [
+      "action",
+      "ticketId",
+      "title",
+      "prompt",
+      "profile",
+      "history",
+      "workerId",
+      "message",
     ]);
-    assert.deepEqual(actions(properties("report", routerTools).action), [
+    assert.deepEqual(actions(routerWorker.action), ["start", "send", "stop", "read"]);
+    const routerReport = properties("report", routerTools);
+    assert.deepEqual(Object.keys(routerReport), [
+      "action",
+      "ticketId",
+      "workerId",
+      "before",
+      "description",
+      "expectedRevision",
+    ]);
+    assert.deepEqual(actions(routerReport.action), [
       "list",
       "read",
       "approve",
@@ -201,8 +213,17 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     assert.deepEqual(Object.keys(workerTicket), ["action", "section", "text", "value"]);
     const reports = properties("report", workerTools);
     assert.deepEqual(actions(reports.action), ["list", "read"]);
-    assert.deepEqual(Object.keys(reports), ["action", "reportId", "before"]);
+    assert.deepEqual(Object.keys(reports), ["action", "workerId", "before"]);
+    assert.deepEqual(Object.keys(properties("history", workerTools)), [
+      "action",
+      "workerId",
+      "query",
+      "from",
+      "to",
+      "offset",
+    ]);
     assert.deepEqual(Object.keys(properties("ask_router", workerTools)), ["question"]);
+    for (const tool of allTools) assertProviderCompatibleTool(tool);
   } finally {
     await mcpView.close();
     await pool.close();

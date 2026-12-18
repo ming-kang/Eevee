@@ -13,8 +13,11 @@ import {
   EVENT_PAYLOAD_LIMIT_BYTES,
   EVENT_VERSIONS,
   type TicketEventsResponse,
+  TicketId,
+  type WorkerId,
 } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker } from "./docs.ts";
+import { ProjectError } from "./errors.ts";
 
 type EventsState = { events: EeveeEvent[]; trimmedBefore?: number };
 
@@ -64,9 +67,9 @@ export type EventDraft = {
   [T in EeveeEventType]: {
     readonly type: T;
     readonly data: EeveeEventOf<T>["data"];
-    readonly ticketId?: string;
-    readonly run?: number;
-    readonly conversationId?: number;
+    readonly ticketId?: TicketId;
+    readonly dispatchNo?: number;
+    readonly workerId?: WorkerId;
     readonly rev?: number;
     readonly at?: number;
   };
@@ -159,8 +162,8 @@ export async function appendEvents(
       type: draft.type,
       at: draft.at ?? now,
       ...(draft.ticketId === undefined ? {} : { ticketId: draft.ticketId }),
-      ...(draft.run === undefined ? {} : { run: draft.run }),
-      ...(draft.conversationId !== undefined && { conversationId: draft.conversationId }),
+      ...(draft.dispatchNo === undefined ? {} : { dispatchNo: draft.dispatchNo }),
+      ...(draft.workerId !== undefined && { workerId: draft.workerId }),
       ...(draft.rev === undefined ? {} : { rev: draft.rev }),
       data: JSON.parse(JSON.stringify(data)),
       ...(truncated ? { truncated: true } : {}),
@@ -192,13 +195,13 @@ export function ticketEvent(
   return {
     ...event,
     ticketId: ticket.id,
-    ...(worker && { run: worker.n, conversationId: worker.conversationId }),
+    ...(worker && { dispatchNo: worker.dispatchNo, workerId: worker.id }),
     ...(options.revised === true ? { rev: ticket.revision, at: ticket.updatedAt } : {}),
     ...(options.at === undefined ? {} : { at: options.at }),
   } as EventDraft;
 }
 
-export async function retireTicketStreamInTx(tx: Tx, ticketId: string): Promise<void> {
+export async function retireTicketStreamInTx(tx: Tx, ticketId: TicketId): Promise<void> {
   await tx.retireDoc(EventsDoc, `ticket:${ticketId}`);
 }
 
@@ -208,19 +211,21 @@ export async function readLatestSeq(reader: DocumentReader, context: Context): P
 
 export async function readTicketEvents(
   reader: DocumentReader,
-  ticketId: string,
+  ticketId: TicketId,
   options: { readonly before?: number; readonly limit?: number },
   context: Context,
 ): Promise<TicketEventsResponse> {
-  const stream = await reader.snapshot(EventsDoc, `ticket:${ticketId.trim()}`, context);
+  const stream =
+    TicketId.is(ticketId) && (await reader.snapshot(EventsDoc, `ticket:${ticketId}`, context));
+  if (!stream) throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
   const limit = Math.max(1, Math.min(options.limit ?? 100, 500));
-  const all = stream?.events ?? [];
+  const all = stream.events;
   const older =
     options.before === undefined ? all : all.filter((event) => event.seq < (options.before ?? 0));
   const page = older.slice(-limit);
   return {
     events: JSON.parse(JSON.stringify(page)) as EeveeEvent[],
-    ...(stream?.trimmedBefore === undefined ? {} : { trimmedBefore: stream.trimmedBefore }),
+    ...(stream.trimmedBefore === undefined ? {} : { trimmedBefore: stream.trimmedBefore }),
     more: older.length > page.length,
   };
 }

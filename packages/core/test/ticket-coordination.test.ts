@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import { parseNoticeData } from "@eevee/protocol";
+import { parseNoticeData, type TicketId, TodoId } from "@eevee/protocol";
 import { routerOpening } from "../src/router-opening.ts";
 import { SPEC_CHANGED_NOTE } from "../src/worker-input.ts";
 import {
@@ -19,7 +19,7 @@ import {
 } from "./project-fixture.ts";
 
 test("Worker progress and Router to-do checks never impersonate a change of requirements", async (t) => {
-  let ticketId = "";
+  let ticketId: TicketId;
   const gate = Promise.withResolvers<void>();
   const changes: string[] = [];
   let workerCheck: { text: string; error: boolean } | undefined;
@@ -34,7 +34,7 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
             call("ticket", {
               action: "edit",
               ticketId,
-              check: ["t1", "t2"],
+              check: [TodoId.from(1), TodoId.from(2)],
             }),
           ],
           { stopReason: "toolUse" },
@@ -50,7 +50,7 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
       ) {
         if (!workerCheckedAttempt) {
           workerCheckedAttempt = true;
-          return reply([call("ticket", { action: "edit", check: ["t1"] })], {
+          return reply([call("ticket", { action: "edit", check: [TodoId.from(1)] })], {
             stopReason: "toolUse",
           });
         }
@@ -97,13 +97,18 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
   await assert.rejects(routerUpdateTicket(p, ticketId, { todos: partial.todos }), {
     code: "invalid_message",
   });
-  await assert.rejects(routerUpdateTicket(p, ticketId, { check: ["t2"], uncheck: ["t2"] }), {
-    code: "invalid_message",
-  });
-  await assert.rejects(routerUpdateTicket(p, ticketId, { uncheck: ["t1", "t9"] }), {
-    code: "invalid_message",
-  });
-  const unticked = await routerUpdateTicket(p, ticketId, { uncheck: ["t2"] });
+  await assert.rejects(
+    routerUpdateTicket(p, ticketId, {
+      check: [TodoId.from(2)],
+      uncheck: [TodoId.from(2)],
+    }),
+    { code: "invalid_message" },
+  );
+  await assert.rejects(
+    routerUpdateTicket(p, ticketId, { uncheck: [TodoId.from(1), TodoId.from(9)] }),
+    { code: "invalid_message" },
+  );
+  const unticked = await routerUpdateTicket(p, ticketId, { uncheck: [TodoId.from(2)] });
   assert.deepEqual(
     unticked.todos.map((todo) => todo.done),
     [true, false],
@@ -131,7 +136,6 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
 
 test("a Worker that did not re-read the changed brief reports against its old spec, alongside a verified peer", async (t) => {
   const gate = Promise.withResolvers<void>();
-  let ticketId = "";
   const active = new Set<string>();
   let partialRead = "";
   const notices: string[] = [];
@@ -140,7 +144,7 @@ test("a Worker that did not re-read the changed brief reports against its old sp
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Ticket tk-")) {
+      if (text.startsWith("Ticket t-")) {
         notices.push(text);
         return reply("Received.");
       }
@@ -174,34 +178,34 @@ test("a Worker that did not re-read the changed brief reports against its old sp
     await f.close();
   });
   const { project: p } = f;
-  ticketId = (
+  const ticketId = (
     await routerCreateTicket(p, { title: "Verify the sample", todos: [{ text: "Check sample." }] })
   ).id;
   const a = await routerSendTicket(p, ticketId, { kind: "start", title: "First" }, "Work A.");
-  await routerSendTicket(p, ticketId, { kind: "start", title: "Second" }, "Work B.");
+  const b = await routerSendTicket(p, ticketId, { kind: "start", title: "Second" }, "Work B.");
   await waitFor(() => active.size === 2, "both working on v1");
   await routerUpdateTicket(p, ticketId, { body: "Use sample V2." });
   gate.resolve();
   await waitFor(() => isProjectQuiet(p), "reports");
   const current = await p.tickets.get(ticketId);
   assert.equal(current.todos[0]?.done, false);
-  assert.match(partialRead, /t1 Check sample/);
+  assert.match(partialRead, /todo-1 Check sample/);
   assert.doesNotMatch(partialRead, /Use sample V2/);
   assert.equal(current.status, "review");
   assert.equal(current.specVersion, 2);
   assert.equal(current.workers.at(-1)?.reportSpecVersion, 2);
-  assert.equal((await p.tickets.result(ticketId, 1)).specVersion, 1);
-  assert.equal((await p.tickets.result(ticketId, 2)).specVersion, 2);
+  assert.equal((await p.tickets.result(ticketId, a.workerId)).specVersion, 1);
+  assert.equal((await p.tickets.result(ticketId, b.workerId)).specVersion, 2);
   assert.deepEqual(await p.questions.list(), []);
   const old = notices.find((n) => n.includes("Missing sample.")) ?? "";
-  assert.match(old, /R-00001/);
+  assert.ok(old.includes(`${a.workerId}/report`));
   assert.match(old, /spec v1.*current v2.*recheck/i);
   assert.doesNotMatch(
     old.split("\n\n---\n").find((part) => part.includes("Missing sample.")) ?? "",
     /Open to-dos/,
   );
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
-  assert.match(opening, new RegExp(`Worker ${a.conversationId} .*blocked.*spec v1.*current v2`));
+  assert.match(opening, new RegExp(`Worker ${a.workerId} .*blocked.*spec v1.*current v2`));
 });
 
 test("queued notices keep the original report and warn the Router when the spec changes before delivery", async (t) => {

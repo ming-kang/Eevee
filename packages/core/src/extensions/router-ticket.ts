@@ -4,18 +4,24 @@ import { arr, bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-sc
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   ArtifactInputsSchema,
-  MAX_ACCEPTANCE_RUNS,
+  formatEeveeRef,
+  MAX_ACCEPTANCE_REPORTS,
   type Ticket,
+  TicketId,
   TicketTodoInputSchema,
+  TodoId,
   validateWithSchema,
+  WorkerId,
 } from "@eevee/protocol";
 import { routerDeliveryViewInTx, routerTicketViewInTx, ticketLabel } from "../router-tickets.ts";
 import { listStoredTickets, requireTicketInTx } from "../ticket-store.ts";
-import { reportIdSchema, reportRun } from "./report.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-const ticketId = str({ minLength: 1, description: "Ticket ID, except for list and create." });
+const ticketId = {
+  ...TicketId.schema,
+  description: "Ticket ID, e.g. t-1, except for list and create.",
+};
 const title = str({ minLength: 1, description: "Title for create or edit." });
 const revision = int({
   minimum: 1,
@@ -26,13 +32,14 @@ const delivery = {
     int({
       minimum: 1,
       description:
-        "Read: the revision in an eevee:<ticket>/<revision> link, to read that delivery.",
+        "Read: the revision in an eevee:<ticket>/delivery/<revision> link, to read that delivery.",
     }),
   ),
-  artifactId: opt(
-    str({
-      pattern: "^[a-f0-9]{16}$",
-      description: "Read: one delivered item, from eevee:<ticket>/<revision>/<artifactId>.",
+  item: opt(
+    int({
+      minimum: 1,
+      description:
+        "Read: 1-based position of one delivered item, from eevee:<ticket>/delivery/<revision>/item/<item>.",
     }),
   ),
 };
@@ -47,13 +54,13 @@ const edits = {
   profile: opt(str({ description: 'Default model profile. Edit with "" to clear.' })),
 };
 const checks = {
-  check: opt(arr(str({ minLength: 1 }), { description: "Edit: check these to-do IDs." })),
-  uncheck: opt(arr(str({ minLength: 1 }), { description: "Edit: uncheck these to-do IDs." })),
+  check: opt(arr(TodoId.schema, { description: "Edit: check these to-do IDs, e.g. todo-1." })),
+  uncheck: opt(arr(TodoId.schema, { description: "Edit: uncheck these to-do IDs, e.g. todo-1." })),
 };
-const reports = arr(reportIdSchema, {
+const reportWorkers = arr(WorkerId.schema, {
   minItems: 1,
-  maxItems: MAX_ACCEPTANCE_RUNS,
-  description: "Accept: approved report IDs supporting this Ticket's completion.",
+  maxItems: MAX_ACCEPTANCE_REPORTS,
+  description: "Accept: Workers whose approved reports support this Ticket's completion.",
 });
 const evidence = {
   artifacts: opt(ArtifactInputsSchema),
@@ -74,7 +81,7 @@ const parameters = obj({
   ...edits,
   ...checks,
   expectedRevision: opt(revision),
-  reports: opt(reports),
+  reportWorkers: opt(reportWorkers),
   ...evidence,
   ...delivery,
 });
@@ -91,7 +98,13 @@ const inputSchema = union([
     expectedRevision: opt(revision),
   }),
   obj({ action: lit("reopen"), ticketId, expectedRevision: revision }),
-  obj({ action: lit("accept"), ticketId, expectedRevision: revision, reports, ...evidence }),
+  obj({
+    action: lit("accept"),
+    ticketId,
+    expectedRevision: revision,
+    reportWorkers,
+    ...evidence,
+  }),
   obj({ action: lit("stop"), ticketId }),
 ]);
 const receipt = obj({ ticketId, revision, summary: str() });
@@ -104,7 +117,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
     defineTool({
       name: "ticket",
       description:
-        "Manage Tickets and their checklists. Create a draft before worker start. Review reports with report. Accept only after verifying all requirements. Read an earlier delivery with revision and optional artifactId.",
+        "Manage Tickets and their checklists. Create a draft before worker start. Review reports with report. Accept only after verifying all requirements. Read an earlier delivery with revision and optional 1-based item.",
       parameters,
       structuredOutputSchema: union([receipt, obj({ tickets: arr(receipt) })]),
       execute: async (args, api, context) => {
@@ -134,17 +147,17 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
           }
           const { ticketId } = input;
           if (input.action === "read") {
-            const { revision, artifactId } = input;
-            if (artifactId !== undefined && revision === undefined)
+            const { revision, item } = input;
+            if (item !== undefined && revision === undefined)
               return toolErrorResult(
-                "Supply the revision with artifactId, as in eevee:<ticket>/<revision>/<artifactId>.",
+                "Supply the revision with item, as in eevee:<ticket>/delivery/<revision>/item/<item>.",
               );
             return await api.commit(async (tx) => {
               const ticket = await requireTicketInTx(tx, ticketId);
               const summary =
                 revision === undefined
                   ? await routerTicketViewInTx(tx, ticket)
-                  : await routerDeliveryViewInTx(tx, ticket, revision, artifactId);
+                  : await routerDeliveryViewInTx(tx, ticket, revision, item);
               return toolResult(summary, {
                 ticketId: ticket.id,
                 revision: ticket.revision,
@@ -173,14 +186,20 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
               );
               break;
             case "accept": {
-              const { reports, conclusion, artifacts, rechecked, expectedRevision } = input;
+              const {
+                reportWorkers: workers,
+                conclusion,
+                artifacts,
+                rechecked,
+                expectedRevision,
+              } = input;
               ticket = await deps.update(
                 ticketId,
                 {
                   status: "done",
                   expectedRevision,
                   acceptance: {
-                    runs: reports.map(reportRun),
+                    reportWorkers: workers,
                     ...(artifacts?.length && { artifacts }),
                     ...(conclusion !== undefined && { conclusion }),
                     ...(rechecked !== undefined && { rechecked }),
@@ -198,15 +217,14 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
               );
               break;
           }
+          const accepted = input.action === "accept" ? ticket.acceptance : undefined;
           const links =
-            ticket.acceptance &&
-            input.action === "accept" &&
-            (ticket.acceptance.conclusion?.trim() || ticket.acceptance.artifacts?.length)
+            accepted && (accepted.conclusion?.trim() || accepted.artifacts?.length)
               ? [
-                  `Delivery: eevee:${ticket.id}/${ticket.acceptance.revision}`,
-                  ...(ticket.acceptance.artifacts ?? []).map(
-                    (item) =>
-                      `${item.title}: eevee:${ticket.id}/${ticket.acceptance?.revision}/${item.id}`,
+                  `Delivery: ${formatEeveeRef({ kind: "ticket", ticketId: ticket.id, revision: accepted.revision })}`,
+                  ...(accepted.artifacts ?? []).map(
+                    (item, index) =>
+                      `${item.title}: ${formatEeveeRef({ kind: "ticket", ticketId: ticket.id, revision: accepted.revision, item: index + 1 })}`,
                   ),
                 ]
               : [];

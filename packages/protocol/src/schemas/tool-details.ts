@@ -1,3 +1,4 @@
+import type { BackgroundTaskId } from "../ids.ts";
 import type { TaskShell } from "./common.ts";
 import type { RouterQuestion } from "./question.ts";
 
@@ -25,7 +26,7 @@ export type ShellToolDetails = {
   timedOut?: boolean;
   aborted?: boolean;
   backgrounded?: boolean;
-  taskId?: string;
+  taskId?: BackgroundTaskId;
   spillPath?: string;
   truncated?: boolean;
 };

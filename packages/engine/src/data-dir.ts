@@ -2,6 +2,9 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
+import { ProjectId } from "@eevee/protocol";
 import type { ProjectDeletion } from "./store.ts";
 
 const AUTH_FILE = "auth.json";
@@ -57,7 +60,7 @@ export function dataDirLayout(root: string): DataDirLayout {
 }
 
 export function projectPaths(layout: DataDirLayout, projectId: string): ProjectPaths {
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(projectId) || projectId.endsWith(".")) {
+  if (!ProjectId.is(projectId)) {
     throw new Error("Invalid project storage ID");
   }
   const dir = join(layout.projectsDir, projectId);
@@ -67,6 +70,29 @@ export function projectPaths(layout: DataDirLayout, projectId: string): ProjectP
     memoryIndex: join(dir, "router-index.sqlite"),
     logsDir: join(dir, "logs"),
   };
+}
+
+export function canInitializeSession(path: string, initialized: boolean): boolean {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) {
+    if (initialized) throw new Error(`Missing project session: ${path}`);
+    return true;
+  }
+  if (!stat.isFile() || stat.size === 0) throw new Error(`Invalid project session: ${path}`);
+  // Pi runs SQLite migrations on open, even before the Harness can inspect ownership.
+  using reader = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  const schema = reader.prepare("SELECT version FROM durable_schema WHERE singleton = 1").get();
+  if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION)
+    throw new Error(`Incompatible project session: ${path}`);
+  const metadata = reader
+    .prepare("SELECT next_seq FROM durable_metadata WHERE singleton = 1")
+    .get();
+  if (typeof metadata?.next_seq !== "number" || metadata.next_seq < 1) {
+    throw new Error(`Invalid project session metadata: ${path}`);
+  }
+  if (metadata.next_seq !== 1) return false;
+  if (initialized) throw new Error(`Empty project session: ${path}`);
+  return true;
 }
 
 function projectDirectoryExists(dir: string): boolean {

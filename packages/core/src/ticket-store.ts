@@ -1,6 +1,11 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { DocumentReader, Tx } from "@earendil-works/pi-durable";
-import type { TicketStatus } from "@eevee/protocol";
+import {
+  type ConversationId,
+  type DocumentReader,
+  ROOT_CONVERSATION_ID,
+  type Tx,
+} from "@earendil-works/pi-durable";
+import { TicketId, type TicketStatus, WorkerId } from "@eevee/protocol";
 import {
   type StoredTicket,
   TicketDoc,
@@ -18,7 +23,7 @@ const OPEN_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set([
   "failed",
 ]);
 
-function remove(ids: string[], id: string): void {
+function remove(ids: TicketId[], id: TicketId): void {
   const index = ids.indexOf(id);
   if (index !== -1) ids.splice(index, 1);
 }
@@ -63,14 +68,14 @@ export async function retireTicket(tx: Tx, ticket: StoredTicket): Promise<void> 
   remove(index.openIds, ticket.id);
   if (ticket.status === "failed") index.failedCount--;
   for (const worker of ticket.workers) {
-    await tx.retireDoc(WorkerBindingDoc, String(worker.conversationId));
+    await tx.retireDoc(WorkerBindingDoc, worker.id);
   }
   await tx.retireDoc(TicketDoc, ticket.id);
 }
 
 export async function readTicketsById(
   reader: DocumentReader,
-  ids: readonly string[],
+  ids: readonly TicketId[],
   context: Context,
 ): Promise<StoredTicket[]> {
   const docs = await Promise.all(ids.map((id) => reader.snapshot(TicketDoc, id, context)));
@@ -93,48 +98,71 @@ export async function activeTickets(
   return readTicketsById(reader, queue?.ticketIds ?? [], context);
 }
 
-function requireTicket(ticket: StoredTicket | undefined, id: string): StoredTicket {
-  if (!ticket) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
+function requireTicket(ticket: StoredTicket | undefined, id: TicketId): StoredTicket {
+  if (ticket?.id !== id) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
   return ticket;
+}
+
+function parseTicketId(ticketId: TicketId): TicketId {
+  if (!TicketId.is(ticketId))
+    throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+  return ticketId;
 }
 
 export async function readStoredTicket(
   reader: DocumentReader,
-  ticketId: string,
+  ticketId: TicketId,
   context: Context,
 ): Promise<StoredTicket> {
-  const id = ticketId.trim();
+  const id = parseTicketId(ticketId);
   return requireTicket((await reader.snapshot(TicketDoc, id, context))?.ticket, id);
 }
 
-export async function requireTicketInTx(tx: Tx, ticketId: string): Promise<StoredTicket> {
-  const id = ticketId.trim();
+export async function requireTicketInTx(tx: Tx, ticketId: TicketId): Promise<StoredTicket> {
+  const id = parseTicketId(ticketId);
   return requireTicket((await tx.doc(TicketDoc, id, null)).ticket, id);
 }
 
-function workerOwner(ticket: StoredTicket | undefined, conversationId: number) {
-  const worker = ticket?.workers.find((item) => item.conversationId === conversationId);
+function workerOwner(ticket: StoredTicket | undefined, workerId: WorkerId) {
+  const worker = ticket?.workers.find((item) => item.id === workerId);
   return ticket && worker ? { ticket, worker } : undefined;
 }
 
-export async function workerInTx(tx: Tx, conversationId: number) {
-  const { ticketId } = await tx.doc(WorkerBindingDoc, String(conversationId), null);
-  if (!ticketId) {
-    await tx.retireDoc(WorkerBindingDoc, String(conversationId));
+export async function workerInTx(tx: Tx, workerId: WorkerId) {
+  if (!WorkerId.is(workerId)) return;
+  const { ticketId } = await tx.doc(WorkerBindingDoc, workerId, null);
+  if (!ticketId || !TicketId.is(ticketId)) {
+    await tx.retireDoc(WorkerBindingDoc, workerId);
     return;
   }
-  return workerOwner((await tx.doc(TicketDoc, ticketId, null)).ticket, conversationId);
+  return workerOwner((await tx.doc(TicketDoc, ticketId, null)).ticket, workerId);
+}
+
+export async function workerForId(reader: DocumentReader, workerId: WorkerId, context: Context) {
+  if (!WorkerId.is(workerId)) return;
+  const binding = await reader.snapshot(WorkerBindingDoc, workerId, context);
+  if (!binding?.ticketId || !TicketId.is(binding.ticketId)) return;
+  return workerOwner(
+    (await reader.snapshot(TicketDoc, binding.ticketId, context))?.ticket,
+    workerId,
+  );
+}
+
+export async function workerTicketId(
+  reader: DocumentReader,
+  workerId: WorkerId,
+  context: Context,
+): Promise<TicketId> {
+  const owner = await workerForId(reader, workerId, context);
+  if (!owner) throw new ProjectError("ticket_not_found", `Unknown Worker ${workerId}.`);
+  return owner.ticket.id;
 }
 
 export async function ticketForConversation(
   reader: DocumentReader,
-  conversationId: number,
+  conversationId: ConversationId,
   context: Context,
 ) {
-  const binding = await reader.snapshot(WorkerBindingDoc, String(conversationId), context);
-  if (!binding?.ticketId) return;
-  return workerOwner(
-    (await reader.snapshot(TicketDoc, binding.ticketId, context))?.ticket,
-    conversationId,
-  );
+  if (conversationId === ROOT_CONVERSATION_ID) return;
+  return workerForId(reader, WorkerId.from(conversationId), context);
 }

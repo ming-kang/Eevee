@@ -41,26 +41,30 @@ test("the Router edits a report's index entry, not its source, acceptance or req
     assert.equal(result.error, error, result.text);
     return result.text;
   };
-  await routerSendTicket(p, id, { kind: "start", title: "Focus" }, "Check focus.");
+  const focus = await routerSendTicket(p, id, { kind: "start", title: "Focus" }, "Check focus.");
   await waitFor(() => isProjectQuiet(p), "focus report");
-  await routerSendTicket(p, id, { kind: "start", title: "Search" }, "Check search.");
+  const search = await routerSendTicket(p, id, { kind: "start", title: "Search" }, "Check search.");
   await waitFor(() => isProjectQuiet(p), "search report");
-  const original = await p.tickets.result(id, 1);
-  assert.equal(original.reportId, "R-00001");
+  const original = await p.tickets.result(id, focus.workerId);
+  const focusLink = `eevee:${focus.workerId}/report`;
+  const searchLink = `eevee:${search.workerId}/report`;
   const overview = await invoke({ action: "list" });
-  assert.match(overview, /R-00002.*Search[\s\S]*R-00001.*Focus/);
+  assert.ok(overview.indexOf(searchLink) < overview.indexOf(focusLink), overview);
+  assert.match(overview, /Search/);
+  assert.match(overview, /Focus/);
   assert.doesNotMatch(overview, /Original evidence/);
   const describe = {
     action: "describe",
-    reportId: "R-00001",
+    workerId: focus.workerId,
     description: "Verified in Edge",
   };
   await p.questions.create({ ticketId: id, items: [{ question: "Check focus?" }] });
   const pending = await p.questions.list();
   const before = await p.tickets.get(id);
   await invoke({ ...describe, body: "unexpected edit" }, true);
-  await invoke({ ...describe, reportId: "R-00000" }, true);
-  await invoke({ ...describe, reportId: "R-00009" }, true);
+  await invoke({ ...describe, workerId: "w-0" }, true);
+  await invoke({ ...describe, workerId: "w-999999" }, true);
+  await invoke({ action: "list", before: "w-999999" }, true);
   await invoke({ ...describe, description: "Two\nlines" }, true);
   assert.deepEqual(await p.tickets.get(id), before);
   await invoke(describe);
@@ -71,33 +75,34 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   await invoke(describe);
   await invoke({ ...describe, description: "Stale", expectedRevision: before.revision }, true);
   assert.deepEqual(await p.tickets.get(id), updated);
-  const earlier = await invoke({ action: "list", before: "R-00002" });
-  assert.match(earlier, /R-00001.*Verified in Edge/);
-  assert.doesNotMatch(earlier, /R-00002|Original evidence/);
-  const full = await invoke({ action: "read", reportId: "R-00001" });
+  const earlier = await invoke({ action: "list", before: search.workerId });
+  assert.match(earlier, new RegExp(`${focusLink}.*Verified in Edge`));
+  assert.ok(!earlier.includes(searchLink));
+  assert.doesNotMatch(earlier, /Original evidence/);
+  const full = await invoke({ action: "read", workerId: focus.workerId });
   assert.match(full, /Original evidence: focus was preserved/);
   assert.doesNotMatch(full, /search passed/);
   const review = {
     action: "approve",
-    reportId: describe.reportId,
+    workerId: describe.workerId,
     description: describe.description,
   };
   await invoke({ ...review, action: "reject" });
-  assert.equal((await p.tickets.result(id, 1)).accepted, false);
+  assert.equal((await p.tickets.result(id, focus.workerId)).accepted, false);
   const receipt = await invoke(review);
   assert.match(receipt, /Fix focus and search/);
   assert.match(receipt, new RegExp(`Awaiting user: ${pending[0]?.id} · Check focus\\?`));
-  assert.match(receipt, /R-00001.*approved/i);
-  assert.match(receipt, /R-00002.*pending/i);
+  assert.match(receipt, new RegExp(`${focusLink}.*approved`, "i"));
+  assert.match(receipt, new RegExp(`${searchLink}.*pending`, "i"));
   assert.match(receipt, new RegExp(`revision ${updated.revision + 2}`));
   await invoke(review);
   assert.equal((await p.tickets.get(id)).revision, updated.revision + 2);
-  assert.match(await invoke({ action: "list" }), /R-00001.*approved/i);
-  await invoke({ ...review, reportId: "R-00002", description: "Search works" });
+  assert.match(await invoke({ action: "list" }), new RegExp(`${focusLink}.*approved`, "i"));
+  await invoke({ ...review, workerId: search.workerId, description: "Search works" });
   const accepted = await routerUpdateTicket(p, id, {
     status: "done",
     expectedRevision: (await p.tickets.get(id)).revision,
-    acceptance: { runs: [1, 2] },
+    acceptance: { reportWorkers: [focus.workerId, search.workerId] },
   });
   await invoke({ ...describe, description: "🧪".repeat(280) });
   await invoke({ ...describe, description: "Safari not tested" });
@@ -107,25 +112,25 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   assert.deepEqual(
     (await p.tickets.events(id)).events
       .filter((e) => e.type === "report.described")
-      .map((e) => [e.run, e.data.accepted]),
+      .map((e) => [e.workerId, e.data.accepted]),
     [
-      [1, undefined],
-      [1, false],
-      [1, true],
-      [2, true],
-      [1, undefined],
-      [1, undefined],
+      [focus.workerId, undefined],
+      [focus.workerId, false],
+      [focus.workerId, true],
+      [search.workerId, true],
+      [focus.workerId, undefined],
+      [focus.workerId, undefined],
     ],
   );
   const reopened = await fixture.restart();
-  assert.deepEqual(await reopened.tickets.result(id, 1), {
+  assert.deepEqual(await reopened.tickets.result(id, focus.workerId), {
     ...original,
     accepted: true,
     description: "Safari not tested",
   });
-  assert.equal((await reopened.tickets.result(id, 2)).description, "Search works");
+  assert.equal((await reopened.tickets.result(id, search.workerId)).description, "Search works");
   const page = await reopened.tickets.results(id, { reportsOnly: true, before: 2 });
-  assert.equal(page.results[0]?.reportId, "R-00001");
+  assert.equal(page.results[0]?.workerId, focus.workerId);
   assert.equal(page.results[0]?.description, "Safari not tested");
   assert.equal(page.results[0]?.preview, undefined);
 });
@@ -147,8 +152,8 @@ test("the opening index, report list and direct report lookup honor a Worker's h
           [
             call("ticket", { action: "read" }),
             call("report", { action: "list" }),
-            call("report", { action: "read", reportId: "R-00001" }),
-            call("report", { action: "read", reportId: "R-00002" }),
+            call("report", { action: "read", workerId: firstWorkerId }),
+            call("report", { action: "read", workerId: secondWorkerId }),
           ],
           { stopReason: "toolUse" },
         );
@@ -163,22 +168,27 @@ test("the opening index, report list and direct report lookup honor a Worker's h
   });
   t.after(() => fixture.close());
   const p = fixture.project;
+  let firstWorkerId = "";
+  let secondWorkerId = "";
   const { id } = await routerCreateTicket(p, { title: "Shared task", body: "Confirm the result." });
   const run = async (title: string, prompt: string, history: "ticket" | "own" = "ticket") => {
     const receipt = await routerSendTicket(p, id, { kind: "start", title, history }, prompt);
     await waitFor(() => isProjectQuiet(p), title);
     return receipt;
   };
-  await run("Original theory", "Investigate.");
-  await run("Failed experiment", "Fail.");
-  assert.equal((await p.tickets.result(id, 2)).outcome, "failed");
-  assert.equal((await p.tickets.result(id, 2)).reportId, undefined);
+  const first = await run("Original theory", "Investigate.");
+  firstWorkerId = first.workerId;
+  const failed = await run("Failed experiment", "Fail.");
+  secondWorkerId = failed.workerId;
+  assert.equal((await p.tickets.result(id, failed.workerId)).outcome, "failed");
+  assert.equal((await p.tickets.result(id, failed.workerId)).entryRef, undefined);
+  const firstLink = `eevee:${first.workerId}/report`;
   await run("Reviewer", "Inspect.");
-  assert.match(openings[0] ?? "", /<reportIndex>\s*R-00001.*Original theory/);
+  assert.ok(openings[0]?.includes(`<reportIndex>\n${firstLink} Original theory`));
   assert.doesNotMatch(openings[0] ?? "", /confidential|Failed experiment/);
   assert.equal(reads.length, 4);
   for (const result of reads.slice(0, 2)) {
-    assert.match(result.text, /R-00001.*Original theory/);
+    assert.match(result.text, new RegExp(`${firstLink}.*Original theory`));
     assert.doesNotMatch(result.text, /confidential|Failed experiment/);
   }
   assert.match(reads[2]?.text ?? "", /confidential observation/);
@@ -194,18 +204,18 @@ test("the opening index, report list and direct report lookup honor a Worker's h
   const late = await routerSendTicket(
     p,
     id,
-    { kind: "send", conversationId: independent.conversationId },
+    { kind: "send", workerId: independent.workerId },
     "Inspect.",
   );
-  assert.equal(late.reportId, "R-00004");
+  assert.equal(late.reported, true);
   await run("Another blind check", "Inspect.", "own");
-  assert.doesNotMatch(reads[9]?.text ?? "", /R-0000|Original theory|Reviewer|Blind check/);
+  assert.doesNotMatch(reads[9]?.text ?? "", /eevee:w-|Original theory|Reviewer|Blind check/);
   assert.ok(reads[10]?.error);
   assert.deepEqual(
     (await p.tickets.results(id, { reportsOnly: true, before: 3, limit: 1 })).results.map(
-      (r) => r.run,
+      (r) => r.workerId,
     ),
-    [1],
+    [first.workerId],
   );
 });
 
@@ -217,7 +227,7 @@ test("a Worker gets the same twenty newest reports as the Board and can page bac
       const last = lastNonSystem(ctx);
       if (last?.role === "user" && messageText(last).endsWith("Open the index.")) {
         opening = messageText(last);
-        return reply([call("report", { action: "list", before: "R-00002" })], {
+        return reply([call("report", { action: "list", before: secondWorkerId })], {
           stopReason: "toolUse",
         });
       }
@@ -227,11 +237,18 @@ test("a Worker gets the same twenty newest reports as the Board and can page bac
   });
   t.after(() => fixture.close());
   const p = fixture.project;
+  let secondWorkerId = "";
   const { id } = await routerCreateTicket(p, { title: "Long history" });
-  await routerSendTicket(p, id, { kind: "start", title: "Author" }, "First.");
+  const first = await routerSendTicket(p, id, { kind: "start", title: "Author" }, "First.");
   for (let i = 2; i <= 21; i++) {
     await waitFor(() => isProjectQuiet(p), "previous report");
-    await routerSendTicket(p, id, { kind: "start", title: `Author ${i}` }, `Run ${i}.`);
+    const sent = await routerSendTicket(
+      p,
+      id,
+      { kind: "start", title: `Author ${i}` },
+      `Run ${i}.`,
+    );
+    if (i === 2) secondWorkerId = sent.workerId;
   }
   await waitFor(() => isProjectQuiet(p), "all reports");
   const page = await p.tickets.results(id, { reportsOnly: true });
@@ -240,13 +257,13 @@ test("a Worker gets the same twenty newest reports as the Board and can page bac
   await routerSendTicket(p, id, { kind: "start", title: "Reader" }, "Open the index.");
   await waitFor(() => isProjectQuiet(p), "index reader");
   assert.deepEqual(
-    opening.match(/^R-\d+/gm),
-    page.results.map((row) => row.reportId),
+    opening.match(/^eevee:w-\d+\/report/gm)?.map((link) => link.slice(6, -7)),
+    page.results.map((row) => row.workerId),
   );
-  assert.match(opening, /before=R-00002/);
-  assert.doesNotMatch(opening, /Original text|R-00001/);
-  assert.match(earlier, /R-00001 Author/);
-  assert.doesNotMatch(earlier, /before=|R-00002/);
+  assert.match(opening, new RegExp(`before=${secondWorkerId}`));
+  assert.doesNotMatch(opening, new RegExp(`Original text|${first.workerId}/report`));
+  assert.match(earlier, new RegExp(`${first.workerId}/report Author`));
+  assert.doesNotMatch(earlier, new RegExp(`before=|${secondWorkerId}`));
 });
 
 test("independent reviewers cannot see a peer's live progress", async (t) => {
@@ -281,14 +298,14 @@ test("independent reviewers cannot see a peer's live progress", async (t) => {
   await routerSendTicket(p, id, { kind: "start", title: "Cache" }, "Investigate.");
   await waitFor(async () => !!(await p.tickets.get(id)).workers[0]?.progress, "peer progress");
   for (const history of ["ticket", "own"] as const) {
-    const { run } = await routerSendTicket(
+    const { workerId } = await routerSendTicket(
       p,
       id,
       { kind: "start", title: "Review", history },
       "Read progress.",
     );
     await waitFor(
-      async () => (await p.tickets.results(id)).results.some((r) => r.run === run),
+      async () => (await p.tickets.results(id)).results.some((r) => r.workerId === workerId),
       history,
     );
   }

@@ -1,33 +1,96 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { formatEeveeRef, TicketId, WorkerId } from "@eevee/protocol";
 import {
   directWorkspaceImage,
   eeveeFileToQuoteAnchor,
   extractRichBlocks,
   formatFileLineBadge,
   parseEeveeRef,
+  resolveBoardRef,
   resolveWorkspaceImage,
   retainWorkspaceImages,
 } from "./eevee-links.ts";
+import { createReadingHistory } from "./navigation-core.ts";
 import { renderMarkdown } from "./render-markdown.ts";
+import { projectA, projectB } from "./test-projects.ts";
+
+test("absolute links keep the original project even when both projects have t-1 and w-42", async () => {
+  const ticketId = TicketId.from(1);
+  const workerId = WorkerId.from(42);
+  const lookup = async (projectId: typeof projectA, worker: WorkerId) => {
+    assert.equal(projectId, projectA);
+    assert.equal(worker, workerId);
+    return { ticketId };
+  };
+  for (const view of [undefined, "report", "result"] as const) {
+    const href = formatEeveeRef({ kind: "worker", projectId: projectA, workerId, view });
+    const ref = parseEeveeRef(href);
+    assert.ok(ref?.kind === "worker");
+    assert.deepEqual(await resolveBoardRef(ref, projectB, lookup), {
+      projectId: projectA,
+      selection: {
+        kind: "ticket",
+        id: ticketId,
+        ...(view ? { resultFocus: { workerId, view } } : { panel: { kind: "run", workerId } }),
+      },
+    });
+    await assert.rejects(
+      resolveBoardRef(ref, projectB, async (id) => {
+        assert.equal(id, projectA);
+        throw new Error("gone");
+      }),
+      /gone/,
+    );
+    assert.match(renderMarkdown(`[worker](${href})`), new RegExp(`data-ticket-link="${href}"`));
+    assert.equal(extractRichBlocks(`[worker](${href})`)[0]?.kind, "cards");
+  }
+  const ref = parseEeveeRef(`eevee:${projectA}/t-1/delivery/23/item/2`);
+  assert.ok(ref?.kind === "ticket");
+  assert.deepEqual(await resolveBoardRef(ref, projectB, async () => assert.fail()), {
+    projectId: projectA,
+    selection: { kind: "ticket", id: ticketId, delivery: { revision: 23, item: 2 } },
+  });
+});
+
+test("a late Worker lookup cannot replace newer navigation", async () => {
+  const history = createReadingHistory({ tab: "board", expanded: false, surface: "inspector" });
+  const current = history.pending();
+  const request = Promise.withResolvers<{ ticketId: TicketId }>();
+  const ref = parseEeveeRef("eevee:w-42/result");
+  assert.ok(ref?.kind === "worker");
+  const pending = resolveBoardRef(ref, projectA, (id) => {
+    assert.equal(id, projectA);
+    return request.promise;
+  });
+  history.go({ selection: { kind: "ticket", id: TicketId.from(2) } }, "push");
+  request.resolve({ ticketId: TicketId.from(1) });
+  assert.equal((await pending).projectId, projectA);
+  assert.equal(current(), false);
+});
 
 test("parses ticket, delivery, artifact and report eevee refs strictly", () => {
-  assert.deepEqual(parseEeveeRef("eevee:tk-5fd0c210"), {
+  assert.deepEqual(parseEeveeRef("eevee:t-17"), {
     kind: "ticket",
-    ticketId: "tk-5fd0c210",
-    selection: { kind: "ticket", id: "tk-5fd0c210" },
+    ticketId: "t-17",
+    selection: { kind: "ticket", id: "t-17" },
   });
-  assert.deepEqual(parseEeveeRef("eevee:tk-5fd0c210/report/R-00002"), {
-    kind: "ticket",
-    ticketId: "tk-5fd0c210",
-    reportId: "R-00002",
-    selection: { kind: "ticket", id: "tk-5fd0c210", resultFocus: { run: 2 } },
+  assert.deepEqual(parseEeveeRef("eevee:w-42/report"), {
+    kind: "worker",
+    workerId: "w-42",
+    view: "report",
   });
   for (const invalid of [
-    "eevee:tk-5fd0c210/report/R-00000",
-    "eevee:tk-5fd0c210/report/R-12",
-    "eevee:tk-5fd0c210/report/R-00002/extra",
-    "eevee://tk-5fd0c210/report/R-00002",
+    "eevee:tk-5fd0c210",
+    "eevee:w-1/report/2",
+    "eevee:t-1/result",
+    "eevee:w-01",
+    "eevee:w-42/delivery/23",
+    "eevee:t-1/delivery/23/item/w-42",
+    "eevee:t-17/report/R-00000",
+    "eevee:t-17/report/R-12",
+    "eevee:t-17/report/R-00002/extra",
+    "eevee://t-17/report/R-00002",
   ]) {
     assert.equal(parseEeveeRef(invalid), undefined, invalid);
   }
@@ -103,14 +166,14 @@ test("resolves workspace hints and fast image URLs across POSIX and Windows root
 
   const byIndex = parseEeveeRef("eevee:file/figs/ber.png?workspace=0");
   assert.ok(byIndex?.kind === "file");
-  assert.deepEqual(directWorkspaceImage("proj-1", workspaces, byIndex), {
-    url: "/api/projects/proj-1/files/raw?workspace=0&relPath=figs%2Fber.png",
+  assert.deepEqual(directWorkspaceImage(projectA, workspaces, byIndex), {
+    url: `/api/v2/projects/${projectA}/files/raw?workspace=0&relPath=figs%2Fber.png`,
     ref: { ...byIndex, workspace: workspaces[0] },
   });
 
   const prefixed = parseEeveeRef("eevee:file/docs/figs/ber.png");
   assert.ok(prefixed?.kind === "file");
-  assert.equal(directWorkspaceImage("proj-1", workspaces, prefixed), undefined);
+  assert.equal(directWorkspaceImage(projectA, workspaces, prefixed), undefined);
 });
 
 test("standalone and prose images share the Engine selection and pin the preview with location metadata", async () => {
@@ -126,12 +189,12 @@ test("standalone and prose images share the Engine selection and pin the preview
   assert.equal(segments[0]?.kind, "images");
   const ref = segments[0].items[0]?.ref;
   assert.ok(ref);
-  assert.equal(directWorkspaceImage("p", workspaces, ref), undefined);
+  assert.equal(directWorkspaceImage(projectA, workspaces, ref), undefined);
   for (const file of [
     { workspace: 0, path: "docs/fig.png" },
     { workspace: 1, path: "fig.png" },
   ]) {
-    const resolved = await resolveWorkspaceImage("p", workspaces, ref, async (request) => {
+    const resolved = await resolveWorkspaceImage(projectA, workspaces, ref, async (request) => {
       assert.deepEqual(request, { path: "docs/fig.png" });
       return file;
     });
@@ -146,7 +209,7 @@ test("standalone and prose images share the Engine selection and pin the preview
     });
     assert.equal(
       resolved.url,
-      `/api/projects/p/files/raw?workspace=${file.workspace}&relPath=${encodeURIComponent(file.path)}`,
+      `/api/v2/projects/${projectA}/files/raw?workspace=${file.workspace}&relPath=${encodeURIComponent(file.path)}`,
     );
     assert.ok(
       renderMarkdown(`see ${image}`, "en", (url) =>
@@ -155,18 +218,18 @@ test("standalone and prose images share the Engine selection and pin the preview
     );
   }
   assert.equal(
-    await resolveWorkspaceImage("p", workspaces, ref, async () => {
+    await resolveWorkspaceImage(projectA, workspaces, ref, async () => {
       throw new Error("missing");
     }),
     undefined,
   );
   assert.equal(
-    directWorkspaceImage("p", workspaces, { ...ref, workspace: "docs" })?.url,
-    "/api/projects/p/files/raw?workspace=1&relPath=docs%2Ffig.png",
+    directWorkspaceImage(projectA, workspaces, { ...ref, workspace: "docs" })?.url,
+    `/api/v2/projects/${projectA}/files/raw?workspace=1&relPath=docs%2Ffig.png`,
   );
   assert.equal(
-    directWorkspaceImage("p", ["/work/research"], ref)?.url,
-    "/api/projects/p/files/raw?workspace=0&relPath=docs%2Ffig.png",
+    directWorkspaceImage(projectA, ["/work/research"], ref)?.url,
+    `/api/v2/projects/${projectA}/files/raw?workspace=0&relPath=docs%2Ffig.png`,
   );
 });
 
@@ -179,14 +242,14 @@ test("settled Router references keep their printed hint until the Engine resolve
     start: 7,
     routerEntryId: 12,
   } as const;
-  assert.equal(directWorkspaceImage("p", roots, ref), undefined);
+  assert.equal(directWorkspaceImage(projectA, roots, ref), undefined);
   assert.deepEqual(eeveeFileToQuoteAnchor(ref, roots), ref);
-  const image = await resolveWorkspaceImage("p", roots, ref, async (query) => {
+  const image = await resolveWorkspaceImage(projectA, roots, ref, async (query) => {
     assert.deepEqual(query, { path: "fig.png", workspace: "0", routerEntryId: 12 });
     return { path: "fig.png", workspace: 1 };
   });
   assert.deepEqual(image, {
-    url: "/api/projects/p/files/raw?workspace=1&relPath=fig.png",
+    url: `/api/v2/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,
     ref: { kind: "file", path: "fig.png", workspace: roots[1], start: 7 },
   });
 });
@@ -200,11 +263,11 @@ test("extractRichBlocks promotes standalone cards and workspace images while kee
     "",
     "![误码率对比图](eevee:file/figs/ber_compare.png)",
     "",
-    "在 10 dB 时，[正文第 4.2 节](eevee:file/paper/draft.md#L142) 与 [simulation_v3.csv](eevee:file/data/simulation_v3.csv#L18) 相差一个数量级，见 [核查报告](eevee:tk-5fd0c210/report/R-00002)。",
+    "在 10 dB 时，[正文第 4.2 节](eevee:file/paper/draft.md#L142) 与 [simulation_v3.csv](eevee:file/data/simulation_v3.csv#L18) 相差一个数量级，见 [核查报告](eevee:w-42/report)。",
     "",
     "[打开预览](http://localhost:5173)",
     "",
-    "[论文初稿检查](eevee:tk-5fd0c210)",
+    "[论文初稿检查](eevee:t-17)",
   ].join("\n");
 
   const segments = extractRichBlocks(source);
@@ -226,10 +289,7 @@ test("extractRichBlocks promotes standalone cards and workspace images while kee
     proseHtml,
     /class="eevee-file-link" data-eevee-file="eevee:file\/paper\/draft\.md#L142"/,
   );
-  assert.match(
-    proseHtml,
-    /class="ticket-link" data-ticket-link="eevee:tk-5fd0c210\/report\/R-00002"/,
-  );
+  assert.match(proseHtml, /class="ticket-link" data-ticket-link="eevee:w-42\/report"/);
 });
 
 test("bare URLs and reference-style definitions stay standard markdown", () => {
@@ -250,11 +310,11 @@ test("retainWorkspaceImages prevents loading flicker across streaming settle and
   const missing = "eevee:file/missing.png";
   const loading = "eevee:file/loading.png";
   const resolvedFig = {
-    url: "/api/projects/p1/files/raw?workspace=0&relPath=fig.png",
+    url: `/api/v2/projects/${projectA}/files/raw?workspace=0&relPath=fig.png`,
     ref: { kind: "file" as const, workspace: "/ws", path: "fig.png" },
   };
   const resolvedOther = {
-    url: "/api/projects/p1/files/raw?workspace=0&relPath=other.png",
+    url: `/api/v2/projects/${projectA}/files/raw?workspace=0&relPath=other.png`,
     ref: { kind: "file" as const, workspace: "/ws", path: "other.png" },
   };
   const prevSources = new Map([
@@ -272,8 +332,8 @@ test("retainWorkspaceImages prevents loading flicker across streaming settle and
 
   const settled = retainWorkspaceImages(
     nextPending,
-    { projectId: "p1", routerEntryId: undefined, sources: prevSources },
-    { projectId: "p1", routerEntryId: 14 },
+    { projectId: projectA, routerEntryId: undefined, sources: prevSources },
+    { projectId: projectA, routerEntryId: 14 },
   );
   assert.equal(settled.get(fig), resolvedFig);
   assert.equal(settled.has(other), false);
@@ -282,40 +342,40 @@ test("retainWorkspaceImages prevents loading flicker across streaming settle and
 
   const refreshed = retainWorkspaceImages(
     new Map([[fig, null]]),
-    { projectId: "p1", routerEntryId: 14, sources: prevSources },
-    { projectId: "p1", routerEntryId: 14 },
+    { projectId: projectA, routerEntryId: 14, sources: prevSources },
+    { projectId: projectA, routerEntryId: 14 },
   );
   assert.equal(refreshed.get(fig), resolvedFig);
 
   const otherEntry = retainWorkspaceImages(
     new Map([[fig, null]]),
-    { projectId: "p1", routerEntryId: 14, sources: prevSources },
-    { projectId: "p1", routerEntryId: 15 },
+    { projectId: projectA, routerEntryId: 14, sources: prevSources },
+    { projectId: projectA, routerEntryId: 15 },
   );
   assert.equal(otherEntry.get(fig), null);
 
   const otherProject = retainWorkspaceImages(
     new Map([[fig, null]]),
-    { projectId: "p1", routerEntryId: undefined, sources: prevSources },
-    { projectId: "p2", routerEntryId: 14 },
+    { projectId: projectA, routerEntryId: undefined, sources: prevSources },
+    { projectId: projectB, routerEntryId: 14 },
   );
   assert.equal(otherProject.get(fig), null);
 
   const backToStreaming = retainWorkspaceImages(
     new Map([[fig, null]]),
-    { projectId: "p1", routerEntryId: 14, sources: prevSources },
-    { projectId: "p1", routerEntryId: undefined },
+    { projectId: projectA, routerEntryId: 14, sources: prevSources },
+    { projectId: projectA, routerEntryId: undefined },
   );
   assert.equal(backToStreaming.get(fig), null);
 
   const freshFig = {
-    url: "/api/projects/p1/files/raw?workspace=1&relPath=fig.png",
+    url: `/api/v2/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,
     ref: { kind: "file" as const, workspace: "/ws2", path: "fig.png" },
   };
   const keptFresh = retainWorkspaceImages(
     new Map([[fig, freshFig]]),
-    { projectId: "p1", routerEntryId: undefined, sources: prevSources },
-    { projectId: "p1", routerEntryId: undefined },
+    { projectId: projectA, routerEntryId: undefined, sources: prevSources },
+    { projectId: projectA, routerEntryId: undefined },
   );
   assert.equal(keptFresh.get(fig), freshFig);
 });

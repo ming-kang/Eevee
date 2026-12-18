@@ -17,8 +17,10 @@ import {
   ModelChoiceSchema,
   RunFailureSummarySchema,
   RunOutcomeSchema,
-  TicketIdSchema,
+  TicketId,
+  TodoId,
   WorkerHistorySchema,
+  WorkerId,
   WorkerTitleSchema,
 } from "./common.ts";
 
@@ -35,23 +37,21 @@ const TICKET_STATUSES = [
 export const TicketStatusSchema = oneOf(TICKET_STATUSES);
 export type TicketStatus = Static<typeof TicketStatusSchema>;
 
-const TicketTodoIdSchema = str({ pattern: "^t[1-9][0-9]*$" });
-
 export const TicketTodoSchema = obj({
-  id: TicketTodoIdSchema,
+  id: TodoId.schema,
   text: str({ minLength: 1 }),
   done: bool(),
 });
 export type TicketTodo = Static<typeof TicketTodoSchema>;
 
 export const TicketTodoInputSchema = obj({
-  id: opt(TicketTodoIdSchema),
+  id: opt(TodoId.schema),
   text: str({ minLength: 1 }),
   done: opt(bool()),
 });
 export type TicketTodoInput = Static<typeof TicketTodoInputSchema>;
 
-export const MAX_ACCEPTANCE_RUNS = 100;
+export const MAX_ACCEPTANCE_REPORTS = 100;
 
 const artifactFields = {
   title: str({ minLength: 1, maxLength: 160, pattern: "^.*\\S.*$" }),
@@ -66,9 +66,7 @@ const artifactFields = {
   ),
   line: opt(int({ minimum: 1 })),
   href: opt(str({ pattern: "^https?://[^\\s]+$", maxLength: 2048 })),
-  reportId: opt(
-    str({ pattern: "^R-[0-9]{5,}$", description: "A cited report supporting this finding." }),
-  ),
+  workerId: opt(WorkerId.schema),
 };
 export const ArtifactInputsSchema = arr(obj(artifactFields), {
   maxItems: 50,
@@ -77,7 +75,6 @@ export const ArtifactInputsSchema = arr(obj(artifactFields), {
 });
 const TicketArtifactSchema = obj({
   ...artifactFields,
-  id: str({ pattern: "^[a-f0-9]{16}$" }),
   workspace: opt(
     str({ minLength: 1, description: "Workspace root that held the file when delivered." }),
   ),
@@ -85,10 +82,10 @@ const TicketArtifactSchema = obj({
 export type TicketArtifact = Static<typeof TicketArtifactSchema>;
 
 const evidence = {
-  runs: arr(int({ minimum: 1 }), {
+  reportWorkers: arr(WorkerId.schema, {
     minItems: 1,
-    maxItems: MAX_ACCEPTANCE_RUNS,
-    description: "The review reports used to verify this entire Ticket, by run number.",
+    maxItems: MAX_ACCEPTANCE_REPORTS,
+    description: "Workers whose review reports verified this entire Ticket.",
   }),
   conclusion: opt(str({ maxLength: 500, description: "Optional brief outcome for the user." })),
 };
@@ -149,13 +146,12 @@ export const ReportDescriptionSchema = str({
 });
 
 const ticketResultSummaryFields = {
-  run: int({ minimum: 1 }),
-  conversationId: int({ minimum: 1 }),
+  dispatchNo: int({ minimum: 1 }),
+  workerId: WorkerId.schema,
   at: num(),
   outcome: RunOutcomeSchema,
   specVersion: opt(int({ minimum: 1 })),
   entryRef: opt(EntryRefSchema),
-  reportId: opt(str({ pattern: "^R-[0-9]{5,}$" })),
   preview: opt(str()),
   description: opt(ReportDescriptionSchema),
   accepted: opt(bool()),
@@ -183,8 +179,8 @@ export const TicketResultResponseSchema = obj({ result: TicketResultSchema });
 export type TicketResultResponse = Static<typeof TicketResultResponseSchema>;
 
 export const TicketWorkerSchema = obj({
-  n: int({ minimum: 1 }),
-  conversationId: int({ minimum: 1 }),
+  dispatchNo: int({ minimum: 1 }),
+  id: WorkerId.schema,
   cwd: str({ minLength: 1 }),
   model: opt(ModelChoiceSchema),
   profile: opt(str()),
@@ -213,7 +209,7 @@ export const TicketContentSchema = obj({
 export type TicketContent = Static<typeof TicketContentSchema>;
 
 export const TicketSchema = obj({
-  id: TicketIdSchema,
+  id: TicketId.schema,
   ...ticketContentFields,
   specVersion: int({ minimum: 1 }),
   profile: opt(str({ minLength: 1 })),
@@ -245,8 +241,8 @@ const ticketEdits = {
   title: opt(str({ minLength: 1 })),
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),
-  check: opt(arr(TicketTodoIdSchema)),
-  uncheck: opt(arr(TicketTodoIdSchema)),
+  check: opt(arr(TodoId.schema)),
+  uncheck: opt(arr(TodoId.schema)),
   profile: opt(nullable(str())),
   expectedRevision: opt(int({ minimum: 1 })),
 };
@@ -263,7 +259,7 @@ export type CompleteTicketRequest = Static<typeof CompleteTicketRequestSchema>;
 const stopFields = { status: lit("stopped"), expectedRevision: ticketEdits.expectedRevision };
 export const StopTicketRequestSchema = union([
   obj({ ...stopFields, allWorkers: lit(true) }),
-  obj({ ...stopFields, conversationId: int({ minimum: 1 }), run: int({ minimum: 1 }) }),
+  obj({ ...stopFields, workerId: WorkerId.schema }),
 ]);
 export type StopTicketRequest = Static<typeof StopTicketRequestSchema>;
 
@@ -275,11 +271,14 @@ export const UpdateTicketRequestSchema = union([
 ]);
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
 
+export const WorkerTicketResponseSchema = obj({ ticketId: TicketId.schema });
+export type WorkerTicketResponse = Static<typeof WorkerTicketResponseSchema>;
+
 export const SendTicketResponseSchema = obj({
   ticket: TicketSchema,
-  conversationId: int({ minimum: 1 }),
-  run: int({ minimum: 1 }),
-  reportId: opt(str({ pattern: "^R-[0-9]{5,}$" })),
+  workerId: WorkerId.schema,
+  reported: opt(bool()),
+  dispatchNo: int({ minimum: 1 }),
 });
 export type SendTicketResponse = Static<typeof SendTicketResponseSchema>;
 
@@ -287,5 +286,5 @@ export const TicketResponseSchema = obj({ ticket: TicketSchema });
 export type TicketResponse = Static<typeof TicketResponseSchema>;
 export const ListTicketsResponseSchema = obj({ tickets: arr(TicketSchema) });
 export type ListTicketsResponse = Static<typeof ListTicketsResponseSchema>;
-export const DeleteTicketResponseSchema = obj({ ok: lit(true), id: TicketIdSchema });
+export const DeleteTicketResponseSchema = obj({ ok: lit(true), id: TicketId.schema });
 export type DeleteTicketResponse = Static<typeof DeleteTicketResponseSchema>;

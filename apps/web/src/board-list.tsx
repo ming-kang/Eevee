@@ -1,4 +1,10 @@
-import type { RouterQuestion, TicketSummary as Ticket } from "@eevee/protocol";
+import type {
+  ProjectId,
+  QuestionId,
+  RouterQuestion,
+  TicketSummary as Ticket,
+  TicketId,
+} from "@eevee/protocol";
 import {
   ArrowUpRight,
   ChevronDown,
@@ -68,13 +74,13 @@ export function BoardList({
   openQuestion,
   visitDraft,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   tickets: Ticket[];
   questions: readonly RouterQuestion[];
   ticketsHistory?: ProjectHistoryLoader;
   selection?: BoardSelection;
   open: (selection: BoardSelection) => void;
-  openQuestion: (id: string) => void;
+  openQuestion: (id: QuestionId) => void;
   visitDraft: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -84,8 +90,8 @@ export function BoardList({
   const search = useRef<HTMLInputElement>(null);
   const now = useNow(AGE_TICK_MS);
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
-  const [dragId, setDragId] = useState<string>();
-  const [dropId, setDropId] = useState<string>();
+  const [dragId, setDragId] = useState<TicketId>();
+  const [dropId, setDropId] = useState<TicketId>();
   function applyOrder(next: BoardOrder) {
     setBoardOrder(next);
     saveBoardOrder(projectId, next);
@@ -140,7 +146,7 @@ export function BoardList({
     return t("Answer");
   }
 
-  function runAction(ticketId: string, item: BoardListAction) {
+  function runAction(ticketId: TicketId, item: BoardListAction) {
     if (item.kind === "question") {
       openQuestion(item.id);
       return;
@@ -276,7 +282,7 @@ export function BoardList({
                   item.kind === "question"
                     ? item.id
                     : item.kind === "delivery"
-                      ? `delivery-${item.revision}-${item.artifactId ?? ""}`
+                      ? `delivery-${item.revision}-${item.item ?? ""}`
                       : item.kind === "link"
                         ? item.href
                         : item.kind;

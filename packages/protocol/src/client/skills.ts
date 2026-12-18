@@ -1,3 +1,4 @@
+import type { ProjectId } from "../ids.ts";
 import {
   type PutSkillsPolicyRequest,
   type SkillsListResponse,
@@ -5,7 +6,7 @@ import {
 } from "../schemas/skills.ts";
 import type { HttpTransport } from "./transport.ts";
 
-export function createScopedSkillsClient(transport: HttpTransport, projectId?: string) {
+export function createScopedSkillsClient(transport: HttpTransport, projectId?: ProjectId) {
   const prefix =
     projectId === undefined ? "/skills" : `/projects/${encodeURIComponent(projectId)}/skills`;
   return {

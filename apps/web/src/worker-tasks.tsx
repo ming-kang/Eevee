@@ -1,4 +1,4 @@
-import type { BackgroundTaskRecord } from "@eevee/protocol";
+import type { BackgroundTaskId, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
 import type { TaskOwner, TaskStreamEvent } from "@eevee/protocol/client";
 import { ArrowUpRight, ChevronRight, Copy, Square, Terminal } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -28,9 +28,9 @@ function TaskTail({
   enabled,
 }: {
   id: string;
-  projectId: string;
+  projectId: ProjectId;
   owner: TaskOwner;
-  taskId: string;
+  taskId: BackgroundTaskId;
   onStatus: (task: BackgroundTaskRecord) => void;
   enabled: boolean;
 }) {
@@ -101,9 +101,9 @@ function TaskLastLine({
   onStatus,
   enabled,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   owner: TaskOwner;
-  taskId: string;
+  taskId: BackgroundTaskId;
   onStatus: (task: BackgroundTaskRecord) => void;
   enabled: boolean;
 }) {
@@ -148,9 +148,9 @@ function TaskLastLine({
 }
 
 type RunTasksProps = {
-  readonly projectId: string;
+  readonly projectId: ProjectId;
   readonly owner: TaskOwner;
-  readonly focusTask?: { readonly taskId: string };
+  readonly focusTask?: { readonly taskId: BackgroundTaskId };
   readonly enabled?: boolean;
   readonly taskList: TaskList;
   readonly label?: string;
@@ -170,7 +170,7 @@ export function RunTasks({
 }: RunTasksProps) {
   const { t } = useI18n();
   const { tasks, error, update } = taskList;
-  const [opened, setOpened] = useState<string>();
+  const [opened, setOpened] = useState<BackgroundTaskId>();
   const [now, setNow] = useState(Date.now);
   const tailId = useId();
   const listRef = useRef<HTMLUListElement>(null);

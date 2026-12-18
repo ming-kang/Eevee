@@ -28,10 +28,6 @@ export function progressSummary(progress: string | undefined): string | undefine
   return text === "" ? undefined : text;
 }
 
-function sortWorkerProgress(entries: readonly TicketWorkerProgress[]): TicketWorkerProgress[] {
-  return [...entries].sort((a, b) => a.conversationId - b.conversationId || a.run - b.run);
-}
-
 export function summarizeWorkerProgress(
   workers: readonly TicketWorker[],
 ): TicketWorkerProgress[] | undefined {
@@ -40,15 +36,15 @@ export function summarizeWorkerProgress(
     .map((worker): TicketWorkerProgress => {
       const progress = progressSummary(worker.progress);
       return {
-        conversationId: worker.conversationId,
-        run: worker.n,
+        workerId: worker.id,
+        dispatchNo: worker.dispatchNo,
         title: worker.title,
         ...(worker.phase && { phase: worker.phase }),
         ...(progress === undefined ? {} : { progress }),
       };
     });
   if (active.length === 0) return undefined;
-  return sortWorkerProgress(active);
+  return active.sort((a, b) => a.dispatchNo - b.dispatchNo);
 }
 
 export function summarizeTicket(ticket: Ticket): TicketSummary {
@@ -66,7 +62,11 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
     ...(preview === undefined ? {} : { preview }),
     todos: ticket.todos.map((todo) => ({ ...todo })),
     ...(latest && {
-      run: { n: latest.n, ...(latest.failure && { failure: { ...latest.failure } }) },
+      lastDispatch: {
+        workerId: latest.id,
+        dispatchNo: latest.dispatchNo,
+        ...(latest.failure && { failure: { ...latest.failure } }),
+      },
     }),
     activeTasks: ticket.activeTasks,
     failedTasks: ticket.failedTasks,

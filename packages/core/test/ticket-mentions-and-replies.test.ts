@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { deriveProjectActivitySummary } from "@eevee/core";
-import { annotationBlock } from "@eevee/protocol";
+import { annotationBlock, TicketId, WorkerId } from "@eevee/protocol";
 import {
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
   messageText,
   openTestProject,
+  routerSendTicket,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -17,7 +18,8 @@ function tool(name: string, args: Parameters<typeof call>[1] = {}) {
 }
 
 test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, while visible replies do", async (t) => {
-  let ticketId = "";
+  let ticketId: TicketId;
+  let workerId = WorkerId.from(1);
   let phase: "silent-accept" | "visible-report" = "silent-accept";
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
@@ -25,7 +27,7 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
       const text = last ? messageText(last) : "";
       if (last?.role === "toolResult") {
         if (text.startsWith("Created draft ")) {
-          ticketId = /tk-\w+/.exec(text)?.[0] ?? "";
+          ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
           return tool("worker", {
             action: "start",
             ticketId,
@@ -33,27 +35,30 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
             prompt: "Verify LaTeX environment.",
           });
         }
-        if (text.startsWith("Started Worker")) return tool("end_turn");
+        if (text.startsWith("Started Worker")) {
+          workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(text)?.[1]);
+          return tool("end_turn");
+        }
         if (last.toolName === "report") {
           const expectedRevision = Number(/revision (\d+)/.exec(text)?.[1]);
           return tool("ticket", {
             action: "accept",
             ticketId,
             expectedRevision,
-            reports: ["R-00001"],
+            reportWorkers: [workerId],
           });
         }
-        if (text.startsWith("Updated tk-") && text.includes("[done]")) {
+        if (text.startsWith("Updated t-") && text.includes("[done]")) {
           if (phase === "silent-accept") return tool("end_turn");
           return reply(`Environment check ready in [Env check](eevee:${ticketId}).`);
         }
       }
-      if (last?.role === "user" && text.includes("Ticket tk-")) {
-        const id = /tk-\w+/.exec(text)?.[0] ?? ticketId;
+      if (last?.role === "user" && text.includes("Ticket t-")) {
+        const id = TicketId.parse(/t-\d+/.exec(text)?.[0] ?? ticketId);
         return tool("report", {
           action: "approve",
           ticketId: id,
-          reportId: "R-00001",
+          workerId,
           description: "LaTeX installed.",
         });
       }
@@ -97,15 +102,16 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
 });
 
 test("listTicketMentions indexes Router links and User annotations/references with pagination", async (t) => {
-  let firstTicket = "";
-  let secondTicket = "";
+  let firstTicket: TicketId | undefined;
+  let secondTicket: TicketId | undefined;
+  let firstWorker = WorkerId.from(1);
   let step = 0;
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (last?.role === "toolResult" && text.startsWith("Created draft ")) {
-        const id = /tk-\w+/.exec(text)?.[0] ?? "";
+        const id = TicketId.parse(/t-\d+/.exec(text)?.[0]);
         if (!firstTicket) {
           firstTicket = id;
           return reply(`Started [Paper check](eevee:${firstTicket}) for your draft.`);
@@ -113,18 +119,20 @@ test("listTicketMentions indexes Router links and User annotations/references wi
         secondTicket = id;
         return reply(`Tracking [Other work](eevee:${secondTicket}) separately.`);
       }
+      if (last?.role === "user" && text.startsWith("Ticket t-")) return reply("Noted.");
+      if (last?.role === "user" && text.startsWith("[Router]\n<ticket ")) return reply("Done.");
       if (last?.role === "user") {
         step += 1;
         if (step === 1) return tool("ticket", { action: "create", title: "Paper check" });
         if (step === 2) return tool("ticket", { action: "create", title: "Other work" });
         if (step === 3) {
           return reply(
-            `Updated findings in [Figure 6](eevee:${firstTicket}/report/R-00001) and [Paper check](eevee:${firstTicket}).`,
+            `Updated findings in [Figure 6](eevee:${firstWorker}/report) and [Paper check](eevee:${firstTicket}).`,
           );
         }
         if (step === 5) return reply(`~~~md\n[Example](eevee:${firstTicket})\n~~~`);
-        if (step === 6) return reply(`[Invalid](eevee:${firstTicket}/report/R-00000)`);
-        if (step === 7) return reply(`[Report][r]\n\n[r]: eevee:${firstTicket}/report/R-00002`);
+        if (step === 6) return reply(`[Invalid](eevee:${firstWorker}/report/extra)`);
+        if (step === 7) return reply(`[Report][r]\n\n[r]: eevee:${firstWorker}/report`);
         return reply("Noted without linking any ticket.");
       }
       return reply("Done.");
@@ -137,6 +145,12 @@ test("listTicketMentions indexes Router links and User annotations/references wi
 
   await f.project.router.send("Start unrelated work");
   await waitFor(async () => !!secondTicket && (await isProjectQuiet(f.project)), "second ticket");
+  assert.ok(firstTicket);
+  assert.ok(secondTicket);
+  firstWorker = (
+    await routerSendTicket(f.project, firstTicket, { kind: "start", title: "Paper" }, "Check.")
+  ).workerId;
+  await waitFor(() => isProjectQuiet(f.project), "paper Worker report");
 
   const annotated = `${annotationBlock([
     {
@@ -184,7 +198,7 @@ test("listTicketMentions indexes Router links and User annotations/references wi
   await waitFor(() => isProjectQuiet(f.project), "malformed links settled");
   assert.deepEqual((await f.project.tickets.mentions(firstTicket)).mentions, all.mentions);
 
-  await f.project.router.send(`[Artifact](eevee:${firstTicket}/2/0123456789abcdef)`);
+  await f.project.router.send(`[Artifact](eevee:${firstTicket}/delivery/2/item/1)`);
   await waitFor(() => isProjectQuiet(f.project), "artifact and report settled");
   const updated = await f.project.tickets.mentions(firstTicket);
   assert.deepEqual(

@@ -1,20 +1,20 @@
 import {
   type ConversationViewPayload,
   type EeveeEvent,
-  formatReportId,
   type ListEntriesResponse,
   TICKET_RESULT_PAGE_SIZE,
+  type TicketId,
   type TicketResult,
   type TicketResultSummary,
   type TicketResultsQuery,
   type TicketResultsResponse,
+  WorkerId,
 } from "@eevee/protocol";
 import type { ProjectFeedSignal, TimelineItem } from "./project-events-core.ts";
 
 export type ReportTranscript = {
   kind: "record";
-  conversationId: number;
-  run: number;
+  workerId: WorkerId;
   entryId: number;
 };
 
@@ -22,13 +22,14 @@ export function reportRecordView(
   target: ReportTranscript,
   { entries, nextCursor }: ListEntriesResponse,
 ): ConversationViewPayload | null {
+  const conversationId = WorkerId.number(target.workerId);
   if (
     entries[0]?.id !== target.entryId ||
-    entries.some((entry) => entry.conversationId !== target.conversationId)
+    entries.some((entry) => entry.conversationId !== conversationId)
   )
     return null;
   return {
-    conversation: { id: target.conversationId },
+    conversation: { id: conversationId },
     docs: {},
     entries: entries.toReversed(),
     before: nextCursor ? entries.at(-1)?.id : undefined,
@@ -36,13 +37,24 @@ export function reportRecordView(
 }
 
 export function reportTranscript(result: TicketResultSummary): ReportTranscript | undefined {
-  const { entryRef, conversationId, run } = result;
-  if (entryRef?.conversationId !== conversationId) return;
-  return { kind: "record", conversationId, run, entryId: entryRef.entryId };
+  const { entryRef, workerId } = result;
+  if (entryRef?.conversationId !== WorkerId.number(workerId)) return;
+  return { kind: "record", workerId, entryId: entryRef.entryId };
 }
 
-export function ticketResultRun(item: TimelineItem): number | undefined {
-  return item.kind === "event" && item.event.type === "run.ended" ? item.event.run : undefined;
+export function resolveTicketResult(
+  result: TicketResult,
+  workerId: WorkerId,
+  view: "report" | "result",
+) {
+  if (result.workerId !== workerId) return null;
+  if (result.entryRef && !reportTranscript(result)) return null;
+  if (view === "report" && (!result.entryRef || result.text === undefined)) return null;
+  return result;
+}
+
+export function ticketResultWorker(item: TimelineItem): WorkerId | undefined {
+  return item.kind === "event" && item.event.type === "run.ended" ? item.event.workerId : undefined;
 }
 
 export function earlierSpecVersion(
@@ -54,7 +66,7 @@ export function earlierSpecVersion(
     : undefined;
 }
 
-export function ticketResultsStale(signal: ProjectFeedSignal, ticketId: string): boolean {
+export function ticketResultsStale(signal: ProjectFeedSignal, ticketId: TicketId): boolean {
   if (signal.type === "snapshot") return true;
   return signal.change.results.includes(ticketId);
 }
@@ -63,10 +75,10 @@ export function mergeTicketResultPage(
   current: Pick<TicketResultsResponse, "results">,
   page: TicketResultsResponse,
 ): TicketResultsResponse {
-  const results = new Map(current.results.map((result) => [result.run, result]));
-  for (const result of page.results) results.set(result.run, result);
+  const results = new Map(current.results.map((result) => [result.workerId, result]));
+  for (const result of page.results) results.set(result.workerId, result);
   return {
-    results: [...results.values()].sort((left, right) => right.run - left.run),
+    results: [...results.values()].sort((left, right) => right.dispatchNo - left.dispatchNo),
     more: page.more,
   };
 }
@@ -75,18 +87,18 @@ export function ticketResultsOutsideTimeline(
   results: readonly TicketResultSummary[],
   events: readonly EeveeEvent[],
 ): TicketResultSummary[] {
-  const timelineRuns = new Set(
+  const timelineWorkers = new Set(
     events.flatMap((event) =>
-      event.type === "run.ended" && event.run !== undefined ? [event.run] : [],
+      event.type === "run.ended" && event.workerId !== undefined ? [event.workerId] : [],
     ),
   );
-  return results.filter((result) => !timelineRuns.has(result.run));
+  return results.filter((result) => !timelineWorkers.has(result.workerId));
 }
 
 export function ticketResultUnavailable(
-  result: Pick<TicketResult, "outcome" | "text">,
+  result: Pick<TicketResult, "outcome" | "text" | "entryRef">,
 ): "missing" | "failed" | "stopped" | undefined {
-  if (result.text !== undefined) return undefined;
+  if (result.entryRef && result.text !== undefined) return undefined;
   if (result.outcome === "failed") return "failed";
   if (result.outcome === "stopped") return "stopped";
   return "missing";
@@ -103,9 +115,12 @@ export function reportSummaryText(
 }
 
 export function reportIndexLabel(
-  result: Pick<TicketResultSummary, "run" | "description" | "workerTitle" | "preview" | "failure">,
+  result: Pick<
+    TicketResultSummary,
+    "workerId" | "description" | "workerTitle" | "preview" | "failure"
+  >,
 ): string {
-  const id = formatReportId(result.run);
+  const id = result.workerId;
   const summary = reportSummaryText(result);
   return summary ? `${id} · ${summary}` : id;
 }
@@ -124,18 +139,18 @@ export async function loadTicketResultRange(
     });
     const floor = options.floor;
     const visible =
-      floor === undefined ? page.results : page.results.filter((row) => row.run >= floor);
+      floor === undefined ? page.results : page.results.filter((row) => row.dispatchNo >= floor);
     collected.push(...visible);
     more = page.more || visible.length < page.results.length;
-    const oldest = page.results.at(-1)?.run;
+    const oldest = page.results.at(-1)?.dispatchNo;
     if (options.floor === undefined || !page.more || oldest === undefined) break;
     if (oldest <= options.floor) break;
     if (before !== undefined && oldest >= before) break;
     before = oldest;
   }
-  const results = new Map(collected.map((result) => [result.run, result]));
+  const results = new Map(collected.map((result) => [result.workerId, result]));
   return {
-    results: [...results.values()].sort((left, right) => right.run - left.run),
+    results: [...results.values()].sort((left, right) => right.dispatchNo - left.dispatchNo),
     more,
   };
 }

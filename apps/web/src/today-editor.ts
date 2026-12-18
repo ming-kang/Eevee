@@ -1,13 +1,18 @@
-import type { EditTodayRequest, TodayNode, TodayPage } from "@eevee/protocol";
+import { type EditTodayRequest, NodeId, type TodayNode, type TodayPage } from "@eevee/protocol";
 import { todayTextConflict } from "./today-tree.ts";
 
-type Change = Omit<EditTodayRequest, "nodeId" | "expectedRevision">;
+export type NodeKey = NodeId | `draft-${number}`;
+export type EditableNode = Omit<TodayNode, "id" | "parentId"> & { id: NodeKey; parentId?: NodeKey };
+export type Change = Omit<
+  EditTodayRequest,
+  "nodeId" | "expectedRevision" | "parentId" | "after"
+> & { parentId?: NodeKey | null; after?: NodeKey | null };
 type TodayStore = {
   read: () => Promise<TodayPage>;
   write: (input: EditTodayRequest) => Promise<TodayPage>;
 };
 
-function place(nodes: TodayNode[], node: TodayNode, after: string | null | undefined) {
+function place(nodes: EditableNode[], node: EditableNode, after: NodeKey | null | undefined) {
   const index =
     after === null
       ? nodes.findIndex((item) => item.parentId === node.parentId)
@@ -15,11 +20,11 @@ function place(nodes: TodayNode[], node: TodayNode, after: string | null | undef
   nodes.splice(index < 0 ? nodes.length : index + (after === null ? 0 : 1), 0, node);
 }
 
-function withChanges(saved: TodayNode[], changes: Map<string, Change>) {
+function withChanges(saved: EditableNode[], changes: Map<NodeKey, Change>) {
   const nodes = [...saved];
   for (const [id, change] of changes) {
     const index = nodes.findIndex((item) => item.id === id);
-    const node: TodayNode = { id, text: "", ...nodes[index] };
+    const node: EditableNode = { id, text: "", ...nodes[index] };
     if (change.text !== undefined) node.text = change.text;
     if (change.todo !== undefined) node.todo = change.todo ?? undefined;
     if (change.folded !== undefined) node.folded = change.folded;
@@ -57,18 +62,18 @@ export function createTodayNotebook(store: (date: string) => TodayStore) {
 
 export function createTodayEditor(initial: TodayPage, store: TodayStore) {
   const listeners = new Set<() => void>();
-  const changes = new Map<string, Change>();
-  const conflicts = new Set<string>();
-  const keys = new Map<string, string>();
-  const ids = new Map<string, string>();
-  const keyOf = (id: string) => keys.get(id) ?? id;
-  const idOf = (key: string) => ids.get(key) ?? key;
+  const changes = new Map<NodeKey, Change>();
+  const conflicts = new Set<NodeKey>();
+  const keys = new Map<NodeId, NodeKey>();
+  const ids = new Map<NodeKey, NodeId>();
+  const keyOf = (id: NodeId) => keys.get(id) ?? id;
+  const idOf = (key: NodeKey) => ids.get(key) ?? NodeId.parse(key);
   let next = 0;
   let revision = initial.revision;
-  let saved = initial.nodes;
+  let saved: EditableNode[] = initial.nodes;
   let originals = new Map(saved.map((node) => [node.id, node]));
   let incoming: TodayPage | undefined;
-  let writing: string | undefined;
+  let writing: NodeKey | undefined;
   let error: unknown;
   let pending: Promise<void> | undefined;
   let requested = false;
@@ -77,14 +82,20 @@ export function createTodayEditor(initial: TodayPage, store: TodayStore) {
     const dirty = Array.from(changes).some(
       ([key, patch]) => originals.has(key) || !!patch.text?.trim() || key === writing,
     );
-    return { nodes: withChanges(saved, changes), nextId: `draft-${next}`, revision, dirty, error };
+    return {
+      nodes: withChanges(saved, changes),
+      nextId: `draft-${next}` as const,
+      revision,
+      dirty,
+      error,
+    };
   }
   let current = snapshot();
   function publish() {
     current = snapshot();
     for (const listener of listeners) listener();
   }
-  function change(key: string, patch: Change) {
+  function change(key: NodeKey, patch: Change) {
     if (key === current.nextId) next++;
     if (patch.parentId && current.nodes.some((node) => node.id === patch.parentId && node.folded)) {
       changes.set(patch.parentId, { ...changes.get(patch.parentId), folded: false });
@@ -92,13 +103,13 @@ export function createTodayEditor(initial: TodayPage, store: TodayStore) {
     changes.set(key, { ...changes.get(key), ...patch });
     publish();
   }
-  function discard(key: string) {
+  function discard(key: NodeKey) {
     changes.delete(key);
     conflicts.delete(key);
     if (!changes.size) error = undefined;
     publish();
   }
-  function adopt(page: TodayPage, own?: string) {
+  function adopt(page: TodayPage, own?: NodeKey) {
     if (page.revision <= revision) return;
     const nodes = page.nodes.map((node) => ({
       ...node,
@@ -149,7 +160,7 @@ export function createTodayEditor(initial: TodayPage, store: TodayStore) {
       publish();
     }
   }
-  async function commit(key: string, patch: Change) {
+  async function commit(key: NodeKey, patch: Change) {
     const existing = originals.get(key);
     if (conflicts.has(key)) return;
     if (!existing && patch.remove) {
@@ -164,11 +175,12 @@ export function createTodayEditor(initial: TodayPage, store: TodayStore) {
     }
     writing = key;
     try {
+      const { parentId, after, ...fields } = patch;
       const page = await store.write({
-        ...patch,
+        ...fields,
         ...(existing ? { nodeId: idOf(key) } : { singleNode: patch.singleNode ?? true }),
-        ...(patch.parentId ? { parentId: idOf(patch.parentId) } : {}),
-        ...(patch.after ? { after: idOf(patch.after) } : {}),
+        ...(parentId !== undefined && { parentId: parentId === null ? null : idOf(parentId) }),
+        ...(after !== undefined && { after: after === null ? null : idOf(after) }),
         expectedRevision: revision,
       });
       if (!existing) {
@@ -234,20 +246,21 @@ export function createTodayEditor(initial: TodayPage, store: TodayStore) {
     discard,
     flush,
     idOf,
-    isSaved: (key: string) => originals.has(key),
-    remove(key: string) {
+    keyOf,
+    isSaved: (key: NodeKey) => originals.has(key),
+    remove(key: NodeKey) {
       if (!originals.has(key) && writing !== key) discard(key);
       else {
         change(key, { remove: true });
         void flush();
       }
     },
-    hasConflict: (key: string) => conflicts.has(key),
-    keep(key: string) {
+    hasConflict: (key: NodeKey) => conflicts.has(key),
+    keep(key: NodeKey) {
       conflicts.delete(key);
       return flush();
     },
-    finish(key: string) {
+    finish(key: NodeKey) {
       const patch = changes.get(key);
       if (
         patch &&

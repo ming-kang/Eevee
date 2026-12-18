@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { RouterQuestion, Ticket } from "@eevee/protocol";
+import {
+  QuestionId,
+  type RouterQuestion,
+  type Ticket,
+  TicketId,
+  TodoId,
+  WorkerId,
+} from "@eevee/protocol";
+import { deliveryItems } from "./board.ts";
 import {
   boardListActionSelection,
   boardListContent,
@@ -10,10 +18,15 @@ import {
   ticketTodoProgress,
 } from "./board-list-core.ts";
 
-function ticket(id: string, status: Ticket["status"] = "draft", updatedAt = 1): Ticket {
+function ticket(
+  serial: number,
+  title: string,
+  status: Ticket["status"] = "draft",
+  updatedAt = 1,
+): Ticket {
   return {
-    id: `tk-${id}`,
-    title: id,
+    id: TicketId.from(serial),
+    title,
     body: "",
     todos: [],
     status,
@@ -27,11 +40,11 @@ function ticket(id: string, status: Ticket["status"] = "draft", updatedAt = 1): 
   };
 }
 
-function accepted(id: string, updatedAt: number, run = 1): Ticket {
+function accepted(serial: number, title: string, updatedAt: number, run = 1): Ticket {
   return {
-    ...ticket(id, "done", updatedAt),
+    ...ticket(serial, title, "done", updatedAt),
     acceptance: {
-      runs: [run],
+      reportWorkers: [WorkerId.from(run)],
       revision: 1,
       specVersion: 1,
       by: "router",
@@ -41,14 +54,14 @@ function accepted(id: string, updatedAt: number, run = 1): Ticket {
 }
 
 function question(
-  id: string,
-  ticketId: string,
-  text = `Question ${id}`,
+  serial: number,
+  ticketId: TicketId,
+  text: string,
   updatedAt = 1,
   status: RouterQuestion["status"] = "pending",
 ): RouterQuestion {
   return {
-    id: `que-${id}`,
+    id: QuestionId.from(serial),
     ticketId,
     items: [{ question: text }],
     status,
@@ -59,35 +72,35 @@ function question(
 
 test("board groups keep every ticket once and list the latest closed work under recent", () => {
   const tickets = [
-    ticket("draft", "draft", 100),
-    ticket("blocked", "blocked", 10),
-    ticket("failed", "failed", 400),
-    ticket("review", "review", 20),
-    ticket("running", "running", 300),
-    accepted("d1", 110),
-    accepted("d2", 120),
-    accepted("d3", 130),
-    accepted("d4", 140),
-    accepted("d5", 150),
-    accepted("d6", 160),
-    ticket("manual", "done", 450),
-    ticket("stopped", "stopped", 500),
+    ticket(1, "draft", "draft", 100),
+    ticket(2, "blocked", "blocked", 10),
+    ticket(3, "failed", "failed", 400),
+    ticket(4, "review", "review", 20),
+    ticket(5, "running", "running", 300),
+    accepted(6, "d1", 110),
+    accepted(7, "d2", 120),
+    accepted(8, "d3", 130),
+    accepted(9, "d4", 140),
+    accepted(10, "d5", 150),
+    accepted(11, "d6", 160),
+    ticket(12, "manual", "done", 450),
+    ticket(13, "stopped", "stopped", 500),
   ];
   const groups = boardTicketGroups(tickets, {
-    order: ["tk-review"],
-    pinned: ["tk-blocked"],
+    order: [TicketId.from(4)],
+    pinned: [TicketId.from(2)],
   });
   assert.deepEqual(
     groups.ongoing.map(({ id }) => id),
-    ["tk-blocked", "tk-review", "tk-failed", "tk-running", "tk-draft"],
+    [TicketId.from(2), TicketId.from(4), TicketId.from(3), TicketId.from(5), TicketId.from(1)],
   );
   assert.deepEqual(
     groups.recent.map(({ id }) => id),
-    ["tk-stopped", "tk-manual", "tk-d6", "tk-d5", "tk-d4"],
+    [TicketId.from(13), TicketId.from(12), TicketId.from(11), TicketId.from(10), TicketId.from(9)],
   );
   assert.deepEqual(
     groups.earlier.map(({ id }) => id),
-    ["tk-d3", "tk-d2", "tk-d1"],
+    [TicketId.from(8), TicketId.from(7), TicketId.from(6)],
   );
   const grouped = [...groups.ongoing, ...groups.recent, ...groups.earlier].map(({ id }) => id);
   assert.equal(new Set(grouped).size, tickets.length);
@@ -95,11 +108,11 @@ test("board groups keep every ticket once and list the latest closed work under 
 });
 
 test("board search finds the pending question shown on the ticket, not past decisions", () => {
-  const item = ticket("paper");
+  const item = ticket(14, "paper");
   const questions = [
-    question("old", item.id, "Old draft?", 2, "answered"),
-    question("pending", item.id, "Use **Figure 6**?"),
-    question("elsewhere", "tk-other", "Different chart?"),
+    question(1, item.id, "Old draft?", 2, "answered"),
+    question(2, item.id, "Use **Figure 6**?"),
+    question(3, TicketId.from(20), "Different chart?"),
   ];
   assert.deepEqual(filterBoardTickets([item], "paper figure 6", questions), [item]);
   assert.deepEqual(filterBoardTickets([item], "old draft", questions), []);
@@ -108,7 +121,7 @@ test("board search finds the pending question shown on the ticket, not past deci
 
 test("internal accepted tickets without conclusion or artifacts do not fall back to requirements or fake deliveries", () => {
   const internal = {
-    ...accepted("env", 20, 1),
+    ...accepted(15, "env", 20, 1),
     preview: "Check whether LaTeX compiles.",
   };
   const content = boardListContent(internal, []);
@@ -116,16 +129,16 @@ test("internal accepted tickets without conclusion or artifacts do not fall back
   assert.deepEqual(content.actions, []);
 
   const withArtifacts = {
-    ...accepted("figs", 25, 2),
+    ...accepted(16, "figs", 25, 2),
     acceptance: {
-      runs: [2],
+      reportWorkers: [WorkerId.from(2)],
       revision: 1,
       specVersion: 1,
       by: "router" as const,
       at: 25,
       artifacts: [
-        { id: "0123456789abcdef", title: "Revised paper.pdf", path: "out/paper.pdf" },
-        { id: "fedcba9876543210", title: "Live preview", href: "https://example.com/live" },
+        { title: "Revised paper.pdf", path: "out/paper.pdf" },
+        { title: "Live preview", href: "https://example.com/live" },
       ],
     },
     preview: "Original requirements.",
@@ -141,53 +154,86 @@ test("internal accepted tickets without conclusion or artifacts do not fall back
   ]);
 });
 
+test("delivery positions are one-based and scoped to a frozen acceptance revision", () => {
+  const previous = {
+    by: "router" as const,
+    at: 1,
+    specVersion: 1,
+    revision: 23,
+    reportWorkers: [WorkerId.from(42)],
+    artifacts: [{ title: "First" }, { title: "Second", workerId: WorkerId.from(42) }],
+  };
+  const later = { ...previous, revision: 25, artifacts: previous.artifacts.toReversed() };
+  const item = deliveryItems(previous)[1];
+  assert.ok(item);
+  assert.equal(item.artifact.title, "Second");
+  assert.equal(deliveryItems(later)[1]?.artifact.title, "First");
+  const ticketId = TicketId.from(17);
+  assert.deepEqual(
+    boardListActionSelection(ticketId, {
+      kind: "delivery",
+      revision: item.revision,
+      item: item.item,
+    }),
+    { kind: "ticket", id: ticketId, delivery: { revision: 23, item: 2 } },
+  );
+});
+
 test("board search matches across title, id, conclusion, artifacts and active worker progress", () => {
   const first = {
-    ...accepted("paper", 100, 1),
+    ...accepted(14, "paper", 100, 1),
     title: "Paper check",
     acceptance: {
-      runs: [1],
+      reportWorkers: [WorkerId.from(1)],
       revision: 1,
       specVersion: 1,
       by: "router" as const,
       at: 100,
       conclusion: "Fixed 7 layout issues",
-      artifacts: [{ id: "0123456789abcdef", title: "Figure 6", path: "figs/fig6.png" }],
+      artifacts: [{ title: "Figure 6", path: "figs/fig6.png" }],
     },
   };
   const second = {
-    ...ticket("env", "running", 200),
+    ...ticket(15, "env", "running", 200),
     title: "LaTeX build",
     workerProgress: [
-      { conversationId: 2, run: 1, title: "Compiler", progress: "Running pdflatex" },
+      {
+        workerId: WorkerId.from(2),
+        dispatchNo: 1,
+        title: "Compiler",
+        progress: "Running pdflatex",
+      },
     ],
   };
   assert.equal(filterBoardTickets([first, second], "   "), undefined);
+  assert.deepEqual(filterBoardTickets([first, second], "w-2"), [second]);
   assert.deepEqual(
     filterBoardTickets([first, second], "fig6")?.map((item) => item.id),
-    ["tk-paper"],
+    [TicketId.from(14)],
   );
   assert.deepEqual(
     filterBoardTickets([first, second], "pdflatex latex")?.map((item) => item.id),
-    ["tk-env"],
+    [TicketId.from(15)],
   );
   assert.deepEqual(
-    filterBoardTickets([first, second], "tk-paper")?.map((item) => item.id),
-    ["tk-paper"],
+    filterBoardTickets([first, second], TicketId.from(14))?.map((item) => item.id),
+    [TicketId.from(14)],
   );
 });
 
 test("the latest pending question for the Ticket outranks progress and services", () => {
   const running = {
-    ...ticket("run", "running", 10),
+    ...ticket(17, "run", "running", 10),
     activeTasks: 2,
-    workerProgress: [{ conversationId: 1, run: 1, title: "Input", progress: "Testing" }],
+    workerProgress: [
+      { workerId: WorkerId.from(1), dispatchNo: 1, title: "Input", progress: "Testing" },
+    ],
   };
-  const older = question("older", running.id, "Older question?", 100);
-  const newer = question("newer", running.id, "Newer **question**?", 400);
-  const answered = question("answered", running.id, "Answered?", 900, "answered");
-  const withdrawn = question("withdrawn", running.id, "Withdrawn?", 950, "withdrawn");
-  const otherTicket = question("other", "tk-other", "Other question?", 990);
+  const older = question(4, running.id, "Older question?", 100);
+  const newer = question(5, running.id, "Newer **question**?", 400);
+  const answered = question(6, running.id, "Answered?", 900, "answered");
+  const withdrawn = question(7, running.id, "Withdrawn?", 950, "withdrawn");
+  const otherTicket = question(8, TicketId.from(20), "Other question?", 990);
   const content = boardListContent(running, [otherTicket, withdrawn, older, answered, newer]);
   assert.deepEqual(content.message, { kind: "question", text: "Newer question?" });
   assert.deepEqual(content.actions, [{ kind: "question", id: newer.id }]);
@@ -198,9 +244,9 @@ test("the latest pending question for the Ticket outranks progress and services"
 
 test("accepted work leads with its conclusion and links its delivery by acceptance revision", () => {
   const delivered = {
-    ...accepted("done", 20, 7),
+    ...accepted(18, "done", 20, 7),
     acceptance: {
-      runs: [7, 3],
+      reportWorkers: [WorkerId.from(7), WorkerId.from(3)],
       conclusion: "Use **SQLite**. [Open demo](https://example.com/demo).",
       revision: 2,
       specVersion: 1,
@@ -225,7 +271,7 @@ test("accepted work leads with its conclusion and links its delivery by acceptan
     id: delivered.id,
     delivery: { revision: 2 },
   });
-  const pending = question("acceptance", delivered.id, "Still deciding?", 30);
+  const pending = question(9, delivered.id, "Still deciding?", 30);
   assert.deepEqual(boardListContent(delivered, [pending]).actions, [
     { kind: "question", id: pending.id },
   ]);
@@ -233,9 +279,13 @@ test("accepted work leads with its conclusion and links its delivery by acceptan
 
 test("a failed run is not presented as a report or an outcome link", () => {
   const failed = {
-    ...ticket("failed", "failed", 10),
+    ...ticket(3, "failed", "failed", 10),
     preview: "Assignment mentions https://example.com/not-a-result",
-    run: { n: 12, failure: { reason: "Browser crashed" } },
+    lastDispatch: {
+      dispatchNo: 12,
+      workerId: WorkerId.from(20),
+      failure: { reason: "Browser crashed" },
+    },
   };
   const content = boardListContent(failed, []);
   assert.deepEqual(content.message, { kind: "failure", text: "Browser crashed" });
@@ -244,13 +294,13 @@ test("a failed run is not presented as a report or an outcome link", () => {
 
 test("running work shows a Worker title, progress, other Workers, services, and a safe result link", () => {
   const running = {
-    ...ticket("run", "running", 10),
+    ...ticket(17, "run", "running", 10),
     activeTasks: 1,
     workerProgress: [
-      { conversationId: 1, run: 1, title: "Input" },
+      { workerId: WorkerId.from(1), dispatchNo: 1, title: "Input" },
       {
-        conversationId: 2,
-        run: 1,
+        workerId: WorkerId.from(2),
+        dispatchNo: 1,
         title: "Preview",
         progress: "Homepage ready at https://example.com/preview",
       },
@@ -287,11 +337,11 @@ test("outcome links allow only explicit HTTP URLs and remove Markdown punctuatio
 
 test("to-do progress counts completed items without changing the snapshot", () => {
   const item = {
-    ...ticket("todos"),
+    ...ticket(19, "todos"),
     todos: [
-      { id: "t1", text: "One", done: true },
-      { id: "t2", text: "Two", done: false },
-      { id: "t3", text: "Three", done: true },
+      { id: TodoId.from(1), text: "One", done: true },
+      { id: TodoId.from(2), text: "Two", done: false },
+      { id: TodoId.from(3), text: "Three", done: true },
     ],
   };
   const before = structuredClone(item.todos);

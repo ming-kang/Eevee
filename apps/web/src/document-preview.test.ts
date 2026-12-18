@@ -28,6 +28,7 @@ import { intersects } from "./preview-focus.ts";
 import { parseQuoteAnchor, quoteAnchorLabel, splitLeadingQuote } from "./quote.ts";
 import { renderMarkdown } from "./render-markdown.ts";
 import { readSpreadsheet } from "./spreadsheet-model.ts";
+import { projectA, projectB } from "./test-projects.ts";
 
 test("parseTable handles CSV quoting/line breaks and caps rendered rows", () => {
   assert.deepEqual(parseTable('\ufeffName,Note\r\nEevee,"Hello, ""world""\r\nnext",\r\n', ","), [
@@ -58,11 +59,11 @@ test("previewKind maps MIME types; HTML sandbox never forwards the referrer", ()
 
 test("workspace URLs encode segments and image resolution stays inside the workspace", () => {
   const file = { workspace: 2, path: "docs/A+B #1.md" };
-  const url = new URL(workspaceUrl("project #1", file), "http://localhost");
-  assert.equal(url.pathname, "/api/projects/project%20%231/files/raw");
-  const root = "/api/projects/project%20%231/files/serve/2/";
-  assert.equal(workspaceServeUrl("project #1", file), `${root}docs/A%2BB%20%231.md`);
-  assert.equal(workspaceImageUrl("project #1", file, "../assets/a.jpg"), `${root}assets/a.jpg`);
+  const url = new URL(workspaceUrl(projectA, file), "http://localhost");
+  assert.equal(url.pathname, `/api/v2/projects/${projectA}/files/raw`);
+  const root = `/api/v2/projects/${projectA}/files/serve/2/`;
+  assert.equal(workspaceServeUrl(projectA, file), `${root}docs/A%2BB%20%231.md`);
+  assert.equal(workspaceImageUrl(projectA, file, "../assets/a.jpg"), `${root}assets/a.jpg`);
   for (const p of [
     "../../1/secret.png",
     "//elsewhere",
@@ -71,7 +72,7 @@ test("workspace URLs encode segments and image resolution stays inside the works
     "a%2fb.jpg",
     "..\\secret",
   ])
-    assert.equal(workspaceImageUrl("project #1", file, p), undefined, p);
+    assert.equal(workspaceImageUrl(projectA, file, p), undefined, p);
 });
 
 for (const bookType of ["xlsx", "biff8"] as const) {
@@ -101,14 +102,14 @@ test("no-newline marker is metadata; Pierre cache keys cover all dimensions", ()
   const patch = ["--- a/f.txt", "+++ b/f.txt", "@@ -1 +1 @@", "-old", "+new", marker, ""].join(
     "\n",
   );
-  const [section] = readPatchSections("project", 0, "f.txt", patch);
+  const [section] = readPatchSections(projectA, 0, "f.txt", patch);
   assert.deepEqual(section?.file.additionLines, ["new"]);
   assert.equal(section?.file.hunks[0]?.noEOFCRAdditions, true);
   assert.deepEqual(parseUnifiedDiff(patch).at(-1), { kind: "meta", text: marker });
-  const key = pierreCacheKey("one", 0, "src/f.ts", "code", "let x = 1;");
-  assert.equal(pierreCacheKey("one", 0, "src/f.ts", "code", "let x = 1;"), key);
-  assert.notEqual(pierreCacheKey("one", 0, "src/f.ts", "code", "let x = 2;"), key);
-  assert.notEqual(pierreCacheKey("two", 1, "src/next.ts", "old", "let x = 1;"), key);
+  const key = pierreCacheKey(projectA, 0, "src/f.ts", "code", "let x = 1;");
+  assert.equal(pierreCacheKey(projectA, 0, "src/f.ts", "code", "let x = 1;"), key);
+  assert.notEqual(pierreCacheKey(projectA, 0, "src/f.ts", "code", "let x = 2;"), key);
+  assert.notEqual(pierreCacheKey(projectB, 1, "src/next.ts", "old", "let x = 1;"), key);
 });
 
 test("fallback patch holds several file diffs; contents diffs round-trip through serialization", () => {
@@ -128,7 +129,7 @@ test("fallback patch holds several file diffs; contents diffs round-trip through
     "",
   ].join("\n");
   assert.deepEqual(
-    readPatchSections("project", 0, "new.txt", patch).map(({ file }) => file.name),
+    readPatchSections(projectA, 0, "new.txt", patch).map(({ file }) => file.name),
     ["old.txt", "new.txt"],
   );
 });

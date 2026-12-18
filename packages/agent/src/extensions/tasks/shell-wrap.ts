@@ -8,7 +8,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { bool, num, obj, opt, str } from "@earendil-works/pi-schema";
-import type { ShellToolDetails } from "@eevee/protocol";
+import { BackgroundTaskId, type ShellToolDetails } from "@eevee/protocol";
 import { getToolPromptMeta, withToolPromptMeta } from "../../context/tool-meta.ts";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
 import type { ResolvedPowerShell } from "../../shell/index.ts";
@@ -58,8 +58,7 @@ type ShellWrapDependencies = {
 };
 
 type AdoptedCommand = {
-  readonly taskId: string;
-  readonly durableTaskId: number;
+  readonly taskId: BackgroundTaskId;
 };
 
 type AdoptCommandOptions = {
@@ -123,7 +122,7 @@ function abortedResult(api: ToolExecutionApi, meta: ShellMeta): ToolExecutionRes
 
 function backgroundStartedResult(
   meta: ShellMeta,
-  taskId: string,
+  taskId: BackgroundTaskId,
   output: string,
   truncated: boolean,
   text: string,
@@ -218,31 +217,30 @@ async function reserveTaskRecord(
   options: ReserveTaskRecordOptions,
 ): Promise<AdoptedCommand> {
   const { api, manager, backgroundShellTask, shell, command, cwd, status } = options;
-  const board = await tx.doc(TasksBoardDoc, api.conversationId);
-  const taskId = `task-${board.nextSeq}`;
-  board.nextSeq += 1;
-  board.order.push(taskId);
   const durableTaskId = await tx.createTask(
     backgroundShellTask,
-    { taskId, command, shell },
+    { command, shell },
     {
       ownership: { kind: "conversation" },
       conversationId: api.conversationId,
       background: true,
     },
   );
-  const record = await tx.doc(TaskRecordDoc, api.conversationId, taskId, null);
-  record.id = taskId;
-  record.durableTaskId = durableTaskId;
-  record.shell = shell;
-  record.command = command;
-  if (cwd !== undefined) record.cwd = cwd;
-  record.status = status;
-  record.startedAt = api.now();
+  const taskId = BackgroundTaskId.from(durableTaskId);
+  const board = await tx.doc(TasksBoardDoc, api.conversationId);
+  board.order.push(taskId);
   const logPath = manager.logPathOf(api.conversationId, taskId);
-  if (logPath !== undefined) record.logPath = logPath;
+  const record = await tx.doc(TaskRecordDoc, api.conversationId, taskId, {
+    id: taskId,
+    shell,
+    command,
+    ...(cwd === undefined ? {} : { cwd }),
+    status,
+    startedAt: api.now(),
+    ...(logPath === undefined ? {} : { logPath }),
+  });
   await manager.notifyStarted(tx, api.conversationId, record);
-  return { taskId, durableTaskId };
+  return { taskId };
 }
 
 export async function adoptQueuedCommand(
@@ -577,7 +575,7 @@ export function makeShellWrap(shell: TaskShell, deps: ShellWrapDependencies): Wr
             background: opt(
               bool({
                 description:
-                  "Run in the background immediately and return a taskId instead of waiting for the command",
+                  "Run in the background immediately and return an exact taskId (e.g. task-138) instead of waiting for the command",
               }),
             ),
           },
@@ -593,7 +591,12 @@ export function makeShellWrap(shell: TaskShell, deps: ShellWrapDependencies): Wr
               str({ description: "File with the complete output, when it was spilled" }),
             ),
             exitCode: opt(num()),
-            taskId: opt(str({ description: "Background task id, when moved to background" })),
+            taskId: opt(
+              str({
+                ...BackgroundTaskId.schema,
+                description: "Exact background task ID, when moved to background",
+              }),
+            ),
             status: opt(str()),
           },
           { open: true },
@@ -613,6 +616,7 @@ export function makeShellWrap(shell: TaskShell, deps: ShellWrapDependencies): Wr
             ...(inherited === undefined ? [fallbackRule] : []),
             "Use background: true for long-running commands when you can continue other work.",
             "Long foreground commands may move to the background. Completion is reported automatically.",
+            "Background task IDs are exact task-N identifiers; pass the full ID when reading or stopping one.",
           ],
         },
         base,

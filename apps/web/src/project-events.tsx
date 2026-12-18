@@ -1,7 +1,10 @@
 import {
   type ProjectHistoryCursors,
+  type ProjectId,
   type ProjectState,
+  type QuestionId,
   summarizeTicket,
+  type TicketId,
   type TicketSummary,
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
@@ -40,17 +43,17 @@ type ProjectFeed = {
   readonly ticketsHistory: ProjectHistoryLoader;
   readonly questionsHistory: ProjectHistoryLoader;
   readonly todayHistory: ProjectHistoryLoader;
-  readonly ensureTicket: (ticketId: string) => Promise<TicketSummary | undefined>;
+  readonly ensureTicket: (ticketId: TicketId) => Promise<TicketSummary | undefined>;
   readonly ensureQuestion: (
-    questionId: string,
+    questionId: QuestionId,
     opts?: { readonly force?: boolean },
   ) => Promise<void>;
-  readonly questionStatus: ReadonlyMap<string, QuestionLoadState>;
-  readonly isTicketDeleted: (ticketId: string) => boolean;
+  readonly questionStatus: ReadonlyMap<QuestionId, QuestionLoadState>;
+  readonly isTicketDeleted: (ticketId: TicketId) => boolean;
 };
 
 const RECONNECT_MS = 2000;
-const EMPTY_QUESTION_STATUS: ReadonlyMap<string, QuestionLoadState> = new Map();
+const EMPTY_QUESTION_STATUS: ReadonlyMap<QuestionId, QuestionLoadState> = new Map();
 
 const ProjectSignals = createContext<Subscribe>(() => () => {});
 export const ProjectSignalsProvider = ProjectSignals.Provider;
@@ -67,13 +70,13 @@ function projectReads() {
   return {
     controller: new AbortController(),
     loading: new Set<Section>(),
-    tickets: new Map<string, Promise<TicketSummary | undefined>>(),
-    missing: new Set<string>(),
-    questions: new Map<string, string>(),
+    tickets: new Map<TicketId, Promise<TicketSummary | undefined>>(),
+    missing: new Set<TicketId>(),
+    questions: new Map<QuestionId, string>(),
   };
 }
 
-export function useProjectFeed(projectId: string, onRemoved: () => void): ProjectFeed {
+export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): ProjectFeed {
   const [state, setState] = useState<ProjectState>();
   const [error, setError] = useState("");
   const [removed, setRemoved] = useState(false);
@@ -81,7 +84,7 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
     {},
   );
   const [questionStatus, setQuestionStatus] =
-    useState<ReadonlyMap<string, QuestionLoadState>>(EMPTY_QUESTION_STATUS);
+    useState<ReadonlyMap<QuestionId, QuestionLoadState>>(EMPTY_QUESTION_STATUS);
 
   const listeners = useRef(new Set<SignalListener>());
   const removedCallback = useRef(onRemoved);
@@ -153,6 +156,8 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
           }
           if (frame.type === "end") break;
           if (frame.type === "snapshot") {
+            if (frame.state.projectId !== projectId)
+              throw new Error("Project snapshot identity mismatch");
             sawSnapshot = true;
             resetAsyncCaches();
           }
@@ -211,7 +216,7 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
   };
 
   const ensureTicket = useCallback(
-    async (id: string): Promise<TicketSummary | undefined> => {
+    async (id: TicketId): Promise<TicketSummary | undefined> => {
       const session = reads.current;
       const { state, deletedTicketIds } = modelRef.current;
       if (!session || !state || deletedTicketIds.has(id)) return;
@@ -241,7 +246,7 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
   );
 
   const ensureQuestion = useCallback(
-    async (id: string, opts?: { readonly force?: boolean }) => {
+    async (id: QuestionId, opts?: { readonly force?: boolean }) => {
       const session = reads.current;
       const { state } = modelRef.current;
       if (!session || !state) return;
@@ -274,7 +279,7 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
   );
 
   const isTicketDeleted = useCallback(
-    (ticketId: string) => modelRef.current.deletedTicketIds.has(ticketId),
+    (ticketId: TicketId) => modelRef.current.deletedTicketIds.has(ticketId),
     [],
   );
 

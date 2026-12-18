@@ -27,6 +27,7 @@ import {
 import {
   type AnswerQuestionRequest,
   annotationBlock,
+  type BackgroundTaskId,
   type CompactConversationRequest,
   type CompactConversationResponse,
   type CreateProjectRequest,
@@ -61,6 +62,7 @@ import {
   type ProjectHistoryCursors,
   ProjectHistoryCursorsSchema,
   type ProjectHistoryPage,
+  type ProjectId,
   type ProjectMemoryResponse,
   type ProjectState,
   type ProjectSummary,
@@ -86,6 +88,7 @@ import {
   type TicketAcceptancesResponse,
   type TicketEventsQuery,
   type TicketEventsResponse,
+  type TicketId,
   type TicketMentionsQuery,
   type TicketMentionsResponse,
   type TicketResponse,
@@ -95,6 +98,8 @@ import {
   type TodayPageResponse,
   type UpdateProjectRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
+  type WorkerId,
+  type WorkerTicketResponse,
 } from "@eevee/protocol";
 import { type BlobContent, ProjectBlobStore } from "./conversation-blobs.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
@@ -133,121 +138,136 @@ export type ListEntriesParams = {
 export type ProjectsHandle = {
   create(input: CreateProjectRequest): Promise<ProjectSummary>;
   list(): ProjectSummary[];
-  get(projectId: string): ProjectDetail;
-  update(projectId: string, patch: UpdateProjectRequest): Promise<GetProjectResponse>;
-  delete(projectId: string): Promise<DeleteProjectResponse>;
-  getState(projectId: string): Promise<ProjectState>;
-  getHistory(projectId: string, cursors: ProjectHistoryCursors): Promise<ProjectHistoryPage>;
-  markTicketSeen(projectId: string, ticketId: string): Promise<TicketResponse>;
+  get(projectId: ProjectId): ProjectDetail;
+  update(projectId: ProjectId, patch: UpdateProjectRequest): Promise<GetProjectResponse>;
+  delete(projectId: ProjectId): Promise<DeleteProjectResponse>;
+  getState(projectId: ProjectId): Promise<ProjectState>;
+  getHistory(projectId: ProjectId, cursors: ProjectHistoryCursors): Promise<ProjectHistoryPage>;
+  markTicketSeen(projectId: ProjectId, ticketId: TicketId): Promise<TicketResponse>;
   listTicketEvents(
-    projectId: string,
-    ticketId: string,
+    projectId: ProjectId,
+    ticketId: TicketId,
     query?: TicketEventsQuery,
   ): Promise<TicketEventsResponse>;
   listTicketAcceptances(
-    projectId: string,
-    ticketId: string,
+    projectId: ProjectId,
+    ticketId: TicketId,
     query?: TicketAcceptancesQuery,
   ): Promise<TicketAcceptancesResponse>;
   listTicketMentions(
-    projectId: string,
-    ticketId: string,
+    projectId: ProjectId,
+    ticketId: TicketId,
     query?: TicketMentionsQuery,
   ): Promise<TicketMentionsResponse>;
   listTicketResults(
-    projectId: string,
-    ticketId: string,
+    projectId: ProjectId,
+    ticketId: TicketId,
     query?: TicketResultsQuery,
   ): Promise<TicketResultsResponse>;
-  getTicketResult(projectId: string, ticketId: string, run: number): Promise<TicketResultResponse>;
-  getMemory(projectId: string): ProjectMemoryResponse;
-  putMemory(projectId: string, input: PutProjectMemoryRequest): ProjectMemoryResponse;
-  getUsage(projectId: string): Promise<ProjectUsageResponse>;
-  getDailyUsage(projectId: string): Promise<ProjectDailyUsageResponse>;
-  getTicketUsage(projectId: string): Promise<ProjectTicketUsageResponse>;
-  listFiles(projectId: string, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
-  listFileTree(projectId: string, params?: ProjectFileTreeQuery): Promise<ProjectFileTreeResponse>;
-  resolveFile(projectId: string, ref: ResolveProjectFileQuery): Promise<ResolveProjectFileResponse>;
+  getWorkerTicket(projectId: ProjectId, workerId: WorkerId): Promise<WorkerTicketResponse>;
+  getTicketResult(
+    projectId: ProjectId,
+    ticketId: TicketId,
+    workerId: WorkerId,
+  ): Promise<TicketResultResponse>;
+  getMemory(projectId: ProjectId): ProjectMemoryResponse;
+  putMemory(projectId: ProjectId, input: PutProjectMemoryRequest): ProjectMemoryResponse;
+  getUsage(projectId: ProjectId): Promise<ProjectUsageResponse>;
+  getDailyUsage(projectId: ProjectId): Promise<ProjectDailyUsageResponse>;
+  getTicketUsage(projectId: ProjectId): Promise<ProjectTicketUsageResponse>;
+  listFiles(projectId: ProjectId, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
+  listFileTree(
+    projectId: ProjectId,
+    params?: ProjectFileTreeQuery,
+  ): Promise<ProjectFileTreeResponse>;
+  resolveFile(
+    projectId: ProjectId,
+    ref: ResolveProjectFileQuery,
+  ): Promise<ResolveProjectFileResponse>;
 
   sendRouterMessage(
-    projectId: string,
+    projectId: ProjectId,
     input: SendMessageRequest,
   ): Promise<SendRouterMessageResponse>;
-  listPromptTemplates(projectId: string): Promise<ListPromptTemplatesResponse>;
-  pauseRouter(projectId: string): Promise<OkResponse>;
-  restoreRouterInputs(projectId: string, id?: number): Promise<RestoreRouterInputsResponse>;
-  retryRouter(projectId: string): Promise<OkResponse>;
+  listPromptTemplates(projectId: ProjectId): Promise<ListPromptTemplatesResponse>;
+  pauseRouter(projectId: ProjectId): Promise<OkResponse>;
+  restoreRouterInputs(projectId: ProjectId, id?: number): Promise<RestoreRouterInputsResponse>;
+  retryRouter(projectId: ProjectId): Promise<OkResponse>;
   compactRouter(
-    projectId: string,
+    projectId: ProjectId,
     input?: CompactConversationRequest,
   ): Promise<CompactConversationResponse>;
-  listRouterEntries(projectId: string, params?: ListEntriesParams): Promise<ListEntriesResponse>;
+  listRouterEntries(projectId: ProjectId, params?: ListEntriesParams): Promise<ListEntriesResponse>;
   watchRouter(
-    projectId: string,
+    projectId: ProjectId,
     context?: Context,
     window?: ConversationWindow,
   ): Promise<ConversationWatch>;
 
-  listToday(projectId: string): Promise<ListTodayResponse>;
-  getToday(projectId: string, date: string): Promise<TodayPageResponse>;
-  editToday(projectId: string, date: string, input: EditTodayRequest): Promise<TodayPageResponse>;
+  listToday(projectId: ProjectId): Promise<ListTodayResponse>;
+  getToday(projectId: ProjectId, date: string): Promise<TodayPageResponse>;
+  editToday(
+    projectId: ProjectId,
+    date: string,
+    input: EditTodayRequest,
+  ): Promise<TodayPageResponse>;
   searchToday(
-    projectId: string,
+    projectId: ProjectId,
     params: { readonly query?: string; readonly todo?: string },
   ): Promise<SearchTodayResponse>;
-  listTickets(projectId: string): Promise<ListTicketsResponse>;
-  getTicket(projectId: string, ticketId: string): Promise<TicketResponse>;
+  listTickets(projectId: ProjectId): Promise<ListTicketsResponse>;
+  getTicket(projectId: ProjectId, ticketId: TicketId): Promise<TicketResponse>;
   stopTicket(
-    projectId: string,
-    ticketId: string,
+    projectId: ProjectId,
+    ticketId: TicketId,
     input: StopTicketRequest,
   ): Promise<TicketResponse>;
   deleteTicket(
-    projectId: string,
-    ticketId: string,
+    projectId: ProjectId,
+    ticketId: TicketId,
     input?: DeleteRequest,
   ): Promise<DeleteTicketResponse>;
-  conversationBlobs(projectId: string): ProjectBlobStore;
-  readBlob(projectId: string, blobId: string): Promise<BlobContent>;
-  listTicketEntries(
-    projectId: string,
-    ticketId: string,
-    conversationId: number,
+  conversationBlobs(projectId: ProjectId): ProjectBlobStore;
+  readBlob(projectId: ProjectId, blobId: string): Promise<BlobContent>;
+  listWorkerEntries(
+    projectId: ProjectId,
+    ticketId: TicketId,
+    workerId: WorkerId,
     params?: ListEntriesParams,
   ): Promise<ListEntriesResponse>;
-  watchTicket(
-    projectId: string,
-    ticketId: string,
-    conversationId: number,
+  watchWorker(
+    projectId: ProjectId,
+    ticketId: TicketId,
+    workerId: WorkerId,
     context?: Context,
     window?: ConversationWindow,
   ): Promise<ConversationWatch>;
   listProjectTasks(
-    projectId: string,
+    projectId: ProjectId,
     options?: ListProjectTasksQuery,
   ): Promise<ListProjectTasksResponse>;
   listTasks(
-    projectId: string,
+    projectId: ProjectId,
     owner: TaskOwner,
     options?: ListTasksQuery,
   ): Promise<ListTasksResponse>;
   readTask(
-    projectId: string,
+    projectId: ProjectId,
     owner: TaskOwner,
-    taskId: string,
+    taskId: BackgroundTaskId,
     options?: OutputReadOptions,
   ): Promise<ReadTaskResponse>;
   subscribeTaskStream(
-    projectId: string,
+    projectId: ProjectId,
     owner: TaskOwner,
-    taskId: string,
+    taskId: BackgroundTaskId,
     options?: OutputReadOptions,
   ): Promise<TaskStream>;
-  killTask(projectId: string, owner: TaskOwner, taskId: string): Promise<TaskResponse>;
+  killTask(projectId: ProjectId, owner: TaskOwner, taskId: BackgroundTaskId): Promise<TaskResponse>;
 
-  getQuestion(projectId: string, questionId: QuestionId): Promise<RouterQuestionResponse>;
+  getQuestion(projectId: ProjectId, questionId: QuestionId): Promise<RouterQuestionResponse>;
   answerQuestion(
-    projectId: string,
+    projectId: ProjectId,
     questionId: QuestionId,
     input: AnswerQuestionRequest,
   ): Promise<RouterQuestionResponse>;
@@ -274,8 +294,8 @@ function toEntryRecordPayload(entry: EntryRecord): EntryRecordPayload {
   };
 }
 
-function entriesScope(projectId: string, conversationId: "router" | number): string {
-  return JSON.stringify([projectId, conversationId]);
+function entriesScope(projectId: ProjectId, owner: "router" | WorkerId): string {
+  return JSON.stringify([projectId, owner]);
 }
 
 function toEntriesPage(page: Page<EntryRecord, Cursor>, scope: string): ListEntriesResponse {
@@ -355,7 +375,7 @@ function submissionResponse(result: RouterSubmissionResult): SendRouterMessageRe
 
 async function prepareMessageContent(
   deps: ProjectOpsDeps,
-  projectId: string,
+  projectId: ProjectId,
   input: SendMessageRequest,
 ) {
   const project = deps.requireProject(projectId);
@@ -398,8 +418,8 @@ export async function sweepDeletedProjects(
 export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   const { assertOpen } = deps;
   const inputQueue = new KeyedSerialQueue();
-  const blobStores = new Map<string, ProjectBlobStore>();
-  const blobsFor = (projectId: string): ProjectBlobStore => {
+  const blobStores = new Map<ProjectId, ProjectBlobStore>();
+  const blobsFor = (projectId: ProjectId): ProjectBlobStore => {
     deps.requireProject(projectId);
     const cached = blobStores.get(projectId);
     if (cached) return cached;
@@ -475,9 +495,13 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     listTicketResults: (projectId, ticketId, query) =>
       inProject(deps, projectId, (handle) => handle.tickets.results(ticketId, query)),
 
-    getTicketResult: (projectId, ticketId, run) =>
+    getWorkerTicket: (projectId, workerId) =>
       inProject(deps, projectId, async (handle) => ({
-        result: await handle.tickets.result(ticketId, run),
+        ticketId: await handle.tickets.workerTicket(workerId),
+      })),
+    getTicketResult: (projectId, ticketId, workerId) =>
+      inProject(deps, projectId, async (handle) => ({
+        result: await handle.tickets.result(ticketId, workerId),
       })),
 
     getState: (projectId) =>
@@ -678,17 +702,17 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       })),
     conversationBlobs: guardSync(assertOpen, (projectId) => blobsFor(projectId)),
     readBlob: guardAsync(assertOpen, (projectId, blobId) => blobsFor(projectId).read(blobId)),
-    listTicketEntries: guardAsync(
+    listWorkerEntries: guardAsync(
       assertOpen,
-      async (projectId, ticketId, conversationId, params = {}) => {
-        const scope = entriesScope(projectId, conversationId);
+      async (projectId, ticketId, workerId, params = {}) => {
+        const scope = entriesScope(projectId, workerId);
         const { query, limit, cursor } = prepareEntriesQuery(params, scope);
         return inProject(deps, projectId, async (handle) =>
           blobsFor(projectId).project(
             toEntriesPage(
               await handle.tickets.entries(
                 ticketId,
-                conversationId,
+                workerId,
                 query,
                 limit,
                 cursor,
@@ -701,9 +725,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       },
     ),
 
-    watchTicket: (projectId, ticketId, conversationId, context = BACKGROUND_CONTEXT, window) =>
+    watchWorker: (projectId, ticketId, workerId, context = BACKGROUND_CONTEXT, window) =>
       inProject(deps, projectId, (handle) =>
-        handle.tickets.watch(ticketId, conversationId, context, window),
+        handle.tickets.watch(ticketId, workerId, context, window),
       ),
 
     listProjectTasks: guardAsync(assertOpen, async (projectId, options) => {

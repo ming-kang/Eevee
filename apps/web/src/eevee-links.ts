@@ -1,11 +1,14 @@
 import {
+  type EeveeWorkerRef,
   type EeveeFileRef as FileRef,
+  type ProjectId,
   parseEeveeRef as parseRef,
-  parseReportId,
   type QuoteAnchor,
   type ResolveProjectFileQuery,
   resolveWorkspaceIndex,
+  type TicketId,
   type EeveeTicketRef as TicketRef,
+  type WorkerId,
   type WorkspaceFile,
   workspaceBaseName,
 } from "@eevee/protocol";
@@ -18,7 +21,27 @@ export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
 
 export type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
 
-export type EeveeRef = EeveeTicketRef | EeveeFileRef;
+export type BoardRef = EeveeTicketRef | EeveeWorkerRef;
+export type EeveeRef = BoardRef | EeveeFileRef;
+
+export async function resolveBoardRef(
+  ref: BoardRef,
+  origin: ProjectId,
+  getWorkerTicket: (projectId: ProjectId, workerId: WorkerId) => Promise<{ ticketId: TicketId }>,
+): Promise<{ projectId: ProjectId; selection: BoardSelection }> {
+  const projectId = ref.projectId ?? origin;
+  if (ref.kind === "ticket") return { projectId, selection: ref.selection };
+  const { workerId, view } = ref;
+  const { ticketId } = await getWorkerTicket(projectId, workerId);
+  return {
+    projectId,
+    selection: {
+      kind: "ticket",
+      id: ticketId,
+      ...(view ? { resultFocus: { workerId, view } } : { panel: { kind: "run", workerId } }),
+    },
+  };
+}
 
 export type RichCardItem =
   | {
@@ -55,16 +78,14 @@ export function parseEeveeRef(href: string, routerEntryId?: number): EeveeRef | 
   const ref = parseRef(href);
   if (ref?.kind === "file" && routerEntryId !== undefined) return { ...ref, routerEntryId };
   if (ref?.kind !== "ticket") return ref;
-  const { ticketId, revision, artifactId, reportId } = ref;
-  const run = reportId === undefined ? undefined : parseReportId(reportId);
+  const { ticketId, revision, item } = ref;
   return {
     ...ref,
     selection: {
       kind: "ticket",
       id: ticketId,
-      ...(run !== undefined && { resultFocus: { run } }),
       ...(revision !== undefined && {
-        delivery: { revision, ...(artifactId && { artifactId }) },
+        delivery: { revision, ...(item && { item }) },
       }),
     },
   };
@@ -93,7 +114,7 @@ export type WorkspaceImage = { readonly url: string; readonly ref: EeveeFileRef 
 export type WorkspaceImageSources = ReadonlyMap<string, WorkspaceImage | null | undefined>;
 
 export type WorkspaceImageSnapshot = {
-  readonly projectId?: string;
+  readonly projectId?: ProjectId;
   readonly routerEntryId?: number;
   readonly sources: WorkspaceImageSources;
 };
@@ -101,7 +122,7 @@ export type WorkspaceImageSnapshot = {
 export function retainWorkspaceImages(
   nextInitial: WorkspaceImageSources,
   previous: WorkspaceImageSnapshot | undefined,
-  current: { readonly projectId?: string; readonly routerEntryId?: number },
+  current: { readonly projectId?: ProjectId; readonly routerEntryId?: number },
 ): WorkspaceImageSources {
   if (
     !previous ||
@@ -125,7 +146,7 @@ export function retainWorkspaceImages(
 type ImageFile = Pick<WorkspaceFile, "workspace" | "path">;
 
 function workspaceImage(
-  projectId: string,
+  projectId: ProjectId,
   workspaces: readonly string[],
   ref: EeveeFileRef,
   file: ImageFile,
@@ -137,7 +158,7 @@ function workspaceImage(
 }
 
 export function directWorkspaceImage(
-  projectId: string,
+  projectId: ProjectId,
   workspaces: readonly string[],
   ref: EeveeFileRef,
 ): WorkspaceImage | undefined {
@@ -158,7 +179,7 @@ export function directWorkspaceImage(
 }
 
 export async function resolveWorkspaceImage(
-  projectId: string,
+  projectId: ProjectId,
   workspaces: readonly string[],
   ref: EeveeFileRef,
   resolveFile: (ref: ResolveProjectFileQuery) => Promise<ImageFile>,

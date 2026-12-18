@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { applyProjectChange, type ProjectChange, type UpdateTicketRequest } from "@eevee/protocol";
+import {
+  applyProjectChange,
+  type ProjectChange,
+  type TicketId,
+  TodoId,
+  type UpdateTicketRequest,
+  WorkerId,
+} from "@eevee/protocol";
 import { appendEvents } from "../src/events.ts";
 import { routerOpening } from "../src/router-opening.ts";
 import { TicketResultsDoc } from "../src/ticket-results.ts";
@@ -37,40 +44,41 @@ test("only an approved report can support acceptance, without changing the origi
     title: "Input",
     todos: [{ text: "Check both browsers" }],
   });
-  await routerSendTicket(p, id, { kind: "start", title: "Edge" }, "Verify Edge.");
+  const edge = await routerSendTicket(p, id, { kind: "start", title: "Edge" }, "Verify Edge.");
   await waitFor(() => isProjectQuiet(p), "Edge report");
-  const accept = async (runs: number[]) =>
+  const accept = async (reportWorkers: WorkerId[]) =>
     routerUpdateTicket(p, id, {
       status: "done",
       expectedRevision: (await p.tickets.get(id)).revision,
-      acceptance: { runs },
+      acceptance: { reportWorkers },
     });
-  await assert.rejects(accept([1]), /approved/i);
-  await reviewReport(p, id, 1, false, "Missing Safari.");
-  await assert.rejects(accept([1]), /approved/i);
-  await routerSendTicket(p, id, { kind: "start", title: "Both" }, "Verify both.");
+  await assert.rejects(accept([edge.workerId]), /approved/i);
+  await reviewReport(p, id, edge.workerId, false, "Missing Safari.");
+  await assert.rejects(accept([edge.workerId]), /approved/i);
+  const both = await routerSendTicket(p, id, { kind: "start", title: "Both" }, "Verify both.");
   await waitFor(() => isProjectQuiet(p), "second report");
-  await reviewReport(p, id, 2);
+  await reviewReport(p, id, both.workerId);
   const ticket = await p.tickets.get(id);
   assert.equal(ticket.status, "review");
   assert.equal(ticket.todos[0]?.done, false);
-  assert.equal((await p.tickets.result(id, 1)).text, "Edge only.");
-  assert.equal((await p.tickets.result(id, 2)).text, "Edge and Safari.");
-  await assert.rejects(accept([1, 2]), /approved/i);
-  await routerUpdateTicket(p, id, { check: ["t1"] });
-  assert.deepEqual((await accept([2])).acceptance?.runs, [2]);
+  assert.equal((await p.tickets.result(id, edge.workerId)).text, "Edge only.");
+  assert.equal((await p.tickets.result(id, both.workerId)).text, "Edge and Safari.");
+  await assert.rejects(accept([edge.workerId, both.workerId]), /approved/i);
+  await routerUpdateTicket(p, id, { check: [TodoId.from(1)] });
+  assert.deepEqual((await accept([both.workerId])).acceptance?.reportWorkers, [both.workerId]);
 });
 
 test("the Router accepts the work, not the last report, and can revisit an earlier acceptance after reopening", async (t) => {
-  let ticketId = "";
+  let ticketId: TicketId;
   let revision = 0;
+  let firstWorker = WorkerId.from(1);
   const tools: string[] = [];
   const figure = {
     title: "Figure 6",
     path: "paper.md",
     line: 23,
     detail: "Differs from source",
-    reportId: "R-00001",
+    workerId: firstWorker,
   };
   const f = await openTestProject({
     setup: (dir) => writeFile(join(dir, "paper.md"), "Figure 6\n"),
@@ -90,7 +98,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
               ...(action !== "list" && { ticketId }),
               ...(action === "accept" && {
                 expectedRevision: revision,
-                reports: ["R-00001"],
+                reportWorkers: [firstWorker],
                 conclusion: "Checked the final copy.",
                 artifacts: [figure],
               }),
@@ -112,7 +120,14 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const p = f.project;
   const a = await startTicket(p, { title: "Publish", prompt: "Copy." });
   ticketId = a.id;
-  await routerSendTicket(p, ticketId, { kind: "start", title: "Compare layout" }, "Layout.");
+  firstWorker = a.workerId;
+  figure.workerId = a.workerId;
+  const layout = await routerSendTicket(
+    p,
+    ticketId,
+    { kind: "start", title: "Compare layout" },
+    "Layout.",
+  );
   await waitFor(() => isProjectQuiet(p), "both reports");
   const pending = await p.questions.create({
     items: [{ question: "Approve?" }],
@@ -120,7 +135,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   });
   await p.questions.answer(pending.id, { answers: ["That is fine."] });
   await waitFor(() => isProjectQuiet(p), "the user reply");
-  await reviewReport(p, ticketId, 1);
+  await reviewReport(p, ticketId, a.workerId);
   await p.settled();
   const changes: ProjectChange[] = [];
   const unsubscribe = p.subscribeEvents({ change: (change) => changes.push(change) });
@@ -139,24 +154,26 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   assert.equal(first.status, "done", tools.at(-1));
   const artifact = first.acceptance?.artifacts?.[0];
   assert.ok(artifact);
-  assert.match(artifact.id, /^[0-9a-f]{16}$/);
-  const link = `eevee:${ticketId}/${first.revision}/${artifact.id}`;
+  assert.ok(!("id" in artifact));
+  const link = `eevee:${ticketId}/delivery/${first.revision}/item/1`;
   assert.ok(message.includes(link));
   assert.deepEqual(first.acceptance, {
-    artifacts: [{ ...figure, id: artifact.id, workspace: f.dir }],
+    artifacts: [{ ...figure, workspace: f.dir }],
     revision: first.revision,
     by: "router",
     at: first.updatedAt,
     specVersion: 1,
-    runs: [1],
+    reportWorkers: [a.workerId],
     conclusion: "Checked the final copy.",
   });
-  assert.equal((await p.tickets.result(ticketId, 2)).text, "Layout notes.");
+  assert.equal((await p.tickets.result(ticketId, layout.workerId)).text, "Layout notes.");
   await assert.rejects(routerUpdateTicket(p, ticketId, { body: "Different work." }), /[Rr]eopen/);
   const inspection = await ask("Inspect.");
-  assert.match(inspection, /Accepted by router.*spec v1.*R-00001.*Checked the final copy/i);
+  assert.ok(inspection.includes("Accepted by router"));
+  assert.ok(inspection.includes(a.workerId));
+  assert.ok(inspection.includes("Checked the final copy."));
   assert.doesNotMatch(inspection, /Layout notes\./);
-  assert.match(await ask("List."), /accepted.*R-00001/i);
+  assert.match(await ask("List."), new RegExp(`accepted.*${a.workerId}`, "i"));
   await p.settled();
   const after = await p.snapshot();
   await waitFor(() => (changes.at(-1)?.seq ?? before.seq) >= after.seq, "acceptance changes");
@@ -194,33 +211,40 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   assert.equal(draft.workers.length, 2);
   assert.equal(draft.closedThrough, 2);
   await routerUpdateTicket(p, ticketId, { body: "Check the revised layout." });
-  await routerSendTicket(p, ticketId, { kind: "start", title: "Recheck" }, "Verify again.");
+  const third = await routerSendTicket(
+    p,
+    ticketId,
+    { kind: "start", title: "Recheck" },
+    "Verify again.",
+  );
   await waitFor(() => isProjectQuiet(p), "third report");
-  await reviewReport(p, ticketId, 3);
+  await reviewReport(p, ticketId, third.workerId);
   const current = await routerUpdateTicket(p, ticketId, { body: "Add another check." });
   assert.equal(current.specVersion, 3);
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
   assert.match(opening, /spec v2.*current v3/);
-  assert.doesNotMatch(opening, /R-0000[12]/);
-  assert.match(opening, /R-00003/);
+  assert.ok(!opening.includes(a.workerId));
+  assert.ok(!opening.includes(layout.workerId));
+  assert.ok(opening.includes(third.workerId));
   const reopenedView = await ask("Inspect.");
   assert.ok(reopenedView.includes(link));
-  assert.match(reopenedView, /Previous acceptance.*R-00001.*Checked the final copy/i);
-  assert.match(reopenedView, /R-00001.*\[history\]/);
-  assert.doesNotMatch(reopenedView, /R-00003.*\[history\]/);
-  const accept = (runs: number[], rechecked?: boolean) =>
+  assert.ok(reopenedView.includes("Previous acceptance"));
+  assert.ok(reopenedView.includes(a.workerId));
+  assert.match(reopenedView, new RegExp(`${a.workerId}/report.*\\[history\\]`));
+  assert.doesNotMatch(reopenedView, new RegExp(`${third.workerId}/report.*\\[history\\]`));
+  const accept = (reportWorkers: WorkerId[], rechecked?: boolean) =>
     routerUpdateTicket(p, ticketId, {
       status: "done",
       expectedRevision: current.revision,
-      acceptance: { runs, rechecked },
+      acceptance: { reportWorkers, rechecked },
     });
-  await assert.rejects(accept([1], true), /since|reopen/i);
-  await assert.rejects(accept([3]), /recheck/i);
-  await assert.rejects(accept([3], false), /recheck/i);
-  const second = await accept([1, 3], true);
+  await assert.rejects(accept([a.workerId], true), /since|reopen/i);
+  await assert.rejects(accept([third.workerId]), /recheck/i);
+  await assert.rejects(accept([third.workerId], false), /recheck/i);
+  const second = await accept([a.workerId, third.workerId], true);
   assert.equal(second.acceptance?.by, "router");
   assert.equal(second.acceptance?.specVersion, current.specVersion);
-  assert.deepEqual(second.acceptance?.runs, [1, 3]);
+  assert.deepEqual(second.acceptance?.reportWorkers, [a.workerId, third.workerId]);
   await p.harness.commit(async (tx) => {
     await appendEvents(
       tx,
@@ -240,7 +264,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     acceptances: [second.acceptance, first.acceptance],
     more: false,
   });
-  assert.equal((await tickets.result(ticketId, 1)).text, "Edited copy.");
+  assert.equal((await tickets.result(ticketId, a.workerId)).text, "Edited copy.");
   await tickets.delete(ticketId);
   await assert.rejects(tickets.acceptances(ticketId), { code: "ticket_not_found" });
 });
@@ -249,56 +273,61 @@ test("completion checks the exact revision and readable evidence before touching
   const f = await openTestProject({ responses: fauxResponses(() => reply("Delivered.")) });
   t.after(() => f.close());
   const p = f.project;
-  const { id } = await startTicket(p, { title: "Scope", prompt: "Work." });
+  const { id, workerId } = await startTicket(p, { title: "Scope", prompt: "Work." });
   await waitFor(() => isProjectQuiet(p), "first");
   const pending = await p.questions.create({ ticketId: id, items: [{ question: "Review?" }] });
-  await reviewReport(p, id, 1);
+  await reviewReport(p, id, workerId);
   const before = await p.tickets.get(id);
   const done = { status: "done", expectedRevision: before.revision } as const;
-  const close = { ...done, acceptance: { runs: [1] } };
+  const close = { ...done, acceptance: { reportWorkers: [workerId] } };
   const invalid = [
-    { status: "done", acceptance: { runs: [1] } },
+    { status: "done", acceptance: { reportWorkers: [workerId] } },
     done,
-    { acceptance: { runs: [1] } },
+    { acceptance: { reportWorkers: [workerId] } },
     { ...close, body: "Change and accept." },
-    { ...done, acceptance: { runs: [] } },
-    { ...done, acceptance: { runs: [1, 1] } },
+    { ...done, acceptance: { reportWorkers: [] } },
+    { ...done, acceptance: { reportWorkers: [workerId, workerId] } },
     ...[
       [{ title: "Link", href: "javascript:void(0)" }],
       [{ title: "Bad URL", href: "https://:" }],
-      [{ title: "Other report", reportId: "R-00002" }],
+      [{ title: "Other report", workerId: "w-999" }],
       [{ title: "Line only", line: 42 }],
       [{ title: "Same" }, { title: "Same" }],
-    ].map((artifacts) => ({ ...done, acceptance: { runs: [1], artifacts } })),
-    { ...done, acceptance: { runs: [99] } },
-    { ...done, acceptance: { runs: [1], conclusion: "x".repeat(501) } },
+    ].map((artifacts) => ({ ...done, acceptance: { reportWorkers: [workerId], artifacts } })),
+    { ...done, acceptance: { reportWorkers: ["w-999"] } },
+    { ...done, acceptance: { reportWorkers: [workerId], conclusion: "x".repeat(501) } },
   ];
   for (const input of invalid)
     await assert.rejects(routerUpdateTicket(p, id, input as UpdateTicketRequest), {
       code: "invalid_message",
     });
   assert.deepEqual(await p.tickets.get(id), before);
-  await routerSendTicket(p, id, { kind: "start", title: "Revision" }, "Another run.");
+  const second = await routerSendTicket(
+    p,
+    id,
+    { kind: "start", title: "Revision" },
+    "Another run.",
+  );
   await waitFor(() => isProjectQuiet(p), "second");
   await assert.rejects(routerUpdateTicket(p, id, close), { code: "revision_conflict" });
-  await reviewReport(p, id, 2);
+  await reviewReport(p, id, second.workerId);
   const current = await p.tickets.get(id);
   await p.harness.commit(async (tx) => {
     const ref = (await tx.doc(TicketResultsDoc, id, null)).results[0]?.entryRef;
     assert.ok(ref);
     ref.entryId = Number.MAX_SAFE_INTEGER;
   }, BACKGROUND_CONTEXT);
-  const finish = (runs: number[]) =>
+  const finish = (reportWorkers: WorkerId[]) =>
     routerUpdateTicket(p, id, {
       ...done,
       expectedRevision: current.revision,
-      acceptance: { runs },
+      acceptance: { reportWorkers },
     });
-  await assert.rejects(finish([1, 2]), /unavailable/);
+  await assert.rejects(finish([workerId, second.workerId]), /unavailable/);
   assert.equal((await p.questions.list()).find((i) => i.id === pending.id)?.status, "pending");
   assert.deepEqual((await p.tickets.acceptances(id)).acceptances, []);
-  const [accepted] = await Promise.all([finish([2]), finish([2])]);
-  assert.deepEqual(accepted.acceptance?.runs, [2]);
+  const [accepted] = await Promise.all([finish([second.workerId]), finish([second.workerId])]);
+  assert.deepEqual(accepted.acceptance?.reportWorkers, [second.workerId]);
   assert.equal((await p.tickets.acceptances(id)).acceptances.length, 1);
   const withdrawn = (await p.questions.list()).find((i) => i.id === pending.id);
   assert.equal(withdrawn?.status, "withdrawn");
@@ -321,25 +350,33 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
   });
   t.after(() => f.close());
   const p = f.project;
-  const { id } = await startTicket(p, { title: "Check both platforms", prompt: "First check." });
+  const { id, workerId } = await startTicket(p, {
+    title: "Check both platforms",
+    prompt: "First check.",
+  });
   await waitFor(() => isProjectQuiet(p), "initial delivery");
-  await reviewReport(p, id, 1);
+  await reviewReport(p, id, workerId);
   const first = await routerUpdateTicket(p, id, {
     status: "done",
     expectedRevision: (await p.tickets.get(id)).revision,
-    acceptance: { runs: [1] },
+    acceptance: { reportWorkers: [workerId] },
   });
   await routerUpdateTicket(p, id, { status: "draft", expectedRevision: first.revision });
-  await routerSendTicket(p, id, { kind: "start", title: "Second platform" }, "Retry.");
+  const retry = await routerSendTicket(
+    p,
+    id,
+    { kind: "start", title: "Second platform" },
+    "Retry.",
+  );
   await waitFor(() => isProjectQuiet(p), "failed new work");
   const failed = await p.tickets.get(id);
-  assert.equal((await p.tickets.result(id, 2)).outcome, "failed");
+  assert.equal((await p.tickets.result(id, retry.workerId)).outcome, "failed");
   assert.equal(failed.status, "failed");
   await assert.rejects(
     routerUpdateTicket(p, id, {
       status: "done",
       expectedRevision: failed.revision,
-      acceptance: { runs: [1] },
+      acceptance: { reportWorkers: [workerId] },
     }),
     /since reopening/,
   );
@@ -378,28 +415,32 @@ test("completion without verified reports is rejected; blocked, failed and stopp
     } as UpdateTicketRequest);
   await assert.rejects(close(), { code: "invalid_message" });
   assert.equal((await p.tickets.get(draft.id)).status, "draft");
-  await routerSendTicket(p, draft.id, { kind: "start", title: "Investigate" }, "Block.");
-  await routerSendTicket(p, draft.id, { kind: "start", title: "Compare" }, "Fail.");
+  const first = await routerSendTicket(
+    p,
+    draft.id,
+    { kind: "start", title: "Investigate" },
+    "Block.",
+  );
+  const second = await routerSendTicket(p, draft.id, { kind: "start", title: "Compare" }, "Fail.");
   await waitFor(() => isProjectQuiet(p), "blocked and failed");
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 0 } }));
   await p.configApplied();
   const third = await routerSendTicket(p, draft.id, { kind: "start", title: "Queued" }, "Wait.");
   const ticket = await p.tickets.stop(draft.id, {
     status: "stopped",
-    conversationId: third.conversationId,
-    run: third.run,
+    workerId: third.workerId,
   });
   assert.equal(ticket.status, "blocked");
   assert.deepEqual(
     (await p.tickets.results(ticket.id)).results.map((r) => r.outcome),
     ["stopped", "failed", "blocked"],
   );
-  for (const run of [1, 2, 3])
+  for (const workerId of [first.workerId, second.workerId, third.workerId])
     await assert.rejects(
       routerUpdateTicket(p, ticket.id, {
         status: "done",
         expectedRevision: ticket.revision,
-        acceptance: { runs: [run] },
+        acceptance: { reportWorkers: [workerId] },
       }),
       /not a delivery|review report/i,
     );
@@ -409,14 +450,14 @@ test("completion without verified reports is rejected; blocked, failed and stopp
 });
 
 test("the Router reads an earlier acceptance and one delivered item by revision", async (t) => {
-  let ticketId = "";
+  let ticketId: TicketId;
   const reads: string[] = [];
   const figure = {
     title: "Figure 6",
     path: "paper.md",
     line: 23,
     detail: "Differs from source",
-    reportId: "R-00001",
+    workerId: WorkerId.from(1),
   };
   const table = { title: "Table 2", href: "https://example.com/table-2" };
   const f = await openTestProject({
@@ -439,34 +480,51 @@ test("the Router reads an earlier acceptance and one delivered item by revision"
   });
   t.after(() => f.close());
   const p = f.project;
-  ticketId = (await startTicket(p, { title: "Publish", prompt: "Copy." })).id;
+  const initial = await startTicket(p, { title: "Publish", prompt: "Copy." });
+  ticketId = initial.id;
+  figure.workerId = initial.workerId;
   await waitFor(() => isProjectQuiet(p), "first report");
-  await reviewReport(p, ticketId, 1, true, "Found the stale figure.");
+  await reviewReport(p, ticketId, initial.workerId, true, "Found the stale figure.");
   const revisions: number[] = [];
-  for (const [run, conclusion, artifacts] of [
-    [1, "Checked the final copy.", [figure, table]],
-    [2, "Second pass.", []],
-    [3, "Third pass.", []],
-  ] as const) {
-    if (run > 1) {
-      await routerSendTicket(p, ticketId, { kind: "start", title: `Pass ${run}` }, "Again.");
-      await waitFor(() => isProjectQuiet(p), `report ${run}`);
-      await reviewReport(p, ticketId, run);
+  const passes = [
+    {
+      workerId: initial.workerId,
+      conclusion: "Checked the final copy.",
+      artifacts: [figure, table],
+    },
+    { conclusion: "Second pass.", artifacts: [] },
+    { conclusion: "Third pass.", artifacts: [] },
+  ];
+  for (const [index, pass] of passes.entries()) {
+    let workerId: WorkerId;
+    if (index === 0) {
+      workerId = initial.workerId;
+    } else {
+      const sent = await routerSendTicket(
+        p,
+        ticketId,
+        { kind: "start", title: `Pass ${index + 1}` },
+        "Again.",
+      );
+      workerId = sent.workerId;
+      await waitFor(() => isProjectQuiet(p), `report ${index + 1}`);
+      await reviewReport(p, ticketId, workerId);
     }
     const done = await routerUpdateTicket(p, ticketId, {
       status: "done",
       expectedRevision: (await p.tickets.get(ticketId)).revision,
       acceptance: {
-        runs: [run],
-        conclusion,
-        ...(artifacts.length && { artifacts: [...artifacts] }),
+        reportWorkers: [workerId],
+        conclusion: pass.conclusion,
+        ...(pass.artifacts.length && { artifacts: [...pass.artifacts] }),
       },
     });
     revisions.push(done.revision);
-    if (run < 3)
+    if (index < 2)
       await routerUpdateTicket(p, ticketId, { status: "draft", expectedRevision: done.revision });
   }
   const [first] = revisions;
+  assert.ok(first !== undefined);
   async function read(args: object) {
     await p.router.send(`Read ${JSON.stringify(args)}`);
     await waitFor(() => isProjectQuiet(p), "ticket read");
@@ -474,28 +532,32 @@ test("the Router reads an earlier acceptance and one delivered item by revision"
   }
 
   const overview = await read({});
-  assert.match(overview, new RegExp(`Earlier acceptances: eevee:${ticketId}/${first}\\b`));
+  assert.match(overview, new RegExp(`Earlier acceptances: eevee:${ticketId}/delivery/${first}\\b`));
 
   const delivery = await read({ revision: first });
-  assert.match(delivery, new RegExp(`eevee:${ticketId}/${first}\\b.*superseded`, "i"));
+  assert.match(delivery, new RegExp(`eevee:${ticketId}/delivery/${first}\\b.*superseded`, "i"));
   assert.match(delivery, /Conclusion: Checked the final copy\./);
   assert.ok(delivery.includes(`paper.md:23 in ${f.dir}`), delivery);
   assert.match(delivery, /Differs from source/);
   assert.match(delivery, /https:\/\/example\.com\/table-2/);
-  assert.match(delivery, /R-00001 \[approved\] · Found the stale figure\./);
+  assert.ok(
+    delivery.includes(`eevee:${initial.workerId}/report [approved] · Found the stale figure.`),
+  );
   assert.doesNotMatch(delivery, /Figure 6 uses the old source\./);
 
   const stored = (await p.tickets.acceptances(ticketId, { limit: 10 })).acceptances.find(
-    (item) => item.revision === first,
+    (entry) => entry.revision === first,
   );
-  const figureId = stored?.artifacts?.find((item) => item.title === "Figure 6")?.id;
-  assert.ok(figureId);
-  const item = await read({ revision: first, artifactId: figureId });
+  assert.equal(stored?.artifacts?.[0]?.title, "Figure 6");
+  assert.ok(!stored?.artifacts?.some((entry) => "id" in entry));
+  const item = await read({ revision: first, item: 1 });
+  assert.match(item, new RegExp(`eevee:${ticketId}/delivery/${first}/item/1`));
   assert.match(item, /Figure 6/);
   assert.doesNotMatch(item, /Table 2/);
   assert.match(item, /Figure 6 uses the old source\./);
 
   assert.match(await read({ revision: 999 }), /no acceptance at revision 999/i);
-  assert.match(await read({ revision: first, artifactId: "0000000000000000" }), /no item/i);
-  assert.match(await read({ artifactId: figureId }), /revision/i);
+  assert.match(await read({ revision: first, item: 99 }), /no item/i);
+  assert.match(await read({ revision: first, item: 0 }), /expected >= 1|Invalid or mixed/i);
+  assert.match(await read({ item: 1 }), /revision/i);
 });

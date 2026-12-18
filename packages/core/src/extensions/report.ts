@@ -8,44 +8,45 @@ import {
 import { int, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
-  parseReportId,
   ReportDescriptionSchema,
+  TicketId,
   TicketResultResponseSchema,
   TicketResultsResponseSchema,
+  WorkerId,
 } from "@eevee/protocol";
-import { ProjectError } from "../errors.ts";
 import { formatHistoricalResult, routerTicketViewInTx } from "../router-tickets.ts";
 import { formatReportIndex, requireWorkerTicketInTx } from "../ticket-ops.ts";
 import { describeReportInTx, reportIndexInTx, ticketResultInTx } from "../ticket-results.ts";
 import { requireTicketInTx } from "../ticket-store.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-export const reportIdSchema = str({
-  pattern: "^R-[0-9]{5,}$",
-  description: "Report ID on this Ticket, e.g. R-00003.",
-});
-
-export function reportRun(id: string): number {
-  const run = parseReportId(id);
-  if (run === undefined)
-    throw new ProjectError("invalid_message", "Use a report ID such as R-00003.");
-  return run;
-}
+const reportWorkerId = {
+  ...WorkerId.schema,
+  description: "Worker whose report to address, e.g. w-3.",
+};
 
 const readFields = {
-  reportId: opt(reportIdSchema),
-  before: opt(str({ description: "List earlier reports before this report ID (exclusive)." })),
+  workerId: opt(reportWorkerId),
+  before: opt({
+    ...WorkerId.schema,
+    description: "List earlier reports before this Worker (exclusive).",
+  }),
 };
 const readResults = [TicketResultsResponseSchema, TicketResultResponseSchema] as const;
 const workerParameters = obj({
-  action: StringEnum(["list", "read"] as const, { description: "List reports or read one by ID." }),
+  action: StringEnum(["list", "read"] as const, {
+    description: "List reports or read one by Worker ID.",
+  }),
   ...readFields,
 });
 const routerParameters = obj({
   action: StringEnum(["list", "read", "approve", "reject", "describe"] as const, {
     description: "List reports, read an original, review a report or edit just its description.",
   }),
-  ticketId: str({ minLength: 1, description: "Ticket containing the report." }),
+  ticketId: {
+    ...TicketId.schema,
+    description: "Ticket containing the report, e.g. t-1.",
+  },
   ...readFields,
   description: opt(ReportDescriptionSchema),
   expectedRevision: opt(
@@ -58,13 +59,13 @@ async function executeReport(
   api: ToolExecutionApi,
   context: Context,
 ) {
-  const { action, reportId, before } = args;
+  const { action, workerId, before } = args;
   const router = "ticketId" in args;
   if (router !== (api.conversationId === ROOT_CONVERSATION_ID))
     return toolErrorResult("Only the Router specifies a Ticket.");
-  if (action === "list" ? reportId !== undefined : before !== undefined)
+  if (action === "list" ? workerId !== undefined : before !== undefined)
     return toolErrorResult(
-      "Use list with optional before, or specify one reportId without before.",
+      "Use list with optional before, or specify one workerId without before.",
     );
   if (
     router &&
@@ -78,18 +79,12 @@ async function executeReport(
         ? { ticket: await requireTicketInTx(tx, args.ticketId), worker: undefined }
         : await requireWorkerTicketInTx(tx, api.conversationId);
       if (action === "list") {
-        const page = await reportIndexInTx(
-          tx,
-          ticket.id,
-          worker,
-          before === undefined ? undefined : reportRun(before),
-        );
+        const page = await reportIndexInTx(tx, ticket, worker, before);
         return toolResult(formatReportIndex(page, ticket) || "No reports.", page);
       }
-      if (!reportId) return toolErrorResult("Specify the reportId.");
-      const run = reportRun(reportId);
+      if (!workerId) return toolErrorResult("Specify the workerId.");
       if (action === "read") {
-        const result = await ticketResultInTx(tx, ticket.id, run, worker);
+        const result = await ticketResultInTx(tx, ticket.id, workerId, worker);
         if (!result?.entryRef || result.text === undefined)
           return toolErrorResult("Report unavailable.");
         return toolResult(formatHistoricalResult(ticket.id, result, ticket.specVersion), {
@@ -98,17 +93,17 @@ async function executeReport(
       }
       if (!router || !args.description)
         return toolErrorResult("Supply a one-line report description.");
-      await describeReportInTx(tx, ticket, run, {
+      await describeReportInTx(tx, ticket, workerId, {
         description: args.description,
         expectedRevision: args.expectedRevision,
         ...(action !== "describe" && { accepted: action === "approve" }),
       });
       const verdict =
         action === "describe" ? "" : action === "approve" ? " as approved" : " as rejected";
-      const receipt = `Updated ${reportId} on ${ticket.id}${verdict} (revision ${ticket.revision}).`;
+      const receipt = `Updated report for ${workerId} on ${ticket.id}${verdict} (revision ${ticket.revision}).`;
       const summary = action === "describe" ? undefined : await routerTicketViewInTx(tx, ticket);
       return toolResult(summary ? `${receipt}\n\n${summary}` : receipt, {
-        reportId,
+        workerId,
         revision: ticket.revision,
         ...(summary && { summary }),
       });
@@ -126,7 +121,7 @@ export const routerReportTool = withToolPromptMeta(
     parameters: routerParameters,
     structuredOutputSchema: union([
       ...readResults,
-      obj({ reportId: reportIdSchema, revision: int(), summary: opt(str()) }),
+      obj({ workerId: WorkerId.schema, revision: int(), summary: opt(str()) }),
     ]),
     execute: executeReport,
   }),
@@ -136,7 +131,7 @@ export const routerReportTool = withToolPromptMeta(
 export const workerReportTool = withToolPromptMeta(
   defineTool({
     name: "report",
-    description: "List previous reports on your Ticket or read an original by reportId.",
+    description: "List previous reports on your Ticket or read an original by workerId.",
     parameters: workerParameters,
     structuredOutputSchema: union(readResults),
     execute: executeReport,

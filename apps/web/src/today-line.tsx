@@ -1,4 +1,4 @@
-import type { EditTodayRequest, TicketSummary, TodayNode } from "@eevee/protocol";
+import type { TicketId, TicketSummary } from "@eevee/protocol";
 import {
   CalendarArrowUp,
   ChevronRight,
@@ -18,19 +18,19 @@ import { insertMention, mentionGroups, type Reference, referenceAt } from "./com
 import { createCompositionGuard } from "./composition-guard.ts";
 import { useI18n } from "./i18n.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
-import type { TodayEditor } from "./today-editor.ts";
+import type { Change, EditableNode, TodayEditor } from "./today-editor.ts";
 import { type indentPlacement, linkedTodayParts, nextTodayTodo } from "./today-tree.ts";
 import { ConfirmDialog } from "./ui.tsx";
 
 type LineProps = {
-  node: TodayNode;
+  node: EditableNode;
   depth: number;
   childrenCount: number;
   tail: boolean;
   empty: boolean;
   editor: TodayEditor;
   tickets: readonly TicketSummary[];
-  openTicket: (id: string) => void;
+  openTicket: (id: TicketId) => void;
   moveTo?: string;
   quote: () => void;
   zoom: () => void;
@@ -47,7 +47,7 @@ function LineMenu({
   moveTo,
   save,
 }: Pick<LineProps, "childrenCount" | "indent" | "outdent" | "moveTo"> & {
-  save: (change: EditTodayRequest) => void;
+  save: (change: Change) => void;
 }) {
   const { t } = useI18n();
   const { open, setOpen, close, trigger, popover, position } = usePickerPopover(
@@ -150,7 +150,7 @@ function LinkedText({
   edit,
 }: {
   parts: NonNullable<ReturnType<typeof linkedTodayParts<TicketSummary>>>;
-  openTicket: (id: string) => void;
+  openTicket: (id: TicketId) => void;
   edit: () => void;
 }) {
   const { t } = useI18n();
@@ -255,10 +255,10 @@ export function TodayLine({
     const field = input.current;
     if (editing && field && field !== document.activeElement) field.focus();
   }, [editing, input]);
-  function change(patch: EditTodayRequest) {
+  function change(patch: Change) {
     editor.change(id, { ...(tail ? { parentId: node.parentId } : {}), ...patch });
   }
-  function save(patch: EditTodayRequest) {
+  function save(patch: Change) {
     change(patch);
     void editor.flush();
   }

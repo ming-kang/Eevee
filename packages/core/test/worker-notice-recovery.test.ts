@@ -2,17 +2,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import * as ai from "@earendil-works/pi-ai";
+import { createRegistry, Harness, InboxDoc, type Storage } from "@earendil-works/pi-durable";
 import {
-  type ConversationId,
-  createRegistry,
-  Harness,
-  InboxDoc,
-  type Storage,
-} from "@earendil-works/pi-durable";
-import { extractContentText, parseNoticeData, type TicketReportNoticeData } from "@eevee/protocol";
+  extractContentText,
+  parseNoticeData,
+  type TicketId,
+  type TicketReportNoticeData,
+  WorkerId,
+} from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, TicketDoc, WorkerRunDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import { finishWorkerRunInTx, formatEditedPaths } from "../src/worker-report.ts";
 import * as fx from "./project-fixture.ts";
 
@@ -26,10 +27,10 @@ const TICKET = { title: TITLE, todos: [{ text: "Key" }, { text: "Fix" }] };
 const say = ai.fauxAssistantMessage;
 const { lastNonSystem: lastOf, messageText: textOf, waitFor: wait } = fx;
 
-type Seeded = { id: string; a: number; b: number; entryA: number; entryB: number };
+type Seeded = { id: TicketId; a: WorkerId; b: WorkerId; entryA: number; entryB: number };
 type Gate = ReturnType<typeof Promise.withResolvers<void>>;
 
-async function seed(h: Harness, id: string): Promise<Seeded> {
+async function seed(h: Harness, id: TicketId): Promise<Seeded> {
   return h.commit(async (tx) => {
     const ticket = (await tx.doc(TicketDoc, id, null)).ticket;
     assert.ok(ticket);
@@ -41,7 +42,7 @@ async function seed(h: Harness, id: string): Promise<Seeded> {
     ] as const;
     const entries: number[] = [];
     for (const { w, text, outcome, edited } of specs) {
-      const cid = w.conversationId as ConversationId;
+      const cid = workerConversationId(w.id);
       const entry = await tx.appendEntry(cid, { kind: "test.reply", model: [say(text)] });
       const state = await tx.doc(WorkerRunDoc, cid);
       if (outcome) {
@@ -56,7 +57,7 @@ async function seed(h: Harness, id: string): Promise<Seeded> {
     }
     const [entryA, entryB] = entries;
     assert.ok(entryA && entryB);
-    return { id, a: a.conversationId, b: b.conversationId, entryA, entryB };
+    return { id, a: a.id, b: b.id, entryA, entryB };
   }, CTX);
 }
 
@@ -93,25 +94,25 @@ async function expectReports(
   parts: TicketReportNoticeData[],
 ) {
   const ticket = await project.tickets.get(seed.id);
-  assert.deepEqual(parts.map((p) => p.run).sort(), [1, 2]);
+  assert.deepEqual(parts.map((p) => p.dispatchNo).sort(), [1, 2]);
   for (const run of [1, 2] as const) {
-    const report = parts.find((p) => p.run === run);
+    const report = parts.find((p) => p.dispatchNo === run);
     assert.ok(report);
     const text = report.body;
     const expected = RUNS[run];
-    const result = await project.tickets.result(seed.id, run);
-    const conversationId = run === 1 ? seed.a : seed.b;
-    assert.equal(result.conversationId, conversationId);
+    const workerId = run === 1 ? seed.a : seed.b;
+    const result = await project.tickets.result(seed.id, workerId);
+    assert.equal(result.workerId, workerId);
     assert.equal(result.outcome, expected.outcome);
     assert.equal(result.text, expected.text);
     assert.deepEqual(result.editedPaths, expected.edited);
-    assert.equal(result.entryRef?.conversationId, conversationId);
+    assert.equal(result.entryRef?.conversationId, WorkerId.number(workerId));
     assert.equal(result.entryRef?.entryId, run === 1 ? seed.entryA : seed.entryB);
     assert.deepEqual(report, {
       body: text,
       ticketId: seed.id,
-      run,
-      conversationId,
+      dispatchNo: run,
+      workerId,
       title: TITLE,
       status: expected.outcome,
       specVersion: 1,
@@ -131,7 +132,7 @@ async function expectReports(
 
 async function outbox(h: Pick<Harness, "snapshot">): Promise<string[]> {
   const pending = (await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? [];
-  return pending.map(({ conversationId, run, outcome }) => `${conversationId}:${run}:${outcome}`);
+  return pending.map(({ workerId, dispatchNo, outcome }) => `${workerId}:${dispatchNo}:${outcome}`);
 }
 
 function responder(gate?: { entered: Gate; release: Gate }): ai.FauxResponseFactory {
@@ -143,7 +144,7 @@ function responder(gate?: { entered: Gate; release: Gate }): ai.FauxResponseFact
       await gate.release.promise;
       return say("Router released.");
     }
-    return say(text.startsWith("Ticket tk-") ? "Noted." : "Ack.");
+    return say(text.startsWith("Ticket t-") ? "Noted." : "Ack.");
   };
 }
 
@@ -194,7 +195,7 @@ test("a fresh Worker preserves queued reports until an explicit stop withdraws t
   const release = Promise.withResolvers<void>();
   const f = await fx.openTestProject({
     prefix: "eevee-worker-notice-busy-",
-    projectId: "worker-notice-busy",
+
     config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
     responses: fx.fauxResponses(responder({ entered, release }), 30),
   });
@@ -214,16 +215,16 @@ test("a fresh Worker preserves queued reports until an explicit stop withdraws t
   assert.equal((await p.tickets.get(id)).workers.at(-1)?.status, "running");
   await p.tickets.stop(id, { status: "stopped", allWorkers: true });
   assert.deepEqual(await queuedBatch(p), []);
-  assert.deepEqual(await outbox(p.harness), [`${a3.conversationId}:3:stopped`]);
+  assert.deepEqual(await outbox(p.harness), [`${a3.workerId}:3:stopped`]);
   release.resolve();
   f.config.update(({ limits, ...c }) => ({ ...c, limits: { ...limits, maxActiveWorkers: 2 } }));
   await p.configApplied();
   await wait(() => fx.isProjectQuiet(p), "explicit stop");
-  assert.equal((await p.tickets.result(id, 1)).text, BLOCKED);
-  assert.equal((await p.tickets.result(id, 2)).text, DELIVERED);
-  assert.equal((await p.tickets.result(id, 3)).outcome, "stopped");
+  assert.equal((await p.tickets.result(id, s.a)).text, BLOCKED);
+  assert.equal((await p.tickets.result(id, s.b)).text, DELIVERED);
+  assert.equal((await p.tickets.result(id, a3.workerId)).outcome, "stopped");
   assert.deepEqual(
-    (await deliveredReports(p)).map((part) => [part.run, part.status]),
+    (await deliveredReports(p)).map((part) => [part.dispatchNo, part.status]),
     [[3, "stopped"]],
   );
 });
@@ -232,7 +233,7 @@ test("recovers a stopped queued Worker notice after a transient outbox snapshot 
   const errors: unknown[] = [];
   const f = await fx.openTestProject({
     prefix: "eevee-worker-notice-retry-",
-    projectId: "worker-notice-retry",
+
     config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
     responses: fx.fauxResponses(responder()),
     project: { onError: (error) => errors.push(error) },
@@ -267,9 +268,9 @@ test("recovers a stopped queued Worker notice after a transient outbox snapshot 
 
   await wait(() => fx.isProjectQuiet(f.project), "recovered stopped queued Worker notice");
   assert.deepEqual(await outbox(harness), []);
-  assert.equal((await f.project.tickets.result(id, 1)).outcome, "stopped");
+  assert.equal((await f.project.tickets.results(id)).results[0]?.outcome, "stopped");
   assert.deepEqual(
-    (await deliveredReports(f.project)).map((part) => [part.run, part.status]),
+    (await deliveredReports(f.project)).map((part) => [part.dispatchNo, part.status]),
     [[1, "stopped"]],
   );
   assert.equal(errors.length, 1);
@@ -280,7 +281,7 @@ test("real storage failure during notice delivery closes harness without retryin
   const reports: string[] = [];
   const f = await fx.openTestProject({
     prefix: "eevee-worker-notice-storage-fail-",
-    projectId: "worker-notice-storage-fail",
+
     config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
     responses: fx.fauxResponses(responder()),
     project: {
@@ -357,8 +358,8 @@ test("real storage failure during notice delivery closes harness without retryin
   await wait(() => fx.isProjectQuiet(f.project), "reopened notice delivery");
   assert.deepEqual(await outbox(f.project.harness), []);
   assert.deepEqual(
-    (await deliveredReports(f.project)).map((part) => [part.run, part.status]),
-    [[started.run, "stopped"]],
+    (await deliveredReports(f.project)).map((part) => [part.dispatchNo, part.status]),
+    [[started.dispatchNo, "stopped"]],
   );
 });
 
@@ -366,7 +367,7 @@ test("closing a project while RouterFeed is waiting to retry shuts down promptly
   const errors: unknown[] = [];
   const f = await fx.openTestProject({
     prefix: "eevee-worker-notice-close-",
-    projectId: "worker-notice-close",
+
     config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
     responses: fx.fauxResponses(responder()),
     project: { onError: (error) => errors.push(error) },

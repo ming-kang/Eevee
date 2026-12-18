@@ -9,17 +9,18 @@ import {
 import {
   type AnswerQuestionRequest,
   type QuestionAnsweredNoticeData,
-  QuestionIdSchema,
+  QuestionId,
   type QuestionItem,
   type RouterQuestion,
-  validateWithSchema,
+  TicketId,
 } from "@eevee/protocol";
 import {
   cloneQuestionItem,
   cloneRouterQuestion,
+  lastSerialCounter,
+  nextSerialCounter,
   ProjectIndexDoc,
   type ProjectIndexState,
-  type QuestionId,
   RouterQuestionDoc,
   TicketDoc,
 } from "./docs.ts";
@@ -34,7 +35,7 @@ type QuestionMutationHost = DocumentReader & {
 };
 
 export type CreateRouterQuestionInput = {
-  readonly ticketId?: string;
+  readonly ticketId?: TicketId;
   readonly items: readonly QuestionItem[];
 };
 
@@ -62,13 +63,6 @@ export function questionSubject(item: RouterQuestion): string {
   return item.items.map((question) => question.question).join(" / ");
 }
 
-function ensureQuestionIndex(index: ProjectIndexState): void {
-  if (!Array.isArray(index.pendingQuestionIds)) index.pendingQuestionIds = [];
-  if (!Number.isSafeInteger(index.nextQuestionSeq) || index.nextQuestionSeq < 1) {
-    index.nextQuestionSeq = 1;
-  }
-}
-
 function removePendingQuestionId(
   index: { pendingQuestionIds: QuestionId[] },
   questionId: QuestionId,
@@ -92,15 +86,19 @@ function questionResolvedEvent(
 async function requireQuestionDocInTx(
   tx: Tx,
   index: ProjectIndexState,
-  questionId: string,
+  id: QuestionId,
 ): Promise<RouterQuestion> {
   if (
-    !validateWithSchema(QuestionIdSchema, questionId).ok ||
-    Number(questionId.slice(2)) >= index.nextQuestionSeq
+    !QuestionId.is(id) ||
+    QuestionId.number(id) > lastSerialCounter(index.lastQuestion, "Question")
   ) {
-    throw new ProjectError("question_not_found", `Unknown question ${questionId}`);
+    throw new ProjectError("question_not_found", `Unknown question ${id}`);
   }
-  return tx.doc(RouterQuestionDoc, questionId as QuestionId, null);
+  const doc = await tx.doc(RouterQuestionDoc, id, null);
+  if (doc.id !== id || doc.items.length === 0) {
+    throw new ProjectError("question_not_found", `Unknown question ${id}`);
+  }
+  return doc;
 }
 
 function sameAnswers(stored: readonly string[] | undefined, answers: readonly string[]): boolean {
@@ -116,7 +114,10 @@ export async function createRouterQuestion(
   input: CreateRouterQuestionInput,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<RouterQuestion> {
-  const ticketId = input.ticketId?.trim() || undefined;
+  const { ticketId } = input;
+  if (ticketId !== undefined && !TicketId.is(ticketId)) {
+    throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+  }
   if (input.items.length === 0) {
     throw new ProjectError("invalid_message", "A question requires at least one item.");
   }
@@ -150,17 +151,20 @@ export async function createRouterQuestion(
         throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
     }
     const index = await tx.doc(ProjectIndexDoc);
-    ensureQuestionIndex(index);
+    const serial = nextSerialCounter(index.lastQuestion, "Question");
+    const id = QuestionId.from(serial);
+    const doc = await tx.doc(RouterQuestionDoc, id, id);
+    if (doc.id !== id || doc.items.length > 0 || index.pendingQuestionIds.includes(id)) {
+      throw new ProjectError(
+        "invalid_action",
+        `Question ${id} already exists; refusing to overwrite it.`,
+      );
+    }
     const now = host.now?.() ?? Date.now();
-    const id = `q-${index.nextQuestionSeq}` as QuestionId;
-    index.nextQuestionSeq += 1;
+    index.lastQuestion = serial;
     index.pendingQuestionIds.push(id);
-    const doc = await tx.doc(RouterQuestionDoc, id, null);
-    doc.id = id;
     if (ticketId !== undefined) doc.ticketId = ticketId;
     doc.items = items;
-    delete doc.answers;
-    doc.status = "pending";
     doc.createdAt = now;
     doc.updatedAt = now;
     const item = cloneRouterQuestion(doc);
@@ -177,7 +181,6 @@ export async function createRouterQuestion(
 
 export async function pendingQuestionsInTx(tx: Tx) {
   const index = await tx.doc(ProjectIndexDoc);
-  ensureQuestionIndex(index);
   const items = await Promise.all(
     index.pendingQuestionIds.map((id) => tx.doc(RouterQuestionDoc, id, null)),
   );
@@ -186,7 +189,7 @@ export async function pendingQuestionsInTx(tx: Tx) {
 
 export async function invalidateTicketQuestionsInTx(
   tx: Tx,
-  ticketId: string,
+  ticketId: TicketId,
   now: number,
   scope: TicketNoticeScope,
 ): Promise<void> {
@@ -212,7 +215,7 @@ export async function invalidateTicketQuestionsInTx(
 
 export async function answerRouterQuestion(
   host: QuestionMutationHost,
-  questionId: QuestionId | string,
+  questionId: QuestionId,
   input: AnswerQuestionRequest,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<RouterQuestion> {
@@ -220,7 +223,6 @@ export async function answerRouterQuestion(
   if (router === undefined) throw new Error("Router conversation is unavailable");
   return host.commit(async (tx) => {
     const index = await tx.doc(ProjectIndexDoc);
-    ensureQuestionIndex(index);
     const doc = await requireQuestionDocInTx(tx, index, questionId);
     if (doc.status === "answered") {
       if (sameAnswers(doc.answers, input.answers)) return cloneRouterQuestion(doc);
@@ -263,12 +265,11 @@ export async function answerRouterQuestion(
 
 export async function withdrawRouterQuestion(
   host: QuestionMutationHost,
-  questionId: QuestionId | string,
+  questionId: QuestionId,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<RouterQuestion> {
   return host.commit(async (tx) => {
     const index = await tx.doc(ProjectIndexDoc);
-    ensureQuestionIndex(index);
     const doc = await requireQuestionDocInTx(tx, index, questionId);
     if (doc.status === "withdrawn") return cloneRouterQuestion(doc);
     if (doc.status === "answered") {

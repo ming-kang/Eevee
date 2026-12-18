@@ -17,28 +17,30 @@ import {
   type OutputReadOptions,
   type OutputSlice,
   observeConversationTask,
-  resolveTaskId,
   TaskLogUnavailableError,
   type TaskManager,
   type TaskStream,
 } from "@eevee/agent";
 import type {
+  BackgroundTaskId,
   ListProjectTasksQuery,
   ListTasksQuery,
   ProjectTaskItem,
   TaskCancelReason,
+  TicketId,
+  WorkerId,
 } from "@eevee/protocol";
 import { WorkQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { listStoredTickets, readStoredTicket, readTicketsById } from "./ticket-store.ts";
-import { requireWorker } from "./ticket-workers.ts";
+import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 
 export type TaskOwner =
   | { readonly kind: "router" }
   | {
       readonly kind: "ticket";
-      readonly ticketId: string;
-      readonly conversationId: number;
+      readonly ticketId: TicketId;
+      readonly workerId: WorkerId;
     };
 
 type ResolvedTask = {
@@ -54,14 +56,19 @@ async function resolveOwner(
 ): Promise<{ readonly label: string; readonly conversationId: ConversationId }> {
   if (owner.kind === "router") return { label: "Router", conversationId: ROOT_CONVERSATION_ID };
   const ticket = await readStoredTicket(reader, owner.ticketId, context);
-  const worker = requireWorker(ticket, owner.conversationId);
+  const worker = requireWorker(ticket, owner.workerId);
   return {
     label: `Ticket ${ticket.id}`,
-    conversationId: worker.conversationId as ConversationId,
+    conversationId: workerConversationId(worker.id),
   };
 }
 
-type TaskCommitSource = DocumentReader & Pick<Session, "observeCommits">;
+type TaskSessionReader = DocumentReader & Pick<Harness, "getTask">;
+type TaskCommitSource = TaskSessionReader & Pick<Session, "observeCommits">;
+type TaskKillSource = TaskSessionReader &
+  Pick<KillConversationTaskOperations, "commit" | "waitForTask"> & {
+    readonly abortTask: NonNullable<KillConversationTaskOperations["abortTask"]>;
+  };
 
 function filterAndLimitTasks<T extends BackgroundTaskRecord>(
   tasks: readonly T[],
@@ -86,24 +93,17 @@ function filterAndLimitTasks<T extends BackgroundTaskRecord>(
 }
 
 async function resolveTask(
-  reader: DocumentReader,
+  reader: TaskSessionReader,
   owner: TaskOwner,
-  taskId: string,
+  taskId: BackgroundTaskId,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<ResolvedTask> {
   const { label, conversationId } = await resolveOwner(reader, owner, context);
-  const tasks = await listConversationTasks(reader, conversationId, context);
-  const resolution = resolveTaskId(tasks, taskId);
-  if (resolution.kind === "not_found") {
+  const record = await getConversationTask(reader, conversationId, taskId, context);
+  if (!record) {
     throw new ProjectError("task_not_found", `Unknown task ${taskId} on ${label}`);
   }
-  if (resolution.kind === "ambiguous") {
-    throw new ProjectError(
-      "task_ambiguous",
-      `Ambiguous task id "${taskId}" on ${label}; matches: ${resolution.matches.map((m) => m.id).join(", ")}.`,
-    );
-  }
-  return { label, conversationId, record: resolution.record };
+  return { label, conversationId, record };
 }
 
 export async function listTasks(
@@ -122,7 +122,11 @@ export async function listTasks(
   return filterAndLimitTasks(tasks, options);
 }
 
-type ProjectTaskOwner = { conversationId: ConversationId; ticketId?: string };
+type ProjectTaskOwner = {
+  conversationId: ConversationId;
+  ticketId?: TicketId;
+  workerId?: WorkerId;
+};
 
 async function projectTaskOwners(
   reader: DocumentReader,
@@ -143,7 +147,11 @@ async function projectTaskOwners(
     if (status === "active" && !ticket.activeTasks) continue;
     for (const worker of ticket.workers) {
       if (status === "active" && !worker.activeTasks) continue;
-      owners.push({ conversationId: worker.conversationId as ConversationId, ticketId: ticket.id });
+      owners.push({
+        conversationId: workerConversationId(worker.id),
+        ticketId: ticket.id,
+        workerId: worker.id,
+      });
     }
   }
   return owners;
@@ -166,8 +174,8 @@ export async function listProjectTasks(
             : taskManager.overlayLastOutputAt(owner.conversationId, task);
         return {
           ...overlaid,
-          conversationId: owner.conversationId,
           ...(owner.ticketId === undefined ? {} : { ticketId: owner.ticketId }),
+          ...(owner.workerId === undefined ? {} : { workerId: owner.workerId }),
         };
       });
     }),
@@ -177,10 +185,10 @@ export async function listProjectTasks(
 }
 
 export async function readTaskOutput(
-  reader: DocumentReader,
+  reader: TaskSessionReader,
   taskManager: TaskManager,
   owner: TaskOwner,
-  taskId: string,
+  taskId: BackgroundTaskId,
   options?: OutputReadOptions,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<{ readonly task: BackgroundTaskRecord; readonly output: OutputSlice }> {
@@ -203,7 +211,7 @@ export async function subscribeTaskStream(
   source: TaskCommitSource,
   taskManager: TaskManager,
   owner: TaskOwner,
-  taskId: string,
+  taskId: BackgroundTaskId,
   options?: OutputReadOptions,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<TaskStream> {
@@ -225,7 +233,7 @@ export async function subscribeTaskStream(
   }
 }
 
-function killOperations(harness: Harness): KillConversationTaskOperations {
+function killOperations(harness: TaskKillSource): KillConversationTaskOperations {
   return {
     commit: (change, ctx) => harness.commit(change, ctx),
     snapshot: (token, convId, key, ctx) => harness.snapshot(token, convId, key, ctx),
@@ -236,10 +244,10 @@ function killOperations(harness: Harness): KillConversationTaskOperations {
 }
 
 export async function killTask(
-  harness: Harness,
+  harness: TaskKillSource,
   taskManager: TaskManager,
   owner: TaskOwner,
-  taskId: string,
+  taskId: BackgroundTaskId,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<BackgroundTaskRecord> {
   const { label, conversationId, record } = await resolveTask(harness, owner, taskId, context);

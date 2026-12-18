@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type Episode, type MemoryEvent, memoryDay } from "@eevee/core";
+import { TicketId } from "@eevee/protocol";
 import { openRouterIndex } from "../src/router-index.ts";
 import { withTempDir } from "./helpers.ts";
 
@@ -167,8 +168,8 @@ test("search merges raw events and chronological episodes newest first with one 
 test("search filters events by source, Ticket references, and half-open times", async () => {
   await withTempDir(async (dir) => {
     const index = openRouterIndex(join(dir, "router-index.sqlite"));
-    const ticketA = "tk-aaaaaaaa";
-    const ticketB = "tk-bbbbbbbb";
+    const ticketA = TicketId.from(1);
+    const ticketB = TicketId.from(2);
     const events = [
       event(0, 0, 100, `alpha references ${ticketA}`),
       event(1, 1, 200, "alpha known ticket", { source: "assistant", ticketId: ticketB }),

@@ -5,6 +5,7 @@ import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
 import { logOperation, type ModelSlots } from "@eevee/core";
 import type { McpTransportFactory } from "@eevee/mcp";
+import type { ProjectId } from "@eevee/protocol";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import { Engine, type OpenProjectStorage } from "./engine.ts";
 import { type EngineHttpServer, startEngineHttpServer } from "./http.ts";
@@ -38,8 +39,8 @@ export type StartForegroundEngineOptions = {
   readonly recoverProjects?: boolean;
   readonly onRecoveryError?: (error: unknown) => void;
   readonly onShutdown?: () => void;
-  readonly onReport?: (projectId: string, report: Report) => void;
-  readonly onPumpError?: (projectId: string, error: unknown) => void;
+  readonly onReport?: (projectId: ProjectId, report: Report) => void;
+  readonly onPumpError?: (projectId: ProjectId, error: unknown) => void;
 };
 
 export type ForegroundEngineHandle = {

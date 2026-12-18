@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { API_PREFIX } from "../packages/protocol/src/schemas/common.ts";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const nodeModulesDir = join(root, "node_modules");
@@ -142,7 +143,7 @@ function isProcessAlive(pid: number): boolean {
 function probeLoopbackHealth(port: number): Promise<{ readonly pid: number } | undefined> {
   return new Promise((resolvePromise) => {
     const req = httpGet(
-      { hostname: "127.0.0.1", port, path: "/api/health", timeout: 400 },
+      { hostname: "127.0.0.1", port, path: `${API_PREFIX}/health`, timeout: 400 },
       (res) => {
         if (res.statusCode !== 200) {
           res.resume();

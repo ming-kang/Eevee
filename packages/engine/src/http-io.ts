@@ -7,6 +7,7 @@ import { errorMessage } from "@eevee/agent";
 import type { OutputReadOptions } from "@eevee/core";
 import {
   type ApiError,
+  BackgroundTaskId,
   EntriesQuerySchema,
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
@@ -19,10 +20,9 @@ import {
   ProjectFileTreeQuerySchema,
   type ProjectHistoryCursors,
   ProjectHistoryCursorsSchema,
-  ProjectIdSchema,
+  ProjectId,
   parseWithSchema,
-  type QuestionId,
-  QuestionIdSchema,
+  QuestionId,
   ReadTaskQuerySchema,
   type ResolveProjectFileQuery,
   ResolveProjectFileQuerySchema,
@@ -32,12 +32,14 @@ import {
   TicketAcceptancesQuerySchema,
   type TicketEventsQuery,
   TicketEventsQuerySchema,
+  TicketId,
   type TicketMentionsQuery,
   TicketMentionsQuerySchema,
   type TicketResultsQuery,
   TicketResultsQuerySchema,
   TodayDateSchema,
   WindowQuerySchema,
+  WorkerId,
 } from "@eevee/protocol";
 import { isBlobId } from "./conversation-blobs.ts";
 import type { ListEntriesParams } from "./engine.ts";
@@ -239,6 +241,9 @@ export function parseListTasksQuery(url: URL) {
 }
 
 export function parseListProjectTasksQuery(url: URL) {
+  if (url.searchParams.getAll("ticketId").length > 1) {
+    throw new EngineError(400, "invalid_query", "Duplicate ticketId");
+  }
   return parseQueryWithSchema(url, ListProjectTasksQuerySchema, {
     ...TASK_LIST_FIELDS,
     ticketId: queryString,
@@ -395,36 +400,34 @@ function parseNonEmptySegment(raw: string, label: string): string {
 }
 
 type PathParams = {
-  readonly projectId: string;
+  readonly projectId: ProjectId;
   readonly workspace: string;
   readonly filePath: string;
   readonly date: string;
-  readonly ticketId: string;
-  readonly run: number;
-  readonly conversationId: number;
+  readonly ticketId: TicketId;
+  readonly workerId: WorkerId;
   readonly questionId: QuestionId;
   readonly providerId: string;
   readonly modelId: string;
   readonly sessionId: string;
   readonly serverName: string;
-  readonly taskId: string;
+  readonly taskId: BackgroundTaskId;
   readonly blobId: string;
 };
 
 const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => PathParams[K] } = {
-  projectId: (raw) => parseWithSchema(ProjectIdSchema, raw, "projectId"),
+  projectId: (raw) => parseWithSchema(ProjectId.schema, raw, "projectId"),
   workspace: (raw) => raw,
   filePath: (raw) => raw,
   date: (raw) => parseWithSchema(TodayDateSchema, raw, "date"),
-  ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
-  run: (raw) => parsePositiveInt(raw, "run"),
-  conversationId: (raw) => parsePositiveInt(raw, "conversationId"),
-  questionId: (raw) => parseWithSchema(QuestionIdSchema, raw, "questionId"),
+  ticketId: (raw) => parseWithSchema(TicketId.schema, raw, "ticketId"),
+  workerId: (raw) => parseWithSchema(WorkerId.schema, raw, "workerId"),
+  questionId: (raw) => parseWithSchema(QuestionId.schema, raw, "questionId"),
   providerId: (raw) => parseNonEmptySegment(raw, "providerId"),
   modelId: (raw) => parseNonEmptySegment(raw, "modelId"),
   sessionId: (raw) => parseNonEmptySegment(raw, "sessionId"),
   serverName: (raw) => parseNonEmptySegment(raw, "serverName"),
-  taskId: (raw) => parseNonEmptySegment(raw, "taskId"),
+  taskId: (raw) => parseWithSchema(BackgroundTaskId.schema, raw, "taskId"),
   blobId: (raw) => {
     if (!isBlobId(raw)) throw new EngineError(400, "invalid_request", "Invalid blob ID");
     return raw;

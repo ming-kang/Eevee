@@ -1,18 +1,22 @@
+import { API_PREFIX, ProjectId } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError } from "@eevee/protocol/client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatRunError } from "./run-feedback.ts";
 
-const deletedProjects = new Set<string>();
-const deletingProjects = new Set<string>();
-const workspaceRequests = new Map<string, Set<AbortController>>();
+const deletedProjects = new Set<ProjectId>();
+const deletingProjects = new Set<ProjectId>();
+const workspaceRequests = new Map<ProjectId, Set<AbortController>>();
 
 export const workspaceFetch: typeof fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input);
   const method = init?.method ?? (input instanceof Request ? input.method : "GET");
   const path = new URL(url, "http://workspace.invalid").pathname;
-  const encodedId = /^\/api\/projects\/([^/]+)\/files(?:\/|$)/.exec(path)?.[1];
+  const encodedId =
+    path.startsWith(API_PREFIX) &&
+    /^\/projects\/([^/]+)\/files(?:\/|$)/.exec(path.slice(API_PREFIX.length))?.[1];
   if (!encodedId || method.toUpperCase() !== "GET") return fetch(input, init);
   const projectId = decodeURIComponent(encodedId);
+  if (!ProjectId.is(projectId)) return fetch(input, init);
   const controller = new AbortController();
   if (deletedProjects.has(projectId) || deletingProjects.has(projectId)) controller.abort();
   const parent = init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -33,20 +37,20 @@ export const workspaceFetch: typeof fetch = async (input, init) => {
 
 export const api = createEeveeClient({ baseUrl: "", fetch: workspaceFetch });
 
-function abortWorkspaceRequests(projectId: string) {
+function abortWorkspaceRequests(projectId: ProjectId) {
   for (const request of workspaceRequests.get(projectId) ?? []) request.abort();
 }
 
-export function retireProject(projectId: string) {
+export function retireProject(projectId: ProjectId) {
   deletedProjects.add(projectId);
   abortWorkspaceRequests(projectId);
 }
 
-export function isRetiredProject(projectId: string) {
+export function isRetiredProject(projectId: ProjectId) {
   return deletedProjects.has(projectId);
 }
 
-export async function deleteProject(projectId: string) {
+export async function deleteProject(projectId: ProjectId) {
   deletingProjects.add(projectId);
   abortWorkspaceRequests(projectId);
   try {
@@ -133,7 +137,7 @@ export function invalidateModelCatalog() {
   invalidateQueryCache("settings");
 }
 
-export function invalidateWorkspaceFiles(projectId: string) {
+export function invalidateWorkspaceFiles(projectId: ProjectId) {
   invalidateQueryCache(`file-tree:${projectId}:`);
   invalidateQueryCache(`file-search:${projectId}:`);
   invalidateQueryCache(`quick-open:${projectId}:`);

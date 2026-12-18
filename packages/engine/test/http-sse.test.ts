@@ -8,9 +8,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
+import { API_PREFIX, type ProjectId } from "@eevee/protocol";
 import { ProjectBlobStore } from "../src/conversation-blobs.ts";
 import type { Engine } from "../src/engine.ts";
 import { createSseStreamHandlers, SSE_MAX_FRAME_BYTES } from "../src/http-sse.ts";
+import { TEST_PROJECT_ID } from "./helpers.ts";
 
 const passthroughBlobs = { project: <T>(value: T) => value };
 
@@ -104,7 +106,7 @@ test("a stalled conversation writer disconnects, stops its watch, and releases i
     },
   });
   try {
-    await handlers.handleRouterStream(req, res, "project", undefined);
+    await handlers.handleRouterStream(req, res, TEST_PROJECT_ID, undefined);
     assert.equal(res.destroyed, false);
     assert.equal(tracked, 1);
     queuedBytes = 4 * 1024 * 1024;
@@ -130,7 +132,7 @@ test("an oversized conversation snapshot emits a clean reset event instead of di
       }),
   });
   try {
-    await handlers.handleRouterStream(req, res, "project", undefined);
+    await handlers.handleRouterStream(req, res, TEST_PROJECT_ID, undefined);
     const output = frames.join("");
     assert.equal(res.destroyed, false);
     assert.doesNotMatch(output, /event: snapshot/);
@@ -147,7 +149,7 @@ test("an oversized multi-entry snapshot reopens a bounded window that fits the f
   const entry = (id: number) => ({ id, text: "y".repeat(512 * 1024) });
   const handlers = sseHandlers({
     conversationBlobs: () => passthroughBlobs,
-    watchRouter: async (_projectId: string, _context: unknown, window?: ConversationWindow) => {
+    watchRouter: async (_projectId: ProjectId, _context: unknown, window?: ConversationWindow) => {
       windows.push(window);
       const count = window?.min ?? 12;
       return idleWatch({
@@ -157,7 +159,7 @@ test("an oversized multi-entry snapshot reopens a bounded window that fits the f
     },
   });
   try {
-    await handlers.handleRouterStream(req, res, "project", undefined);
+    await handlers.handleRouterStream(req, res, TEST_PROJECT_ID, undefined);
     const snapshot = frames.find((frame) => frame.includes("\nevent: snapshot\n"));
     assert.ok(snapshot);
     assert.ok(Buffer.byteLength(snapshot) <= SSE_MAX_FRAME_BYTES);
@@ -175,7 +177,7 @@ test("large inline images stream as content-addressed blob references below the 
   bytes.writeBigUInt64BE(0x89504e470d0a1a0an);
   const data = bytes.toString("base64");
   const blobId = createHash("sha256").update(bytes).digest("hex");
-  const blobs = new ProjectBlobStore(dir, "demo");
+  const blobs = new ProjectBlobStore(dir, TEST_PROJECT_ID);
   const image = { type: "image", mimeType: "image/png", data };
   const value = {
     before: 0,
@@ -186,11 +188,13 @@ test("large inline images stream as content-addressed blob references below the 
     watchRouter: async () => idleWatch(value),
   });
   try {
-    await handlers.handleRouterStream(req, res, "demo", undefined);
+    await handlers.handleRouterStream(req, res, TEST_PROJECT_ID, undefined);
     const snapshot = frames.find((frame) => frame.includes("\nevent: snapshot\n"));
     assert.ok(snapshot);
     assert.ok(Buffer.byteLength(snapshot) < 64 * 1024);
-    assert.ok(snapshot.includes(`"blobUrl":"/api/projects/demo/blobs/${blobId}"`));
+    assert.ok(
+      snapshot.includes(`"blobUrl":"${API_PREFIX}/projects/${TEST_PROJECT_ID}/blobs/${blobId}"`),
+    );
     assert.equal(image.data, data);
     assert.deepEqual(await readFile(join(dir, "blobs", blobId)), bytes);
     const stored = await blobs.read(blobId);

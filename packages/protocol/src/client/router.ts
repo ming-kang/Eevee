@@ -1,3 +1,4 @@
+import type { ProjectId } from "../ids.ts";
 import { type OkResponse, OkResponseSchema } from "../schemas/common.ts";
 import {
   type CompactConversationRequest,
@@ -24,7 +25,7 @@ import type { HttpTransport } from "./transport.ts";
 export function createRouterClient(transport: HttpTransport) {
   return {
     listPromptTemplates(
-      projectId: string,
+      projectId: ProjectId,
       signal?: AbortSignal,
     ): Promise<ListPromptTemplatesResponse> {
       return transport.get(
@@ -34,7 +35,7 @@ export function createRouterClient(transport: HttpTransport) {
       );
     },
     sendRouterMessage(
-      projectId: string,
+      projectId: ProjectId,
       input: SendMessageRequest,
       signal?: AbortSignal,
     ): Promise<SendRouterMessageResponse> {
@@ -46,7 +47,7 @@ export function createRouterClient(transport: HttpTransport) {
       );
     },
 
-    pauseRouter(projectId: string, signal?: AbortSignal): Promise<OkResponse> {
+    pauseRouter(projectId: ProjectId, signal?: AbortSignal): Promise<OkResponse> {
       return transport.post(
         `/projects/${encodeURIComponent(projectId)}/router/pause`,
         OkResponseSchema,
@@ -55,7 +56,7 @@ export function createRouterClient(transport: HttpTransport) {
       );
     },
 
-    stopRouter(projectId: string, signal?: AbortSignal): Promise<RestoreRouterInputsResponse> {
+    stopRouter(projectId: ProjectId, signal?: AbortSignal): Promise<RestoreRouterInputsResponse> {
       return transport.post(
         `/projects/${encodeURIComponent(projectId)}/router/pause?restore=true`,
         RestoreRouterInputsResponseSchema,
@@ -65,7 +66,7 @@ export function createRouterClient(transport: HttpTransport) {
     },
 
     withdrawRouterInput(
-      projectId: string,
+      projectId: ProjectId,
       id: number,
       signal?: AbortSignal,
     ): Promise<RestoreRouterInputsResponse> {
@@ -77,7 +78,7 @@ export function createRouterClient(transport: HttpTransport) {
       );
     },
 
-    retryRouter(projectId: string, signal?: AbortSignal): Promise<OkResponse> {
+    retryRouter(projectId: ProjectId, signal?: AbortSignal): Promise<OkResponse> {
       return transport.post(
         `/projects/${encodeURIComponent(projectId)}/router/retry`,
         OkResponseSchema,
@@ -87,7 +88,7 @@ export function createRouterClient(transport: HttpTransport) {
     },
 
     compactRouter(
-      projectId: string,
+      projectId: ProjectId,
       input?: CompactConversationRequest,
       signal?: AbortSignal,
     ): Promise<CompactConversationResponse> {
@@ -99,7 +100,10 @@ export function createRouterClient(transport: HttpTransport) {
       );
     },
 
-    listRouterEntries(projectId: string, opts?: ListEntriesOptions): Promise<ListEntriesResponse> {
+    listRouterEntries(
+      projectId: ProjectId,
+      opts?: ListEntriesOptions,
+    ): Promise<ListEntriesResponse> {
       return listConversationEntries(
         transport,
         `/projects/${encodeURIComponent(projectId)}/router/entries`,
@@ -108,7 +112,7 @@ export function createRouterClient(transport: HttpTransport) {
     },
 
     streamRouter(
-      projectId: string,
+      projectId: ProjectId,
       opts?: StreamConversationOptions,
     ): AsyncGenerator<ConversationStreamEvent> {
       return streamConversationView(

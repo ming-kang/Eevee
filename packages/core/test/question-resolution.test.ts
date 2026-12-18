@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { parseNoticeData } from "@eevee/protocol";
+import { parseNoticeData, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import { ProjectIndexDoc, readRouterQuestion, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
 import { ProjectError } from "../src/errors.ts";
 import { EventsDoc } from "../src/events.ts";
@@ -54,7 +54,7 @@ async function resolvedEvents(harness: Harness) {
   return (await projectEvents(harness)).filter((event) => event.type === "question.resolved");
 }
 
-async function addTicket(harness: Harness, id: string) {
+async function addTicket(harness: Harness, id: TicketId) {
   await harness.commit(async (tx) => {
     const index = await tx.doc(TicketIndexDoc);
     if (!index.ids.includes(id)) index.ids.push(id);
@@ -72,7 +72,7 @@ async function addTicket(harness: Harness, id: string) {
       createdAt: 1,
       updatedAt: 1,
       revision: 1,
-      nextTodoSeq: 1,
+      lastTodo: 0,
     };
   }, BACKGROUND_CONTEXT);
 }
@@ -107,7 +107,7 @@ test("answering a question atomically updates its pending index, event and notic
   );
   assert.deepEqual(await readRouterQuestion(harness, first.id, BACKGROUND_CONTEXT), resolved);
   const index = await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT);
-  assert.equal(index?.nextQuestionSeq, 3);
+  assert.equal(index?.lastQuestion, 2);
   assert.deepEqual(index?.pendingQuestionIds, [second.id]);
 
   const created = (await projectEvents(harness)).filter(
@@ -180,16 +180,13 @@ test("unknown, malformed and miscounted answers fail without side effects", asyn
   const entriesBefore = (await rootEntries(harness)).length;
 
   await assert.rejects(
-    answerRouterQuestion(harness, "q-99", { answers: ["A"] }, BACKGROUND_CONTEXT),
+    answerRouterQuestion(harness, QuestionId.from(99), { answers: ["A"] }, BACKGROUND_CONTEXT),
     { code: "question_not_found" },
   );
-  await assert.rejects(withdrawRouterQuestion(harness, "q-99", BACKGROUND_CONTEXT), {
+  await assert.rejects(withdrawRouterQuestion(harness, QuestionId.from(99), BACKGROUND_CONTEXT), {
     code: "question_not_found",
   });
-  await assert.rejects(
-    answerRouterQuestion(harness, "inb-1", { answers: ["A", "B"] }, BACKGROUND_CONTEXT),
-    { code: "question_not_found" },
-  );
+  assert.throws(() => QuestionId.parse("inb-1"), TypeError);
   await assert.rejects(
     answerRouterQuestion(harness, question.id, { answers: ["One"] }, BACKGROUND_CONTEXT),
     { code: "invalid_answer" },
@@ -242,7 +239,7 @@ test("withdrawing a stale question records no user answer and sends no notice", 
 
 test("Ticket invalidation withdraws its questions instead of recording a user dismissal", async (t) => {
   const harness = await openHarness(t);
-  const ticketId = "tk-1234abcd";
+  const ticketId = TicketId.from(1);
   await addTicket(harness, ticketId);
   const question = await createRouterQuestion(
     harness,
@@ -251,7 +248,7 @@ test("Ticket invalidation withdraws its questions instead of recording a user di
   );
 
   await harness.commit(
-    (tx) => invalidateTicketQuestionsInTx(tx, ticketId, Date.now(), { conversationId: 9, run: 1 }),
+    (tx) => invalidateTicketQuestionsInTx(tx, ticketId, Date.now(), { workerId: WorkerId.from(9) }),
     BACKGROUND_CONTEXT,
   );
   assert.equal(
@@ -279,7 +276,7 @@ test("Ticket invalidation withdraws its questions instead of recording a user di
 
 test("deleting a Ticket withdraws its questions onto the project stream", async (t) => {
   const harness = await openHarness(t);
-  const ticketId = "tk-1234abcd";
+  const ticketId = TicketId.from(1);
   await addTicket(harness, ticketId);
   const question = await createRouterQuestion(
     harness,
@@ -308,7 +305,7 @@ test("deleting a Ticket withdraws its questions onto the project stream", async 
 
 test("creating a question validates its items and Ticket without side effects", async (t) => {
   const harness = await openHarness(t);
-  const ticketId = "tk-1234abcd";
+  const ticketId = TicketId.from(1);
   await addTicket(harness, ticketId);
   const eventsBefore = (await projectEvents(harness)).length;
 
@@ -338,15 +335,12 @@ test("creating a question validates its items and Ticket without side effects", 
   await assert.rejects(
     createRouterQuestion(
       harness,
-      { ticketId: "tk-missing", items: [{ question: "Port?" }] },
+      { ticketId: TicketId.from(99), items: [{ question: "Port?" }] },
       BACKGROUND_CONTEXT,
     ),
     { code: "ticket_not_found" },
   );
   assert.deepEqual((await pendingIndex(harness)) ?? [], []);
   assert.equal((await projectEvents(harness)).length, eventsBefore);
-  assert.equal(
-    (await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT))?.nextQuestionSeq ?? 1,
-    1,
-  );
+  assert.equal((await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT))?.lastQuestion ?? 0, 0);
 });

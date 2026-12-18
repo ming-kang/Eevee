@@ -3,6 +3,7 @@ import type { Schema, Static } from "@earendil-works/pi-schema";
 import type { TaskOwner } from "@eevee/core";
 import {
   AnswerQuestionRequestSchema,
+  API_PREFIX,
   BuiltinModelMatchRequestSchema,
   CompactConversationRequestSchema,
   CreateDirectoryRequestSchema,
@@ -22,6 +23,7 @@ import {
   PickDirectoryRequestSchema,
   PROTOCOL_VERSION,
   ProbeProviderRequestSchema,
+  type ProjectId,
   type ProjectMcpStateResponse,
   PutGlobalMcpConfigRequestSchema,
   PutMcpConfigRequestSchema,
@@ -136,7 +138,7 @@ function createScopedMcpRoutes<
     readonly upsertServer: Schema<TUpsertInput>;
     readonly upsertServerLabel: string;
   },
-  getHandle: (projectId?: string) => ScopedMcpHandle<TState, TPutInput, TUpsertInput>,
+  getHandle: (projectId?: ProjectId) => ScopedMcpHandle<TState, TPutInput, TUpsertInput>,
   streams: SseStreamHandlers,
 ): readonly Route[] {
   const mcpRoute = prefixedRoutes(prefix);
@@ -201,14 +203,12 @@ function createScopedMcpRoutes<
   ];
 }
 
-const TASK_PREFIXES = [
-  "/projects/:projectId/router/tasks",
-  "/projects/:projectId/tickets/:ticketId/workers/:conversationId/tasks",
-] as const;
+const WORKER_PATH = "/projects/:projectId/tickets/:ticketId/workers/:workerId";
+const TASK_PREFIXES = ["/projects/:projectId/router/tasks", `${WORKER_PATH}/tasks`] as const;
 
 function taskOwner(params: PathParamsFor<(typeof TASK_PREFIXES)[number]>): TaskOwner {
   return "ticketId" in params
-    ? { kind: "ticket", ticketId: params.ticketId, conversationId: params.conversationId }
+    ? { kind: "ticket", ticketId: params.ticketId, workerId: params.workerId }
     : { kind: "router" };
 }
 
@@ -557,7 +557,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         const fetchSite = req.headers["sec-fetch-site"];
         const crossSite =
           req.headers.origin === "null" || fetchSite === "cross-site" || fetchSite === "same-site";
-        const scope = `http://${req.headers.host}/api/projects/${encodeURIComponent(projectId)}/files/serve/${workspace}/${capability}/`;
+        const scope = `http://${req.headers.host}${API_PREFIX}/projects/${encodeURIComponent(projectId)}/files/serve/${workspace}/${capability}/`;
         await serveWorkspaceFile(
           res,
           workspaces,
@@ -606,7 +606,11 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         upsertServer: UpsertMcpServerRequestSchema,
         upsertServerLabel: "UpsertMcpServerRequest",
       },
-      (projectId) => engine.mcp(projectId ?? ""),
+      (projectId) => {
+        if (projectId === undefined)
+          throw new EngineError(400, "invalid_request", "Missing projectId");
+        return engine.mcp(projectId);
+      },
       streams,
     ),
   ];
@@ -754,11 +758,14 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         await projects.listTicketResults(params.projectId, params.ticketId, query),
       );
     }),
-    route("GET", "/projects/:projectId/tickets/:ticketId/results/:run", async ({ res, params }) => {
+    route("GET", "/projects/:projectId/workers/:workerId", async ({ res, params }) => {
+      sendJson(res, 200, await projects.getWorkerTicket(params.projectId, params.workerId));
+    }),
+    route("GET", `${WORKER_PATH}/result`, async ({ res, params }) => {
       sendJson(
         res,
         200,
-        await projects.getTicketResult(params.projectId, params.ticketId, params.run),
+        await projects.getTicketResult(params.projectId, params.ticketId, params.workerId),
       );
     }),
     route("POST", "/projects/:projectId/tickets/:ticketId/seen", async ({ res, params }) => {
@@ -789,39 +796,26 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
   ];
 
-  const runRoutes: readonly Route[] = [
-    route(
-      "GET",
-      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/entries",
-      async ({ res, url, params }) => {
-        const query = parseEntriesQuery(url);
-        sendJson(
-          res,
-          200,
-          await projects.listTicketEntries(
-            params.projectId,
-            params.ticketId,
-            params.conversationId,
-            query,
-          ),
-        );
-      },
-    ),
-    route(
-      "GET",
-      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/stream",
-      async ({ req, res, url, params }) => {
-        const window = parseWindowParams(url, req);
-        await streams.handleTicketStream(
-          req,
-          res,
-          params.projectId,
-          params.ticketId,
-          params.conversationId,
-          window,
-        );
-      },
-    ),
+  const workerRoutes: readonly Route[] = [
+    route("GET", `${WORKER_PATH}/entries`, async ({ res, url, params }) => {
+      const query = parseEntriesQuery(url);
+      sendJson(
+        res,
+        200,
+        await projects.listWorkerEntries(params.projectId, params.ticketId, params.workerId, query),
+      );
+    }),
+    route("GET", `${WORKER_PATH}/stream`, async ({ req, res, url, params }) => {
+      const window = parseWindowParams(url, req);
+      await streams.handleWorkerStream(
+        req,
+        res,
+        params.projectId,
+        params.ticketId,
+        params.workerId,
+        window,
+      );
+    }),
     ...TASK_PREFIXES.flatMap((prefix) => {
       const taskRoute = prefixedRoutes(prefix);
       return [
@@ -888,7 +882,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ...routerRoutes,
     ...todayRoutes,
     ...ticketRoutes,
-    ...runRoutes,
+    ...workerRoutes,
     ...questionRoutes,
   ];
 }

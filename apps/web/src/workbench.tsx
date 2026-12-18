@@ -1,9 +1,12 @@
-import type {
-  ProjectState,
-  ProjectSummary,
-  ReadinessReport,
-  ResolveProjectFileQuery,
-  WorkspaceFile,
+import {
+  formatEeveeRef,
+  type ProjectId,
+  type ProjectState,
+  type ProjectSummary,
+  type QuestionId,
+  type ReadinessReport,
+  type ResolveProjectFileQuery,
+  type WorkspaceFile,
 } from "@eevee/protocol";
 import { CalendarDays, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import {
@@ -27,7 +30,12 @@ import {
   parseDocumentTabs,
   pruneDocumentTabs,
 } from "./document-tabs.ts";
-import { type EeveeFileRef, eeveeFileToQuoteAnchor } from "./eevee-links.ts";
+import {
+  type BoardRef,
+  type EeveeFileRef,
+  eeveeFileToQuoteAnchor,
+  resolveBoardRef,
+} from "./eevee-links.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import {
   type Command,
@@ -92,6 +100,7 @@ export function Workbench({
   projects,
   activity,
   select,
+  initialSelection,
   edit,
   create,
   settings,
@@ -103,8 +112,9 @@ export function Workbench({
   project: ProjectSummary;
   projects: ProjectSummary[];
   activity: ProjectActivity;
-  select: (id: string) => void;
-  edit: (id?: string) => void;
+  select: (id: ProjectId, selection?: BoardSelection) => void;
+  initialSelection?: BoardSelection;
+  edit: (id?: ProjectId) => void;
   create: () => void;
   settings: (section?: SettingsSection) => void;
   report?: ReadinessReport;
@@ -114,7 +124,7 @@ export function Workbench({
 }) {
   const { t } = useI18n();
   const [messageFocus, setMessageFocus] = useState<MessageFocus>();
-  const [questionFocus, setQuestionFocus] = useState<{ id: string }>();
+  const [questionFocus, setQuestionFocus] = useState<{ id: QuestionId }>();
   const [documents, setDocuments] = useState(() =>
     parseDocumentTabs(readStorage(documentTabsKey(project.id))),
   );
@@ -285,7 +295,7 @@ export function Workbench({
   );
 
   const openQuestion = useCallback(
-    (id: string) => {
+    (id: QuestionId) => {
       showRouter();
       setMessageFocus(undefined);
       setQuestionFocus({ id });
@@ -367,6 +377,39 @@ export function Workbench({
     [tickets, applyBoardSelection, pending, ensureTicket],
   );
 
+  const incoming = useRef<(() => boolean) | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (initialSelection) incoming.current = pending();
+    return () => {
+      pending();
+    };
+  }, [pending, initialSelection]);
+  useEffect(() => {
+    if (!loaded || removed || !initialSelection || !incoming.current?.()) return;
+    incoming.current = undefined;
+    openBoardItem(initialSelection);
+  }, [loaded, removed, initialSelection, openBoardItem]);
+
+  const openBoardRef = useCallback(
+    (ref: BoardRef) => {
+      const current = pending();
+      const unavailable = () => {
+        if (current()) showToast("Quoted source is unavailable", formatEeveeRef(ref));
+      };
+      if (ref.projectId && !projects.some((p) => p.id === ref.projectId)) return unavailable();
+      void resolveBoardRef(ref, project.id, api.getWorkerTicket)
+        .then(async ({ projectId, selection }) => {
+          if (!current()) return;
+          if (projectId === project.id) return openBoardItem(selection);
+          const { ticket } = await api.getTicket(projectId, selection.id);
+          if (ticket.id !== selection.id) return unavailable();
+          if (current()) select(projectId, selection);
+        })
+        .catch(unavailable);
+    },
+    [pending, projects, project.id, openBoardItem, select],
+  );
+
   useEffect(() => {
     if (!loaded || removed || !selection) return;
     if (tickets.some((ticket) => ticket.id === selection.id)) return;
@@ -446,6 +489,7 @@ export function Workbench({
       void resolveSource(anchor, {
         tickets,
         resolveTicket: ensureTicket,
+        resolveWorker: (workerId) => api.getWorkerTicket(project.id, workerId),
         excerpt,
         deliveredAt,
         resolveFile: resolveProjectFile,
@@ -485,6 +529,7 @@ export function Workbench({
     },
     [
       resolveProjectFile,
+      project.id,
       tickets,
       ensureTicket,
       pending,
@@ -689,11 +734,11 @@ export function Workbench({
       projectId: project.id,
       workspaces: project.workspaces,
       tickets: ticketIndex,
-      openBoardItem,
+      openBoardRef,
       openFileRef,
       resolveFile: resolveProjectFile,
     }),
-    [project.id, project.workspaces, ticketIndex, openBoardItem, openFileRef, resolveProjectFile],
+    [project.id, project.workspaces, ticketIndex, openBoardRef, openFileRef, resolveProjectFile],
   );
 
   return (

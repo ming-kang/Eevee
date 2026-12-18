@@ -46,7 +46,7 @@ export function readTicketSection(
           workerProgress
             .map(
               (item) =>
-                `Worker ${item.conversationId} · ${item.title}\n${item.progress ?? "In progress"}`,
+                `Worker ${item.workerId} · ${item.title}\n${item.progress ?? "In progress"}`,
             )
             .join("\n\n") || "No active Workers.",
           { workerProgress },

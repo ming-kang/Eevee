@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { withdrawRouterQuestion } from "@eevee/core";
-import type { QuestionId } from "@eevee/protocol";
+import {
+  API_PREFIX,
+  ApiErrorSchema,
+  parseWithSchema,
+  QuestionId,
+  type TicketId,
+} from "@eevee/protocol";
 import { EngineError } from "../src/engine-error.ts";
 import { SSE_MAX_FRAME_BYTES } from "../src/http-sse.ts";
-import { apiError, createRouterWork, withTestEngine } from "./helpers.ts";
+import { apiError, createRouterWork, TEST_PROJECT_ID, withTestEngine } from "./helpers.ts";
 
 test("bounded project snapshot paginates all older tickets and today pages via getProjectHistory", async () => {
   await withTestEngine(async ({ client, engine, dir }) => {
@@ -13,7 +19,7 @@ test("bounded project snapshot paginates all older tickets and today pages via g
       .id;
     const work = await createRouterWork(engine, projectId);
 
-    const createdIds: string[] = [];
+    const createdIds: TicketId[] = [];
     for (let i = 1; i <= 70; i += 1) {
       const ticket = await work.create({ title: `Ticket ${i}` });
       createdIds.push(ticket.id);
@@ -60,7 +66,7 @@ test("bounded project snapshot paginates all older tickets and today pages via g
 });
 
 test("getQuestion returns full question preview and rejects unknown or malformed ids", async () => {
-  await withTestEngine(async ({ client, engine, dir }) => {
+  await withTestEngine(async ({ client, engine, dir, url }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "Questions" }))
       .project.id;
     const handle = await engine.openProject(projectId);
@@ -94,15 +100,16 @@ test("getQuestion returns full question preview and rejects unknown or malformed
     assert.equal(fetched.item.items[0]?.options?.[0]?.preview, preview);
 
     await assert.rejects(
-      client.getQuestion(projectId, "q-999"),
+      client.getQuestion(projectId, QuestionId.from(999)),
       apiError(404, "question_not_found"),
     );
-    await assert.rejects(
-      client.getQuestion(projectId, "not-a-question"),
-      apiError(400, "invalid_request"),
+    const invalid = await fetch(
+      `${url}${API_PREFIX}/projects/${projectId}/questions/not-a-question`,
     );
+    assert.equal(invalid.status, 400);
+    assert.equal(parseWithSchema(ApiErrorSchema, await invalid.json()).code, "invalid_request");
     await assert.rejects(
-      client.getQuestion("missing-project", created.id),
+      client.getQuestion(TEST_PROJECT_ID, created.id),
       apiError(404, "project_not_found"),
     );
   });
@@ -136,7 +143,7 @@ test("project history rejects empty requests, unknown or duplicate keys, and inv
     ];
 
     for (const query of invalidQueries) {
-      const response = await fetch(`${url}/api/projects/${projectId}/history${query}`);
+      const response = await fetch(`${url}${API_PREFIX}/projects/${projectId}/history${query}`);
       assert.equal(response.status, 400, `expected 400 for query "${query}"`);
       const body = (await response.json()) as { code?: string };
       assert.equal(body.code, "invalid_query", `expected invalid_query for query "${query}"`);
@@ -151,7 +158,7 @@ test("project history rejects empty requests, unknown or duplicate keys, and inv
     assert.deepEqual(validLeap.today, []);
 
     await assert.rejects(
-      client.getProjectHistory("missing-project", { tickets: 1 }),
+      client.getProjectHistory(TEST_PROJECT_ID, { tickets: 1 }),
       apiError(404, "project_not_found"),
     );
   });

@@ -1,5 +1,11 @@
-import type { TicketSummary as Ticket, TicketWorkerProgress } from "@eevee/protocol";
-import { parseEeveeRef } from "./eevee-links.ts";
+import type {
+  TicketSummary as Ticket,
+  TicketAcceptance,
+  TicketId,
+  TicketWorkerProgress,
+  TodoId,
+  WorkerId,
+} from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 import type { TimelineTarget } from "./project-events-core.ts";
 import type { MessageFocus } from "./quote.ts";
@@ -9,15 +15,25 @@ export type TicketPanel = TimelineTarget | ReportTranscript;
 
 export type BoardSelection = {
   kind: "ticket";
-  id: string;
+  id: TicketId;
   section?: "requirements" | "reports" | "history" | "workers" | "timeline" | "mentions";
-  resultFocus?: { run: number };
-  delivery?: { revision: number; artifactId?: string };
-  todoId?: string;
+  resultFocus?: { workerId: WorkerId; view: "report" | "result" };
+  delivery?: { revision: number; item?: number };
+  todoId?: TodoId;
   messageFocus?: MessageFocus;
   panel?: TicketPanel;
   services?: true;
 };
+
+export function deliveryItems(record: TicketAcceptance) {
+  return (
+    record.artifacts?.map((artifact, index) => ({
+      artifact,
+      revision: record.revision,
+      item: index + 1,
+    })) ?? []
+  );
+}
 
 const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["running", "stopping"]);
 
@@ -39,11 +55,6 @@ export function workerStatusLabel(worker: {
   if (worker.status === "running" && worker.phase)
     return worker.phase === "queued" ? "queued" : "Waiting for Router";
   return TICKET_STATUS_LABELS[worker.status];
-}
-
-export function ticketLink(href: string): BoardSelection | undefined {
-  const ref = parseEeveeRef(href);
-  return ref?.kind === "ticket" ? ref.selection : undefined;
 }
 
 export function resolveBoardSelection(selection: BoardSelection, tickets: Ticket[]) {

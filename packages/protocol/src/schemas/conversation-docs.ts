@@ -14,13 +14,14 @@ import {
   unknown,
 } from "@earendil-works/pi-schema";
 import {
-  QuestionIdSchema,
+  QuestionId,
   RunOutcomeSchema,
   ThinkingLevelSchema,
-  TicketIdSchema,
+  TicketId,
   type UsageStatePayload,
   UsageStateSchema,
   validateWithSchema,
+  WorkerId,
 } from "./common.ts";
 
 const TextContentBlockSchema = obj(
@@ -229,12 +230,12 @@ type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 
 const TicketReportNoticeDataSchema = obj({
   body: str(),
-  ticketId: TicketIdSchema,
-  run: int({ minimum: 1 }),
+  ticketId: TicketId.schema,
+  dispatchNo: int({ minimum: 1 }),
   status: RunOutcomeSchema,
   specVersion: opt(int({ minimum: 1 })),
   currentSpecVersion: opt(int({ minimum: 1 })),
-  conversationId: int({ minimum: 1 }),
+  workerId: WorkerId.schema,
   answerEntryId: opt(int({ minimum: 1 })),
   title: str(),
   editedPaths: arr(str()),
@@ -243,8 +244,8 @@ export type TicketReportNoticeData = Static<typeof TicketReportNoticeDataSchema>
 
 const QuestionAnsweredNoticeDataSchema = obj({
   type: lit("question_answered"),
-  questionId: QuestionIdSchema,
-  ticketId: opt(TicketIdSchema),
+  questionId: QuestionId.schema,
+  ticketId: opt(TicketId.schema),
   questions: arr(str(), { minItems: 1 }),
   answers: arr(str(), { minItems: 1 }),
 });
@@ -257,9 +258,9 @@ const NoticeDataSchema = union([
   obj({
     type: lit("ticket_message"),
     body: str(),
-    ticketId: TicketIdSchema,
-    conversationId: int({ minimum: 1 }),
-    run: int({ minimum: 1 }),
+    ticketId: TicketId.schema,
+    workerId: WorkerId.schema,
+    dispatchNo: int({ minimum: 1 }),
   }),
   obj({ type: lit("ticket_reports"), reports: arr(TicketReportNoticeDataSchema, { minItems: 1 }) }),
   QuestionAnsweredNoticeDataSchema,

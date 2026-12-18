@@ -8,6 +8,7 @@ import {
   removeStoragePrefix,
   writeStorage,
 } from "./storage.ts";
+import { projectA, projectB } from "./test-projects.ts";
 import { clearProjectDrafts, getDraftStore } from "./use-draft.ts";
 import {
   clearProjectWorkedFolds,
@@ -103,11 +104,11 @@ test("clearProjectWorkedFolds clears only the deleted project's folds from cache
       },
     },
     () => {
-      const deleted = JSON.stringify(["alpha", "router", "w1"]);
-      const sibling = JSON.stringify(["alpha-2", "router", "w1"]);
+      const deleted = JSON.stringify([projectA, "router", "w1"]);
+      const sibling = JSON.stringify([projectB, "router", "w1"]);
       storeWorkedFold(deleted, true);
       storeWorkedFold(sibling, false);
-      clearProjectWorkedFolds("alpha");
+      clearProjectWorkedFolds(projectA);
       assert.equal(workedFold(deleted), undefined);
       assert.equal(workedFold(sibling), false);
       assert.deepEqual(JSON.parse(values.get("eevee:worked-folds") ?? "[]"), [[sibling, false]]);
@@ -116,8 +117,8 @@ test("clearProjectWorkedFolds clears only the deleted project's folds from cache
 });
 
 test("project cleanup discards Router attachments from storage and open drafts without touching a sibling", () => {
-  const key = routerDraftKey("drafts");
-  const sibling = routerDraftKey("drafts-2");
+  const key = routerDraftKey(projectA);
+  const sibling = routerDraftKey(projectB);
   const saved = JSON.stringify({
     text: "unsent",
     attachments: [{ kind: "inline", mimeType: "image/png", data: "AQID" }],
@@ -140,7 +141,7 @@ test("project cleanup discards Router attachments from storage and open drafts w
     () => {
       const draft = getDraftStore(key);
       assert.equal(draft.snapshot().draft.attachments.length, 1);
-      clearProjectDrafts("drafts");
+      clearProjectDrafts(projectA);
       assert.deepEqual([...entries.keys()], [sibling]);
       assert.equal(draft.snapshot().draft.attachments.length, 0);
     },

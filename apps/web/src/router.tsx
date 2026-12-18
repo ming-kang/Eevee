@@ -1,8 +1,11 @@
 import {
+  type BackgroundTaskId,
   type ConversationViewPayload,
   isClosedTicket,
+  type ProjectId,
   type ProjectSummary,
   parseConversationView,
+  type QuestionId,
   type QueuedConversationInput,
   type RestoreRouterInputsResponse,
   type RouterQuestion,
@@ -136,7 +139,7 @@ const RouterComposer = memo(function RouterComposer({
   openModels,
   openQuoteAnchor,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   tickets: Ticket[];
   queued: readonly QueuedConversationInput[];
   queueBusy: boolean;
@@ -352,12 +355,12 @@ export const Router = memo(function Router({
   running: boolean;
   failed: boolean;
   questions: readonly RouterQuestion[];
-  questionFocus?: { id: string };
+  questionFocus?: { id: QuestionId };
   pendingQuestionCount?: number;
   questionsHistory?: ProjectHistoryLoader;
-  ensureQuestion?: (id: string, opts?: { readonly force?: boolean }) => void;
-  questionStatus?: ReadonlyMap<string, QuestionLoadState>;
-  openQuestion: (id: string) => void;
+  ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
+  questionStatus?: ReadonlyMap<QuestionId, QuestionLoadState>;
+  openQuestion: (id: QuestionId) => void;
   messageFocus?: MessageFocus;
   quote: Quote;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
@@ -449,9 +452,9 @@ export const Router = memo(function Router({
     }),
     [busy, running, parsed.live.busy, run, projectId],
   );
-  const [taskFocus, setTaskFocus] = useState<{ taskId: string; at: number }>();
+  const [taskFocus, setTaskFocus] = useState<{ taskId: BackgroundTaskId; at: number }>();
   const openRouterTask = useCallback(
-    (taskId: string) => setTaskFocus({ taskId, at: Date.now() }),
+    (taskId: BackgroundTaskId) => setTaskFocus({ taskId, at: Date.now() }),
     [],
   );
   const pending = questions.filter((item) => item.status === "pending");

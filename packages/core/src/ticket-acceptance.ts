@@ -1,12 +1,12 @@
-import { createHash } from "node:crypto";
 import type { Tx } from "@earendil-works/pi-durable";
 import {
   type CompleteTicketRequest,
-  formatReportId,
+  deepEqualJson,
   isClosedTicket,
   type TicketAcceptance,
   type TicketAcceptanceInput,
   type TicketArtifact,
+  type WorkerId,
 } from "@eevee/protocol";
 import type { StoredTicket } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -35,10 +35,10 @@ function artifactsOf(
   files: DeliveredFiles,
 ): TicketArtifact[] | undefined {
   if (!input.artifacts?.length) return;
-  const ids = new Set<string>();
-  const reports = new Set(input.runs.map(formatReportId));
+  const seen: TicketArtifact[] = [];
+  const reports = new Set<WorkerId>(input.reportWorkers);
   return input.artifacts.map(({ path: given, ...item }) => {
-    if (item.reportId && !reports.has(item.reportId))
+    if (item.workerId && !reports.has(item.workerId))
       throw new ProjectError("invalid_message", "Link findings only to cited evidence.");
     if (item.line && !given)
       throw new ProjectError("invalid_message", "A line number needs a workspace file.");
@@ -47,23 +47,18 @@ function artifactsOf(
     const file = given === undefined ? undefined : files.get(given);
     if (given !== undefined && !file)
       throw new ProjectError("invalid_message", `Delivered file ${given} was not checked.`);
-    const id = createHash("sha256")
-      .update(
-        JSON.stringify([
-          item.title,
-          item.detail,
-          file?.path,
-          item.line,
-          item.href,
-          item.reportId,
-          file?.workspace,
-        ]),
-      )
-      .digest("hex")
-      .slice(0, 16);
-    if (ids.has(id)) throw new ProjectError("invalid_message", "Duplicate delivery item.");
-    ids.add(id);
-    return { ...item, ...(file && { path: file.path, workspace: file.workspace }), id };
+    const artifact: TicketArtifact = {
+      title: item.title,
+      ...(item.detail !== undefined && { detail: item.detail }),
+      ...(file && { path: file.path, workspace: file.workspace }),
+      ...(item.line !== undefined && { line: item.line }),
+      ...(item.href !== undefined && { href: item.href }),
+      ...(item.workerId !== undefined && { workerId: item.workerId }),
+    };
+    if (seen.some((other) => deepEqualJson(other, artifact)))
+      throw new ProjectError("invalid_message", "Duplicate delivery item.");
+    seen.push(artifact);
+    return artifact;
   });
 }
 
@@ -80,13 +75,10 @@ export function isCompletionReplay(
   const saved = ticket.acceptance;
   if (!saved) return false;
   return (
-    saved.artifacts?.map((item) => item.id).join() ===
-      artifactsOf(acceptance, files)
-        ?.map((item) => item.id)
-        .join() &&
+    deepEqualJson(saved.artifacts ?? [], artifactsOf(acceptance, files) ?? []) &&
     saved.conclusion === (acceptance.conclusion?.trim() || undefined) &&
-    saved.runs.length === acceptance.runs.length &&
-    saved.runs.every((run, i) => run === acceptance.runs[i])
+    saved.reportWorkers.length === acceptance.reportWorkers.length &&
+    saved.reportWorkers.every((workerId, i) => workerId === acceptance.reportWorkers[i])
   );
 }
 
@@ -95,27 +87,38 @@ async function verifyEvidence(
   ticket: StoredTicket,
   input: TicketAcceptanceInput,
 ): Promise<void> {
-  const { runs, rechecked } = input;
-  if (new Set(runs).size !== runs.length)
+  const { reportWorkers, rechecked } = input;
+  if (new Set(reportWorkers).size !== reportWorkers.length)
     throw new ProjectError("invalid_message", "A report can be cited only once.");
-  if (!runs.some((run) => run > (ticket.closedThrough ?? 0)))
-    throw new ProjectError("invalid_message", "Include a new delivery since reopening the Ticket.");
-  for (const run of runs) {
-    const id = formatReportId(run);
-    const result = await ticketResultInTx(tx, ticket.id, run);
-    if (result?.outcome !== "review")
+  const cited = reportWorkers.map((workerId) => {
+    const worker = ticket.workers.find((item) => item.id === workerId);
+    if (!worker)
       throw new ProjectError(
         "invalid_message",
-        `${id} is not a delivery on ${ticket.id}. Cite a successful review report.`,
+        `${workerId} is not a Worker on ${ticket.id}. Cite a Worker of this Ticket.`,
+      );
+    return { workerId, dispatchNo: worker.dispatchNo };
+  });
+  if (!cited.some((item) => item.dispatchNo > (ticket.closedThrough ?? 0)))
+    throw new ProjectError("invalid_message", "Include a new delivery since reopening the Ticket.");
+  for (const { workerId } of cited) {
+    const result = await ticketResultInTx(tx, ticket.id, workerId);
+    if (result?.workerId !== workerId || result.outcome !== "review")
+      throw new ProjectError(
+        "invalid_message",
+        `${workerId} is not a delivery on ${ticket.id}. Cite a successful review report.`,
       );
     if (result.accepted !== true)
-      throw new ProjectError("invalid_message", `${id} has not been approved by the Router.`);
-    if (!result.text || result.specVersion === undefined)
-      throw new ProjectError("invalid_message", `The original report for ${id} is unavailable.`);
+      throw new ProjectError("invalid_message", `${workerId} has not been approved by the Router.`);
+    if (!result.entryRef || !result.text || result.specVersion === undefined)
+      throw new ProjectError(
+        "invalid_message",
+        `The original report for ${workerId} is unavailable.`,
+      );
     if (result.specVersion !== ticket.specVersion && !rechecked)
       throw new ProjectError(
         "invalid_message",
-        `${id} used spec v${result.specVersion}. Recheck against v${ticket.specVersion} before setting rechecked=true.`,
+        `${workerId} used spec v${result.specVersion}. Recheck against v${ticket.specVersion} before setting rechecked=true.`,
       );
   }
 }
@@ -143,14 +146,14 @@ export async function completeTicketInTx(
     by: "router",
     at: now,
     specVersion: ticket.specVersion,
-    runs: [...input.acceptance.runs],
+    reportWorkers: [...input.acceptance.reportWorkers],
     ...(conclusion && { conclusion }),
     ...(artifacts && { artifacts }),
   };
   history.acceptances.push(acceptance);
   ticket.acceptance = {
     ...acceptance,
-    runs: [...acceptance.runs],
+    reportWorkers: [...acceptance.reportWorkers],
     ...(artifacts && { artifacts: artifacts.map((item) => ({ ...item })) }),
   };
   await setTicketStatus(tx, ticket, "done");

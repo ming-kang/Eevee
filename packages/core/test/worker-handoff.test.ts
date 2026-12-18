@@ -29,14 +29,14 @@ test("successful Code Mode writes reach both the Worker report and the handoff",
   });
   t.after(() => fixture.close());
   const { project } = fixture;
-  const { id, conversationId } = await startTicket(project, {
+  const { id, workerId } = await startTicket(project, {
     title: "Layout",
     prompt: "Write the layout notes",
   });
   await waitFor(() => isProjectQuiet(project), "Worker report");
-  assert.deepEqual((await project.tickets.result(id, 1)).editedPaths, ["layout.md"]);
-  assert.equal(await compactTicketWorker(project, conversationId), true);
-  const { items } = await project.tickets.entries(id, conversationId, { order: "ascending" }, 50);
+  assert.deepEqual((await project.tickets.result(id, workerId)).editedPaths, ["layout.md"]);
+  assert.equal(await compactTicketWorker(project, workerId), true);
+  const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 50);
   const checkpoint = items.find((entry) => CompactionEntry.is(entry));
   assert.match(
     checkpoint?.model?.map(messageText).join("") ?? "",
@@ -90,7 +90,7 @@ for (const native of [false, true]) {
       title: "Small screen",
       body: "Keep the list visible.",
     });
-    const { conversationId } = await routerSendTicket(
+    const { workerId } = await routerSendTicket(
       project,
       id,
       { kind: "start", title: "Small screen" },
@@ -100,9 +100,9 @@ for (const native of [false, true]) {
     const cachedTokens = async () =>
       Object.values((await project.usage()).models).reduce((n, model) => n + model.cacheRead, 0);
     const before = await cachedTokens();
-    assert.equal(await compactTicketWorker(project, conversationId), true);
+    assert.equal(await compactTicketWorker(project, workerId), true);
     assert.ok((await cachedTokens()) > before, "count the truncated cache hit even after fallback");
-    await routerSendTicket(project, id, { kind: "send", conversationId }, "Continue here");
+    await routerSendTicket(project, id, { kind: "send", workerId }, "Continue here");
     await waitFor(() => isProjectQuiet(project), "Worker report after reply");
     assert.match(resumed, /<ticket title="Small screen">\nKeep the list visible\./);
     assert.match(resumed, /<directions>\n\[Router\]\nOnly edit documentation\.\n<\/directions>/);
@@ -111,12 +111,12 @@ for (const native of [false, true]) {
     assert.match(resumed, /<modified-files>\nnotes\.md\n<\/modified-files>/);
     assert.equal(resumed.split("Only edit documentation.").length, 2);
     assert.deepEqual(attempts, native ? ["cached", "short", "native"] : ["cached", "short"]);
-    const { items } = await project.tickets.entries(id, conversationId, { order: "ascending" }, 50);
+    const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 50);
     const summary = items.find((entry) => CompactionEntry.is(entry));
     assert.ok(summary);
     if (!native) assert.match(JSON.stringify(summary.model), /Only edit documentation\./);
-    assert.equal(await compactTicketWorker(project, conversationId), true);
-    const history = await project.tickets.entries(id, conversationId, { order: "descending" }, 50);
+    assert.equal(await compactTicketWorker(project, workerId), true);
+    const history = await project.tickets.entries(id, workerId, { order: "descending" }, 50);
     const next = history.items.find((entry) => CompactionEntry.is(entry));
     const handoff = next?.model?.map(messageText).join("") ?? "";
     assert.match(handoff, /Follow-up handoff\./);

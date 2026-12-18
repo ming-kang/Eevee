@@ -1,9 +1,12 @@
 import {
-  formatReportId,
+  formatEeveeRef,
   isClosedTicket,
+  type ProjectId,
+  type QuestionId,
   type RouterQuestion,
   type Ticket,
   type TicketSummary,
+  type TodoId,
 } from "@eevee/protocol";
 import {
   ArrowLeft,
@@ -38,17 +41,17 @@ import { TicketStopDialog, TicketTasks } from "./ticket-tasks.tsx";
 import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
-import { ConfirmDialog, ErrorLine } from "./ui.tsx";
+import { ConfirmDialog, CopyButton, ErrorLine } from "./ui.tsx";
 import { TicketSession } from "./worker-site.tsx";
 import { ticketProgressRows, ticketStopRequest, workerDisplayName } from "./worker-targets.ts";
 
 type BoardDetailProps = {
-  projectId: string;
+  projectId: ProjectId;
   ticket: TicketSummary;
   selection: BoardSelection;
   navigate: (next?: BoardSelection) => void;
   questions: readonly RouterQuestion[];
-  openQuestion: (id: string) => void;
+  openQuestion: (id: QuestionId) => void;
   openSource: DeliveryActions["openSource"];
   quote: Quote;
   continueWork: (item: Annotation) => void;
@@ -69,7 +72,7 @@ const sections = {
   mentions: "Related conversations",
 } as const;
 
-function ticketSource(ticket: Ticket, todoId?: string): QuoteAnchor {
+function ticketSource(ticket: Ticket, todoId?: TodoId): QuoteAnchor {
   return {
     kind: "ticket",
     ticketId: ticket.id,
@@ -86,7 +89,7 @@ function TicketRequirements({
 }: {
   ticket: Ticket;
   quote: Quote;
-  todoId?: string;
+  todoId?: TodoId;
 }) {
   const { t } = useI18n();
   const { completed, total } = ticketTodoProgress(ticket);
@@ -143,7 +146,7 @@ function TicketRequirements({
   );
 }
 
-function useTicketDetail(projectId: string, summary: TicketSummary) {
+function useTicketDetail(projectId: ProjectId, summary: TicketSummary) {
   const load = useCallback(
     async (signal: AbortSignal) => (await api.getTicket(projectId, summary.id, signal)).ticket,
     [projectId, summary.id],
@@ -166,7 +169,7 @@ function TicketControls({
   close,
 }: {
   ticket: Ticket;
-  projectId: string;
+  projectId: ProjectId;
   close: () => void;
 }) {
   const { t } = useI18n();
@@ -284,8 +287,8 @@ function TicketOverview({
             <button
               type="button"
               className="ticket-progress-worker"
-              key={worker.conversationId}
-              onClick={() => open({ kind: "run", conversationId: worker.conversationId })}
+              key={worker.workerId}
+              onClick={() => open({ kind: "run", workerId: worker.workerId })}
             >
               <span className="ticket-progress-heading">
                 {workerDisplayName(worker)}
@@ -349,7 +352,7 @@ export function BoardDetail(props: BoardDetailProps) {
   const { ticket, error, retry } = useTicketDetail(projectId, summary);
   const { panel, section, delivery, resultFocus } = selection;
   const { record, error: deliveryError } = useDelivery(projectId, ticket, delivery);
-  const artifact = record?.artifacts?.find((item) => item.id === delivery?.artifactId);
+  const artifact = delivery?.item ? record?.artifacts?.[delivery.item - 1] : undefined;
   const usage = useTicketUsage(projectId)[summary.id];
   const scope = useRef<HTMLDivElement>(null);
   const reader = useReadingMemory<HTMLDivElement>("ticket-sheet");
@@ -363,8 +366,8 @@ export function BoardDetail(props: BoardDetailProps) {
   const back = useRef<HTMLButtonElement>(null);
   const root: BoardSelection = { kind: "ticket", id: summary.id };
   const actions: DeliveryActions = {
-    delivery: (revision, artifactId) => navigate({ ...root, delivery: { revision, artifactId } }),
-    report: (run) => navigate({ ...root, resultFocus: { run } }),
+    delivery: (revision, item) => navigate({ ...root, delivery: { revision, item } }),
+    report: (workerId) => navigate({ ...root, resultFocus: { workerId, view: "report" } }),
     openSource,
   };
   function open(panel: TicketPanel) {
@@ -392,12 +395,14 @@ export function BoardDetail(props: BoardDetailProps) {
       name: t("Delivery"),
       target: { ...root, delivery: { revision: delivery.revision } },
     });
-    if (delivery.artifactId)
+    if (delivery.item)
       crumbs.push({ name: artifact?.title ?? t("Delivery item"), target: { ...root, delivery } });
   } else if (resultFocus) {
     crumbs.push(
-      { name: t("Reports"), target: { ...root, section: "reports" } },
-      { name: formatReportId(resultFocus.run), target: { ...root, resultFocus } },
+      resultFocus.view === "report"
+        ? { name: t("Reports"), target: { ...root, section: "reports" } }
+        : { name: t("Timeline"), target: { ...root, section: "timeline" } },
+      { name: resultFocus.workerId, target: { ...root, resultFocus } },
     );
   } else if (section) {
     crumbs.push({ name: t(sections[section]), target: { ...root, section } });
@@ -407,7 +412,7 @@ export function BoardDetail(props: BoardDetailProps) {
     if (!section && !resultFocus)
       crumbs.push({ name: t("All Workers"), target: { ...root, section: "workers" } });
     crumbs.push({
-      name: panel.kind === "record" ? t("Execution record") : `Worker-${panel.conversationId}`,
+      name: panel.kind === "record" ? t("Execution record") : panel.workerId,
     });
   }
   const path = (
@@ -434,7 +439,7 @@ export function BoardDetail(props: BoardDetailProps) {
       if (deliveryError || record === null)
         return <ErrorLine message={deliveryError || t("This delivery item is unavailable.")} />;
       return record ? (
-        <AcceptedWork record={record} artifactId={delivery.artifactId} actions={actions} />
+        <AcceptedWork record={record} item={delivery.item} actions={actions} />
       ) : (
         <p className="ticket-result-loading">{t("Loading…")}</p>
       );
@@ -442,10 +447,10 @@ export function BoardDetail(props: BoardDetailProps) {
     if (resultFocus)
       return (
         <TicketResultDetails
-          key={resultFocus.run}
+          key={resultFocus.workerId}
           projectId={projectId}
           ticketId={ticket.id}
-          run={resultFocus.run}
+          {...resultFocus}
           currentSpecVersion={ticket.specVersion}
         />
       );
@@ -473,10 +478,10 @@ export function BoardDetail(props: BoardDetailProps) {
           <div>
             {ticket.workers.map((worker) => (
               <button
-                key={worker.conversationId}
+                key={worker.id}
                 className="ticket-worker-link"
                 type="button"
-                onClick={() => open({ kind: "run", conversationId: worker.conversationId })}
+                onClick={() => open({ kind: "run", workerId: worker.id })}
               >
                 <span className="truncate">{workerDisplayName(worker)}</span>
                 <span className="ticket-status">{t(workerStatusLabel(worker))}</span>
@@ -521,6 +526,15 @@ export function BoardDetail(props: BoardDetailProps) {
             <ArrowLeft />
           </button>
           {path}
+          {ticket && !resultFocus && (
+            <CopyButton
+              label="Copy link"
+              successToast="Link copied"
+              getText={() =>
+                formatEeveeRef({ kind: "ticket", projectId, ticketId: ticket.id, ...delivery })
+              }
+            />
+          )}
           {ticket && !section && !delivery && !resultFocus && (
             <TicketControls ticket={ticket} projectId={projectId} close={close} />
           )}
@@ -571,11 +585,10 @@ export function BoardDetail(props: BoardDetailProps) {
                 value={{
                   open,
                   quote,
-                  report: actions.report,
-                  file: (path, at, conversationId) => {
-                    const workspace = ticket.workers.find(
-                      (worker) => worker.conversationId === conversationId,
-                    )?.cwd;
+                  report: (workerId, view) =>
+                    navigate({ ...root, resultFocus: { workerId, view } }),
+                  file: (path, at, workerId) => {
+                    const workspace = ticket.workers.find((worker) => worker.id === workerId)?.cwd;
                     openSource(
                       { kind: "file", path, ...(workspace && { workspace }) },
                       undefined,
@@ -607,13 +620,13 @@ export function BoardDetail(props: BoardDetailProps) {
             scope={scope}
             quote={quote}
             format={(range, text) => {
-              if (resultFocus)
-                return {
-                  text,
-                  source: { kind: "report", ticketId: ticket.id, run: resultFocus.run },
-                };
               const node = range.startContainer;
               const element = node instanceof Element ? node : node.parentElement;
+              if (resultFocus && element?.closest(".ticket-result-body"))
+                return {
+                  text,
+                  source: { kind: "report", ticketId: ticket.id, workerId: resultFocus.workerId },
+                };
               if (delivery || element?.closest(".ticket-acceptance")) {
                 const revision = delivery?.revision ?? ticket.acceptance?.revision;
                 if (revision)
@@ -623,7 +636,7 @@ export function BoardDetail(props: BoardDetailProps) {
                       kind: "delivery",
                       ticketId: ticket.id,
                       revision,
-                      artifactId: delivery?.artifactId,
+                      item: delivery?.item,
                     },
                   };
               }
@@ -631,7 +644,10 @@ export function BoardDetail(props: BoardDetailProps) {
                 text,
                 source: ticketSource(
                   ticket,
-                  element?.closest<HTMLElement>("[data-todo]")?.dataset.todo,
+                  ticket.todos.find(
+                    (todo) =>
+                      todo.id === element?.closest<HTMLElement>("[data-todo]")?.dataset.todo,
+                  )?.id,
                 ),
               };
             }}

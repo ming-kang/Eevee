@@ -1,12 +1,17 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import {
   type ConversationId,
   type DocumentReader,
   defineDoc,
   defineDocFamily,
+  type Harness,
+  type TaskId,
+  type TaskRecord,
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
+  BackgroundTaskId,
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   isActiveTaskStatus as isTaskActiveStatus,
@@ -14,6 +19,7 @@ import {
 } from "@eevee/protocol";
 
 export const TASKS_TOOL_NAME = "tasks";
+export const BACKGROUND_SHELL_TASK_NAME = "eevee.background-shell";
 export const TASK_NOTIFICATION_ENTRY_KIND = "eevee.task-notification";
 export const LOST_TASK_HANDLE_DETAIL =
   "Eevee restarted and lost this task's execution handle. Outcome unknown — the process may still be running or may have partially modified external state. Check logs/state before re-running.";
@@ -25,14 +31,8 @@ export {
   isTaskTerminalStatus,
 };
 
-type TaskIdResolution =
-  | { readonly kind: "match"; readonly record: BackgroundTaskRecord }
-  | { readonly kind: "ambiguous"; readonly matches: readonly BackgroundTaskRecord[] }
-  | { readonly kind: "not_found" };
-
 type TasksBoard = {
-  nextSeq: number;
-  order: string[];
+  order: BackgroundTaskId[];
 };
 
 export const TasksBoardDoc = defineDoc<TasksBoard>({
@@ -41,22 +41,42 @@ export const TasksBoardDoc = defineDoc<TasksBoard>({
   scope: "conversation",
   history: "latest",
   fork: "initial",
-  initial: () => ({ nextSeq: 1, order: [] }),
+  initial: () => ({ order: [] }),
   checkpointWhen: () => true,
 });
 
-export const TaskRecordDoc = defineDocFamily<BackgroundTaskRecord, null>({
+export const TaskRecordDoc = defineDocFamily<BackgroundTaskRecord, BackgroundTaskRecord | null>({
   kind: "eevee.task-record",
   version: 1,
   scope: "conversation",
   history: "latest",
   fork: "initial",
   family: true,
-  initial: () => ({ id: "", command: "", status: "running", startedAt: 0 }),
+  initial: (seed) => {
+    if (seed === null) throw new Error("Task record does not exist");
+    return { ...seed };
+  },
   checkpointWhen: () => true,
 });
 
 export const TASK_RECORD_DOC_KIND = TaskRecordDoc.definition.kind;
+
+export function durableTaskIdOf(taskId: BackgroundTaskId): TaskId {
+  return BackgroundTaskId.number(taskId) as TaskId;
+}
+
+export function isOwnedBackgroundShellTask(
+  task: TaskRecord<JsonValue, JsonValue, unknown> | undefined,
+  conversationId: ConversationId,
+  id: TaskId,
+): task is TaskRecord<JsonValue, JsonValue, unknown> {
+  return (
+    task?.id === id &&
+    task.conversationId === conversationId &&
+    task.kind === BACKGROUND_SHELL_TASK_NAME &&
+    task.background
+  );
+}
 
 export async function pendingTasksInTx(tx: Tx, conversationId: ConversationId) {
   const { order } = await tx.doc(TasksBoardDoc, conversationId);
@@ -78,20 +98,25 @@ export async function listConversationTasks(
     order.map((taskId) => reader.snapshot(TaskRecordDoc, conversationId, taskId, context)),
   );
   const records: BackgroundTaskRecord[] = [];
-  for (const record of snapshots) {
-    if (record !== undefined) records.push({ ...record });
+  for (const [index, record] of snapshots.entries()) {
+    if (record && record.id === order[index]) records.push({ ...record });
   }
   return records;
 }
 
 export async function getConversationTask(
-  reader: DocumentReader,
+  reader: DocumentReader & Pick<Harness, "getTask">,
   conversationId: ConversationId,
-  taskId: string,
+  taskId: BackgroundTaskId,
   context: Context,
 ): Promise<BackgroundTaskRecord | undefined> {
+  const board = await reader.snapshot(TasksBoardDoc, conversationId, context);
+  if (!board?.order.includes(taskId)) return;
+  const id = durableTaskIdOf(taskId);
+  const task = await reader.getTask(id, context);
+  if (!isOwnedBackgroundShellTask(task, conversationId, id)) return;
   const record = await reader.snapshot(TaskRecordDoc, conversationId, taskId, context);
-  return record === undefined ? undefined : { ...record };
+  if (record?.id === taskId) return { ...record };
 }
 
 export function describeTaskOutcome(record: BackgroundTaskRecord): string {
@@ -124,38 +149,4 @@ export function describeTaskOutcome(record: BackgroundTaskRecord): string {
     case "interrupted":
       return record.error ?? LOST_TASK_HANDLE_DETAIL;
   }
-}
-
-export function resolveTaskId(
-  records: readonly BackgroundTaskRecord[],
-  rawId: string,
-): TaskIdResolution {
-  const needle = rawId.trim();
-  if (needle === "") return { kind: "not_found" };
-
-  const exact = records.find((record) => record.id === needle);
-  if (exact !== undefined) return { kind: "match", record: exact };
-
-  const lower = needle.toLowerCase();
-  const exactInsensitive = records.filter((record) => record.id.toLowerCase() === lower);
-  if (exactInsensitive.length === 1 && exactInsensitive[0] !== undefined) {
-    return { kind: "match", record: exactInsensitive[0] };
-  }
-
-  const matches = records.filter((record) => {
-    const idLower = record.id.toLowerCase();
-    if (idLower.startsWith(lower)) return true;
-    if (idLower.startsWith("task-")) {
-      return idLower.slice("task-".length).startsWith(lower);
-    }
-    return false;
-  });
-
-  if (matches.length === 1 && matches[0] !== undefined) {
-    return { kind: "match", record: matches[0] };
-  }
-  if (matches.length > 1) {
-    return { kind: "ambiguous", matches };
-  }
-  return { kind: "not_found" };
 }

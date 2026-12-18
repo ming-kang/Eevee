@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { EditTodayRequest, TodayNode, TodayPage } from "@eevee/protocol";
+import { type EditTodayRequest, NodeId, type TodayNode, type TodayPage } from "@eevee/protocol";
 import { createTodayEditor, createTodayNotebook } from "./today-editor.ts";
 import { todayRows } from "./today-tree.ts";
 
-const first = { id: "n-aaaaaaaa", text: "Plan" };
-const second = { id: "n-bbbbbbbb", text: "Write" };
+const first = { id: NodeId.from(1), text: "Plan" };
+const second = { id: NodeId.from(2), text: "Write" };
 function page(revision: number, ...nodes: TodayNode[]): TodayPage {
   return { date: "2026-12-14", revision, nodes, updatedAt: 0 };
 }

@@ -118,6 +118,13 @@ export async function startEngineHttpServer(
         sendApiError(res, 403, { code: "cross_origin", message: "Cross-origin request rejected" });
         return;
       }
+      if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+        sendApiError(res, 400, {
+          code: "incompatible_protocol",
+          message: `Incompatible API protocol. Update your client to use ${API_PREFIX}.`,
+        });
+        return;
+      }
       try {
         if (staticHandler !== undefined && (method === "GET" || method === "HEAD")) {
           if (await staticHandler.serve(req, res, url.pathname)) return;
@@ -144,6 +151,7 @@ export async function startEngineHttpServer(
     let segments: string[];
     try {
       segments = url.pathname
+        .slice(API_PREFIX.length)
         .split("/")
         .filter((part) => part.length > 0)
         .map((part) => decodeURIComponent(part));
@@ -159,20 +167,18 @@ export async function startEngineHttpServer(
     const isSandboxAsset =
       method === "GET" &&
       origin === "null" &&
-      segments[0] === API_PREFIX.slice(1) &&
-      segments[1] === "projects" &&
-      segments[3] === "files" &&
-      segments[4] === "serve" &&
-      /^~[a-f0-9]{64}$/.test(segments[6] ?? "") &&
-      segments.length >= 8;
+      segments[0] === "projects" &&
+      segments[2] === "files" &&
+      segments[3] === "serve" &&
+      /^~[a-f0-9]{64}$/.test(segments[5] ?? "") &&
+      segments.length >= 7;
     if (origin !== undefined && origin !== `http://${authority}` && !isSandboxAsset) {
       sendApiError(res, 403, { code: "cross_origin", message: "Cross-origin request rejected" });
       return;
     }
 
     try {
-      const apiSegments = segments.slice(1);
-      const routeMatch = routeTrie.matchPath(apiSegments);
+      const routeMatch = routeTrie.matchPath(segments);
       if (routeMatch === undefined) {
         sendApiError(res, 404, { code: "not_found", message: "Route not found" });
         return;
@@ -184,7 +190,7 @@ export async function startEngineHttpServer(
         return;
       }
       route = `/${matched.pattern.join("/")}`;
-      const params = parsePathParams(matched.pattern, apiSegments);
+      const params = parsePathParams(matched.pattern, segments);
       await matched.handle({ req, res, url, params });
     } catch (error) {
       if (res.headersSent) {

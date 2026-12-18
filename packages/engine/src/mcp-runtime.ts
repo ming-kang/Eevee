@@ -9,6 +9,7 @@ import {
   type McpTransportFactory,
   McpView,
 } from "@eevee/mcp";
+import type { ProjectId } from "@eevee/protocol";
 import { type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
 import { EngineError } from "./engine-error.ts";
 import { globalMcpEntries } from "./mcp-config.ts";
@@ -74,7 +75,7 @@ export class EngineMcpRuntime {
     };
   }
 
-  projectContext(projectId: string, config: ProjectConfig): McpScopeContext {
+  projectContext(projectId: ProjectId, config: ProjectConfig): McpScopeContext {
     if (!this.#store.getProject(projectId)) {
       throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
     }
@@ -88,7 +89,7 @@ export class EngineMcpRuntime {
     };
   }
 
-  bindProject(projectId: string, source: EngineProjectConfigSource): ProjectMcpBinding {
+  bindProject(projectId: ProjectId, source: EngineProjectConfigSource): ProjectMcpBinding {
     const view = new McpView({ pool: this.#pool });
     const apply = () => {
       const { config, mcpServers } = source.snapshot();

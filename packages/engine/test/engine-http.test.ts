@@ -15,12 +15,16 @@ import {
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
+  API_PREFIX,
   ApiErrorSchema,
   applyProjectChange,
   HealthResponseSchema,
   ListProjectsResponseSchema,
+  type NodeId,
+  type ProjectId,
   type ProjectState,
   parseWithSchema,
+  TicketId,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent, ProjectEventsStreamEvent } from "@eevee/protocol/client";
 import { decodeCursor, encodeCursor } from "../src/cursor.ts";
@@ -36,6 +40,7 @@ import {
   lastMessage,
   MODEL_ID,
   messageText,
+  TEST_PROJECT_ID,
   waitFor,
   withTempDir,
   withTestEngine,
@@ -76,12 +81,31 @@ test("startEngineHttpServer binds only to 127.0.0.1 and rejects cross-origin req
         startForegroundEngine({ dataDir: dir, host: "0.0.0.0", port: 0 }),
         /127\.0\.0\.1/,
       );
-      const server = await startEngineHttpServer(engine, { port: 0, webDistDir: false });
+      const webDistDir = join(dir, "web");
+      await mkdir(webDistDir);
+      await writeFile(join(webDistDir, "index.html"), "SPA");
+      const server = await startEngineHttpServer(engine, { port: 0, webDistDir });
       try {
-        const response = await fetch(`${server.url}/api/health`);
+        const headers = { Accept: "text/html" };
+        assert.equal(await (await fetch(`${server.url}/page`, { headers })).text(), "SPA");
+        for (const path of ["/api", "/api/health", "/api/v1/projects", "/api/v20/health"]) {
+          const legacy = await fetch(`${server.url}${path}`, { headers });
+          assert.equal(legacy.status, 400);
+          assert.equal(
+            parseWithSchema(ApiErrorSchema, await legacy.json()).code,
+            "incompatible_protocol",
+          );
+        }
+        const legacyPost = await fetch(`${server.url}/api/projects`, { method: "POST" });
+        assert.equal(legacyPost.status, 400);
+        assert.match(
+          parseWithSchema(ApiErrorSchema, await legacyPost.json()).message,
+          /incompatible/i,
+        );
+        const response = await fetch(`${server.url}${API_PREFIX}/health`);
         assert.equal(response.status, 200);
         assert.equal(parseWithSchema(HealthResponseSchema, await response.json()).pid, process.pid);
-        const foreign = await fetch(`${server.url}/api/projects`, {
+        const foreign = await fetch(`${server.url}${API_PREFIX}/projects`, {
           method: "POST",
           headers: { Origin: "https://other.example" },
         });
@@ -95,7 +119,7 @@ test("startEngineHttpServer binds only to 127.0.0.1 and rejects cross-origin req
   });
 });
 
-test("GET /api/ready and assertReady enforce workspace, router model/auth, worker model/auth, and recovery gates", async () => {
+test("GET ready and assertReady enforce workspace, router model/auth, worker model/auth, and recovery gates", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -321,8 +345,8 @@ test("Today pages persist across restarts, workspace previews and write-back sta
     if (process.platform !== "win32")
       await symlink(join(dir, "outside.md"), join(extra, "linked.md"));
     const date = "2026-12-11";
-    let projectId = "";
-    let nodeId = "";
+    let projectId: ProjectId;
+    let nodeId: NodeId;
     await withTestEngine(
       async ({ client, url }) => {
         projectId = (await client.createProject({ workspaces: [main, extra], title: "Drafts" }))
@@ -361,7 +385,7 @@ test("Today pages persist across restarts, workspace previews and write-back sta
 
         const raw = (path: string) =>
           fetch(
-            `${url}/api/projects/${projectId}/files/raw?workspace=1&relPath=${encodeURIComponent(path)}`,
+            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=1&relPath=${encodeURIComponent(path)}`,
           );
         const preview = await raw("sample.csv");
         assert.equal(preview.headers.get("content-type"), "text/csv");
@@ -398,7 +422,7 @@ test("Today pages persist across restarts, workspace previews and write-back sta
 
         const { project } = await client.createProject({ workspaces: [wbWorkspace] });
         const wbRaw = (path: string) =>
-          `${url}/api/projects/${project.id}/files/raw?workspace=0&relPath=${encodeURIComponent(path)}`;
+          `${url}${API_PREFIX}/projects/${project.id}/files/raw?workspace=0&relPath=${encodeURIComponent(path)}`;
         const read = await fetch(wbRaw("notes.md"));
         const mtime = read.headers.get("X-File-Mtime");
         assert.ok(mtime);
@@ -430,10 +454,17 @@ test("Today pages persist across restarts, workspace previews and write-back sta
         assert.equal(await readFile(join(dir, "outside.md"), "utf8"), "outside");
         assert.equal((await client.writeWorkspaceFile(project.id, file, "")).size, 0);
 
-        const serve = `${url}/api/projects/${project.id}/files/serve/0/`;
+        const serve = `${url}${API_PREFIX}/projects/${project.id}/files/serve/0/`;
         const html = await fetch(`${serve}report/index.html`);
         assert.equal(html.status, 200);
-        assert.match(html.headers.get("content-security-policy") ?? "", /sandbox allow-scripts/);
+        assert.ok(html.url.startsWith(`${serve}~`));
+        const csp = html.headers.get("content-security-policy") ?? "";
+        assert.match(csp, /sandbox allow-scripts/);
+        assert.ok(csp.includes(new URL("../", html.url).href));
+        assert.equal(
+          (await fetch(`${serve}report/chart.js`, { headers: { Origin: "null" } })).status,
+          403,
+        );
         assert.match(await html.text(), /\.\/chart\.js/);
         const script = await fetch(new URL("./chart.js", html.url), {
           headers: { Origin: "null" },
@@ -525,11 +556,7 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
         "Router receives the failure notice",
       );
       await assert.rejects(
-        work.send(
-          draft.id,
-          { kind: "send", conversationId: failed.conversationId },
-          "cannot resume failure",
-        ),
+        work.send(draft.id, { kind: "send", workerId: failed.workerId }, "cannot resume failure"),
         { code: "ticket_busy" },
       );
 
@@ -538,19 +565,19 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
         { kind: "start", title: "Recovered attempt" },
         "follow up",
       );
-      assert.notEqual(recovered.conversationId, failed.conversationId);
+      assert.notEqual(recovered.workerId, failed.workerId);
       await waitFor(async () => (await ticket()).status === "review", "new Worker report");
       assert.equal(
-        (await client.getTicketResult(projectId, draft.id, 2)).result.text,
+        (await client.getTicketResult(projectId, draft.id, recovered.workerId)).result.text,
         "recovered report",
       );
       const failedTranscript = JSON.stringify(
-        (await client.listTicketRunEntries(projectId, draft.id, failed.conversationId)).entries,
+        (await client.listWorkerEntries(projectId, draft.id, failed.workerId)).entries,
       );
       assert.match(failedTranscript, /first attempt/);
       assert.doesNotMatch(failedTranscript, /recovered report/);
       const recoveredTranscript = JSON.stringify(
-        (await client.listTicketRunEntries(projectId, draft.id, recovered.conversationId)).entries,
+        (await client.listWorkerEntries(projectId, draft.id, recovered.workerId)).entries,
       );
       assert.match(recoveredTranscript, /follow up/);
       assert.match(recoveredTranscript, /recovered report/);
@@ -571,25 +598,19 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
         (
           await client.stopTicket(projectId, draft.id, {
             status: "stopped",
-            conversationId: interrupted.conversationId,
-            run: interrupted.run,
+            workerId: interrupted.workerId,
           })
         ).ticket.status,
         "stopping",
       );
       await waitFor(
         async () =>
-          (await ticket()).workers.find(
-            (worker) => worker.conversationId === interrupted.conversationId,
-          )?.status === "stopped",
+          (await ticket()).workers.find((worker) => worker.id === interrupted.workerId)?.status ===
+          "stopped",
         "Worker stopped",
       );
       await assert.rejects(
-        work.send(
-          draft.id,
-          { kind: "send", conversationId: interrupted.conversationId },
-          "cannot resume stop",
-        ),
+        work.send(draft.id, { kind: "send", workerId: interrupted.workerId }, "cannot resume stop"),
         { code: "ticket_busy" },
       );
       const afterStop = await work.send(
@@ -597,13 +618,13 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
         { kind: "start", title: "Post-stop attempt" },
         "after stop",
       );
-      assert.notEqual(afterStop.conversationId, interrupted.conversationId);
+      assert.notEqual(afterStop.workerId, interrupted.workerId);
       await waitFor(
         async () => (await ticket()).status === "review",
         "report from a new Worker after stop",
       );
       assert.equal(
-        (await client.getTicketResult(projectId, draft.id, 4)).result.text,
+        (await client.getTicketResult(projectId, draft.id, afterStop.workerId)).result.text,
         "post-stop report",
       );
       assert.equal((await client.getProjectState(projectId)).questions.length, 0);
@@ -618,32 +639,32 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
     async ({ client, engine, url, dir }) => {
       const ws = join(dir, "ws");
       await mkdir(ws);
-      const badJson = await fetch(`${url}/api/projects`, {
+      const badJson = await fetch(`${url}${API_PREFIX}/projects`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{bad",
       });
       assert.equal(badJson.status, 400);
       parseWithSchema(ApiErrorSchema, await badJson.json());
-      const badSchema = await fetch(`${url}/api/projects`, {
+      const badSchema = await fetch(`${url}${API_PREFIX}/projects`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workspaces: [] }),
       });
       assert.equal(badSchema.status, 400);
-      await assert.rejects(client.getProject("missing"), apiError(404));
-      const missingEvents = await fetch(`${url}/api/projects/missing/events`);
+      await assert.rejects(client.getProject(TEST_PROJECT_ID), apiError(404));
+      const missingEvents = await fetch(`${url}${API_PREFIX}/projects/${TEST_PROJECT_ID}/events`);
       assert.equal(missingEvents.status, 404);
       parseWithSchema(ApiErrorSchema, await missingEvents.json());
 
       const projectId = (await client.createProject({ workspaces: [ws], title: "Shared" })).project
         .id;
       for (const query of ["from=0", "min=10&max=5"]) {
-        const res = await fetch(`${url}/api/projects/${projectId}/router/stream?${query}`);
+        const res = await fetch(`${url}${API_PREFIX}/projects/${projectId}/router/stream?${query}`);
         assert.equal(res.status, 400, query);
       }
       await assert.rejects(
-        client.getTicket(projectId, "tk-99999999"),
+        client.getTicket(projectId, TicketId.from(99999999)),
         apiError(404, "ticket_not_found"),
       );
 
@@ -698,7 +719,7 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
       assert.equal(first.ok, true);
       assert.equal(first.deduplicated, undefined);
       await dedupeHandle.root.waitForIdle(BACKGROUND_CONTEXT);
-      const retry = await fetch(`${url}/api/projects/${dedupeProject}/router/messages`, {
+      const retry = await fetch(`${url}${API_PREFIX}/projects/${dedupeProject}/router/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ requestId: "req-1", text: "idempotent hello" }),
@@ -727,7 +748,9 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
       await assert.rejects(work.update(ticket.id, { body: "stale", expectedRevision: 1 }), {
         code: "revision_conflict",
       });
-      const ticketGet = await fetch(`${url}/api/projects/${projectId}/tickets/${ticket.id}`);
+      const ticketGet = await fetch(
+        `${url}${API_PREFIX}/projects/${projectId}/tickets/${ticket.id}`,
+      );
       assert.equal(ticketGet.headers.get("etag"), '"r2"');
       assert.equal((await client.getTicket(projectId, ticket.id)).ticket.body, "details");
 
@@ -744,12 +767,15 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
       assert.equal(blob.headers.get("content-type"), "image/png");
       assert.equal(blob.headers.get("cache-control"), "private, max-age=31536000, immutable");
       assert.deepEqual(Buffer.from(await blob.arrayBuffer()), bytes);
-      const blobsBase = `${url}/api/projects/${projectId}/blobs`;
+      const blobsBase = `${url}${API_PREFIX}/projects/${projectId}/blobs`;
       for (const id of ["abc", blob2.toUpperCase(), "..%2F..%2Fstore.sqlite"]) {
         assert.equal((await fetch(`${blobsBase}/${id}`)).status, 400, id);
       }
       assert.equal((await fetch(`${blobsBase}/${"0".repeat(64)}`)).status, 404);
-      assert.equal((await fetch(`${url}/api/projects/missing/blobs/${blob2}`)).status, 404);
+      assert.equal(
+        (await fetch(`${url}${API_PREFIX}/projects/${TEST_PROJECT_ID}/blobs/${blob2}`)).status,
+        404,
+      );
     },
     {
       faux: fauxProvider({ models: [{ id: MODEL_ID }, { id: "reasoning", reasoning: true }] }),
@@ -867,7 +893,7 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       assert.deepEqual(updatedProject.project.env, {
         EEVEE_TEST_ENV: "project-env-value-not-for-summaries",
       });
-      const rawProjects = await fetch(new URL("/api/projects", url));
+      const rawProjects = await fetch(new URL(`${API_PREFIX}/projects`, url));
       const rawList: unknown = await rawProjects.json();
       parseWithSchema(ListProjectsResponseSchema, rawList);
       assert.doesNotMatch(
@@ -891,7 +917,10 @@ test("HTTP controls: settings patch, project merge and context settings, env val
 
       const diagAfter = await client.getDiagnostics();
       assert.equal(diagAfter.projects.find((p) => p.id === projectId)?.pendingQuestions, 0);
-      assert.equal((await fetch(`${url}/api/config/export?includeSecrets=maybe`)).status, 400);
+      assert.equal(
+        (await fetch(`${url}${API_PREFIX}/config/export?includeSecrets=maybe`)).status,
+        400,
+      );
     },
     { responseFactory: ack },
   );
@@ -1011,10 +1040,13 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
         },
       });
       try {
-        const response = await fetch(`${server.url}/api/fs/pick-directory?secret=${secret}`, {
-          method: "POST",
-          headers: { Authorization: auth },
-        });
+        const response = await fetch(
+          `${server.url}${API_PREFIX}/fs/pick-directory?secret=${secret}`,
+          {
+            method: "POST",
+            headers: { Authorization: auth },
+          },
+        );
         assert.equal(response.status, 500);
       } finally {
         await server.close();

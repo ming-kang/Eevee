@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { runningTasksNote } from "@eevee/agent";
-import { formatReportId } from "@eevee/protocol";
+import { formatEeveeRef } from "@eevee/protocol";
 import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
 import { questionSubject } from "./question-ops.ts";
 import { workerReportSpec } from "./router-tickets.ts";
@@ -42,13 +42,16 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
         if (
           !hasActiveRun(worker) &&
           !worker.activeTasks &&
-          (i < recent || worker.n <= (ticket.closedThrough ?? 0))
+          (i < recent || worker.dispatchNo <= (ticket.closedThrough ?? 0))
         ) {
           omitted++;
           continue;
         }
+        const report = worker.reportSpecVersion
+          ? `, ${formatEeveeRef({ kind: "worker", workerId: worker.id, view: "report" })}`
+          : "";
         lines.push(
-          `  Worker ${worker.conversationId} (${worker.status}${worker.reportSpecVersion ? `, ${formatReportId(worker.n)}` : ""}): ${clip(worker.title)}${workerReportSpec(worker, ticket.specVersion)}`,
+          `  Worker ${worker.id} (${worker.status}${report}): ${clip(worker.title)}${workerReportSpec(worker, ticket.specVersion)}`,
         );
         if (hasActiveRun(worker) && worker.progress) lines.push(`    ${clip(worker.progress)}`);
       }

@@ -10,6 +10,7 @@ import {
   readEngineState,
   resolveDataDir,
 } from "@eevee/engine/runtime";
+import { API_PREFIX } from "@eevee/protocol";
 import { resolveDefaultPort } from "./args.ts";
 import { recordCrash, takeCrashNotices } from "./crashes.ts";
 
@@ -70,7 +71,7 @@ export async function getEngineStatus(
   const state = await readEngineState(layout.stateFile);
   if (state?.pid !== pid) return undefined;
   try {
-    const response = await fetch(`${state.url}/api/health`, {
+    const response = await fetch(`${state.url}${API_PREFIX}/health`, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(500),
     });

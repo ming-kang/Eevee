@@ -21,7 +21,7 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Ticket tk-")) return reply("Noted.");
+      if (text.startsWith("Ticket t-")) return reply("Noted.");
       prompts.push(ctx.messages.map(messageText).join("\n"));
       return reply(`Report ${prompts.length}`);
     }),
@@ -34,8 +34,8 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
   const dispatch = nextRouterDispatch();
   const send = () => routerSendTicket(project, id, targetA, initialPrompt, dispatch);
   const [a, retry] = await Promise.all([send(), send()]);
-  assert.equal(a.conversationId, retry.conversationId);
-  assert.equal(a.run, 1);
+  assert.equal(a.workerId, retry.workerId);
+  assert.equal(a.dispatchNo, 1);
   await waitFor(() => isProjectQuiet(project), "A1");
   const b = await routerSendTicket(
     project,
@@ -44,36 +44,30 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
     "Check mobile",
   );
   await waitFor(() => isProjectQuiet(project), "B2");
-  assert.equal(b.run, 2);
-  assert.notEqual(a.conversationId, b.conversationId);
+  assert.equal(b.dispatchNo, 2);
+  assert.notEqual(a.workerId, b.workerId);
   assert.equal(prompts[1]?.match(/Check mobile/g)?.length, 1);
-  assert.match(prompts[1] ?? "", /R-00001 Copy review/);
+  assert.ok(prompts[1]?.includes(`${a.workerId}/report Copy review`));
   assert.doesNotMatch(prompts[1] ?? "", /First instructions|Review the copy/);
   const reopened = await f.restart();
   const replay = await routerSendTicket(reopened, id, targetA, initialPrompt, dispatch);
-  assert.equal(replay.conversationId, a.conversationId);
-  assert.equal(replay.run, 1);
-  assert.equal(replay.ticket.workers.at(-1)?.n, 2);
+  assert.equal(replay.workerId, a.workerId);
+  assert.equal(replay.dispatchNo, 1);
+  assert.equal(replay.ticket.workers.at(-1)?.dispatchNo, 2);
   await assert.rejects(
-    routerSendTicket(
-      reopened,
-      id,
-      { kind: "send", conversationId: b.conversationId },
-      initialPrompt,
-      dispatch,
-    ),
+    routerSendTicket(reopened, id, { kind: "send", workerId: b.workerId }, initialPrompt, dispatch),
     { code: "idempotency_mismatch" },
   );
   const beforeLateMessage = await reopened.tickets.get(id);
   const late = await routerSendTicket(
     reopened,
     id,
-    { kind: "send", conversationId: a.conversationId },
+    { kind: "send", workerId: a.workerId },
     "One more pass.",
   );
-  assert.equal(late.conversationId, a.conversationId);
-  assert.equal(late.run, 1);
-  assert.equal(late.reportId, "R-00001");
+  assert.equal(late.workerId, a.workerId);
+  assert.equal(late.dispatchNo, 1);
+  assert.equal(late.reported, true);
   assert.deepEqual(late.ticket, beforeLateMessage);
   assert.equal(prompts.length, 2);
   const followUp = await routerSendTicket(
@@ -83,23 +77,23 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
     "Final check.",
   );
   await waitFor(() => isProjectQuiet(reopened), "fresh follow-up");
-  assert.equal(followUp.run, 3);
-  assert.notEqual(followUp.conversationId, a.conversationId);
-  assert.notEqual(followUp.conversationId, b.conversationId);
+  assert.equal(followUp.dispatchNo, 3);
+  assert.notEqual(followUp.workerId, a.workerId);
+  assert.notEqual(followUp.workerId, b.workerId);
   assert.match(prompts[2] ?? "", /Final check\./);
-  assert.match(prompts[2] ?? "", /R-00001 Copy review/);
-  assert.match(prompts[2] ?? "", /R-00002 Mobile check/);
+  assert.ok(prompts[2]?.includes(`${a.workerId}/report Copy review`));
+  assert.ok(prompts[2]?.includes(`${b.workerId}/report Mobile check`));
   assert.doesNotMatch(prompts[2] ?? "", /First instructions\.|Check mobile/);
   assert.deepEqual(
-    (await reopened.tickets.get(id)).workers.map((w) => [w.conversationId, w.n]),
+    (await reopened.tickets.get(id)).workers.map((w) => [w.id, w.dispatchNo]),
     [
-      [a.conversationId, 1],
-      [b.conversationId, 2],
-      [followUp.conversationId, 3],
+      [a.workerId, 1],
+      [b.workerId, 2],
+      [followUp.workerId, 3],
     ],
   );
   const other = await routerCreateTicket(reopened, { title: "Other" });
-  await assert.rejects(reopened.tickets.entries(other.id, a.conversationId, {}, 10), {
+  await assert.rejects(reopened.tickets.entries(other.id, a.workerId, {}, 10), {
     code: "ticket_not_found",
   });
 });
@@ -136,15 +130,15 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
   const appended = await routerSendTicket(
     project,
     id,
-    { kind: "send", conversationId: b.conversationId },
+    { kind: "send", workerId: b.workerId },
     "Second input.",
   );
-  assert.equal(appended.run, 2);
+  assert.equal(appended.dispatchNo, 2);
   await routerUpdateTicket(project, id, { body: "Updated while waiting." });
   await waitFor(
     async () =>
       (await project.tickets.events(id)).events.some(
-        (event) => event.type === "run.queued" && event.conversationId === b.conversationId,
+        (event) => event.type === "run.queued" && event.workerId === b.workerId,
       ),
     "queued B",
   );
@@ -153,21 +147,21 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
     f.config.update((c) => ({ ...c, limits: { ...c.limits, maxActiveWorkers: 1 } }));
   });
   const retried = await routerSendTicket(reopened, id, target, "First input.", dispatch);
-  assert.equal(retried.run, 2);
-  assert.equal(retried.conversationId, b.conversationId);
+  assert.equal(retried.dispatchNo, 2);
+  assert.equal(retried.workerId, b.workerId);
   await waitFor(() => isProjectQuiet(reopened), "recovered B");
   assert.equal(inputs.length, 1);
-  assert.match(inputs[0] ?? "", /R-00001/);
+  assert.ok(inputs[0]?.includes(`${a.workerId}/report`));
   assert.match(inputs[0] ?? "", /Updated while waiting[\s\S]*First input[\s\S]*Second input/);
   assert.doesNotMatch(inputs[0] ?? "", /First Worker|Private A/);
   assert.equal(
     (await reopened.questions.list()).find((i) => i.id === question.id)?.status,
     "pending",
   );
-  const result = await reopened.tickets.result(id, 2);
-  assert.equal(result.conversationId, b.conversationId);
+  const result = await reopened.tickets.result(id, b.workerId);
+  assert.equal(result.workerId, b.workerId);
   assert.equal(result.specVersion, 2);
-  assert.equal((await reopened.tickets.result(id, 1)).conversationId, a.conversationId);
+  assert.equal((await reopened.tickets.result(id, a.workerId)).workerId, a.workerId);
   assert.equal((await reopened.tickets.get(id)).workers.length, 2);
 });
 
@@ -211,25 +205,23 @@ test("follow-ups to queued Workers always use the chosen Worker's own model", as
     "Read the diagram.",
   );
   assert.equal(b.ticket.workers.at(-1)?.model?.modelId, "faux-1");
-  const writer = { kind: "send", conversationId: a.conversationId } as const;
+  const writer = { kind: "send", workerId: a.workerId } as const;
   const writerFollowUp = await routerSendTicket(project, id, writer, "One more pass.");
-  assert.equal(writerFollowUp.run, a.run);
+  assert.equal(writerFollowUp.dispatchNo, a.dispatchNo);
   assert.equal(
-    writerFollowUp.ticket.workers.find((worker) => worker.conversationId === a.conversationId)
-      ?.model?.modelId,
+    writerFollowUp.ticket.workers.find((worker) => worker.id === a.workerId)?.model?.modelId,
     "plain",
   );
   await routerUpdateTicket(project, id, { profile: "writer" });
   const reviewerFollowUp = await routerSendTicket(
     project,
     id,
-    { kind: "send", conversationId: b.conversationId },
+    { kind: "send", workerId: b.workerId },
     "Inspect the diagram.",
   );
-  assert.equal(reviewerFollowUp.run, b.run);
+  assert.equal(reviewerFollowUp.dispatchNo, b.dispatchNo);
   assert.equal(
-    reviewerFollowUp.ticket.workers.find((worker) => worker.conversationId === b.conversationId)
-      ?.model?.modelId,
+    reviewerFollowUp.ticket.workers.find((worker) => worker.id === b.workerId)?.model?.modelId,
     "faux-1",
   );
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 2 } }));
@@ -270,8 +262,8 @@ test("new Worker titles and history are validated, bound in receipts and preserv
   const started = events.find(
     (event) =>
       event.type === "ticket.status" &&
-      event.run === sent.run &&
-      event.conversationId === sent.conversationId,
+      event.dispatchNo === sent.dispatchNo &&
+      event.workerId === sent.workerId,
   );
   assert.ok(started?.type === "ticket.status");
   assert.equal(started.data.workerTitle, "Focused audit");
@@ -283,8 +275,8 @@ test("new Worker titles and history are validated, bound in receipts and preserv
     prompt,
     dispatch,
   );
-  assert.equal(replay.conversationId, sent.conversationId);
-  assert.equal(replay.run, sent.run);
+  assert.equal(replay.workerId, sent.workerId);
+  assert.equal(replay.dispatchNo, sent.dispatchNo);
   await assert.rejects(
     routerSendTicket(
       project,
@@ -319,12 +311,12 @@ test("new Worker titles and history are validated, bound in receipts and preserv
   const late = await routerSendTicket(
     project,
     id,
-    { kind: "send", conversationId: sent.conversationId },
+    { kind: "send", workerId: sent.workerId },
     "Continue.",
   );
-  assert.equal(late.conversationId, sent.conversationId);
-  assert.equal(late.run, sent.run);
-  assert.equal(late.reportId, "R-00001");
+  assert.equal(late.workerId, sent.workerId);
+  assert.equal(late.dispatchNo, sent.dispatchNo);
+  assert.equal(late.reported, true);
   assert.deepEqual(late.ticket, beforeLateMessage);
   assert.equal((await tickets.results(id)).results.length, 2);
 });

@@ -1,13 +1,18 @@
 import type { ProjectHandle } from "@eevee/core";
-import type { ProjectActivitySummary, ProjectChange, ProjectState } from "@eevee/protocol";
+import type {
+  ProjectActivitySummary,
+  ProjectChange,
+  ProjectId,
+  ProjectState,
+} from "@eevee/protocol";
 
 export type ProjectActivityEvent =
   | {
       readonly type: "summary";
-      readonly projectId: string;
+      readonly projectId: ProjectId;
       readonly summary: ProjectActivitySummary;
     }
-  | { readonly type: "removed"; readonly projectId: string };
+  | { readonly type: "removed"; readonly projectId: ProjectId };
 
 export type ProjectFrame =
   | { readonly type: "change"; readonly change: ProjectChange }
@@ -28,16 +33,16 @@ export function notify<T>(listeners: Set<(item: T) => void>, item: T): void {
 }
 
 export class EventHub {
-  readonly #channels = new Map<string, Channel>();
-  readonly #onError: (projectId: string, error: unknown) => void;
+  readonly #channels = new Map<ProjectId, Channel>();
+  readonly #onError: (projectId: ProjectId, error: unknown) => void;
   #closed = false;
 
-  constructor(onError: (projectId: string, error: unknown) => void = console.error) {
+  constructor(onError: (projectId: ProjectId, error: unknown) => void = console.error) {
     this.#onError = onError;
   }
 
   attach(
-    projectId: string,
+    projectId: ProjectId,
     source: Pick<ProjectHandle, "snapshot" | "subscribeEvents">,
     onState: (state: ProjectState) => void,
   ): void {
@@ -65,7 +70,7 @@ export class EventHub {
     });
   }
 
-  detach(projectId: string, reason?: "removed" | "reset"): void {
+  detach(projectId: ProjectId, reason?: "removed" | "reset"): void {
     const channel = this.#channels.get(projectId);
     if (!channel) return;
     channel.stop();
@@ -78,7 +83,7 @@ export class EventHub {
     for (const projectId of [...this.#channels.keys()]) this.detach(projectId);
   }
 
-  subscribeProject(projectId: string, listener: FrameListener): () => void {
+  subscribeProject(projectId: ProjectId, listener: FrameListener): () => void {
     const channel = this.#channels.get(projectId);
     if (!channel) return () => {};
     channel.listeners.add(listener);

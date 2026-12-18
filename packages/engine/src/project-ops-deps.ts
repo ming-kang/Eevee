@@ -1,6 +1,6 @@
 import type { Models } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
-import type { ProjectDetail } from "@eevee/protocol";
+import type { ProjectDetail, ProjectId } from "@eevee/protocol";
 import type { DataDirLayout } from "./data-dir.ts";
 import type { ConfigMutationDeps, EngineKnobs } from "./engine-config.ts";
 import { toEngineError } from "./engine-error.ts";
@@ -17,12 +17,12 @@ export type ProjectOpsDeps = ConfigMutationDeps & {
   readonly models: () => Models;
   readonly skills: SkillsDeps;
   readonly workspaceIndex: WorkspaceFileIndex;
-  readonly requireProject: (projectId: string) => ProjectDetail;
+  readonly requireProject: (projectId: ProjectId) => ProjectDetail;
 };
 
 export async function inProject<T>(
   deps: ProjectOpsDeps,
-  projectId: string,
+  projectId: ProjectId,
   run: (handle: ProjectHandle) => Promise<T>,
 ): Promise<T> {
   deps.assertOpen();

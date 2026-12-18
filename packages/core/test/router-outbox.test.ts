@@ -4,10 +4,17 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import { createRegistry, Harness, type Tx } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "../src/docs.ts";
+import { TicketId, WorkerId } from "@eevee/protocol";
+import {
+  type StoredTicket,
+  type StoredWorker,
+  WorkerBindingDoc,
+  WorkerRunDoc,
+} from "../src/docs.ts";
 import { appendEvents, EventsDoc, ticketEvent } from "../src/events.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { stopTicketInTx } from "../src/ticket-stop.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import { finishWorkerRunInTx } from "../src/worker-report.ts";
 
 const CTX = BACKGROUND_CONTEXT;
@@ -23,11 +30,11 @@ async function openHarness(t: { after(fn: () => Promise<void>): void }): Promise
   return h;
 }
 
-async function seedRun(tx: Tx, id: string, n: number) {
+async function seedRun(tx: Tx, id: TicketId, n: number) {
   const { id: cid } = await tx.createConversation({ ownership: { kind: "ownerless" } });
   const worker: StoredWorker = {
-    n,
-    conversationId: cid,
+    id: WorkerId.from(cid),
+    dispatchNo: n,
     cwd: ".",
     title: `W${n}`,
     status: "running",
@@ -35,6 +42,7 @@ async function seedRun(tx: Tx, id: string, n: number) {
     startedAt: 1,
     updatedAt: 1,
   };
+  (await tx.doc(WorkerBindingDoc, worker.id, null)).ticketId = id;
   const ticket: StoredTicket = {
     id,
     title: id,
@@ -48,15 +56,15 @@ async function seedRun(tx: Tx, id: string, n: number) {
     updatedAt: 1,
     revision: 1,
     specVersion: 1,
-    nextTodoSeq: 1,
+    lastTodo: 0,
   };
-  return { ticket, worker, state: await tx.doc(WorkerRunDoc, cid) };
+  return { ticket, worker, state: await tx.doc(WorkerRunDoc, workerConversationId(worker.id)) };
 }
 
 async function expectOutbox(h: Harness, expected: string[]) {
   const pending = (await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? [];
   assert.deepEqual(
-    pending.map((e) => `${e.ticketId}:${e.run}:${e.outcome}`),
+    pending.map((e) => `${e.ticketId}:${e.dispatchNo}:${e.outcome}`),
     expected,
   );
   for (const entry of pending) {
@@ -81,32 +89,31 @@ test("finishWorkerRunInTx notifies on review, blocked, failed, and user stop onl
   ];
   await h.commit(async (tx) => {
     for (const [i, item] of cases.entries()) {
-      const { ticket, worker, state } = await seedRun(tx, `tk-f-${i}`, i + 1);
+      const { ticket, worker, state } = await seedRun(tx, TicketId.from(i + 1), i + 1);
       state.specVersionRead = 1;
       if (item.outcome) state.outcome = item.outcome;
       if (item.stopBy) state.stopBy = item.stopBy;
       await finishWorkerRunInTx(tx, ticket, worker, state, item.end);
     }
   }, CTX);
-  await expectOutbox(h, [
-    "tk-f-0:1:review",
-    "tk-f-1:2:blocked",
-    "tk-f-2:3:failed",
-    "tk-f-3:4:stopped",
-  ]);
+  await expectOutbox(h, ["t-1:1:review", "t-2:2:blocked", "t-3:3:failed", "t-4:4:stopped"]);
 });
 
 test("stopTicketInTx on queued Worker notifies for user stop after invalidation, not router stop", async (t) => {
   const h = await openHarness(t);
   for (const by of ["user", "router"] as const) {
     await h.commit(async (tx) => {
-      const { ticket, worker, state } = await seedRun(tx, `tk-q-${by}`, 2);
+      const { ticket, worker, state } = await seedRun(
+        tx,
+        by === "user" ? TicketId.from(1) : TicketId.from(2),
+        2,
+      );
       const outbox = await tx.doc(RouterOutboxDoc);
       outbox.pending.push({
         id: 999,
         ticketId: ticket.id,
-        conversationId: worker.conversationId,
-        run: 1,
+        workerId: worker.id,
+        dispatchNo: 1,
         at: 1,
         outcome: "review",
       });
@@ -118,5 +125,5 @@ test("stopTicketInTx on queued Worker notifies for user stop after invalidation,
       );
     }, CTX);
   }
-  await expectOutbox(h, ["tk-q-user:2:stopped"]);
+  await expectOutbox(h, ["t-1:2:stopped"]);
 });

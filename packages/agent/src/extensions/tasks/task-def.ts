@@ -8,7 +8,9 @@ import {
   type TaskRuntime,
   type Tx,
 } from "@earendil-works/pi-durable";
+import { BackgroundTaskId } from "@eevee/protocol";
 import {
+  BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   describeTaskOutcome,
   isTaskActiveStatus,
@@ -29,16 +31,13 @@ import type {
   TaskShell,
 } from "./runner.ts";
 
-const BACKGROUND_SHELL_TASK_NAME = "eevee.background-shell";
-
 type BackgroundShellInput = {
-  readonly taskId: string;
   readonly command: string;
   readonly shell?: TaskShell;
 };
 
 type EvictedTask = {
-  readonly id: string;
+  readonly id: BackgroundTaskId;
   readonly logPath?: string;
 };
 
@@ -61,7 +60,7 @@ type ShellInvocation = {
   readonly runtime: TaskRuntime<BackgroundShellInput, BackgroundShellCheckpoint, null, object>;
   readonly context: Context;
   readonly manager: TaskManager;
-  readonly taskId: string;
+  readonly taskId: BackgroundTaskId;
   readonly aborting: boolean;
 };
 
@@ -272,10 +271,12 @@ export async function endTaskInTx(
   tx: Tx,
   manager: TaskManager,
   conversationId: ConversationId,
-  taskId: string,
+  taskId: BackgroundTaskId,
   completion: TaskCompletion,
   endedAt: number,
 ): Promise<BackgroundTaskRecord | undefined> {
+  const board = await tx.doc(TasksBoardDoc, conversationId);
+  if (!board.order.includes(taskId)) return undefined;
   const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
   if (!isTaskActiveStatus(doc.status)) return undefined;
 
@@ -472,8 +473,14 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
     version: 1,
     initial: () => ({ phase: "run" }),
     phases: {
-      run: (task, runtime, context) =>
-        settleTask({ runtime, context, manager, taskId: task.input.taskId, aborting: false }),
+      run: (_task, runtime, context) =>
+        settleTask({
+          runtime,
+          context,
+          manager,
+          taskId: BackgroundTaskId.from(runtime.taskId),
+          aborting: false,
+        }),
       evict: async (task, runtime, context) => {
         await runEvictions(manager, runtime.conversationId, task.state.checkpoint.evicted);
         await runtime.commit(() => TERMINAL_COMPLETED, context);
@@ -485,7 +492,13 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
         await runtime.commit(() => TERMINAL_ABORTED, context);
         return;
       }
-      await settleTask({ runtime, context, manager, taskId: task.input.taskId, aborting: true });
+      await settleTask({
+        runtime,
+        context,
+        manager,
+        taskId: BackgroundTaskId.from(runtime.taskId),
+        aborting: true,
+      });
     },
   });
 }

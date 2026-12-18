@@ -1,9 +1,34 @@
-import { X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { showToast, ToastHost } from "./toast.tsx";
+
+export function CopyButton({
+  label,
+  successToast,
+  getText,
+}: {
+  label: LocaleKey;
+  successToast: LocaleKey;
+  getText: () => string;
+}) {
+  const { t } = useI18n();
+  const { feedback, copy } = useCopyFeedback(successToast);
+  const title = t(feedback ?? label);
+  return (
+    <button
+      type="button"
+      className="icon"
+      aria-label={title}
+      title={title}
+      onClick={() => void copy(getText())}
+    >
+      {feedback === "Copied" ? <Check /> : <Copy />}
+    </button>
+  );
+}
 
 export function useCopyFeedback(successToast: LocaleKey) {
   const [feedback, setFeedback] = useState<"Copied" | "Copy failed">();

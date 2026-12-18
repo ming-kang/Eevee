@@ -12,6 +12,7 @@ import {
   getCurrentTools,
 } from "@earendil-works/pi-ai";
 import type { TransportSpec } from "@eevee/mcp";
+import type { ProjectId } from "@eevee/protocol";
 import {
   McpStateResponseSchema,
   type PatchMcpServerRequest,
@@ -306,7 +307,7 @@ test("project-level MCP overrides, project-only server with multi-workspace root
         ["projonly", projOnlySrv],
       ]),
     );
-    let projectId = "";
+    let projectId: ProjectId;
 
     await withTestEngine(
       async ({ client, engine }) => {
@@ -408,7 +409,7 @@ test("global MCP config changes propagate live to multiple open projects and sup
     sharedCtx.faux?.setResponses(Array.from({ length: 30 }, () => brain));
     const { client, engine } = sharedCtx;
     {
-      const sendAndWait = async (projectId: string, text: string) => {
+      const sendAndWait = async (projectId: ProjectId, text: string) => {
         const handle = await engine.openProject(projectId);
         await client.sendRouterMessage(projectId, { text });
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);

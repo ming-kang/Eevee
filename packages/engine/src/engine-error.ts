@@ -78,7 +78,6 @@ const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, cod
   question_closed: [409, "question_closed"],
   invalid_answer: [400, "invalid_request"],
   task_not_found: [404, "task_not_found"],
-  task_ambiguous: [400, "task_ambiguous"],
   task_not_running: [409, "task_not_running"],
   log_unavailable: [410, "log_unavailable"],
   revision_conflict: [409, "conflict"],

@@ -7,6 +7,7 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
+import { type TicketId, WorkerId } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
 import {
   DATE_ANCHOR_ENTRY_KIND,
@@ -21,7 +22,7 @@ import { bumpRevision } from "./revision.ts";
 import { durablePass, type SerialPass, type SerialPassRetryOptions } from "./serial-pass.ts";
 import { formatTicketBrief, WorkerReply, workerBriefInTx } from "./ticket-ops.ts";
 import { activeTickets } from "./ticket-store.ts";
-import { hasActiveRun, syncTicketActivity } from "./ticket-workers.ts";
+import { hasActiveRun, syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { admitWorkerInputs, SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import { finishWorkerRunInTx } from "./worker-report.ts";
@@ -33,7 +34,7 @@ const WATCHED_KINDS = new Set([
 ]);
 
 type ScheduledRun = {
-  ticketId: string;
+  ticketId: TicketId;
   conversationId: ConversationId;
   status: "running" | "stopping";
   pendingSpecChange?: true;
@@ -42,7 +43,7 @@ type ScheduledRun = {
 
 async function scheduledWorker(tx: Tx, run: ScheduledRun) {
   const { ticket } = await tx.doc(TicketDoc, run.ticketId, null);
-  const worker = ticket?.workers.find((w) => w.conversationId === run.conversationId);
+  const worker = ticket?.workers.find((w) => w.id === WorkerId.from(run.conversationId));
   if (!ticket || worker?.status !== run.status) return;
   return { ticket, worker };
 }
@@ -139,7 +140,7 @@ export class RunScheduler {
         runs.push({
           ticketId: ticket.id,
           status: worker.status,
-          conversationId: worker.conversationId as ConversationId,
+          conversationId: workerConversationId(worker.id),
         });
       }
     }
@@ -177,7 +178,7 @@ export class RunScheduler {
     await Promise.all(
       snapshot.workers
         .filter((w) => w.activeTasks)
-        .map((w) => this.#stopTasks(w.conversationId as ConversationId)),
+        .map((w) => this.#stopTasks(workerConversationId(w.id))),
     );
     await this.#harness.commit(async (tx) => {
       const { ticket } = await tx.doc(TicketDoc, snapshot.id, null);

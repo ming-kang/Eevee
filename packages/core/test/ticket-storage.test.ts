@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import { BackgroundTaskId, NodeId } from "@eevee/protocol";
 import {
   TicketDoc,
   TicketIndexDoc,
@@ -13,6 +13,7 @@ import { appendEvents, EventsDoc } from "../src/events.ts";
 import { recordTaskTransition } from "../src/task-events.ts";
 import { workerUpdateTicket } from "../src/ticket-ops.ts";
 import { ticketForConversation } from "../src/ticket-store.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import { openTestProject, routerCreateTicket, startTicket } from "./project-fixture.ts";
 
 test("updating one Worker does not republish unrelated Tickets", async (t) => {
@@ -39,7 +40,7 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
   await workerUpdateTicket(
     {
       commit: harness.commit.bind(harness),
-      conversationId: worker.conversationId as ConversationId,
+      conversationId: workerConversationId(worker.workerId),
     },
     { progress: "Working" },
     context,
@@ -53,8 +54,8 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
       recordTaskTransition(tx, {
         kind: "started",
         at: Date.now(),
-        conversationId: worker.conversationId as ConversationId,
-        taskId: "task-1",
+        conversationId: workerConversationId(worker.workerId),
+        taskId: BackgroundTaskId.from(1),
         command: "echo hello",
       }),
     context,
@@ -73,19 +74,19 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
 test("only active Tickets survive in the work queue, with a durable owner per Worker", async (t) => {
   const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => f.close());
-  const { id, conversationId } = await startTicket(f.project, { title: "First", prompt: "Do it" });
+  const { id, workerId } = await startTicket(f.project, { title: "First", prompt: "Do it" });
   const { harness, tickets, router } = await f.restart();
-  assert.equal((await ticketForConversation(harness, conversationId, context))?.ticket.id, id);
+  assert.equal(
+    (await ticketForConversation(harness, workerConversationId(workerId), context))?.ticket.id,
+    id,
+  );
   assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.ticketIds, [id]);
   await router.work.update(id, { status: "stopped", allWorkers: true });
   assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.ticketIds, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.openIds, []);
   assert.equal((await tickets.get(id)).status, "stopped");
   await tickets.delete(id);
-  assert.equal(
-    await harness.snapshot(WorkerBindingDoc, String(conversationId), context),
-    undefined,
-  );
+  assert.equal(await harness.snapshot(WorkerBindingDoc, workerId, context), undefined);
   assert.equal(await harness.snapshot(TicketDoc, id, context), undefined);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.ids, []);
 });
@@ -95,7 +96,7 @@ test("a task trimmed during its own commit still updates the project view atomic
   t.after(() => fixture.close());
   const { project } = fixture;
   const { harness } = project;
-  const { id, conversationId } = await startTicket(project, {
+  const { id, workerId } = await startTicket(project, {
     title: "Full history",
     prompt: "Wait",
   });
@@ -107,7 +108,7 @@ test("a task trimmed during its own commit still updates the project view atomic
         Array.from({ length: 1000 }, (_, i) => ({
           type: "ticket.mentioned" as const,
           ticketId: id,
-          data: { date: "2026-12-01", nodeId: `n-${i}` },
+          data: { date: "2026-12-01", nodeId: NodeId.from(i + 1) },
         })),
       ),
     context,
@@ -125,8 +126,8 @@ test("a task trimmed during its own commit still updates the project view atomic
       recordTaskTransition(tx, {
         kind: "started",
         at: Date.now(),
-        conversationId: conversationId as ConversationId,
-        taskId: "task-1",
+        conversationId: workerConversationId(workerId),
+        taskId: BackgroundTaskId.from(1),
         command: "echo ok",
       }),
     context,

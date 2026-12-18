@@ -1,4 +1,4 @@
-import type { TicketSummary, TodayNode } from "@eevee/protocol";
+import type { NodeId, ProjectId, TicketId, TicketSummary } from "@eevee/protocol";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import {
   memo,
@@ -13,7 +13,7 @@ import { api, errorMessage, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Quote } from "./quote.ts";
 import { showToast } from "./toast.tsx";
-import type { TodayNotebook } from "./today-editor.ts";
+import type { EditableNode, TodayNotebook } from "./today-editor.ts";
 import { TodayLine } from "./today-line.tsx";
 import {
   formatDay,
@@ -26,21 +26,21 @@ import {
 } from "./today-tree.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
 
-export type TodayFocus = { date: string; nodeId: string };
+export type TodayFocus = { date: string; nodeId: NodeId };
 
 type DayProps = {
   notebook: TodayNotebook;
-  projectId: string;
+  projectId: ProjectId;
   date: string;
   today: string;
   revision: number;
   open: boolean;
   capture?: boolean;
-  focusId?: string;
+  focusId?: NodeId;
   excerpt?: string;
   zoom: (focus?: TodayFocus) => void;
   tickets: readonly TicketSummary[];
-  openTicket: (id: string) => void;
+  openTicket: (id: TicketId) => void;
   quote: Quote;
 };
 
@@ -84,7 +84,7 @@ export const TodayDay = memo(function TodayDay({
   }, [editor, query.data]);
   const loaded = state.revision >= 0;
   const { nodes, nextId } = state;
-  const path = focusId ? todayPath(nodes, focusId) : [];
+  const path = focusId ? todayPath(nodes, editor.keyOf(focusId)) : [];
   const focused = path.at(-1);
   useEffect(() => {
     if (loaded && focusId && !focused) {
@@ -128,13 +128,13 @@ export const TodayDay = memo(function TodayDay({
     );
 
   const rows = focused ? todaySubtreeRows(nodes, focused.id) : todayRows(nodes);
-  const tail: TodayNode = { id: nextId, text: "", parentId: focused?.id };
+  const tail: EditableNode = { id: nextId, text: "", parentId: focused?.id };
   const outline = [...nodes, tail];
   const last = rows.at(-1)?.node;
   if (!last || last.text || editor.isSaved(last.id))
     rows.push({ node: tail, depth: 0, childCount: 0 });
 
-  function split(node: TodayNode, start: number, end: number) {
+  function split(node: EditableNode, start: number, end: number) {
     const line = nextLine(nodes, node, start, end);
     if (!line) return;
     if (line.before !== node.text) editor.change(node.id, { text: line.before });
@@ -151,7 +151,11 @@ export const TodayDay = memo(function TodayDay({
             <ArrowLeft /> {formatDay(date, locale, { today })}
           </button>
           {path.slice(0, -1).map((node) => (
-            <button type="button" key={node.id} onClick={() => zoom({ date, nodeId: node.id })}>
+            <button
+              type="button"
+              key={node.id}
+              onClick={() => zoom({ date, nodeId: editor.idOf(node.id) })}
+            >
               <ChevronRight />
               <span className="truncate">{node.text}</span>
             </button>
@@ -182,10 +186,10 @@ export const TodayDay = memo(function TodayDay({
             openTicket={openTicket}
             moveTo={date < today ? today : undefined}
             quote={() => quote(node.text, { kind: "today", date, nodeId: editor.idOf(node.id) })}
-            zoom={() => zoom({ date, nodeId: node.id })}
+            zoom={() => zoom({ date, nodeId: editor.idOf(node.id) })}
             indent={() => indentPlacement(outline, node.id)}
             outdent={() =>
-              node.parentId !== focusId ? outdentPlacement(outline, node.id) : undefined
+              node.parentId !== focused?.id ? outdentPlacement(outline, node.id) : undefined
             }
             split={(start, end) => split(node, start, end)}
             backspace={() => {

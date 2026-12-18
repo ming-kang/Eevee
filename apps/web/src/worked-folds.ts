@@ -1,3 +1,4 @@
+import type { ProjectId } from "@eevee/protocol";
 import { readStorageJson, writeStorage } from "./storage.ts";
 
 const storageKey = "eevee:worked-folds";
@@ -40,7 +41,7 @@ export function storeWorkedFold(key: string, open: boolean) {
   writeStorage(storageKey, JSON.stringify([...folds]));
 }
 
-export function clearProjectWorkedFolds(projectId: string) {
+export function clearProjectWorkedFolds(projectId: ProjectId) {
   folds ??= readFolds();
   const prefix = `[${JSON.stringify(projectId)},`;
   const stale = [...folds.keys()].filter((key) => key.startsWith(prefix));

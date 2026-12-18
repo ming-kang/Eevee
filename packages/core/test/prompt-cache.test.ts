@@ -11,8 +11,9 @@ import {
   type SystemMessage,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { type ConversationId, defineExtension } from "@earendil-works/pi-durable";
+import { defineExtension } from "@earendil-works/pi-durable";
 import type { McpToolSource } from "../src/mcp-source.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   conversationEntries,
   fauxResponses,
@@ -110,7 +111,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const [worker] = (await project.tickets.get(draft.id)).workers;
     assert.ok(worker);
     const workerConv = await project.harness.conversation(
-      worker.conversationId as ConversationId,
+      workerConversationId(worker.id),
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConv);
@@ -120,7 +121,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.ok(workerOpen);
     assert.equal(
       messageText(workerOpen),
-      '[Router]\n<ticket title="cachew">\nCheck cache\n\nTo-dos:\n- [ ] t1 Measure\n</ticket>\n\nworker-turn-1',
+      '[Router]\n<ticket title="cachew">\nCheck cache\n\nTo-dos:\n- [ ] todo-1 Measure\n</ticket>\n\nworker-turn-1',
     );
 
     const routerSysEntries1 = await systemEntries(project.root);
@@ -211,7 +212,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "worker-turn-2",
     );
     const secondWorkerConv = await project.harness.conversation(
-      second.conversationId as ConversationId,
+      workerConversationId(second.workerId),
       BACKGROUND_CONTEXT,
     );
     assert.ok(secondWorkerConv);
@@ -254,7 +255,7 @@ test("custom routerInstructions and workerInstructions render inside router-role
 
     const started = await startTicket(p, { title: "customw", prompt: "run-custom" });
     const workerConv = await project.harness.conversation(
-      started.conversationId as ConversationId,
+      workerConversationId(started.workerId),
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConv);

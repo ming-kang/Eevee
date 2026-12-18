@@ -1,4 +1,9 @@
-import type { ResolveProjectFileQuery, TicketSummary, WorkspaceFile } from "@eevee/protocol";
+import type {
+  ProjectId,
+  ResolveProjectFileQuery,
+  TicketSummary,
+  WorkspaceFile,
+} from "@eevee/protocol";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -14,11 +19,11 @@ import {
   PackageCheck,
 } from "lucide-react";
 import { createContext, memo, useContext, useState } from "react";
-import { type BoardSelection, workerProgressSummary } from "./board.ts";
+import { workerProgressSummary } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import {
+  type BoardRef,
   type EeveeFileRef,
-  type EeveeTicketRef,
   externalHost,
   formatFileLineBadge,
   formatFileRefLocation,
@@ -32,10 +37,10 @@ import { plainText } from "./markdown-text.ts";
 import { mimeForFilename, previewKind } from "./preview.ts";
 
 export type RichMarkdownEnv = {
-  readonly projectId: string;
+  readonly projectId: ProjectId;
   readonly workspaces: readonly string[];
   readonly tickets: ReadonlyMap<string, TicketSummary>;
-  readonly openBoardItem: (selection: BoardSelection) => void;
+  readonly openBoardRef: (ref: BoardRef) => void;
   readonly openFileRef: (ref: EeveeFileRef) => void;
   readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<WorkspaceFile>;
 };
@@ -124,18 +129,17 @@ function TicketRefCard({
   env,
 }: {
   label: string;
-  refData: EeveeTicketRef;
+  refData: BoardRef;
   env: RichMarkdownEnv;
 }) {
   const { t } = useI18n();
-  const ticket = env.tickets.get(refData.ticketId);
 
-  if (refData.reportId) {
+  if (refData.kind === "worker") {
     return (
       <button
         type="button"
         className="eevee-card eevee-card-report"
-        onClick={() => env.openBoardItem(refData.selection)}
+        onClick={() => env.openBoardRef(refData)}
       >
         <span className="eevee-card-icon" data-kind="report">
           <ClipboardCheck aria-hidden="true" />
@@ -143,9 +147,11 @@ function TicketRefCard({
         <span className="eevee-card-body">
           <span className="eevee-card-title-row">
             <span className="eevee-card-title">{label}</span>
-            <span className="eevee-card-badge tabular-nums">{refData.reportId}</span>
+            <span className="eevee-card-badge tabular-nums">
+              {refData.workerId}
+              {refData.view && `/${refData.view}`}
+            </span>
           </span>
-          {ticket && <span className="eevee-card-subtitle">{ticket.title}</span>}
         </span>
         <span className="eevee-card-action">
           <ChevronRight aria-hidden="true" />
@@ -154,12 +160,16 @@ function TicketRefCard({
     );
   }
 
+  const ticket =
+    !refData.projectId || refData.projectId === env.projectId
+      ? env.tickets.get(refData.ticketId)
+      : undefined;
   if (refData.revision !== undefined) {
     return (
       <button
         type="button"
         className="eevee-card eevee-card-delivery"
-        onClick={() => env.openBoardItem(refData.selection)}
+        onClick={() => env.openBoardRef(refData)}
       >
         <span className="eevee-card-icon" data-kind="delivery">
           <PackageCheck aria-hidden="true" />
@@ -167,7 +177,7 @@ function TicketRefCard({
         <span className="eevee-card-body">
           <span className="eevee-card-title-row">
             <span className="eevee-card-title">{label}</span>
-            {!refData.artifactId && <span className="eevee-card-badge">{t("Delivery")}</span>}
+            {!refData.item && <span className="eevee-card-badge">{t("Delivery")}</span>}
           </span>
           {ticket && <span className="eevee-card-subtitle">{ticket.title}</span>}
         </span>
@@ -185,7 +195,7 @@ function TicketRefCard({
       type="button"
       className="eevee-card eevee-card-ticket"
       data-status={ticket?.status}
-      onClick={() => env.openBoardItem(refData.selection)}
+      onClick={() => env.openBoardRef(refData)}
     >
       <span className="eevee-card-icon" data-kind="ticket">
         {ticket ? <TicketStateIcon status={ticket.status} /> : <FileText aria-hidden="true" />}

@@ -20,7 +20,7 @@ import {
   fauxProvider,
   type Message,
 } from "@earendil-works/pi-ai";
-import { MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
+import { API_PREFIX, MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { EngineError } from "../src/engine-error.ts";
@@ -453,7 +453,7 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
   });
 });
 
-test("WorkspaceFileIndex.search, resolveInsideWorkspace, and GET /api/projects/:id/files return workspace_unreadable for missing or unreadable roots", async () => {
+test("WorkspaceFileIndex.search, resolveInsideWorkspace, and GET /projects/:id/files return workspace_unreadable for missing or unreadable roots", async () => {
   await withTempDir(async (dir) => {
     const index = new WorkspaceFileIndex();
     const missingRoot = join(dir, "does-not-exist");
@@ -807,7 +807,7 @@ test("aborted /files/raw streams do not log http.unhandled_error while post-head
       const client = createEeveeClient({ baseUrl: server.url });
       const { project } = await client.createProject({ title: "Stream", workspaces: [ws] });
       const rawUrl = (relPath: string) =>
-        `${server.url}/api/projects/${encodeURIComponent(project.id)}/files/raw?workspace=0&relPath=${encodeURIComponent(relPath)}`;
+        `${server.url}${API_PREFIX}/projects/${encodeURIComponent(project.id)}/files/raw?workspace=0&relPath=${encodeURIComponent(relPath)}`;
 
       const aborted = await fetch(rawUrl("large.bin"));
       assert.equal(aborted.status, 200);

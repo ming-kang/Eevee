@@ -8,17 +8,21 @@ import {
   defineEntry,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import type {
-  InputMode,
+import {
+  type InputMode,
+  MAX_SERIAL,
   QuestionId,
-  QuestionItem,
-  RouterQuestion,
-  TicketAcceptance,
-  TicketStatus,
-  TicketTodo,
-  TicketWorker,
-  TodayNode,
+  type QuestionItem,
+  type RouterQuestion,
+  type TicketAcceptance,
+  type TicketId,
+  type TicketStatus,
+  type TicketTodo,
+  type TicketWorker,
+  type TodayNode,
+  type WorkerId,
 } from "@eevee/protocol";
+import { ProjectError } from "./errors.ts";
 import type { MessageReceipt, RouterDraft } from "./submissions.ts";
 
 export type { QuestionId, QuestionItem, RouterQuestion } from "@eevee/protocol";
@@ -29,29 +33,35 @@ export const ROUTER_MESSAGE_ENTRY_KIND = "eevee.router-message";
 export const ROUTER_RETRY_ENTRY_KIND = "eevee.router-retry";
 export const RouterDispatchEntry = defineEntry<{
   callId: string;
-  ticketId: string;
-  conversationId: number;
-  run: number;
+  ticketId: TicketId;
+  workerId: WorkerId;
+  dispatchNo: number;
   text: string;
   at: number;
 }>("eevee.router-dispatch");
 
 export type ProjectIndexState = {
   pendingQuestionIds: QuestionId[];
-  nextQuestionSeq: number;
+  lastQuestion: number;
+  lastNode: number;
   nextTicketQueueSeq?: number;
   routerInputDate?: string;
-  todayDates?: string[];
+  todayDays: { date: string; allocated: number }[];
   routerTodayRead?: { date: string; revision: number };
   lastRouterReplyAt?: number;
 };
 
-type RouterQuestionDocState = RouterQuestion;
+export type TicketIndexState = {
+  ids: TicketId[];
+  openIds: TicketId[];
+  failedCount: number;
+  lastTicket: number;
+};
 
 export type StoredWorker = TicketWorker & { activeTasks: number };
 
 export type StoredTicket = {
-  id: string;
+  id: TicketId;
   title: string;
   body: string;
   todos: TicketTodo[];
@@ -68,8 +78,40 @@ export type StoredTicket = {
   revision: number;
   wholeStopRequested?: true;
   lastCloseRevision?: number;
-  nextTodoSeq: number;
+  lastTodo: number;
 };
+
+export function lastSerialCounter(value: unknown, label: string): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > MAX_SERIAL
+  ) {
+    throw new ProjectError("invalid_action", `Invalid ${label} serial counter.`);
+  }
+  return value;
+}
+
+export function nextSerialCounter(value: unknown, label: string): number {
+  const last = lastSerialCounter(value, label);
+  if (last >= MAX_SERIAL) {
+    throw new ProjectError("invalid_action", `Exhausted ${label} serial counter.`);
+  }
+  return last + 1;
+}
+
+export function lastNodeSerial(index: Readonly<ProjectIndexState>): number {
+  const last = lastSerialCounter(index.lastNode, "Today node");
+  const allocated = index.todayDays.reduce((sum, day) => sum + day.allocated, 0);
+  if (last !== allocated) {
+    throw new ProjectError(
+      "invalid_action",
+      "Today node serial counter disagrees with allocation history.",
+    );
+  }
+  return last;
+}
 
 export type RouterSubmissionMode = InputMode;
 
@@ -93,7 +135,7 @@ export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   kind: "eevee.project-index",
   version: 1,
   scope: "session",
-  initial: () => ({ pendingQuestionIds: [], nextQuestionSeq: 1 }),
+  initial: () => ({ pendingQuestionIds: [], lastQuestion: 0, lastNode: 0, todayDays: [] }),
   checkpointWhen: () => true,
 });
 
@@ -106,15 +148,15 @@ export const TicketDoc = defineDocFamily<{ ticket?: StoredTicket }, null>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
-export const TicketIndexDoc = defineDoc<{ ids: string[]; openIds: string[]; failedCount: number }>({
+export const TicketIndexDoc = defineDoc<TicketIndexState>({
   kind: "eevee.ticket-index",
   version: 1,
   scope: "session",
-  initial: () => ({ ids: [], openIds: [], failedCount: 0 }),
+  initial: () => ({ ids: [], openIds: [], failedCount: 0, lastTicket: 0 }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,
 });
 
-export const WorkQueueDoc = defineDoc<{ ticketIds: string[]; taskTicketIds: string[] }>({
+export const WorkQueueDoc = defineDoc<{ ticketIds: TicketId[]; taskTicketIds: TicketId[] }>({
   kind: "eevee.work-queue",
   version: 1,
   scope: "session",
@@ -122,7 +164,7 @@ export const WorkQueueDoc = defineDoc<{ ticketIds: string[]; taskTicketIds: stri
   checkpointWhen: () => true,
 });
 
-export const WorkerBindingDoc = defineDocFamily<{ ticketId?: string }, null>({
+export const WorkerBindingDoc = defineDocFamily<{ ticketId?: TicketId }, null>({
   kind: "eevee.worker-binding",
   version: 1,
   scope: "session",
@@ -134,9 +176,9 @@ export const WorkerBindingDoc = defineDocFamily<{ ticketId?: string }, null>({
 export type TicketCloser = "router" | "user";
 
 export type TicketReceipt = MessageReceipt & {
-  conversationId: number;
-  run: number;
-  reportId?: string;
+  workerId: WorkerId;
+  dispatchNo: number;
+  reported?: true;
 };
 export const TicketSubmissionsDoc = defineDocFamily<{ receipts: TicketReceipt[] }, null>({
   kind: "eevee.ticket-submissions",
@@ -191,18 +233,15 @@ export const TodayDoc = defineDocFamily<TodayPageState, null>({
   checkpointWhen: () => true,
 });
 
-export const RouterQuestionDoc = defineDocFamily<RouterQuestionDocState, null>({
+export const RouterQuestionDoc = defineDocFamily<RouterQuestion, QuestionId | null>({
   kind: "eevee.router-question",
   version: 1,
   scope: "session",
   family: true,
-  initial: () => ({
-    id: "q-1" as QuestionId,
-    items: [],
-    status: "pending",
-    createdAt: 0,
-    updatedAt: 0,
-  }),
+  initial: (id) => {
+    if (id === null) throw new ProjectError("question_not_found", "Missing question record.");
+    return { id, items: [], status: "pending", createdAt: 0, updatedAt: 0 };
+  },
   checkpointWhen: () => true,
 });
 
@@ -260,7 +299,7 @@ export function cloneQuestionItem(question: QuestionItem): QuestionItem {
   };
 }
 
-export function cloneRouterQuestion(item: Readonly<RouterQuestionDocState>): RouterQuestion {
+export function cloneRouterQuestion(item: Readonly<RouterQuestion>): RouterQuestion {
   return {
     id: item.id,
     ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
@@ -280,27 +319,29 @@ export async function readRouterQuestion(
   reader: DocumentReader,
   questionId: QuestionId,
   context: Context,
-): Promise<RouterQuestionDocState | undefined> {
+): Promise<RouterQuestion | undefined> {
   const item = await reader.snapshot(RouterQuestionDoc, questionId, context);
-  return item === undefined ? undefined : cloneRouterQuestion(item);
+  return item?.id === questionId ? cloneRouterQuestion(item) : undefined;
 }
 
 export async function readRouterQuestions(
   reader: DocumentReader,
   context: Context,
   scope: "all" | "pending" = "all",
-): Promise<RouterQuestionDocState[]> {
+): Promise<RouterQuestion[]> {
   const index = await readProjectIndex(reader, context);
   if (!index) return [];
-  const order =
-    scope === "pending"
-      ? (index.pendingQuestionIds ?? [])
-      : Array.from(
-          { length: (index.nextQuestionSeq ?? 1) - 1 },
-          (_, i) => `q-${i + 1}` as QuestionId,
-        );
+  let order: readonly QuestionId[];
+  if (scope === "pending") {
+    order = index.pendingQuestionIds;
+  } else {
+    const count = lastSerialCounter(index.lastQuestion, "Question");
+    const all: QuestionId[] = [];
+    for (let serial = 1; serial <= count; serial++) all.push(QuestionId.from(serial));
+    order = all;
+  }
   const items = await Promise.all(
     order.map((questionId) => readRouterQuestion(reader, questionId, context)),
   );
-  return items.filter((item): item is RouterQuestionDocState => item !== undefined);
+  return items.filter((item): item is RouterQuestion => item !== undefined);
 }

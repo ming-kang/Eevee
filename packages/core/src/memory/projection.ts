@@ -42,8 +42,8 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
         ...base,
         source: "worker",
         ticketId: notice.ticketId,
-        conversationId: notice.conversationId,
-        run: notice.run,
+        workerId: notice.workerId,
+        dispatchNo: notice.dispatchNo,
         text: notice.body,
       },
     ];
@@ -60,14 +60,14 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
     ];
   }
   return notice.reports.map((report) => {
-    const { status, conversationId, answerEntryId, ticketId } = report;
+    const { status, workerId, answerEntryId, ticketId } = report;
     return {
       ...base,
       source: "report",
       ticketId,
-      conversationId,
-      run: report.run,
-      report: { status, conversationId, answerEntryId },
+      workerId,
+      dispatchNo: report.dispatchNo,
+      report: { status, workerId, answerEntryId },
       text: report.body || status,
     };
   });
@@ -106,14 +106,14 @@ export class ExchangeStream {
   push(entry: EntryRecord): void {
     const message = entry.model?.[0];
     if (RouterDispatchEntry.is(entry)) {
-      const { ticketId, conversationId, run, text, at } = entry.data;
+      const { ticketId, workerId, dispatchNo, text, at } = entry.data;
       this.#flush();
       this.#events.push({
         entryId: entry.id,
         source: "dispatch",
         ticketId,
-        conversationId,
-        run,
+        workerId,
+        dispatchNo,
         text,
         at,
       });

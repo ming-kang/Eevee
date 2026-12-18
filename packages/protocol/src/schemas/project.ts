@@ -16,10 +16,10 @@ import {
 import { ENV_VAR_NAME_PATTERN } from "../context-budget.ts";
 import {
   ModelChoiceSchema,
-  ProjectIdSchema,
+  ProjectId,
   RouterActivitySchema,
   RunFailureSummarySchema,
-  TicketIdSchema,
+  TicketId,
   ToolsSettingsSchema,
   UsageStateSchema,
 } from "./common.ts";
@@ -35,7 +35,7 @@ export const ProjectEnvSchema = unsafe<Record<string, string>>({
 export type ProjectEnv = Static<typeof ProjectEnvSchema>;
 
 const PROJECT_SUMMARY_PROPERTIES = {
-  id: ProjectIdSchema,
+  id: ProjectId.schema,
   title: str({ minLength: 1 }),
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
   memory: opt(str()),
@@ -83,7 +83,7 @@ export const UpdateProjectRequestSchema = obj({
 });
 export type UpdateProjectRequest = Static<typeof UpdateProjectRequestSchema>;
 
-export const DeleteProjectResponseSchema = obj({ ok: lit(true), id: ProjectIdSchema });
+export const DeleteProjectResponseSchema = obj({ ok: lit(true), id: ProjectId.schema });
 export type DeleteProjectResponse = Static<typeof DeleteProjectResponseSchema>;
 
 const RouterSummarySchema = obj({
@@ -113,7 +113,7 @@ const ProjectCountsSchema = obj({
 export type ProjectCounts = Static<typeof ProjectCountsSchema>;
 
 export const ProjectStateSchema = obj({
-  projectId: ProjectIdSchema,
+  projectId: ProjectId.schema,
   seq: int({ minimum: 0 }),
   router: RouterSummarySchema,
   counts: ProjectCountsSchema,
@@ -131,22 +131,22 @@ export const ProjectChangeSchema = obj({
   counts: opt(ProjectCountsSchema),
   seq: int({ minimum: 1 }),
   tickets: arr(TicketSummarySchema),
-  removedTicketIds: arr(TicketIdSchema),
+  removedTicketIds: arr(TicketId.schema),
   questions: arr(RouterQuestionSchema),
   today: arr(TodaySummarySchema),
-  timelines: arr(TicketIdSchema),
-  results: arr(TicketIdSchema),
+  timelines: arr(TicketId.schema),
+  results: arr(TicketId.schema),
   routerTasks: bool(),
   router: opt(RouterSummarySchema),
 });
 export type ProjectChange = Static<typeof ProjectChangeSchema>;
 
 export const ProjectStateRemovedEventSchema = obj({
-  projectId: ProjectIdSchema,
+  projectId: ProjectId.schema,
 });
 
 export const ProjectActivitySummarySchema = obj({
-  projectId: ProjectIdSchema,
+  projectId: ProjectId.schema,
   routerActivity: RouterActivitySchema,
   runningTicketCount: int({ minimum: 0 }),
   pendingQuestionCount: int({ minimum: 0 }),
@@ -160,16 +160,16 @@ export const ProjectSummariesSnapshotEventSchema = obj({
 });
 
 export const ProjectSummaryUpdateEventSchema = obj({
-  projectId: ProjectIdSchema,
+  projectId: ProjectId.schema,
   summary: ProjectActivitySummarySchema,
 });
 
 export const ProjectSummaryRemovedEventSchema = obj({
-  projectId: ProjectIdSchema,
+  projectId: ProjectId.schema,
 });
 
 export const ProjectMemoryResponseSchema = obj({
-  projectId: ProjectIdSchema,
+  projectId: ProjectId.schema,
   memory: nullable(str()),
 });
 export type ProjectMemoryResponse = Static<typeof ProjectMemoryResponseSchema>;
@@ -199,7 +199,7 @@ const ProjectUsageRolesSchema = obj({
 export type ProjectUsageRoles = Static<typeof ProjectUsageRolesSchema>;
 
 export const ProjectUsageResponseSchema = obj({
-  projectId: ProjectIdSchema,
+  projectId: ProjectId.schema,
   usage: UsageStateSchema,
   byRole: opt(ProjectUsageRolesSchema),
   daily: opt(arr(DailyUsageBucketSchema)),
@@ -217,13 +217,13 @@ const TicketUsageSchema = obj({
 export type TicketUsage = Static<typeof TicketUsageSchema>;
 
 export const ProjectTicketUsageResponseSchema = obj({
-  projectId: ProjectIdSchema,
+  projectId: ProjectId.schema,
   tickets: map(TicketUsageSchema),
 });
 export type ProjectTicketUsageResponse = Static<typeof ProjectTicketUsageResponseSchema>;
 
 export const ProjectDailyUsageResponseSchema = obj({
-  projectId: ProjectIdSchema,
+  projectId: ProjectId.schema,
   daily: arr(DailyUsageBucketSchema),
 });
 export type ProjectDailyUsageResponse = Static<typeof ProjectDailyUsageResponseSchema>;

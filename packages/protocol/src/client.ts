@@ -9,6 +9,7 @@ import { createTasksClient } from "./client/tasks.ts";
 import { createTicketsClient } from "./client/tickets.ts";
 import { createTodayClient } from "./client/today.ts";
 import { type EeveeClientOptions, HttpTransport } from "./client/transport.ts";
+import type { ProjectId } from "./ids.ts";
 import {
   type McpStateResponse,
   McpStateResponseSchema,
@@ -30,9 +31,9 @@ export function createEeveeClient(options: EeveeClientOptions) {
   const globalSkills = createScopedSkillsClient(transport);
 
   function mcp(projectId?: undefined): ScopedMcpClient<McpStateResponse>;
-  function mcp(projectId: string): ScopedMcpClient<ProjectMcpStateResponse>;
-  function mcp(projectId?: string): ScopedMcpClient;
-  function mcp(projectId?: string): ScopedMcpClient {
+  function mcp(projectId: ProjectId): ScopedMcpClient<ProjectMcpStateResponse>;
+  function mcp(projectId?: ProjectId): ScopedMcpClient;
+  function mcp(projectId?: ProjectId): ScopedMcpClient {
     return projectId === undefined
       ? globalMcp
       : createScopedMcpClient(transport, ProjectMcpStateResponseSchema, projectId);
@@ -48,7 +49,7 @@ export function createEeveeClient(options: EeveeClientOptions) {
     ...createQuestionClient(transport),
     ...createProvidersClient(transport),
     mcp,
-    skills: (projectId?: string) =>
+    skills: (projectId?: ProjectId) =>
       projectId === undefined ? globalSkills : createScopedSkillsClient(transport, projectId),
   };
 }

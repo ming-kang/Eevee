@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { TicketId, WorkerId } from "@eevee/protocol";
 import { TicketDoc } from "../src/docs.ts";
 import { routerTicketViewInTx } from "../src/router-tickets.ts";
 import { TicketResultsDoc } from "../src/ticket-results.ts";
@@ -18,7 +19,8 @@ import {
 
 test("a Router creates, delegates, approves and accepts without rereading, then revises before starting a new Worker", async (t) => {
   const actions: string[] = [];
-  let ticketId = "";
+  let ticketId = TicketId.from(1);
+  let workerId = WorkerId.from(1);
   let revision = 0;
   let answer = "";
   const f = await openTestProject({
@@ -32,15 +34,16 @@ test("a Router creates, delegates, approves and accepts without rereading, then 
       if (text === "Start.")
         return use("ticket", { action: "create", title: "Input", body: "Keep focus." });
       if (text.startsWith("Created draft")) {
-        ticketId = text.match(/tk-\w+/)?.[0] ?? "";
+        ticketId = TicketId.parse(text.match(/t-\d+/)?.[0]);
         return use("worker", { action: "start", ticketId, title: "Edge", prompt: "Verify Edge." });
       }
+      if (text.startsWith("Started Worker ")) workerId = WorkerId.parse(text.match(/w-\d+/)?.[0]);
       if (text.endsWith("Verify Edge.")) return reply("Edge passed.");
       if (last?.role === "user" && text.includes("Edge passed."))
         return use("report", {
           action: "approve",
           ticketId,
-          reportId: "R-00001",
+          workerId,
           description: "Edge passed.",
         });
       if (last?.role === "toolResult" && last.toolName === "report") {
@@ -49,7 +52,7 @@ test("a Router creates, delegates, approves and accepts without rereading, then 
         return use("ticket", {
           action: "accept",
           ticketId,
-          reports: ["R-00001"],
+          reportWorkers: [workerId],
           expectedRevision,
         });
       }
@@ -70,7 +73,7 @@ test("a Router creates, delegates, approves and accepts without rereading, then 
   assert.deepEqual(actions, ["ticket create", "worker start", "report approve", "ticket accept"]);
   const done = await p.tickets.get(ticketId);
   assert.equal(done.status, "done");
-  assert.deepEqual(done.acceptance?.runs, [1]);
+  assert.deepEqual(done.acceptance?.reportWorkers, [workerId]);
   assert.match(answer, /Keep focus\./);
   revision = done.revision;
   await ask("Reopen.");
@@ -126,10 +129,10 @@ test("a long Ticket shows pending reports beyond the first page without listing 
     assert.ok(ticket);
     const doc = await tx.doc(TicketResultsDoc, id, null);
     for (let n = 1; n <= 100; n++) {
-      const conversationId = n + 10;
+      const id = WorkerId.from(n + 10);
       ticket.workers.push({
-        n,
-        conversationId,
+        id,
+        dispatchNo: n,
         title: `Old ${n}`,
         cwd: ".",
         status: "review",
@@ -139,11 +142,11 @@ test("a long Ticket shows pending reports beyond the first page without listing 
         reportSpecVersion: 1,
       });
       doc.results.push({
-        run: n,
-        conversationId,
+        workerId: id,
+        dispatchNo: n,
         at: 2,
         outcome: "review",
-        entryRef: { conversationId, entryId: n },
+        entryRef: { conversationId: n + 10, entryId: n },
         specVersion: 1,
         editedPaths: [],
         description: `Result ${n}`,
@@ -153,8 +156,8 @@ test("a long Ticket shows pending reports beyond the first page without listing 
     ticket.status = "review";
     return routerTicketViewInTx(tx, ticket);
   }, BACKGROUND_CONTEXT);
-  assert.match(summary, /Pending review: R-00001/);
-  assert.match(summary, /R-00100 Result 100/);
-  assert.match(summary, /report list before=R-00081/);
-  assert.doesNotMatch(summary, /Old \d|R-00002|Result 80/);
+  assert.match(summary, /Pending review: w-11/);
+  assert.match(summary, /w-110\/report Result 100/);
+  assert.match(summary, /report list before=w-91/);
+  assert.doesNotMatch(summary, /Old \d|w-12\/report|Result 80/);
 });

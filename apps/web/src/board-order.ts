@@ -1,22 +1,27 @@
-import { isClosedTicket, type TicketSummary as Ticket } from "@eevee/protocol";
+import {
+  isClosedTicket,
+  type ProjectId,
+  type TicketSummary as Ticket,
+  TicketId,
+} from "@eevee/protocol";
 import { readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
 export type BoardOrder = {
-  readonly order: readonly string[];
-  readonly pinned: readonly string[];
+  readonly order: readonly TicketId[];
+  readonly pinned: readonly TicketId[];
 };
 
 const EMPTY_BOARD_ORDER: BoardOrder = { order: [], pinned: [] };
 
-const boardOrderKey = (projectId: string) => `eevee:board-order:${projectId}`;
+const boardOrderKey = (projectId: ProjectId) => `eevee:board-order:${projectId}`;
 const limit = 500;
 
-function stringList(value: unknown): string[] {
+function ticketList(value: unknown): TicketId[] {
   if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const result: string[] = [];
+  const seen = new Set<TicketId>();
+  const result: TicketId[] = [];
   for (const item of value) {
-    if (typeof item !== "string" || !item || seen.has(item)) continue;
+    if (!TicketId.is(item) || seen.has(item)) continue;
     seen.add(item);
     result.push(item);
     if (result.length >= limit) break;
@@ -24,27 +29,30 @@ function stringList(value: unknown): string[] {
   return result;
 }
 
-export function loadBoardOrder(projectId: string, storage?: Pick<Storage, "getItem">): BoardOrder {
+export function loadBoardOrder(
+  projectId: ProjectId,
+  storage?: Pick<Storage, "getItem">,
+): BoardOrder {
   const raw = readStorageJson(boardOrderKey(projectId), storage) as
     | { order?: unknown; pinned?: unknown }
     | undefined;
   if (!raw || typeof raw !== "object") return EMPTY_BOARD_ORDER;
-  return { order: stringList(raw.order), pinned: stringList(raw.pinned) };
+  return { order: ticketList(raw.order), pinned: ticketList(raw.pinned) };
 }
 
 export function saveBoardOrder(
-  projectId: string,
+  projectId: ProjectId,
   order: BoardOrder,
   storage?: Pick<Storage, "setItem">,
 ) {
   writeStorage(boardOrderKey(projectId), JSON.stringify(order), storage);
 }
 
-export function clearBoardOrder(projectId: string, storage?: Pick<Storage, "removeItem">) {
+export function clearBoardOrder(projectId: ProjectId, storage?: Pick<Storage, "removeItem">) {
   removeStorage(boardOrderKey(projectId), storage);
 }
 
-function rank(ids: readonly string[], id: string): number {
+function rank(ids: readonly TicketId[], id: TicketId): number {
   const index = ids.indexOf(id);
   return index >= 0 ? index : Number.MAX_SAFE_INTEGER;
 }
@@ -72,7 +80,7 @@ export function sortDoneTickets(tickets: readonly Ticket[]): Ticket[] {
     .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
 }
 
-export function moveTicket(order: readonly string[], id: string, toIndex: number): string[] {
+export function moveTicket(order: readonly TicketId[], id: TicketId, toIndex: number): TicketId[] {
   const rest = order.filter((item) => item !== id);
   const index = Math.max(0, Math.min(toIndex, rest.length));
   return [...rest.slice(0, index), id, ...rest.slice(index)];
@@ -80,8 +88,8 @@ export function moveTicket(order: readonly string[], id: string, toIndex: number
 
 export function stepTicket(
   boardOrder: BoardOrder,
-  visibleIds: readonly string[],
-  id: string,
+  visibleIds: readonly TicketId[],
+  id: TicketId,
   step: -1 | 1,
 ): BoardOrder {
   const pinned = boardOrder.pinned.includes(id);
@@ -89,13 +97,13 @@ export function stepTicket(
   const index = zone.indexOf(id);
   const neighbor = index < 0 ? undefined : zone[index + step];
   if (neighbor === undefined) return boardOrder;
-  const swap = (ids: readonly string[]) =>
+  const swap = (ids: readonly TicketId[]) =>
     ids.map((item) => (item === id ? neighbor : item === neighbor ? id : item));
   return pinned
     ? { order: boardOrder.order, pinned: swap(boardOrder.pinned) }
     : { order: swap(visibleIds), pinned: boardOrder.pinned };
 }
 
-export function togglePin(pinned: readonly string[], id: string): string[] {
+export function togglePin(pinned: readonly TicketId[], id: TicketId): TicketId[] {
   return pinned.includes(id) ? pinned.filter((item) => item !== id) : [id, ...pinned];
 }

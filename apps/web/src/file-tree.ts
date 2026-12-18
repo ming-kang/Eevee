@@ -1,5 +1,6 @@
 import type {
   GitFileStatusCode,
+  ProjectId,
   WorkspaceFile,
   WorkspaceGitEntry,
   WorkspaceTreeSnapshot,
@@ -236,7 +237,7 @@ function sessionStore(): TreeExpansionStorage | undefined {
 }
 
 export function clearProjectTreeExpansion(
-  projectId: string,
+  projectId: ProjectId,
   storage: TreeExpansionStorage | undefined = sessionStore(),
 ) {
   if (storage === undefined) return;

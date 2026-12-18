@@ -11,10 +11,11 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
-  formatReportId,
+  formatEeveeRef,
   type NoticeData,
   parseNoticeData,
   reportSpecLabel,
+  type TicketId,
   type TicketReportNoticeData,
 } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "./docs.ts";
@@ -22,15 +23,18 @@ import { RouterOutboxDoc } from "./router-outbox.ts";
 
 import { formatEditedPaths } from "./worker-report.ts";
 
-type WorkerSource = Pick<TicketReportNoticeData, "ticketId" | "conversationId" | "run">;
-export type TicketNoticeScope = "all" | "deleted" | Pick<WorkerSource, "conversationId" | "run">;
+type WorkerSource = Pick<TicketReportNoticeData, "ticketId" | "workerId">;
+export type TicketNoticeScope = "all" | "deleted" | Pick<WorkerSource, "workerId">;
 
 function formatReport(report: TicketReportNoticeData): string {
-  const { ticketId, status, title, conversationId, run, specVersion, body } = report;
+  const { ticketId, status, title, workerId, specVersion, body } = report;
   const spec =
     specVersion === undefined ? "" : `; ${reportSpecLabel(specVersion, report.currentSpecVersion)}`;
-  const id = report.answerEntryId === undefined ? "" : `, ${formatReportId(run)}`;
-  const heading = `Ticket ${ticketId} [${status}] ${title} (Worker ${conversationId}${id}${spec}):`;
+  const link =
+    report.answerEntryId === undefined
+      ? ""
+      : `, ${formatEeveeRef({ kind: "worker", workerId, view: "report" })}`;
+  const heading = `Ticket ${ticketId} [${status}] ${title} (Worker ${workerId}${link}${spec}):`;
   if (status === "stopped") return `${heading} stopped by the user from the board.`;
   if (status === "failed") return `${heading} ${body}`;
   return [heading, body, formatEditedPaths(report.editedPaths)].filter(Boolean).join("\n\n");
@@ -76,13 +80,12 @@ async function editQueuedNotices(
 
 export async function invalidateTicketReportsInTx(
   tx: Tx,
-  ticketId: string,
+  ticketId: TicketId,
   scope: TicketNoticeScope,
 ): Promise<SubmissionId[]> {
   const matches = (source: WorkerSource) =>
     source.ticketId === ticketId &&
-    (typeof scope === "string" ||
-      (source.conversationId === scope.conversationId && source.run === scope.run));
+    (typeof scope === "string" || source.workerId === scope.workerId);
   const buffered = await tx.doc(RouterOutboxDoc);
   for (let i = buffered.pending.length - 1; i >= 0; i--) {
     const item = buffered.pending[i];
@@ -93,7 +96,7 @@ export async function invalidateTicketReportsInTx(
 
 export async function refreshQueuedReportSpecs(
   tx: Tx,
-  ticketId: string,
+  ticketId: TicketId,
   currentSpecVersion: number,
 ): Promise<void> {
   await editQueuedNotices(tx, (report) =>

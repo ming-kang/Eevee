@@ -1,14 +1,15 @@
-import type { ConversationId, Tx } from "@earendil-works/pi-durable";
+import type { Tx } from "@earendil-works/pi-durable";
 import {
-  formatReportId,
+  formatEeveeRef,
   isClosedTicket,
-  parseReportId,
   reportSpecLabel,
   type Ticket,
   type TicketAcceptance,
   type TicketArtifact,
+  type TicketId,
   type TicketResult,
   type TicketWorker,
+  type WorkerId,
 } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -16,7 +17,7 @@ import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { formatReportIndex, formatTicketBody, reportReviewLabel } from "./ticket-ops.ts";
 import { reportIndexInTx, TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
-import { hasActiveRun } from "./ticket-workers.ts";
+import { hasActiveRun, workerConversationId } from "./ticket-workers.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
 export function workerReportSpec(worker: TicketWorker, specVersion: number): string {
@@ -34,29 +35,42 @@ export function ticketLabel(ticket: Ticket): string {
     active && `${active} active Workers`,
     ticket.todos.length && `to-dos ${ticket.todos.length - open}/${ticket.todos.length}`,
     ticket.activeTasks && `${ticket.activeTasks} background tasks`,
-    ticket.acceptance &&
-      `accepted reports ${ticket.acceptance.runs.map(formatReportId).join(", ")}`,
+    ticket.acceptance && `accepted reports ${ticket.acceptance.reportWorkers.join(", ")}`,
     `revision ${ticket.revision}`,
   ]
     .filter(Boolean)
     .join(" | ");
 }
 
-function deliveryLink(ticketId: string, record: TicketAcceptance, artifactId?: string) {
-  return `eevee:${ticketId}/${record.revision}${artifactId ? `/${artifactId}` : ""}`;
+function deliveryLink(ticketId: TicketId, record: TicketAcceptance, item?: number) {
+  return formatEeveeRef({
+    kind: "ticket",
+    ticketId,
+    revision: record.revision,
+    ...(item !== undefined && { item }),
+  });
 }
 
-function acceptanceText(ticketId: string, label: string, record: TicketAcceptance) {
-  return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion} · reports ${record.runs.map(formatReportId).join(", ")}${record.conclusion ? `: ${record.conclusion}` : ""} · ${deliveryLink(ticketId, record)}${(record.artifacts ?? []).map((item) => `\n  ${item.title}: ${deliveryLink(ticketId, record, item.id)}`).join("")}`;
+function reportLink(workerId: WorkerId) {
+  return formatEeveeRef({ kind: "worker", workerId, view: "report" });
 }
 
-function artifactText(ticketId: string, record: TicketAcceptance, item: TicketArtifact) {
+function acceptanceText(ticketId: TicketId, label: string, record: TicketAcceptance) {
+  return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion} · reports ${record.reportWorkers.join(", ")}${record.conclusion ? `: ${record.conclusion}` : ""} · ${deliveryLink(ticketId, record)}${(record.artifacts ?? []).map((item, index) => `\n  ${item.title}: ${deliveryLink(ticketId, record, index + 1)}`).join("")}`;
+}
+
+function artifactText(
+  ticketId: TicketId,
+  record: TicketAcceptance,
+  item: TicketArtifact,
+  position: number,
+) {
   const location = item.path && `${item.path}${item.line ? `:${item.line}` : ""}`;
   return [
-    `- ${item.title} · ${deliveryLink(ticketId, record, item.id)}`,
+    `- ${item.title} · ${deliveryLink(ticketId, record, position)}`,
     location && `  File: ${location}${item.workspace ? ` in ${item.workspace}` : ""}`,
     item.href && `  Link: ${item.href}`,
-    item.reportId && `  Cites ${item.reportId}`,
+    item.workerId && `  Cites ${reportLink(item.workerId)}`,
     item.detail?.replace(/^/gm, "  "),
   ]
     .filter(Boolean)
@@ -67,59 +81,67 @@ function evidenceText(
   row:
     | Pick<
         TicketResult,
-        "accepted" | "description" | "workerTitle" | "conversationId" | "outcome" | "specVersion"
+        "accepted" | "description" | "workerTitle" | "workerId" | "outcome" | "specVersion"
       >
     | undefined,
-  run: number,
+  workerId: WorkerId,
   specVersion: number,
 ) {
-  if (!row) return `${formatReportId(run)} unavailable`;
+  if (!row) return `${reportLink(workerId)} unavailable`;
   const spec =
     row.specVersion === undefined ? "" : ` · ${reportSpecLabel(row.specVersion, specVersion)}`;
-  return `${formatReportId(run)} ${reportReviewLabel(row.accepted)} · ${row.description ?? row.workerTitle ?? "Report"} · Worker ${row.conversationId} (${row.outcome})${spec}`;
+  return `${reportLink(workerId)} ${reportReviewLabel(row.accepted)} · ${row.description ?? row.workerTitle ?? "Report"} · Worker ${row.workerId} (${row.outcome})${spec}`;
 }
 
 export async function routerDeliveryViewInTx(
   tx: Tx,
   ticket: StoredTicket,
   revision: number,
-  artifactId?: string,
+  item?: number,
 ): Promise<string> {
   const { results, acceptances } = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const record = acceptances.find((item) => item.revision === revision);
+  const record = acceptances.find((entry) => entry.revision === revision);
   if (!record)
     throw new ProjectError(
       "invalid_message",
-      `${ticket.id} has no acceptance at revision ${revision}. Use the revision from an eevee:${ticket.id}/<revision> link.`,
+      `${ticket.id} has no acceptance at revision ${revision}. Use the revision from an eevee:${ticket.id}/delivery/<revision> link.`,
     );
-  const items = (record.artifacts ?? []).filter(
-    (item) => artifactId === undefined || item.id === artifactId,
-  );
-  if (artifactId !== undefined && !items.length)
+  const artifacts = record.artifacts ?? [];
+  if (item !== undefined && (!Number.isInteger(item) || item < 1 || item > artifacts.length))
     throw new ProjectError(
       "invalid_message",
-      `Delivery ${deliveryLink(ticket.id, record)} has no item ${artifactId}.`,
+      `Delivery ${deliveryLink(ticket.id, record)} has no item ${item}.`,
     );
+  const selected =
+    item === undefined
+      ? artifacts.map((artifact, index) => ({ artifact, position: index + 1 }))
+      : [{ artifact: artifacts[item - 1] as TicketArtifact, position: item }];
   const current = ticket.acceptance?.revision === record.revision;
   const lines = [
     `${deliveryLink(ticket.id, record)} · ${current ? "current acceptance" : "superseded, history only"} · ${ticket.id} [${ticket.status}] ${singleLine(ticket.title)}`,
-    `Accepted by ${record.by} at ${new Date(record.at).toISOString()} · ${reportSpecLabel(record.specVersion, ticket.specVersion)} · reports ${record.runs.map(formatReportId).join(", ")}`,
+    `Accepted by ${record.by} at ${new Date(record.at).toISOString()} · ${reportSpecLabel(record.specVersion, ticket.specVersion)} · reports ${record.reportWorkers.join(", ")}`,
   ];
   if (record.conclusion) lines.push(`Conclusion: ${record.conclusion}`);
-  if (items.length)
-    lines.push("", "Items:", ...items.map((item) => artifactText(ticket.id, record, item)));
+  if (selected.length)
+    lines.push(
+      "",
+      "Items:",
+      ...selected.map(({ artifact, position }) =>
+        artifactText(ticket.id, record, artifact, position),
+      ),
+    );
   lines.push(
     "",
     "Evidence:",
-    ...record.runs.map((run) =>
+    ...record.reportWorkers.map((workerId) =>
       evidenceText(
-        results.find((row) => row.run === run),
-        run,
+        results.find((row) => row.workerId === workerId),
+        workerId,
         ticket.specVersion,
       ),
     ),
   );
-  const cited = artifactId === undefined ? undefined : parseReportId(items[0]?.reportId ?? "");
+  const cited = item === undefined ? undefined : selected[0]?.artifact.workerId;
   const original = cited === undefined ? undefined : await ticketResultInTx(tx, ticket.id, cited);
   if (original?.text !== undefined)
     lines.push(
@@ -138,12 +160,12 @@ export async function workerTextInTx(
 ): Promise<string> {
   const state =
     hasActiveRun(worker) || worker.status === "stopped"
-      ? await tx.doc(WorkerRunDoc, worker.conversationId as ConversationId)
+      ? await tx.doc(WorkerRunDoc, workerConversationId(worker.id))
       : undefined;
   const question = state?.execution.kind === "waiting" ? state.execution : undefined;
-  const id = worker.reportSpecVersion === undefined ? "" : ` · ${formatReportId(worker.n)}`;
+  const report = worker.reportSpecVersion === undefined ? "" : ` · ${reportLink(worker.id)}`;
   return [
-    `Worker ${worker.conversationId} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${id}${workerReportSpec(worker, specVersion)}`,
+    `Worker ${worker.id} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${report}${workerReportSpec(worker, specVersion)}`,
     worker.progress && `  Worker progress: ${worker.progress}`,
     question && `  Awaiting reply: ${question.text}`,
     state?.stopBy && `  Stop requested by ${state.stopBy}`,
@@ -157,7 +179,7 @@ export async function workerTextInTx(
 
 export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
   const { results, acceptances } = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const index = await reportIndexInTx(tx, ticket.id);
+  const index = await reportIndexInTx(tx, ticket);
   const lines = [
     `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision} | profile=${ticket.profile ?? "default"}`,
   ];
@@ -178,7 +200,7 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     (worker) =>
       hasActiveRun(worker) ||
       worker.activeTasks ||
-      (worker.n > (ticket.closedThrough ?? 0) &&
+      (worker.dispatchNo > (ticket.closedThrough ?? 0) &&
         (worker.status === "failed" || worker.status === "blocked")),
   );
   lines.push(
@@ -191,17 +213,16 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     lines.push(`Awaiting user: ${item.id} · ${singleLine(questionSubject(item))}`);
   }
   const pending = results.filter(
-    (row) => row.run > (ticket.closedThrough ?? 0) && row.entryRef && row.accepted === undefined,
+    (row) =>
+      row.dispatchNo > (ticket.closedThrough ?? 0) && row.entryRef && row.accepted === undefined,
   );
-  lines.push(
-    `Pending review: ${pending.map((row) => formatReportId(row.run)).join(", ") || "none"}`,
-  );
+  lines.push(`Pending review: ${pending.map((row) => row.workerId).join(", ") || "none"}`);
   if (index.results.length) lines.push("", formatReportIndex(index, ticket));
   return lines.join("\n");
 }
 
 export function formatHistoricalResult(
-  ticketId: string,
+  ticketId: TicketId,
   result: TicketResult,
   currentSpecVersion: number,
 ): string {
@@ -210,8 +231,8 @@ export function formatHistoricalResult(
       ? ""
       : ` · ${reportSpecLabel(result.specVersion, currentSpecVersion)}`;
   return [
-    `${result.reportId} ${reportReviewLabel(result.accepted)} · ${result.description ?? result.workerTitle ?? "Report"}`,
-    `${ticketId} · Worker ${result.conversationId} (${result.outcome})${spec}`,
+    `${reportLink(result.workerId)} ${reportReviewLabel(result.accepted)} · ${result.description ?? result.workerTitle ?? "Report"}`,
+    `${ticketId} · Worker ${result.workerId} (${result.outcome})${spec}`,
     result.text,
     formatEditedPaths(result.editedPaths),
   ]

@@ -14,14 +14,16 @@ import {
 import {
   clipText,
   extractContentText,
+  type ProjectId,
   splitAnnotations,
+  TicketId,
   type TicketMention,
   type TicketMentionsQuery,
   type TicketMentionsResponse,
 } from "@eevee/protocol";
-import { TicketDoc, TicketIndexDoc } from "./docs.ts";
-import { ProjectError } from "./errors.ts";
+import { TicketIndexDoc } from "./docs.ts";
 import { extractMarkdownRefs } from "./markdown-refs.ts";
+import { readStoredTicket, workerForId } from "./ticket-store.ts";
 
 const PAGE_SIZE = 200;
 const DEFAULT_LIMIT = 20;
@@ -59,7 +61,13 @@ const TicketLocations = defineDocFamily<{ locations: Location[] }, null>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
 });
 
-function collectLocations(entry: EntryRecord, additions: Map<string, Location[]>): void {
+async function collectLocations(
+  harness: Harness,
+  projectId: ProjectId,
+  entry: EntryRecord,
+  additions: Map<TicketId, Location[]>,
+  context: Context,
+): Promise<void> {
   const role = AssistantEntry.is(entry) ? "assistant" : UserEntry.is(entry) ? "user" : undefined;
   if (!role) return;
   for (const [index, message] of (entry.model ?? []).entries()) {
@@ -72,13 +80,20 @@ function collectLocations(entry: EntryRecord, additions: Map<string, Location[]>
     const text = extractContentText(message.content);
     const { body, annotations } =
       role === "user" ? splitAnnotations(text) : { body: text, annotations: [] };
-    if (!annotations.length && !body.includes("tk-")) continue;
-    const ids = new Set<string>();
+    if (!annotations.length && !body.includes("t-") && !body.includes("w-")) continue;
+    const ids = new Set<TicketId>();
     for (const { source } of annotations) {
-      if (source && "ticketId" in source && source.ticketId) ids.add(source.ticketId);
+      if (source && "ticketId" in source && source.ticketId && TicketId.is(source.ticketId))
+        ids.add(source.ticketId);
     }
     for (const ref of extractMarkdownRefs(body, message.role)) {
+      if (ref.kind === "file" || (ref.projectId !== undefined && ref.projectId !== projectId))
+        continue;
       if (ref.kind === "ticket") ids.add(ref.ticketId);
+      else if (ref.kind === "worker") {
+        const owner = await workerForId(harness, ref.workerId, context);
+        if (owner) ids.add(owner.ticket.id);
+      }
     }
     for (const id of ids) {
       const locations = additions.get(id) ?? [];
@@ -88,7 +103,12 @@ function collectLocations(entry: EntryRecord, additions: Map<string, Location[]>
   }
 }
 
-async function updateIndex(harness: Harness, root: Root, context: Context): Promise<void> {
+async function updateIndex(
+  harness: Harness,
+  root: Root,
+  projectId: ProjectId,
+  context: Context,
+): Promise<void> {
   const through = (await harness.snapshot(MentionCursor, context))?.through ?? 0;
   const query = { order: "ascending", minEntryId: (through + 1) as EntryId } as const;
   let cursor: Cursor | undefined;
@@ -97,8 +117,9 @@ async function updateIndex(harness: Harness, root: Root, context: Context): Prom
     const page = await root.entries(query, PAGE_SIZE, cursor, context);
     cursor = page.next;
     last = page.items.at(-1)?.id ?? last;
-    const additions = new Map<string, Location[]>();
-    for (const entry of page.items) collectLocations(entry, additions);
+    const additions = new Map<TicketId, Location[]>();
+    for (const entry of page.items)
+      await collectLocations(harness, projectId, entry, additions, context);
     if (last === through || (!additions.size && cursor !== undefined)) continue;
     await harness.commit(async (tx) => {
       const progress = await tx.doc(MentionCursor);
@@ -118,7 +139,7 @@ async function updateIndex(harness: Harness, root: Root, context: Context): Prom
   } while (cursor !== undefined);
 }
 
-function userExcerpt(text: string, ticketId: string): string {
+function userExcerpt(text: string, ticketId: TicketId): string {
   const { annotations, body } = splitAnnotations(text);
   return (
     summarizeText(body) ||
@@ -135,16 +156,15 @@ function userExcerpt(text: string, ticketId: string): string {
 export async function listTicketMentions(
   harness: Harness,
   root: Root,
-  ticketId: string,
+  projectId: ProjectId,
+  id: TicketId,
   options: TicketMentionsQuery = {},
   context: Context,
 ): Promise<TicketMentionsResponse> {
-  if (!(await harness.snapshot(TicketDoc, ticketId, context))?.ticket) {
-    throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
-  }
+  await readStoredTicket(harness, id, context);
   if (options.before !== undefined && options.before <= 1) return { mentions: [], more: false };
-  await updateIndex(harness, root, context);
-  const locations = (await harness.snapshot(TicketLocations, ticketId, context))?.locations ?? [];
+  await updateIndex(harness, root, projectId, context);
+  const locations = (await harness.snapshot(TicketLocations, id, context))?.locations ?? [];
   const limit = Math.max(1, Math.min(options.limit ?? DEFAULT_LIMIT, MAX_LIMIT));
   const mentions: TicketMention[] = [];
   let entry: EntryRecord | undefined;
@@ -167,7 +187,7 @@ export async function listTicketMentions(
       conversationId: ROOT_CONVERSATION_ID,
       key: `${entryId}:${index}`,
       role: message.role,
-      excerpt: message.role === "user" ? userExcerpt(text, ticketId) : summarizeText(text),
+      excerpt: message.role === "user" ? userExcerpt(text, id) : summarizeText(text),
       ...(typeof message.timestamp === "number" && { at: message.timestamp }),
     });
   }

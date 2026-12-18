@@ -4,7 +4,7 @@ import {
   ScanOrderSchema,
   TaskListStatusFilterSchema,
   TaskReadModeSchema,
-  TicketIdSchema,
+  TicketId,
 } from "./common.ts";
 import { TodayDateSchema, TodayTodoStateSchema } from "./today.ts";
 
@@ -26,7 +26,7 @@ export type ListTasksQuery = Static<typeof ListTasksQuerySchema>;
 
 export const ListProjectTasksQuerySchema = obj({
   ...listTasksQueryFields,
-  ticketId: opt(TicketIdSchema),
+  ticketId: opt(TicketId.schema),
 });
 export type ListProjectTasksQuery = Static<typeof ListProjectTasksQuerySchema>;
 

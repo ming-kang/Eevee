@@ -1,4 +1,4 @@
-import type { TodaySummary, WorkspaceFile } from "@eevee/protocol";
+import type { ProjectId, TodaySummary, WorkspaceFile } from "@eevee/protocol";
 import { CalendarDays, File, FileText, Search } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -138,7 +138,7 @@ export function QuickOpen({
   openToday,
   close,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   today: readonly TodaySummary[];
   openFiles?: readonly WorkspaceFile[];
   openFile: (file: WorkspaceFile) => void;

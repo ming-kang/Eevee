@@ -298,7 +298,7 @@ test("logs handles missing file, slicing, JSON formatting/raw, and follow tailin
   }
 });
 
-test("doctor checks Node version, dataDir, engine, non-destructive crashes, and /api/ready", async (t) => {
+test("doctor checks Node version, dataDir, engine, non-destructive crashes, and /api/v2/ready", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "eevee-doctor-"));
   const env = { EEVEE_HOME: root };
   const logs: string[] = [];
@@ -342,7 +342,7 @@ test("doctor checks Node version, dataDir, engine, non-destructive crashes, and 
         });
       },
     });
-    assert.equal(requestedUrl, "http://127.0.0.1:4173/api/ready");
+    assert.equal(requestedUrl, "http://127.0.0.1:4173/api/v2/ready");
     assert.equal(runningReport.ok, false);
     assert.equal(process.exitCode, 1);
     assert.equal(runningReport.engine.running, true);

@@ -7,6 +7,7 @@ import {
   MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
   type ModelChoice,
+  type ProjectId,
   parseConversationView,
   type SendMessageRequest,
   type TicketSummary,
@@ -115,7 +116,7 @@ function DraftAttachments({
 }: {
   input: ReturnType<typeof useDraft>;
   locked: boolean;
-  projectId: string;
+  projectId: ProjectId;
 }) {
   const { t } = useI18n();
   const {
@@ -196,7 +197,7 @@ export function MessageComposer({
   children,
   openQuoteAnchor,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   target: ComposerTarget;
   input: ReturnType<typeof useDraft>;
   textarea: React.RefObject<HTMLTextAreaElement | null>;

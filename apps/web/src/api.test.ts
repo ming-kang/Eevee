@@ -11,6 +11,7 @@ import {
   subscribeToQuery,
   workspaceFetch,
 } from "./api.ts";
+import { projectA, projectB } from "./test-projects.ts";
 
 test("prefix invalidation notifies subscribers and fences both in-flight results and deduplication", async () => {
   const key = "settings:project";
@@ -81,21 +82,21 @@ test("deleting a project aborts in-flight workspace requests and prevents queued
         ? Promise.resolve(new Response())
         : tree.promise,
   );
-  const path = "/api/projects/delete-in-flight/files/tree";
+  const path = `/api/v2/projects/${projectA}/files/tree`;
   const request = workspaceFetch(path);
-  const removing = deleteProject("delete-in-flight");
+  const removing = deleteProject(projectA);
   tree.resolve(new Response(null, { status: 404 }));
   await assert.rejects(request, { name: "AbortError" });
   await assert.rejects(workspaceFetch(path), { name: "AbortError" });
   assert.equal(fetch.mock.callCount(), 2);
-  deletion.resolve(Response.json({ ok: true, id: "delete-in-flight" }));
+  deletion.resolve(Response.json({ ok: true, id: projectA }));
   await removing;
   await assert.rejects(workspaceFetch(path), { name: "AbortError" });
-  retireProject("remote-removal");
-  await assert.rejects(workspaceFetch("/api/projects/remote-removal/files/tree"), {
+  retireProject(projectB);
+  await assert.rejects(workspaceFetch(`/api/v2/projects/${projectB}/files/tree`), {
     name: "AbortError",
   });
-  assert.equal((await workspaceFetch("/api/projects/other/files/tree")).ok, true);
+  assert.equal((await workspaceFetch("/api/v2/projects/other/files/tree")).ok, true);
   assert.equal(fetch.mock.callCount(), 3);
 });
 
@@ -106,14 +107,14 @@ test("manual compaction accepts both the current response and optional outcome f
     paths.push(input);
     return Promise.resolve(Response.json(payloads.shift()));
   });
-  const legacy = await api.compactRouter("x");
+  const legacy = await api.compactRouter(projectA);
   assert.equal(legacy.ok, true);
   assert.equal(legacy.compacted, undefined);
   assert.equal(legacy.reason, undefined);
-  assert.deepEqual(await api.compactRouter("x", { instructions: "focus" }), {
+  assert.deepEqual(await api.compactRouter(projectA, { instructions: "focus" }), {
     ok: true,
     compacted: false,
     reason: "No context yet",
   });
-  assert.equal(paths[1], "/api/projects/x/router/compact");
+  assert.equal(paths[1], `/api/v2/projects/${projectA}/router/compact`);
 });

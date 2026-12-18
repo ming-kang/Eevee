@@ -14,13 +14,17 @@ import {
 } from "@earendil-works/pi-schema";
 import {
   ActorSchema,
+  BackgroundTaskId,
   BackgroundTaskStatusSchema,
   EntryRefSchema,
   ModelChoiceSchema,
-  QuestionIdSchema,
+  NodeId,
+  QuestionId,
   RunFailureSummarySchema,
   RunOutcomeSchema,
-  TicketIdSchema,
+  TicketId,
+  TodoId,
+  WorkerId,
   WorkerTitleSchema,
 } from "./common.ts";
 import { RouterQuestionSchema } from "./question.ts";
@@ -51,9 +55,9 @@ const ENVELOPE = {
   seq: int({ minimum: 1 }),
   v: int({ minimum: 1 }),
   at: num(),
-  ticketId: opt(TicketIdSchema),
-  run: opt(int({ minimum: 1 })),
-  conversationId: opt(int({ minimum: 1 })),
+  ticketId: opt(TicketId.schema),
+  dispatchNo: opt(int({ minimum: 1 })),
+  workerId: opt(WorkerId.schema),
   rev: opt(int({ minimum: 1 })),
   truncated: opt(bool()),
 } as const;
@@ -83,7 +87,7 @@ const TicketStatusEventSchema = event("ticket.status", {
   workerTitle: opt(WorkerTitleSchema),
 });
 const TicketSeenEventSchema = event("ticket.seen", {});
-const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketIdSchema });
+const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketId.schema });
 const RunQueuedEventSchema = event("run.queued", { position: int({ minimum: 1 }) });
 const RunWaitingEventSchema = event("run.waiting", {});
 const RunStartedEventSchema = event("run.started", {
@@ -93,18 +97,18 @@ const RunStartedEventSchema = event("run.started", {
 const RunSteeredEventSchema = event("run.steered", { preview: str(), by: lit("router") });
 const ProgressSetEventSchema = event("progress.set", { text: str() });
 export const TodoCheckedEventSchema = event("todo.checked", {
-  todoId: str(),
+  todoId: TodoId.schema,
   text: str(),
   done: bool(),
   by: lit("router"),
 });
 const TaskStartedEventSchema = event("task.started", {
-  taskId: str(),
+  taskId: BackgroundTaskId.schema,
   owner: TaskOwnerKindSchema,
   command: str(),
 });
 const TaskEndedEventSchema = event("task.ended", {
-  taskId: str(),
+  taskId: BackgroundTaskId.schema,
   owner: TaskOwnerKindSchema,
   status: BackgroundTaskStatusSchema,
   exitCode: opt(int()),
@@ -123,17 +127,17 @@ const RunEndedEventSchema = event("run.ended", {
 export const ReportDescribedEventSchema = obj({
   ...ENVELOPE,
   type: lit("report.described"),
-  ticketId: TicketIdSchema,
-  run: int({ minimum: 1 }),
-  conversationId: int({ minimum: 1 }),
+  ticketId: TicketId.schema,
+  dispatchNo: int({ minimum: 1 }),
+  workerId: WorkerId.schema,
   data: obj({ description: ReportDescriptionSchema, accepted: opt(bool()) }),
 });
 const QuestionCreatedEventSchema = event("question.created", {
-  questionId: QuestionIdSchema,
+  questionId: QuestionId.schema,
   item: RouterQuestionSchema,
 });
 const QuestionResolvedEventSchema = event("question.resolved", {
-  questionId: QuestionIdSchema,
+  questionId: QuestionId.schema,
   how: QuestionResolutionSchema,
   item: RouterQuestionSchema,
 });
@@ -148,7 +152,7 @@ const RouterNotifiedEventSchema = event("router.notified", {
 const TodayChangedEventSchema = event("today.changed", {
   date: TodayDateSchema,
   revision: int({ minimum: 0 }),
-  nodeIds: arr(str()),
+  nodeIds: arr(NodeId.schema),
   actor: ActorSchema,
   nodeCount: int({ minimum: 0 }),
   openTodos: int({ minimum: 0 }),
@@ -156,7 +160,7 @@ const TodayChangedEventSchema = event("today.changed", {
 });
 const TicketMentionedEventSchema = event("ticket.mentioned", {
   date: TodayDateSchema,
-  nodeId: str(),
+  nodeId: NodeId.schema,
 });
 
 export const EeveeEventSchema = union([
@@ -212,14 +216,15 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "ticket.mentioned": 1,
 };
 
-const TicketRunSummarySchema = obj({
-  n: int({ minimum: 1 }),
+const LastDispatchSchema = obj({
+  dispatchNo: int({ minimum: 1 }),
+  workerId: WorkerId.schema,
   failure: opt(RunFailureSummarySchema),
 });
 
 export const TicketWorkerProgressSchema = obj({
-  conversationId: int({ minimum: 1 }),
-  run: int({ minimum: 1 }),
+  workerId: WorkerId.schema,
+  dispatchNo: int({ minimum: 1 }),
   title: WorkerTitleSchema,
   phase: opt(oneOf(["queued", "waiting"])),
   progress: opt(str()),
@@ -229,14 +234,14 @@ export type TicketWorkerProgress = Static<typeof TicketWorkerProgressSchema>;
 export const TicketSummarySchema = obj({
   partial: opt(lit(true)),
   specVersion: int({ minimum: 1 }),
-  id: TicketIdSchema,
+  id: TicketId.schema,
   title: str({ minLength: 1 }),
   status: TicketStatusSchema,
   profile: opt(str({ minLength: 1 })),
   workerProgress: opt(arr(TicketWorkerProgressSchema)),
   preview: opt(str()),
   todos: arr(TicketTodoSchema),
-  run: opt(TicketRunSummarySchema),
+  lastDispatch: opt(LastDispatchSchema),
   acceptance: opt(TicketAcceptanceSchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),

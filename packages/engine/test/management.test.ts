@@ -20,6 +20,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { AuthStorage } from "@eevee/agent/models";
 import { DreamerUsageDoc } from "@eevee/core";
 import type { ConfigBundle, NetworkProxy } from "@eevee/protocol";
+import { API_PREFIX, type ProjectId } from "@eevee/protocol";
 import type { LoginStreamEvent } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { engineKnobs, KV_SETTINGS } from "../src/engine-config.ts";
@@ -127,7 +128,7 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
 
     await withTestEngine(
       async ({ client, url, engine }) => {
-        const wrongMethod = await fetch(`${url}/api/providers`, { method: "PUT" });
+        const wrongMethod = await fetch(`${url}${API_PREFIX}/providers`, { method: "PUT" });
         assert.equal(wrongMethod.status, 405);
         assert.equal(wrongMethod.headers.get("allow"), "GET, POST");
 
@@ -606,7 +607,7 @@ test("Engine.recoverProjects opens dirty recovery candidates with bounded concur
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
     const setup = await Engine.open({ dataDir: home, userHomeDir: null });
-    const ids: string[] = [];
+    const ids: ProjectId[] = [];
     for (let i = 0; i < 4; i++) {
       const id = (await setup.projects.create({ workspaces: [ws], title: `Proj${i}` })).id;
       setup.store.markProjectActive(id);
@@ -656,10 +657,10 @@ test("Engine.recoverProjects opens dirty recovery candidates with bounded concur
         failingEngine.recoverProjects(),
         (err: unknown) => err instanceof AggregateError && err.errors.length === 2,
       );
-      assert.equal(failingEngine.isProjectOpen(ids[0] ?? ""), true);
-      assert.equal(failingEngine.isProjectOpen(ids[1] ?? ""), false);
-      assert.equal(failingEngine.isProjectOpen(ids[2] ?? ""), true);
-      assert.equal(failingEngine.isProjectOpen(ids[3] ?? ""), false);
+      assert.deepEqual(
+        ids.map((id) => failingEngine.isProjectOpen(id)),
+        [true, false, true, false],
+      );
       assert.equal(failingEngine.isProjectOpen(idleId), false);
     } finally {
       await failingEngine.close();

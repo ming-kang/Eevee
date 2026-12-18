@@ -1,5 +1,5 @@
 import type { ConversationId, Session } from "@earendil-works/pi-durable";
-import type { TaskStreamChunkEvent } from "@eevee/protocol";
+import type { BackgroundTaskId, TaskStreamChunkEvent } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
 import type { CommandOutputBytes, RunningCommand } from "./command.ts";
 import {
@@ -79,7 +79,6 @@ function sameTaskRecord(a: BackgroundTaskRecord, b: BackgroundTaskRecord): boole
     a.command === b.command &&
     a.cwd === b.cwd &&
     a.shell === b.shell &&
-    a.durableTaskId === b.durableTaskId &&
     a.startedAt === b.startedAt
   );
 }
@@ -87,7 +86,7 @@ function sameTaskRecord(a: BackgroundTaskRecord, b: BackgroundTaskRecord): boole
 export function observeConversationTask(
   commits: Pick<Session, "observeCommits">,
   conversationId: ConversationId,
-  taskId: string,
+  taskId: BackgroundTaskId,
   listener: (record: BackgroundTaskRecord) => void,
 ): () => void {
   const observation = commits.observeCommits({
@@ -122,7 +121,7 @@ class TaskStreamController {
   readonly #manager: TaskManager;
   readonly #streamOptions: TaskManagerStreamOptions;
   readonly #conversationId: ConversationId;
-  readonly #taskId: string;
+  readonly #taskId: BackgroundTaskId;
   readonly #options?: OutputReadOptions;
 
   #closed = false;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ProjectChange } from "@eevee/protocol";
+import { type ProjectChange, QuestionId } from "@eevee/protocol";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { deriveProjectActivitySummary } from "../src/views.ts";
 import { openTestProject, routerCreateTicket, startTicket } from "./project-fixture.ts";
@@ -39,7 +39,7 @@ test("only recent and active rows are retained across commits and cold starts", 
   assert.deepEqual(reopened.tickets, state.tickets);
   assert.deepEqual(reopened.today, state.today);
   assert.deepEqual(reopened.questions, state.questions);
-  assert.equal((await questions.get("q-1")).items[0]?.question, "Question 0?");
+  assert.equal((await questions.get(QuestionId.from(1))).items[0]?.question, "Question 0?");
   assert.ok(reopened.history);
   const first = await history(reopened.history);
   assert.deepEqual(first.history, { tickets: 7, questions: 6, today: first.today.at(-1)?.date });
@@ -49,7 +49,7 @@ test("only recent and active rows are retained across commits and cold starts", 
   assert.equal(last.today.at(-1)?.date, "2026-01-01");
   assert.equal(last.tickets[0]?.id, worker.id);
   assert.equal(last.questions[0]?.id, "q-1");
-  await withdrawRouterQuestion(harness, "q-1", BACKGROUND_CONTEXT);
+  await withdrawRouterQuestion(harness, QuestionId.from(1), BACKGROUND_CONTEXT);
   assert.equal((await snapshot()).counts?.pendingQuestions, 69);
   for (const ticket of reopened.tickets.slice(1)) await tickets.delete(ticket.id);
   const after = await snapshot();

@@ -5,9 +5,12 @@ import {
   type ProjectChange,
   type ProjectState,
   TICKET_RESULT_PAGE_SIZE,
+  TicketId,
   type TicketResultSummary,
+  WorkerId,
 } from "@eevee/protocol";
 import { buildTimeline } from "./project-events-core.ts";
+import { projectA } from "./test-projects.ts";
 import {
   earlierSpecVersion,
   loadTicketResultRange,
@@ -16,47 +19,88 @@ import {
   reportRecordView,
   reportSummaryText,
   reportTranscript,
-  ticketResultRun,
+  resolveTicketResult,
   ticketResultsOutsideTimeline,
   ticketResultsStale,
   ticketResultUnavailable,
+  ticketResultWorker,
 } from "./ticket-results-core.ts";
 
-const ticketId = "tk-0a1b2c3d";
-const ended = (run: number, seq: number): EeveeEvent =>
-  ({
-    v: 1,
-    seq,
-    at: run * 1_000,
-    type: "run.ended",
-    ticketId,
-    run,
-    data: { outcome: "review", durationMs: 10 },
-  }) as EeveeEvent;
+const ticketId = TicketId.from(1);
+const ended = (run: number, seq: number): EeveeEvent => ({
+  v: 1,
+  seq,
+  at: run * 1_000,
+  type: "run.ended",
+  ticketId,
+  dispatchNo: run,
+  workerId: WorkerId.from(run),
+  data: { outcome: "review", durationMs: 10 },
+});
 
 const summary = (run: number): TicketResultSummary => ({
-  run,
-  conversationId: 1,
+  dispatchNo: run,
+  workerId: WorkerId.from(run),
   at: run * 1_000,
   outcome: "review",
   preview: `Report ${run}`,
   editedCount: 0,
 });
 
+test("failed results remain readable, but missing text or a different Worker never yields a report", () => {
+  const workerId = WorkerId.from(42);
+  const failed = { ...summary(2), workerId, outcome: "failed" as const, editedPaths: [] };
+  assert.equal(resolveTicketResult(failed, workerId, "result"), failed);
+  assert.equal(resolveTicketResult(failed, workerId, "report"), null);
+  assert.equal(resolveTicketResult({ ...failed, text: "not submitted" }, workerId, "report"), null);
+  assert.equal(resolveTicketResult(failed, WorkerId.from(2), "result"), null);
+  const result = {
+    ...summary(2),
+    workerId,
+    entryRef: { conversationId: 42, entryId: 123 },
+    editedPaths: [],
+  };
+  assert.equal(resolveTicketResult(result, workerId, "report"), null);
+  const report = { ...result, text: "submitted" };
+  assert.equal(resolveTicketResult(report, workerId, "report"), report);
+  assert.equal(
+    resolveTicketResult(
+      { ...report, entryRef: { conversationId: 2, entryId: 123 } },
+      workerId,
+      "report",
+    ),
+    null,
+  );
+});
+
+test("reverse completion sorts by dispatch order; timeline membership uses the exact Worker", () => {
+  const first = { ...summary(1), workerId: WorkerId.from(98), at: 200 };
+  const second = { ...summary(2), workerId: WorkerId.from(42), at: 100 };
+  const { results } = mergeTicketResultPage(
+    { results: [second] },
+    { results: [first], more: false },
+  );
+  assert.deepEqual(results, [second, first]);
+  assert.deepEqual(
+    ticketResultsOutsideTimeline(results, [{ ...ended(2, 1), workerId: second.workerId }]),
+    [first],
+  );
+  assert.deepEqual(ticketResultsOutsideTimeline(results, [ended(2, 1)]), results);
+});
+
 test("report links stay bound to the original conversation and final reply, never the latest run", () => {
   const record = { ...summary(1), entryRef: { conversationId: 1, entryId: 81 } };
   assert.deepEqual(reportTranscript(record), {
     kind: "record",
-    conversationId: 1,
-    run: 1,
+    workerId: WorkerId.from(1),
     entryId: 81,
   });
   assert.equal(reportTranscript(summary(2)), undefined);
-  assert.equal(reportTranscript({ ...record, conversationId: 2 }), undefined);
+  assert.equal(reportTranscript({ ...record, workerId: WorkerId.from(2) }), undefined);
 });
 
 test("the saved record starts with the exact final reply and pages backwards in its conversation", () => {
-  const target = { kind: "record", run: 1, conversationId: 7, entryId: 120 } as const;
+  const target = { kind: "record", workerId: WorkerId.from(7), entryId: 120 } as const;
   const last = { id: 120, conversationId: 7, kind: "message" };
   const first = { ...last, id: 96 };
   const entries = [last, first];
@@ -74,14 +118,14 @@ test("the saved record starts with the exact final reply and pages backwards in 
 
 test("an old timeline event targets its own run without a duplicate in earlier results", () => {
   const timeline = buildTimeline([ended(2, 2), ended(1, 1)]);
-  const oldRun = timeline.find((group) => group.run === 1);
+  const oldRun = timeline.find((group) => group.dispatchNo === 1);
   const oldEnded = oldRun?.items.find(
     (item) => item.kind === "event" && item.event.type === "run.ended",
   );
   assert.ok(oldEnded);
-  const run = ticketResultRun(oldEnded);
+  const run = ticketResultWorker(oldEnded);
   assert.ok(run !== undefined);
-  assert.equal(run, 1);
+  assert.equal(run, WorkerId.from(1));
 
   assert.deepEqual(
     ticketResultsOutsideTimeline([summary(2), summary(1)], [ended(2, 2), ended(1, 1)]),
@@ -94,27 +138,27 @@ test("retained result pagination remains available when timeline events were tri
   const secondPage = { results: [summary(2), summary(1)], more: false };
   let page = mergeTicketResultPage({ results: [] }, firstPage);
   assert.equal(page.more, true);
-  assert.equal(page.results.at(-1)?.run, 3);
+  assert.equal(page.results.at(-1)?.dispatchNo, 3);
   assert.deepEqual(
-    ticketResultsOutsideTimeline(page.results, [ended(4, 4)]).map((item) => item.run),
+    ticketResultsOutsideTimeline(page.results, [ended(4, 4)]).map((item) => item.dispatchNo),
     [3],
   );
 
   page = mergeTicketResultPage(page, secondPage);
   assert.equal(page.more, false);
   assert.deepEqual(
-    page.results.map((item) => item.run),
+    page.results.map((item) => item.dispatchNo),
     [4, 3, 2, 1],
   );
   assert.deepEqual(
-    ticketResultsOutsideTimeline(page.results, []).map((item) => item.run),
+    ticketResultsOutsideTimeline(page.results, []).map((item) => item.dispatchNo),
     [4, 3, 2, 1],
   );
-  assert.equal(page.results.at(-1)?.run, 1);
+  assert.equal(page.results.at(-1)?.dispatchNo, 1);
 
   const deduplicated = mergeTicketResultPage(page, { results: [summary(2)], more: false });
   assert.deepEqual(
-    deduplicated.results.map((item) => item.run),
+    deduplicated.results.map((item) => item.dispatchNo),
     [4, 3, 2, 1],
   );
 });
@@ -131,7 +175,14 @@ test("missing historical text has an explicit reason without treating empty text
   assert.equal(ticketResultUnavailable({ outcome: "review" }), "missing");
   assert.equal(ticketResultUnavailable({ outcome: "failed" }), "failed");
   assert.equal(ticketResultUnavailable({ outcome: "stopped" }), "stopped");
-  assert.equal(ticketResultUnavailable({ outcome: "review", text: "" }), undefined);
+  assert.equal(
+    ticketResultUnavailable({
+      outcome: "review",
+      entryRef: { conversationId: 1, entryId: 1 },
+      text: "",
+    }),
+    undefined,
+  );
 });
 
 test("report descriptions prefer Router text and fall back to Worker titles or previews", () => {
@@ -155,18 +206,18 @@ test("report descriptions prefer Router text and fall back to Worker titles or p
 test("report index labels use stable report IDs and description fallbacks", () => {
   assert.equal(
     reportIndexLabel({ ...summary(3), description: "Fix input", workerTitle: "Input" }),
-    "R-00003 · Fix input",
+    "w-3 · Fix input",
   );
   assert.equal(
     reportIndexLabel({ ...summary(2), description: "  ", workerTitle: "Search" }),
-    "R-00002 · Search",
+    "w-2 · Search",
   );
-  assert.equal(reportIndexLabel({ ...summary(1), preview: undefined }), "R-00001");
+  assert.equal(reportIndexLabel({ ...summary(1), preview: undefined }), "w-1");
 });
 
 test("ticket result views refresh only on snapshots and changes affecting their ticket results", () => {
   const state: ProjectState = {
-    projectId: "demo",
+    projectId: projectA,
     seq: 4,
     router: { activity: "idle" },
     counts: {
@@ -198,7 +249,10 @@ test("ticket result views refresh only on snapshots and changes affecting their 
     true,
   );
   assert.equal(
-    ticketResultsStale({ type: "change", change: change({ results: ["tk-other"] }) }, ticketId),
+    ticketResultsStale(
+      { type: "change", change: change({ results: [TicketId.from(2)] }) },
+      ticketId,
+    ),
     false,
   );
   assert.equal(
@@ -227,7 +281,7 @@ test("re-fetched result pages overwrite descriptions and review outcomes while k
     more: true,
   });
   assert.deepEqual(
-    refreshed.results.map((item) => [item.run, item.description, item.accepted]),
+    refreshed.results.map((item) => [item.dispatchNo, item.description, item.accepted]),
     [
       [4, undefined, undefined],
       [3, undefined, undefined],
@@ -262,7 +316,7 @@ test("refreshing loaded result pages keeps late reports and only fetches the dis
     { floor: 2 },
   );
   assert.deepEqual(
-    range.results.map((item) => item.run),
+    range.results.map((item) => item.dispatchNo),
     [6, 5, 4, 3, 2],
   );
   assert.equal(range.more, true);
@@ -282,7 +336,7 @@ test("refreshing a full first page does not expose another page when one report 
     { floor: 21 },
   );
   assert.equal(page.more, true);
-  assert.equal(page.results.at(-1)?.run, 21);
+  assert.equal(page.results.at(-1)?.dispatchNo, 21);
   assert.equal(page.results.length, 21);
 });
 
@@ -297,7 +351,7 @@ test("a stalled result cursor stops range refresh instead of looping forever", a
   );
   assert.equal(calls.length, 2);
   assert.deepEqual(
-    stalled.results.map((item) => item.run),
+    stalled.results.map((item) => item.dispatchNo),
     [5],
   );
 });

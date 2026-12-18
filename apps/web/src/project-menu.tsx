@@ -1,4 +1,4 @@
-import type { ProjectSummary } from "@eevee/protocol";
+import type { ProjectId, ProjectSummary } from "@eevee/protocol";
 import { ChevronDown, Plus } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEscapeLayer } from "./escape-stack.ts";
@@ -45,7 +45,7 @@ export function useProjectMenu({
   project: ProjectSummary;
   projects: readonly ProjectSummary[];
   activity: ProjectActivity;
-  select: (id: string) => void;
+  select: (id: ProjectId) => void;
   create: () => void;
 }) {
   const { t } = useI18n();

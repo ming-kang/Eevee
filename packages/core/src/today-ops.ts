@@ -1,20 +1,25 @@
-import { randomBytes } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { DocumentReader, Tx } from "@earendil-works/pi-durable";
 import {
   type Actor,
   type EditTodayRequest,
   isTodayDate,
+  MAX_SERIAL,
+  NodeId,
+  type TicketId,
   TODAY_NODE_IDS_LIMIT,
   type TodayNode,
   type TodayPage,
   type TodaySearchMatch,
   type TodaySummary,
   type TodayTodoState,
+  ticketMentions,
 } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
 import {
+  lastNodeSerial,
   ProjectIndexDoc,
+  type ProjectIndexState,
   readProjectIndex,
   TicketIndexDoc,
   TodayDoc,
@@ -77,8 +82,8 @@ export async function listTodaySummaries(
   reader: DocumentReader,
   context: Context,
 ): Promise<TodaySummary[]> {
-  const dates = (await readProjectIndex(reader, context))?.todayDates ?? [];
-  const pages = await Promise.all(dates.map((date) => readTodayPage(reader, date, context)));
+  const days = (await readProjectIndex(reader, context))?.todayDays ?? [];
+  const pages = await Promise.all(days.map(({ date }) => readTodayPage(reader, date, context)));
   return pages.map(summarizeTodayPage);
 }
 
@@ -91,9 +96,9 @@ export async function searchToday(
   if (query === "" && input.todo === undefined) {
     throw new ProjectError("invalid_message", "Pass query, todo, or both to search notes.");
   }
-  const dates = (await readProjectIndex(reader, context))?.todayDates ?? [];
+  const days = (await readProjectIndex(reader, context))?.todayDays ?? [];
   const matches: TodaySearchMatch[] = [];
-  for (const date of dates) {
+  for (const { date } of days) {
     const page = await readTodayPage(reader, date, context);
     for (const node of page.nodes) {
       if (input.todo !== undefined && node.todo !== input.todo) continue;
@@ -105,15 +110,8 @@ export async function searchToday(
   return matches;
 }
 
-function newNodeId(used: ReadonlySet<string>): string {
-  let id: string;
-  do id = `n-${randomBytes(4).toString("hex")}`;
-  while (used.has(id));
-  return id;
-}
-
 function childrenByParent(nodes: readonly TodayNode[]) {
-  const children = new Map<string | undefined, TodayNode[]>();
+  const children = new Map<NodeId | undefined, TodayNode[]>();
   for (const node of nodes) {
     const list = children.get(node.parentId) ?? [];
     list.push(node);
@@ -122,7 +120,7 @@ function childrenByParent(nodes: readonly TodayNode[]) {
   return children;
 }
 
-function subtreeIds(nodes: readonly TodayNode[], rootId: string): Set<string> {
+function subtreeIds(nodes: readonly TodayNode[], rootId: NodeId): Set<NodeId> {
   const children = childrenByParent(nodes);
   const ids = new Set([rootId]);
   for (const id of ids) {
@@ -131,7 +129,7 @@ function subtreeIds(nodes: readonly TodayNode[], rootId: string): Set<string> {
   return ids;
 }
 
-function requireNode(nodes: readonly TodayNode[], id: string, date: string): TodayNode {
+function requireNode(nodes: readonly TodayNode[], id: NodeId, date: string): TodayNode {
   const node = nodes.find((item) => item.id === id);
   if (node === undefined) {
     throw new ProjectError("today_node_not_found", `Unknown note ${id} on ${date}.`);
@@ -142,8 +140,8 @@ function requireNode(nodes: readonly TodayNode[], id: string, date: string): Tod
 function insertAt(
   date: string,
   nodes: TodayNode[],
-  parentId: string | undefined,
-  after: string | null | undefined,
+  parentId: NodeId | undefined,
+  after: NodeId | null | undefined,
 ): number {
   if (parentId !== undefined) requireNode(nodes, parentId, date);
   if (after === undefined) return nodes.length;
@@ -187,21 +185,20 @@ function parseOutline(text: string): ParsedLine[] {
   return parsed;
 }
 
-function ensureDateListed(index: { todayDates?: string[] }, date: string): void {
-  const dates = index.todayDates ?? [];
-  if (!dates.includes(date)) {
-    dates.push(date);
-    dates.sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+function indexDay(index: ProjectIndexState, date: string, allocated = 0) {
+  const day = index.todayDays.find((day) => day.date === date);
+  if (day) {
+    day.allocated += allocated;
+    return;
   }
-  index.todayDates = dates;
+  index.todayDays.push({ date, allocated });
+  index.todayDays.sort((a, b) => b.date.localeCompare(a.date));
 }
 
-type TodayEditResult = { readonly page: TodayPage; readonly nodeIds: readonly string[] };
+type TodayEditResult = { readonly page: TodayPage; readonly nodeIds: readonly NodeId[] };
 
-const MENTION_PATTERN = /@(tk-[a-z0-9]{8})\b/g;
-
-function ticketMentions(text: string): string[] {
-  return [...new Set([...text.matchAll(MENTION_PATTERN)].map((match) => match[1] as string))];
+function mentionedTicketIds(text: string): Set<TicketId> {
+  return new Set([...ticketMentions(text)].map((mention) => mention.ticketId));
 }
 
 type NotePatch = Pick<EditTodayRequest, "text" | "todo" | "folded" | "parentId" | "after">;
@@ -244,7 +241,7 @@ function todayOperation(date: string, nodes: TodayNode[], input: EditTodayReques
     : { kind: "move", node, patch, date: target };
 }
 
-function setParent(node: TodayNode, parentId: string | undefined): void {
+function setParent(node: TodayNode, parentId: NodeId | undefined): void {
   if (parentId === undefined) delete node.parentId;
   else node.parentId = parentId;
 }
@@ -262,14 +259,19 @@ function addNotes(
   nodes: TodayNode[],
   lines: ParsedLine[],
   patch: NotePatch,
+  index: ProjectIndexState,
 ): TodayNode[] {
   const parentId = patch.parentId ?? undefined;
   const at = insertAt(date, nodes, parentId, patch.after);
-  const stack: string[] = [];
-  const used = new Set(nodes.map((node) => node.id));
-  const added = lines.map(({ depth, text, todo }): TodayNode => {
-    const id = newNodeId(used);
-    used.add(id);
+  const last = lastNodeSerial(index);
+  if (lines.length > MAX_SERIAL - last) {
+    throw new ProjectError("invalid_action", "Exhausted Today node serial counter.");
+  }
+  indexDay(index, date, lines.length);
+  index.lastNode += lines.length;
+  const stack: NodeId[] = [];
+  const added = lines.map(({ depth, text, todo }, offset): TodayNode => {
+    const id = NodeId.from(last + offset + 1);
     const node: TodayNode = { id, text };
     setParent(node, depth === 0 ? parentId : stack[depth - 1]);
     const state = todo ?? (depth === 0 ? patch.todo : undefined);
@@ -289,39 +291,29 @@ function moveNotes(
   const parentId = patch.parentId ?? undefined;
   const at = insertAt(date, destination.nodes, parentId, patch.after);
   const ids = subtreeIds(source.nodes, node.id);
-  const reserved = new Set(ids);
-  const renamed = new Map<string, string>();
-  for (const item of destination.nodes) reserved.add(item.id);
   for (const item of destination.nodes) {
-    if (!ids.has(item.id)) continue;
-    const id = newNodeId(reserved);
-    reserved.add(id);
-    renamed.set(item.id, id);
+    if (ids.has(item.id)) {
+      throw new ProjectError("invalid_action", `Note ${item.id} already exists on ${date}.`);
+    }
   }
   const moving = source.nodes.filter((item) => ids.has(item.id)).map(copyNode);
   for (const item of moving) {
     if (item.id === node.id) {
       setParent(item, parentId);
       patchNote(item, patch);
-    } else if (item.parentId !== undefined) {
-      item.parentId = renamed.get(item.parentId) ?? item.parentId;
     }
-    item.id = renamed.get(item.id) ?? item.id;
   }
   source.nodes = source.nodes.filter((item) => !ids.has(item.id));
   destination.nodes.splice(at, 0, ...moving);
   return moving;
 }
 
-function applyTodayEdit(
+function updateNote(
   date: string,
   page: TodayPageState,
-  destination: TodayPageState,
-  op: TodayOperation,
+  op: Extract<TodayOperation, { kind: "edit" | "remove" }>,
 ): TodayNode[] {
   const { nodes } = page;
-  if (op.kind === "add") return addNotes(date, nodes, op.lines, op.patch);
-  if (op.kind === "move") return moveNotes(page, destination, op);
   const { node } = op;
   if (op.kind === "remove") {
     const ids = op.recursive ? subtreeIds(nodes, node.id) : new Set([node.id]);
@@ -349,7 +341,7 @@ function applyTodayEdit(
 function pageChanged(
   date: string,
   page: TodayPageState,
-  nodeIds: string[],
+  nodeIds: readonly NodeId[],
   actor: Actor,
   now: number,
 ): EventDraft {
@@ -389,18 +381,24 @@ export async function editToday(
     const op = todayOperation(resolved, page.nodes, input);
     const targetDate = op.kind === "move" ? op.date : resolved;
     const target = op.kind === "move" ? await tx.doc(TodayDoc, op.date, null) : page;
-    const previous = new Set(op.kind === "edit" ? ticketMentions(op.node.text) : []);
-    const changed = applyTodayEdit(resolved, page, target, op);
+    const previous = op.kind === "edit" ? mentionedTicketIds(op.node.text) : new Set<TicketId>();
+    let changed: TodayNode[];
+    if (op.kind === "add") {
+      changed = addNotes(resolved, page.nodes, op.lines, op.patch, await tx.doc(ProjectIndexDoc));
+    } else if (op.kind === "move") {
+      changed = moveNotes(page, target, op);
+      indexDay(await tx.doc(ProjectIndexDoc), targetDate);
+    } else {
+      changed = updateNote(resolved, page, op);
+    }
     const nodeIds = op.kind === "remove" ? [op.node.id] : changed.map((node) => node.id);
     const now = Date.now();
     const drafts: EventDraft[] = [];
     if (op.kind === "move") drafts.push(pageChanged(resolved, page, [], actor, now));
     drafts.push(pageChanged(targetDate, target, nodeIds, actor, now));
-    if (op.kind === "move" || op.kind === "add")
-      ensureDateListed(await tx.doc(ProjectIndexDoc), targetDate);
-    let known: Set<string> | undefined;
+    let known: Set<TicketId> | undefined;
     for (const node of changed) {
-      for (const ticketId of ticketMentions(node.text)) {
+      for (const ticketId of mentionedTicketIds(node.text)) {
         if (previous.has(ticketId)) continue;
         known ??= new Set((await tx.doc(TicketIndexDoc)).ids);
         if (known.has(ticketId))
@@ -418,7 +416,7 @@ export async function editToday(
 
 export function formatTodayOutline(
   page: TodayPage,
-  options: { readonly nodeId?: string; readonly depth?: number } = {},
+  options: { readonly nodeId?: NodeId; readonly depth?: number } = {},
 ): string {
   const children = childrenByParent(page.nodes);
   const lines: string[] = [];

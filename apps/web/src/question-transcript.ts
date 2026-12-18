@@ -1,4 +1,4 @@
-import type { RouterQuestion } from "@eevee/protocol";
+import { QuestionId, type RouterQuestion } from "@eevee/protocol";
 import {
   asRecord,
   type QuestionRow,
@@ -8,9 +8,9 @@ import {
   type WorkedStep,
 } from "./transcript.ts";
 
-type QuestionIndex = ReadonlyMap<string, RouterQuestion>;
+type QuestionIndex = ReadonlyMap<QuestionId, RouterQuestion>;
 
-export const questionKey = (id: string) => `question:${id}`;
+export const questionKey = (id: QuestionId) => `question:${id}`;
 
 function questionText(item: RouterQuestion) {
   return item.items
@@ -22,12 +22,12 @@ function row(item: RouterQuestion): QuestionRow {
   return { kind: "question", key: questionKey(item.id), item, text: questionText(item) };
 }
 
-function askedQuestionId(step: WorkedStep): string | undefined {
+function askedQuestionId(step: WorkedStep): QuestionId | undefined {
   if (step.kind === "thought" || step.name !== "ask_user" || step.status !== "done") return;
   const details = asRecord(step.details);
   if (details.kind !== "ask_user") return;
   const id = asRecord(details.item).id;
-  return typeof id === "string" ? id : undefined;
+  return QuestionId.is(id) ? id : undefined;
 }
 
 function askedQuestion(step: WorkedStep, questions: QuestionIndex) {
@@ -37,9 +37,9 @@ function askedQuestion(step: WorkedStep, questions: QuestionIndex) {
 
 export function referencedQuestionIds(
   rows: readonly TranscriptItem[],
-  selectedId?: string,
-): string[] {
-  const ids = new Set<string>();
+  selectedId?: QuestionId,
+): QuestionId[] {
+  const ids = new Set<QuestionId>();
   if (selectedId) ids.add(selectedId);
   for (const item of rows) {
     if (item.kind === "notice" && item.questionId) {
@@ -58,8 +58,8 @@ export function referencedQuestionIds(
 export function questionsNeedingDetails(
   rows: readonly TranscriptItem[],
   questions: QuestionIndex,
-  selectedId?: string,
-): string[] {
+  selectedId?: QuestionId,
+): QuestionId[] {
   return referencedQuestionIds(rows, selectedId).filter((id) => {
     const existing = questions.get(id);
     return existing === undefined || existing.partial === true;
@@ -98,9 +98,9 @@ function workSlice(row: Worked, start: number, end: number): TranscriptItem[] {
 export function questionRows(
   rows: readonly TranscriptItem[],
   questions: QuestionIndex,
-  previous: ReadonlySet<string> = new Set(),
+  previous: ReadonlySet<QuestionId> = new Set(),
   preserveBoundary = false,
-): { rows: readonly TranscriptItem[]; seen: ReadonlySet<string> } {
+): { rows: readonly TranscriptItem[]; seen: ReadonlySet<QuestionId> } {
   if (!rows.length) return { rows, seen: previous };
   if (!questions.size && !rows.some((item) => item.kind === "notice" && item.questionId))
     return { rows, seen: previous };
@@ -137,8 +137,8 @@ export function questionRows(
 
 export function missingQuestion(
   questions: QuestionIndex,
-  seen: ReadonlySet<string>,
-  id?: string,
+  seen: ReadonlySet<QuestionId>,
+  id?: QuestionId,
   canLoadEarlier = false,
 ) {
   if (canLoadEarlier) return undefined;

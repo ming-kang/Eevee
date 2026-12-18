@@ -1,4 +1,4 @@
-import type { WorkspaceFile } from "@eevee/protocol";
+import { API_PREFIX, BLOB_ID_PATTERN, ProjectId, type WorkspaceFile } from "@eevee/protocol";
 import { type PreviewRange, sourceSelection } from "./preview-focus.ts";
 
 const extMime: Record<string, string> = {
@@ -129,8 +129,18 @@ export function languageFor(name: string) {
   return languages[extension] ?? extension;
 }
 
+const blobId = new RegExp(BLOB_ID_PATTERN);
 export function isConversationBlobUrl(url: string) {
-  return /^\/api\/projects\/[^/?#]+\/blobs\/[\da-f]{64}$/.test(url) && !isPlaceholderImageUrl(url);
+  const prefix = `${API_PREFIX}/projects/`;
+  if (!url.startsWith(prefix)) return false;
+  const [projectId, resource, id, extra] = url.slice(prefix.length).split("/");
+  return (
+    ProjectId.is(projectId) &&
+    resource === "blobs" &&
+    id !== undefined &&
+    blobId.test(id) &&
+    extra === undefined
+  );
 }
 
 export function isPlaceholderImageUrl(href: string) {
@@ -138,21 +148,24 @@ export function isPlaceholderImageUrl(href: string) {
   return /\.{3}|…|%e2%80%a6/i.test(resource);
 }
 
-export function workspaceUrl(projectId: string, file: Pick<WorkspaceFile, "workspace" | "path">) {
+export function workspaceUrl(
+  projectId: ProjectId,
+  file: Pick<WorkspaceFile, "workspace" | "path">,
+) {
   return (
-    "/api/projects/" +
+    `${API_PREFIX}/projects/` +
     encodeURIComponent(projectId) +
     "/files/raw?" +
     new URLSearchParams({ workspace: String(file.workspace), relPath: file.path })
   );
 }
 
-function workspaceServeRoot(projectId: string, workspace: number) {
-  return `/api/projects/${encodeURIComponent(projectId)}/files/serve/${workspace}/`;
+function workspaceServeRoot(projectId: ProjectId, workspace: number) {
+  return `${API_PREFIX}/projects/${encodeURIComponent(projectId)}/files/serve/${workspace}/`;
 }
 
 export function workspaceServeUrl(
-  projectId: string,
+  projectId: ProjectId,
   file: Pick<WorkspaceFile, "workspace" | "path">,
 ) {
   return (
@@ -162,7 +175,7 @@ export function workspaceServeUrl(
 }
 
 export function workspaceImageUrl(
-  projectId: string,
+  projectId: ProjectId,
   file: Pick<WorkspaceFile, "workspace" | "path">,
   href: string,
 ) {

@@ -1,4 +1,4 @@
-import type { Ticket } from "@eevee/protocol";
+import type { ProjectId, Ticket } from "@eevee/protocol";
 import { ChevronRight, MessageSquare } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, useQuery } from "./api.ts";
@@ -15,7 +15,7 @@ export function TicketMentions({
   ticket,
   openMessage,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   ticket: Ticket;
   openMessage: (conversationId: number, key: string) => void;
 }) {

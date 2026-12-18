@@ -4,7 +4,7 @@ import type { Report } from "@earendil-works/pi-durable";
 import { ModelRuntime } from "@eevee/agent/models";
 import type { ModelSlots } from "@eevee/core";
 import type { McpTransportFactory } from "@eevee/mcp";
-import type { ProjectDetail } from "@eevee/protocol";
+import type { ProjectDetail, ProjectId } from "@eevee/protocol";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import {
   createSettingsHandle,
@@ -49,8 +49,8 @@ export type EngineOptions = {
   readonly routerContextTokens?: number;
   readonly workerContextTokens?: number;
   readonly fetch?: typeof globalThis.fetch;
-  readonly onReport?: (projectId: string, report: Report) => void;
-  readonly onPumpError?: (projectId: string, error: unknown) => void;
+  readonly onReport?: (projectId: ProjectId, report: Report) => void;
+  readonly onPumpError?: (projectId: ProjectId, error: unknown) => void;
 };
 
 export type EngineLifecycleState = {
@@ -170,7 +170,7 @@ export async function openEngineContext(
       onReport: options.onReport,
       onPumpError: options.onPumpError,
     });
-    const requireProject = (projectId: string): ProjectDetail => {
+    const requireProject = (projectId: ProjectId): ProjectDetail => {
       assertOpen();
       const project = pool.isDeleting(projectId) ? undefined : store.getProject(projectId);
       if (project === undefined) {
@@ -179,7 +179,7 @@ export async function openEngineContext(
       return project;
     };
 
-    const configApplied = (projectId?: string): Promise<void> =>
+    const configApplied = (projectId?: ProjectId): Promise<void> =>
       Promise.all([
         projectId === undefined ? mcpRuntimeRef.global.applied() : undefined,
         pool.configApplied(projectId),

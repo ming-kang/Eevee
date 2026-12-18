@@ -1,4 +1,10 @@
-import type { BackgroundTaskRecord, Ticket, TicketWorker } from "@eevee/protocol";
+import type {
+  BackgroundTaskRecord,
+  ProjectId,
+  Ticket,
+  TicketId,
+  TicketWorker,
+} from "@eevee/protocol";
 import { SquareTerminal } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
@@ -22,12 +28,16 @@ import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 import { workerDisplayName } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
-async function requestActiveTicketTasks(projectId: string, ticketId: string, signal?: AbortSignal) {
+async function requestActiveTicketTasks(
+  projectId: ProjectId,
+  ticketId: TicketId,
+  signal?: AbortSignal,
+) {
   const result = await api.listProjectTasks(projectId, { ticketId, status: "active", signal });
   return result.tasks;
 }
 
-function useTaskRefresh(ticketId: string) {
+function useTaskRefresh(ticketId: TicketId) {
   const [refresh, setRefresh] = useState(0);
   const reload = () => setRefresh((value) => value + 1);
   useProjectSignal((signal) => {
@@ -36,7 +46,7 @@ function useTaskRefresh(ticketId: string) {
   return { refresh, reload };
 }
 
-function useTicketStopImpact(projectId: string, ticket: Ticket) {
+function useTicketStopImpact(projectId: ProjectId, ticket: Ticket) {
   const ticketId = ticket.id;
   const { refresh, reload } = useTaskRefresh(ticketId);
   const load = useCallback(
@@ -59,20 +69,17 @@ function OwnedRunTasks({
   group,
   open,
 }: {
-  projectId: string;
-  ticketId: string;
+  projectId: ProjectId;
+  ticketId: TicketId;
   group: TicketTaskGroup;
   open: (target: TimelineTarget) => void;
 }) {
-  const conversationId = group.conversationId;
-  const owner = useMemo(
-    () => ticketTaskOwner(ticketId, { conversationId }),
-    [ticketId, conversationId],
-  );
+  const workerId = group.workerId;
+  const owner = useMemo(() => ticketTaskOwner(ticketId, { workerId }), [ticketId, workerId]);
   const taskList = useTaskList({ projectId, owner, providedTasks: group.tasks });
   const openTask = useCallback(
-    (task: BackgroundTaskRecord) => open({ kind: "task", taskId: task.id, conversationId }),
-    [open, conversationId],
+    (task: BackgroundTaskRecord) => open({ kind: "task", taskId: task.id, workerId }),
+    [open, workerId],
   );
   return (
     <div className="ticket-task-group">
@@ -80,7 +87,7 @@ function OwnedRunTasks({
         projectId={projectId}
         owner={owner}
         taskList={taskList}
-        label={group.worker ? workerDisplayName(group.worker) : `Worker-${group.conversationId}`}
+        label={group.worker ? workerDisplayName(group.worker) : group.workerId}
         onOpenTask={openTask}
         liveOutput={false}
       />
@@ -93,7 +100,7 @@ export function TicketTasks({
   ticket,
   open,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   ticket: Ticket;
   open: (target: TimelineTarget) => void;
 }) {
@@ -133,7 +140,7 @@ export function TicketTasks({
       ) : (
         groups?.map((group) => (
           <OwnedRunTasks
-            key={`${projectId}:${group.conversationId}`}
+            key={`${projectId}:${group.workerId}`}
             projectId={projectId}
             ticketId={ticket.id}
             group={group}
@@ -156,7 +163,7 @@ function StopImpactDetails({
   const workers = affectedStopWorkers(impact.ticket, target);
   const tasks = stopScopeTasks(impact.tasks, impact.ticket.id, target);
   const owners = new Map(
-    impact.ticket.workers.map((worker) => [worker.conversationId, workerDisplayName(worker)]),
+    impact.ticket.workers.map((worker) => [worker.id, workerDisplayName(worker)]),
   );
   return (
     <div className="ticket-stop-impact">
@@ -165,7 +172,7 @@ function StopImpactDetails({
         {workers.length ? (
           <ul className="ticket-stop-workers">
             {workers.map((worker) => (
-              <li key={worker.conversationId}>
+              <li key={worker.id}>
                 <span>{workerDisplayName(worker)}</span>
                 <span className="status" data-status={worker.status}>
                   {t(worker.status)}
@@ -188,7 +195,7 @@ function StopImpactDetails({
                   {task.detached && <span className="worker-task-service">{t("Service")}</span>}
                 </div>
                 <div className="ticket-stop-task-meta">
-                  <span>{owners.get(task.conversationId) ?? `Worker-${task.conversationId}`}</span>
+                  <span>{owners.get(task.workerId) ?? task.workerId}</span>
                   <span className="status" data-status={task.status}>
                     {t(task.status)}
                   </span>
@@ -210,7 +217,7 @@ export function TicketStopDialog({
   worker,
   onClose,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   ticket: Ticket;
   worker?: TicketWorker;
   onClose: () => void;
@@ -218,7 +225,7 @@ export function TicketStopDialog({
   const { t } = useI18n();
   const action = useAction();
   const [changed, setChanged] = useState(false);
-  const target = worker ? { conversationId: worker.conversationId, n: worker.n } : undefined;
+  const target = worker ? { id: worker.id } : undefined;
   const { impact, error, load, reload } = useTicketStopImpact(projectId, ticket);
   const loading = !impact && !error;
   const request = impact ? ticketStopRequestFor(impact.ticket, target) : undefined;

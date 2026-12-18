@@ -15,7 +15,7 @@ import {
   ToolResultEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { estimateTokens } from "@eevee/protocol";
+import { estimateTokens, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, RouterDispatchEntry } from "../src/docs.ts";
 import { ExchangeStream } from "../src/memory/projection.ts";
 import { type Episode, type MemoryEvent, memoryDay } from "../src/memory/records.ts";
@@ -23,7 +23,7 @@ import { needsIdleRefresh } from "../src/memory/runtime.ts";
 import { historyBudget, renderMemory, searchPreview } from "../src/memory/view.ts";
 
 const now = Date.parse("2026-12-14T12:00:00Z");
-const ticketId = "tk-abcd1234";
+const ticketId = TicketId.from(1);
 const user = (content: string): Message => ({ role: "user", content, timestamp: now });
 const result = (
   toolCallId: string,
@@ -99,8 +99,8 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     data: {
       callId: "ok",
       ticketId,
-      conversationId: 2,
-      run: 1,
+      workerId: WorkerId.from(2),
+      dispatchNo: 1,
       text: "Inspect the toolbar",
       at: now,
     },
@@ -109,13 +109,13 @@ test("the six exchange types preserve attribution without tool noise, failed dis
   send(NOTICE_ENTRY_KIND, user("Router-facing prompt"), {
     type: "ticket_message",
     body: "Which screen?",
-    conversationId: 2,
-    run: 1,
+    workerId: WorkerId.from(2),
+    dispatchNo: 1,
     ticketId,
   });
   send(NOTICE_ENTRY_KIND, user("Small screens"), {
     type: "question_answered",
-    questionId: "q-1",
+    questionId: QuestionId.from(1),
     questions: ["Which layouts?"],
     answers: ["Small screens"],
   });
@@ -126,20 +126,20 @@ test("the six exchange types preserve attribution without tool noise, failed dis
         title: "A",
         body: "first",
         editedPaths: [],
-        run: 1,
+        dispatchNo: 1,
         ticketId,
         status: "review",
-        conversationId: 2,
+        workerId: WorkerId.from(2),
         answerEntryId: 40,
       },
       {
         title: "B",
         body: "second",
         editedPaths: [],
-        run: 1,
-        ticketId: "tk-1234abcd",
+        dispatchNo: 1,
+        ticketId: TicketId.from(2),
         status: "blocked",
-        conversationId: 3,
+        workerId: WorkerId.from(3),
       },
     ],
   });
@@ -158,10 +158,10 @@ test("the six exchange types preserve attribution without tool noise, failed dis
   );
   assert.equal(events[2]?.ticketId, ticketId);
   assert.deepEqual(
-    events.slice(2, 4).map((event) => [event.conversationId, event.run]),
+    events.slice(2, 4).map((event) => [event.workerId, event.dispatchNo]),
     [
-      [2, 1],
-      [2, 1],
+      [WorkerId.from(2), 1],
+      [WorkerId.from(2), 1],
     ],
   );
   assert.equal(events[5]?.report?.answerEntryId, 40);
@@ -220,10 +220,14 @@ test("search shows the matching passage without losing the speaker, Ticket or or
     ...event(42, text),
     source: "report" as const,
     ticketId,
-    report: { status: "review" as const, conversationId: 2 },
+    workerId: WorkerId.from(2),
+    report: { status: "review" as const, workerId: WorkerId.from(2), answerEntryId: 40 },
   };
   const preview = searchPreview(hit, "café");
-  assert.match(preview, /^\[42 .* report tk-abcd1234 review\]\n….*前因🌟 CAFÉ 后果.*…$/);
+  assert.match(
+    preview,
+    /^\[42 .* report t-1 Worker w-2 eevee:w-2\/report review\]\n….*前因🌟 CAFÉ 后果.*…$/,
+  );
   assert.ok(preview.isWellFormed());
   assert.ok(estimateTokens(preview) <= 200);
 });

@@ -1,8 +1,12 @@
-import type {
-  EeveeEvent,
-  TicketResult,
-  TicketResultSummary,
-  TicketResultsResponse,
+import {
+  type EeveeEvent,
+  formatEeveeRef,
+  type ProjectId,
+  type TicketId,
+  type TicketResult,
+  type TicketResultSummary,
+  type TicketResultsResponse,
+  type WorkerId,
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import { ChevronRight } from "lucide-react";
@@ -31,19 +35,20 @@ import {
   reportIndexLabel,
   reportSummaryText,
   reportTranscript,
+  resolveTicketResult,
   ticketResultsOutsideTimeline,
   ticketResultsStale,
   ticketResultUnavailable,
 } from "./ticket-results-core.ts";
 import { AssistantFooter } from "./transcript-work.tsx";
-import { ErrorLine } from "./ui.tsx";
+import { CopyButton, ErrorLine } from "./ui.tsx";
 
 export const ReportActions = createContext<
   | {
       open: (panel: TicketPanel) => void;
       quote: Quote;
-      report: (run: number) => void;
-      file: (path: string, at: number, conversationId: number) => void;
+      report: (workerId: WorkerId, view: "result" | "report") => void;
+      file: (path: string, at: number, workerId: WorkerId) => void;
     }
   | undefined
 >(undefined);
@@ -55,6 +60,12 @@ const RESULT_OUTCOME_LABELS = {
   stopped: "Stopped",
 } as const satisfies Record<TicketResultSummary["outcome"], LocaleKey>;
 
+function outcomeLabel(result: TicketResultSummary, available = !!result.entryRef): LocaleKey {
+  return result.outcome === "review" && !available
+    ? "Run ended"
+    : RESULT_OUTCOME_LABELS[result.outcome];
+}
+
 const RESULT_REVIEW_LABELS = {
   pending: "Review pending",
   accepted: "Review accepted",
@@ -62,8 +73,9 @@ const RESULT_REVIEW_LABELS = {
 } as const satisfies Record<string, LocaleKey>;
 
 function resultReviewStatus(
-  result: Pick<TicketResultSummary, "outcome" | "accepted">,
+  result: Pick<TicketResultSummary, "outcome" | "accepted" | "entryRef">,
 ): keyof typeof RESULT_REVIEW_LABELS | undefined {
+  if (!result.entryRef) return;
   if (result.accepted !== undefined) return result.accepted ? "accepted" : "rejected";
   return result.outcome === "review" || result.outcome === "blocked" ? "pending" : undefined;
 }
@@ -86,7 +98,7 @@ function ResultTime({ at, now, locale }: { at: number; now: number; locale: stri
   );
 }
 
-function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: boolean) {
+function useTicketResultIndex(projectId: ProjectId, ticketId: TicketId, reportsOnly: boolean) {
   const [page, setPage] = useState<TicketResultsResponse>({ results: [], more: false });
   const [floor, setFloor] = useViewState<number | undefined>(
     `results:${ticketId}:${reportsOnly ? "reports" : "all"}`,
@@ -96,7 +108,7 @@ function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: 
     floor === undefined ? {} : { floor },
   );
   const extended = useRef(floor !== undefined);
-  const oldest = page.results.at(-1)?.run;
+  const oldest = page.results.at(-1)?.dispatchNo;
   useEffect(() => {
     if (extended.current && oldest !== undefined) setFloor(oldest);
   }, [oldest, setFloor]);
@@ -128,7 +140,9 @@ function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: 
 
   useProjectSignal((signal) => {
     if (!ticketResultsStale(signal, ticketId)) return;
-    setRequest(page.results.length ? { floor: page.more ? page.results.at(-1)?.run : 1 } : {});
+    setRequest(
+      page.results.length ? { floor: page.more ? page.results.at(-1)?.dispatchNo : 1 } : {},
+    );
   });
 
   return {
@@ -144,12 +158,14 @@ function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: 
 }
 
 export function TicketResultLink({
-  run,
+  workerId,
+  view = "result",
   label,
   at,
   now,
 }: {
-  run: number;
+  workerId: WorkerId;
+  view?: "report" | "result";
   label: string;
   at?: number;
   now: number;
@@ -160,7 +176,7 @@ export function TicketResultLink({
     <button
       type="button"
       className="timeline-item ticket-disclosure"
-      onClick={() => actions?.report(run)}
+      onClick={() => actions?.report(workerId, view)}
     >
       <ChevronRight aria-hidden="true" />
       <span className="timeline-label" title={label}>
@@ -188,13 +204,15 @@ export function TicketResultDetails({
   id,
   projectId,
   ticketId,
-  run,
+  workerId,
+  view = "result",
   currentSpecVersion,
 }: {
   id?: string;
-  projectId: string;
-  ticketId: string;
-  run: number;
+  projectId: ProjectId;
+  ticketId: TicketId;
+  workerId: WorkerId;
+  view?: "report" | "result";
   currentSpecVersion: number;
 }) {
   const { t, locale } = useI18n();
@@ -206,13 +224,14 @@ export function TicketResultDetails({
   const load = useCallback(
     async (signal: AbortSignal) => {
       try {
-        return (await api.getTicketResult(projectId, ticketId, run, signal)).result;
+        const { result } = await api.getTicketResult(projectId, ticketId, workerId, signal);
+        return resolveTicketResult(result, workerId, view);
       } catch (error) {
         if (error instanceof EeveeApiError && error.status === 404) return null;
         throw error;
       }
     },
-    [projectId, ticketId, run],
+    [projectId, ticketId, workerId, view],
   );
   const { data: result, error } = useQuery(load, attempt);
   const busy = result === undefined && !error;
@@ -220,15 +239,19 @@ export function TicketResultDetails({
   const earlierVersion = result
     ? earlierSpecVersion(result.specVersion, currentSpecVersion)
     : undefined;
-  const reviewStatus = result ? resultReviewStatus(result) : undefined;
+  const reviewStatus = result && !unavailable ? resultReviewStatus(result) : undefined;
   const record = result && reportTranscript(result);
-  const label = `${t("Historical result")} · ${result?.reportId ?? t("Run {run}", { run })}`;
+  const label = `${t("Historical result")} · ${workerId}`;
   return (
     <section id={id} className="ticket-result-detail" aria-label={label} aria-busy={busy}>
       {busy && <p className="ticket-result-loading">{t("Loading…")}</p>}
       {result === null && (
         <p className="ticket-result-unavailable">
-          {t("The report text for this run is unavailable.")}
+          {t(
+            view === "report"
+              ? "The report text for this run is unavailable."
+              : "This result is unavailable.",
+          )}
         </p>
       )}
       <ErrorLine message={error} />
@@ -241,10 +264,22 @@ export function TicketResultDetails({
         <>
           <div className="ticket-result-meta">
             <span>{label}</span>
+            <CopyButton
+              label="Copy link"
+              successToast="Link copied"
+              getText={() =>
+                formatEeveeRef({
+                  kind: "worker",
+                  projectId,
+                  workerId,
+                  view,
+                })
+              }
+            />
             <span>
-              {result.workerTitle ?? t("Worker")} #{result.conversationId}
+              {result.workerTitle ?? t("Worker")} {result.workerId}
             </span>
-            <span data-outcome={result.outcome}>{t(RESULT_OUTCOME_LABELS[result.outcome])}</span>
+            <span data-outcome={result.outcome}>{t(outcomeLabel(result, !unavailable))}</span>
             {reviewStatus && (
               <span data-review={reviewStatus}>{t(RESULT_REVIEW_LABELS[reviewStatus])}</span>
             )}
@@ -267,14 +302,15 @@ export function TicketResultDetails({
               {result.failure.detail && <p>{result.failure.detail}</p>}
             </div>
           )}
-          {result.text !== undefined ? (
+          {record && result.text !== undefined ? (
             result.text.trim() ? (
               <div className="ticket-result-body">
                 <Markdown source={result.text} />
                 <AssistantFooter
                   text={result.text}
                   quote={
-                    actions && ((text) => actions.quote(text, { kind: "report", ticketId, run }))
+                    actions &&
+                    ((text) => actions.quote(text, { kind: "report", ticketId, workerId }))
                   }
                 />
               </div>
@@ -307,7 +343,7 @@ export function TicketResultDetails({
                     <button
                       type="button"
                       className="ticket-link"
-                      onClick={() => actions?.file(path, result.at, result.conversationId)}
+                      onClick={() => actions?.file(path, result.at, result.workerId)}
                     >
                       <code>{path}</code>
                     </button>
@@ -325,7 +361,7 @@ export function TicketResultDetails({
 }
 
 function historyLabel(result: TicketResultSummary, t: Translate) {
-  const heading = `${t("Run {run}", { run: result.run })} · ${t(RESULT_OUTCOME_LABELS[result.outcome])}`;
+  const heading = `${result.workerId} · ${t(outcomeLabel(result))}`;
   const review = resultReviewLabel(result, t);
   const preview = reportSummaryText(result);
   return `${heading}${review ? ` · ${review}` : ""}${preview ? ` — ${preview}` : ""}`;
@@ -342,8 +378,8 @@ export function TicketResultHistory({
   events,
   now,
 }: {
-  projectId: string;
-  ticketId: string;
+  projectId: ProjectId;
+  ticketId: TicketId;
   events?: readonly EeveeEvent[];
   now: number;
 }) {
@@ -351,7 +387,10 @@ export function TicketResultHistory({
   const index = useTicketResultIndex(projectId, ticketId, events === undefined);
   const heading = t(events ? "Earlier results" : "Work history");
   const visible = useMemo(
-    () => (events ? ticketResultsOutsideTimeline(index.results, events) : index.results),
+    () =>
+      events
+        ? ticketResultsOutsideTimeline(index.results, events)
+        : index.results.filter(reportTranscript),
     [index.results, events],
   );
   if (!visible.length && !index.busy && !index.more && !index.error)
@@ -367,7 +406,7 @@ export function TicketResultHistory({
         <ol className="ticket-result-history-list">
           {visible.map((result) => (
             <li
-              key={result.run}
+              key={result.workerId}
               data-tone={
                 result.outcome === "failed" || result.outcome === "blocked"
                   ? result.outcome
@@ -375,7 +414,8 @@ export function TicketResultHistory({
               }
             >
               <TicketResultLink
-                run={result.run}
+                workerId={result.workerId}
+                view={events ? "result" : "report"}
                 label={events ? historyLabel(result, t) : reportLabel(result, t)}
                 at={result.at}
                 now={now}
@@ -398,7 +438,7 @@ export function TicketResultHistory({
   );
 }
 
-export function TicketReports(props: { projectId: string; ticketId: string }) {
+export function TicketReports(props: { projectId: ProjectId; ticketId: TicketId }) {
   const now = useNow(30_000);
   return <TicketResultHistory key={`${props.projectId}:${props.ticketId}`} {...props} now={now} />;
 }

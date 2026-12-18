@@ -1,10 +1,19 @@
 import type { Context } from "@earendil-works/chord/context";
-import { type Harness, ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
-import type { TicketWorker } from "@eevee/protocol";
-import type { StoredTicket, StoredWorker } from "./docs.ts";
+import {
+  type ConversationId,
+  type Harness,
+  ROOT_CONVERSATION_ID,
+  type Tx,
+} from "@earendil-works/pi-durable";
+import { type TicketWorker, WorkerId } from "@eevee/protocol";
+import { type StoredTicket, type StoredWorker, WorkerBindingDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
 import { activeTickets, setTicketStatus } from "./ticket-store.ts";
+
+export function workerConversationId(workerId: WorkerId): ConversationId {
+  return WorkerId.number(workerId) as ConversationId;
+}
 
 export function latestDispatch(ticket: Readonly<StoredTicket>): StoredWorker | undefined {
   return ticket.workers.at(-1);
@@ -21,7 +30,9 @@ export function workStatus(ticket: Readonly<StoredTicket>): StoredTicket["status
     return ticket.activeTasks || ticket.workers.some(hasActiveRun) ? "stopping" : "stopped";
   if (ticket.workers.some((w) => w.status === "running")) return "running";
   if (ticket.workers.some((w) => w.status === "stopping")) return "stopping";
-  const current = ticket.workers.filter((worker) => worker.n > (ticket.closedThrough ?? 0));
+  const current = ticket.workers.filter(
+    (worker) => worker.dispatchNo > (ticket.closedThrough ?? 0),
+  );
   if (!current.length) return ticket.status;
   if (current.some((worker) => worker.status === "review")) return "review";
   if (current.some((worker) => worker.status === "blocked")) return "blocked";
@@ -40,15 +51,12 @@ export async function syncTicketActivity(
   return [{ type: "ticket.status", data: { from, to }, worker }];
 }
 
-export function requireWorker(
-  ticket: Readonly<StoredTicket>,
-  conversationId: number,
-): StoredWorker {
-  const worker = ticket.workers.find((worker) => worker.conversationId === conversationId);
+export function requireWorker(ticket: Readonly<StoredTicket>, workerId: WorkerId): StoredWorker {
+  const worker = ticket.workers.find((worker) => worker.id === workerId);
   if (!worker)
     throw new ProjectError(
       "ticket_not_found",
-      `Unknown Worker ${conversationId} on Ticket ${ticket.id}.`,
+      `Unknown Worker ${workerId} on Ticket ${ticket.id}.`,
     );
   return worker;
 }
@@ -67,20 +75,24 @@ export async function verifyWorkerBindings(
 ): Promise<StoredWorker[]> {
   const tickets = await activeTickets(harness, context);
   const active: StoredWorker[] = [];
-  const seen = new Set<number>([ROOT_CONVERSATION_ID]);
+  const seen = new Set<WorkerId>();
   for (const ticket of tickets) {
-    let lastRun = 0;
+    let lastDispatchNo = 0;
     let running = false;
     let stopping = false;
     for (const worker of ticket.workers) {
-      const { conversationId, n } = worker;
-      if (seen.has(conversationId) || n <= lastRun)
-        throw new ProjectError(
-          "invalid_action",
-          `Invalid Worker ${conversationId} on Ticket ${ticket.id}.`,
-        );
-      seen.add(conversationId);
-      lastRun = n;
+      const { id, dispatchNo } = worker;
+      const binding = await harness.snapshot(WorkerBindingDoc, id, context);
+      if (
+        !WorkerId.is(id) ||
+        id === WorkerId.from(ROOT_CONVERSATION_ID) ||
+        seen.has(id) ||
+        dispatchNo <= lastDispatchNo ||
+        binding?.ticketId !== ticket.id
+      )
+        throw new ProjectError("invalid_action", `Invalid Worker ${id} on Ticket ${ticket.id}.`);
+      seen.add(id);
+      lastDispatchNo = dispatchNo;
       if (hasActiveRun(worker)) active.push(worker);
       running ||= worker.status === "running";
       stopping ||= worker.status === "stopping";

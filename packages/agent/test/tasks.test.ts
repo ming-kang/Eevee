@@ -23,13 +23,14 @@ import {
 } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import type { ShellToolDetails } from "@eevee/protocol";
+import { BackgroundTaskId, type ShellToolDetails } from "@eevee/protocol";
 import { createCachedCompactionExtension } from "../src/extensions/cached-compaction/index.ts";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import {
   type BackgroundTaskRecord,
   createBackgroundShellTask,
   createTasksExtension,
+  durableTaskIdOf,
   getConversationTask,
   killConversationTask,
   listConversationTasks,
@@ -207,7 +208,7 @@ async function taskHarness(
 async function taskRecord(
   th: TestHarness,
   conversationId: ConversationId,
-  taskId: string,
+  taskId: BackgroundTaskId,
 ): Promise<BackgroundTaskRecord | undefined> {
   return getConversationTask(th.harness, conversationId, taskId, BACKGROUND_CONTEXT);
 }
@@ -215,7 +216,7 @@ async function taskRecord(
 async function waitForRecord(
   th: TestHarness,
   conversationId: ConversationId,
-  taskId: string,
+  taskId: BackgroundTaskId,
   status: BackgroundTaskRecord["status"],
 ): Promise<BackgroundTaskRecord> {
   let record: BackgroundTaskRecord | undefined;
@@ -224,6 +225,30 @@ async function waitForRecord(
     return record?.status === status;
   }, `task ${taskId} to be ${status}`);
   assert.ok(record);
+  return record;
+}
+
+function taskIdFromText(text: string): BackgroundTaskId {
+  const match = /task-[1-9][0-9]*/.exec(text);
+  assert.ok(match, `expected a task ID in: ${text}`);
+  return BackgroundTaskId.parse(match[0]);
+}
+
+async function boardRecords(
+  th: TestHarness,
+  conversationId: ConversationId,
+): Promise<BackgroundTaskRecord[]> {
+  return listConversationTasks(th.harness, conversationId, BACKGROUND_CONTEXT);
+}
+
+async function boardTask(
+  th: TestHarness,
+  conversationId: ConversationId,
+  index = 0,
+): Promise<BackgroundTaskRecord> {
+  const records = await boardRecords(th, conversationId);
+  const record = records[index];
+  assert.ok(record, `expected task at index ${index} on conversation ${conversationId}`);
   return record;
 }
 
@@ -292,8 +317,8 @@ test("bash background:true returns a taskId, then wakes the conversation on comp
     const bash = results.find((entry) => entry.toolName === "bash");
     assert.ok(bash);
     assert.equal(bash.isError, false);
-    assert.match(resultText(bash), /task-1/);
-    const record = await waitForRecord(th, conversation.id, "task-1", "completed");
+    const id = taskIdFromText(resultText(bash));
+    const record = await waitForRecord(th, conversation.id, id, "completed");
     assert.equal(record.exitCode, 0);
     assert.equal(record.shell, "bash");
     assert.equal(record.command, "echo bg-output");
@@ -301,9 +326,9 @@ test("bash background:true returns a taskId, then wakes the conversation on comp
     await conversation.waitForIdle(BACKGROUND_CONTEXT);
     const modelText = JSON.stringify((await notificationOf(conversation))?.model ?? []);
     assert.ok(modelText.includes("bg-output"), modelText);
-    assert.ok(modelText.includes("task-1"), modelText);
+    assert.ok(modelText.includes(id), modelText);
     assert.ok(
-      (await manager.readOutput(conversation.id, "task-1", record, {})).text.includes("bg-output"),
+      (await manager.readOutput(conversation.id, id, record, {})).text.includes("bg-output"),
     );
     assert.doesNotMatch(resultText(bash), /tasks\(/);
     assert.doesNotMatch(modelText, /tasks\(/);
@@ -331,7 +356,7 @@ test("shell-wrap emits typed details for foreground, nonzero, and background res
         textMessage("all done"),
         textMessage("bg finished"),
       ]);
-      await waitForRecord(th, conversation.id, "task-1", "completed");
+      await waitFor(() => hasNotification(conversation), "background task notification");
       await conversation.waitForIdle(BACKGROUND_CONTEXT);
       const bashResults = (await toolResults(conversation)).filter(
         (entry) => entry.toolName === "bash",
@@ -355,9 +380,10 @@ test("shell-wrap emits typed details for foreground, nonzero, and background res
       const errDetails = detailsList.find((detail) => detail?.exitCode === 7);
       assert.equal(errDetails?.kind, "shell");
       const bgDetails = detailsList.find((detail) => detail?.command === "echo bg-details");
-      assert.ok(bgDetails);
+      assert.ok(bgDetails?.taskId);
       assert.equal(bgDetails.backgrounded, true);
-      assert.equal(bgDetails.taskId, "task-1");
+      const bgRecord = await waitForRecord(th, conversation.id, bgDetails.taskId, "completed");
+      assert.equal(bgRecord.exitCode, 0);
     } finally {
       await manager.close();
       await th.cleanup();
@@ -382,10 +408,10 @@ test("foreground bash hands off to a background task after backgroundAfterMs", a
       assert.ok(bash);
       assert.equal(bash.isError, false);
       assert.ok(resultText(bash).includes("before-handoff"), resultText(bash));
-      assert.ok(resultText(bash).includes("task-1"), resultText(bash));
-      const record = await waitForRecord(th, conversation.id, "task-1", "completed");
+      const id = taskIdFromText(resultText(bash));
+      const record = await waitForRecord(th, conversation.id, id, "completed");
       assert.equal(record.exitCode, 0);
-      const read = await manager.readOutput(conversation.id, "task-1", record, {});
+      const read = await manager.readOutput(conversation.id, id, record, {});
       assert.ok(read.text.includes("before-handoff"), read.text);
       assert.ok(read.text.includes("after-handoff"), read.text);
       await waitFor(() => hasNotification(conversation), "task notification entry");
@@ -397,13 +423,13 @@ test("foreground bash hands off to a background task after backgroundAfterMs", a
   });
 });
 
-test("tasks tool lists, reads incrementally, filters by status and search, and kills by prefix", async () => {
+test("tasks tool lists, reads incrementally, filters by status and search, and kills by exact ID", async () => {
   await withTempDir(async (dir) => {
     const { th, manager } = await taskHarness(dir);
     try {
       const conversation = await th.createConversation();
-      const bg = (command: string, label: string, taskId: string) =>
-        runTurn(
+      const bg = async (command: string, label: string) => {
+        const turn = await runTurn(
           th,
           conversation,
           [
@@ -413,13 +439,20 @@ test("tasks tool lists, reads incrementally, filters by status and search, and k
           ],
           label,
           { append: true },
-        ).then(async () => {
-          const record = await waitForRecord(th, conversation.id, taskId, "completed");
-          await conversation.waitForIdle(BACKGROUND_CONTEXT);
-          return record;
-        });
-      await bg("echo alpha && echo BETA_HIT", "first", "task-1");
-      await bg("echo two", "second", "task-2");
+        );
+        const bash = turn.find((entry) => entry.toolName === "bash");
+        assert.ok(bash);
+        const record = await waitForRecord(
+          th,
+          conversation.id,
+          taskIdFromText(resultText(bash)),
+          "completed",
+        );
+        await conversation.waitForIdle(BACKGROUND_CONTEXT);
+        return record;
+      };
+      const first = await bg("echo alpha && echo BETA_HIT", "first");
+      const second = await bg("echo two", "second");
 
       const results = await runTurn(
         th,
@@ -428,44 +461,53 @@ test("tasks tool lists, reads incrementally, filters by status and search, and k
           toolMessage("bash", { command: "echo listed-output && sleep 60", background: true }),
           toolMessage("tasks", { action: "list" }),
           async () => {
+            const third = await boardTask(th, conversation.id, 2);
             await waitFor(async () => {
-              const rec = await th.harness.snapshot(
-                TaskRecordDoc,
-                conversation.id,
-                "task-3",
-                BACKGROUND_CONTEXT,
-              );
+              const rec = await taskRecord(th, conversation.id, third.id);
               return (
                 rec !== undefined &&
-                (await manager.readOutput(conversation.id, "task-3", rec, {})).text.includes(
+                (await manager.readOutput(conversation.id, third.id, rec, {})).text.includes(
                   "listed-output",
                 )
               );
-            }, "task-3 stdout flush");
-            return toolMessage("tasks", { action: "read", taskId: "task-3", mode: "head" });
+            }, `${third.id} stdout flush`);
+            return toolMessage("tasks", { action: "read", taskId: third.id, mode: "head" });
           },
           toolMessage("tasks", { action: "list", status: "finished", limit: 1 }),
           toolMessage("tasks", { action: "list", status: "active" }),
-          toolMessage("tasks", { action: "read", taskId: "1", filter: "beta", contextLines: 1 }),
-          toolMessage("tasks", { action: "kill", taskId: "3" }),
+          toolMessage("tasks", {
+            action: "read",
+            taskId: first.id,
+            filter: "beta",
+            contextLines: 1,
+          }),
+          async () =>
+            toolMessage("tasks", {
+              action: "kill",
+              taskId: (await boardTask(th, conversation.id, 2)).id,
+            }),
           textMessage("wrapped up"),
         ],
         "third",
         { append: true },
       );
+      const third = await boardTask(th, conversation.id, 2);
+      assert.notEqual(third.id, first.id);
+      assert.notEqual(third.id, second.id);
 
       const list = results.find(
         (entry) =>
           entry.toolName === "tasks" &&
           resultText(entry).includes("Background tasks") &&
-          resultText(entry).includes("task-3"),
+          resultText(entry).includes(third.id),
       );
       assert.ok(list);
       assert.equal(list.isError, false);
       assert.ok(resultText(list).includes("running"), resultText(list));
 
       const read = results.find(
-        (entry) => entry.toolName === "tasks" && resultText(entry).includes("task task-3 \u2014"),
+        (entry) =>
+          entry.toolName === "tasks" && resultText(entry).includes(`task ${third.id} \u2014`),
       );
       assert.ok(read);
       assert.ok(resultText(read).includes("next sinceBytes:"), resultText(read));
@@ -474,14 +516,14 @@ test("tasks tool lists, reads incrementally, filters by status and search, and k
         (r) => r.toolName === "tasks" && resultText(r).includes("1 older finished omitted"),
       );
       assert.ok(listFinished);
-      assert.ok(resultText(listFinished).includes("task-2"));
-      assert.equal(resultText(listFinished).includes("task-1"), false);
+      assert.ok(resultText(listFinished).includes(second.id));
+      assert.equal(resultText(listFinished).includes(first.id), false);
 
       const listActive = results.find(
         (r) =>
           r.toolName === "tasks" &&
-          resultText(r).includes("task-3") &&
-          !resultText(r).includes("task-2"),
+          resultText(r).includes(third.id) &&
+          !resultText(r).includes(second.id),
       );
       assert.ok(listActive);
 
@@ -492,11 +534,11 @@ test("tasks tool lists, reads incrementally, filters by status and search, and k
       assert.ok(resultText(filteredRead).includes("1- alpha"), resultText(filteredRead));
       assert.ok(resultText(filteredRead).includes("2: BETA_HIT"), resultText(filteredRead));
 
-      const record = await waitForRecord(th, conversation.id, "task-3", "cancelled");
+      const record = await waitForRecord(th, conversation.id, third.id, "cancelled");
       assert.equal(record.cancelReason, "tool");
       assert.ok(record.endedAt !== undefined);
       assert.ok(
-        (await manager.readOutput(conversation.id, "task-3", record, {})).text.includes(
+        (await manager.readOutput(conversation.id, third.id, record, {})).text.includes(
           "listed-output",
         ),
       );
@@ -521,12 +563,15 @@ test("tasks tool reports errors for missing, unknown, and already-ended taskIds"
     const { th, manager } = await taskHarness(dir);
     try {
       const conversation = await th.createConversation();
-      await runTurn(th, conversation, [
+      const started = await runTurn(th, conversation, [
         toolMessage("bash", { command: "echo quick", background: true }),
         textMessage("started"),
         textMessage("noted"),
       ]);
-      await waitForRecord(th, conversation.id, "task-1", "completed");
+      const bash = started.find((entry) => entry.toolName === "bash");
+      assert.ok(bash);
+      const id = taskIdFromText(resultText(bash));
+      await waitForRecord(th, conversation.id, id, "completed");
       await conversation.waitForIdle(BACKGROUND_CONTEXT);
       const results = await runTurn(
         th,
@@ -534,7 +579,7 @@ test("tasks tool reports errors for missing, unknown, and already-ended taskIds"
         [
           toolMessage("tasks", { action: "read" }),
           toolMessage("tasks", { action: "kill", taskId: "task-99" }),
-          toolMessage("tasks", { action: "kill", taskId: "task-1" }),
+          toolMessage("tasks", { action: "kill", taskId: id }),
           textMessage("done"),
         ],
         "check",
@@ -568,19 +613,22 @@ test("conversation.abort() spares background tasks; abort({background:true}) kil
     const { th, manager } = await taskHarness(dir);
     try {
       const conversation = await th.createConversation();
-      await runTurn(th, conversation, [
+      const started = await runTurn(th, conversation, [
         toolMessage("bash", { command: "sleep 60", background: true }),
         textMessage("running it"),
       ]);
-      await waitForRecord(th, conversation.id, "task-1", "running");
+      const bash = started.find((entry) => entry.toolName === "bash");
+      assert.ok(bash);
+      const id = taskIdFromText(resultText(bash));
+      await waitForRecord(th, conversation.id, id, "running");
       await conversation.abort(BACKGROUND_CONTEXT);
-      assert.ok(manager.get(conversation.id, "task-1") !== undefined);
-      assert.equal((await taskRecord(th, conversation.id, "task-1"))?.status, "running");
+      assert.ok(manager.get(conversation.id, id) !== undefined);
+      assert.equal((await taskRecord(th, conversation.id, id))?.status, "running");
       await conversation.abort(BACKGROUND_CONTEXT, { background: true });
-      const record = await waitForRecord(th, conversation.id, "task-1", "cancelled");
+      const record = await waitForRecord(th, conversation.id, id, "cancelled");
       assert.equal(record.cancelReason, "abort");
       assert.ok(record.endedAt !== undefined);
-      assert.equal(manager.get(conversation.id, "task-1"), undefined);
+      assert.equal(manager.get(conversation.id, id), undefined);
       assert.equal(await hasNotification(conversation), false);
       assert.equal(th.faux.state.callCount, 2);
     } finally {
@@ -613,7 +661,8 @@ test("host restart recovers a running task as interrupted and reads finished log
       textMessage("started"),
       textMessage("finished"),
     ]);
-    const finishedRecord = await waitForRecord(th1, conversationId, "task-1", "completed");
+    const finishedId = (await boardTask(th1, conversationId, 0)).id;
+    const finishedRecord = await waitForRecord(th1, conversationId, finishedId, "completed");
     await first.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(finishedRecord.logPath && existsSync(finishedRecord.logPath));
     await runTurn(
@@ -623,14 +672,16 @@ test("host restart recovers a running task as interrupted and reads finished log
       "again",
       { append: true },
     );
-    await waitForRecord(th1, conversationId, "task-2", "running");
+    const interruptedId = (await boardTask(th1, conversationId, 1)).id;
+    assert.notEqual(interruptedId, finishedId);
+    await waitForRecord(th1, conversationId, interruptedId, "running");
     await th1.harness.commit(async (tx) => {
-      const doc = await tx.doc(TaskRecordDoc, conversationId, "task-2", null);
+      const doc = await tx.doc(TaskRecordDoc, conversationId, interruptedId, null);
       doc.pid = 12345;
     }, BACKGROUND_CONTEXT);
     await th1.harness.close(BACKGROUND_CONTEXT);
     manager1.killAll();
-    const interruptedLogPath = logPathFn(conversationId, "task-2");
+    const interruptedLogPath = logPathFn(conversationId, interruptedId);
     await writeFile(interruptedLogPath, "partial log\n");
 
     const manager2 = new TaskManager({ logPath: logPathFn });
@@ -642,13 +693,13 @@ test("host restart recovers a running task as interrupted and reads finished log
     try {
       th2.faux.setResponses([textMessage("recovered")]);
       th2.harness.resume();
-      const interrupted = await waitForRecord(th2, conversationId, "task-2", "interrupted");
+      const interrupted = await waitForRecord(th2, conversationId, interruptedId, "interrupted");
       assert.match(interrupted.error ?? "", /restarted/);
       assert.equal(interrupted.logPath, interruptedLogPath);
       assert.equal(interrupted.pid, 12345);
 
       assert.ok(
-        (await manager2.readOutput(conversationId, "task-1", finishedRecord, {})).text.includes(
+        (await manager2.readOutput(conversationId, finishedId, finishedRecord, {})).text.includes(
           "line-40-",
         ),
       );
@@ -659,30 +710,30 @@ test("host restart recovers a running task as interrupted and reads finished log
       const notification = await notificationOf(conversation);
       const data = notification?.data as { status?: string; taskId?: string } | undefined;
       assert.equal(data?.status, "interrupted");
-      assert.equal(data?.taskId, "task-2");
+      assert.equal(data?.taskId, interruptedId);
       const notice = JSON.stringify(notification?.model ?? []);
       assert.ok(notice.includes(JSON.stringify(interruptedLogPath).slice(1, -1)), notice);
       assert.ok(notice.includes("12 bytes"), notice);
       assert.ok(notice.includes("12345"), notice);
       assert.equal(await readFile(interruptedLogPath, "utf8"), "partial log\n");
-      assert.equal(manager2.get(conversationId, "task-2"), undefined);
+      assert.equal(manager2.get(conversationId, interruptedId), undefined);
       await conversation.waitForIdle(BACKGROUND_CONTEXT);
       assert.equal(th2.faux.state.callCount, 1);
 
       await rm(finishedRecord.logPath as string, { force: true });
       await assert.rejects(
-        manager2.readOutput(conversationId, "task-1", finishedRecord, {}),
+        manager2.readOutput(conversationId, finishedId, finishedRecord, {}),
         (error) =>
           error instanceof TaskLogUnavailableError &&
           error.code === "log_unavailable" &&
-          error.taskId === "task-1" &&
+          error.taskId === finishedId &&
           error.logPath === finishedRecord.logPath,
       );
       const results = await runTurn(
         th2,
         conversation,
         [
-          toolMessage("tasks", { action: "read", taskId: "task-1" }),
+          toolMessage("tasks", { action: "read", taskId: finishedId }),
           textMessage("saw missing log"),
         ],
         "read again",
@@ -723,7 +774,12 @@ test("disk log mode writes the task output to a file readable after completion",
         textMessage("started"),
         textMessage("noted"),
       ]);
-      const record = await waitForRecord(th, conversation.id, "task-1", "completed");
+      const record = await waitForRecord(
+        th,
+        conversation.id,
+        (await boardTask(th, conversation.id)).id,
+        "completed",
+      );
       assert.ok(record.logPath !== undefined);
       const onDisk = await readFile(record.logPath, "utf8");
       assert.ok(onDisk.includes("log-line-one"), onDisk);
@@ -788,13 +844,18 @@ test("powershell tool wraps background execution and fails preflight when unavai
         textMessage("started ps"),
         textMessage("noted ps"),
       ]);
-      const record = await waitForRecord(th, conversation.id, "task-1", "completed");
+      const record = await waitForRecord(
+        th,
+        conversation.id,
+        (await boardTask(th, conversation.id)).id,
+        "completed",
+      );
       assert.equal(record.shell, "powershell");
       assert.equal(record.exitCode, 0);
       await waitFor(() => hasNotification(conversation), "ps notification");
       await conversation.waitForIdle(BACKGROUND_CONTEXT);
       assert.ok(
-        (await manager.readOutput(conversation.id, "task-1", record, {})).text.includes(
+        (await manager.readOutput(conversation.id, record.id, record, {})).text.includes(
           "ps-bg-hello",
         ),
       );
@@ -852,9 +913,15 @@ test("TaskManager enforces admission limits, promotes queued tasks, and killing 
       assert.equal(bashResults.length, 3);
       const queuedConv1 = bashResults[2];
       assert.ok(queuedConv1);
-      assert.match(resultText(queuedConv1), /queued background task task-3/i);
+      const [c1First, c1Second, c1Third] = await boardRecords(th, conv1.id);
+      assert.ok(c1First && c1Second && c1Third);
+      assert.equal(new Set([c1First.id, c1Second.id, c1Third.id]).size, 3);
+      assert.match(
+        resultText(queuedConv1),
+        new RegExp(`queued background task ${c1Third.id}`, "i"),
+      );
       assert.equal(manager.activeCount(conv1.id), 2);
-      assert.equal((await taskRecord(th, conv1.id, "task-3"))?.status, "queued");
+      assert.equal((await taskRecord(th, conv1.id, c1Third.id))?.status, "queued");
 
       const conv2 = await th.createConversation();
       const results2 = await runTurn(
@@ -873,32 +940,41 @@ test("TaskManager enforces admission limits, promotes queued tasks, and killing 
       assert.equal(conv2Bash.length, 3);
       const queuedConv2 = conv2Bash[1];
       assert.ok(queuedConv2);
-      assert.match(resultText(queuedConv2), /queued background task task-2/i);
+      const [c2First, c2Second, c2Third] = await boardRecords(th, conv2.id);
+      assert.ok(c2First && c2Second && c2Third);
+      assert.equal(new Set([c1First.id, c2First.id]).size, 2);
+      assert.match(
+        resultText(queuedConv2),
+        new RegExp(`queued background task ${c2Second.id}`, "i"),
+      );
       const queuedConv2Third = conv2Bash[2];
       assert.ok(queuedConv2Third);
-      assert.match(resultText(queuedConv2Third), /queued background task task-3/i);
+      assert.match(
+        resultText(queuedConv2Third),
+        new RegExp(`queued background task ${c2Third.id}`, "i"),
+      );
       assert.equal(manager.activeCount(), 3);
-      assert.equal((await taskRecord(th, conv2.id, "task-2"))?.status, "queued");
+      assert.equal((await taskRecord(th, conv2.id, c2Second.id))?.status, "queued");
 
       await runTurn(
         th,
         conv1,
         [
-          toolMessage("tasks", { action: "kill", taskId: "task-3" }),
+          toolMessage("tasks", { action: "kill", taskId: c1Third.id }),
           textMessage("killed queued conv1"),
         ],
         "kill queued",
         { append: true },
       );
-      const cancelledQueued = await waitForRecord(th, conv1.id, "task-3", "cancelled");
+      const cancelledQueued = await waitForRecord(th, conv1.id, c1Third.id, "cancelled");
       assert.equal(cancelledQueued.cancelReason, "tool");
-      assert.equal((await manager.readOutput(conv1.id, "task-3", cancelledQueued)).totalBytes, 0);
+      assert.equal((await manager.readOutput(conv1.id, c1Third.id, cancelledQueued)).totalBytes, 0);
 
       th.faux.appendResponses([
         textMessage("noted user cancel"),
         textMessage("conv2 noted promoted"),
       ]);
-      const queuedThird = await waitForRecord(th, conv2.id, "task-3", "queued");
+      const queuedThird = await waitForRecord(th, conv2.id, c2Third.id, "queued");
       const killRes = await killConversationTask(
         manager,
         conv2.id,
@@ -917,12 +993,12 @@ test("TaskManager enforces admission limits, promotes queued tasks, and killing 
       assert.equal(killRes.record?.cancelReason, "user");
       await waitFor(() => hasNotification(conv2), "user-cancelled queued task notification");
 
-      assert.equal(manager.kill(conv1.id, "task-1", "tool"), true);
-      await waitForRecord(th, conv1.id, "task-1", "cancelled");
-      const promotedConv2 = await waitForRecord(th, conv2.id, "task-2", "completed");
+      assert.equal(manager.kill(conv1.id, c1First.id, "tool"), true);
+      await waitForRecord(th, conv1.id, c1First.id, "cancelled");
+      const promotedConv2 = await waitForRecord(th, conv2.id, c2Second.id, "completed");
       assert.equal(promotedConv2.exitCode, 0);
       assert.ok(
-        (await manager.readOutput(conv2.id, "task-2", promotedConv2)).text.includes(
+        (await manager.readOutput(conv2.id, c2Second.id, promotedConv2)).text.includes(
           "promoted-conv2",
         ),
       );
@@ -956,8 +1032,8 @@ test("finished history eviction removes evicted logs and clears retained memory 
     });
     try {
       const conv = await th.createConversation();
-      const runEcho = async (command: string, label: string, taskId: string) => {
-        await runTurn(
+      const runEcho = async (command: string, label: string) => {
+        const turn = await runTurn(
           th,
           conv,
           [
@@ -968,36 +1044,77 @@ test("finished history eviction removes evicted logs and clears retained memory 
           label,
           { append: true },
         );
-        const record = await waitForRecord(th, conv.id, taskId, "completed");
+        const bash = turn.find((entry) => entry.toolName === "bash");
+        assert.ok(bash);
+        const record = await waitForRecord(
+          th,
+          conv.id,
+          taskIdFromText(resultText(bash)),
+          "completed",
+        );
         await conv.waitForIdle(BACKGROUND_CONTEXT);
         return record;
       };
-      const rec1 = await runEcho(`echo first-${"a".repeat(80)}`, "1", "task-1");
+      const rec1 = await runEcho(`echo first-${"a".repeat(80)}`, "1");
       assert.equal(rec1.logTruncated, true);
       assert.ok(
         (await readFile(rec1.logPath as string, "utf8")).includes(
           "[output truncated at 32B limit]",
         ),
       );
-      assert.equal(manager.logStatus(conv.id, "task-1").logTruncated, true);
-      const memBefore = await manager.readOutput(conv.id, "task-1", {
+      assert.equal(manager.logStatus(conv.id, rec1.id).logTruncated, true);
+      const memBefore = await manager.readOutput(conv.id, rec1.id, {
         ...rec1,
         logPath: undefined,
       });
       assert.ok(memBefore.text.includes("first-"));
-      await runEcho("echo second-retained", "2", "task-2");
-      const rec3 = await runEcho("echo third-retained", "3", "task-3");
-      if (rec3.durableTaskId !== undefined) {
-        await th.harness.waitForTask(rec3.durableTaskId as TaskId, BACKGROUND_CONTEXT);
-      }
+      const rec2 = await runEcho("echo second-retained", "2");
+      const rec3 = await runEcho("echo third-retained", "3");
+      await th.harness.waitForTask(durableTaskIdOf(rec3.id), BACKGROUND_CONTEXT);
       const remaining = await listConversationTasks(th.harness, conv.id, BACKGROUND_CONTEXT);
       assert.deepEqual(
         remaining.map((r) => r.id),
-        ["task-2", "task-3"],
+        [rec2.id, rec3.id],
       );
       assert.equal(existsSync(rec1.logPath as string), false);
+      const boardAfterEviction = await th.harness.snapshot(
+        TasksBoardDoc,
+        conv.id,
+        BACKGROUND_CONTEXT,
+      );
+      assert.deepEqual(boardAfterEviction?.order, [rec2.id, rec3.id]);
+      const lateKill = await killConversationTask(
+        manager,
+        conv.id,
+        rec1,
+        "tool",
+        {
+          commit: (change, ctx) => th.harness.commit(change, ctx),
+          snapshot: (token, cid, key, ctx) => th.harness.snapshot(token, cid, key, ctx),
+          waitForTask: (id, ctx) => th.harness.waitForTask(id, ctx),
+          now: () => Date.now(),
+        },
+        BACKGROUND_CONTEXT,
+      );
+      assert.equal(lateKill.record?.status, "completed");
+      assert.equal(
+        (await th.harness.snapshot(TaskRecordDoc, conv.id, rec1.id, BACKGROUND_CONTEXT))?.status,
+        "completed",
+      );
+      const missingId = BackgroundTaskId.from(999);
+      await assert.rejects(
+        th.harness.commit(
+          (tx) => tx.doc(TaskRecordDoc, conv.id, missingId, null),
+          BACKGROUND_CONTEXT,
+        ),
+        /Task record does not exist/,
+      );
+      assert.equal(
+        await th.harness.snapshot(TaskRecordDoc, conv.id, missingId, BACKGROUND_CONTEXT),
+        undefined,
+      );
       assert.deepEqual(
-        await manager.readOutput(conv.id, "task-1", { ...rec1, logPath: undefined }),
+        await manager.readOutput(conv.id, rec1.id, { ...rec1, logPath: undefined }),
         {
           text: "",
           totalBytes: 0,
@@ -1006,17 +1123,15 @@ test("finished history eviction removes evicted logs and clears retained memory 
           endByte: 0,
         },
       );
-      assert.deepEqual(manager.logStatus(conv.id, "task-1"), { logTruncated: false });
-      const rec2 = remaining[0];
-      assert.ok(rec2);
+      assert.deepEqual(manager.logStatus(conv.id, rec1.id), { logTruncated: false });
       assert.ok(
-        (
-          await manager.readOutput(conv.id, "task-2", { ...rec2, logPath: undefined })
-        ).text.includes("second-retained"),
+        (await manager.readOutput(conv.id, rec2.id, { ...rec2, logPath: undefined })).text.includes(
+          "second-retained",
+        ),
       );
       await manager.close();
       assert.deepEqual(
-        await manager.readOutput(conv.id, "task-2", { ...rec2, logPath: undefined }),
+        await manager.readOutput(conv.id, rec2.id, { ...rec2, logPath: undefined }),
         {
           text: "",
           totalBytes: 0,
@@ -1025,7 +1140,7 @@ test("finished history eviction removes evicted logs and clears retained memory 
           endByte: 0,
         },
       );
-      assert.deepEqual(manager.logStatus(conv.id, "task-2"), { logTruncated: false });
+      assert.deepEqual(manager.logStatus(conv.id, rec2.id), { logTruncated: false });
     } finally {
       await manager.close();
       await th.cleanup();
@@ -1063,7 +1178,12 @@ test("log cap enforces fail policy and surfaces log errors", async () => {
       `node -e "setInterval(() => console.log('overflow_chunk_line'), 5)"`,
     );
     try {
-      const rec = await waitForRecord(fail.th, fail.conv.id, "task-1", "failed");
+      const rec = await waitForRecord(
+        fail.th,
+        fail.conv.id,
+        (await boardTask(fail.th, fail.conv.id)).id,
+        "failed",
+      );
       assert.equal(rec.logError, "Output exceeded background log size limit");
       assert.equal(rec.error, "Output exceeded background log size limit");
       await waitFor(() => hasNotification(fail.conv), "overflow fail notification");
@@ -1080,7 +1200,12 @@ test("log cap enforces fail policy and surfaces log errors", async () => {
     });
     const errScenario = await runScenario(errMgr, "echo log-error-ok");
     try {
-      const rec = await waitForRecord(errScenario.th, errScenario.conv.id, "task-1", "completed");
+      const rec = await waitForRecord(
+        errScenario.th,
+        errScenario.conv.id,
+        (await boardTask(errScenario.th, errScenario.conv.id)).id,
+        "completed",
+      );
       assert.ok(rec.logError !== undefined && rec.logError.length > 0);
       await waitFor(() => hasNotification(errScenario.conv), "log error notification");
       await errScenario.conv.waitForIdle(BACKGROUND_CONTEXT);
@@ -1136,7 +1261,8 @@ test("a compaction checkpoint lists background tasks still running", async () =>
       const conv = await th.createConversation();
       await runTurn(th, conv, undefined, "turn one");
       await runTurn(th, conv, undefined, "start bg");
-      await waitForRecord(th, conv.id, "task-1", "running");
+      const id = (await boardTask(th, conv.id)).id;
+      await waitForRecord(th, conv.id, id, "running");
       const compactTaskId = await conv.compact(undefined, BACKGROUND_CONTEXT);
       await th.harness.waitForTask(compactTaskId, BACKGROUND_CONTEXT);
       await conv.waitForIdle(BACKGROUND_CONTEXT);
@@ -1144,10 +1270,10 @@ test("a compaction checkpoint lists background tasks still running", async () =>
       const checkpoint = (await conversationEntries(conv)).find((e) => e.kind === "pi.compaction");
       const text = JSON.stringify(checkpoint?.model ?? []);
       assert.match(text, /<background-tasks>/);
-      assert.match(text, /task-1 \[running\]: sleep 60/);
+      assert.ok(text.includes(`${id} [running]: sleep 60`), text);
       assert.ok(text.indexOf("<background-tasks>") < text.indexOf("## Goal"));
       assert.equal(captured.length, 1);
-      assert.ok(JSON.stringify(captured[0]?.messages).includes("task-1 [running]: sleep 60"));
+      assert.ok(JSON.stringify(captured[0]?.messages).includes(`${id} [running]: sleep 60`));
     } finally {
       await manager.close();
       await th.cleanup();
@@ -1211,39 +1337,38 @@ test("adoptCommand cleans up stale TaskManager attachments on commit retries, fa
       commit,
     }) as unknown as ToolExecutionApi;
   const txWith = (
-    attempt: number,
-    createTask: (taskId: string) => Promise<TaskId>,
+    durableId: number,
+    failBoard: string | undefined,
     records?: Map<string, BackgroundTaskRecord>,
   ) => ({
-    doc: async (token: unknown, _cid: ConversationId, key?: string) => {
-      if (token === TasksBoardDoc) return { nextSeq: attempt, order: [] as string[] };
+    doc: async (
+      token: unknown,
+      _cid: ConversationId,
+      key?: string,
+      seed?: BackgroundTaskRecord | null,
+    ) => {
+      if (token === TasksBoardDoc) {
+        if (failBoard !== undefined) throw new Error(failBoard);
+        return { order: [] as BackgroundTaskId[] };
+      }
       assert.ok(key !== undefined);
       let rec = records?.get(key);
       if (rec === undefined) {
-        rec = { id: "", command: "", status: "running", startedAt: 0 };
+        assert.ok(seed != null && seed.id === key);
+        rec = { ...seed };
         records?.set(key, rec);
       }
       return rec;
     },
-    createTask: async (_task: unknown, input: { taskId: string }) =>
-      createTask(input.taskId as never),
+    createTask: async () => durableId as TaskId,
   });
 
   let attempt = 0;
-  const createdIds: string[] = [];
   const retryApi = boardApi(async (fn) => {
     for (;;) {
       attempt += 1;
       const current = attempt;
-      const tx = txWith(
-        current,
-        async (taskId) => {
-          createdIds.push(taskId);
-          if (current === 1) throw new Error("simulated_conflict");
-          return 42 as TaskId;
-        },
-        new Map(),
-      );
+      const tx = txWith(40 + current, current === 1 ? "simulated_conflict" : undefined, new Map());
       try {
         return await fn(tx as never);
       } catch (error) {
@@ -1262,21 +1387,14 @@ test("adoptCommand cleans up stale TaskManager attachments on commit retries, fa
     command: "sleep 60",
     context: BACKGROUND_CONTEXT,
   });
-  assert.deepEqual(adopted, { taskId: "task-2", durableTaskId: 42 });
-  assert.deepEqual(createdIds, ["task-1", "task-2"]);
-  assert.equal(manager.get(convId, "task-1"), undefined);
-  assert.equal(manager.get(convId, "task-2"), running);
+  assert.deepEqual(adopted, { taskId: "task-42" });
+  assert.equal(manager.get(convId, BackgroundTaskId.from(41)), undefined);
+  assert.equal(manager.get(convId, BackgroundTaskId.from(42)), running);
   assert.equal(manager.activeCount(convId), 1);
-  manager.delete(convId, "task-2", false);
+  manager.delete(convId, BackgroundTaskId.from(42), false);
   assert.equal(manager.activeCount(convId), 0);
 
-  const failApi = boardApi(async (fn) =>
-    fn(
-      txWith(3, async () => {
-        throw new Error("commit_failed");
-      }) as never,
-    ),
-  );
+  const failApi = boardApi(async (fn) => fn(txWith(43, "commit_failed") as never));
   await assert.rejects(
     adoptCommand({
       api: failApi,
@@ -1289,7 +1407,7 @@ test("adoptCommand cleans up stale TaskManager attachments on commit retries, fa
     }),
     /commit_failed/,
   );
-  assert.equal(manager.get(convId, "task-3"), undefined);
+  assert.equal(manager.get(convId, BackgroundTaskId.from(43)), undefined);
   assert.equal(manager.activeCount(convId), 0);
   assert.equal(detachCount, 1);
 });
@@ -1441,9 +1559,11 @@ test("foreground command exceeding backgroundAfterMs when slots are full continu
         ),
         JSON.stringify(fg.diagnostics),
       );
+      const firstBg = bashResults[0];
+      assert.ok(firstBg);
       assert.deepEqual(
         (await listConversationTasks(th.harness, conv.id, BACKGROUND_CONTEXT)).map((t) => t.id),
-        ["task-1"],
+        [taskIdFromText(resultText(firstBg))],
       );
     } finally {
       await manager.close();
@@ -1478,41 +1598,42 @@ test("lastOutputAt is populated on RunningCommand, TaskRecordDoc, and overlaid l
         textMessage("listed"),
         textMessage("completed notice"),
       ]);
-      const running = manager.get(conv.id, "task-1");
+      const id = (await boardTask(th, conv.id)).id;
+      const running = manager.get(conv.id, id);
       assert.ok(running);
       assert.equal(running.lastOutputAt, undefined);
-      assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), undefined);
+      assert.equal(manager.lastOutputAtOf(conv.id, id), undefined);
       pushChunk?.("");
       assert.equal(running.lastOutputAt, undefined);
       pushChunk?.("first-chunk\n");
       const firstTs = running.lastOutputAt;
       assert.ok(typeof firstTs === "number" && firstTs > 0);
-      assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), firstTs);
+      assert.equal(manager.lastOutputAtOf(conv.id, id), firstTs);
       await waitFor(async () => {
-        const rec = await taskRecord(th, conv.id, "task-1");
+        const rec = await taskRecord(th, conv.id, id);
         return rec?.lastOutputAt === firstTs;
       }, "initial persisted lastOutputAt");
       await new Promise((resolve) => setTimeout(resolve, 40));
       pushChunk?.("second-chunk\n");
       const secondTs = running.lastOutputAt;
       assert.ok(typeof secondTs === "number" && secondTs > firstTs);
-      assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), secondTs);
-      const durableDuringThrottle = await taskRecord(th, conv.id, "task-1");
+      assert.equal(manager.lastOutputAtOf(conv.id, id), secondTs);
+      const durableDuringThrottle = await taskRecord(th, conv.id, id);
       assert.equal(durableDuringThrottle?.lastOutputAt, firstTs);
       const stream = await manager.openStream({
         conversationId: conv.id,
         record: durableDuringThrottle as BackgroundTaskRecord,
-        readTask: () => taskRecord(th, conv.id, "task-1"),
+        readTask: () => taskRecord(th, conv.id, id),
         observeTask: () => () => {},
       });
       assert.equal(stream.snapshot.task.lastOutputAt, secondTs);
       stream.close();
       finishExec?.();
-      const completed = await waitForRecord(th, conv.id, "task-1", "completed");
+      const completed = await waitForRecord(th, conv.id, id, "completed");
       assert.equal(completed.lastOutputAt, secondTs);
-      assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), secondTs);
-      await manager.evict(conv.id, "task-1");
-      assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), undefined);
+      assert.equal(manager.lastOutputAtOf(conv.id, id), secondTs);
+      await manager.evict(conv.id, id);
+      assert.equal(manager.lastOutputAtOf(conv.id, id), undefined);
       await conv.waitForIdle(BACKGROUND_CONTEXT);
     } finally {
       await manager.close();
@@ -1544,22 +1665,28 @@ test("adoptQueuedCommand never spawns a subprocess inside tx on commit retry or 
           for (;;) {
             attempt += 1;
             const current = attempt;
-            const board = { nextSeq: current, order: [] as string[] };
+            const board = { order: [] as BackgroundTaskId[] };
             const records = new Map<string, BackgroundTaskRecord>();
             const tx = {
-              doc: async (token: unknown, _cid: ConversationId, key?: string) => {
+              doc: async (
+                token: unknown,
+                _cid: ConversationId,
+                key?: string,
+                seed?: BackgroundTaskRecord | null,
+              ) => {
                 if (token === TasksBoardDoc) return board;
                 assert.ok(key !== undefined);
                 let rec = records.get(key);
                 if (rec === undefined) {
-                  rec = { id: "", command: "", status: "queued", startedAt: 0 };
+                  assert.ok(seed != null && seed.id === key);
+                  rec = { ...seed };
                   records.set(key, rec);
                 }
                 return rec;
               },
               createTask: async () => {
                 if (current === 1) throw new Error("tx_conflict");
-                return 101 as TaskId;
+                return (100 + current) as TaskId;
               },
             };
             insideTx = true;
@@ -1585,10 +1712,10 @@ test("adoptQueuedCommand never spawns a subprocess inside tx on commit retry or 
         command: "echo hi",
         context: BACKGROUND_CONTEXT,
       });
-      assert.deepEqual(adopted, { taskId: "task-2", durableTaskId: 101 });
+      assert.deepEqual(adopted, { taskId: "task-102" });
       assert.equal(spawnedInsideTx, false);
       assert.equal(spawnCount, 1);
-      assert.equal(manager.get(convId, "task-1"), undefined);
+      assert.equal(manager.get(convId, BackgroundTaskId.from(101)), undefined);
     } finally {
       await manager.close();
     }
@@ -1607,43 +1734,50 @@ test("TaskManager.delete(..., false) clears retained memoryLog without leaking",
     output: () => ({ text: output.toString("utf8"), totalBytes: output.length, droppedBytes: 0 }),
     outputBytes: () => ({ bytes: output, totalBytes: output.length, droppedBytes: 0 }),
   });
-  manager.attach(convId, "task-1", running);
-  manager.delete(convId, "task-1", true);
+  manager.attach(convId, BackgroundTaskId.from(1), running);
+  manager.delete(convId, BackgroundTaskId.from(1), true);
   const record: BackgroundTaskRecord = {
-    id: "task-1",
+    id: BackgroundTaskId.from(1),
     command: "echo hi",
     status: "completed",
     startedAt: 1,
   };
   assert.equal(
-    (await manager.readOutput(convId, "task-1", record)).text,
+    (await manager.readOutput(convId, record.id, record)).text,
     "retained-output-bytes\n",
   );
-  assert.equal(manager.lastOutputAtOf(convId, "task-1"), 1234);
-  manager.delete(convId, "task-1", false);
-  assert.equal((await manager.readOutput(convId, "task-1", record)).text, "");
-  assert.equal(manager.lastOutputAtOf(convId, "task-1"), undefined);
+  assert.equal(manager.lastOutputAtOf(convId, record.id), 1234);
+  manager.delete(convId, record.id, false);
+  assert.equal((await manager.readOutput(convId, record.id, record)).text, "");
+  assert.equal(manager.lastOutputAtOf(convId, record.id), undefined);
 });
 
 test("a queued cancellation and durable wait share the pending adoption and its first reason", async () => {
   const manager = new TaskManager({ maxActiveTotal: 1 });
   const cid = 31 as ConversationId;
   const gate = Promise.withResolvers<void>();
-  manager.attach(cid, "blocker", makeRunningCommand());
+  manager.attach(cid, BackgroundTaskId.from(1), makeRunningCommand());
   try {
     const adoption = manager.withAdoption(cid, async () => {
       await gate.promise;
-      void manager.enqueueQueued(cid, "pending", () => assert.fail("must not start"));
+      void manager.enqueueQueued(cid, BackgroundTaskId.from(2), () =>
+        assert.fail("must not start"),
+      );
     });
-    const running = manager.acquire(cid, "pending", { signal: new AbortController().signal });
-    const cancelling = manager.acquire(cid, "pending", { cancel: "user" });
+    const running = manager.acquire(cid, BackgroundTaskId.from(2), {
+      signal: new AbortController().signal,
+    });
+    const cancelling = manager.acquire(cid, BackgroundTaskId.from(2), { cancel: "user" });
     gate.resolve();
     await adoption;
     const expected = { kind: "cancelled", reason: "user" };
     assert.deepEqual(await running, expected);
     assert.deepEqual(await cancelling, expected);
-    assert.deepEqual(await manager.acquire(cid, "pending", { cancel: "tool" }), expected);
-    manager.delete(cid, "blocker", false);
+    assert.deepEqual(
+      await manager.acquire(cid, BackgroundTaskId.from(2), { cancel: "tool" }),
+      expected,
+    );
+    manager.delete(cid, BackgroundTaskId.from(1), false);
     assert.equal(manager.hasPendingWork(), false);
   } finally {
     manager.killAll();
@@ -1661,7 +1795,7 @@ async function withQueuedTask(
     const { th } = await taskHarness(dir, manager);
     try {
       const conv = await th.createConversation();
-      manager.attach(conv.id, "blocker", makeRunningCommand());
+      manager.attach(conv.id, BackgroundTaskId.from(1), makeRunningCommand());
       await check(th, manager, conv);
     } finally {
       manager.killAll();
@@ -1676,9 +1810,8 @@ async function queueShell(th: TestHarness, conv: Conversation) {
     textMessage("queued"),
     textMessage("noted"),
   ]);
-  const task = await taskRecord(th, conv.id, "task-1");
-  assert.ok(task?.durableTaskId !== undefined);
-  return task.durableTaskId as TaskId;
+  const task = await boardTask(th, conv.id);
+  return { id: task.id, durableId: durableTaskIdOf(task.id) };
 }
 
 for (const timing of ["before", "during"] as const) {
@@ -1696,20 +1829,20 @@ for (const timing of ["before", "during"] as const) {
         const pending = enqueue(cid, id, () => {
           throw new Error("injected launch error");
         });
-        if (timing === "before") manager.delete(cid, "blocker", false);
+        if (timing === "before") manager.delete(cid, BackgroundTaskId.from(1), false);
         return pending;
       };
       const ended: string[] = [];
       manager.setTransitionHook((_, event) => {
         if (event.kind === "ended") ended.push(event.status);
       });
-      const durableId = await queueShell(th, conv);
+      const { id, durableId } = await queueShell(th, conv);
       if (timing === "during") {
         await waiting.promise;
-        manager.delete(conv.id, "blocker", false);
+        manager.delete(conv.id, BackgroundTaskId.from(1), false);
       }
       await th.harness.waitForTask(durableId, BACKGROUND_CONTEXT);
-      const record = await taskRecord(th, conv.id, "task-1");
+      const record = await taskRecord(th, conv.id, id);
       assert.equal(record?.status, "failed", JSON.stringify(record));
       assert.equal(record.error, "injected launch error");
       assert.equal(record.cancelReason, undefined);
@@ -1722,7 +1855,7 @@ for (const timing of ["before", "during"] as const) {
       );
       assert.equal(notices.length, 1);
       assert.deepEqual(notices[0]?.data, {
-        taskId: "task-1",
+        taskId: id,
         command: "echo queued",
         status: "failed",
         error: "injected launch error",
@@ -1741,10 +1874,10 @@ for (const [code, message, status] of [
     await withQueuedTask(async (th, manager, conv) => {
       th.env.exec = async () =>
         typeof code === "number" ? ok({ exitCode: code }) : err(new ExecutionError(code, message));
-      const id = await queueShell(th, conv);
-      manager.delete(conv.id, "blocker", false);
-      await th.harness.waitForTask(id, BACKGROUND_CONTEXT);
-      const record = await taskRecord(th, conv.id, "task-1");
+      const { id, durableId } = await queueShell(th, conv);
+      manager.delete(conv.id, BackgroundTaskId.from(1), false);
+      await th.harness.waitForTask(durableId, BACKGROUND_CONTEXT);
+      const record = await taskRecord(th, conv.id, id);
       assert.equal(record?.status, status);
       assert.equal(record.error, message);
       assert.equal(record.exitCode, typeof code === "number" ? code : undefined);
@@ -1769,10 +1902,10 @@ test("a late tool kill cannot replace a settled command while its log is closing
     manager.setTransitionHook((_, event) => {
       if (event.kind === "ended") ended.push(event.status);
     });
-    await queueShell(th, conv);
-    manager.delete(conv.id, "blocker", false);
+    const { id } = await queueShell(th, conv);
+    manager.delete(conv.id, BackgroundTaskId.from(1), false);
     await closing.promise;
-    const task = await taskRecord(th, conv.id, "task-1");
+    const task = await taskRecord(th, conv.id, id);
     assert.ok(task);
     const result = await killConversationTask(
       manager,
@@ -1803,10 +1936,10 @@ test("closing the host leaves a queued task for recovery without starting or can
     manager.setTransitionHook((_, event) => {
       if (event.kind === "ended") ended.push(event.status);
     });
-    await queueShell(th, conv);
+    const { id } = await queueShell(th, conv);
     await th.harness.close(BACKGROUND_CONTEXT);
-    manager.delete(conv.id, "blocker", false);
-    assert.equal(manager.get(conv.id, "task-1"), undefined);
+    manager.delete(conv.id, BackgroundTaskId.from(1), false);
+    assert.equal(manager.get(conv.id, id), undefined);
     assert.equal(manager.hasPendingWork(), false);
     assert.deepEqual(ended, []);
   });
@@ -1819,11 +1952,11 @@ test("aborting a queued durable task discards its log reservation without starti
       started = true;
       return ok({ exitCode: 0 });
     };
-    const id = await queueShell(th, conv);
-    await th.harness.abortTask(id, BACKGROUND_CONTEXT);
-    await th.harness.waitForTask(id, BACKGROUND_CONTEXT);
-    manager.delete(conv.id, "blocker", false);
-    const record = await taskRecord(th, conv.id, "task-1");
+    const { id, durableId } = await queueShell(th, conv);
+    await th.harness.abortTask(durableId, BACKGROUND_CONTEXT);
+    await th.harness.waitForTask(durableId, BACKGROUND_CONTEXT);
+    manager.delete(conv.id, BackgroundTaskId.from(1), false);
+    const record = await taskRecord(th, conv.id, id);
     assert.equal(record?.status, "cancelled");
     assert.equal(record.cancelReason, "abort");
     assert.equal(record.logPath, undefined);

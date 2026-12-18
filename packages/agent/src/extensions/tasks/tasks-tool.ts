@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { arr, bool, num, obj, opt, str } from "@earendil-works/pi-schema";
 import {
+  BackgroundTaskId,
   BackgroundTaskRecordSchema,
   TASK_FILTER_MAX_CONTEXT_LINES,
   type TaskListStatusFilter,
@@ -24,12 +25,15 @@ import {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   describeTaskOutcome,
+  durableTaskIdOf,
+  getConversationTask,
+  isOwnedBackgroundShellTask,
   isTaskActiveStatus,
   isTaskTerminalStatus,
   listConversationTasks,
-  resolveTaskId,
   TASKS_TOOL_NAME,
   TaskRecordDoc,
+  TasksBoardDoc,
 } from "./docs.ts";
 import {
   MAX_FILTER_SCAN_BYTES,
@@ -60,7 +64,7 @@ type TasksToolArgs = {
 export type KillConversationTaskOperations = {
   readonly commit: <T>(change: (tx: Tx) => T | Promise<T>, context: Context) => Promise<T>;
   readonly snapshot: (
-    token: ConversationDocFamilyToken<BackgroundTaskRecord, null>,
+    token: ConversationDocFamilyToken<BackgroundTaskRecord, BackgroundTaskRecord | null>,
     conversationId: ConversationId,
     key: string,
     context: Context,
@@ -151,31 +155,6 @@ function listTasksResult(
   };
 }
 
-function resolveTargetTask(
-  records: readonly BackgroundTaskRecord[],
-  action: "read" | "kill",
-  rawTaskId: string | undefined,
-): BackgroundTaskRecord | ToolExecutionResult {
-  if (rawTaskId === undefined || rawTaskId.trim() === "") {
-    return textResult(`tasks ${action} requires a taskId`, true);
-  }
-  const resolution = resolveTaskId(records, rawTaskId);
-  if (resolution.kind === "not_found") {
-    const hint =
-      records.length === 0
-        ? " (no background tasks in this conversation)"
-        : `. Available tasks:\n${records.slice(-5).map(formatTaskSummaryLine).join("\n")}`;
-    return textResult(`Unknown task ${rawTaskId}${hint}`, true);
-  }
-  if (resolution.kind === "ambiguous") {
-    return textResult(
-      `Ambiguous task id "${rawTaskId}"; matches: ${resolution.matches.map((m) => m.id).join(", ")}`,
-      true,
-    );
-  }
-  return resolution.record;
-}
-
 async function readTaskResult(
   manager: TaskManager,
   conversationId: ConversationId,
@@ -255,9 +234,21 @@ export async function killConversationTask(
   context: Context,
 ): Promise<KillConversationTaskResult> {
   const taskId = record.id;
-  const durableId = record.durableTaskId as TaskId | undefined;
+  const durableId = durableTaskIdOf(taskId);
   const active = await ops.commit(async (tx) => {
+    const durable = await tx.task(durableId);
+    if (!isOwnedBackgroundShellTask(durable, conversationId, durableId)) {
+      throw new Error(`Task ${taskId} is not a background shell task of this conversation`);
+    }
+    const board = await tx.doc(TasksBoardDoc, conversationId);
+    if (!board.order.includes(taskId)) {
+      if (durable.state.status !== "terminal") {
+        throw new Error(`Task ${taskId} is not visible on the conversation task board`);
+      }
+      return false;
+    }
     const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
+    if (doc.id !== taskId) throw new Error(`Mismatched record for task ${taskId}`);
     if (!isTaskActiveStatus(doc.status)) return false;
     doc.status = "stopping";
     return true;
@@ -267,7 +258,7 @@ export async function killConversationTask(
     ? await manager.acquire(conversationId, taskId, { cancel: reason })
     : undefined;
   if (acquired?.kind === "missing") {
-    if (ops.abortTask !== undefined && durableId !== undefined) {
+    if (ops.abortTask !== undefined) {
       await ops.abortTask(durableId, context);
     } else {
       const outcome = { status: "cancelled", cancelReason: reason } as const;
@@ -276,7 +267,7 @@ export async function killConversationTask(
       }, context);
     }
   }
-  if (durableId !== undefined) await ops.waitForTask(durableId, context);
+  await ops.waitForTask(durableId, context);
 
   const after = await ops.snapshot(TaskRecordDoc, conversationId, taskId, context);
   const finalRecord =
@@ -320,15 +311,16 @@ export function createTasksTool(manager: TaskManager) {
   return withToolPromptMeta(
     defineTool({
       name: TASKS_TOOL_NAME,
-      description: `Inspect and control background tasks. list shows active and recent finished background tasks; read returns a task's output (${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES} bytes, default ${TASK_READ_DEFAULT_BYTES}, tail mode, with sinceBytes/endByte cursors and filter/contextLines search); kill stops an active task.`,
+      description: `Inspect and control background tasks by exact task-N ID. list shows active and recent finished background tasks; read returns a task's output (${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES} bytes, default ${TASK_READ_DEFAULT_BYTES}, tail mode, with sinceBytes/endByte cursors and filter/contextLines search); kill stops an active task.`,
       parameters: obj(
         {
           action: StringEnum(["list", "read", "kill"] as const, {
             description: "list tasks, read a task's output, or kill an active task",
           }),
-          taskId: opt(
-            str({ description: "Task id or unique prefix (required for read and kill)" }),
-          ),
+          taskId: opt({
+            ...BackgroundTaskId.schema,
+            description: "Exact background task ID, e.g. task-138 (required for read and kill)",
+          }),
           status: opt(
             StringEnum(["all", "active", "finished"] as const, {
               description: "Filter listed tasks by state (list, default all)",
@@ -379,7 +371,7 @@ export function createTasksTool(manager: TaskManager) {
         {
           tasks: opt(arr(BackgroundTaskRecordSchema)),
           omittedFinished: opt(num()),
-          taskId: opt(str()),
+          taskId: opt(BackgroundTaskId.schema),
           status: opt(str()),
           output: opt(str()),
           fromByte: opt(num()),
@@ -396,24 +388,37 @@ export function createTasksTool(manager: TaskManager) {
         { open: true },
       ),
       execute: async (args, api, context): Promise<ToolExecutionResult> => {
-        const records = (await listConversationTasks(api, api.conversationId, context)).map(
-          (record) => manager.overlayLastOutputAt(api.conversationId, record),
-        );
+        const { conversationId } = api;
         if (args.action === "list") {
-          return listTasksResult(records, args.status ?? "all", args.limit);
+          const records = await listConversationTasks(api, conversationId, context);
+          return listTasksResult(
+            records.map((record) => manager.overlayLastOutputAt(conversationId, record)),
+            args.status ?? "all",
+            args.limit,
+          );
         }
-        const resolved = resolveTargetTask(records, args.action, args.taskId);
-        if (!("id" in resolved)) return resolved;
-        return args.action === "read"
-          ? readTaskResult(manager, api.conversationId, resolved, args)
-          : killTaskResult(manager, api, resolved, context);
+        if (!args.taskId) return textResult(`tasks ${args.action} requires a taskId`, true);
+        const record = await getConversationTask(api, conversationId, args.taskId, context);
+        if (!record)
+          return textResult(
+            `Unknown task ${args.taskId}. Use tasks list to see available tasks.`,
+            true,
+          );
+        if (args.action === "kill") return killTaskResult(manager, api, record, context);
+        return readTaskResult(
+          manager,
+          conversationId,
+          manager.overlayLastOutputAt(conversationId, record),
+          args,
+        );
       },
     }),
     {
-      promptSnippet: "List, read, or stop background tasks",
+      promptSnippet: "List, read, or stop background tasks by exact task-N ID",
       promptGuidelines: [
         "Never poll tasks. Continue independent work or end the turn while waiting for completion notices.",
         "Read only the output you need with sinceBytes, endByte, or filter and contextLines.",
+        "Always pass the full exact task-N ID from the shell result or tasks list; prefixes and numbers alone do not identify a task.",
       ],
     },
   );

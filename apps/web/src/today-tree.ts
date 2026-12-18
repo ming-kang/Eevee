@@ -1,7 +1,8 @@
-import type { TodayNode, TodayTodoState } from "@eevee/protocol";
+import { type TicketId, type TodayTodoState, ticketMentions } from "@eevee/protocol";
+import type { EditableNode, NodeKey } from "./today-editor.ts";
 
 type TodayRow = {
-  readonly node: TodayNode;
+  readonly node: EditableNode;
   readonly depth: number;
   readonly childCount: number;
 };
@@ -24,15 +25,15 @@ export function formatDay(
   }).format(new Date(`${date}T00:00`));
 }
 
-export function todayRows(nodes: readonly TodayNode[]): TodayRow[] {
-  const children = new Map<string | undefined, TodayNode[]>();
+export function todayRows(nodes: readonly EditableNode[]): TodayRow[] {
+  const children = new Map<NodeKey | undefined, EditableNode[]>();
   for (const node of nodes) {
     const list = children.get(node.parentId) ?? [];
     list.push(node);
     children.set(node.parentId, list);
   }
   const rows: TodayRow[] = [];
-  const visit = (node: TodayNode, depth: number) => {
+  const visit = (node: EditableNode, depth: number) => {
     const below = children.get(node.id) ?? [];
     rows.push({ node, depth, childCount: below.length });
     if (node.folded) return;
@@ -42,20 +43,18 @@ export function todayRows(nodes: readonly TodayNode[]): TodayRow[] {
   return rows;
 }
 
-const MENTION_PATTERN = /@(tk-[a-z0-9]{8})\b/g;
-
-export function linkedTodayParts<T extends { readonly id: string }>(
+export function linkedTodayParts<T extends { readonly id: TicketId }>(
   text: string,
   tickets: readonly T[],
 ) {
   const parts: { offset: number; text: string; ticket?: T }[] = [];
   let cursor = 0;
-  for (const match of text.matchAll(MENTION_PATTERN)) {
-    const ticket = tickets.find((item) => item.id === match[1]);
+  for (const match of ticketMentions(text)) {
+    const ticket = tickets.find((item) => item.id === match.ticketId);
     if (!ticket) continue;
     if (cursor < match.index) parts.push({ offset: cursor, text: text.slice(cursor, match.index) });
-    parts.push({ offset: match.index, text: match[0], ticket });
-    cursor = match.index + match[0].length;
+    parts.push({ offset: match.index, text: match.text, ticket });
+    cursor = match.index + match.text.length;
   }
   if (!parts.length) return undefined;
   if (cursor < text.length) parts.push({ offset: cursor, text: text.slice(cursor) });
@@ -72,7 +71,7 @@ export function todayTextConflict(
   return "conflict";
 }
 
-export function todaySubtreeRows(nodes: readonly TodayNode[], rootId: string): TodayRow[] {
+export function todaySubtreeRows(nodes: readonly EditableNode[], rootId: NodeKey): TodayRow[] {
   const rows = todayRows(
     nodes.map((node) => (node.id === rootId ? { ...node, folded: false } : node)),
   );
@@ -85,9 +84,9 @@ export function todaySubtreeRows(nodes: readonly TodayNode[], rootId: string): T
     .map((row) => ({ ...row, depth: row.depth - base - 1 }));
 }
 
-export function todayPath(nodes: readonly TodayNode[], nodeId: string): TodayNode[] {
+export function todayPath(nodes: readonly EditableNode[], nodeId: NodeKey): EditableNode[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const path: TodayNode[] = [];
+  const path: EditableNode[] = [];
   for (let node = byId.get(nodeId); node && path.length <= nodes.length; ) {
     path.unshift(node);
     node = node.parentId === undefined ? undefined : byId.get(node.parentId);
@@ -95,11 +94,11 @@ export function todayPath(nodes: readonly TodayNode[], nodeId: string): TodayNod
   return path;
 }
 
-type TodayPlacement = { readonly parentId: string | null; readonly after: string | null };
+type TodayPlacement = { readonly parentId: NodeKey | null; readonly after: NodeKey | null };
 
 export function indentPlacement(
-  nodes: readonly TodayNode[],
-  nodeId: string,
+  nodes: readonly EditableNode[],
+  nodeId: NodeKey,
 ): TodayPlacement | undefined {
   const node = nodes.find((item) => item.id === nodeId);
   if (!node) return undefined;
@@ -111,8 +110,8 @@ export function indentPlacement(
 }
 
 export function outdentPlacement(
-  nodes: readonly TodayNode[],
-  nodeId: string,
+  nodes: readonly EditableNode[],
+  nodeId: NodeKey,
 ): TodayPlacement | undefined {
   const node = nodes.find((item) => item.id === nodeId);
   const parent =
@@ -121,7 +120,12 @@ export function outdentPlacement(
   return { parentId: parent.parentId ?? null, after: parent.id };
 }
 
-export function nextLine(nodes: readonly TodayNode[], node: TodayNode, start: number, end: number) {
+export function nextLine(
+  nodes: readonly EditableNode[],
+  node: EditableNode,
+  start: number,
+  end: number,
+) {
   if (!node.text.trim()) return undefined;
   const before = node.text.slice(0, start).trimEnd();
   const after = node.text.slice(end).trimStart();
@@ -139,7 +143,7 @@ export function nextLine(nodes: readonly TodayNode[], node: TodayNode, start: nu
   };
 }
 
-export function nextTodayTodo(todo: TodayNode["todo"]): TodayTodoState | null {
+export function nextTodayTodo(todo: EditableNode["todo"]): TodayTodoState | null {
   return todo === undefined ? "todo" : todo === "todo" ? "done" : null;
 }
 

@@ -19,6 +19,7 @@ import {
   type OkResponse,
   type PatchMcpServerRequest,
   PatchMcpServerRequestSchema,
+  type ProjectId,
   type ProjectMcpStateResponse,
   type PutGlobalMcpConfigRequest,
   type PutMcpConfigRequest,
@@ -94,8 +95,8 @@ type ProjectMcpHandle = ScopedMcpHandle<
 
 export type EngineMcpAccessor = {
   (): GlobalMcpHandle;
-  (projectId: string): ProjectMcpHandle;
-  (projectId?: string): GlobalMcpHandle | ProjectMcpHandle;
+  (projectId: ProjectId): ProjectMcpHandle;
+  (projectId?: ProjectId): GlobalMcpHandle | ProjectMcpHandle;
 };
 
 const NULLABLE_SCALAR_FIELDS = [
@@ -408,7 +409,7 @@ async function reconnectScope(
   return projectId === undefined ? run() : deps.withProject(projectId, run);
 }
 
-function getProjectMcpState(deps: EngineMcpDeps, projectId: string): ProjectMcpStateResponse {
+function getProjectMcpState(deps: EngineMcpDeps, projectId: ProjectId): ProjectMcpStateResponse {
   const state = readMcpScope(deps, projectMcpScope(projectId));
   const globalServers = getMcpServersRecord(deps.store);
   const projectServers = deps.store.getProjectMcpServers(projectId) ?? {};
@@ -423,7 +424,7 @@ function getProjectMcpState(deps: EngineMcpDeps, projectId: string): ProjectMcpS
 
 function mutateProjectMcpServers(
   deps: EngineMcpDeps,
-  projectId: string,
+  projectId: ProjectId,
   buildNextServers: (
     current: Readonly<Record<string, McpServerEntryInput>>,
     globalServers: Readonly<Record<string, McpServerEntryInput>>,
@@ -553,7 +554,7 @@ function buildGlobalMcpHandle(deps: EngineMcpDeps): GlobalMcpHandle {
   };
 }
 
-function buildProjectMcpHandle(deps: EngineMcpDeps, projectId: string): ProjectMcpHandle {
+function buildProjectMcpHandle(deps: EngineMcpDeps, projectId: ProjectId): ProjectMcpHandle {
   const { assertOpen } = deps;
   return {
     ...buildScopeCommon(deps, projectMcpScope(projectId)),
@@ -602,9 +603,9 @@ export function createEngineMcpAccessor(deps: EngineMcpDeps): EngineMcpAccessor 
   const globalHandle = buildGlobalMcpHandle(deps);
 
   function mcp(): GlobalMcpHandle;
-  function mcp(projectId: string): ProjectMcpHandle;
-  function mcp(projectId?: string): GlobalMcpHandle | ProjectMcpHandle;
-  function mcp(projectId?: string): GlobalMcpHandle | ProjectMcpHandle {
+  function mcp(projectId: ProjectId): ProjectMcpHandle;
+  function mcp(projectId?: ProjectId): GlobalMcpHandle | ProjectMcpHandle;
+  function mcp(projectId?: ProjectId): GlobalMcpHandle | ProjectMcpHandle {
     return projectId === undefined ? globalHandle : buildProjectMcpHandle(deps, projectId);
   }
 

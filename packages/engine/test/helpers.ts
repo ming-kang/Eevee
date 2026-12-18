@@ -23,14 +23,17 @@ import type {
   CreateTicketRequest,
   SendTicketResponse,
   Ticket,
+  TicketId,
   UpdateTicketRequest,
   WorkerTarget,
 } from "@eevee/protocol";
+import { ProjectId } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
 import { startForegroundEngine } from "../src/index.ts";
 import type { ForegroundEngineHandle, StartForegroundEngineOptions } from "../src/server.ts";
 
 export const MODEL_ID = "faux-1";
+export const TEST_PROJECT_ID = ProjectId.parse("p-00000000-0000-4000-8000-000000000001");
 
 export function apiError(status: number, code?: string): (error: unknown) => boolean {
   return (error) =>
@@ -42,15 +45,15 @@ export function apiError(status: number, code?: string): (error: unknown) => boo
 export type RouterWorkFixture = {
   readonly handle: ProjectHandle;
   create(input: CreateTicketRequest): Promise<Ticket>;
-  update(ticketId: string, input: UpdateTicketRequest): Promise<Ticket>;
-  send(ticketId: string, target: WorkerTarget, content: string): Promise<SendTicketResponse>;
+  update(ticketId: TicketId, input: UpdateTicketRequest): Promise<Ticket>;
+  send(ticketId: TicketId, target: WorkerTarget, content: string): Promise<SendTicketResponse>;
 };
 
 let nextRouterTaskId = 1_000_000;
 
 export async function createRouterWork(
-  engine: { openProject(projectId: string): Promise<ProjectHandle> },
-  projectId: string,
+  engine: { openProject(projectId: ProjectId): Promise<ProjectHandle> },
+  projectId: ProjectId,
 ): Promise<RouterWorkFixture> {
   const handle = await engine.openProject(projectId);
   return {

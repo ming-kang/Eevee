@@ -59,15 +59,14 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
           return { label: "Checked tickets" };
       }
     case "worker": {
-      const id = typeof args?.id === "number" ? String(args.id) : key;
+      const id = text(args, "workerId") ?? key;
       if (action === "start") return counted("Started 1 Worker", "Started {count} Workers");
       if (action === "send") return counted("Messaged 1 Worker", "Messaged {count} Workers", id);
       if (action === "stop") return counted("Stopped 1 Worker", "Stopped {count} Workers", id);
       return { label: "Checked Workers" };
     }
     case "report": {
-      const id = text(args, "reportId");
-      const subject = id ? `${ticketId ?? ""}/${id}` : key;
+      const subject = text(args, "workerId") ?? key;
       if (action === "approve")
         return counted("Approved 1 report", "Approved {count} reports", subject);
       if (action === "reject")

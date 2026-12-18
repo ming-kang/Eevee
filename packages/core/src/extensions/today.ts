@@ -3,6 +3,7 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
+  NodeId,
   SearchTodayResponseSchema,
   TodayPageResponseSchema,
   validateWithSchema,
@@ -19,10 +20,10 @@ import { projectToolError, singleLine, toolErrorResult, toolResult } from "./too
 const date = opt(
   str({ description: "Day as YYYY-MM-DD (default: today). Search spans all days." }),
 );
-const nodeId = str({
-  minLength: 1,
-  description: "Read a subtree, edit or remove a line by its ID, e.g. n-1a2b3c4d.",
-});
+const nodeId = {
+  ...NodeId.schema,
+  description: "Read a subtree, edit or remove a line by its ID, e.g. n-1.",
+};
 const depth = opt(int({ minimum: 0, description: "Read: how many levels below the top to show." }));
 const query = opt(str({ description: "Search: text to find." }));
 const expectedRevision = opt(
@@ -38,9 +39,25 @@ const patch = {
       description: "Filter search by todo or done. Set the state on add or edit; none removes it.",
     }),
   ),
-  parentId: opt(str({ description: 'Add or edit: parent ID, or "" for the top level.' })),
-  after: opt(str({ description: 'Add or edit: sibling ID to place after, or "" for first.' })),
+  parentId: opt(
+    str({
+      pattern: `^(?:${NodeId.source}|root)$`,
+      description: "Add or edit: parent node ID, or root for the top level.",
+    }),
+  ),
+  after: opt(
+    str({
+      pattern: `^(?:${NodeId.source}|first)$`,
+      description:
+        "Add or edit: sibling node ID to place after, or first for the initial position.",
+    }),
+  ),
 };
+
+function position(value: string | undefined): NodeId | null | undefined {
+  if (value === undefined) return;
+  return value === "root" || value === "first" ? null : NodeId.parse(value);
+}
 const recursive = opt(
   bool({ description: "Remove: also remove children (default lifts them up)." }),
 );
@@ -116,8 +133,8 @@ export const todayTool = withToolPromptMeta(
               ? { remove: true, recursive: input.recursive }
               : {
                   text: input.text,
-                  parentId: input.parentId === "" ? null : input.parentId,
-                  after: input.after === "" ? null : input.after,
+                  parentId: position(input.parentId),
+                  after: position(input.after),
                   todo: input.todo === "none" ? null : input.todo,
                 }),
           },

@@ -11,6 +11,8 @@ import {
   str,
 } from "@earendil-works/pi-schema";
 
+import { NodeId } from "../ids.ts";
+
 export const TodayDateSchema = str({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" });
 
 export function isTodayDate(value: string): boolean {
@@ -20,14 +22,12 @@ export function isTodayDate(value: string): boolean {
 
 const TodayRevisionSchema = int({ minimum: 0 });
 
-const TodayNodeIdSchema = str({ pattern: "^n-[a-z0-9]{8}$" });
-
 export const TodayTodoStateSchema = oneOf(["todo", "done"]);
 export type TodayTodoState = Static<typeof TodayTodoStateSchema>;
 
 const TodayNodeSchema = obj({
-  id: TodayNodeIdSchema,
-  parentId: opt(TodayNodeIdSchema),
+  id: NodeId.schema,
+  parentId: opt(NodeId.schema),
   text: str(),
   todo: opt(TodayTodoStateSchema),
   folded: opt(bool()),
@@ -52,9 +52,9 @@ export const TodaySummarySchema = obj({
 export type TodaySummary = Static<typeof TodaySummarySchema>;
 
 export const EditTodayRequestSchema = obj({
-  nodeId: opt(TodayNodeIdSchema),
-  parentId: opt(nullable(TodayNodeIdSchema)),
-  after: opt(nullable(TodayNodeIdSchema)),
+  nodeId: opt(NodeId.schema),
+  parentId: opt(nullable(NodeId.schema)),
+  after: opt(nullable(NodeId.schema)),
   text: opt(str()),
   singleNode: opt(bool()),
   todo: opt(nullable(TodayTodoStateSchema)),

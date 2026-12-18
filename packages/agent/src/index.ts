@@ -21,9 +21,11 @@ export { createCodingToolsExtension } from "./extensions/coding-tools/index.ts";
 export { AGENT_EXTENSIONS } from "./extensions/index.ts";
 export { createShellPathsExtension } from "./extensions/shell-paths/index.ts";
 export {
+  BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   createTasksExtension,
   DEFAULT_BACKGROUND_AFTER_MS,
+  durableTaskIdOf,
   getConversationTask,
   isTaskActiveStatus,
   isTaskTerminalStatus,
@@ -36,14 +38,15 @@ export {
   pendingTasksInTx,
   type RunningCommand,
   readOutputFileSlice,
-  resolveTaskId,
   runningTasksNote,
   sliceRetainedOutput,
   TASK_READ_MAX_BYTES,
   TASK_RECORD_DOC_KIND,
   TaskLogUnavailableError,
   TaskManager,
+  TaskRecordDoc,
   type TaskStream,
+  TasksBoardDoc,
   type TaskTransitionHook,
 } from "./extensions/tasks/index.ts";
 export type { ModelChoice } from "./models/index.ts";

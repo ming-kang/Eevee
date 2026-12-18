@@ -11,7 +11,12 @@ import {
 } from "@earendil-works/pi-ai";
 import { type ConversationId, UsageDoc } from "@earendil-works/pi-durable";
 import { deriveProjectActivitySummary, RouterOutboxDoc } from "@eevee/core";
-import type { ProjectActivitySummary } from "@eevee/protocol";
+import {
+  type ProjectActivitySummary,
+  type ProjectId,
+  type TicketId,
+  WorkerId,
+} from "@eevee/protocol";
 import type { EeveeClient } from "@eevee/protocol/client";
 import {
   createRouterWork,
@@ -22,7 +27,7 @@ import {
   withTestEngine,
 } from "./helpers.ts";
 
-async function openSummaryStream(client: EeveeClient, projectId: string) {
+async function openSummaryStream(client: EeveeClient, projectId: ProjectId) {
   const abort = new AbortController();
   let latest: ProjectActivitySummary | undefined;
   const seen: number[] = [];
@@ -60,7 +65,7 @@ async function openSummaryStream(client: EeveeClient, projectId: string) {
   };
 }
 
-async function workerUsage(client: EeveeClient, projectId: string, ticketId: string) {
+async function workerUsage(client: EeveeClient, projectId: ProjectId, ticketId: TicketId) {
   const totals = (await client.getProjectTicketUsage(projectId)).tickets[ticketId];
   assert.ok(totals && totals.totalTokens > 0);
   const { byRole } = await client.getProjectUsage(projectId);
@@ -70,7 +75,8 @@ async function workerUsage(client: EeveeClient, projectId: string, ticketId: str
 
 test("parallel Workers count as one running Ticket and usage is counted once across delegations and restart", async () => {
   await withTempDir(async (dir) => {
-    let reviewTicketId = "";
+    let reviewTicketId: TicketId;
+    const reviewWorkers: WorkerId[] = [];
     const workspace = join(dir, "workspace");
     await mkdir(workspace);
     const gates = new Map(["A", "B"].map((label) => [label, Promise.withResolvers<void>()]));
@@ -80,12 +86,12 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
       const text = last?.role === "user" ? messageText(last) : "";
       if (text === "Review deliveries") {
         return fauxAssistantMessage(
-          [1, 2, 3].map((run) =>
+          reviewWorkers.map((workerId) =>
             fauxToolCall("report", {
               action: "approve",
               ticketId: reviewTicketId,
-              reportId: `R-${String(run).padStart(5, "0")}`,
-              description: `Accepted delivery ${run}`,
+              workerId,
+              description: `Accepted delivery ${workerId}`,
             }),
           ),
           { stopReason: "toolUse" },
@@ -108,10 +114,10 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
       reviewTicketId = ticketId;
       const ticket = async () => (await client.getTicket(projectId, ticketId)).ticket;
       const handle = await engine.openProject(projectId);
-      const workerTokens = async (conversationId: number) => {
+      const workerTokens = async (workerId: WorkerId) => {
         const doc = await handle.harness.snapshot(
           UsageDoc,
-          conversationId as ConversationId,
+          WorkerId.number(workerId) as ConversationId,
           BACKGROUND_CONTEXT,
         );
         assert.ok(doc);
@@ -125,8 +131,8 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
       let stream = await openSummaryStream(client, projectId);
       try {
         await stream.expect(0);
-        const a = (await dispatch("A")).conversationId;
-        const b = (await dispatch("B")).conversationId;
+        const a = (await dispatch("A")).workerId;
+        const b = (await dispatch("B")).workerId;
         await waitFor(() => entered.size === 2, "both Workers active");
         await stream.expect(1);
         const diagnostics = await client.getDiagnostics();
@@ -136,8 +142,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         );
         gates.get("A")?.resolve();
         await waitFor(
-          async () =>
-            (await ticket()).workers.find((w) => w.conversationId === a)?.status === "review",
+          async () => (await ticket()).workers.find((w) => w.id === a)?.status === "review",
           "A delivered",
         );
         await stream.expect(1);
@@ -160,7 +165,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         const totals = await workerUsage(client, projectId, ticketId);
         assert.equal(await workerTokens(a), beforeA);
         assert.equal(await workerTokens(b), beforeB);
-        const added = await workerTokens(next.conversationId);
+        const added = await workerTokens(next.workerId);
         assert.ok(added > 0);
         assert.equal(totals.totalTokens - before.totalTokens, added);
         await waitFor(async () => {
@@ -169,6 +174,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           return !handle.busy && !outbox?.pending.length;
         }, "Router received all reports");
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+        reviewWorkers.push(a, b, next.workerId);
         await client.sendRouterMessage(projectId, { text: "Review deliveries" });
         await waitFor(async () => {
           const { results } = await client.listTicketResults(projectId, ticketId);
@@ -177,7 +183,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         const completed = await work.update(ticketId, {
           status: "done",
           expectedRevision: (await ticket()).revision,
-          acceptance: { runs: [2, 3] },
+          acceptance: { reportWorkers: [b, next.workerId] },
         });
         return {
           projectId,
@@ -187,7 +193,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           workers: [
             [a, 1],
             [b, 2],
-            [next.conversationId, 3],
+            [next.workerId, 3],
           ],
         };
       } finally {
@@ -202,7 +208,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
       assert.equal(restored.status, "done");
       assert.deepEqual(restored.acceptance, saved.accepted);
       assert.deepEqual(
-        restored.workers.map((worker) => [worker.conversationId, worker.n]),
+        restored.workers.map((worker) => [worker.id, worker.dispatchNo]),
         saved.workers,
       );
       const stream = await openSummaryStream(client, projectId);
@@ -219,7 +225,7 @@ test("project summary stream propagates visible Router replies and ticket mentio
   await withTempDir(async (dir) => {
     const workspace = join(dir, "workspace");
     await mkdir(workspace);
-    let ticketId = "";
+    let ticketId: TicketId;
     const responseFactory: FauxResponseFactory = (context) => {
       const last = lastMessage(context);
       const text = last?.role === "user" ? messageText(last) : "";

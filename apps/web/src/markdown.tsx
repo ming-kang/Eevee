@@ -1,3 +1,4 @@
+import type { ProjectId } from "@eevee/protocol";
 import {
   type MouseEvent,
   memo,
@@ -9,7 +10,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { ticketLink } from "./board.ts";
 import {
   directWorkspaceImage,
   extractRichBlocks,
@@ -135,7 +135,7 @@ const streamingSnapshots = new Map<string, Set<StreamingImageSnapshot>>();
 
 function retainFromStreaming(
   initial: WorkspaceImageSources,
-  projectId: string | undefined,
+  projectId: ProjectId | undefined,
   routerEntryId: number | undefined,
   source: string,
 ): WorkspaceImageSources {
@@ -191,7 +191,7 @@ function useWorkspaceImages(
   }, [imageKey, projectId, workspaces, resolveFile, routerEntryId]);
   const [display, setDisplay] = useState<{
     images: typeof images;
-    projectId?: string;
+    projectId?: ProjectId;
     routerEntryId?: number;
     sources: WorkspaceImageSources;
   }>(() => ({
@@ -337,9 +337,9 @@ export const Markdown = memo(function Markdown({
     (event: MouseEvent<HTMLDivElement>) => {
       if (event.target instanceof Element) {
         const ticketButton = event.target.closest<HTMLButtonElement>("button[data-ticket-link]");
-        const selection = ticketButton && ticketLink(ticketButton.dataset.ticketLink ?? "");
-        if (selection && rich) {
-          rich.openBoardItem(selection);
+        const selection = ticketButton && parseEeveeRef(ticketButton.dataset.ticketLink ?? "");
+        if (selection && selection.kind !== "file" && rich) {
+          rich.openBoardRef(selection);
           return;
         }
         const fileButton = event.target.closest<HTMLButtonElement>("button[data-eevee-file]");

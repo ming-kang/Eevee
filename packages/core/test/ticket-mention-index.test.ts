@@ -3,7 +3,7 @@ import test from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { AssistantEntry, UserEntry } from "@earendil-works/pi-durable";
-import { annotationBlock } from "@eevee/protocol";
+import { annotationBlock, TicketId, WorkerId } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { openTestProject, routerCreateTicket } from "./project-fixture.ts";
 
@@ -50,6 +50,26 @@ test("sparse ticket history is indexed across pages, tickets and restarts", asyn
   assert.equal(scans.mock.calls[2]?.arguments[0].minEntryId, tail.id + 1);
 });
 
+test("mentions honor the project in absolute references and ignore inline and fenced code", async (t) => {
+  const f = await openTestProject();
+  t.after(() => f.close());
+  const { harness, root, tickets } = f.project;
+  const { projectId } = await f.project.snapshot();
+  const { id } = await routerCreateTicket(f.project, { title: "One" });
+  const foreign = "p-00000000-0000-4000-8000-000000000002";
+  const real = await harness.commit(async (tx) => {
+    const append = (text: string) =>
+      tx.appendEntry(AssistantEntry, root.id, { model: [reply(text)] });
+    await append(`[@${id}](eevee:${foreign}/${id})`);
+    await append(`Example: \`@${id}\`\n\n~~~\n@${id}\n~~~`);
+    return append(`[Here](eevee:${projectId}/${id})`);
+  }, context);
+  assert.deepEqual(
+    (await tickets.mentions(id)).mentions.map((m) => m.entryId),
+    [real.id],
+  );
+});
+
 test("overlapping reads keep one location per message and never split entry siblings", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
@@ -94,9 +114,16 @@ test("user annotation fallbacks stay ticket-specific and repeated sources share 
   const { harness, root, tickets } = f.project;
   const { id } = await routerCreateTicket(f.project, { title: "Review" });
   const annotations = annotationBlock([
-    { source: { kind: "report", ticketId: id, run: 1 }, excerpt: "Review", feedback: "Fix this" },
+    {
+      source: { kind: "report", ticketId: id, workerId: WorkerId.from(3) },
+      excerpt: "Review",
+      feedback: "Fix this",
+    },
     { source: { kind: "delivery", ticketId: id, revision: 1 }, excerpt: "Also here" },
-    { source: { kind: "report", ticketId: "tk-unknown1", run: 1 }, excerpt: "Unrelated" },
+    {
+      source: { kind: "report", ticketId: TicketId.from(99), workerId: WorkerId.from(42) },
+      excerpt: "Unrelated",
+    },
   ]);
   const entry = await harness.commit(
     (tx) =>
@@ -108,7 +135,7 @@ test("user annotation fallbacks stay ticket-specific and repeated sources share 
       }),
     context,
   );
-  await assert.rejects(tickets.mentions("tk-unknown1"), { code: "ticket_not_found" });
+  await assert.rejects(tickets.mentions(TicketId.from(99)), { code: "ticket_not_found" });
   const result = await tickets.mentions(id);
   assert.deepEqual(result.mentions, [
     {

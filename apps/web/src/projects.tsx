@@ -1,4 +1,9 @@
-import { deepEqualJson, type ProjectEnv, type ProjectSummary } from "@eevee/protocol";
+import {
+  deepEqualJson,
+  type ProjectEnv,
+  type ProjectId,
+  type ProjectSummary,
+} from "@eevee/protocol";
 import { FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { api, deleteProject, useAction } from "./api.ts";
@@ -19,7 +24,7 @@ export function ProjectEditor({
   icon?: string;
   close: () => void;
   saved: (project: ProjectSummary, icon: string) => void;
-  deleted: (id: string) => void;
+  deleted: (id: ProjectId) => void;
 }) {
   const { t } = useI18n();
   const [title, setTitle] = useState(project?.title ?? "");

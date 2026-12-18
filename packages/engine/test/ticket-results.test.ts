@@ -8,10 +8,14 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import {
+  API_PREFIX,
   ApiErrorSchema,
+  type ProjectId,
   parseWithSchema,
+  type TicketId,
   type TicketResultResponse,
   TicketResultsResponseSchema,
+  WorkerId,
 } from "@eevee/protocol";
 import { EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
 import {
@@ -33,14 +37,14 @@ test("Ticket results keep each run addressable during later work, after compacti
     const responseFactory: FauxResponseFactory = async (context) => {
       const last = lastMessage(context);
       const text = last === undefined ? "" : messageText(last);
-      if (text.startsWith("Ticket tk-")) return fauxAssistantMessage("Router acknowledged.");
+      if (text.startsWith("Ticket t-")) return fauxAssistantMessage("Router acknowledged.");
       if (text === "Describe A")
         return fauxAssistantMessage(
           [
             fauxToolCall("report", {
               action: "describe",
               ticketId,
-              reportId: "R-00001",
+              workerId: firstWorker,
               description: "Verified A",
             }),
           ],
@@ -53,7 +57,7 @@ test("Ticket results keep each run addressable during later work, after compacti
             fauxToolCall("report", {
               action: accepted ? "approve" : "reject",
               ticketId,
-              reportId: accepted ? "R-00002" : "R-00001",
+              workerId: accepted ? secondWorker : firstWorker,
               description: accepted ? "Accepted B" : "Rejected A",
             }),
           ],
@@ -81,10 +85,13 @@ test("Ticket results keep each run addressable during later work, after compacti
       return fauxAssistantMessage("Compaction summary.");
     };
 
-    let projectId = "";
-    let ticketId = "";
+    let projectId: ProjectId;
+    let ticketId: TicketId;
+    let firstWorker: WorkerId;
+    let secondWorker: WorkerId;
     let firstResult: TicketResultResponse | undefined;
-    const readFirstResult = (client: EeveeClient) => client.getTicketResult(projectId, ticketId, 1);
+    const readFirstResult = (client: EeveeClient) =>
+      client.getTicketResult(projectId, ticketId, firstWorker);
 
     await withTestEngine(
       async ({ client, engine }) => {
@@ -102,6 +109,7 @@ test("Ticket results keep each run addressable during later work, after compacti
           { kind: "start", title: "Deliveries" },
           "deliver A",
         );
+        firstWorker = firstSend.workerId;
         assert.equal(firstSend.ticket.workers[0]?.title, "Deliveries");
         await waitFor(
           async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
@@ -109,7 +117,7 @@ test("Ticket results keep each run addressable during later work, after compacti
         );
         const { ticket: overview } = await client.getTicket(projectId, ticketId);
         assert.ok(!("report" in overview) && !("run" in overview));
-        assert.equal(overview.workers[0]?.conversationId, firstSend.conversationId);
+        assert.equal(overview.workers[0]?.id, firstWorker);
         assert.equal((await readFirstResult(client)).result.text, "Report A");
         await client.sendRouterMessage(projectId, { text: "Describe A" });
         await waitFor(
@@ -132,12 +140,14 @@ test("Ticket results keep each run addressable during later work, after compacti
         );
         assert.equal((await readFirstResult(client)).result.accepted, false);
 
-        await work.send(ticketId, { kind: "start", title: "Second delivery" }, "deliver B");
+        secondWorker = (
+          await work.send(ticketId, { kind: "start", title: "Second delivery" }, "deliver B")
+        ).workerId;
         await secondRunStarted.promise;
         try {
           const duringSecondRun = await client.listTicketResults(projectId, ticketId);
           assert.deepEqual(
-            duringSecondRun.results.map((result) => result.run),
+            duringSecondRun.results.map((result) => result.dispatchNo),
             [1],
           );
           assert.equal((await readFirstResult(client)).result.text, "Report A");
@@ -151,7 +161,7 @@ test("Ticket results keep each run addressable during later work, after compacti
         );
         const latestPage = await client.listTicketResults(projectId, ticketId, { limit: 1 });
         assert.deepEqual(
-          latestPage.results.map((result) => result.run),
+          latestPage.results.map((result) => result.dispatchNo),
           [2],
         );
         assert.equal(latestPage.more, true);
@@ -163,7 +173,7 @@ test("Ticket results keep each run addressable during later work, after compacti
           limit: 1,
         });
         assert.deepEqual(
-          olderPage.results.map((result) => result.run),
+          olderPage.results.map((result) => result.dispatchNo),
           [1],
         );
         assert.equal(olderPage.more, false);
@@ -171,14 +181,16 @@ test("Ticket results keep each run addressable during later work, after compacti
           results: [],
           more: false,
         });
-        const secondResult = (await client.getTicketResult(projectId, ticketId, 2)).result;
+        const secondResult = (await client.getTicketResult(projectId, ticketId, secondWorker))
+          .result;
         assert.equal(secondResult.text, "Report B");
         assert.equal(secondResult.workerTitle, "Second delivery");
         assert.deepEqual((await readFirstResult(client)).result.editedPaths, ["a.ts"]);
         await client.sendRouterMessage(projectId, { text: "Accept B" });
         await waitFor(
           async () =>
-            (await client.getTicketResult(projectId, ticketId, 2)).result.accepted === true,
+            (await client.getTicketResult(projectId, ticketId, secondWorker)).result.accepted ===
+            true,
           "Router accepted B",
         );
         const described = await client.listTicketEvents(projectId, ticketId, { limit: 100 });
@@ -197,20 +209,20 @@ test("Ticket results keep each run addressable during later work, after compacti
           work.update(ticketId, {
             status: "done",
             expectedRevision: reviewed.ticket.revision,
-            acceptance: { runs: [1] },
+            acceptance: { reportWorkers: [firstWorker] },
           }),
           { code: "invalid_message" },
         );
         const completed = await work.update(ticketId, {
           status: "done",
           expectedRevision: reviewed.ticket.revision,
-          acceptance: { runs: [2] },
+          acceptance: { reportWorkers: [secondWorker] },
         });
         assert.equal(completed.status, "done");
         assert.equal(completed.acceptance?.by, "router");
         const otherTicketId = (await work.create({ title: "Other Ticket" })).id;
         await assert.rejects(
-          client.getTicketResult(projectId, otherTicketId, 1),
+          client.getTicketResult(projectId, otherTicketId, firstWorker),
           (error: unknown) => error instanceof EeveeApiError && error.status === 404,
         );
 
@@ -232,7 +244,8 @@ test("Ticket results keep each run addressable during later work, after compacti
           before: 2,
         });
         assert.equal(page.results[0]?.description, "Verified A");
-        assert.equal(page.results[0]?.reportId, "R-00001");
+        assert.equal(page.results[0]?.workerId, firstWorker);
+        assert.deepEqual(await client.getWorkerTicket(projectId, firstWorker), { ticketId });
       },
       { dir, dataDir: home, responseFactory },
     );
@@ -259,7 +272,11 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
         .project.id;
       const work = await createRouterWork(engine, projectId);
       const ticketId = (await work.create({ title: "Filtering" })).id;
-      await work.send(ticketId, { kind: "start", title: "  Deliveries  " }, "deliver 1");
+      const first = await work.send(
+        ticketId,
+        { kind: "start", title: "  Deliveries  " },
+        "deliver 1",
+      );
       await waitFor(
         async () =>
           (await client.getTicket(projectId, ticketId)).ticket.workers[0]?.status === "review",
@@ -275,18 +292,18 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
           (await client.getTicket(projectId, ticketId)).ticket.workers[1]?.status === "review",
         "second report",
       );
-      await work.send(ticketId, { kind: "start", title: "Deliveries" }, "fail 3");
+      const third = await work.send(ticketId, { kind: "start", title: "Deliveries" }, "fail 3");
       await waitFor(
         async () =>
           (await client.getTicket(projectId, ticketId)).ticket.workers.find(
-            (worker) => worker.n === 3,
+            (worker) => worker.dispatchNo === 3,
           )?.status === "failed",
         "failed third run",
       );
 
       const all = await client.listTicketResults(projectId, ticketId);
       assert.deepEqual(
-        all.results.map((result) => [result.run, result.outcome, result.workerTitle]),
+        all.results.map((result) => [result.dispatchNo, result.outcome, result.workerTitle]),
         [
           [3, "failed", "Deliveries"],
           [2, "review", "Deliveries"],
@@ -297,7 +314,7 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
 
       const newest = await client.listTicketResults(projectId, ticketId, { limit: 1 });
       assert.deepEqual(
-        newest.results.map((result) => result.run),
+        newest.results.map((result) => result.dispatchNo),
         [3],
       );
       assert.equal(newest.more, true);
@@ -307,7 +324,7 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
         limit: 1,
       });
       assert.deepEqual(
-        firstReportPage.results.map((result) => result.run),
+        firstReportPage.results.map((result) => result.dispatchNo),
         [2],
       );
       assert.equal(firstReportPage.more, true);
@@ -318,7 +335,7 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
         limit: 1,
       });
       assert.deepEqual(
-        olderReportPage.results.map((result) => result.run),
+        olderReportPage.results.map((result) => result.dispatchNo),
         [1],
       );
       assert.equal(olderReportPage.more, false);
@@ -328,7 +345,7 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
         limit: 2,
       });
       assert.deepEqual(
-        allReports.results.map((result) => result.run),
+        allReports.results.map((result) => result.dispatchNo),
         [2, 1],
       );
       assert.equal(allReports.more, false);
@@ -338,27 +355,27 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
         limit: 1,
       });
       assert.deepEqual(
-        reportsFalse.results.map((result) => result.run),
+        reportsFalse.results.map((result) => result.dispatchNo),
         [3],
       );
       assert.equal(reportsFalse.more, true);
 
       const raw = await fetch(
-        `${url}/api/projects/${projectId}/tickets/${ticketId}/results?reportsOnly=true&limit=1`,
+        `${url}${API_PREFIX}/projects/${projectId}/tickets/${ticketId}/results?reportsOnly=true&limit=1`,
       );
       assert.equal(raw.status, 200);
       const parsed = parseWithSchema(TicketResultsResponseSchema, await raw.json());
       assert.deepEqual(
-        parsed.results.map((result) => result.run),
+        parsed.results.map((result) => result.dispatchNo),
         [2],
       );
       assert.equal(parsed.more, true);
 
-      const failed = (await client.getTicketResult(projectId, ticketId, 3)).result;
+      const failed = (await client.getTicketResult(projectId, ticketId, third.workerId)).result;
       assert.equal(failed.outcome, "failed");
       assert.equal(failed.workerTitle, "Deliveries");
       assert.equal(failed.text, undefined);
-      const reported = (await client.getTicketResult(projectId, ticketId, 1)).result;
+      const reported = (await client.getTicketResult(projectId, ticketId, first.workerId)).result;
       assert.equal(reported.text, "Report 1");
       assert.equal(reported.workerTitle, "Deliveries");
     },
@@ -366,12 +383,13 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
   );
 });
 
-test("Ticket result HTTP queries and run paths reject invalid numbers", async () => {
+test("Ticket result HTTP queries and Worker paths reject invalid parameters", async () => {
   await withTestEngine(async ({ client, url, dir, engine }) => {
     const projectId = (await client.createProject({ workspaces: [dir] })).project.id;
     const work = await createRouterWork(engine, projectId);
     const ticketId = (await work.create({ title: "Validation" })).id;
-    const base = `${url}/api/projects/${projectId}/tickets/${ticketId}/results`;
+    const ticketPath = `${url}${API_PREFIX}/projects/${projectId}/tickets/${ticketId}`;
+    const base = `${ticketPath}/results`;
 
     for (const [parameter, values] of Object.entries({
       before: ["", "0", "-1", "01", "1.5", "abc", "9007199254740992"],
@@ -384,11 +402,11 @@ test("Ticket result HTTP queries and run paths reject invalid numbers", async ()
       }
     }
 
-    const invalidIds = ["0", "-1", "01", "1.5", "abc", "9007199254740992"];
-    for (const run of invalidIds) {
-      const response = await fetch(`${base}/${run}`);
-      assert.equal(response.status, 400, `run=${run}`);
-      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_query");
+    const invalidIds = ["1", "w-0", "w--1", "w-01", "w-1.5", "w-abc", "w-9007199254740992", "t-1"];
+    for (const workerId of invalidIds) {
+      const response = await fetch(`${ticketPath}/workers/${workerId}/result`);
+      assert.equal(response.status, 400, `workerId=${workerId}`);
+      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_request");
     }
     for (const value of ["", "1", "yes", "TRUE", "true "]) {
       const response = await fetch(`${base}?reportsOnly=${encodeURIComponent(value)}`);
@@ -399,12 +417,12 @@ test("Ticket result HTTP queries and run paths reject invalid numbers", async ()
     assert.equal(valid.status, 200);
     const reportsValid = await fetch(`${base}?reportsOnly=true&before=1&limit=100`);
     assert.equal(reportsValid.status, 200);
-    const acceptancesBase = `${url}/api/projects/${projectId}/tickets/${ticketId}/acceptances`;
+    const acceptancesBase = `${ticketPath}/acceptances`;
     const acceptancesQuery = await fetch(`${acceptancesBase}?reportsOnly=invalid`);
     assert.equal(acceptancesQuery.status, 200);
     assert.deepEqual(await acceptancesQuery.json(), { acceptances: [], more: false });
     await assert.rejects(
-      client.getTicketResult(projectId, ticketId, 99),
+      client.getTicketResult(projectId, ticketId, WorkerId.from(99)),
       (error: unknown) => error instanceof EeveeApiError && error.status === 404,
     );
   });

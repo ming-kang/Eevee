@@ -1,4 +1,4 @@
-import type { TicketSummary, TodaySummary } from "@eevee/protocol";
+import type { NodeId, ProjectId, TicketId, TicketSummary, TodaySummary } from "@eevee/protocol";
 import { BookOpen, CalendarDays, ChevronDown, Keyboard, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
@@ -17,7 +17,7 @@ import { createTodayNotebook } from "./today-editor.ts";
 import { earlierTodayDates, formatDay } from "./today-tree.ts";
 import { ErrorLine } from "./ui.tsx";
 
-export type TodayRequest = { date?: string; capture?: boolean; nodeId?: string; excerpt?: string };
+export type TodayRequest = { date?: string; capture?: boolean; nodeId?: NodeId; excerpt?: string };
 const EARLIER_DAYS_STEP = 7;
 
 function TodayShortcuts() {
@@ -134,7 +134,7 @@ export default memo(function TodayView({
   openTicket,
   quote,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   today: string;
   pages: readonly TodaySummary[];
   todayHistory?: ProjectHistoryLoader;
@@ -231,7 +231,7 @@ export default memo(function TodayView({
     }
   }, [request, jump]);
   const visitTicket = useCallback(
-    (id: string) => {
+    (id: TicketId) => {
       dismiss();
       openTicket({ kind: "ticket", id });
     },

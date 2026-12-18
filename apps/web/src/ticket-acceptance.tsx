@@ -1,14 +1,14 @@
-import {
-  formatReportId,
-  parseReportId,
-  type Ticket,
-  type TicketAcceptance,
-  type TicketArtifact,
+import type {
+  ProjectId,
+  Ticket,
+  TicketAcceptance,
+  TicketArtifact,
+  WorkerId,
 } from "@eevee/protocol";
 import { ArrowUpRight, ChevronRight, FileText } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, useQuery } from "./api.ts";
-import type { BoardSelection } from "./board.ts";
+import { type BoardSelection, deliveryItems } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useViewState } from "./navigation.ts";
@@ -16,14 +16,14 @@ import type { QuoteAnchor } from "./quote.ts";
 import { ErrorLine } from "./ui.tsx";
 
 export type DeliveryActions = {
-  delivery: (revision: number, artifactId?: string) => void;
-  report: (run: number) => void;
+  delivery: (revision: number, item?: number) => void;
+  report: (workerId: WorkerId) => void;
   openSource: (source: QuoteAnchor, excerpt?: string, deliveredAt?: number) => void;
 };
-type TicketSource = { projectId: string; ticket: Ticket };
+type TicketSource = { projectId: ProjectId; ticket: Ticket };
 
 export function useDelivery(
-  projectId: string,
+  projectId: ProjectId,
   ticket: Ticket | undefined,
   target: BoardSelection["delivery"],
 ) {
@@ -92,23 +92,23 @@ function FileLink({
 
 export function AcceptedWork({
   record,
-  artifactId,
+  item,
   actions,
   overview = false,
 }: {
   record: TicketAcceptance;
-  artifactId?: string;
+  item?: number;
   actions: DeliveryActions;
   overview?: boolean;
 }) {
   const { t, locale } = useI18n();
   const at = new Date(record.at);
-  const selected = record.artifacts?.find((item) => item.id === artifactId);
-  if (artifactId && !selected)
+  const items = deliveryItems(record);
+  const selected = items.find((entry) => entry.item === item)?.artifact;
+  if (item !== undefined && !selected)
     return <ErrorLine message={t("This delivery item is unavailable.")} />;
-  const run = selected?.reportId && parseReportId(selected.reportId);
-  const evidence = run ? [run] : record.runs;
-  const hasOutcome = Boolean(record.conclusion?.trim() || record.artifacts?.length);
+  const evidence = selected?.workerId ? [selected.workerId] : record.reportWorkers;
+  const hasOutcome = Boolean(record.conclusion?.trim() || items.length);
   return (
     <article className="ticket-acceptance">
       <div className="ticket-result-meta">
@@ -126,19 +126,19 @@ export function AcceptedWork({
       ) : (
         <>
           {record.conclusion && <Markdown source={record.conclusion} />}
-          {!!record.artifacts?.length && (
+          {!!items.length && (
             <ul className="delivery-items">
-              {record.artifacts.map((item) => (
-                <li key={item.id}>
+              {items.map(({ artifact, revision, item }) => (
+                <li key={`${revision}:${item}`}>
                   <button
                     type="button"
                     className="ticket-worker-link"
-                    onClick={() => actions.delivery(record.revision, item.id)}
+                    onClick={() => actions.delivery(revision, item)}
                   >
-                    {item.title}
+                    {artifact.title}
                     <ChevronRight />
                   </button>
-                  <FileLink item={item} actions={actions} at={record.at} />
+                  <FileLink item={artifact} actions={actions} at={record.at} />
                 </li>
               ))}
             </ul>
@@ -157,14 +157,14 @@ export function AcceptedWork({
       ) : (
         <div className="acceptance-evidence">
           <h3>{t("Evidence")}</h3>
-          {evidence.map((number) => (
+          {evidence.map((workerId) => (
             <button
               className="ticket-link"
-              key={number}
+              key={workerId}
               type="button"
-              onClick={() => actions.report(number)}
+              onClick={() => actions.report(workerId)}
             >
-              {formatReportId(number)}
+              {workerId}
               <ChevronRight />
             </button>
           ))}

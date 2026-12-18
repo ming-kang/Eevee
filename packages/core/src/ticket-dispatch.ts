@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationHandle,
-  type ConversationId,
   configure,
   type DocumentReader,
   type Harness,
@@ -10,13 +9,15 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
+
 import {
   clipText,
-  formatReportId,
   isClosedTicket,
   type SendTicketResponse,
   STEER_PREVIEW_CHARS,
+  type TicketId,
   validateWithSchema,
+  WorkerId,
   type WorkerTarget,
   WorkerTargetSchema,
 } from "@eevee/protocol";
@@ -36,7 +37,7 @@ import { bumpRevision } from "./revision.ts";
 import { assertFingerprint, retainReceipts, type SubmissionRequest } from "./submissions.ts";
 import { readTicket, toTicket } from "./ticket-ops.ts";
 import { readStoredTicket, requireTicketInTx, setTicketStatus } from "./ticket-store.ts";
-import { latestDispatch, requireWorker } from "./ticket-workers.ts";
+import { latestDispatch, requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
@@ -56,7 +57,7 @@ function parseTarget(target: WorkerTarget): WorkerTarget {
   if (!validateWithSchema(WorkerTargetSchema, normalized).ok)
     throw new ProjectError(
       "invalid_message",
-      "Start a Worker with a one-line title and optional profile and history, or send to a conversationId.",
+      "Start a Worker with a one-line title and optional profile and history, or send to a workerId.",
     );
   return normalized;
 }
@@ -65,7 +66,7 @@ function boundRequest(target: WorkerTarget, request: SubmissionRequest): Submiss
   const identity =
     target.kind === "start"
       ? [target.kind, target.title, target.profile, target.history]
-      : [target.kind, target.conversationId];
+      : [target.kind, target.workerId];
   return {
     requestId: request.requestId,
     fingerprint: createHash("sha256")
@@ -79,15 +80,15 @@ function lookupReceipt(receipts: readonly TicketReceipt[], request: SubmissionRe
   if (!receipt) return;
   assertFingerprint(receipt, request.fingerprint);
   return {
-    conversationId: receipt.conversationId,
-    run: receipt.run,
-    ...(receipt.reportId && { reportId: receipt.reportId }),
+    workerId: receipt.workerId,
+    dispatchNo: receipt.dispatchNo,
+    ...(receipt.reported === true && { reported: true as const }),
   };
 }
 
 async function submittedTicket(
   reader: DocumentReader,
-  id: string,
+  id: TicketId,
   target: WorkerTarget,
   request: SubmissionRequest,
   context: Context,
@@ -108,21 +109,21 @@ async function startWorker(
   const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
   await configure(tx, conversation.id, plan.agent);
   const worker: StoredWorker = {
-    activeTasks: 0,
-    n: (latestDispatch(ticket)?.n ?? 0) + 1,
+    id: WorkerId.from(conversation.id),
+    dispatchNo: (latestDispatch(ticket)?.dispatchNo ?? 0) + 1,
     status: "running",
     phase: "queued",
     title: target.title,
     history: target.history ?? "ticket",
-    conversationId: conversation.id,
     cwd: plan.cwd,
+    activeTasks: 0,
     ...(plan.profileId && { profile: plan.profileId }),
     ...(plan.model && { model: plan.model }),
     startedAt: now,
     updatedAt: now,
   };
   ticket.workers.push(worker);
-  (await tx.doc(WorkerBindingDoc, String(conversation.id), null)).ticketId = ticket.id;
+  (await tx.doc(WorkerBindingDoc, worker.id, null)).ticketId = ticket.id;
   await setTicketStatus(tx, ticket, "running");
   return worker;
 }
@@ -134,7 +135,7 @@ async function deliver(
   specVersion: number,
   input: string,
 ) {
-  const conversationId = worker.conversationId as ConversationId;
+  const conversationId = workerConversationId(worker.id);
   const state = await tx.doc(WorkerRunDoc, conversationId);
   if (handle) {
     const live = await tx.doc(LiveDoc, conversationId);
@@ -165,7 +166,7 @@ async function deliver(
 export async function sendTicket(
   harness: Harness,
   launcher: WorkerLauncher,
-  ticketId: string,
+  ticketId: TicketId,
   target: WorkerTarget,
   content: string,
   context: Context,
@@ -174,21 +175,21 @@ export async function sendTicket(
   const normalized = parseTarget(target);
   if (typeof content !== "string" || !content.trim())
     throw new ProjectError("invalid_message", "Ticket message must not be empty.");
-  const id = ticketId.trim();
+  const id = ticketId;
   const before = await readStoredTicket(harness, id, context);
   const previous = await submittedTicket(harness, id, target, options.request, context);
   if (previous) return previous;
   if (normalized.kind === "start" && isClosedTicket(before))
     throw new ProjectError("ticket_busy", "Reopen the Ticket before starting another Worker.");
   const existing =
-    normalized.kind === "send" ? requireWorker(before, normalized.conversationId) : undefined;
+    normalized.kind === "send" ? requireWorker(before, normalized.workerId) : undefined;
   const plan =
     normalized.kind === "start"
       ? await launcher.planStart({ profile: normalized.profile ?? before.profile })
       : undefined;
   const handle =
     existing?.status === "running"
-      ? await harness.conversation(existing.conversationId as ConversationId, context)
+      ? await harness.conversation(workerConversationId(existing.id), context)
       : undefined;
   const request = boundRequest(normalized, options.request);
   return harness.commit(async (tx) => {
@@ -197,11 +198,11 @@ export async function sendTicket(
     const replay = lookupReceipt(submissions.receipts, request);
     if (replay) return { ticket: toTicket(ticket), ...replay };
     const now = Date.now();
-    function remember(worker: StoredWorker, reportId?: string) {
+    function remember(worker: StoredWorker, reported = false) {
       const binding = {
-        conversationId: worker.conversationId,
-        run: worker.n,
-        ...(reportId && { reportId }),
+        workerId: worker.id,
+        dispatchNo: worker.dispatchNo,
+        ...(reported && { reported: true as const }),
       };
       submissions.receipts = retainReceipts(submissions.receipts, {
         ...request,
@@ -211,9 +212,9 @@ export async function sendTicket(
       return binding;
     }
     const recipient =
-      normalized.kind === "send" ? requireWorker(ticket, normalized.conversationId) : undefined;
+      normalized.kind === "send" ? requireWorker(ticket, normalized.workerId) : undefined;
     if (recipient?.status === "review" || recipient?.status === "blocked")
-      return { ticket: toTicket(ticket), ...remember(recipient, formatReportId(recipient.n)) };
+      return { ticket: toTicket(ticket), ...remember(recipient, true) };
     if (recipient && recipient.status !== "running")
       throw new ProjectError(
         "ticket_busy",
@@ -243,10 +244,7 @@ export async function sendTicket(
       };
     } else {
       if (!recipient || !handle)
-        throw new ProjectError(
-          "ticket_not_found",
-          `Worker ${normalized.conversationId} is unavailable.`,
-        );
+        throw new ProjectError("ticket_not_found", `Worker ${normalized.workerId} is unavailable.`);
       worker = recipient;
       worker.updatedAt = now;
       event = {
@@ -260,7 +258,14 @@ export async function sendTicket(
     bumpRevision(ticket, now);
     await appendEvents(tx, [ticketEvent(ticket, event, { revised: true })]);
     await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
-      data: { callId: options.callId, ticketId: ticket.id, ...binding, text: content, at: now },
+      data: {
+        callId: options.callId,
+        ticketId: ticket.id,
+        workerId: worker.id,
+        dispatchNo: worker.dispatchNo,
+        text: content,
+        at: now,
+      },
     });
     return { ticket: toTicket(ticket), ...binding };
   }, context);

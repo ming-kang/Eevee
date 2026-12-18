@@ -7,13 +7,11 @@ import type {
 
 export function workerStopRequest(
   ticket: Ticket,
-  target: Pick<TicketWorker, "conversationId" | "n">,
+  target: Pick<TicketWorker, "id">,
 ): StopTicketRequest | undefined {
-  const worker = ticket.workers.find(
-    (item) => item.conversationId === target.conversationId && item.n === target.n,
-  );
+  const worker = ticket.workers.find((item) => item.id === target.id);
   return ticket.status === "running" && worker?.status === "running"
-    ? { status: "stopped", conversationId: worker.conversationId, run: worker.n }
+    ? { status: "stopped", workerId: worker.id }
     : undefined;
 }
 
@@ -29,17 +27,19 @@ export function ticketProgressRows(
 ) {
   if (!active?.length) return [];
   const stopping = new Set(
-    ticket.workers.filter((worker) => worker.status === "stopping").map((worker) => worker.n),
+    ticket.workers.filter((worker) => worker.status === "stopping").map((worker) => worker.id),
   );
   return active.map((row) => ({
     ...row,
     status:
-      ticket.status === "stopping" || stopping.has(row.run)
+      ticket.status === "stopping" || stopping.has(row.workerId)
         ? ("stopping" as const)
         : ("running" as const),
   }));
 }
 
-export function workerDisplayName(worker: Pick<TicketWorker, "conversationId" | "title">) {
-  return `Worker-${worker.conversationId} · ${worker.title}`;
+export function workerDisplayName(
+  worker: Pick<TicketWorker, "id" | "title"> | TicketWorkerProgress,
+) {
+  return `${"workerId" in worker ? worker.workerId : worker.id} · ${worker.title}`;
 }

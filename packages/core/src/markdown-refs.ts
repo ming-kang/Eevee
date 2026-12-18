@@ -1,4 +1,4 @@
-import { type EeveeRef, parseEeveeRef } from "@eevee/protocol";
+import { type EeveeRef, parseEeveeRef, TicketId, ticketMentions } from "@eevee/protocol";
 import { Marked } from "marked";
 
 const markdown = new Marked({ gfm: true });
@@ -28,15 +28,23 @@ export function extractMarkdownRefs(
   role: "assistant" | "user" = "assistant",
 ): EeveeRef[] {
   const user = role === "user";
-  if (!source.includes("eevee:") && !(user && source.includes("<ticket "))) return [];
+  if (
+    !source.includes("eevee:") &&
+    !source.includes("@t-") &&
+    !(user && source.includes("<ticket "))
+  )
+    return [];
   const lexer = user ? userMarkdown : markdown;
   const refs: EeveeRef[] = [];
   lexer.walkTokens(lexer.lexer(source), (token) => {
-    if (token.type === "userReference" && token.ticketId) {
+    if (token.type === "userReference" && TicketId.is(token.ticketId)) {
       refs.push({ kind: "ticket", ticketId: token.ticketId });
+    } else if (token.type === "text" && !token.tokens) {
+      for (const { ticketId } of ticketMentions(token.text))
+        refs.push({ kind: "ticket", ticketId });
     } else if (token.type === "link" || token.type === "image") {
-      // Marked otherwise walks image alt text as if it contained active links.
-      if (token.type === "image") token.tokens = [];
+      // A label like @t-1 may refer to a different project in the link destination.
+      token.tokens = [];
       const ref = parseEeveeRef(token.href);
       if (ref && (token.type === "link" || ref.kind === "file")) refs.push(ref);
     }

@@ -19,8 +19,10 @@ import {
   Validator,
 } from "@earendil-works/pi-schema";
 
-export const PROTOCOL_VERSION = 1;
-export const API_PREFIX = "/api" as const;
+export * from "../ids.ts";
+
+export const PROTOCOL_VERSION = 2;
+export const API_PREFIX = `/api/v${PROTOCOL_VERSION}` as const;
 
 export const ActorSchema = oneOf(["user", "router"]);
 export type Actor = Static<typeof ActorSchema>;
@@ -36,12 +38,6 @@ export const WorkerTitleSchema = str({
 export const WORKER_HISTORIES = ["own", "ticket"] as const;
 export const WorkerHistorySchema = oneOf(WORKER_HISTORIES);
 
-export const ProjectIdSchema = str({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" });
-export type ProjectId = Static<typeof ProjectIdSchema>;
-
-export const TicketIdSchema = str({ pattern: "^tk-[a-z0-9]{8}$" });
-export type TicketId = Static<typeof TicketIdSchema>;
-
 export const EntryRefSchema = obj({
   conversationId: int({ minimum: 1 }),
   entryId: int({ minimum: 1 }),
@@ -51,9 +47,6 @@ const RevisionSchema = int({ minimum: 1 });
 
 export const DeleteRequestSchema = obj({ expectedRevision: opt(RevisionSchema) });
 export type DeleteRequest = Static<typeof DeleteRequestSchema>;
-
-export const QuestionIdSchema = str({ pattern: "^q-[1-9][0-9]*$" });
-export type QuestionId = Static<typeof QuestionIdSchema>;
 
 export const RouterQuestionStatusSchema = oneOf(["pending", "answered", "withdrawn"]);
 
@@ -196,7 +189,7 @@ export type RunFailureSummary = Static<typeof RunFailureSummarySchema>;
 
 export const HealthResponseSchema = obj({
   ok: lit(true),
-  protocolVersion: int({ minimum: 1 }),
+  protocolVersion: lit(PROTOCOL_VERSION),
   engineVersion: str({ minLength: 1 }),
   pid: opt(int({ minimum: 1 })),
 });

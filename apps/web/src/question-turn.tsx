@@ -1,4 +1,4 @@
-import type { RouterQuestion } from "@eevee/protocol";
+import type { ProjectId, QuestionId, RouterQuestion } from "@eevee/protocol";
 import { Check, ChevronRight, Minus } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useI18n } from "./i18n.tsx";
@@ -26,10 +26,10 @@ import { ErrorLine } from "./ui.tsx";
 export function useQuestionRows(
   rows: { prefix: readonly TranscriptItem[]; tail: readonly TranscriptItem[] },
   questions?: readonly RouterQuestion[],
-  selected?: { id: string },
+  selected?: { id: QuestionId },
   chat = false,
   canLoadEarlier = false,
-  ensureQuestion?: (id: string, opts?: { readonly force?: boolean }) => void,
+  ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void,
 ) {
   const index = useMemo(() => new Map(questions?.map((item) => [item.id, item])), [questions]);
   const neededIds = useMemo(
@@ -200,7 +200,7 @@ export const QuestionTurn = memo(function QuestionTurn({
   loadState,
   onRetry,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   row: QuestionRow;
   reveal?: TranscriptTarget;
   flashing: boolean;

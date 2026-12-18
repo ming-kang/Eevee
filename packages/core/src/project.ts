@@ -29,6 +29,7 @@ import type {
 } from "@eevee/agent";
 import type {
   AnswerQuestionRequest,
+  BackgroundTaskId,
   CompactConversationResponse,
   DeleteRequest,
   EditTodayRequest,
@@ -48,6 +49,7 @@ import type {
   TicketAcceptancesQuery,
   TicketAcceptancesResponse,
   TicketEventsResponse,
+  TicketId,
   TicketMentionsQuery,
   TicketMentionsResponse,
   TicketResult,
@@ -57,6 +59,7 @@ import type {
   TodaySearchMatch,
   TodaySummary,
   TodayTodoState,
+  WorkerId,
 } from "@eevee/protocol";
 import { type RouterSubmissionReceipt, readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -88,6 +91,7 @@ import {
 import { listTicketMentions } from "./ticket-mentions.ts";
 import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
 import { listTicketAcceptances, listTicketResults, readTicketResult } from "./ticket-results.ts";
+import { workerTicketId } from "./ticket-store.ts";
 import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./today-ops.ts";
 import type { DailyUsageBucket, TicketUsageTotals } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
@@ -104,11 +108,13 @@ type ProjectContextDirs = {
 
 export type OpenProjectDeps = {
   readonly projectId: ProjectId;
+  readonly allowSessionCreation?: boolean;
+  readonly onSessionVerified?: () => void | Promise<void>;
   readonly config: ProjectConfigSource;
   readonly models: () => Models;
   readonly mcp?: McpToolSource;
   readonly taskManager?: TaskManager;
-  readonly taskLogPath?: (conversationId: ConversationId, taskId: string) => string;
+  readonly taskLogPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
   readonly assertReady?: AssertReadyFn;
   readonly contextDirs?: ProjectContextDirs;
   readonly openMemoryIndex?: () => MemoryIndex;
@@ -165,48 +171,49 @@ type ProjectTodayHandle = {
 
 type ProjectTicketsHandle = {
   list(context?: Context): Promise<Ticket[]>;
-  get(ticketId: string, context?: Context): Promise<Ticket>;
+  get(ticketId: TicketId, context?: Context): Promise<Ticket>;
   results(
-    ticketId: string,
+    ticketId: TicketId,
     options?: TicketResultsQuery,
     context?: Context,
   ): Promise<TicketResultsResponse>;
   acceptances(
-    ticketId: string,
+    ticketId: TicketId,
     options?: TicketAcceptancesQuery,
     context?: Context,
   ): Promise<TicketAcceptancesResponse>;
   mentions(
-    ticketId: string,
+    ticketId: TicketId,
     options?: TicketMentionsQuery,
     context?: Context,
   ): Promise<TicketMentionsResponse>;
-  result(ticketId: string, run: number, context?: Context): Promise<TicketResult>;
-  stop(ticketId: string, input: StopTicketRequest, context?: Context): Promise<Ticket>;
-  delete(ticketId: string, context?: Context, input?: DeleteRequest): Promise<string>;
-  markSeen(ticketId: string, context?: Context): Promise<Ticket>;
+  workerTicket(workerId: WorkerId, context?: Context): Promise<TicketId>;
+  result(ticketId: TicketId, workerId: WorkerId, context?: Context): Promise<TicketResult>;
+  stop(ticketId: TicketId, input: StopTicketRequest, context?: Context): Promise<Ticket>;
+  delete(ticketId: TicketId, context?: Context, input?: DeleteRequest): Promise<TicketId>;
+  markSeen(ticketId: TicketId, context?: Context): Promise<Ticket>;
   events(
-    ticketId: string,
+    ticketId: TicketId,
     options?: { readonly before?: number; readonly limit?: number },
     context?: Context,
   ): Promise<TicketEventsResponse>;
   entries(
-    ticketId: string,
-    conversationId: number,
+    ticketId: TicketId,
+    workerId: WorkerId,
     query: Omit<EntryQuery, "conversationId">,
     limit: number,
     cursor?: Cursor,
     context?: Context,
   ): Promise<Page<EntryRecord, Cursor>>;
   watch(
-    ticketId: string,
-    conversationId: number,
+    ticketId: TicketId,
+    workerId: WorkerId,
     context?: Context,
     window?: ConversationWindow,
   ): Promise<ConversationWatch>;
   observe(
-    ticketId: string,
-    conversationId: number,
+    ticketId: TicketId,
+    workerId: WorkerId,
     observer: Observer<ConversationView>,
     context?: Context,
     window?: ConversationWindow,
@@ -225,17 +232,21 @@ type ProjectTasksHandle = {
   ): Promise<readonly ProjectTaskItem[]>;
   read(
     owner: TaskOwner,
-    taskId: string,
+    taskId: BackgroundTaskId,
     options?: OutputReadOptions,
     context?: Context,
   ): Promise<{ readonly task: BackgroundTaskRecord; readonly output: OutputSlice }>;
   subscribeStream(
     owner: TaskOwner,
-    taskId: string,
+    taskId: BackgroundTaskId,
     options?: OutputReadOptions,
     context?: Context,
   ): Promise<TaskStream>;
-  kill(owner: TaskOwner, taskId: string, context?: Context): Promise<BackgroundTaskRecord>;
+  kill(
+    owner: TaskOwner,
+    taskId: BackgroundTaskId,
+    context?: Context,
+  ): Promise<BackgroundTaskRecord>;
 };
 
 type ProjectQuestionsHandle = {
@@ -243,7 +254,7 @@ type ProjectQuestionsHandle = {
   list(context?: Context): Promise<RouterQuestion[]>;
   create(input: CreateRouterQuestionInput, context?: Context): Promise<RouterQuestion>;
   answer(
-    questionId: QuestionId | string,
+    questionId: QuestionId,
     input: AnswerQuestionRequest,
     context?: Context,
   ): Promise<RouterQuestion>;
@@ -335,8 +346,11 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     acceptances: (id, options = {}, context = BACKGROUND_CONTEXT) =>
       listTicketAcceptances(harness, id, options, context),
     mentions: (id, options = {}, context = BACKGROUND_CONTEXT) =>
-      listTicketMentions(harness, root, id, options, context),
-    result: (id, run, context = BACKGROUND_CONTEXT) => readTicketResult(harness, id, run, context),
+      listTicketMentions(harness, root, deps.projectId, id, options, context),
+    workerTicket: (workerId, context = BACKGROUND_CONTEXT) =>
+      workerTicketId(harness, workerId, context),
+    result: (id, workerId, context = BACKGROUND_CONTEXT) =>
+      readTicketResult(harness, id, workerId, context),
     stop: (id, input, context = BACKGROUND_CONTEXT) => runtime.stopTicket(id, input, context),
     delete: (ticketId, context = BACKGROUND_CONTEXT, input) =>
       deleteTicket(harness, ticketId, context, input),
@@ -344,24 +358,17 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       markTicketSeen(harness, ticketId, context),
     events: (ticketId, options = {}, context = BACKGROUND_CONTEXT) =>
       readTicketEvents(harness, ticketId, options, context),
-    entries: async (ticketId, conversationId, query, limit, cursor, context = BACKGROUND_CONTEXT) =>
-      (await runtime.resolveTicketConversation(ticketId, conversationId, context)).entries(
+    entries: async (ticketId, workerId, query, limit, cursor, context = BACKGROUND_CONTEXT) =>
+      (await runtime.resolveTicketConversation(ticketId, workerId, context)).entries(
         query,
         limit,
         cursor,
         context,
       ),
-    watch: async (ticketId, conversationId, context = BACKGROUND_CONTEXT, window) =>
-      (await runtime.resolveTicketConversation(ticketId, conversationId, context)).watch(
-        context,
-        window,
-      ),
-    observe: async (ticketId, conversationId, observer, context = BACKGROUND_CONTEXT, window) => {
-      const conversation = await runtime.resolveTicketConversation(
-        ticketId,
-        conversationId,
-        context,
-      );
+    watch: async (ticketId, workerId, context = BACKGROUND_CONTEXT, window) =>
+      (await runtime.resolveTicketConversation(ticketId, workerId, context)).watch(context, window),
+    observe: async (ticketId, workerId, observer, context = BACKGROUND_CONTEXT, window) => {
+      const conversation = await runtime.resolveTicketConversation(ticketId, workerId, context);
       return harness.observeConversation(conversation.id, observer, context, window);
     },
   };

@@ -6,7 +6,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import { parseNoticeData, validateWithSchema } from "@eevee/protocol";
+import { parseNoticeData, TicketId, validateWithSchema } from "@eevee/protocol";
 import { createAskUserTool } from "../src/extensions/ask-user.ts";
 import {
   fauxResponses,
@@ -18,7 +18,7 @@ import {
 
 test("Router today and ticket tools validate parameters and execute end-to-end", async () => {
   let step = 0;
-  let createdTicketId = "";
+  let createdTicketId = TicketId.from(1);
   let noteId = "";
   let revision = -1;
 
@@ -31,16 +31,17 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       if (message.role !== "toolResult" || message.isError) continue;
       const text = messageText(message);
       if (message.toolName === "ticket") {
-        createdTicketId = /^Created draft (tk-\w+) \|/.exec(text)?.[1] ?? createdTicketId;
+        const created = /^Created draft (t-\d+) \|/.exec(text)?.[1];
+        if (created !== undefined) createdTicketId = TicketId.parse(created);
       }
       if (message.toolName === "today") {
-        noteId = /^Added (n-\w+)/.exec(text)?.[1] ?? noteId;
-        const added = /^Added n-\w+ on \S+ \(revision (\d+)\)/.exec(text)?.[1];
+        noteId = /^Added (n-\d+)/.exec(text)?.[1] ?? noteId;
+        const added = /^Added n-\d+ on \S+ \(revision (\d+)\)/.exec(text)?.[1];
         if (added !== undefined) revision = Number(added);
       }
     }
     if (last?.role === "user" && messageText(last).includes("worker-complete")) {
-      const worker = /^Started Worker (\d+)/m.exec(
+      const worker = /Started Worker (w-\d+)/.exec(
         context.messages
           .filter((message) => message.role === "toolResult" && message.toolName === "worker")
           .map(messageText)
@@ -50,7 +51,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
         [
           fauxToolCall("worker", {
             action: "send",
-            id: Number(worker),
+            workerId: worker ?? "",
             message: "too late",
           }),
         ],
@@ -62,12 +63,13 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       last.toolName === "worker" &&
       messageText(last).includes("message was not sent")
     ) {
+      const worker = /Worker (w-\d+) already submitted/.exec(messageText(last))?.[1];
       return fauxAssistantMessage(
         [
           fauxToolCall("report", {
             action: "reject",
             ticketId: createdTicketId,
-            reportId: "R-00001",
+            workerId: worker ?? "",
             description: "Still needs Safari verification",
           }),
         ],
@@ -116,7 +118,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
               ticketId: createdTicketId,
               title: "Audit",
               prompt: "ambiguous",
-              id: 2,
+              workerId: "w-2",
               message: "ambiguous",
             }),
           ],
@@ -140,7 +142,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
             fauxToolCall("today", { action: "search", query: "plan" }),
             fauxToolCall("today", { action: "search", todo: "none" }),
             fauxToolCall("ticket", { action: "list" }),
-            fauxToolCall("ticket", { action: "read", ticketId: "bad-id" }),
+            fauxToolCall("ticket", { action: "read", ticketId: TicketId.from(999) }),
             fauxToolCall("ticket", { action: "read", ticketId: createdTicketId }),
           ],
           { stopReason: "toolUse" },
@@ -191,7 +193,12 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     assert.equal(tickets[0]?.title, "Audit");
     assert.equal(tickets[0]?.profile, undefined);
     assert.equal(tickets[0]?.status, "review");
-    assert.equal((await project.tickets.result(createdTicketId, 1)).text, "worker-complete");
+    const worker = tickets[0]?.workers[0];
+    assert.ok(worker);
+    assert.equal(
+      (await project.tickets.result(createdTicketId, worker.id)).text,
+      "worker-complete",
+    );
 
     const hasResult = (name: string, isError: boolean, text: string) =>
       assert.ok(
@@ -221,14 +228,12 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     hasResult("ticket", true, `Recent tickets: ${createdTicketId}`);
     hasResult("ticket", false, "Private ticket body");
 
-    const worker = tickets[0]?.workers[0];
-    assert.ok(worker);
     assert.equal(tickets[0]?.workers.length, 1);
-    hasResult("worker", false, `Started Worker ${worker.conversationId}`);
-    hasResult("worker", false, "already submitted R-00001");
+    hasResult("worker", false, `Started Worker ${worker.id}`);
+    hasResult("worker", false, `already submitted eevee:${worker.id}/report`);
     hasResult("worker", false, "message was not sent");
     hasResult("report", false, "as rejected");
-    const reviewed = await project.tickets.result(createdTicketId, worker.n);
+    const reviewed = await project.tickets.result(createdTicketId, worker.id);
     assert.equal(reviewed.accepted, false);
     assert.equal(reviewed.description, "Still needs Safari verification");
   } finally {
@@ -265,13 +270,14 @@ test("Today adds outlines and only edits or removes identified nodes", async (t)
   const invalid: (typeof next)[] = [
     { action: "edit", text: "Ambiguous" },
     { action: "edit", nodeId: plan.id },
+    { action: "edit", nodeId: plan.id, after: "n-01" },
     { action: "add", nodeId: plan.id, text: "Overwrite" },
     { action: "remove" },
     { action: "remove", nodeId: ship.id, text: "Something else" },
     { action: "remove", nodeId: plan.id, expectedRevision: 0 },
   ];
   for (const args of invalid) assert.deepEqual(await act(args, true), page);
-  const reordered = await act({ action: "edit", nodeId: verify.id, after: "", todo: "done" });
+  const reordered = await act({ action: "edit", nodeId: verify.id, after: "first", todo: "done" });
   assert.equal(reordered.nodes[1]?.id, verify.id);
   assert.equal(reordered.nodes[1]?.todo, "done");
   const lifted = await act({

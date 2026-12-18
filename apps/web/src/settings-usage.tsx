@@ -1,4 +1,4 @@
-import type { DailyUsageBucket, ProjectSummary } from "@eevee/protocol";
+import type { DailyUsageBucket, ProjectId, ProjectSummary } from "@eevee/protocol";
 import { useCallback, useMemo, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
@@ -69,7 +69,7 @@ function DailyUsageChart({ daily }: { daily: DailyUsageBucket[] }) {
   );
 }
 
-function ProjectUsage({ projectId }: { projectId: string }) {
+function ProjectUsage({ projectId }: { projectId: ProjectId }) {
   const { t, locale } = useI18n();
   const loadSummary = useCallback(
     (signal: AbortSignal) => api.getProjectUsage(projectId, signal),
@@ -136,11 +136,11 @@ export function UsageTab({
   activeProjectId,
 }: {
   projects: ProjectSummary[];
-  activeProjectId?: string;
+  activeProjectId?: ProjectId;
 }) {
   const { t } = useI18n();
-  const [selected, setSelected] = useState(activeProjectId ?? "");
-  const projectId = projects.some(({ id }) => id === selected) ? selected : "";
+  const [selected, setSelected] = useState(activeProjectId);
+  const projectId = projects.find(({ id }) => id === selected)?.id ?? "";
   if (!projects.length) return <Empty>{t("No projects yet.")}</Empty>;
   return (
     <div className="grid gap-4">
@@ -149,7 +149,7 @@ export function UsageTab({
           ariaLabel={t("Select project")}
           value={projectId}
           options={projects.map(({ id, title }) => ({ value: id, label: title }))}
-          onChange={setSelected}
+          onChange={(value) => setSelected(projects.find(({ id }) => id === value)?.id)}
           placeholder={t("Select project")}
         />
       </div>

@@ -1,4 +1,4 @@
-import type { QuoteAnchor } from "@eevee/protocol";
+import { MAX_SERIAL, type QuoteAnchor, WorkerId } from "@eevee/protocol";
 
 export {
   type Annotation,
@@ -30,12 +30,16 @@ export type Quote = (text: string, source?: QuoteAnchor, point?: { x: number; y:
 export function quoteAnchorLabel(anchor: QuoteAnchor) {
   if (anchor.kind === "ticket")
     return `${anchor.title} · v${anchor.specVersion}${anchor.todoId ? ` · ${anchor.todoId}` : ""}`;
-  if (anchor.kind === "delivery") return `${anchor.ticketId} · #${anchor.revision}`;
-  if (anchor.kind === "report")
-    return `${anchor.ticketId} · R-${String(anchor.run).padStart(5, "0")}`;
+  if (anchor.kind === "delivery")
+    return `${anchor.ticketId} · #${anchor.revision}${anchor.item ? ` · ${anchor.item}` : ""}`;
+  if (anchor.kind === "report") return `${anchor.ticketId} · ${anchor.workerId}/report`;
   if (anchor.kind === "today") return `Today · ${anchor.date}`;
-  if (anchor.kind === "message")
-    return `${anchor.ticketId ? `Worker-${anchor.conversationId}` : "Router"} · ${anchor.key}`;
+  if (anchor.kind === "message") {
+    if (!anchor.ticketId) return `Router · ${anchor.key}`;
+    const worker =
+      anchor.conversationId <= MAX_SERIAL ? WorkerId.from(anchor.conversationId) : anchor.ticketId;
+    return `${worker} · ${anchor.key}`;
+  }
   if (anchor.kind === "note")
     return `@note-${anchor.id.replace(/^note-/, "")}${anchor.title ? ` · ${anchor.title}` : ""}`;
   const revision = anchor.revision ? ` (${anchor.revision})` : "";

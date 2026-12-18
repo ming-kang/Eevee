@@ -8,12 +8,12 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
-  type ConversationId,
   type EntryRecord,
   type HarnessSettings,
   UsageDoc,
 } from "@earendil-works/pi-durable";
 import { CompactionUsageDoc, DailyUsageDoc } from "../src/docs.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import { projectDailyUsage } from "../src/usage.ts";
 import {
   compactTicketWorker,
@@ -85,7 +85,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     );
 
     const workerConversation = await fixture.project.harness.conversation(
-      started.conversationId as ConversationId,
+      workerConversationId(started.workerId),
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConversation !== undefined);
@@ -107,7 +107,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
       ticketTotals.totalTokens,
     );
 
-    const compacted = await compactTicketWorker(fixture.project, started.conversationId);
+    const compacted = await compactTicketWorker(fixture.project, started.workerId);
     assert.equal(compacted, true);
     await workerConversation.waitForIdle(BACKGROUND_CONTEXT);
 
@@ -175,7 +175,7 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
       title: "Usage ticket",
       prompt: "Usage ticket",
     });
-    const workerConvId = started.conversationId as ConversationId;
+    const workerConvId = workerConversationId(started.workerId);
 
     await fixture.project.harness.commit(async (tx) => {
       await tx.appendEntry(AssistantEntry, fixture.project.root.id, {
@@ -321,10 +321,10 @@ test("one Ticket aggregates usage from every Worker without double counting dail
     assert.ok(beforeTotals !== undefined);
     const beforeReport = await p.usageReport();
     await p.harness.commit(async (tx) => {
-      const aDoc = await tx.doc(UsageDoc, a.conversationId as ConversationId);
+      const aDoc = await tx.doc(UsageDoc, workerConversationId(a.workerId));
       aDoc.models["test/worker-a"] = ledgerUsage(10, 4, 1);
       aDoc.tools["worker-a"] = ledgerUsage(2, 1, 2);
-      const bDoc = await tx.doc(UsageDoc, b.conversationId as ConversationId);
+      const bDoc = await tx.doc(UsageDoc, workerConversationId(b.workerId));
       bDoc.models["test/worker-b"] = ledgerUsage(20, 6, 4);
       bDoc.tools["worker-b"] = ledgerUsage(5, 3, 8);
     }, BACKGROUND_CONTEXT);
@@ -349,12 +349,12 @@ test("one Ticket aggregates usage from every Worker without double counting dail
 
     const timestamp = Date.UTC(2026, 4, 15, 12);
     await p.harness.commit(async (tx) => {
-      for (const [conversationId, text, input, output, cost] of [
-        [a.conversationId, "A usage 1", 100, 10, 1],
-        [a.conversationId, "A usage 2", 1, 1, 0],
-        [b.conversationId, "B usage", 200, 20, 2],
+      for (const [workerId, text, input, output, cost] of [
+        [a.workerId, "A usage 1", 100, 10, 1],
+        [a.workerId, "A usage 2", 1, 1, 0],
+        [b.workerId, "B usage", 200, 20, 2],
       ] as const) {
-        await tx.appendEntry(AssistantEntry, conversationId as ConversationId, {
+        await tx.appendEntry(AssistantEntry, workerConversationId(workerId), {
           model: [
             {
               ...fauxAssistantMessage(text, { timestamp }),
@@ -397,7 +397,7 @@ test("deleting a Ticket before reading usage retains each Worker's UTC day and c
         [first, 10, 200],
         [second, 11, 400],
       ] as const) {
-        const id = worker.conversationId as ConversationId;
+        const id = workerConversationId(worker.workerId);
         const cost = input / 100;
         const usage = {
           input,

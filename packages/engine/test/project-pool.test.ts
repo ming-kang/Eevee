@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { ProjectId } from "@eevee/protocol";
 import { dataDirLayout, ENGINE_STATE_FILE, projectPaths, resolveDataDir } from "../src/data-dir.ts";
 import { Engine } from "../src/engine.ts";
 import { EngineError } from "../src/engine-error.ts";
@@ -56,6 +57,49 @@ test("reusing a title never revives an old URL or cursor", async () => {
     assert.notEqual(first.id, second.id);
     await assert.rejects(engine.openProject(first.id), isNotFound);
     assert.equal(engine.snapshotAllSummaries()[first.id], undefined);
+  });
+});
+
+test("the first Pi commit can fail and retry without arming recovery", async (t) => {
+  let fail = true;
+  const { engine, id } = await openIdleEngine(t, {
+    projectIdleMs: 0,
+    openProjectStorage: async (path) => {
+      const storage = await openNodeSqliteStorage(path);
+      if (fail) {
+        storage.commit = async () => {
+          throw new Error("first commit failed");
+        };
+      }
+      return storage;
+    },
+  });
+  await assert.rejects(engine.openProject(id), /first commit failed/);
+  assert.equal(engine.store.sessionInitialized(id), false);
+  assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
+  fail = false;
+  await engine.openProject(id);
+  assert.equal(engine.store.sessionInitialized(id), true);
+  assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
+});
+
+test("a committed namespace survives failure to mark the session initialized", async () => {
+  await withEngine(async (engine, workspace) => {
+    const { id } = await engine.projects.create({ workspaces: [workspace] });
+    using db = new DatabaseSync(engine.layout.engineDb);
+    db.exec(
+      "CREATE TRIGGER fail_init BEFORE UPDATE OF session_initialized ON projects BEGIN SELECT RAISE(ABORT, 'init failed'); END",
+    );
+    await assert.rejects(engine.openProject(id), /init failed/);
+    assert.equal(engine.isProjectOpen(id), false);
+    assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
+    db.exec("DROP TRIGGER fail_init");
+    const handle = await engine.openProject(id);
+    assert.equal(
+      db.prepare("SELECT session_initialized FROM projects").get()?.session_initialized,
+      1,
+    );
+    assert.equal((await handle.router.work.create({ title: "First" })).id, "t-1");
   });
 });
 
@@ -110,7 +154,7 @@ for (const phase of ["marked", "renamed"] as const) {
     let oldId: string;
     try {
       const project = await engine.projects.create(input);
-      assert.match(project.id, /^p_[a-f0-9-]+$/);
+      assert.ok(ProjectId.is(project.id));
       oldId = project.id;
       const oldPaths = projectPaths(layout, project.id);
       assert.equal(await readFile(join(oldPaths.dir, ".owner"), "utf8"), project.id);
@@ -151,6 +195,7 @@ test("opening a project refuses a directory with a mismatched owner", async () =
     const paths = projectPaths(layout, project.id);
     await writeFile(join(paths.dir, ".owner"), "another-project");
     await assert.rejects(engine.openProject(project.id), /storage ownership mismatch/);
+    await assert.rejects(engine.projects.delete(project.id), /storage ownership mismatch/);
     assert.equal(await readFile(join(paths.dir, ".owner"), "utf8"), "another-project");
     await assert.rejects(readFile(paths.sessionDb), { code: "ENOENT" });
   });
@@ -162,15 +207,19 @@ test("unreadable project documents are isolated from listing, recovery and readi
   const layout = dataDirLayout(dir);
   const seed = await Engine.open({ dataDir: dir, userHomeDir: null });
   const healthy = await seed.projects.create({ title: "Healthy", workspaces: [dir] });
+  const corrupt = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
+  const invalid = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d480");
+  const newer = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d481");
   await seed.close();
   {
     using db = new DatabaseSync(layout.engineDb);
     const insert = db.prepare(
       "INSERT INTO projects (id, doc_json, created_at, updated_at, activity_json) VALUES (?, ?, 1, 1, '{}')",
     );
-    insert.run("corrupt", "{");
-    insert.run("invalid", '{"title":42}');
-    insert.run("newer", JSON.stringify({ v: 2, title: "Newer", workspaces: [dir] }));
+    insert.run(corrupt, "{");
+    insert.run(invalid, '{"title":42}');
+    insert.run(newer, JSON.stringify({ v: 2, title: "Newer", workspaces: [dir] }));
+    insert.run("p_old", JSON.stringify({ title: "Legacy", workspaces: [dir] }));
   }
   const models = createModels();
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
@@ -182,12 +231,12 @@ test("unreadable project documents are isolated from listing, recovery and readi
     defaultModelSlots: { router: { provider: faux.provider.id, modelId: "faux-1" } },
   });
   try {
-    assert.throws(() => engine.projects.get("corrupt"), isNotFound);
+    assert.throws(() => engine.projects.get(corrupt), isNotFound);
     assert.deepEqual(engine.projects.list(), [healthy]);
     await engine.recoverProjects();
     assert.deepEqual(await engine.ready(), { ready: true, issues: [] });
     assert.deepEqual(await engine.projects.listTickets(healthy.id), { tickets: [] });
-    await assert.rejects(engine.openProject("newer"), isNotFound);
+    await assert.rejects(engine.openProject(newer), isNotFound);
   } finally {
     await engine.close();
   }
@@ -206,9 +255,13 @@ test("resolveDataDir honors EEVEE_HOME and builds Pi-aligned layout paths", () =
   assert.equal(layout.stateFile, join(root, ENGINE_STATE_FILE));
   assert.equal(layout.engineStopFile, join(root, "engine.stop"));
 
-  const project = projectPaths(layout, "demo");
-  assert.equal(project.sessionDb, join(root, "projects", "demo", "session.sqlite"));
-  assert.equal(project.logsDir, join(root, "projects", "demo", "logs"));
+  const id = "p-f47ac10b-58cc-4372-a567-0e02b2c3d479";
+  for (const invalid of ["demo", id.toUpperCase(), id.replace("p-", "p_"), "../demo"]) {
+    assert.throws(() => projectPaths(layout, invalid));
+  }
+  const project = projectPaths(layout, id);
+  assert.equal(project.sessionDb, join(root, "projects", id, "session.sqlite"));
+  assert.equal(project.logsDir, join(root, "projects", id, "logs"));
 });
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

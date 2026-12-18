@@ -1,16 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  BackgroundTaskId,
+  type BackgroundTaskRecord,
   type EeveeEvent,
-  type EeveeEventOf,
+  EeveeEventSchema,
   type ProjectChange,
   type ProjectHistoryPage,
   type ProjectState,
+  QuestionId,
   type RouterQuestion,
   summarizeTicket,
   type Ticket,
   type TicketEventsResponse,
+  TicketId,
   type TicketSummary,
+  TodoId,
+  validateWithSchema,
+  WorkerId,
 } from "@eevee/protocol";
 import { workerStatusLabel } from "./board.ts";
 import { type Translate, translate } from "./i18n-core.ts";
@@ -40,6 +47,7 @@ import {
   timelineItemTarget,
 } from "./project-events-core.ts";
 import { resolveSource } from "./source-resolver.ts";
+import { projectA } from "./test-projects.ts";
 import { ticketUsageStale } from "./ticket-usage-core.ts";
 import {
   appendTaskOutput,
@@ -53,15 +61,15 @@ import {
   updateTaskList,
 } from "./worker-tasks-core.ts";
 
-const TICKET = "tk-0a1b2c3d";
-const OTHER_TICKET = "tk-9f8e7d6c";
+const TICKET = TicketId.from(1);
+const OTHER_TICKET = TicketId.from(2);
 const baseTicket: TicketSummary = {
   id: TICKET,
   specVersion: 1,
   title: "Fix login",
   todos: [],
   status: "running",
-  run: { n: 1 },
+  lastDispatch: { dispatchNo: 1, workerId: WorkerId.from(11) },
   activeTasks: 0,
   failedTasks: 0,
   createdAt: 1,
@@ -69,7 +77,7 @@ const baseTicket: TicketSummary = {
   revision: 1,
 };
 const base: ProjectState = {
-  projectId: "demo",
+  projectId: projectA,
   seq: 4,
   router: { activity: "idle" },
   counts: {
@@ -101,10 +109,13 @@ const emptyChange = (
   ...partial,
 });
 
-const event = (seq: number, partial: Record<string, unknown>): EeveeEvent =>
-  ({ v: 1, seq, at: seq * 1000, ...partial }) as EeveeEvent;
+const event = (seq: number, partial: Record<string, unknown>): EeveeEvent => {
+  const result = validateWithSchema(EeveeEventSchema, { v: 1, seq, at: seq * 1000, ...partial });
+  assert.ok(result.ok);
+  return result.value;
+};
 const tev = (seq: number, type: string, data: unknown, run = 1) =>
-  event(seq, { type, ticketId: TICKET, run, data });
+  event(seq, { type, ticketId: TICKET, dispatchNo: run, workerId: WorkerId.from(run * 11), data });
 const en: Translate = (key, params) => translate("en", key, params);
 
 test("folds snapshots and contiguous project changes, skips stale patches, and reports gaps", () => {
@@ -116,7 +127,7 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
     ...baseTicket,
     specVersion: 2,
     title: "New login",
-    run: { n: 2 },
+    lastDispatch: { dispatchNo: 2, workerId: WorkerId.from(22) },
     activeTasks: 1,
     revision: 2,
     updatedAt: 5000,
@@ -131,7 +142,7 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
   assert.equal(step.state?.seq, 7);
   assert.equal(step.state?.tickets[0]?.specVersion, 2);
   assert.equal(step.state?.tickets[0]?.title, "New login");
-  assert.equal(step.state?.tickets[0]?.run?.n, 2);
+  assert.equal(step.state?.tickets[0]?.lastDispatch?.dispatchNo, 2);
   assert.equal(step.state?.router.activity, "running");
   assert.deepEqual(step.signal, { type: "change", change });
 
@@ -240,7 +251,7 @@ test("task, usage, and timeline invalidation follow specific ProjectChange field
   } as const;
 
   const routerOwner = { kind: "router" } as const;
-  const workerOwner = { kind: "ticket", ticketId: TICKET, conversationId: 11 } as const;
+  const workerOwner = { kind: "ticket", ticketId: TICKET, workerId: WorkerId.from(11) } as const;
 
   assert.equal(taskListStale(snapshot, routerOwner), true);
   assert.equal(taskListStale(routerTasksChange, routerOwner), true);
@@ -367,20 +378,24 @@ test("timeline groups by run newest-first, merges progress/tasks, and dedupes by
     tev(2, "run.started", {}),
     tev(3, "progress.set", { text: "a" }),
     tev(4, "progress.set", { text: "b" }),
-    tev(5, "task.started", { taskId: "job-1", owner: "ticket", command: "npm test" }),
+    tev(5, "task.started", {
+      taskId: BackgroundTaskId.from(1),
+      owner: "ticket",
+      command: "npm test",
+    }),
     tev(6, "task.ended", {
-      taskId: "job-1",
+      taskId: BackgroundTaskId.from(1),
       owner: "ticket",
       status: "failed",
       exitCode: 1,
       durationMs: 900,
     }),
-    tev(7, "run.ended", { outcome: "failed", reason: "boom" }),
+    tev(7, "run.ended", { outcome: "failed", reason: "boom", durationMs: 50 }),
     tev(8, "run.started", {}, 2),
   ];
   const runs = buildTimeline(events);
   assert.deepEqual(
-    runs.map(({ run, failed }) => [run, failed]),
+    runs.map(({ dispatchNo, failed }) => [dispatchNo, failed]),
     [
       [2, false],
       [1, true],
@@ -403,7 +418,7 @@ test("timeline omits no-op Ticket status transitions and blank progress rows", (
   const dispatched = tev(5, "ticket.status", { from: "running", to: "running" }, 2);
   const started = tev(6, "run.started", {}, 2);
   const stopping = tev(7, "ticket.status", { from: "running", to: "running" }, 1);
-  const ended = tev(8, "run.ended", { outcome: "stopped" }, 1);
+  const ended = tev(8, "run.ended", { outcome: "stopped", durationMs: 50 }, 1);
   const timeline = buildTimeline([dispatched, started, stopping, ended]);
   assert.deepEqual(
     timeline.map((group) => group.items),
@@ -420,10 +435,12 @@ test("timeline omits no-op Ticket status transitions and blank progress rows", (
 });
 
 test("recent task strip filters and summarizes authoritative task records", () => {
-  const active = [{ id: "r1", command: "git fetch", status: "running", startedAt: 1000 }] as const;
+  const active = [
+    { id: BackgroundTaskId.from(1), command: "git fetch", status: "running", startedAt: 1000 },
+  ] as const;
   const finished = [
     {
-      id: "r1",
+      id: BackgroundTaskId.from(1),
       command: "git fetch",
       status: "completed",
       startedAt: 1000,
@@ -434,16 +451,21 @@ test("recent task strip filters and summarizes authoritative task records", () =
   assert.deepEqual(recentTasks(finished, 3000), finished);
   assert.deepEqual(recentTasks(finished, 3000 + RECENT_TASK_MS), []);
   assert.deepEqual(recentTasks(active, 3000 + RECENT_TASK_MS), active);
-  const running = { id: "run", command: "sleep 9", status: "running", startedAt: 1 } as const;
+  const running = {
+    id: BackgroundTaskId.from(2),
+    command: "sleep 9",
+    status: "running",
+    startedAt: 1,
+  } as const;
   const failed = {
-    id: "fail",
+    id: BackgroundTaskId.from(3),
     command: "npm test",
     status: "failed",
     startedAt: 2,
     endedAt: 4,
   } as const;
   const done = {
-    id: "done",
+    id: BackgroundTaskId.from(4),
     command: "ls",
     status: "completed",
     startedAt: 3,
@@ -451,7 +473,7 @@ test("recent task strip filters and summarizes authoritative task records", () =
   } as const;
   assert.deepEqual(
     recentTasks([done, running, failed], 1000).map(({ id }) => id),
-    ["run", "fail", "done"],
+    ["task-2", "task-3", "task-4"],
   );
   assert.deepEqual(stripSummary([running, failed]), { label: "{count} failed", count: 1 });
   assert.deepEqual(stripSummary([running, done]), { label: "{count} running", count: 1 });
@@ -460,8 +482,8 @@ test("recent task strip filters and summarizes authoritative task records", () =
 
 test("ticket detail merges current status and revision without reassigning Workers or acceptance", () => {
   const a: Ticket["workers"][number] = {
-    n: 1,
-    conversationId: 11,
+    dispatchNo: 1,
+    id: WorkerId.from(11),
     cwd: "/work",
     title: "A title",
     status: "review",
@@ -470,8 +492,8 @@ test("ticket detail merges current status and revision without reassigning Worke
     updatedAt: 1,
   };
   const b: Ticket["workers"][number] = {
-    n: 2,
-    conversationId: 22,
+    dispatchNo: 2,
+    id: WorkerId.from(22),
     cwd: "/work",
     title: "B title",
     status: "running",
@@ -488,7 +510,13 @@ test("ticket detail merges current status and revision without reassigning Worke
     revision: 3,
     activeTasks: 0,
     failedTasks: 1,
-    acceptance: { by: "router", at: 2, specVersion: 1, revision: 3, runs: [1] },
+    acceptance: {
+      by: "router",
+      at: 2,
+      specVersion: 1,
+      revision: 3,
+      reportWorkers: [WorkerId.from(11)],
+    },
     workers: [a, b],
     specVersion: 2,
     createdAt: 1,
@@ -517,7 +545,7 @@ test("ticket detail merges current status and revision without reassigning Worke
     detail.acceptance,
   );
   assert.equal(merged.workers, detail.workers);
-  const active = { conversationId: 22, run: 2, title: b.title, progress: "New" };
+  const active = { workerId: WorkerId.from(22), dispatchNo: 2, title: b.title, progress: "New" };
   const queued = mergeTicketDetail(
     { ...summary, workerProgress: [{ ...active, phase: "queued" }] },
     merged,
@@ -537,7 +565,7 @@ test("ticket detail merges current status and revision without reassigning Worke
 
 test("report description events describe timeline display rows", () => {
   const described = tev(9, "report.described", { description: "Kept input" }, 1);
-  described.conversationId = 11;
+  described.workerId = WorkerId.from(11);
   assert.equal(describeEvent(described, en), "Report described: Kept input");
   assert.equal(
     describeEvent(tev(10, "report.described", { description: "Verified", accepted: true }, 1), en),
@@ -559,57 +587,105 @@ test("short ages", () => {
 });
 
 test("worker tasks: timers, bounded tail, failed-first ordering, and refresh never un-ends", () => {
-  const task = { id: "task-1", command: "echo ok", startedAt: 1000, status: "running" } as const;
+  const task = {
+    id: BackgroundTaskId.from(6),
+    command: "echo ok",
+    startedAt: 1000,
+    status: "running",
+  } as const;
   assert.equal(isActiveTask(task), true);
   assert.equal(isActiveTask({ ...task, status: "cancelled" }), false);
   assert.equal(taskElapsed(task, 65_000), "01:04");
   assert.equal(taskElapsed({ ...task, status: "completed", endedAt: 1_300 }, 65_000), "00:00");
   assert.equal(appendTaskOutput("x".repeat(TASK_TAIL_LIMIT), "last").length, TASK_TAIL_LIMIT);
-  const make = (id: string, status: string, startedAt: number) =>
-    ({ id, command: id, status, startedAt }) as Parameters<typeof orderTasks>[0][number];
+  const make = (
+    command: string,
+    status: BackgroundTaskRecord["status"],
+    startedAt: number,
+  ): BackgroundTaskRecord => ({
+    id: BackgroundTaskId.from(startedAt + 1),
+    command,
+    status,
+    startedAt,
+  });
   assert.deepEqual(
     orderTasks([
       make("done", "completed", 1),
       make("running", "running", 2),
       make("timeout", "timed_out", 0),
-    ]).map(({ id }) => id),
+    ]).map(({ command }) => command),
     ["timeout", "running", "done"],
   );
   assert.equal(isFailedTask({ status: "interrupted" }), true);
-  const ended = { id: "a", command: "x", status: "completed", startedAt: 1, endedAt: 2 } as const;
-  const stale = { id: "a", command: "x", status: "running", startedAt: 1 } as const;
+  const ended = {
+    id: BackgroundTaskId.from(5),
+    command: "x",
+    status: "completed",
+    startedAt: 1,
+    endedAt: 2,
+  } as const;
+  const stale = {
+    id: BackgroundTaskId.from(5),
+    command: "x",
+    status: "running",
+    startedAt: 1,
+  } as const;
   assert.deepEqual(replaceTaskList([ended], [stale]), [ended]);
   assert.deepEqual(replaceTaskList([ended], []), []);
   assert.deepEqual(updateTaskList([ended], stale), [ended]);
-  const running = { id: "a", command: "x", status: "running", startedAt: 1 } as const;
+  const running = {
+    id: BackgroundTaskId.from(5),
+    command: "x",
+    status: "running",
+    startedAt: 1,
+  } as const;
   assert.deepEqual(updateTaskList([running], ended), [ended]);
+});
+
+test("an evicted task-1 update cannot change task-10", () => {
+  const visible = {
+    id: BackgroundTaskId.from(10),
+    command: "sleep",
+    status: "running" as const,
+    startedAt: 1,
+  };
+  const tasks = [visible];
+  assert.equal(
+    updateTaskList(tasks, { ...visible, id: BackgroundTaskId.from(1), status: "cancelled" }),
+    tasks,
+  );
 });
 
 test("timeline task and run targets retain their actual Worker identity", () => {
   const started = event(1, {
     type: "task.started",
     ticketId: TICKET,
-    run: 2,
-    conversationId: 22,
-    data: { taskId: "job-b", owner: "ticket", command: "npm test" },
-  }) as EeveeEventOf<"task.started">;
-  assert.deepEqual(timelineItemTarget({ kind: "task", taskId: "job-b", started }), {
-    kind: "task",
-    taskId: "job-b",
-    conversationId: 22,
+    dispatchNo: 2,
+    workerId: WorkerId.from(22),
+    data: { taskId: BackgroundTaskId.from(8), owner: "ticket", command: "npm test" },
   });
+  assert.ok(started.type === "task.started");
+  assert.deepEqual(
+    timelineItemTarget({ kind: "task", taskId: BackgroundTaskId.from(8), started }),
+    {
+      kind: "task",
+      taskId: BackgroundTaskId.from(8),
+      workerId: WorkerId.from(22),
+    },
+  );
   const steered = event(2, {
     type: "run.steered",
     ticketId: TICKET,
-    run: 1,
-    conversationId: 11,
+    dispatchNo: 1,
+    workerId: WorkerId.from(11),
     data: { preview: "Continue A", by: "router" },
   });
   assert.deepEqual(timelineItemTarget({ kind: "event", event: steered }), {
     kind: "run",
-    conversationId: 11,
+    workerId: WorkerId.from(11),
   });
   const withoutWorker = tev(3, "run.steered", { preview: "Ambiguous", by: "router" });
+  delete withoutWorker.workerId;
   assert.equal(timelineItemTarget({ kind: "event", event: withoutWorker }), undefined);
 });
 
@@ -625,17 +701,17 @@ test("mergeTicketDetail preserves full title, todos, and acceptance for partial 
     at: 200,
     specVersion: 2,
     revision: 5,
-    runs: [1],
+    reportWorkers: [WorkerId.from(11)],
     conclusion: "Complete untruncated acceptance conclusion",
-    artifacts: [{ id: "0123456789abcdef", title: "Full report", path: "README.md" }],
+    artifacts: [{ title: "Full report", path: "README.md" }],
   };
   const detail: Ticket = {
     id: TICKET,
     title: "Complete untruncated ticket title",
     body: "Body",
     todos: [
-      { id: "t1", text: "First full todo", done: true },
-      { id: "t2", text: "Second full todo", done: false },
+      { id: TodoId.from(1), text: "First full todo", done: true },
+      { id: TodoId.from(2), text: "Second full todo", done: false },
     ],
     status: "done",
     revision: 5,
@@ -651,7 +727,7 @@ test("mergeTicketDetail preserves full title, todos, and acceptance for partial 
     ...baseTicket,
     partial: true,
     title: "Truncated…",
-    todos: [{ id: "t1", text: "Truncated…", done: true }],
+    todos: [{ id: TodoId.from(1), text: "Truncated…", done: true }],
     status: "done",
     acceptance: { ...fullAcceptance, conclusion: "Truncated…", artifacts: [] },
     activeTasks: 1,
@@ -676,7 +752,7 @@ test("mergeTicketDetail preserves full title, todos, and acceptance for partial 
 });
 
 test("project history merging never overwrites live patches, never resurrects deleted tickets, and resets on snapshot", () => {
-  const deletedId = "tk-deadbeef";
+  const deletedId = TicketId.from(3);
   const oldTicket: TicketSummary = {
     ...baseTicket,
     id: OTHER_TICKET,
@@ -797,7 +873,7 @@ test("project history merging never overwrites live patches, never resurrects de
 
 test("fetched questions upgrade partial summaries, reject stale resolutions, and preserve full details on no-op partial patches", () => {
   const partialPending: RouterQuestion = {
-    id: "q-1",
+    id: QuestionId.from(1),
     partial: true,
     status: "pending",
     items: [{ question: "Ship it?" }],
@@ -805,7 +881,7 @@ test("fetched questions upgrade partial summaries, reject stale resolutions, and
     updatedAt: 100,
   };
   const fullPending: RouterQuestion = {
-    id: "q-1",
+    id: QuestionId.from(1),
     status: "pending",
     items: [
       { question: "Ship it?", options: [{ label: "Yes" }, { label: "No" }] },
@@ -815,7 +891,7 @@ test("fetched questions upgrade partial summaries, reject stale resolutions, and
     updatedAt: 100,
   };
   const partialAnswered: RouterQuestion = {
-    id: "q-1",
+    id: QuestionId.from(1),
     partial: true,
     status: "answered",
     items: [{ question: "Ship it?" }],
@@ -829,7 +905,7 @@ test("fetched questions upgrade partial summaries, reject stale resolutions, and
     updatedAt: 200,
   };
   const oldWithdrawn: RouterQuestion = {
-    id: "q-old",
+    id: QuestionId.from(2),
     status: "withdrawn",
     items: [{ question: "Older question?" }],
     createdAt: 10,
@@ -865,7 +941,35 @@ test("fetched questions upgrade partial summaries, reject stale resolutions, and
   model = mergeFetchedQuestion(model, oldWithdrawn);
   assert.deepEqual(
     model.state?.questions.map((item) => item.id),
-    ["q-1", "q-old"],
+    [QuestionId.from(1), QuestionId.from(2)],
+  );
+});
+
+test("report and message citations never follow a Worker to another Ticket", async () => {
+  const workerId = WorkerId.from(42);
+  const context = {
+    tickets: [baseTicket],
+    resolveFile: async () => assert.fail(),
+    resolveWorker: async (id: WorkerId) => {
+      assert.equal(id, workerId);
+      return { ticketId: OTHER_TICKET };
+    },
+  };
+  const report = { kind: "report", ticketId: TICKET, workerId } as const;
+  assert.deepEqual(await resolveSource(report, context), { kind: "unavailable" });
+  assert.deepEqual(
+    await resolveSource(
+      { kind: "message", ticketId: TICKET, conversationId: 42, key: "1:2" },
+      context,
+    ),
+    { kind: "unavailable" },
+  );
+  assert.deepEqual(
+    await resolveSource(report, { ...context, resolveWorker: async () => ({ ticketId: TICKET }) }),
+    {
+      kind: "board",
+      selection: { kind: "ticket", id: TICKET, resultFocus: { workerId, view: "report" } },
+    },
   );
 });
 
@@ -902,6 +1006,7 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
     {
       tickets: [baseTicket],
       resolveTicket: async (id) => (id === OTHER_TICKET ? summary : undefined),
+      resolveWorker: async () => assert.fail(),
       resolveFile: async () => {
         throw new Error("unused");
       },
@@ -914,10 +1019,11 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
   });
 
   const missing = await resolveSource(
-    { kind: "report", ticketId: "tk-missing", run: 1 },
+    { kind: "report", ticketId: TicketId.from(4), workerId: WorkerId.from(11) },
     {
       tickets: [baseTicket],
       resolveTicket: async () => undefined,
+      resolveWorker: async () => assert.fail(),
       resolveFile: async () => {
         throw new Error("unused");
       },

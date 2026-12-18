@@ -4,9 +4,15 @@ import {
   type TicketEditedField,
   type TicketTodo,
   type TicketTodoInput,
+  TodoId,
   ticketPreview,
 } from "@eevee/protocol";
-import type { StoredTicket, StoredWorker } from "./docs.ts";
+import {
+  lastSerialCounter,
+  nextSerialCounter,
+  type StoredTicket,
+  type StoredWorker,
+} from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
 
@@ -19,11 +25,11 @@ export function ticketTitle(title: string): string {
 export function applyTodoList(
   current: readonly TicketTodo[],
   input: readonly TicketTodoInput[],
-  nextSeq: number,
-): { readonly todos: TicketTodo[]; readonly nextSeq: number } {
+  lastTodo: unknown,
+): { readonly todos: TicketTodo[]; readonly lastTodo: number } {
   const existing = new Map(current.map((todo) => [todo.id, todo]));
-  const seen = new Set<string>();
-  let seq = nextSeq;
+  const seen = new Set<TodoId>();
+  let last = lastSerialCounter(lastTodo, "To-do");
   const todos = input.map((item): TicketTodo => {
     const text = item.text.trim();
     if (text === "") throw new ProjectError("invalid_message", "To-do text must not be empty.");
@@ -38,10 +44,14 @@ export function applyTodoList(
       seen.add(item.id);
       return { id: item.id, text, done: item.done ?? previous.done };
     }
-    const id = `t${seq++}`;
+    last = nextSerialCounter(last, "To-do");
+    const id = TodoId.from(last);
+    if (existing.has(id)) {
+      throw new ProjectError("invalid_action", `To-do ${id} already exists on this Ticket.`);
+    }
     return { id, text, done: item.done ?? false };
   });
-  return { todos, nextSeq: seq };
+  return { todos, lastTodo: last };
 }
 
 function sameTodoSpec(before: readonly TicketTodo[], after: readonly TicketTodo[]): boolean {
@@ -58,14 +68,10 @@ function checked(todo: TicketTodo): TicketEventDraft {
   };
 }
 
-function checkTodos(
-  ticket: StoredTicket,
-  input: { readonly check?: readonly string[]; readonly uncheck?: readonly string[] },
-): TicketEventDraft[] {
-  const desired = new Map<string, boolean>();
-  for (const id of input.check ?? []) desired.set(id.trim(), true);
-  for (const raw of input.uncheck ?? []) {
-    const id = raw.trim();
+function checkTodos(ticket: StoredTicket, input: TicketEdit): TicketEventDraft[] {
+  const desired = new Map<TodoId, boolean>();
+  for (const id of input.check ?? []) desired.set(id, true);
+  for (const id of input.uncheck ?? []) {
     if (desired.get(id) === true)
       throw new ProjectError("invalid_message", `Cannot both check and uncheck ${id}.`);
     desired.set(id, false);
@@ -107,7 +113,7 @@ function editTodos(
       "Read the Ticket and supply expectedRevision to replace existing to-dos, or use check/uncheck with their IDs.",
     );
   const previous = ticket.todos;
-  const { todos, nextSeq } = applyTodoList(previous, input.todos, ticket.nextTodoSeq);
+  const { todos, lastTodo } = applyTodoList(previous, input.todos, ticket.lastTodo);
   const checksOnly = sameTodoSpec(previous, todos);
   const checks = checksOnly
     ? todos.filter((todo, index) => todo.done !== previous[index]?.done)
@@ -115,7 +121,7 @@ function editTodos(
   if (checksOnly && !checks.length) return [];
   if (!checksOnly) fields.push("todos");
   ticket.todos = todos;
-  ticket.nextTodoSeq = nextSeq;
+  ticket.lastTodo = lastTodo;
   return checks.map(checked);
 }
 

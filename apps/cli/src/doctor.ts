@@ -6,6 +6,7 @@ import {
   resolveDataDir,
 } from "@eevee/engine/runtime";
 import type { ReadinessIssue, ReadinessReport } from "@eevee/protocol";
+import { API_PREFIX } from "@eevee/protocol";
 import { type Crash, listRecentCrashes } from "./crashes.ts";
 import {
   getEngineStatus,
@@ -100,7 +101,7 @@ async function fetchReadiness(
   fetchFn: typeof globalThis.fetch,
 ): Promise<DoctorReadiness> {
   try {
-    const response = await fetchFn(`${url}/api/ready`, {
+    const response = await fetchFn(`${url}${API_PREFIX}/ready`, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(2_000),
     });
@@ -109,7 +110,7 @@ async function fetchReadiness(
         checked: true,
         ready: false,
         issues: [],
-        error: `HTTP ${response.status} from /api/ready`,
+        error: `HTTP ${response.status} from ${API_PREFIX}/ready`,
       };
     }
     const body: unknown = await response.json();

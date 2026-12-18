@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { applyProjectChange, type EditTodayRequest, type ProjectChange } from "@eevee/protocol";
-import { TodayDoc } from "../src/docs.ts";
+import {
+  applyProjectChange,
+  type EditTodayRequest,
+  NodeId,
+  type ProjectChange,
+} from "@eevee/protocol";
+import { ProjectIndexDoc, TodayDoc } from "../src/docs.ts";
 import { openTestProject, routerCreateTicket, waitFor } from "./project-fixture.ts";
 
 const source = "2026-12-15";
@@ -61,7 +66,9 @@ test("a missing parent or wrong sibling rolls back both dates, including edits w
   assert.ok(moving && parent && other);
   const move = (input: EditTodayRequest) =>
     today.edit(source, { nodeId: moving.id, text: "Lost", ...input });
-  await assert.rejects(move({ parentId: "n-unknown0" }), { code: "today_node_not_found" });
+  await assert.rejects(move({ parentId: NodeId.from(999) }), {
+    code: "today_node_not_found",
+  });
   await assert.rejects(move({ parentId: parent.id, moveToDate: destination }), {
     code: "today_node_not_found",
   });
@@ -73,23 +80,46 @@ test("a missing parent or wrong sibling rolls back both dates, including edits w
   assert.deepEqual(await today.get(destination), target);
 });
 
-test("remapping colliding IDs keeps destination parents distinct from moved descendants", async (t) => {
+test("moving a multi-level subtree preserves every ID and rejects destination collisions without renaming", async (t) => {
   const { today, harness } = await setup(t);
-  const {
-    nodes: [root, child],
-  } = await today.edit(source, { text: "- Root\n  - Child" });
-  assert.ok(root && child);
+  const original = await today.edit(source, { text: "- Root\n  - Child\n    - Leaf" });
+  const [root, child, leaf] = original.nodes;
+  assert.ok(root && child && leaf);
+  const moved = await today.edit(source, { nodeId: root.id, moveToDate: destination });
+  assert.deepEqual(moved.nodes, [root, child, leaf]);
+  assert.deepEqual((await today.get(source)).nodes, []);
+  await assert.rejects(today.edit(source, { nodeId: leaf.id, text: "Stale page" }), {
+    code: "today_node_not_found",
+  });
+  const added = await today.edit(source, { text: "Next" });
+  const [next] = added.nodes;
+  assert.ok(next);
+  assert.equal(next.id, NodeId.from(4));
+
   await harness.commit(async (tx) => {
     const page = await tx.doc(TodayDoc, destination, null);
-    page.nodes.push({ id: root.id, text: "Parent" });
+    page.nodes.push({ id: next.id, text: "Squatter" });
   }, BACKGROUND_CONTEXT);
-  const {
-    nodes: [parent, moved, descendant],
-  } = await today.edit(source, { nodeId: root.id, moveToDate: destination, parentId: root.id });
-  assert.ok(parent && moved && descendant);
-  assert.notEqual(moved.id, parent.id);
-  assert.equal(moved.parentId, parent.id);
-  assert.equal(descendant.parentId, moved.id);
+  const beforeDestination = await today.get(destination);
+  const beforeSource = await today.get(source);
+  await assert.rejects(today.edit(source, { nodeId: next.id, moveToDate: destination }), {
+    code: "invalid_action",
+  });
+  assert.deepEqual(await today.get(destination), beforeDestination);
+  assert.deepEqual(await today.get(source), beforeSource);
+});
+
+test("a previous day's allocation cannot be reused after its highest numbered note is deleted", async (t) => {
+  const { today, harness } = await setup(t);
+  const page = await today.edit(source, { text: "One\nTwo" });
+  const last = page.nodes.at(-1);
+  assert.ok(last);
+  await today.edit(source, { nodeId: last.id, remove: true });
+  await harness.commit(async (tx) => {
+    (await tx.doc(ProjectIndexDoc)).lastNode = 1;
+  }, BACKGROUND_CONTEXT);
+  await assert.rejects(today.edit(destination, { text: "Another" }), { code: "invalid_action" });
+  assert.deepEqual((await today.get(destination)).nodes, []);
 });
 
 test("a move changes both days and announces only mentions newly present on the destination", async (t) => {

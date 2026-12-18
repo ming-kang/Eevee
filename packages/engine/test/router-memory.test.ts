@@ -11,7 +11,7 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import { EpisodesDoc, type ProjectHandle } from "@eevee/core";
-import { estimateTokens } from "@eevee/protocol";
+import { estimateTokens, type ProjectId, TicketId } from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
 import {
   createRouterWork,
@@ -33,7 +33,7 @@ const ask = (args: Record<string, string>) =>
 
 test("Router recall works without Dreamer and excludes a regenerated answer, including after rebuilding the index", async () => {
   await withTempDir(async (dir) => {
-    let projectId = "";
+    let projectId: ProjectId;
     let path = "";
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const recalls: string[] = [];
@@ -114,8 +114,8 @@ test("recall sees settled events during a tool turn and refresh preserves text o
 
 test("Router records exact direct and Code Mode dispatches once and rebuilds their original order", async () => {
   await withTempDir(async (dir) => {
-    let projectId = "";
-    let ticketId = "";
+    let projectId: ProjectId;
+    let ticketId: TicketId;
     let path = "";
     const direct = `Direct dispatch original\n${"d".repeat(240)}\nDirect tail`;
     const nested = `Nested dispatch original\n${"n".repeat(240)}\nNested tail`;
@@ -142,7 +142,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
           [
             fauxToolCall("worker", {
               action: "start",
-              ticketId: "tk-missing",
+              ticketId: TicketId.from(999),
               title: "Failed send",
               prompt: failed,
             }),
@@ -208,7 +208,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       const entries = await project.root.entries({ order: "ascending" }, 200, undefined, context);
       const facts = entries.items.filter((entry) => entry.kind === "eevee.router-dispatch");
       assert.equal(facts.length, 3);
-      const data = facts.map((entry) => entry.data as { ticketId: string; text: string });
+      const data = facts.map((entry) => entry.data as { ticketId: TicketId; text: string });
       assert.deepEqual(
         data.map((fact) => ({ ticketId: fact.ticketId, text: fact.text })),
         [
@@ -306,7 +306,7 @@ test("optional Dreamer publishes from original exchanges, compaction uses the vi
     const calls: string[] = [];
     let search = "";
     let path = "";
-    let id = "";
+    let id: ProjectId;
     const responseFactory: FauxResponseFactory = (ctx, _, _state, model) => {
       const last = lastMessage(ctx);
       const text = last ? messageText(last) : "";

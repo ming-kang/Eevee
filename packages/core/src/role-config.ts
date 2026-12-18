@@ -6,7 +6,6 @@ import {
   type AgentState,
   type CompactionSettings,
   type Conversation,
-  type ConversationId,
   type Harness,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
@@ -17,7 +16,7 @@ import { historyBudget } from "./memory/view.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
 import { type RoleSelection, roleTools } from "./roles.ts";
 import { activeTickets } from "./ticket-store.ts";
-import { hasActiveRun } from "./ticket-workers.ts";
+import { hasActiveRun, workerConversationId } from "./ticket-workers.ts";
 
 function sameToolNames(
   current: readonly string[],
@@ -165,7 +164,7 @@ export async function reconcileRoles(
   if (workers.length) {
     const tools = roleTools("worker", target);
     for (const worker of workers) {
-      const id = worker.conversationId as ConversationId;
+      const id = workerConversationId(worker.id);
       const handle = await harness.conversation(id, context);
       if (!handle) throw new ProjectError("invalid_action", `Missing active Worker ${id}.`);
       await configureConversation(harness, handle, context, tools, {

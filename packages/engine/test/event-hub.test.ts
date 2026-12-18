@@ -3,13 +3,14 @@ import { test } from "node:test";
 import type { ProjectEventListener } from "@eevee/core";
 import type { ProjectChange, ProjectState } from "@eevee/protocol";
 import { EventHub } from "../src/event-hub.ts";
+import { TEST_PROJECT_ID } from "./helpers.ts";
 
 function makeState(
   seq: number,
   activity: ProjectState["router"]["activity"] = "idle",
 ): ProjectState {
   return {
-    projectId: "p",
+    projectId: TEST_PROJECT_ID,
     seq,
     router: { activity },
     counts: {
@@ -51,7 +52,7 @@ test("late initial reads and detached sessions never overwrite a committed view"
   const gate = Promise.withResolvers<ProjectState>();
   let listener: ProjectEventListener | undefined;
   hub.attach(
-    "p",
+    TEST_PROJECT_ID,
     {
       snapshot: () => gate.promise,
       subscribeEvents: (l) => {
@@ -62,14 +63,14 @@ test("late initial reads and detached sessions never overwrite a committed view"
     (state) => applied.push(state.seq),
   );
   const frames: string[] = [];
-  hub.subscribeProject("p", (frame) => frames.push(frame.type));
+  hub.subscribeProject(TEST_PROJECT_ID, (frame) => frames.push(frame.type));
   const patch = makeChange(0, 1);
   const next = makeState(1, "running");
   assert.ok(listener);
   listener.change?.(patch, next);
   gate.resolve(initial);
   await gate.promise;
-  hub.detach("p", "reset");
+  hub.detach(TEST_PROJECT_ID, "reset");
   listener.change?.(patch, { ...next, seq: 2 });
   assert.deepEqual(applied, [1]);
   assert.deepEqual(frames, ["change", "reset"]);
@@ -83,7 +84,7 @@ test("a failed activity projection never detaches the subscription or drops a ch
   const frames: string[] = [];
   let listener: ProjectEventListener | undefined;
   hub.attach(
-    "p",
+    TEST_PROJECT_ID,
     {
       snapshot: () => initial,
       subscribeEvents: (l) => {
@@ -97,7 +98,7 @@ test("a failed activity projection never detaches the subscription or drops a ch
       throw new Error(`cannot save ${state.seq}`);
     },
   );
-  hub.subscribeProject("p", (frame) => frames.push(frame.type));
+  hub.subscribeProject(TEST_PROJECT_ID, (frame) => frames.push(frame.type));
   await initial;
   assert.ok(listener);
   listener.change?.(makeChange(0, 1), makeState(1));
@@ -117,14 +118,14 @@ test("a failed initial read still resets the stream", async () => {
   const initial = Promise.withResolvers<ProjectState>();
   const frames: string[] = [];
   hub.attach(
-    "p",
+    TEST_PROJECT_ID,
     {
       snapshot: () => initial.promise,
       subscribeEvents: () => () => {},
     },
     () => assert.fail("no state available"),
   );
-  hub.subscribeProject("p", (frame) => frames.push(frame.type));
+  hub.subscribeProject(TEST_PROJECT_ID, (frame) => frames.push(frame.type));
   const failure = new Error("snapshot read failed");
   initial.reject(failure);
   await initial.promise.catch(() => undefined);

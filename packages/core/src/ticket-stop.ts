@@ -1,26 +1,31 @@
-import type { ConversationId, Tx } from "@earendil-works/pi-durable";
+import type { Tx } from "@earendil-works/pi-durable";
+import type { TicketId } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, type TicketCloser, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
 import { invalidateTicketReportsInTx, type TicketNoticeScope } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import { settleTicketRunInTx } from "./ticket-results.ts";
-import { hasActiveRun, requireWorker, syncTicketActivity } from "./ticket-workers.ts";
+import {
+  hasActiveRun,
+  requireWorker,
+  syncTicketActivity,
+  workerConversationId,
+} from "./ticket-workers.ts";
 
 type StopTarget = Exclude<TicketNoticeScope, "deleted">;
 
 function stopTarget(ticket: StoredTicket, target: StopTarget): StoredWorker | undefined {
   if (target === "all") return;
-  const { conversationId, run } = target;
-  const worker = requireWorker(ticket, conversationId);
-  if (worker.n !== run || (!hasActiveRun(worker) && worker.status !== "stopped"))
-    throw new ProjectError("ticket_busy", "The selected Worker run is no longer active.");
+  const worker = requireWorker(ticket, target.workerId);
+  if (!hasActiveRun(worker) && worker.status !== "stopped")
+    throw new ProjectError("ticket_busy", "The selected Worker is no longer active.");
   return worker;
 }
 
 export async function withdrawTicketMessagesInTx(
   tx: Tx,
-  ticketId: string,
+  ticketId: TicketId,
   now: number,
   scope: TicketNoticeScope,
 ): Promise<void> {
@@ -47,7 +52,7 @@ export async function stopTicketInTx(
   const events: TicketEventDraft[] = [];
   for (const worker of target ? [target] : ticket.workers) {
     if (worker.status !== "running") continue;
-    const state = await tx.doc(WorkerRunDoc, worker.conversationId as ConversationId);
+    const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
     state.stopBy = by;
     if (
       state.execution.kind === "queued" &&

@@ -1,4 +1,5 @@
 import type { Schema } from "@earendil-works/pi-schema";
+import type { ProjectId } from "../ids.ts";
 import {
   type McpLogsResponse,
   McpLogsResponseSchema,
@@ -37,7 +38,7 @@ export function createScopedMcpClient<
 >(
   transport: HttpTransport,
   stateSchema: Schema<TState>,
-  projectId?: string,
+  projectId?: ProjectId,
 ): ScopedMcpClient<TState> {
   const prefix =
     projectId === undefined ? "/mcp" : `/projects/${encodeURIComponent(projectId)}/mcp`;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { EntryRecordPayload, RouterQuestion } from "@eevee/protocol";
+import { type EntryRecordPayload, QuestionId, type RouterQuestion } from "@eevee/protocol";
 import {
   missingQuestion,
   questionRows,
@@ -16,7 +16,7 @@ import {
 import { buildQuotedTargets, findMatches } from "./transcript-targets.ts";
 
 const question: RouterQuestion = {
-  id: "q-1",
+  id: QuestionId.from(1),
   status: "pending",
   createdAt: 100,
   updatedAt: 100,
@@ -97,7 +97,7 @@ test("the answered notice anchors one row and never duplicates it; answered and 
 });
 
 test("mixed work keeps failures, malformed calls and unrelated steps; identical questions use distinct IDs", () => {
-  const second = { ...question, id: "q-2" };
+  const second = { ...question, id: QuestionId.from(2) };
   const raw = reduceTranscript([
     {
       ...ask,
@@ -135,7 +135,7 @@ test("mixed work keeps failures, malformed calls and unrelated steps; identical 
 test("an explicit jump can recover a question outside loaded history, never a second copy", () => {
   const records = index(question);
   assert.equal(missingQuestion(records, new Set(), undefined), undefined);
-  assert.equal(missingQuestion(records, new Set(), "q-2"), undefined);
+  assert.equal(missingQuestion(records, new Set(), QuestionId.from(2)), undefined);
   assert.equal(missingQuestion(records, new Set(), question.id)?.item, question);
   const { seen } = questionRows(reduceTranscript([ask]), records);
   assert.equal(missingQuestion(records, seen, question.id), undefined);
@@ -261,8 +261,8 @@ test("missingQuestion does not hoist an older question while earlier history can
 });
 
 test("questionsNeedingDetails identifies missing transcript questions, partial questions, and focused IDs", () => {
-  const second = { ...question, id: "q-2" };
-  const third = { ...question, id: "q-3" };
+  const second = { ...question, id: QuestionId.from(2) };
+  const third = { ...question, id: QuestionId.from(3) };
   const rows = reduceTranscript([
     ask,
     {
@@ -279,14 +279,19 @@ test("questionsNeedingDetails identifies missing transcript questions, partial q
       id: 4,
       data: {
         type: "question_answered",
-        questionId: "q-notice",
+        questionId: QuestionId.from(4),
         questions: ["Old?"],
         answers: ["Yes"],
       },
     },
   ]);
 
-  assert.deepEqual(referencedQuestionIds(rows, "q-focus"), ["q-focus", "q-1", "q-2", "q-notice"]);
+  assert.deepEqual(referencedQuestionIds(rows, QuestionId.from(5)), [
+    QuestionId.from(5),
+    QuestionId.from(1),
+    QuestionId.from(2),
+    QuestionId.from(4),
+  ]);
 
   const partialPending: RouterQuestion = { ...question, partial: true };
   const partialAnswered: RouterQuestion = {
@@ -296,7 +301,7 @@ test("questionsNeedingDetails identifies missing transcript questions, partial q
     answers: undefined,
   };
   const fullNotice: RouterQuestion = {
-    id: "q-notice",
+    id: QuestionId.from(4),
     status: "answered",
     items: [{ question: "Old?" }],
     answers: ["Yes"],
@@ -305,10 +310,17 @@ test("questionsNeedingDetails identifies missing transcript questions, partial q
   };
 
   assert.deepEqual(
-    questionsNeedingDetails(rows, index(partialPending, partialAnswered, fullNotice), "q-focus"),
-    ["q-focus", "q-1", "q-2"],
+    questionsNeedingDetails(
+      rows,
+      index(partialPending, partialAnswered, fullNotice),
+      QuestionId.from(5),
+    ),
+    [QuestionId.from(5), QuestionId.from(1), QuestionId.from(2)],
   );
-  assert.deepEqual(questionsNeedingDetails(rows, index(question, second, fullNotice), "q-1"), []);
+  assert.deepEqual(
+    questionsNeedingDetails(rows, index(question, second, fullNotice), QuestionId.from(1)),
+    [],
+  );
 
   const partialAnchored = questionRows(reduceTranscript([ask]), index(partialPending));
   const rendered = partialAnchored.rows[1];

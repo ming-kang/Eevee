@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
-import { TicketContentSchema } from "@eevee/protocol";
+import { TicketContentSchema, TodoId, WorkerId } from "@eevee/protocol";
 import { WorkerRunDoc } from "../docs.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
@@ -64,7 +64,7 @@ export function createWorkerExtension(deps: {
       }),
       structuredOutputSchema: union([
         obj({ ticket: TicketContentSchema }),
-        obj({ open: arr(str()) }),
+        obj({ open: arr(TodoId.schema) }),
         ...sectionResults,
       ]),
       execute: async ({ action, section, text, value }, api, context) => {
@@ -149,7 +149,7 @@ export function createWorkerExtension(deps: {
             status: "terminal",
             outcome: { status: "completed", result: null },
           } as const;
-          const owner = await workerInTx(tx, runtime.conversationId);
+          const owner = await workerInTx(tx, WorkerId.from(runtime.conversationId));
           if (owner?.worker.status !== "running") return completed;
           const { ticket, worker } = owner;
           const state = await tx.doc(WorkerRunDoc, runtime.conversationId);

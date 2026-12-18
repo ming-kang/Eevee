@@ -10,15 +10,12 @@ import {
   fauxProvider,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import {
-  type Agent,
-  AgentDoc,
-  type Conversation,
-  type ConversationId,
-} from "@earendil-works/pi-durable";
+import { type Agent, AgentDoc, type Conversation } from "@earendil-works/pi-durable";
+import type { WorkerId } from "@eevee/protocol";
 import { ProjectError } from "../src/errors.ts";
 import type { ProjectHandle } from "../src/index.ts";
 import { assertExpectedRevision, bumpRevision } from "../src/revision.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
   lastNonSystem,
@@ -157,7 +154,7 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
   try {
     const started1 = await startTicket(project, { title: "first", prompt: "first-worker" });
     const firstConversation = await project.harness.conversation(
-      started1.conversationId as ConversationId,
+      workerConversationId(started1.workerId),
       BACKGROUND_CONTEXT,
     );
     assert.ok(firstConversation);
@@ -257,7 +254,7 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
 
     const started2 = await startTicket(project, { title: "second", prompt: "second-worker" });
     const secondConversation = await project.harness.conversation(
-      started2.conversationId as ConversationId,
+      workerConversationId(started2.workerId),
       BACKGROUND_CONTEXT,
     );
     assert.ok(secondConversation);
@@ -341,10 +338,10 @@ test("running and queued Workers retain their selected model when the context bu
       },
     }));
     await project.configApplied();
-    const agent = (id: number) =>
-      project.harness.snapshot(AgentDoc, id as ConversationId, BACKGROUND_CONTEXT);
-    const running = await agent(active.conversationId);
-    const waiting = await agent(queued.conversationId);
+    const agent = (id: WorkerId) =>
+      project.harness.snapshot(AgentDoc, workerConversationId(id), BACKGROUND_CONTEXT);
+    const running = await agent(active.workerId);
+    const waiting = await agent(queued.workerId);
     assert.equal(running?.model?.modelId, "faux-1");
     assert.equal(running?.compaction?.reserveTokens, 112_000);
     assert.equal(waiting?.model?.modelId, "small");

@@ -25,7 +25,7 @@ import {
   parseUsageDocPayload,
   validateWithSchema,
 } from "@eevee/protocol";
-import { lastMessage, MODEL_ID, waitFor } from "./helpers.ts";
+import { lastMessage, MODEL_ID, TEST_PROJECT_ID, waitFor } from "./helpers.ts";
 
 const DOC_PARSERS: Readonly<Record<string, (raw: unknown) => unknown>> = {
   "pi.live": parseLiveDocPayload,
@@ -99,7 +99,7 @@ test("Harness conversation views and patches satisfy the protocol schemas client
       toolPolicy: { router: { ls: true } },
     };
     project = await openProject(new MemoryStorage(), {
-      projectId: "contract",
+      projectId: TEST_PROJECT_ID,
       config: { current: () => config, subscribe: () => () => {} },
       models: () => models,
       settings: { retry: { enabled: false } },

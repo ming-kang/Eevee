@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import { defineExtension, defineTask } from "@earendil-works/pi-durable";
+import {
+  BACKGROUND_SHELL_TASK_NAME,
+  durableTaskIdOf,
+  TaskManager,
+  TaskRecordDoc,
+  TasksBoardDoc,
+} from "@eevee/agent";
+import { BackgroundTaskId, WorkerId } from "@eevee/protocol";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -30,11 +39,11 @@ test("tool and compaction changes reach active Workers but leave finished Worker
     await p.configApplied();
     const b = await routerSendTicket(p, a.id, { kind: "start", title: "Worker B" }, "B2");
     const aConversation = await p.harness.conversation(
-      a.conversationId as ConversationId,
+      workerConversationId(a.workerId),
       BACKGROUND_CONTEXT,
     );
     const bConversation = await p.harness.conversation(
-      b.conversationId as ConversationId,
+      workerConversationId(b.workerId),
       BACKGROUND_CONTEXT,
     );
     assert.ok(aConversation !== undefined && bConversation !== undefined);
@@ -68,7 +77,7 @@ function serviceCommand(marker: string): string {
   return `${node} -e 'console.log("${marker}"); setInterval(()=>console.log("${marker}"),50)'`;
 }
 
-test("same-numbered tasks on two Workers keep separate output, streams, events, and cancellation", async () => {
+test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, streams, events, and cancellation", async () => {
   const aCommand = serviceCommand("worker-a-output");
   const bCommand = serviceCommand("worker-b-output");
   const fixture = await openTestProject({
@@ -102,7 +111,7 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
     const ownerA = {
       kind: "ticket" as const,
       ticketId: a.id,
-      conversationId: a.conversationId,
+      workerId: a.workerId,
     };
     await waitFor(async () => {
       const ticket = await p.tickets.get(a.id);
@@ -118,9 +127,9 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
     const ownerB = {
       kind: "ticket" as const,
       ticketId: a.id,
-      conversationId: b.conversationId,
+      workerId: b.workerId,
     };
-    assert.notEqual(b.conversationId, a.conversationId);
+    assert.notEqual(b.workerId, a.workerId);
     await waitFor(async () => {
       const ticket = await p.tickets.get(a.id);
       return ticket.status === "review" && ticket.activeTasks === 2;
@@ -130,12 +139,29 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
     const activeB = await p.backgroundTasks.list(ownerB, { status: "active" });
     assert.equal(activeA.length, 1);
     assert.equal(activeB.length, 1);
-    assert.equal(activeA[0]?.id, "task-1");
-    assert.equal(activeB[0]?.id, "task-1");
+    const idA = activeA[0]?.id;
+    const idB = activeB[0]?.id;
+    assert.ok(idA && BackgroundTaskId.is(idA));
+    assert.ok(idB && BackgroundTaskId.is(idB));
+    assert.notEqual(idA, idB);
+    for (const [id, workerId] of [
+      [idA, a.workerId],
+      [idB, b.workerId],
+    ] as const) {
+      const durable = await p.harness.getTask(durableTaskIdOf(id), BACKGROUND_CONTEXT);
+      assert.equal(durable?.conversationId, workerConversationId(workerId));
+      assert.equal(durable?.kind, BACKGROUND_SHELL_TASK_NAME);
+      assert.equal(durable?.background, true);
+      assert.ok(
+        typeof durable?.input === "object" &&
+          durable.input !== null &&
+          !("taskId" in durable.input),
+      );
+    }
     assert.match(activeA[0]?.command ?? "", /worker-a-output/);
     assert.match(activeB[0]?.command ?? "", /worker-b-output/);
-    const readA = () => p.backgroundTasks.read(ownerA, "task-1", { mode: "tail", bytes: 4096 });
-    const readB = () => p.backgroundTasks.read(ownerB, "task-1", { mode: "tail", bytes: 4096 });
+    const readA = () => p.backgroundTasks.read(ownerA, idA, { mode: "tail", bytes: 4096 });
+    const readB = () => p.backgroundTasks.read(ownerB, idB, { mode: "tail", bytes: 4096 });
     await waitFor(async () => (await readA()).output.text.includes("worker-a-output"), "A log");
     await waitFor(async () => (await readB()).output.text.includes("worker-b-output"), "B log");
     const outputA = (await readA()).output.text;
@@ -143,8 +169,8 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
     assert.doesNotMatch(outputA, /worker-b-output/);
     assert.doesNotMatch(outputB, /worker-a-output/);
 
-    const streamA = await p.backgroundTasks.subscribeStream(ownerA, "task-1");
-    const streamB = await p.backgroundTasks.subscribeStream(ownerB, "task-1");
+    const streamA = await p.backgroundTasks.subscribeStream(ownerA, idA);
+    const streamB = await p.backgroundTasks.subscribeStream(ownerB, idB);
     try {
       assert.match(streamA.snapshot.output.text, /worker-a-output/);
       assert.doesNotMatch(streamA.snapshot.output.text, /worker-b-output/);
@@ -155,11 +181,24 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
       streamB.close();
     }
     await assert.rejects(
-      p.backgroundTasks.read({ kind: "ticket", ticketId: a.id, conversationId: 999999 }, "task-1"),
+      p.backgroundTasks.read({ kind: "ticket", ticketId: a.id, workerId: b.workerId }, idA),
+      { code: "task_not_found" },
+    );
+    await assert.rejects(
+      p.backgroundTasks.read(
+        { kind: "ticket", ticketId: a.id, workerId: WorkerId.from(999999) },
+        idA,
+      ),
       { code: "ticket_not_found" },
     );
+    await assert.rejects(p.backgroundTasks.read(ownerA, idB), { code: "task_not_found" });
+    await assert.rejects(p.backgroundTasks.kill(ownerA, idB), { code: "task_not_found" });
+    await assert.rejects(p.backgroundTasks.subscribeStream(ownerA, idB), {
+      code: "task_not_found",
+    });
+    assert.equal((await p.backgroundTasks.list(ownerB, { status: "active" }))[0]?.id, idB);
 
-    const killedA = await p.backgroundTasks.kill(ownerA, "task-1");
+    const killedA = await p.backgroundTasks.kill(ownerA, idA);
     assert.equal(killedA.status, "cancelled");
     await waitFor(async () => (await p.tickets.get(a.id)).activeTasks === 1, "only A stopped");
     const remainingB = await p.backgroundTasks.list(ownerB, { status: "active" });
@@ -171,7 +210,7 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
       routerUpdateTicket(p, a.id, {
         status: "done",
         expectedRevision: (await p.tickets.get(a.id)).revision,
-        acceptance: { runs: [1] },
+        acceptance: { reportWorkers: [a.workerId] },
       }),
       { code: "ticket_busy" },
     );
@@ -191,17 +230,162 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
     assert.deepEqual(
       events.flatMap((event) =>
         event.type === "task.started" || event.type === "task.ended"
-          ? [[event.type, event.conversationId, event.run]]
+          ? [[event.type, event.workerId, event.dispatchNo]]
           : [],
       ),
       [
-        ["task.started", a.conversationId, 1],
-        ["task.started", b.conversationId, 2],
-        ["task.ended", a.conversationId, 1],
-        ["task.ended", b.conversationId, 2],
+        ["task.started", a.workerId, 1],
+        ["task.started", b.workerId, 2],
+        ["task.ended", a.workerId, 1],
+        ["task.ended", b.workerId, 2],
       ],
     );
   } finally {
+    await fixture.close();
+  }
+});
+
+const SleeperTask = defineTask<Record<string, never>, { phase: "wait" }, null>({
+  name: "test.sleeper",
+  version: 1,
+  initial: () => ({ phase: "wait" }),
+  phases: {
+    wait: async (_task, runtime, context) => {
+      await runtime.sleepUntil(runtime.now() + 60_000, { phase: "wait" }, context);
+    },
+  },
+  abort: async (_task, runtime, context) => {
+    await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+  },
+});
+
+test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping other Pi work", async () => {
+  const taskManager = new TaskManager({ maxFinishedPerConversation: 0 });
+  const fixture = await openTestProject({
+    project: {
+      taskManager,
+      extensions: [defineExtension({ name: "test.sleeper", tasks: [SleeperTask] })],
+    },
+    responses: fauxResponses((context) => {
+      const message = lastNonSystem(context);
+      const text = message ? messageText(message) : "";
+      if (text.endsWith("Start service.")) {
+        return reply([call("bash", { command: "sleep 60", background: true })], {
+          stopReason: "toolUse",
+        });
+      }
+      if (text.endsWith("Run quick.")) {
+        return reply([call("bash", { command: "echo quick-done", background: true })], {
+          stopReason: "toolUse",
+        });
+      }
+      if (message?.role === "toolResult" && message.toolName === "bash") {
+        return reply([call("ticket", { action: "outcome", value: "done" })], {
+          stopReason: "toolUse",
+        });
+      }
+      if (message?.role === "toolResult" && message.toolName === "ticket") {
+        return reply("Ready.");
+      }
+      return reply("Ack.");
+    }),
+  });
+  try {
+    const p = fixture.project;
+    const a = await startTicket(p, { title: "Service", prompt: "Start service." });
+    const owner = {
+      kind: "ticket" as const,
+      ticketId: a.id,
+      workerId: a.workerId,
+    };
+    await waitFor(async () => {
+      const ticket = await p.tickets.get(a.id);
+      return ticket.status === "review" && ticket.activeTasks === 1;
+    }, "service running");
+
+    const [service] = await p.backgroundTasks.list(owner, { status: "active" });
+    assert.ok(service);
+    assert.notEqual(service.id, "task-1");
+    await assert.rejects(p.backgroundTasks.read(owner, BackgroundTaskId.from(1)), {
+      code: "task_not_found",
+    });
+    await assert.rejects(p.backgroundTasks.kill(owner, BackgroundTaskId.from(1)), {
+      code: "task_not_found",
+    });
+    assert.equal((await p.backgroundTasks.list(owner, { status: "active" }))[0]?.id, service.id);
+
+    const conversationId = workerConversationId(a.workerId);
+    const sleeperId = await p.harness.commit(
+      (tx) =>
+        tx.createTask(
+          SleeperTask,
+          {},
+          { ownership: { kind: "conversation" }, conversationId, background: true },
+        ),
+      BACKGROUND_CONTEXT,
+    );
+    await waitFor(async () => {
+      const record = await p.harness.getTask(sleeperId, BACKGROUND_CONTEXT);
+      return record?.state.status === "sleeping";
+    }, "sleeper task sleeping");
+    const forgedId = BackgroundTaskId.from(sleeperId);
+    await p.harness.commit(async (tx) => {
+      const board = await tx.doc(TasksBoardDoc, conversationId);
+      board.order.push(forgedId);
+      await tx.doc(TaskRecordDoc, conversationId, forgedId, {
+        id: forgedId,
+        command: "forged non-shell entry",
+        status: "running",
+        startedAt: Date.now(),
+      });
+    }, BACKGROUND_CONTEXT);
+    await assert.rejects(p.backgroundTasks.read(owner, forgedId), { code: "task_not_found" });
+    await assert.rejects(p.backgroundTasks.kill(owner, forgedId), { code: "task_not_found" });
+    assert.notEqual(
+      (await p.harness.getTask(sleeperId, BACKGROUND_CONTEXT))?.state.status,
+      "terminal",
+    );
+    await p.harness.abortTask(sleeperId, BACKGROUND_CONTEXT);
+
+    const quick = await startTicket(p, { title: "Quick", prompt: "Run quick." });
+    const quickOwner = {
+      kind: "ticket" as const,
+      ticketId: quick.id,
+      workerId: quick.workerId,
+    };
+    await waitFor(async () => {
+      const ticket = await p.tickets.get(quick.id);
+      return ticket.status === "review" && ticket.activeTasks === 0;
+    }, "quick task finished");
+    const { events: quickEvents } = await p.tickets.events(quick.id);
+    const quickStarted = quickEvents.find((event) => event.type === "task.started");
+    assert.ok(quickStarted?.type === "task.started");
+    const quickId = quickStarted.data.taskId;
+    await p.harness.waitForTask(durableTaskIdOf(quickId), BACKGROUND_CONTEXT);
+    assert.deepEqual(await p.backgroundTasks.list(quickOwner), []);
+    const quickConversationId = workerConversationId(quick.workerId);
+    const quickBoard = await p.harness.snapshot(
+      TasksBoardDoc,
+      quickConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.deepEqual(quickBoard?.order ?? [], []);
+    await assert.rejects(p.backgroundTasks.read(quickOwner, quickId), { code: "task_not_found" });
+    await assert.rejects(p.backgroundTasks.kill(quickOwner, quickId), { code: "task_not_found" });
+    assert.equal(
+      (await p.harness.snapshot(TaskRecordDoc, quickConversationId, quickId, BACKGROUND_CONTEXT))
+        ?.status,
+      "completed",
+    );
+
+    await p.tickets.stop(a.id, { status: "stopped", allWorkers: true });
+    await waitFor(
+      async () => (await p.tickets.get(a.id)).status === "stopped",
+      "service stopped cleanly",
+    );
+    assert.equal(taskManager.activeCount(), 0);
+  } finally {
+    taskManager.killAll();
     await fixture.close();
   }
 });

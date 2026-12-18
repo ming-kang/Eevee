@@ -17,7 +17,8 @@ export function logOperation(
     readonly route?: string;
     readonly reason?: string;
     readonly ticketId?: string;
-    readonly run?: number;
+    readonly workerId?: string;
+    readonly dispatchNo?: number;
   } = {},
 ): void {
   console.error(
@@ -94,8 +95,8 @@ export function observeProjectOperations(harness: Harness, fromSeq: number) {
         if (event.ticketId === undefined) continue;
         const binding = {
           ticketId: event.ticketId,
-          conversationId: event.conversationId,
-          run: event.run,
+          workerId: event.workerId,
+          dispatchNo: event.dispatchNo,
         };
         if (event.type === "run.started") {
           logOperation("ticket.running", binding);

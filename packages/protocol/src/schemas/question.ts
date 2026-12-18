@@ -1,5 +1,5 @@
 import { arr, bool, lit, num, obj, opt, type Static, str } from "@earendil-works/pi-schema";
-import { QuestionIdSchema, RouterQuestionStatusSchema, TicketIdSchema } from "./common.ts";
+import { QuestionId, RouterQuestionStatusSchema, TicketId } from "./common.ts";
 
 const QuestionOptionSchema = obj({
   label: str({ minLength: 1 }),
@@ -19,8 +19,8 @@ export type QuestionItem = Static<typeof QuestionItemSchema>;
 
 export const RouterQuestionSchema = obj({
   partial: opt(lit(true)),
-  id: QuestionIdSchema,
-  ticketId: opt(TicketIdSchema),
+  id: QuestionId.schema,
+  ticketId: opt(TicketId.schema),
   items: arr(QuestionItemSchema, { minItems: 1 }),
   answers: opt(arr(str())),
   status: RouterQuestionStatusSchema,

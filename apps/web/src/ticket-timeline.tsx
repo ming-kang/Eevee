@@ -1,4 +1,4 @@
-import { formatReportId, type Ticket } from "@eevee/protocol";
+import type { ProjectId, Ticket } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api.ts";
@@ -22,7 +22,7 @@ import {
   timelineItemTone,
 } from "./project-events-core.ts";
 import { TicketResultHistory, TicketResultLink } from "./ticket-results.tsx";
-import { ticketResultRun } from "./ticket-results-core.ts";
+import { ticketResultWorker } from "./ticket-results-core.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 const PAGE_SIZE = 100;
@@ -55,7 +55,7 @@ function TimelineGroup({
     <section
       className="timeline-run"
       data-failed={group.failed || undefined}
-      aria-label={group.run ? t("Run {run}", { run: group.run }) : t("Ticket")}
+      aria-label={group.workerId ?? t("Ticket")}
     >
       <button
         type="button"
@@ -64,7 +64,7 @@ function TimelineGroup({
         onClick={() => setOpen((current) => !current)}
       >
         <ChevronRight />
-        <span>{group.run ? t("Run {run}", { run: group.run }) : t("Ticket")}</span>
+        <span>{group.workerId ?? t("Ticket")}</span>
         <span className="timeline-time">
           {relativeTime(group.at, Math.max(now, group.at), locale)}
         </span>
@@ -73,7 +73,7 @@ function TimelineGroup({
         <ol className="timeline-items">
           {[...group.items].reverse().map((item) => {
             const target = timelineItemTarget(item);
-            const resultRun = ticketResultRun(item);
+            const resultWorker = ticketResultWorker(item);
             const label =
               item.kind === "task"
                 ? taskLabel(item, t)
@@ -93,14 +93,14 @@ function TimelineGroup({
             );
             return (
               <li key={itemKey(item)} data-tone={timelineItemTone(item)}>
-                {resultRun !== undefined ? (
+                {resultWorker !== undefined ? (
                   <TicketResultLink
-                    run={resultRun}
+                    workerId={resultWorker}
                     label={
                       item.kind === "event" &&
                       item.event.type === "run.ended" &&
                       item.event.data.reportRef
-                        ? `${formatReportId(resultRun)} · ${label}`
+                        ? `${resultWorker} · ${label}`
                         : label
                     }
                     at={at}
@@ -127,7 +127,7 @@ export function TicketTimeline({
   ticket,
   open,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   ticket: Ticket;
   open: (target: TimelineTarget) => void;
 }) {
@@ -243,7 +243,7 @@ export function TicketTimeline({
       {loaded && !runs.length && !trimmed && <Empty>{t("No events yet.")}</Empty>}
       {runs.map((group, index) => (
         <TimelineGroup
-          key={group.run ?? 0}
+          key={group.workerId ?? 0}
           group={group}
           initiallyOpen={index === 0}
           now={now}

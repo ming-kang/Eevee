@@ -4,7 +4,7 @@ import { lstat, open, rename, rm, stat as statFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import type { WriteWorkspaceFileResponse } from "@eevee/protocol";
+import type { ProjectId, WriteWorkspaceFileResponse } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import { mimeForPath, resolveInsideWorkspace } from "./workspace-files.ts";
 
@@ -60,7 +60,7 @@ async function openWorkspaceFile(
   }
 }
 
-export function workspaceServeCapability(projectId: string, workspace: string, root: string) {
+export function workspaceServeCapability(projectId: ProjectId, workspace: string, root: string) {
   return (
     "~" +
     createHmac("sha256", serveSecret)

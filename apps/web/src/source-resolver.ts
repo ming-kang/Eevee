@@ -1,4 +1,11 @@
-import type { ResolveProjectFileQuery, TicketSummary, WorkspaceFile } from "@eevee/protocol";
+import {
+  MAX_SERIAL,
+  type ResolveProjectFileQuery,
+  type TicketId,
+  type TicketSummary,
+  WorkerId,
+  type WorkspaceFile,
+} from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
 import type { MessageFocus, QuoteAnchor } from "./quote.ts";
@@ -16,8 +23,9 @@ export type SourceAnchor = QuoteAnchor & { readonly routerEntryId?: number };
 type SourceContext = {
   readonly tickets: readonly Pick<TicketSummary, "id" | "specVersion">[];
   readonly resolveTicket?: (
-    id: string,
+    id: TicketId,
   ) => Promise<Pick<TicketSummary, "id" | "specVersion"> | undefined>;
+  readonly resolveWorker: (id: WorkerId) => Promise<{ ticketId: TicketId }>;
   readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<WorkspaceFile>;
   readonly excerpt?: string;
   readonly deliveredAt?: number;
@@ -27,16 +35,21 @@ export async function resolveSource(
   anchor: SourceAnchor,
   context: SourceContext,
 ): Promise<SourceTarget> {
-  const findTicket = async (id: string) =>
+  const findTicket = async (id: TicketId) =>
     context.tickets.find((item) => item.id === id) ??
     (await context.resolveTicket?.(id).catch(() => undefined));
   const ticket = async (
-    id: string,
+    id: TicketId,
     selection: Omit<BoardSelection, "kind" | "id">,
-  ): Promise<SourceTarget> =>
-    (await findTicket(id))
-      ? { kind: "board", selection: { kind: "ticket", id, ...selection } }
-      : { kind: "unavailable" };
+  ): Promise<SourceTarget> => {
+    if ((await findTicket(id))?.id !== id) return { kind: "unavailable" };
+    const workerId = selection.resultFocus?.workerId ?? selection.panel?.workerId;
+    if (workerId) {
+      const owner = await context.resolveWorker(workerId).catch(() => undefined);
+      if (owner?.ticketId !== id) return { kind: "unavailable" };
+    }
+    return { kind: "board", selection: { kind: "ticket", id, ...selection } };
+  };
   switch (anchor.kind) {
     case "note":
       return { kind: "unavailable" };
@@ -61,14 +74,17 @@ export async function resolveSource(
     }
     case "delivery":
       return ticket(anchor.ticketId, {
-        delivery: { revision: anchor.revision, artifactId: anchor.artifactId },
+        delivery: { revision: anchor.revision, item: anchor.item },
       });
     case "report":
-      return ticket(anchor.ticketId, { resultFocus: { run: anchor.run } });
+      return ticket(anchor.ticketId, {
+        resultFocus: { workerId: anchor.workerId, view: "report" },
+      });
     case "message":
+      if (anchor.ticketId && anchor.conversationId > MAX_SERIAL) return { kind: "unavailable" };
       return anchor.ticketId
         ? ticket(anchor.ticketId, {
-            panel: { kind: "run", conversationId: anchor.conversationId },
+            panel: { kind: "run", workerId: WorkerId.from(anchor.conversationId) },
             messageFocus: anchor,
           })
         : { kind: "router", focus: { ...anchor } };

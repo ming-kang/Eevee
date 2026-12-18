@@ -1,4 +1,4 @@
-import type { ProjectActivitySummary } from "@eevee/protocol";
+import type { ProjectActivitySummary, ProjectId } from "@eevee/protocol";
 import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 
 export type ProjectActivity = Readonly<Record<string, ProjectActivitySummary>>;
@@ -19,8 +19,8 @@ export function updateProjectActivity(
 
 export function hasOtherPendingQuestions(
   activity: ProjectActivity,
-  projects: readonly { id: string }[],
-  activeId: string,
+  projects: readonly { id: ProjectId }[],
+  activeId: ProjectId,
 ) {
   return projects.some(
     ({ id }) => id !== activeId && (activity[id]?.pendingQuestionCount ?? 0) > 0,

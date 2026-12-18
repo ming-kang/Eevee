@@ -1,5 +1,10 @@
 import { open } from "node:fs/promises";
-import { type TaskOutputSlice, type TaskReadMode, validateTaskReadOptions } from "@eevee/protocol";
+import {
+  type BackgroundTaskId,
+  type TaskOutputSlice,
+  type TaskReadMode,
+  validateTaskReadOptions,
+} from "@eevee/protocol";
 import { alignUtf8End, alignUtf8Start, utf8HeadClip, utf8TailClip } from "../../shared/truncate.ts";
 import type { CommandOutputBytes } from "./command.ts";
 
@@ -12,10 +17,10 @@ export const MAX_FILTER_SCAN_BYTES = 20 * 1024 * 1024;
 
 export class TaskLogUnavailableError extends Error {
   readonly code = "log_unavailable" as const;
-  readonly taskId: string;
+  readonly taskId: BackgroundTaskId;
   readonly logPath?: string;
 
-  constructor(taskId: string, logPath?: string, options?: ErrorOptions) {
+  constructor(taskId: BackgroundTaskId, logPath?: string, options?: ErrorOptions) {
     super(
       logPath === undefined
         ? `Log for task ${taskId} is no longer available.`

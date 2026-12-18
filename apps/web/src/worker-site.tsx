@@ -1,4 +1,11 @@
-import { formatReportId, type Ticket, type TicketWorker } from "@eevee/protocol";
+import {
+  type BackgroundTaskId,
+  formatEeveeRef,
+  type ProjectId,
+  type Ticket,
+  type TicketWorker,
+  WorkerId,
+} from "@eevee/protocol";
 import { ArrowLeft, Ellipsis, Square } from "lucide-react";
 import {
   type ReactNode,
@@ -21,13 +28,13 @@ import { useTaskList } from "./task-list.ts";
 import { RunProfile } from "./ticket-profile.tsx";
 import { reportRecordView } from "./ticket-results-core.ts";
 import { TicketStopDialog } from "./ticket-tasks.tsx";
-import { ErrorLine } from "./ui.tsx";
+import { CopyButton, ErrorLine } from "./ui.tsx";
 import { workerDisplayName } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 type SessionProps = {
   path?: ReactNode;
-  projectId: string;
+  projectId: ProjectId;
   ticket: Ticket;
   panel: TicketPanel;
   setPanel: (panel?: TicketPanel) => void;
@@ -45,7 +52,7 @@ function Execution({
   quote,
   inactive,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   ticket: Ticket;
   panel: TicketPanel;
   worker: TicketWorker;
@@ -55,32 +62,32 @@ function Execution({
 }) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState(0);
-  const [task, setTask] = useState<{ taskId: string }>();
-  const { conversationId } = worker;
+  const [task, setTask] = useState<{ taskId: BackgroundTaskId }>();
+  const { id: workerId } = worker;
   const { id: ticketId } = ticket;
   const record = panel.kind === "record" ? panel : undefined;
   const owner = useMemo(
-    () => ({ kind: "ticket" as const, ticketId, conversationId }),
-    [ticketId, conversationId],
+    () => ({ kind: "ticket" as const, ticketId, workerId }),
+    [ticketId, workerId],
   );
   const connect = useCallback(
     (signal: AbortSignal) => {
       void attempt;
-      return api.streamTicketRun(projectId, ticketId, conversationId, { signal });
+      return api.streamWorker(projectId, ticketId, workerId, { signal });
     },
-    [attempt, projectId, ticketId, conversationId],
+    [attempt, projectId, ticketId, workerId],
   );
   const live = useConversation(connect, !inactive && !record);
   const taskList = useTaskList({ projectId, owner, enabled: !inactive && !record });
   const entries = useCallback(
     (maxEntryId: number, signal?: AbortSignal) =>
-      api.listTicketRunEntries(projectId, ticketId, conversationId, {
+      api.listWorkerEntries(projectId, ticketId, workerId, {
         maxEntryId,
         order: "descending",
         limit: 60,
         signal,
       }),
-    [projectId, ticketId, conversationId],
+    [projectId, ticketId, workerId],
   );
   const readRecord = useCallback(
     async (signal: AbortSignal) =>
@@ -204,11 +211,7 @@ export function TicketSession(props: SessionProps) {
   useLayoutEffect(() => {
     back.current?.focus({ preventScroll: true });
   }, []);
-  const worker = ticket.workers.find(
-    (item) =>
-      item.conversationId === panel.conversationId &&
-      (panel.kind !== "record" || item.n === panel.run),
-  );
+  const worker = ticket.workers.find((item) => item.id === panel.workerId);
   const canStop = worker?.status === "running" && ticket.status === "running";
   useEffect(() => {
     if (inactive || !canStop) return;
@@ -241,25 +244,32 @@ export function TicketSession(props: SessionProps) {
         {props.path ??
           (record ? (
             <h3 className="truncate">
-              {formatReportId(panel.run)} · {t("Execution record")}
+              {panel.workerId} · {t("Execution record")}
             </h3>
           ) : (
             <select
               className="worker-target-picker"
               aria-label={t("Worker")}
-              value={panel.conversationId}
+              value={panel.workerId}
               onChange={(event) =>
-                setPanel({ kind: "run", conversationId: Number(event.target.value) })
+                setPanel({ kind: "run", workerId: WorkerId.parse(event.target.value) })
               }
             >
               {ticket.workers.map((item) => (
-                <option key={item.conversationId} value={item.conversationId}>
+                <option key={item.id} value={item.id}>
                   {workerDisplayName(item)} · {t(workerStatusLabel(item))}
                 </option>
               ))}
-              {!worker && <option value={panel.conversationId}>{t("Unavailable Worker")}</option>}
+              {!worker && <option value={panel.workerId}>{t("Unavailable Worker")}</option>}
             </select>
           ))}
+        {worker && (
+          <CopyButton
+            label="Copy link"
+            successToast="Link copied"
+            getText={() => formatEeveeRef({ kind: "worker", projectId, workerId: worker.id })}
+          />
+        )}
         {worker && canStop && (
           <WorkerMoreMenu worker={worker} onStop={() => setConfirmingStop(true)} />
         )}
@@ -283,9 +293,9 @@ export function TicketSession(props: SessionProps) {
         </div>
       )}
       {worker ? (
-        <PanelBoundary resetKeys={[worker.conversationId, record]}>
+        <PanelBoundary resetKeys={[worker.id, record]}>
           <Execution
-            key={`${projectId}:${worker.conversationId}:${record}`}
+            key={`${projectId}:${worker.id}:${record}`}
             projectId={projectId}
             ticket={ticket}
             panel={panel}

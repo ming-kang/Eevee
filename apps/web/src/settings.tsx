@@ -6,6 +6,7 @@ import {
   type ModelInfo,
   type ModelProfilesDocument,
   type ModelSlotsPatch,
+  type ProjectId,
   type ProjectSummary,
   type SkillTriggerMode,
 } from "@eevee/protocol";
@@ -433,7 +434,7 @@ export function Settings({
 }: {
   initialTab?: SettingsSection;
   projects: ProjectSummary[];
-  activeProjectId?: string;
+  activeProjectId?: ProjectId;
   close: () => void;
 }) {
   const { t } = useI18n();

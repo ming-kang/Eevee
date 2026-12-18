@@ -1,5 +1,5 @@
 import { defineDoc } from "@earendil-works/pi-durable";
-import { formatReportId, type TicketReportNoticeData } from "@eevee/protocol";
+import { formatEeveeRef, type TicketReportNoticeData, type WorkerId } from "@eevee/protocol";
 import { localCalendarDate } from "../date-anchor.ts";
 
 export const MEMORY_SOURCES = [
@@ -19,10 +19,10 @@ export type MemoryEvent = {
   at: number;
   text: string;
   ticketId?: string;
-  conversationId?: number;
-  run?: number;
+  workerId?: WorkerId;
+  dispatchNo?: number;
   questionId?: string;
-  report?: Pick<TicketReportNoticeData, "status" | "conversationId" | "answerEntryId">;
+  report?: Pick<TicketReportNoticeData, "status" | "workerId" | "answerEntryId">;
 };
 
 export type Episode = {
@@ -84,8 +84,10 @@ export function eventHeader(event: MemoryEvent): string {
     time,
     source,
     ticketId,
-    event.conversationId && `Worker ${event.conversationId}`,
-    event.run && event.report?.answerEntryId ? formatReportId(event.run) : undefined,
+    event.workerId && `Worker ${event.workerId}`,
+    event.report?.answerEntryId
+      ? formatEeveeRef({ kind: "worker", workerId: event.report.workerId, view: "report" })
+      : undefined,
     event.report?.status,
   ].filter((part) => part !== undefined);
   return `[${label.join(" ")}]\n`;

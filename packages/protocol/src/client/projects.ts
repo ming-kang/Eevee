@@ -108,12 +108,12 @@ export function createProjectsClient(transport: HttpTransport) {
       return transport.post("/projects", CreateProjectResponseSchema, input, signal);
     },
 
-    getProject(id: string, signal?: AbortSignal): Promise<GetProjectResponse> {
+    getProject(id: ProjectId, signal?: AbortSignal): Promise<GetProjectResponse> {
       return transport.get(`/projects/${encodeURIComponent(id)}`, GetProjectResponseSchema, signal);
     },
 
     updateProject(
-      id: string,
+      id: ProjectId,
       input: UpdateProjectRequest,
       signal?: AbortSignal,
     ): Promise<GetProjectResponse> {
@@ -125,7 +125,7 @@ export function createProjectsClient(transport: HttpTransport) {
       );
     },
 
-    deleteProject(id: string, signal?: AbortSignal): Promise<DeleteProjectResponse> {
+    deleteProject(id: ProjectId, signal?: AbortSignal): Promise<DeleteProjectResponse> {
       return transport.del(
         `/projects/${encodeURIComponent(id)}`,
         DeleteProjectResponseSchema,
@@ -133,7 +133,7 @@ export function createProjectsClient(transport: HttpTransport) {
       );
     },
 
-    getProjectState(projectId: string, signal?: AbortSignal): Promise<ProjectState> {
+    getProjectState(projectId: ProjectId, signal?: AbortSignal): Promise<ProjectState> {
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/state`,
         ProjectStateSchema,
@@ -142,7 +142,7 @@ export function createProjectsClient(transport: HttpTransport) {
     },
 
     getProjectHistory(
-      projectId: string,
+      projectId: ProjectId,
       cursors: ProjectHistoryCursors,
       signal?: AbortSignal,
     ): Promise<ProjectHistoryPage> {
@@ -159,7 +159,7 @@ export function createProjectsClient(transport: HttpTransport) {
     },
 
     streamProjectEvents(
-      projectId: string,
+      projectId: ProjectId,
       opts?: StreamProjectEventsOptions,
     ): AsyncGenerator<ProjectEventsStreamEvent> {
       const path = `/projects/${encodeURIComponent(projectId)}/events`;
@@ -265,7 +265,7 @@ export function createProjectsClient(transport: HttpTransport) {
       );
     },
 
-    getProjectMemory(id: string, signal?: AbortSignal): Promise<ProjectMemoryResponse> {
+    getProjectMemory(id: ProjectId, signal?: AbortSignal): Promise<ProjectMemoryResponse> {
       return transport.get(
         `/projects/${encodeURIComponent(id)}/memory`,
         ProjectMemoryResponseSchema,
@@ -274,7 +274,7 @@ export function createProjectsClient(transport: HttpTransport) {
     },
 
     putProjectMemory(
-      id: string,
+      id: ProjectId,
       input: PutProjectMemoryRequest,
       signal?: AbortSignal,
     ): Promise<ProjectMemoryResponse> {
@@ -286,7 +286,7 @@ export function createProjectsClient(transport: HttpTransport) {
       );
     },
 
-    getProjectUsage(id: string, signal?: AbortSignal): Promise<ProjectUsageResponse> {
+    getProjectUsage(id: ProjectId, signal?: AbortSignal): Promise<ProjectUsageResponse> {
       return transport.get(
         `/projects/${encodeURIComponent(id)}/usage`,
         ProjectUsageResponseSchema,
@@ -294,7 +294,10 @@ export function createProjectsClient(transport: HttpTransport) {
       );
     },
 
-    getProjectTicketUsage(id: string, signal?: AbortSignal): Promise<ProjectTicketUsageResponse> {
+    getProjectTicketUsage(
+      id: ProjectId,
+      signal?: AbortSignal,
+    ): Promise<ProjectTicketUsageResponse> {
       return transport.get(
         `/projects/${encodeURIComponent(id)}/usage/tickets`,
         ProjectTicketUsageResponseSchema,
@@ -302,7 +305,7 @@ export function createProjectsClient(transport: HttpTransport) {
       );
     },
 
-    getProjectDailyUsage(id: string, signal?: AbortSignal): Promise<ProjectDailyUsageResponse> {
+    getProjectDailyUsage(id: ProjectId, signal?: AbortSignal): Promise<ProjectDailyUsageResponse> {
       return transport.get(
         `/projects/${encodeURIComponent(id)}/usage/daily`,
         ProjectDailyUsageResponseSchema,
@@ -311,7 +314,7 @@ export function createProjectsClient(transport: HttpTransport) {
     },
 
     listProjectFiles(
-      projectId: string,
+      projectId: ProjectId,
       opts?: ListProjectFilesOptions,
     ): Promise<ListProjectFilesResponse> {
       const query = buildQuery({ q: opts?.q, limit: opts?.limit, workspace: opts?.workspace });
@@ -323,7 +326,7 @@ export function createProjectsClient(transport: HttpTransport) {
     },
 
     resolveProjectFile(
-      projectId: string,
+      projectId: ProjectId,
       ref: ResolveProjectFileQuery,
       signal?: AbortSignal,
     ): Promise<ResolveProjectFileResponse> {
@@ -340,7 +343,7 @@ export function createProjectsClient(transport: HttpTransport) {
     },
 
     listProjectFileTree(
-      projectId: string,
+      projectId: ProjectId,
       opts?: ListProjectFileTreeOptions,
     ): Promise<ProjectFileTreeResponse> {
       const query = buildQuery({ workspace: opts?.workspace, refresh: opts?.refresh });
@@ -352,7 +355,7 @@ export function createProjectsClient(transport: HttpTransport) {
     },
 
     writeWorkspaceFile(
-      projectId: string,
+      projectId: ProjectId,
       file: Pick<WorkspaceFile, "workspace" | "path">,
       content: string,
       opts?: { readonly expectedMtime?: number; readonly signal?: AbortSignal },
@@ -371,7 +374,7 @@ export function createProjectsClient(transport: HttpTransport) {
     },
 
     getProjectGitStatus(
-      projectId: string,
+      projectId: ProjectId,
       signal?: AbortSignal,
     ): Promise<ProjectGitStatusResponse> {
       return transport.get(
@@ -382,7 +385,7 @@ export function createProjectsClient(transport: HttpTransport) {
     },
 
     getWorkspaceGitDiff(
-      projectId: string,
+      projectId: ProjectId,
       file: { readonly workspace: number; readonly relPath: string },
       signal?: AbortSignal,
     ): Promise<WorkspaceGitDiffResponse> {

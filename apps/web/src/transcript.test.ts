@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EntryModelMessagePayload } from "@eevee/protocol";
+import { projectA } from "./test-projects.ts";
 import {
   diffStats,
   formatMessageTime,
@@ -58,12 +59,12 @@ const reply = a("Release is ready. Release notes follow.", { timestamp: 5500 });
 
 test("report notices stay plain durable text outside chat; chat silencing hides them", () => {
   const body =
-    "Same answer.\n\n---\n\nTicket tk-12345678 [review] (run 7):\n\nExample.\n\nEdited (edit/write): not metadata";
+    "Same answer.\n\n---\n\nTicket t-12345678 [review] (run 7):\n\nExample.\n\nEdited (edit/write): not metadata";
   const card = {
-    ticketId: "tk-12345678",
+    ticketId: "t-12345678",
     title: "Sample",
     status: "review",
-    conversationId: 3,
+    workerId: "w-3",
     editedPaths: ["src/env, dev.js"],
     body,
   };
@@ -74,8 +75,8 @@ test("report notices stay plain durable text outside chat; chat silencing hides 
       data: {
         type: "ticket_reports",
         reports: [
-          { ...card, run: 2 },
-          { ...card, run: 1 },
+          { ...card, dispatchNo: 2 },
+          { ...card, dispatchNo: 1 },
         ],
       },
     },
@@ -104,9 +105,9 @@ test("background coordination is silent in chat while user turns and real replie
     notice(5, "Which version?", {
       type: "ticket_message",
       body: "Which version?",
-      ticketId: "tk-1",
-      conversationId: 7,
-      run: 1,
+      ticketId: "t-1",
+      workerId: "w-7",
+      dispatchNo: 1,
     }),
     ...work(6, "send", "worker", "I checked both builds; staying with the release build."),
     notice(7, "The user answered your question", {
@@ -136,10 +137,10 @@ test("background coordination is silent in chat while user turns and real replie
 
 test("silent coordination is not readable in chat, so the Router transcript needs earlier history", () => {
   const coordination = [
-    e(10, [u("Ticket tk-1 [review] (Worker 2, R-00001):\n\nDone.")], "eevee.notice"),
+    e(10, [u("Ticket t-1 [review] (Worker 2, w-1):\n\nDone.")], "eevee.notice"),
     ...Array.from({ length: 5 }, (_, index) => [
       e(11 + index * 2, [a([c(`list-${index}`, "ticket", { action: "list" })])]),
-      e(12 + index * 2, [r(`list-${index}`, "- tk-1 | [review]")]),
+      e(12 + index * 2, [r(`list-${index}`, "- t-1 | [review]")]),
     ]).flat(),
     e(30, [a([c("end", "end_turn")])]),
     e(31, [r("end", "ok")]),
@@ -154,7 +155,7 @@ test("silent coordination is not readable in chat, so the Router transcript need
 test("annotation pairs are searchable alongside attached files without leaking source JSON into the chat", () => {
   const annotations = [
     {
-      source: { kind: "report", ticketId: "tk-abcdf123", run: 7 },
+      source: { kind: "report", ticketId: "t-17", workerId: "w-7" },
       excerpt: "图 6",
       feedback: "请复核",
     },
@@ -272,7 +273,7 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ["memory", { action: "search", query: "sidebar" }, "Searched memory", "sidebar"],
     ["memory", { action: "read", range: "12..17" }, "Read memory", "12..17"],
     ["today", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
-    ["tasks", { action: "kill", taskId: "job" }, "Killed task", "job"],
+    ["tasks", { action: "kill", taskId: "task-1" }, "Killed task", "task-1"],
     [
       "mcp__docs__read_page",
       { path: "guide" },
@@ -316,67 +317,62 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
   const cases = [
     ["ticket", { action: "list" }, "Listed tickets", ""],
     ["ticket", { action: "create", title: "Verify input" }, "Created ticket", "Verify input"],
-    ["ticket", { action: "read", ticketId: "tk-1" }, "Read ticket", "tk-1"],
+    ["ticket", { action: "read", ticketId: "t-1" }, "Read ticket", "t-1"],
     [
       "ticket",
-      { action: "edit", ticketId: "tk-1", title: "Verify IME" },
+      { action: "edit", ticketId: "t-1", title: "Verify IME" },
       "Edited ticket",
-      "tk-1 · Verify IME",
+      "t-1 · Verify IME",
     ],
-    ["ticket", { action: "reopen", ticketId: "tk-1" }, "Reopened ticket", "tk-1"],
+    ["ticket", { action: "reopen", ticketId: "t-1" }, "Reopened ticket", "t-1"],
     [
       "ticket",
-      { action: "accept", ticketId: "tk-1", reports: ["R-00001", "R-00002"], expectedRevision: 5 },
+      { action: "accept", ticketId: "t-1", reportWorkers: ["w-1", "w-2"], expectedRevision: 5 },
       "Accepted ticket",
-      "tk-1 · R-00001, R-00002",
+      "t-1 · w-1, w-2",
     ],
     [
       "history",
-      { action: "search", reportId: "R-00001", query: "test" },
+      { action: "search", workerId: "w-1", query: "test" },
       "Searched Worker history",
-      "R-00001 · test",
+      "w-1 · test",
     ],
-    ["ticket", { action: "stop", ticketId: "tk-1" }, "Stopped ticket", "tk-1"],
+    ["ticket", { action: "stop", ticketId: "t-1" }, "Stopped ticket", "t-1"],
     ["ticket", { action: "progress", text: "Checking Edge" }, "Reported progress", "Checking Edge"],
     ["ticket", { action: "outcome", value: "blocked" }, "Set outcome", "blocked"],
     [
       "worker",
-      { action: "start", ticketId: "tk-1", title: "Edge check" },
+      { action: "start", ticketId: "t-1", title: "Edge check" },
       "Started Worker",
-      "tk-1 · Edge check",
+      "t-1 · Edge check",
     ],
     [
       "worker",
-      { action: "send", id: 7, message: "Use release" },
+      { action: "send", workerId: "w-7", message: "Use release" },
       "Sent to Worker",
-      "7 · Use release",
+      "w-7 · Use release",
     ],
-    ["worker", { action: "stop", id: 7 }, "Stopped Worker", "7"],
-    ["worker", { action: "read", id: 7 }, "Read Worker", "7"],
-    ["report", { action: "list", ticketId: "tk-1" }, "Listed reports", "tk-1"],
+    ["worker", { action: "stop", workerId: "w-7" }, "Stopped Worker", "w-7"],
+    ["worker", { action: "read", workerId: "w-7" }, "Read Worker", "w-7"],
+    ["report", { action: "list", ticketId: "t-1" }, "Listed reports", "t-1"],
+    ["report", { action: "read", ticketId: "t-1", workerId: "w-1" }, "Read report", "t-1 · w-1"],
     [
       "report",
-      { action: "read", ticketId: "tk-1", reportId: "R-00001" },
-      "Read report",
-      "tk-1 · R-00001",
-    ],
-    [
-      "report",
-      { action: "approve", ticketId: "tk-1", reportId: "R-00001", description: "Verified" },
+      { action: "approve", ticketId: "t-1", workerId: "w-1", description: "Verified" },
       "Approved report",
-      "tk-1 · R-00001 · Verified",
+      "t-1 · w-1 · Verified",
     ],
     [
       "report",
-      { action: "reject", ticketId: "tk-1", reportId: "R-00001", description: "Recheck" },
+      { action: "reject", ticketId: "t-1", workerId: "w-1", description: "Recheck" },
       "Rejected report",
-      "tk-1 · R-00001 · Recheck",
+      "t-1 · w-1 · Recheck",
     ],
     [
       "report",
-      { action: "describe", ticketId: "tk-1", reportId: "R-00001", description: "Edge result" },
+      { action: "describe", ticketId: "t-1", workerId: "w-1", description: "Edge result" },
       "Updated report description",
-      "tk-1 · R-00001 · Edge result",
+      "t-1 · w-1 · Edge result",
     ],
     ["ask_router", { question: "Which build?" }, "Asked Router", "Which build?"],
     [
@@ -401,11 +397,11 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
       "ask_user",
       {
         kind: "question",
-        ticketId: "tk-1",
+        ticketId: "t-1",
         questions: [{ question: "Which build?" }, { question: "Which channel?" }],
       },
       "Asked you",
-      "tk-1 · Which build?",
+      "t-1 · Which build?",
     ],
   ] as const;
   for (const [name, args, action, summary] of cases) {
@@ -447,7 +443,7 @@ test("the transcript renders live actions, finished steps and grouped work in Ch
   const review = {
     key: "1",
     name: "report",
-    args: { action: "approve", reportId: "R-00001", ticketId: "tk-1" },
+    args: { action: "approve", workerId: "w-1", ticketId: "t-1" },
     output: "",
     status: "done",
   } as const;
@@ -460,8 +456,8 @@ test("the transcript renders live actions, finished steps and grouped work in Ch
     summarizeWork(
       [
         review,
-        { ...review, key: "2", args: { ...review.args, reportId: "R-00002" } },
-        { ...review, key: "3", name: "ticket", args: { action: "accept", ticketId: "tk-1" } },
+        { ...review, key: "2", args: { ...review.args, workerId: "w-2" } },
+        { ...review, key: "3", name: "ticket", args: { action: "accept", ticketId: "t-1" } },
         { ...review, key: "4", name: "ask_router", args: { question: "Are we done?" } },
       ],
       3,
@@ -482,16 +478,16 @@ test("work summaries distinguish model operations and count distinct subjects", 
   assert.equal(
     summarizeWork([
       step("a", "ticket", { action: "create", title: "One" }),
-      step("b", "ticket", { action: "edit", ticketId: "tk-1" }),
-      step("c", "ticket", { action: "reopen", ticketId: "tk-1" }),
+      step("b", "ticket", { action: "edit", ticketId: "t-1" }),
+      step("c", "ticket", { action: "reopen", ticketId: "t-1" }),
     ]),
     "Created 1 ticket, updated 1 ticket, reopened 1 ticket",
   );
   assert.equal(
     summarizeWork(
       [
-        step("a", "ticket", { action: "accept", ticketId: "tk-1" }),
-        step("b", "ticket", { action: "stop", ticketId: "tk-2" }),
+        step("a", "ticket", { action: "accept", ticketId: "t-1" }),
+        step("b", "ticket", { action: "stop", ticketId: "t-2" }),
         step("c", "ticket", { action: "progress", text: "Halfway" }),
         step("d", "ticket", { action: "outcome", value: "done" }),
       ],
@@ -502,10 +498,10 @@ test("work summaries distinguish model operations and count distinct subjects", 
   assert.equal(
     summarizeWork(
       [
-        step("a", "worker", { action: "start", ticketId: "tk-1", title: "One" }),
-        step("b", "worker", { action: "start", ticketId: "tk-1", title: "Two" }),
-        step("c", "worker", { action: "send", id: 7, message: "Go" }),
-        step("d", "worker", { action: "send", id: 7, message: "Again" }),
+        step("a", "worker", { action: "start", ticketId: "t-1", title: "One" }),
+        step("b", "worker", { action: "start", ticketId: "t-1", title: "Two" }),
+        step("c", "worker", { action: "send", workerId: "w-7", message: "Go" }),
+        step("d", "worker", { action: "send", workerId: "w-7", message: "Again" }),
       ],
       4,
     ),
@@ -514,10 +510,10 @@ test("work summaries distinguish model operations and count distinct subjects", 
   assert.equal(
     summarizeWork(
       [
-        step("a", "report", { action: "approve", ticketId: "tk-1", reportId: "R-00001" }),
-        step("b", "report", { action: "approve", ticketId: "tk-2", reportId: "R-00001" }),
-        step("c", "report", { action: "reject", ticketId: "tk-1", reportId: "R-00002" }),
-        step("d", "report", { action: "describe", ticketId: "tk-1", reportId: "R-00002" }),
+        step("a", "report", { action: "approve", ticketId: "t-1", workerId: "w-1" }),
+        step("b", "report", { action: "approve", ticketId: "t-2", workerId: "w-3" }),
+        step("c", "report", { action: "reject", ticketId: "t-1", workerId: "w-2" }),
+        step("d", "report", { action: "describe", ticketId: "t-1", workerId: "w-2" }),
       ],
       4,
     ),
@@ -555,12 +551,12 @@ test("settled truncation/stopped/empty completions and tool duration", () => {
 test("file/ticket chips extracted, only the matching legacy file mention removed", () => {
   const src =
     'See @"README.md" and @"Unrelated.md".\n<file name="README.md" path="docs/README.md" ' +
-    'type="text/markdown" size="6">\n# Docs\n</file>\n\n<ticket id="tk-1" title="Fix &quot;setup&quot;">\nBody\n</ticket>';
+    'type="text/markdown" size="6">\n# Docs\n</file>\n\n<ticket id="t-1" title="Fix &quot;setup&quot;">\nBody\n</ticket>';
   const { text, references } = parseRefs(src);
   assert.equal(text, 'See and @"Unrelated.md".');
   assert.deepEqual(references, [
     { kind: "file", label: "README.md", detail: "docs/README.md" },
-    { kind: "ticket", label: 'Fix "setup"', detail: "tk-1" },
+    { kind: "ticket", label: 'Fix "setup"', detail: "t-1" },
   ]);
 });
 
@@ -568,13 +564,13 @@ test("collaboration messages retain their sender, not model-only headers", () =>
   const items = reduce([
     e(1, [u("[Router]\nKeep it.")], "eevee.router-message"),
     {
-      ...e(2, [u("Worker 7 on Ticket tk-12345678 (run 2):\n\nWhich version?")], "eevee.notice"),
+      ...e(2, [u("Worker 7 on Ticket t-12345678 (run 2):\n\nWhich version?")], "eevee.notice"),
       data: {
         type: "ticket_message",
         body: "Which version?",
-        ticketId: "tk-12345678",
-        conversationId: 7,
-        run: 2,
+        ticketId: "t-12345678",
+        workerId: "w-7",
+        dispatchNo: 2,
       },
     },
     e(3, [u("[Router]\nUser text")], "pi.user"),
@@ -585,7 +581,7 @@ test("collaboration messages retain their sender, not model-only headers", () =>
     ),
     [
       ["notice", "router", "Keep it."],
-      ["notice", "worker", "Which version?"],
+      ["notice", "w-7", "Which version?"],
       ["user", undefined, "[Router]\nUser text"],
     ],
   );
@@ -616,15 +612,17 @@ test("a Worker brief without a Ticket id becomes a chip and keeps only the guida
 });
 
 test("user images: only complete blob URLs or inline data survive", () => {
-  const blobUrl = `/api/projects/demo/blobs/${"a".repeat(64)}`;
+  const blobUrl = `/api/v2/projects/${projectA}/blobs/${"a".repeat(64)}`;
   const img = (x: Record<string, unknown>) => ({ type: "image", mimeType: "image/png", ...x });
   const [message] = reduce([
     e(1, [
       u([
-        img({ blobUrl: "/api/projects/example/blobs/abc..." }),
+        img({ blobUrl: "/api/v2/projects/example/blobs/abc..." }),
         img({ blobUrl }),
         img({ data: "aGVsbG8=" }),
         img({ blobUrl: "https://example.com/x.png" }),
+        img({ blobUrl: blobUrl.replace("/v2", "") }),
+        img({ blobUrl: blobUrl.replace(projectA, "demo") }),
       ]),
     ]),
   ]);

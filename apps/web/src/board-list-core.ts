@@ -1,6 +1,8 @@
 import type {
+  QuestionId,
   RouterQuestion,
   TicketSummary as Ticket,
+  TicketId,
   TicketWorkerProgress,
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
@@ -11,9 +13,9 @@ const RECENT_CLOSED_LIMIT = 5;
 const QUESTION_SUBJECT_CHARACTERS = 160;
 
 export type BoardListAction =
-  | { readonly kind: "question"; readonly id: string }
+  | { readonly kind: "question"; readonly id: QuestionId }
   | { readonly kind: "services" }
-  | { readonly kind: "delivery"; readonly revision: number; readonly artifactId?: string }
+  | { readonly kind: "delivery"; readonly revision: number; readonly item?: number }
   | { readonly kind: "link"; readonly href: string };
 
 export type BoardListMessage =
@@ -67,7 +69,13 @@ export function filterBoardTickets(
         ticket.acceptance?.conclusion,
         ...(ticket.acceptance?.artifacts?.flatMap((item) => [item.title, item.path, item.detail]) ??
           []),
-        ...(ticket.workerProgress?.flatMap((worker) => [worker.title, worker.progress]) ?? []),
+        ticket.lastDispatch?.workerId,
+        ...(ticket.acceptance?.reportWorkers ?? []),
+        ...(ticket.workerProgress?.flatMap((worker) => [
+          worker.workerId,
+          worker.title,
+          worker.progress,
+        ]) ?? []),
       ]
         .filter(Boolean)
         .join("\n")
@@ -78,7 +86,7 @@ export function filterBoardTickets(
 }
 
 function pendingBoardQuestion(
-  ticketId: string,
+  ticketId: TicketId,
   questions: readonly RouterQuestion[],
 ): RouterQuestion | undefined {
   return questions
@@ -210,7 +218,7 @@ export function boardListContent(
       message: {
         kind: "failure",
         text:
-          plainText(ticket.run?.failure?.reason ?? "") ||
+          plainText(ticket.lastDispatch?.failure?.reason ?? "") ||
           plainText(ticket.preview ?? "") ||
           undefined,
       },
@@ -230,7 +238,7 @@ export function boardListContent(
 }
 
 export function boardListActionSelection(
-  ticketId: string,
+  ticketId: TicketId,
   action: BoardListAction,
 ): BoardSelection | undefined {
   if (action.kind === "services") return { kind: "ticket", id: ticketId, services: true };
@@ -240,7 +248,7 @@ export function boardListActionSelection(
       id: ticketId,
       delivery: {
         revision: action.revision,
-        ...(action.artifactId && { artifactId: action.artifactId }),
+        ...(action.item && { item: action.item }),
       },
     };
   }

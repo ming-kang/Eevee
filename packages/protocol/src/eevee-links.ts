@@ -1,11 +1,18 @@
-import { parseReportId } from "./report-id.ts";
+import { MAX_SERIAL, ProjectId, TicketId, WorkerId } from "./ids.ts";
 
 export type EeveeTicketRef = {
   readonly kind: "ticket";
-  readonly ticketId: string;
+  readonly projectId?: ProjectId;
+  readonly ticketId: TicketId;
   readonly revision?: number;
-  readonly artifactId?: string;
-  readonly reportId?: string;
+  readonly item?: number;
+};
+
+export type EeveeWorkerRef = {
+  readonly kind: "worker";
+  readonly projectId?: ProjectId;
+  readonly workerId: WorkerId;
+  readonly view?: "result" | "report";
 };
 
 export type EeveeFileRef = {
@@ -17,10 +24,8 @@ export type EeveeFileRef = {
   readonly diff?: true;
 };
 
-export type EeveeRef = EeveeTicketRef | EeveeFileRef;
+export type EeveeRef = EeveeTicketRef | EeveeWorkerRef | EeveeFileRef;
 
-const TICKET_LINK = /^eevee:(tk-[a-z0-9]{8})(?:\/([1-9]\d*)(?:\/([0-9a-f]{16}))?)?$/;
-const REPORT_LINK = /^eevee:(tk-[a-z0-9]{8})\/report\/(R-[0-9]{5,})$/;
 const LINE_HASH = /^L([1-9]\d*)(?:-L?([1-9]\d*))?$/;
 
 function safePositiveInt(raw: string): number | undefined {
@@ -30,29 +35,50 @@ function safePositiveInt(raw: string): number | undefined {
     : undefined;
 }
 
-function parseTicketRef(href: string): EeveeTicketRef | undefined {
-  const reportMatch = REPORT_LINK.exec(href);
-  if (reportMatch?.[1] && reportMatch[2]) {
-    const run = parseReportId(reportMatch[2]);
-    if (run === undefined) return undefined;
-    const ticketId = reportMatch[1];
-    return {
-      kind: "ticket",
-      ticketId,
-      reportId: reportMatch[2],
-    };
+function resourceNumber(raw: string | undefined): number | undefined {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 && n <= MAX_SERIAL && String(n) === raw ? n : undefined;
+}
+
+function parseResource(path: string): EeveeTicketRef | EeveeWorkerRef | undefined {
+  const parts = path.split("/");
+  const scope = ProjectId.is(parts[0]) ? { projectId: parts[0] } : {};
+  if (scope.projectId) parts.shift();
+  const [id, view, version, label, position] = parts;
+  if (WorkerId.is(id)) {
+    if (parts.length === 1) return { kind: "worker", ...scope, workerId: id };
+    if (parts.length === 2 && (view === "result" || view === "report")) {
+      return { kind: "worker", ...scope, workerId: id, view };
+    }
+    return;
   }
-  const match = TICKET_LINK.exec(href);
-  if (!match?.[1]) return undefined;
-  const [, ticketId, rawRevision, artifactId] = match;
-  const revision = rawRevision === undefined ? undefined : safePositiveInt(rawRevision);
-  if (rawRevision !== undefined && revision === undefined) return undefined;
-  return {
-    kind: "ticket",
-    ticketId,
-    ...(revision !== undefined && { revision }),
-    ...(artifactId && { artifactId }),
-  };
+  if (!TicketId.is(id)) return;
+  if (parts.length === 1) return { kind: "ticket", ...scope, ticketId: id };
+  const revision = resourceNumber(version);
+  if (view !== "delivery" || revision === undefined) return;
+  if (parts.length === 3) return { kind: "ticket", ...scope, ticketId: id, revision };
+  const item = resourceNumber(position);
+  if (parts.length === 5 && label === "item" && item !== undefined) {
+    return { kind: "ticket", ...scope, ticketId: id, revision, item };
+  }
+}
+
+export function formatEeveeRef(ref: EeveeTicketRef | EeveeWorkerRef): string {
+  const scope = ref.projectId === undefined ? "" : `${ProjectId.parse(ref.projectId)}/`;
+  const base = `eevee:${scope}`;
+  if (ref.kind === "worker") {
+    return base + WorkerId.parse(ref.workerId) + (ref.view ? `/${ref.view}` : "");
+  }
+  const ticket = base + TicketId.parse(ref.ticketId);
+  if (ref.revision === undefined && ref.item === undefined) return ticket;
+  if (
+    resourceNumber(String(ref.revision)) === undefined ||
+    (ref.item !== undefined && resourceNumber(String(ref.item)) === undefined)
+  ) {
+    throw new RangeError("Invalid delivery revision or item");
+  }
+  const delivery = `${ticket}/delivery/${ref.revision}`;
+  return ref.item === undefined ? delivery : `${delivery}/item/${ref.item}`;
 }
 
 function normalizeRelativeFilePath(raw: string): string | undefined {
@@ -135,7 +161,9 @@ function parseFileRef(href: string): EeveeFileRef | undefined {
 
 export function parseEeveeRef(href: string): EeveeRef | undefined {
   if (!href.startsWith("eevee:")) return undefined;
-  return href.startsWith("eevee:file/") ? parseFileRef(href) : parseTicketRef(href);
+  return href.startsWith("eevee:file/")
+    ? parseFileRef(href)
+    : parseResource(href.slice("eevee:".length));
 }
 
 export function workspaceBaseName(root: string): string {

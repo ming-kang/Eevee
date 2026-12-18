@@ -1,3 +1,4 @@
+import type { ProjectId } from "@eevee/protocol";
 import type { ProjectActivity } from "./project-activity.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
@@ -18,16 +19,17 @@ export function attentionBadge(activity: ProjectActivity): number {
 }
 
 type AttentionEvent =
-  | { kind: "question"; projectId: string; count: number }
-  | { kind: "router-reply"; projectId: string }
-  | { kind: "router-failed"; projectId: string };
+  | { kind: "question"; projectId: ProjectId; count: number }
+  | { kind: "router-reply"; projectId: ProjectId }
+  | { kind: "router-failed"; projectId: ProjectId };
 
 export function attentionEvents(
   previous: ProjectActivity,
   next: ProjectActivity,
 ): AttentionEvent[] {
   const events: AttentionEvent[] = [];
-  for (const [projectId, summary] of Object.entries(next)) {
+  for (const summary of Object.values(next)) {
+    const { projectId } = summary;
     const before = previous[projectId];
     if (!before) continue;
     const asked = summary.pendingQuestionCount > before.pendingQuestionCount;

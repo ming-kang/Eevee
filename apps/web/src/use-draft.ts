@@ -1,4 +1,4 @@
-import type { InputMode } from "@eevee/protocol";
+import type { InputMode, ProjectId } from "@eevee/protocol";
 import { useSyncExternalStore } from "react";
 import { errorMessage } from "./api.ts";
 import { loadOverflow, storeOverflow } from "./draft-overflow.ts";
@@ -162,7 +162,7 @@ function discardDraft(key: string) {
   void storeOverflow(key).catch(() => undefined);
 }
 
-export function clearProjectDrafts(projectId: string) {
+export function clearProjectDrafts(projectId: ProjectId) {
   discardDraft(routerDraftKey(projectId));
 }
 

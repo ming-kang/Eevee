@@ -16,8 +16,10 @@ import {
   deepEqualJson,
   extractContentText,
   type ProjectChange,
+  type ProjectId,
   type ProjectState,
   type RouterQuestion,
+  TicketId,
 } from "@eevee/protocol";
 import {
   ProjectIndexDoc,
@@ -26,6 +28,7 @@ import {
   type StoredTicket,
   TicketDoc,
   TicketIndexDoc,
+  type TicketIndexState,
   TodayDoc,
   type TodayPageState,
   WorkQueueDoc,
@@ -76,7 +79,7 @@ export class ProjectEventFeed {
   readonly #replyPass: SerialPass;
   readonly #options: FeedOptions;
   #state: ProjectState;
-  #ticketIds: readonly string[];
+  #ticketIds: readonly TicketId[];
   #dayCount: number;
   #pendingReplyAt = 0;
 
@@ -108,7 +111,7 @@ export class ProjectEventFeed {
     });
   }
 
-  static async open(harness: Harness, projectId: string, options: FeedOptions = {}) {
+  static async open(harness: Harness, projectId: ProjectId, options: FeedOptions = {}) {
     const context = options.context ?? BACKGROUND_CONTEXT;
     const [router, rows] = await Promise.all([
       readRouterSummary(harness, context),
@@ -178,32 +181,37 @@ export class ProjectEventFeed {
       if (change.type !== "document") continue;
       const { kind, key } = change.record;
       if (change.kind === "retire") {
-        if (kind === TicketDoc.definition.kind && key) patch.removedTicketIds.push(key);
+        if (kind === TicketDoc.definition.kind && key && TicketId.is(key))
+          patch.removedTicketIds.push(key);
         continue;
       }
       if (kind === TicketDoc.definition.kind) {
         const { ticket } = change.value as { ticket?: StoredTicket };
         if (ticket) patch.tickets.push(ticketRow(ticket));
       } else if (kind === TicketIndexDoc.definition.kind) {
-        const board = change.value as { ids: string[]; failedCount: number };
+        const board = change.value as TicketIndexState;
         this.#ticketIds = recentTicketIds(board.ids);
         counts.totalTickets = board.ids.length;
         counts.failedTickets = board.failedCount;
       } else if (kind === ProjectIndexDoc.definition.kind) {
         const index = change.value as ProjectIndexState;
-        this.#dayCount = index.todayDates?.length ?? 0;
+        this.#dayCount = index.todayDays.length;
         counts.pendingQuestions = index.pendingQuestionIds.length;
-        counts.totalQuestions = index.nextQuestionSeq - 1;
+        if (Number.isSafeInteger(index.lastQuestion) && index.lastQuestion >= 0)
+          counts.totalQuestions = index.lastQuestion;
       } else if (kind === WorkQueueDoc.definition.kind) {
-        counts.runningTickets = (change.value as { ticketIds: string[] }).ticketIds.length;
+        counts.runningTickets = (change.value as { ticketIds: TicketId[] }).ticketIds.length;
       } else if (kind === RouterQuestionDoc.definition.kind) {
         patch.questions.push(questionRow(change.value as RouterQuestion));
       } else if (kind === TodayDoc.definition.kind && key) {
         patch.today.push(summarizeTodayPage({ date: key, ...(change.value as TodayPageState) }));
-      } else if (kind === TicketResultsDoc.definition.kind && key) {
+      } else if (kind === TicketResultsDoc.definition.kind && key && TicketId.is(key)) {
         patch.results.push(key);
       } else if (kind === EventsDoc.definition.kind && key) {
-        if (key.startsWith("ticket:")) patch.timelines.push(key.slice(7));
+        if (key.startsWith("ticket:")) {
+          const ticketId = key.slice(7);
+          if (TicketId.is(ticketId)) patch.timelines.push(ticketId);
+        }
         if (key === "router") patch.routerTasks = true;
       } else if (change.conversationId === ROOT_CONVERSATION_ID) {
         if (kind === LiveDoc.definition.kind) {

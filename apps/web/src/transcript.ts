@@ -1,13 +1,16 @@
 import {
+  BackgroundTaskId,
   type EntryRecordPayload,
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
   type ParsedConversationLive,
   parseNoticeData,
+  QuestionId,
   REPLY_RECOVERY_ENTRY_KIND,
   ROUTER_MESSAGE_PREFIX,
   type RouterQuestion,
+  type WorkerId,
 } from "@eevee/protocol";
 import { parseUserReferences, type UserReference } from "./message-references.ts";
 import { isConversationBlobUrl } from "./preview.ts";
@@ -73,9 +76,9 @@ export type Prose = {
   streaming?: boolean;
   model?: string;
   durationMs?: number;
-  questionId?: string;
-  taskId?: string;
-  from?: "router" | "worker";
+  questionId?: QuestionId;
+  taskId?: BackgroundTaskId;
+  from?: "router" | WorkerId;
   thinking?: string;
   thinkingActive?: boolean;
   interim?: boolean;
@@ -356,14 +359,14 @@ function reduceMessagesSlice(
         const raw = asRecord(data);
         const noticeData = kind === "eevee.notice" ? parseNoticeData(data) : undefined;
         const questionId =
-          raw.type === "question_answered" && typeof raw.questionId === "string"
+          raw.type === "question_answered" && QuestionId.is(raw.questionId)
             ? raw.questionId
             : undefined;
         if (noticeData?.type === "ticket_message") {
           items.push({
             kind: "notice",
             key,
-            from: "worker",
+            from: noticeData.workerId,
             text: noticeData.body,
             ...(at !== undefined ? { at } : {}),
           });
@@ -375,14 +378,14 @@ function reduceMessagesSlice(
             text,
             ...(at !== undefined ? { at } : {}),
             ...(questionId ? { questionId } : {}),
-            ...(kind === "eevee.task-notification" && typeof taskId === "string" && taskId
+            ...(kind === "eevee.task-notification" && BackgroundTaskId.is(taskId)
               ? { taskId }
               : {}),
           });
         }
       } else if (asRecord(data).type === "question_answered") {
         const questionId = asRecord(data).questionId;
-        if (typeof questionId === "string")
+        if (QuestionId.is(questionId))
           items.push({
             kind: "notice",
             key,

@@ -117,10 +117,6 @@ export function toolSummary(step: ToolStep): string {
         : args.path;
   }
   const text = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
-  const identifier = (key: string) => {
-    const value = args[key];
-    return typeof value === "string" || typeof value === "number" ? String(value) : undefined;
-  };
   const join = (...parts: (string | undefined)[]) =>
     parts.filter(Boolean).join(" · ").replace(/\s+/g, " ").trim();
   const actionOperand = (tool: keyof typeof manageActions) => {
@@ -148,19 +144,19 @@ export function toolSummary(step: ToolStep): string {
         actionOperand("ticket"),
         text("ticketId"),
         text("title") ?? text("text") ?? text("value") ?? text("section"),
-        Array.isArray(args.reports)
-          ? args.reports.filter((id) => typeof id === "string").join(", ")
+        Array.isArray(args.reportWorkers)
+          ? args.reportWorkers.filter((id) => typeof id === "string").join(", ")
           : undefined,
       );
     case "worker":
       return join(
         actionOperand("worker"),
-        identifier("id"),
+        text("workerId"),
         text("ticketId"),
         text("title") ?? text("message"),
       );
     case "report":
-      return join(actionOperand("report"), text("ticketId"), text("reportId"), text("description"));
+      return join(actionOperand("report"), text("ticketId"), text("workerId"), text("description"));
     case "ask_router":
       return join(text("question"));
     case "ask_user": {
@@ -170,7 +166,7 @@ export function toolSummary(step: ToolStep): string {
       return join(text("ticketId"), question);
     }
     case "history":
-      return join(actionOperand("history"), text("reportId"), text("query"));
+      return join(actionOperand("history"), text("workerId"), text("query"));
     case "memory":
       return join(actionOperand("memory"), text("query") ?? text("range"), text("ticketId"));
     case "tasks":

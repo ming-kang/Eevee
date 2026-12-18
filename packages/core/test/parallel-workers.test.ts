@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { applyProjectChange, type ProjectChange, parseNoticeData } from "@eevee/protocol";
+import { applyProjectChange, type ProjectChange, parseNoticeData, TicketId } from "@eevee/protocol";
 import { SPEC_CHANGED_NOTE } from "../src/ticket-ops.ts";
 import {
   fauxResponses,
@@ -24,7 +24,7 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last?.role === "user" ? messageText(last) : "";
-      if (text.startsWith("Ticket tk-")) return reply("Noted.");
+      if (text.startsWith("Ticket t-")) return reply("Noted.");
       const input =
         last?.role === "toolResult"
           ? ctx.messages.find((m) => m.role === "user" && messageText(m).includes("<ticket "))
@@ -85,7 +85,7 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
   const b = await dispatch("B");
   await waitFor(() => started.length === 2, "both Workers active together");
   assert.deepEqual(
-    (await tickets.get(id)).workers.map((w) => [w.n, w.status]),
+    (await tickets.get(id)).workers.map((w) => [w.dispatchNo, w.status]),
     [
       [1, "running"],
       [2, "running"],
@@ -95,16 +95,16 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
   release("B");
   await waitFor(async () => (await tickets.results(id)).results.length === 1, "B first");
   assert.equal((await tickets.get(id)).status, "running");
-  assert.equal((await tickets.result(id, b.run)).text, "Report: B");
+  assert.equal((await tickets.result(id, b.workerId)).text, "Report: B");
   await checkProjection();
-  await routerSendTicket(project, id, { kind: "send", conversationId: a.conversationId }, "Only A");
+  await routerSendTicket(project, id, { kind: "send", workerId: a.workerId }, "Only A");
   release("A");
   await waitFor(() => isProjectQuiet(project), "A after B");
   assert.equal((await tickets.get(id)).status, "review");
-  const first = await tickets.result(id, a.run);
-  const second = await tickets.result(id, b.run);
+  const first = await tickets.result(id, a.workerId);
+  const second = await tickets.result(id, b.workerId);
   assert.equal(first.text, "Report: Only A");
-  assert.equal((await tickets.get(id)).workers.at(-1)?.conversationId, b.conversationId);
+  assert.equal((await tickets.get(id)).workers.at(-1)?.id, b.workerId);
   assert.deepEqual(first.editedPaths, ["A.ts"]);
   assert.deepEqual(second.editedPaths, ["B.ts"]);
   const entries = await project.router.entries({ order: "ascending" }, 100);
@@ -113,24 +113,24 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
     return notice?.type === "ticket_reports" ? notice.reports : [];
   });
   assert.deepEqual(
-    reports.map((r) => [r.run, r.conversationId, r.answerEntryId, r.editedPaths]),
+    reports.map((r) => [r.dispatchNo, r.workerId, r.answerEntryId, r.editedPaths]),
     [
-      [2, b.conversationId, second.entryRef?.entryId, ["B.ts"]],
-      [1, a.conversationId, first.entryRef?.entryId, ["A.ts"]],
+      [2, b.workerId, second.entryRef?.entryId, ["B.ts"]],
+      [1, a.workerId, first.entryRef?.entryId, ["A.ts"]],
     ],
   );
   const newest = await tickets.results(id, { limit: 1 });
   assert.equal(newest.more, true);
-  assert.equal(newest.results[0]?.conversationId, b.conversationId);
-  const oldest = await tickets.results(id, { before: b.run, limit: 1 });
-  assert.equal(oldest.results[0]?.conversationId, a.conversationId);
+  assert.equal(newest.results[0]?.workerId, b.workerId);
+  const oldest = await tickets.results(id, { before: 2, limit: 1 });
+  assert.equal(oldest.results[0]?.workerId, a.workerId);
   assert.equal(oldest.more, false);
   const { events } = await tickets.events(id);
   assert.deepEqual(
-    events.filter((e) => e.type === "run.ended").map((e) => [e.run, e.conversationId]),
+    events.filter((e) => e.type === "run.ended").map((e) => [e.dispatchNo, e.workerId]),
     [
-      [2, b.conversationId],
-      [1, a.conversationId],
+      [2, b.workerId],
+      [1, a.workerId],
     ],
   );
   await checkProjection();
@@ -142,7 +142,7 @@ test("a restart preserves same-Ticket queue order, appends and cancellation", as
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
-      if (last?.role === "user" && !messageText(last).startsWith("Ticket tk-"))
+      if (last?.role === "user" && !messageText(last).startsWith("Ticket t-"))
         inputs.push(ctx.messages.map(messageText).join("\n"));
       return reply("Noted.");
     }),
@@ -155,16 +155,10 @@ test("a restart preserves same-Ticket queue order, appends and cancellation", as
   const a = await start("First.");
   const b = await start("Forget.");
   const c = await start("Third.");
-  await routerSendTicket(
-    project,
-    id,
-    { kind: "send", conversationId: a.conversationId },
-    "Still first.",
-  );
+  await routerSendTicket(project, id, { kind: "send", workerId: a.workerId }, "Still first.");
   await project.tickets.stop(id, {
     status: "stopped",
-    conversationId: b.conversationId,
-    run: b.run,
+    workerId: b.workerId,
   });
   await routerUpdateTicket(project, id, { body: "Latest spec." });
   const reopened = await f.restart(() => {
@@ -177,10 +171,10 @@ test("a restart preserves same-Ticket queue order, appends and cancellation", as
   assert.doesNotMatch(inputs.join("\n"), /Forget\./);
   const { events } = await reopened.tickets.events(id);
   assert.deepEqual(
-    events.filter((e) => e.type === "run.started").map((e) => e.conversationId),
-    [a.conversationId, c.conversationId],
+    events.filter((e) => e.type === "run.started").map((e) => e.workerId),
+    [a.workerId, c.workerId],
   );
-  assert.equal((await reopened.tickets.result(id, b.run)).outcome, "stopped");
+  assert.equal((await reopened.tickets.result(id, b.workerId)).outcome, "stopped");
 });
 
 test("active peers get changed requirements without sharing progress or treating an earlier failure as the latest run", async (t) => {
@@ -192,7 +186,7 @@ test("active peers get changed requirements without sharing progress or treating
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Ticket tk-")) return reply("Noted.");
+      if (text.startsWith("Ticket t-")) return reply("Noted.");
       const name = ctx.messages.some((m) => messageText(m).endsWith("Work A.")) ? "A" : "B";
       if (last?.role === "user" && text.endsWith(`Work ${name}.`))
         return reply([call("ticket", { action: "progress", text: `${name} only` })], {
@@ -227,8 +221,8 @@ test("active peers get changed requirements without sharing progress or treating
   );
   assert.deepEqual(
     [...(activeSummary?.workerProgress ?? [])]
-      .sort((left, right) => left.run - right.run)
-      .map(({ title, run, progress }) => [title, run, progress]),
+      .sort((left, right) => left.dispatchNo - right.dispatchNo)
+      .map(({ title, dispatchNo, progress }) => [title, dispatchNo, progress]),
     [
       ["First", 1, "A only"],
       ["Second", 2, "B only"],
@@ -237,8 +231,8 @@ test("active peers get changed requirements without sharing progress or treating
   gate.resolve();
   await waitFor(() => isProjectQuiet(fixture.project), "both finished");
   assert.deepEqual(notified.sort(), ["A", "B"]);
-  assert.equal((await tickets.result(id, a.run)).failure?.reason, "truncated_reply");
-  assert.equal((await tickets.result(id, b.run)).text, "Passed.");
+  assert.equal((await tickets.result(id, a.workerId)).failure?.reason, "truncated_reply");
+  assert.equal((await tickets.result(id, b.workerId)).text, "Passed.");
   const after = await fixture.project.snapshot();
   assert.equal(after.tickets[0]?.status, "review");
   assert.equal(after.tickets[0]?.workerProgress, undefined);
@@ -263,7 +257,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
     routerUpdateTicket(project, id, {
       status: "done",
       expectedRevision: (await tickets.get(id)).revision,
-      acceptance: { runs: [a.run] },
+      acceptance: { reportWorkers: [a.workerId] },
     }),
     {
       code: "ticket_busy",
@@ -273,13 +267,13 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
     code: "invalid_message",
   });
   await assert.rejects(
-    project.tickets.stop(id, { status: "stopped", conversationId: a.conversationId, run: b.run }),
-    { code: "ticket_busy" },
+    project.tickets.stop(other.id, { status: "stopped", workerId: b.workerId }),
+    { code: "ticket_not_found" },
   );
-  const stop = { status: "stopped", conversationId: b.conversationId, run: b.run } as const;
+  const stop = { status: "stopped", workerId: b.workerId } as const;
   assert.equal((await project.tickets.stop(id, stop)).status, "running");
   await project.tickets.stop(id, stop);
-  assert.equal((await tickets.result(id, b.run)).outcome, "stopped");
+  assert.equal((await tickets.result(id, b.workerId)).outcome, "stopped");
   release("A");
   await waitFor(() => started.includes("C"), "older C starts before D");
   assert.deepEqual(started, ["A", "C"]);
@@ -293,10 +287,10 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
 });
 
 test("the Router can create a Ticket and start, message and stop its Workers without the Board", async (t) => {
-  let ticketId = "";
-  let layoutId = 0;
+  let ticketId: TicketId;
+  let layoutId = "";
   let listing = "";
-  const startedIds = new Set<number>();
+  const startedIds = new Set<string>();
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fauxResponses((ctx) => {
@@ -316,13 +310,19 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
           );
         if (text === "Steer the layout check.")
           return reply(
-            [call("worker", { action: "send", id: layoutId, message: "Check keyboard too." })],
+            [
+              call("worker", {
+                action: "send",
+                workerId: layoutId,
+                message: "Check keyboard too.",
+              }),
+            ],
             { stopReason: "toolUse" },
           );
         if (text === "Stop the copy check.")
           return reply([call("ticket", { action: "read", ticketId })], { stopReason: "toolUse" });
         if (text === "Why did layout stop?")
-          return reply([call("worker", { action: "read", id: layoutId })], {
+          return reply([call("worker", { action: "read", workerId: layoutId })], {
             stopReason: "toolUse",
           });
         if (text === "Stop everything.")
@@ -330,14 +330,14 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
       }
       for (const message of ctx.messages) {
         if (message.role !== "toolResult" || message.toolName !== "worker") continue;
-        const match = /^Started Worker (\d+)/.exec(messageText(message));
-        if (match) startedIds.add(Number(match[1]));
+        const match = /^Started Worker (w-\d+)/.exec(messageText(message));
+        if (match?.[1]) startedIds.add(match[1]);
       }
       if (last?.role === "toolResult" && text.startsWith(ticketId)) {
         listing = text;
-        const match = /Worker (\d+) \[running\] Check copy/.exec(text);
-        if (match)
-          return reply([call("worker", { action: "stop", id: Number(match[1]) })], {
+        const match = /Worker (w-\d+) \[running\] Check copy/.exec(text);
+        if (match?.[1])
+          return reply([call("worker", { action: "stop", workerId: match[1] })], {
             stopReason: "toolUse",
           });
       }
@@ -348,7 +348,7 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
   const { project } = f;
   await project.router.send("Create the work.");
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
-  ticketId = (await project.tickets.list())[0]?.id ?? "";
+  ticketId = TicketId.parse((await project.tickets.list())[0]?.id);
   const request = async (message: string) => {
     await project.router.send(message);
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -356,8 +356,8 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
   };
   const split = await request("Split the work.");
   assert.equal(split.workers.length, 2);
-  assert.deepEqual(startedIds, new Set(split.workers.map((worker) => worker.conversationId)));
-  layoutId = split.workers.find((worker) => worker.title === "Check layout")?.conversationId ?? 0;
+  assert.deepEqual(startedIds, new Set(split.workers.map((worker) => worker.id)));
+  layoutId = split.workers.find((worker) => worker.title === "Check layout")?.id ?? "";
   const steered = await request("Steer the layout check.");
   assert.equal(steered.workers.length, 2);
   const partial = await request("Stop the copy check.");
@@ -369,14 +369,12 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
   assert.equal(stopped.status, "stopped");
   await request("Why did layout stop?");
   assert.match(listing, /\[stopped\] Check layout[\s\S]*Stop requested by router/);
-  assert.doesNotMatch(listing, /R-\d+/);
+  assert.doesNotMatch(listing, /eevee:w-\d+\/report/);
   const { events } = await project.tickets.events(ticketId);
   assert.ok(
     events.some(
       (event) =>
-        event.type === "run.steered" &&
-        event.conversationId === layoutId &&
-        event.data.by === "router",
+        event.type === "run.steered" && event.workerId === layoutId && event.data.by === "router",
     ),
   );
   assert.deepEqual(
@@ -396,22 +394,15 @@ test("local steering and stops preserve Ticket-wide decisions until an explicit 
     (await project.questions.list()).find((item) => item.id === question.id)?.status;
   const b = await dispatch("B");
   assert.equal(await check(), "pending");
-  await routerSendTicket(
-    project,
-    id,
-    { kind: "send", conversationId: a.conversationId },
-    "Another input.",
-  );
+  await routerSendTicket(project, id, { kind: "send", workerId: a.workerId }, "Another input.");
   await project.tickets.stop(id, {
     status: "stopped",
-    conversationId: b.conversationId,
-    run: b.run,
+    workerId: b.workerId,
   });
   assert.equal(await check(), "pending");
   await project.tickets.stop(id, {
     status: "stopped",
-    conversationId: a.conversationId,
-    run: a.run,
+    workerId: a.workerId,
   });
   assert.equal(await check(), "pending");
   const stop = { status: "stopped", allWorkers: true } as const;
@@ -454,7 +445,7 @@ for (const scope of ["Ticket", "last Worker"]) {
     const stop = { status: "stopped", allWorkers: true } as const;
     const stopped = await project.tickets.stop(
       id,
-      first ? { status: "stopped", conversationId: first.conversationId, run: first.run } : stop,
+      first ? { status: "stopped", workerId: first.workerId } : stop,
     );
     assert.equal(stopped.status, "stopped");
     const attempts = preparations;
@@ -478,10 +469,9 @@ test("stopping the whole Ticket cancels active and queued Workers without losing
   await waitFor(() => started.length === 2, "A and B running");
   const c = await dispatch("C");
   const stop = { status: "stopped", allWorkers: true } as const;
-  await assert.rejects(
-    project.tickets.stop(id, { ...stop, conversationId: c.conversationId, run: c.run } as never),
-    { code: "invalid_message" },
-  );
+  await assert.rejects(project.tickets.stop(id, { ...stop, workerId: c.workerId } as never), {
+    code: "invalid_message",
+  });
   const stopping = await project.tickets.stop(id, stop);
   assert.equal(stopping.status, "stopping");
   assert.equal(stopping.workers[2]?.status, "stopped");
@@ -494,7 +484,7 @@ test("stopping the whole Ticket cancels active and queued Workers without losing
   assert.equal(started.length, 2);
   const { results } = await tickets.results(id);
   assert.deepEqual(
-    results.map((r) => [r.run, r.outcome]),
+    results.map((r) => [r.dispatchNo, r.outcome]),
     [
       [3, "stopped"],
       [2, "stopped"],

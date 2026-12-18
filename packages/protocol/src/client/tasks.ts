@@ -1,3 +1,4 @@
+import type { BackgroundTaskId, ProjectId, WorkerId } from "../ids.ts";
 import {
   type StreamEndEvent,
   StreamEndEventSchema,
@@ -47,19 +48,19 @@ export type TaskStreamEvent =
 
 export type TaskOwner =
   | { readonly kind: "router" }
-  | { readonly kind: "ticket"; readonly ticketId: TicketId; readonly conversationId: number };
+  | { readonly kind: "ticket"; readonly ticketId: TicketId; readonly workerId: WorkerId };
 
-function taskOwnerPath(projectId: string, owner: TaskOwner): string {
+function taskOwnerPath(projectId: ProjectId, owner: TaskOwner): string {
   const project = `/projects/${encodeURIComponent(projectId)}`;
   return owner.kind === "router"
     ? `${project}/router/tasks`
-    : `${project}/tickets/${encodeURIComponent(owner.ticketId)}/workers/${owner.conversationId}/tasks`;
+    : `${project}/tickets/${encodeURIComponent(owner.ticketId)}/workers/${encodeURIComponent(owner.workerId)}/tasks`;
 }
 
 export function createTasksClient(transport: HttpTransport) {
   return {
     listTasks(
-      projectId: string,
+      projectId: ProjectId,
       owner: TaskOwner,
       opts?: ListTasksOptions,
     ): Promise<ListTasksResponse> {
@@ -72,9 +73,9 @@ export function createTasksClient(transport: HttpTransport) {
     },
 
     readTask(
-      projectId: string,
+      projectId: ProjectId,
       owner: TaskOwner,
-      taskId: string,
+      taskId: BackgroundTaskId,
       opts?: ReadTaskOptions,
     ): Promise<ReadTaskResponse> {
       const query = buildQuery({
@@ -93,9 +94,9 @@ export function createTasksClient(transport: HttpTransport) {
     },
 
     streamTask(
-      projectId: string,
+      projectId: ProjectId,
       owner: TaskOwner,
-      taskId: string,
+      taskId: BackgroundTaskId,
       opts?: StreamTaskOptions,
     ): AsyncGenerator<TaskStreamEvent> {
       const query = buildQuery({
@@ -142,9 +143,9 @@ export function createTasksClient(transport: HttpTransport) {
     },
 
     killTask(
-      projectId: string,
+      projectId: ProjectId,
       owner: TaskOwner,
-      taskId: string,
+      taskId: BackgroundTaskId,
       signal?: AbortSignal,
     ): Promise<TaskResponse> {
       return transport.post(
@@ -156,7 +157,7 @@ export function createTasksClient(transport: HttpTransport) {
     },
 
     listProjectTasks(
-      projectId: string,
+      projectId: ProjectId,
       opts?: ListProjectTasksOptions,
     ): Promise<ListProjectTasksResponse> {
       const query = buildQuery({

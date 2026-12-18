@@ -6,6 +6,7 @@ import type {
   CreateTicketRequest,
   SendTicketResponse,
   Ticket,
+  TicketId,
   UpdateTicketRequest,
   WorkerTarget,
 } from "@eevee/protocol";
@@ -21,9 +22,9 @@ import { todayTool } from "./today.ts";
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
   readonly create: (input: CreateTicketRequest, context: Context) => Promise<Ticket>;
-  readonly update: (id: string, input: UpdateTicketRequest, context: Context) => Promise<Ticket>;
+  readonly update: (id: TicketId, input: UpdateTicketRequest, context: Context) => Promise<Ticket>;
   readonly send: (
-    id: string,
+    id: TicketId,
     target: WorkerTarget,
     content: string,
     callId: string,

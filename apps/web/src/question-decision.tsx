@@ -1,4 +1,4 @@
-import type { RouterQuestion } from "@eevee/protocol";
+import type { ProjectId, RouterQuestion } from "@eevee/protocol";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, useAction } from "./api.ts";
@@ -45,7 +45,7 @@ function questionSubject(item: RouterQuestion) {
 }
 
 function useQuestionDraft(
-  projectId: string,
+  projectId: ProjectId,
   item: RouterQuestion,
   reveal?: TranscriptTarget,
   match?: TranscriptTarget,
@@ -84,7 +84,7 @@ export function QuestionDecision({
   reveal,
   match,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   item: RouterQuestion;
   reveal?: TranscriptTarget;
   match?: TranscriptTarget;

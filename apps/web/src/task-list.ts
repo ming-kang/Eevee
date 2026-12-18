@@ -1,4 +1,4 @@
-import type { BackgroundTaskRecord } from "@eevee/protocol";
+import type { BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
 import type { TaskOwner } from "@eevee/protocol/client";
 import { useCallback, useEffect, useState } from "react";
 import { api, useQuery } from "./api.ts";
@@ -12,7 +12,7 @@ export function useTaskList({
   enabled = true,
   providedTasks,
 }: {
-  projectId: string;
+  projectId: ProjectId;
   owner: TaskOwner;
   enabled?: boolean;
   providedTasks?: readonly BackgroundTaskRecord[];

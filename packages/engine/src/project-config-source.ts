@@ -1,6 +1,6 @@
 import type { ProjectConfig, ProjectConfigSource } from "@eevee/core";
 import type { McpServerEntry } from "@eevee/mcp";
-import type { ProjectDetail } from "@eevee/protocol";
+import type { ProjectDetail, ProjectId } from "@eevee/protocol";
 import { type EngineKnobs, effectiveSkillsPolicy, readEngineSettings } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import { projectMcpEntries } from "./mcp-config.ts";
@@ -64,7 +64,7 @@ export function readEngineProjectSnapshot(
 export function createProjectConfigSource(
   store: EngineStore,
   knobs: EngineKnobs,
-  projectId: string,
+  projectId: ProjectId,
   subscribeModels?: (listener: () => void) => () => void,
 ): EngineProjectConfigSource {
   const listeners = new Set<() => void>();

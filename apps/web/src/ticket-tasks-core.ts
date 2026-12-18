@@ -1,9 +1,16 @@
-import type { ProjectTaskItem, StopTicketRequest, Ticket, TicketWorker } from "@eevee/protocol";
+import type {
+  ProjectTaskItem,
+  StopTicketRequest,
+  Ticket,
+  TicketId,
+  TicketWorker,
+  WorkerId,
+} from "@eevee/protocol";
 import type { TaskOwner } from "@eevee/protocol/client";
 import { ticketStopRequest, workerStopRequest } from "./worker-targets.ts";
 import { isActiveTask } from "./worker-tasks-core.ts";
 
-export type TicketWorkerStopTarget = Pick<TicketWorker, "conversationId" | "n">;
+export type TicketWorkerStopTarget = Pick<TicketWorker, "id">;
 
 export type TicketStopImpact = {
   readonly ticket: Ticket;
@@ -11,37 +18,39 @@ export type TicketStopImpact = {
 };
 
 export type TicketTaskGroup = {
-  readonly conversationId: number;
+  readonly workerId: WorkerId;
   readonly worker?: TicketWorker;
   readonly tasks: readonly ProjectTaskItem[];
 };
 
+type OwnedTask = ProjectTaskItem & { ticketId: TicketId; workerId: WorkerId };
+
 export function activeTicketTasks(
   tasks: readonly ProjectTaskItem[],
-  ticketId: string,
-): ProjectTaskItem[] {
-  return tasks.filter((task) => task.ticketId === ticketId && isActiveTask(task));
+  ticketId: TicketId,
+): OwnedTask[] {
+  return tasks.filter(
+    (task): task is OwnedTask =>
+      !!task.workerId && task.ticketId === ticketId && isActiveTask(task),
+  );
 }
 
 export function stopScopeTasks(
   tasks: readonly ProjectTaskItem[],
-  ticketId: string,
+  ticketId: TicketId,
   target?: TicketWorkerStopTarget,
-): ProjectTaskItem[] {
+): OwnedTask[] {
   return activeTicketTasks(tasks, ticketId).filter(
-    (task) => target === undefined || task.conversationId === target.conversationId,
+    (task) => target === undefined || task.workerId === target.id,
   );
 }
 
-export function ticketTaskKey(task: Pick<ProjectTaskItem, "conversationId" | "id">): string {
-  return `${task.conversationId}:${task.id}`;
+export function ticketTaskKey(task: Pick<ProjectTaskItem, "workerId" | "id">): string {
+  return `${task.workerId}:${task.id}`;
 }
 
-export function ticketTaskOwner(
-  ticketId: string,
-  task: Pick<ProjectTaskItem, "conversationId">,
-): TaskOwner {
-  return { kind: "ticket", ticketId, conversationId: task.conversationId };
+export function ticketTaskOwner(ticketId: TicketId, task: { workerId: WorkerId }): TaskOwner {
+  return { kind: "ticket", ticketId, workerId: task.workerId };
 }
 
 export function groupTicketTasks(
@@ -49,18 +58,18 @@ export function groupTicketTasks(
   ticket: Pick<Ticket, "id" | "workers">,
 ): TicketTaskGroup[] {
   const ordered = activeTicketTasks(tasks, ticket.id).sort(
-    (left, right) => right.startedAt - left.startedAt || left.conversationId - right.conversationId,
+    (left, right) => right.startedAt - left.startedAt,
   );
-  const groups = new Map<number, ProjectTaskItem[]>();
+  const groups = new Map<WorkerId, ProjectTaskItem[]>();
   for (const task of ordered) {
-    const group = groups.get(task.conversationId);
+    const group = groups.get(task.workerId);
     if (group) group.push(task);
-    else groups.set(task.conversationId, [task]);
+    else groups.set(task.workerId, [task]);
   }
-  const workers = new Map(ticket.workers.map((worker) => [worker.conversationId, worker]));
-  return [...groups].map(([conversationId, groupTasks]) => ({
-    conversationId,
-    ...(workers.has(conversationId) ? { worker: workers.get(conversationId) } : {}),
+  const workers = new Map(ticket.workers.map((worker) => [worker.id, worker]));
+  return [...groups].map(([workerId, groupTasks]) => ({
+    workerId,
+    ...(workers.has(workerId) ? { worker: workers.get(workerId) } : {}),
     tasks: groupTasks,
   }));
 }
@@ -72,8 +81,7 @@ export function affectedStopWorkers(
   return ticket.workers.filter(
     (worker) =>
       (worker.status === "running" || worker.status === "stopping") &&
-      (target === undefined ||
-        (worker.conversationId === target.conversationId && worker.n === target.n)),
+      (target === undefined || worker.id === target.id),
   );
 }
 
@@ -87,8 +95,7 @@ export function ticketStopRequestFor(
 
 function comparableWorkers(ticket: Ticket, target?: TicketWorkerStopTarget) {
   return affectedStopWorkers(ticket, target).map((worker) => [
-    worker.conversationId,
-    worker.n,
+    worker.id,
     worker.title,
     worker.status,
   ]);
@@ -98,7 +105,7 @@ function comparableTasks(impact: TicketStopImpact, target?: TicketWorkerStopTarg
   return stopScopeTasks(impact.tasks, impact.ticket.id, target)
     .sort((left, right) => ticketTaskKey(left).localeCompare(ticketTaskKey(right)))
     .map((task) => [
-      task.conversationId,
+      task.workerId,
       task.id,
       task.startedAt,
       task.command,

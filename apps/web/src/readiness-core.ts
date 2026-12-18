@@ -1,9 +1,9 @@
-import type { ProjectSummary, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
+import type { ProjectId, ProjectSummary, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 
 type ReadinessTarget =
   | { kind: "settings"; section: "providers" | "models" }
-  | { kind: "project"; projectId?: string };
+  | { kind: "project"; projectId?: ProjectId };
 
 export type ReadinessAttention = {
   summary: LocaleKey;
@@ -34,7 +34,7 @@ function summarizeIssue(issue: ReadinessIssue): LocaleKey {
 
 export function readinessAttention(
   report: ReadinessReport | undefined,
-  projects: readonly ProjectSummary[],
+  projects: readonly Pick<ProjectSummary, "id">[],
 ): ReadinessAttention | undefined {
   if (!report || report.ready) return undefined;
   const issues = report.issues.filter(({ code }) => code !== "recovery_pending");

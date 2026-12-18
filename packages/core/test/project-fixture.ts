@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -15,19 +16,21 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   type Conversation,
-  type ConversationId,
   type EntryRecord,
   type Storage,
   SystemEntry,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import type {
-  CreateTicketRequest,
-  SendTicketResponse,
-  Ticket,
-  TicketWorker,
-  UpdateTicketRequest,
-  WorkerTarget,
+import {
+  type CreateTicketRequest,
+  ProjectId,
+  type SendTicketResponse,
+  type Ticket,
+  type TicketId,
+  type TicketWorker,
+  type UpdateTicketRequest,
+  type WorkerId,
+  type WorkerTarget,
 } from "@eevee/protocol";
 import {
   openProject,
@@ -41,17 +44,18 @@ import type { OpenProjectDeps } from "../src/project.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { describeReportInTx } from "../src/ticket-results.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 
 export async function reviewReport(
   project: Pick<ProjectHandle, "harness">,
-  ticketId: string,
-  run: number,
+  ticketId: TicketId,
+  workerId: WorkerId,
   accepted = true,
   description = "Verified.",
 ): Promise<void> {
   await project.harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
-    await describeReportInTx(tx, ticket, run, { description, accepted });
+    await describeReportInTx(tx, ticket, workerId, { description, accepted });
   }, BACKGROUND_CONTEXT);
 }
 
@@ -115,7 +119,7 @@ export function routerCreateTicket(
 
 export function routerUpdateTicket(
   project: Pick<ProjectHandle, "router">,
-  ticketId: string,
+  ticketId: TicketId,
   input: UpdateTicketRequest,
   context?: Context,
 ): Promise<Ticket> {
@@ -124,7 +128,7 @@ export function routerUpdateTicket(
 
 export function routerSendTicket(
   project: Pick<ProjectHandle, "router">,
-  ticketId: string,
+  ticketId: TicketId,
   target: WorkerTarget,
   content: string,
   dispatch: RouterDispatch = nextRouterDispatch(),
@@ -142,10 +146,10 @@ export function routerSendTicket(
 
 export async function compactTicketWorker(
   project: Pick<ProjectHandle, "harness">,
-  conversationId: number,
+  workerId: WorkerId,
 ): Promise<boolean> {
   const conversation = await project.harness.conversation(
-    conversationId as ConversationId,
+    workerConversationId(workerId),
     BACKGROUND_CONTEXT,
   );
   assert.ok(conversation, "Worker conversation exists");
@@ -159,7 +163,7 @@ export async function compactTicketWorker(
 
 export type StartedTicket = Ticket & {
   readonly worker: TicketWorker;
-  readonly conversationId: number;
+  readonly workerId: WorkerId;
 };
 
 export async function startTicket(
@@ -188,7 +192,7 @@ export async function startTicket(
   );
   const worker = sent.workers[0];
   assert.ok(worker, "sending a Ticket starts its Worker");
-  return { ...sent, worker, conversationId: worker.conversationId };
+  return { ...sent, worker, workerId: worker.id };
 }
 
 export async function isProjectQuiet(
@@ -262,7 +266,6 @@ type OpenTestProjectOptions = {
   readonly config?:
     | Partial<TestProjectConfigInput>
     | ((dir: string) => Partial<TestProjectConfigInput>);
-  readonly projectId?: string;
   readonly responses?: Parameters<FauxProviderHandle["setResponses"]>[0];
   readonly project?: Omit<OpenProjectDeps, "projectId" | "config" | "models">;
 };
@@ -282,9 +285,10 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
     modelSlots: { router: slot, worker: slot },
     ...(typeof options.config === "function" ? options.config(dir) : options.config),
   });
+  const projectId = ProjectId.parse(`p-${randomUUID()}`);
   const open = () =>
     openProject(storage, {
-      projectId: options.projectId ?? "test-project",
+      projectId,
       config,
       models: () => models,
       contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },

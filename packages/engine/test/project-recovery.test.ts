@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
@@ -50,6 +51,60 @@ async function startHomeEngine(
   });
   return { foreground, engine: foreground.engine, openedIds, prompts };
 }
+
+test("cold projects remain lazy; initialized sessions cannot be recreated or exchanged", async () => {
+  await withTempDir(async (dir) => {
+    const options = { dataDir: dir, userHomeDir: null };
+    const first = await Engine.open(options);
+    const create = async () => (await first.projects.create({ workspaces: [dir] })).id;
+    const cold = await create();
+    const id = await create();
+    const other = await create();
+    const path = projectPaths(first.layout, id).sessionDb;
+    await (await first.openProject(id)).router.work.create({ title: "Old" });
+    await first.openProject(other);
+    await first.close();
+    await rm(path);
+    let opens = 0;
+    const engine = await Engine.open({
+      ...options,
+      openProjectStorage: async (file) => {
+        opens++;
+        return openNodeSqliteStorage(file);
+      },
+    });
+    try {
+      await engine.recoverProjects();
+      assert.equal(opens, 0);
+      await assert.rejects(readFile(projectPaths(engine.layout, cold).sessionDb), {
+        code: "ENOENT",
+      });
+      await assert.rejects(engine.openProject(id), /Missing project session/);
+      assert.equal(opens, 0);
+      await assert.rejects(readFile(path), { code: "ENOENT" });
+      await writeFile(path, "");
+      await assert.rejects(engine.openProject(id));
+      assert.equal((await readFile(path)).length, 0);
+      await rm(path);
+      await (await openNodeSqliteStorage(path)).close(BACKGROUND_CONTEXT);
+      await assert.rejects(engine.openProject(id), /Empty project session/);
+      {
+        using db = new DatabaseSync(path);
+        db.exec("UPDATE durable_schema SET version = 0");
+      }
+      const original = await readFile(path);
+      await assert.rejects(engine.openProject(id), /Incompatible project session/);
+      assert.deepEqual(await readFile(path), original);
+      assert.equal(opens, 0);
+      await copyFile(projectPaths(engine.layout, other).sessionDb, path);
+      await assert.rejects(engine.openProject(id), /ownership mismatch/);
+      assert.equal(engine.isProjectOpen(id), false);
+      await engine.openProject(cold);
+    } finally {
+      await engine.close();
+    }
+  });
+});
 
 test("project summaries come from persisted activity without opening projects", async () => {
   await withTempDir(async (dir) => {

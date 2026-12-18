@@ -1,4 +1,4 @@
-import type { ProjectSummary } from "@eevee/protocol";
+import { ProjectId, type ProjectSummary } from "@eevee/protocol";
 import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import { Plus } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import {
   notificationsEnabled,
   notifyAttention,
 } from "./attention.ts";
+import type { BoardSelection } from "./board.ts";
 import { type Command, settingsCommands } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
@@ -46,7 +47,7 @@ const projectKey = "eevee:selected-project";
 
 type AppDialog =
   | { kind: "new" }
-  | { kind: "project"; id: string }
+  | { kind: "project"; id: ProjectId }
   | { kind: "settings"; tab: SettingsSection };
 
 const connectProjectSummaries = (signal: AbortSignal) => api.streamProjectSummaries({ signal });
@@ -71,7 +72,11 @@ export function App() {
       return undefined;
     }, []),
   );
-  const [selected, setSelected] = useState(() => readStorage(projectKey));
+  const [selected, setSelected] = useState(() => {
+    const id = readStorage(projectKey);
+    return ProjectId.is(id) ? id : null;
+  });
+  const [incoming, setIncoming] = useState<{ projectId: ProjectId; selection: BoardSelection }>();
   const previousActivity = useRef<ProjectActivity>({});
   useEffect(() => {
     document.title = attentionTitle(attentionBadge(activity));
@@ -238,7 +243,12 @@ export function App() {
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, [activeProjectId]);
-  const select = useCallback((id: string) => {
+  const select = useCallback((id: ProjectId, selection?: BoardSelection) => {
+    if (selection && isRetiredProject(id)) {
+      showToast("Quoted source is unavailable", id);
+      return;
+    }
+    setIncoming(selection ? { projectId: id, selection } : undefined);
     writeStorage(projectKey, id);
     setSelected(id);
   }, []);
@@ -247,6 +257,7 @@ export function App() {
       {project ? (
         <Workbench
           key={project.id}
+          initialSelection={incoming?.projectId === project.id ? incoming.selection : undefined}
           project={project}
           projects={projects}
           activity={activity}

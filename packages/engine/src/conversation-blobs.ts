@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:f
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isEnoent, isRecord } from "@eevee/agent";
-import { API_PREFIX, BLOB_ID_PATTERN } from "@eevee/protocol";
+import { API_PREFIX, BLOB_ID_PATTERN, type ProjectId } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
 const BLOB_ID = new RegExp(BLOB_ID_PATTERN);
@@ -22,7 +22,7 @@ export function isBlobId(value: string): boolean {
   return BLOB_ID.test(value);
 }
 
-export function blobUrl(projectId: string, blobId: string): string {
+export function blobUrl(projectId: ProjectId, blobId: string): string {
   return `${API_PREFIX}/projects/${encodeURIComponent(projectId)}/blobs/${blobId}`;
 }
 
@@ -53,10 +53,10 @@ function writeBlob(dir: string, blobId: string, data: Buffer): void {
 
 export class ProjectBlobStore {
   readonly #dir: string;
-  readonly #projectId: string;
+  readonly #projectId: ProjectId;
   readonly #projected = new WeakMap<object, Record<string, unknown>>();
 
-  constructor(projectDir: string, projectId: string) {
+  constructor(projectDir: string, projectId: ProjectId) {
     this.#dir = join(projectDir, "blobs");
     this.#projectId = projectId;
   }

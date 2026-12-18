@@ -1,5 +1,6 @@
 import {
   applyProjectChange,
+  type BackgroundTaskId,
   type BackgroundTaskRecord,
   type EeveeEvent,
   type EeveeEventOf,
@@ -13,7 +14,9 @@ import {
   type RouterQuestion,
   type Ticket,
   type TicketEventsResponse,
+  type TicketId,
   type TicketSummary,
+  type WorkerId,
 } from "@eevee/protocol";
 import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client";
 import type { Translate } from "./i18n-core.ts";
@@ -69,33 +72,32 @@ export type TimelineItem =
     }
   | {
       readonly kind: "task";
-      readonly taskId: string;
+      readonly taskId: BackgroundTaskId;
       readonly started?: TaskStarted;
       readonly ended?: TaskEnded;
     };
 
 export type TimelineRun = {
-  readonly run: number | undefined;
+  readonly workerId?: WorkerId;
+  readonly dispatchNo: number | undefined;
   readonly items: readonly TimelineItem[];
   readonly failed: boolean;
   readonly at: number;
 };
 
 export type TimelineTarget =
-  | { readonly kind: "run"; readonly conversationId: number }
-  | { readonly kind: "task"; readonly taskId: string; readonly conversationId: number };
+  | { readonly kind: "run"; readonly workerId: WorkerId }
+  | { readonly kind: "task"; readonly taskId: BackgroundTaskId; readonly workerId: WorkerId };
 
 export function timelineItemTarget(item: TimelineItem): TimelineTarget | undefined {
   if (item.kind === "task") {
-    const conversationId = item.started?.conversationId ?? item.ended?.conversationId;
-    return conversationId === undefined
-      ? undefined
-      : { kind: "task", taskId: item.taskId, conversationId };
+    const workerId = item.started?.workerId ?? item.ended?.workerId;
+    return workerId === undefined ? undefined : { kind: "task", taskId: item.taskId, workerId };
   }
   if (item.kind === "event" && item.event.type === "run.steered") {
-    return item.event.conversationId === undefined
+    return item.event.workerId === undefined
       ? undefined
-      : { kind: "run", conversationId: item.event.conversationId };
+      : { kind: "run", workerId: item.event.workerId };
   }
   return undefined;
 }
@@ -121,17 +123,21 @@ export function timelineItemTone(item: TimelineItem): "failed" | "blocked" | und
 
 export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
   const sorted = [...events].sort((left, right) => left.seq - right.seq);
-  const runs = new Map<string, { run: number | undefined; items: TimelineItem[]; at: number }>();
+  const runs = new Map<
+    WorkerId | "ticket",
+    { workerId?: WorkerId; dispatchNo: number | undefined; items: TimelineItem[]; at: number }
+  >();
   const tasks = new Map<string, number>();
   for (const event of sorted) {
     if (event.type === "ticket.status" && event.data.from === event.data.to) continue;
     if (event.type === "progress.set" && !event.data.text) continue;
-    const key = String(event.run ?? 0);
+    const key = event.workerId ?? "ticket";
     let group = runs.get(key);
     if (group === undefined) {
-      group = { run: event.run, items: [], at: event.at };
+      group = { workerId: event.workerId, dispatchNo: event.dispatchNo, items: [], at: event.at };
       runs.set(key, group);
     }
+    group.dispatchNo ??= event.dispatchNo;
     group.at = Math.max(group.at, event.at);
     const items = group.items;
     if (event.type === "progress.set") {
@@ -147,8 +153,8 @@ export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
       const taskKey = `${key}:${event.data.taskId}`;
       const index = tasks.get(taskKey);
       const existing = index === undefined ? undefined : items[index];
-      if (existing?.kind === "task") {
-        items[index as number] =
+      if (index !== undefined && existing?.kind === "task") {
+        items[index] =
           event.type === "task.started"
             ? { ...existing, started: event }
             : { ...existing, ended: event };
@@ -166,12 +172,13 @@ export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
   }
   return [...runs.values()]
     .map((group) => ({
-      run: group.run,
+      workerId: group.workerId,
+      dispatchNo: group.dispatchNo,
       items: group.items,
       at: group.at,
       failed: group.items.some((item) => timelineItemTone(item) === "failed"),
     }))
-    .sort((left, right) => (right.run ?? 0) - (left.run ?? 0));
+    .sort((left, right) => (right.dispatchNo ?? 0) - (left.dispatchNo ?? 0));
 }
 
 export function describeEvent(event: EeveeEvent, t: Translate): string {
@@ -192,7 +199,7 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
     case "run.queued":
       return t("Queued at position {position}", { position: event.data.position });
     case "run.started":
-      return t("Run {run} started", { run: event.run ?? 1 });
+      return t("{worker} started", { worker: event.workerId ?? t("Worker") });
     case "run.steered":
       return t("Message: {preview}", { preview: event.data.preview });
     case "progress.set":
@@ -222,9 +229,9 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
     case "run.ended":
       switch (event.data.outcome) {
         case "review":
-          return t("Report ready");
+          return t(event.data.reportRef ? "Report ready" : "Run ended");
         case "blocked":
-          return t("Blocked: report ready");
+          return t(event.data.reportRef ? "Blocked: report ready" : "Blocked");
         case "stopped":
           return t("Run stopped");
         case "failed":
@@ -321,7 +328,7 @@ export function ticketMentionsStale(signal: ProjectFeedSignal, before?: number):
   return signal.type === "snapshot" || signal.change.router !== undefined;
 }
 
-export function ticketTasksStale(signal: ProjectFeedSignal, ticketId: string): boolean {
+export function ticketTasksStale(signal: ProjectFeedSignal, ticketId: TicketId): boolean {
   if (signal.type === "snapshot") return true;
   return signal.change.tickets.some((ticket) => ticket.id === ticketId);
 }
@@ -333,14 +340,14 @@ export function taskListStale(signal: ProjectFeedSignal, owner: TaskOwner): bool
     : signal.change.tickets.some((ticket) => ticket.id === owner.ticketId);
 }
 
-export function ticketTimelineStale(signal: ProjectFeedSignal, ticketId: string): boolean {
+export function ticketTimelineStale(signal: ProjectFeedSignal, ticketId: TicketId): boolean {
   if (signal.type === "snapshot") return true;
   return signal.change.timelines.includes(ticketId);
 }
 
 export type ProjectHistoryState = {
   readonly state: ProjectState | undefined;
-  readonly deletedTicketIds: ReadonlySet<string>;
+  readonly deletedTicketIds: ReadonlySet<TicketId>;
 };
 
 export const EMPTY_PROJECT_HISTORY_STATE: ProjectHistoryState = {
@@ -480,9 +487,7 @@ export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticke
     ...detail,
     workers: summary.workerProgress?.length
       ? detail.workers.map((worker) => {
-          const live = summary.workerProgress?.find(
-            (row) => row.conversationId === worker.conversationId && row.run === worker.n,
-          );
+          const live = summary.workerProgress?.find((row) => row.workerId === worker.id);
           if (!live) return worker;
           const progress =
             progressSummary(worker.progress) === live.progress ? worker.progress : live.progress;

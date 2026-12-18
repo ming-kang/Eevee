@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { TicketId } from "@eevee/protocol";
 import {
   readSendShortcut,
   resolveEnterAction,
@@ -24,6 +25,7 @@ import {
   withRequestId,
   writeDraft,
 } from "./drafts.ts";
+import { projectA, projectB } from "./test-projects.ts";
 
 function storage() {
   const values = new Map<string, string>();
@@ -79,9 +81,9 @@ test("file and ticket references reuse existing spaces at word boundaries", () =
 
 test("drafts round-trip losslessly under context keys, tolerate corruption, and track overflow", () => {
   const s = storage();
-  const router = routerDraftKey("a");
-  const other = routerDraftKey("b");
-  assert.equal(router, "eevee:draft:router:a");
+  const router = routerDraftKey(projectA);
+  const other = routerDraftKey(projectB);
+  assert.equal(router, `eevee:draft:router:${projectA}`);
   const draft = { text: "  Unsent\n", attachments: [photo, paste] };
   writeDraft(s, router, draft);
   writeDraft(s, other, { text: "Other project", attachments: [] });
@@ -96,7 +98,7 @@ test("drafts round-trip losslessly under context keys, tolerate corruption, and 
 
 test("a rejected send keeps the draft, a successful send clears it, and requestId survives retries", async () => {
   const s = storage();
-  const key = routerDraftKey("a");
+  const key = routerDraftKey(projectA);
   const draft: Draft = { text: "  Unsaved ", attachments: [photo, paste] };
   writeDraft(s, key, draft);
   await assert.rejects(
@@ -157,10 +159,10 @@ test("mention groups rank exact/prefix/substring, skip closed tickets, and inser
   const groups = mentionGroups(
     "RoAd",
     [
-      { id: "tk-0", title: "Road", status: "done" },
-      { id: "tk-1", title: "Roadmap review", status: "review" },
-      { id: "tk-2", title: "Road trip", status: "stopped" },
-      { id: "tk-3", title: "Road", status: "draft" },
+      { id: TicketId.from(1), title: "Road", status: "done" },
+      { id: TicketId.from(2), title: "Roadmap review", status: "review" },
+      { id: TicketId.from(3), title: "Road trip", status: "stopped" },
+      { id: TicketId.from(4), title: "Road", status: "draft" },
     ],
     [file("draft.txt", "roadmap"), file("road", "docs"), file("other.txt", "docs")],
   );
@@ -278,7 +280,7 @@ test("WebKit composition guard swallows only the Enter right after compositionen
 
 test("an image-only queued send preserves timing and identity on retry until the user edits it", () => {
   const s = storage();
-  const key = routerDraftKey("app");
+  const key = routerDraftKey(projectA);
   const first = withRequestId({ text: "", attachments: [photo] }, () => "req-follow", "followUp");
   writeDraft(s, key, first);
   const saved = readDraft(s, key);

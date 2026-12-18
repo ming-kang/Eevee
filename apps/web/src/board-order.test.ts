@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Ticket } from "@eevee/protocol";
+import { type Ticket, TicketId, WorkerId } from "@eevee/protocol";
 import { activeBoardWork, workerProgressSummary } from "./board.ts";
 import {
   clearBoardOrder,
@@ -12,15 +12,16 @@ import {
   stepTicket,
   togglePin,
 } from "./board-order.ts";
+import { projectA, projectB } from "./test-projects.ts";
 
 const ticket = (
-  id: string,
+  id: number,
   updatedAt: number,
   status: Ticket["status"] = "draft",
   createdAt = updatedAt,
 ): Ticket => ({
-  id: `tk-${id}`,
-  title: id,
+  id: TicketId.from(id),
+  title: `Ticket ${id}`,
   body: "",
   todos: [],
   status,
@@ -34,44 +35,59 @@ const ticket = (
 });
 
 test("activity never reorders tickets the user placed", () => {
-  const tickets = [ticket("a", 300), ticket("b", 200), ticket("c", 100)];
-  const custom = { order: ["tk-c", "tk-a", "tk-b"], pinned: [] };
+  const tickets = [ticket(1, 300), ticket(2, 200), ticket(3, 100)];
+  const custom = { order: [TicketId.from(3), TicketId.from(1), TicketId.from(2)], pinned: [] };
   assert.deepEqual(
     sortOpenTickets(tickets, custom).map(({ id }) => id),
-    ["tk-c", "tk-a", "tk-b"],
+    [TicketId.from(3), TicketId.from(1), TicketId.from(2)],
   );
-  const busier = [ticket("a", 900), ticket("b", 800), ticket("c", 100)];
+  const busier = [ticket(1, 900), ticket(2, 800), ticket(3, 100)];
   assert.deepEqual(
     sortOpenTickets(busier, custom).map(({ id }) => id),
-    ["tk-c", "tk-a", "tk-b"],
+    [TicketId.from(3), TicketId.from(1), TicketId.from(2)],
   );
 });
 
 test("pinned tickets lead, unordered tickets fall back to recency", () => {
-  const tickets = [ticket("a", 300), ticket("b", 200), ticket("c", 100), ticket("d", 400)];
+  const tickets = [ticket(1, 300), ticket(2, 200), ticket(3, 100), ticket(4, 400)];
   assert.deepEqual(
-    sortOpenTickets(tickets, { order: ["tk-b"], pinned: ["tk-c"] }).map(({ id }) => id),
-    ["tk-c", "tk-b", "tk-d", "tk-a"],
+    sortOpenTickets(tickets, { order: [TicketId.from(2)], pinned: [TicketId.from(3)] }).map(
+      ({ id }) => id,
+    ),
+    [TicketId.from(3), TicketId.from(2), TicketId.from(4), TicketId.from(1)],
   );
 });
 
 test("done tickets stay out of the open order and sort by recency", () => {
-  const tickets = [ticket("a", 100), ticket("b", 300, "done"), ticket("c", 200, "done")];
+  const tickets = [ticket(1, 100), ticket(2, 300, "done"), ticket(3, 200, "done")];
   assert.deepEqual(
-    sortOpenTickets(tickets, { order: ["tk-b", "tk-c"], pinned: [] }).map(({ id }) => id),
-    ["tk-a"],
+    sortOpenTickets(tickets, { order: [TicketId.from(2), TicketId.from(3)], pinned: [] }).map(
+      ({ id }) => id,
+    ),
+    [TicketId.from(1)],
   );
   assert.deepEqual(
     sortDoneTickets(tickets).map(({ id }) => id),
-    ["tk-b", "tk-c"],
+    [TicketId.from(2), TicketId.from(3)],
   );
 });
 
 test("move and pin helpers keep a stable sequence", () => {
-  assert.deepEqual(moveTicket(["a", "b", "c"], "a", 2), ["b", "c", "a"]);
-  assert.deepEqual(moveTicket(["a", "b", "c"], "c", -5), ["c", "a", "b"]);
-  assert.deepEqual(togglePin(["b"], "a"), ["a", "b"]);
-  assert.deepEqual(togglePin(["a", "b"], "a"), ["b"]);
+  assert.deepEqual(
+    moveTicket([TicketId.from(1), TicketId.from(2), TicketId.from(3)], TicketId.from(1), 2),
+    [TicketId.from(2), TicketId.from(3), TicketId.from(1)],
+  );
+  assert.deepEqual(
+    moveTicket([TicketId.from(1), TicketId.from(2), TicketId.from(3)], TicketId.from(3), -5),
+    [TicketId.from(3), TicketId.from(1), TicketId.from(2)],
+  );
+  assert.deepEqual(togglePin([TicketId.from(2)], TicketId.from(1)), [
+    TicketId.from(1),
+    TicketId.from(2),
+  ]);
+  assert.deepEqual(togglePin([TicketId.from(1), TicketId.from(2)], TicketId.from(1)), [
+    TicketId.from(2),
+  ]);
 });
 
 test("order persists per project and prunes removed tickets", () => {
@@ -81,31 +97,35 @@ test("order persists per project and prunes removed tickets", () => {
     setItem: (key: string, value: string) => void values.set(key, value),
     removeItem: (key: string) => void values.delete(key),
   };
-  saveBoardOrder("p1", { order: ["tk-a", "tk-a", "tk-b"], pinned: ["tk-c"] }, storage);
-  assert.deepEqual(loadBoardOrder("p1", storage), {
-    order: ["tk-a", "tk-b"],
-    pinned: ["tk-c"],
+  saveBoardOrder(
+    projectA,
+    { order: [TicketId.from(1), TicketId.from(1), TicketId.from(2)], pinned: [TicketId.from(3)] },
+    storage,
+  );
+  assert.deepEqual(loadBoardOrder(projectA, storage), {
+    order: [TicketId.from(1), TicketId.from(2)],
+    pinned: [TicketId.from(3)],
   });
-  assert.deepEqual(loadBoardOrder("missing", storage), { order: [], pinned: [] });
-  clearBoardOrder("p1", storage);
-  assert.deepEqual(loadBoardOrder("p1", storage), { order: [], pinned: [] });
+  assert.deepEqual(loadBoardOrder(projectB, storage), { order: [], pinned: [] });
+  clearBoardOrder(projectA, storage);
+  assert.deepEqual(loadBoardOrder(projectA, storage), { order: [], pinned: [] });
 });
 
 test("active board work counts running/stopping tickets and summarizes active Worker progress", () => {
   const running = {
-    ...ticket("run", 3, "running"),
+    ...ticket(5, 3, "running"),
     title: "Run",
     workerProgress: [
-      { conversationId: 12, run: 1, title: "Input", progress: "Working" },
-      { conversationId: 19, run: 2, title: "Search" },
+      { workerId: WorkerId.from(12), dispatchNo: 1, title: "Input", progress: "Working" },
+      { workerId: WorkerId.from(19), dispatchNo: 2, title: "Search" },
     ],
   };
   const stopping = {
-    ...ticket("stop", 2, "stopping"),
+    ...ticket(6, 2, "stopping"),
     title: "Stop",
-    workerProgress: [{ conversationId: 26, run: 1, title: "Narrow screens" }],
+    workerProgress: [{ workerId: WorkerId.from(26), dispatchNo: 1, title: "Narrow screens" }],
   };
-  const review = { ...ticket("rev", 9, "review"), title: "Review" };
+  const review = { ...ticket(7, 9, "review"), title: "Review" };
   assert.deepEqual(activeBoardWork([stopping, running, review]), {
     count: 2,
     selection: { kind: "ticket", id: running.id },
@@ -117,29 +137,39 @@ test("active board work counts running/stopping tickets and summarizes active Wo
   assert.equal(workerProgressSummary(undefined), undefined);
   assert.equal(workerProgressSummary([]), undefined);
   assert.equal(
-    workerProgressSummary([{ conversationId: 12, run: 1, title: "Input", progress: "  " }]),
+    workerProgressSummary([
+      { workerId: WorkerId.from(12), dispatchNo: 1, title: "Input", progress: "  " },
+    ]),
     "Input",
   );
   assert.equal(
     workerProgressSummary([
-      { conversationId: 12, run: 1, title: "Input" },
-      { conversationId: 19, run: 2, title: "Search", progress: "Found it" },
+      { workerId: WorkerId.from(12), dispatchNo: 1, title: "Input" },
+      { workerId: WorkerId.from(19), dispatchNo: 2, title: "Search", progress: "Found it" },
     ]),
     "Found it",
   );
 });
 
 test("keyboard move stays inside the pinned and unpinned zones", () => {
-  const tickets = [ticket("a", 400), ticket("b", 300), ticket("c", 200), ticket("d", 100)];
-  const boardOrder = { order: ["tk-c", "tk-d"], pinned: ["tk-b", "tk-a"] };
+  const tickets = [ticket(1, 400), ticket(2, 300), ticket(3, 200), ticket(4, 100)];
+  const boardOrder = {
+    order: [TicketId.from(3), TicketId.from(4)],
+    pinned: [TicketId.from(2), TicketId.from(1)],
+  };
   const visible = sortOpenTickets(tickets, boardOrder).map(({ id }) => id);
-  assert.deepEqual(visible, ["tk-b", "tk-a", "tk-c", "tk-d"]);
-  const pinnedMoved = stepTicket(boardOrder, visible, "tk-b", 1);
-  assert.deepEqual(pinnedMoved.pinned, ["tk-a", "tk-b"]);
+  assert.deepEqual(visible, [
+    TicketId.from(2),
+    TicketId.from(1),
+    TicketId.from(3),
+    TicketId.from(4),
+  ]);
+  const pinnedMoved = stepTicket(boardOrder, visible, TicketId.from(2), 1);
+  assert.deepEqual(pinnedMoved.pinned, [TicketId.from(1), TicketId.from(2)]);
   assert.deepEqual(
     sortOpenTickets(tickets, pinnedMoved).map(({ id }) => id),
-    ["tk-a", "tk-b", "tk-c", "tk-d"],
+    [TicketId.from(1), TicketId.from(2), TicketId.from(3), TicketId.from(4)],
   );
-  assert.equal(stepTicket(boardOrder, visible, "tk-a", 1), boardOrder);
-  assert.equal(stepTicket(boardOrder, visible, "tk-c", -1), boardOrder);
+  assert.equal(stepTicket(boardOrder, visible, TicketId.from(1), 1), boardOrder);
+  assert.equal(stepTicket(boardOrder, visible, TicketId.from(3), -1), boardOrder);
 });

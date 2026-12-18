@@ -31,7 +31,7 @@ import {
   PatchSkillsPolicyRequestSchema,
   PROTOCOL_VERSION,
   PROVIDER_BASE_URL_ERRORS,
-  ProjectIdSchema,
+  ProjectId,
   parseAgentDocPayload,
   parseConfigBackup,
   parseConversationView,
@@ -40,7 +40,7 @@ import {
   parseSseStream,
   parseSubmissionQueuePayload,
   providerBaseUrlPlaceholder,
-  QuestionIdSchema,
+  QuestionId,
   REDACTED_SECRET,
   ReadTaskQuerySchema,
   redactEnvMap,
@@ -48,7 +48,7 @@ import {
   redactSecretValue,
   resolveRedactedSecret,
   SchemaValidationError,
-  TicketIdSchema,
+  TicketId,
   validateProviderBaseUrl,
   validateProviderBaseUrlCode,
   validateTaskReadOptions,
@@ -70,15 +70,20 @@ function sseResponse(chunks: readonly string[]): Response {
   return new Response(stream, { headers: { "content-type": "text/event-stream" } });
 }
 
+const project = (n: number) =>
+  ProjectId.parse(`p-f47ac10b-58cc-4372-a567-${String(n).padStart(12, "0")}`);
+const demo = project(1);
+
 test("ids and answers enforce their formats", () => {
-  ok(ProjectIdSchema, "demo-1.a_b");
-  bad(ProjectIdSchema, "-bad");
-  bad(ProjectIdSchema, "a".repeat(65));
-  ok(TicketIdSchema, "tk-0a1b2c3d");
-  bad(TicketIdSchema, "worker-3");
-  ok(QuestionIdSchema, "q-42");
-  bad(QuestionIdSchema, "q-0");
-  bad(QuestionIdSchema, "q1");
+  ok(ProjectId.schema, demo);
+  bad(ProjectId.schema, "demo-1.a_b");
+  bad(ProjectId.schema, "-bad");
+  bad(ProjectId.schema, "a".repeat(65));
+  ok(TicketId.schema, "t-17");
+  bad(TicketId.schema, "worker-3");
+  ok(QuestionId.schema, "q-42");
+  bad(QuestionId.schema, "q-0");
+  bad(QuestionId.schema, "q1");
   ok(AnswerQuestionRequestSchema, { answers: ["Use v3", "line one\nline two"] });
   bad(AnswerQuestionRequestSchema, { answers: ["Use v3", "  \n"] });
   bad(AnswerQuestionRequestSchema, { answers: [] });
@@ -266,7 +271,7 @@ test("parseSseStream handles chunk splits, CRLF/LF/CR, multi-line data, id, comm
 
 test("EeveeClient maps ApiError and streams project events and router deltas", async () => {
   const state = {
-    projectId: "demo",
+    projectId: demo,
     seq: 4,
     router: { activity: "idle" as const },
     counts: {
@@ -311,25 +316,25 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
       if (url.endsWith("/health"))
         return Response.json({ ok: true, protocolVersion: PROTOCOL_VERSION, engineVersion: "1" });
       if (url.endsWith("/ready")) return Response.json(readiness);
-      if (url.endsWith("/projects/missing")) return Response.json(notFound, { status: 404 });
-      if (url.endsWith("/projects/plain-500"))
+      if (url.endsWith(`/projects/${project(2)}`)) return Response.json(notFound, { status: 404 });
+      if (url.endsWith(`/projects/${project(3)}`))
         return new Response("upstream broke", { status: 502 });
-      if (url.endsWith("/projects/invalid-payload"))
+      if (url.endsWith(`/projects/${project(4)}`))
         return Response.json({ project: { id: "bad!" } });
-      if (url.endsWith("/projects/demo/state")) return Response.json(state);
-      if (url.includes("/projects/demo/events"))
+      if (url.endsWith(`/projects/${demo}/state`)) return Response.json(state);
+      if (url.includes(`/projects/${demo}/events`))
         return sseResponse([
           frame("snapshot", { seq: 4, state }, "4"),
           frame("change", change, "5"),
-          frame("removed", { projectId: "demo" }),
+          frame("removed", { projectId: demo }),
           frame("change", change, "6"),
         ]);
-      if (url.includes("/projects/unsafe/router/stream"))
+      if (url.includes(`/projects/${project(5)}/router/stream`))
         return sseResponse([
           frame("snapshot", { view: { conversation: { id: 1 }, entries: [], docs: {} } }),
           frame("patch", { ops: [["s", ["__proto__", "polluted"], true]], retired: false }),
         ]);
-      if (url.includes("/projects/demo/router/stream")) {
+      if (url.includes(`/projects/${demo}/router/stream`)) {
         const genPath = ["docs", "pi.live", "generation"];
         const entry1 = {
           id: 1,
@@ -370,7 +375,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
   assert.equal(requests.at(-1)?.headers.get("authorization"), null);
   assert.deepEqual(await client.ready(), readiness);
   await assert.rejects(
-    client.getProject("missing"),
+    client.getProject(project(2)),
     (e: unknown) =>
       e instanceof EeveeApiError &&
       e.status === 404 &&
@@ -378,25 +383,25 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
       e.error.detail === "missing",
   );
   await assert.rejects(
-    client.getProject("plain-500"),
+    client.getProject(project(3)),
     (e: unknown) =>
       e instanceof EeveeApiError &&
       e.status === 502 &&
       e.error.code === "http_error" &&
       e.error.detail === "upstream broke",
   );
-  await assert.rejects(client.getProject("invalid-payload"), SchemaValidationError);
-  assert.deepEqual(await client.getProjectState("demo"), state);
+  await assert.rejects(client.getProject(project(4)), SchemaValidationError);
+  assert.deepEqual(await client.getProjectState(demo), state);
   const stateEvents: ProjectEventsStreamEvent[] = [];
-  for await (const event of client.streamProjectEvents("demo")) stateEvents.push(event);
+  for await (const event of client.streamProjectEvents(demo)) stateEvents.push(event);
   assert.equal(new URL(requests.at(-1)?.url ?? "").searchParams.get("after"), null);
   assert.deepEqual(stateEvents, [
     { type: "snapshot", seq: 4, state },
     { type: "change", change },
-    { type: "removed", projectId: "demo" },
+    { type: "removed", projectId: demo },
   ]);
   const convEvents: ConversationStreamEvent[] = [];
-  for await (const e of client.streamRouter("demo", { lastEventId: "4" })) convEvents.push(e);
+  for await (const e of client.streamRouter(demo, { lastEventId: "4" })) convEvents.push(e);
   assert.equal(requests.at(-1)?.headers.get("last-event-id"), "4");
   assert.equal(convEvents.length, 6);
   if (convEvents[0]?.type === "snapshot") {
@@ -414,7 +419,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
   assert.deepEqual(convEvents[4], { type: "failed", message: "temporary" });
   assert.deepEqual(convEvents[5], { type: "end", reason: "ended" });
   await assert.rejects(async () => {
-    for await (const _e of client.streamRouter("unsafe")) {
+    for await (const _e of client.streamRouter(project(5))) {
     }
   }, /unsafe path segment|__proto__/);
 });
@@ -452,11 +457,11 @@ test("model methods URL-encode slash model ids", async () => {
   await client.deleteProviderModel("custom", "vendor/model");
   await client.matchBuiltinModel("custom", "vendor/model");
   await client.testProviderModel("custom", "vendor/model");
-  const enc = "/api/providers/custom/models/vendor%2Fmodel";
+  const enc = "/api/v2/providers/custom/models/vendor%2Fmodel";
   assert.deepEqual(paths, [enc, enc, `${enc}/builtin-match`, `${enc}/test`]);
 });
 
-test("MCP and skills requests use the selected scope and encode project and server names", async () => {
+test("MCP and skills requests use the selected scope and encode server names", async () => {
   const paths: string[] = [];
   const client = createEeveeClient({
     baseUrl: "http://localhost",
@@ -468,14 +473,14 @@ test("MCP and skills requests use the selected scope and encode project and serv
     },
   });
   await client.mcp().getLogs("srv a");
-  await client.mcp("proj 1").getLogs("srv a");
+  await client.mcp(demo).getLogs("srv a");
   await client.skills().list();
-  await client.skills("proj 1").putPolicy({ policy: null });
+  await client.skills(demo).putPolicy({ policy: null });
   assert.deepEqual(paths, [
-    "/api/mcp/servers/srv%20a/logs",
-    "/api/projects/proj%201/mcp/servers/srv%20a/logs",
-    "/api/skills",
-    "/api/projects/proj%201/skills/policy",
+    "/api/v2/mcp/servers/srv%20a/logs",
+    `/api/v2/projects/${demo}/mcp/servers/srv%20a/logs`,
+    "/api/v2/skills",
+    `/api/v2/projects/${demo}/skills/policy`,
   ]);
 });
 
@@ -491,10 +496,10 @@ test("doc and Worker notice parsers and task line matchers", () => {
       type: "ticket_reports",
       reports: [
         {
-          run: 1,
-          ticketId: "tk-0a1b2c3d",
+          dispatchNo: 1,
+          ticketId: "t-17",
           status: "review",
-          conversationId: 3,
+          workerId: "w-3",
           title: "Docs",
           body: "Ready",
           editedPaths: [],
@@ -503,15 +508,15 @@ test("doc and Worker notice parsers and task line matchers", () => {
     },
     {
       type: "ticket_message",
-      ticketId: "tk-0a1b2c3d",
-      conversationId: 3,
-      run: 1,
+      ticketId: "t-17",
+      workerId: "w-3",
+      dispatchNo: 1,
       body: "Question",
     },
     {
       type: "question_answered",
       questionId: "q-1",
-      ticketId: "tk-0a1b2c3d",
+      ticketId: "t-17",
       questions: ["Proceed?"],
       answers: ["yes"],
     },
@@ -708,8 +713,8 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
       const url = String(input);
       const method = init?.method ?? "GET";
       calls.push({ method, url, signal: init?.signal });
-      if (url.includes("/api/config/export")) return Response.json(bundle);
-      if (method === "DELETE" && url.endsWith("/api/providers/custom"))
+      if (url.includes("/api/v2/config/export")) return Response.json(bundle);
+      if (method === "DELETE" && url.endsWith("/api/v2/providers/custom"))
         return Response.json({ ok: true, affectedRoles });
       return Response.json({ code: "not_found", message: "Not found" }, { status: 404 });
     },
@@ -717,11 +722,11 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
   const ac1 = new AbortController();
   const ac2 = new AbortController();
   assert.deepEqual(await client.exportConfig(), bundle);
-  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export");
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/v2/config/export");
   assert.deepEqual(await client.exportConfig({ includeSecrets: false }), bundle);
-  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export");
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/v2/config/export");
   assert.deepEqual(await client.exportConfig({ includeSecrets: true }), bundle);
-  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export?includeSecrets=true");
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/v2/config/export?includeSecrets=true");
   assert.deepEqual(await client.exportConfig(ac1.signal), bundle);
   assert.equal(calls.at(-1)?.signal, ac1.signal);
   assert.deepEqual(await client.exportConfig({ includeSecrets: true }, ac2.signal), bundle);

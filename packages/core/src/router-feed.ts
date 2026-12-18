@@ -30,10 +30,10 @@ function reportBody(ticket: StoredTicket, result: TicketResult): string {
   const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
   const suffix =
     report.length > MAX_REPORT_CHARS
-      ? "\n\n[Truncated; use report read with this ticketId and reportId for the full report.]"
+      ? "\n\n[Truncated; use report read with this ticketId and workerId for the full report.]"
       : "";
-  const worker = ticket.workers.find((w) => w.conversationId === result.conversationId);
-  const current = worker?.n === result.run && result.specVersion === ticket.specVersion;
+  const worker = ticket.workers.find((w) => w.id === result.workerId);
+  const current = worker !== undefined && result.specVersion === ticket.specVersion;
   const open = current ? formatOpenTodos(ticket.todos) : "";
   const progress =
     current && outcome === "blocked"
@@ -137,17 +137,17 @@ export class RouterFeed {
       doc.pending.splice(0, batch.length);
       const reports: TicketReportNoticeData[] = [];
       const noticeIds: number[] = [];
-      for (const { ticketId, conversationId, run, id } of batch) {
+      for (const { ticketId, workerId, id } of batch) {
         const { ticket } = await tx.doc(TicketDoc, ticketId, null);
         if (!ticket) continue;
-        const result = await ticketResultInTx(tx, ticketId, run);
-        if (!result || result.conversationId !== conversationId) continue;
+        const result = await ticketResultInTx(tx, ticketId, workerId);
+        if (!result || result.workerId !== workerId) continue;
         reports.push({
           body: reportBody(ticket, result),
           ticketId,
-          run,
+          dispatchNo: result.dispatchNo,
           status: result.outcome,
-          conversationId: result.conversationId,
+          workerId: result.workerId,
           ...(result.entryRef && { answerEntryId: result.entryRef.entryId }),
           title: ticket.title,
           ...(result.entryRef &&

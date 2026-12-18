@@ -6,6 +6,7 @@ import {
 import {
   type PatchSkillsPolicyRequest,
   PatchSkillsPolicyRequestSchema,
+  type ProjectId,
   type ProjectSummary,
   type PutSkillsPolicyRequest,
   PutSkillsPolicyRequestSchema,
@@ -28,13 +29,13 @@ import type { EngineStore } from "./store.ts";
 export type SkillsDeps = {
   readonly store: EngineStore;
   readonly userHomeDir?: string | null;
-  readonly requireProject: (projectId: string) => ProjectSummary;
+  readonly requireProject: (projectId: ProjectId) => ProjectSummary;
 };
 
 export type SkillsHandle = {
-  list(projectId?: string): Promise<SkillsListResponse>;
-  putPolicy(input: PutSkillsPolicyRequest, projectId?: string): Promise<SkillsListResponse>;
-  patchPolicy(input: PatchSkillsPolicyRequest, projectId?: string): Promise<SkillsListResponse>;
+  list(projectId?: ProjectId): Promise<SkillsListResponse>;
+  putPolicy(input: PutSkillsPolicyRequest, projectId?: ProjectId): Promise<SkillsListResponse>;
+  patchPolicy(input: PatchSkillsPolicyRequest, projectId?: ProjectId): Promise<SkillsListResponse>;
 };
 
 function applySkillsPolicyPatch(
@@ -53,7 +54,7 @@ function applySkillsPolicyPatch(
 }
 
 export function createSkillsHandle(deps: SkillsDeps & ConfigMutationDeps): SkillsHandle {
-  const enqueuePolicy = (projectId: string | undefined, save: () => void) =>
+  const enqueuePolicy = (projectId: ProjectId | undefined, save: () => void) =>
     commitConfig(deps, projectId, () => {
       save();
       return listSkills(deps, projectId);
@@ -78,7 +79,7 @@ export function createSkillsHandle(deps: SkillsDeps & ConfigMutationDeps): Skill
   };
 }
 
-async function listSkills(deps: SkillsDeps, projectId?: string): Promise<SkillsListResponse> {
+async function listSkills(deps: SkillsDeps, projectId?: ProjectId): Promise<SkillsListResponse> {
   const project = projectId === undefined ? undefined : deps.requireProject(projectId);
   const globalPolicy = readGlobalSkillsPolicy(deps.store);
   const projectPolicy =
@@ -139,7 +140,7 @@ function putGlobalSkillsPolicy(deps: SkillsDeps, input: PutSkillsPolicyRequest):
 
 function putProjectSkillsPolicy(
   deps: SkillsDeps,
-  projectId: string,
+  projectId: ProjectId,
   input: PutSkillsPolicyRequest,
 ): void {
   deps.requireProject(projectId);
@@ -166,7 +167,7 @@ function patchGlobalSkillsPolicy(deps: SkillsDeps, input: PatchSkillsPolicyReque
 
 function patchProjectSkillsPolicy(
   deps: SkillsDeps,
-  projectId: string,
+  projectId: ProjectId,
   input: PatchSkillsPolicyRequest,
 ): void {
   deps.requireProject(projectId);
@@ -182,7 +183,7 @@ function patchProjectSkillsPolicy(
 
 export async function expandMessageSkills(
   deps: SkillsDeps,
-  projectId: string,
+  projectId: ProjectId,
   text: string,
 ): Promise<string> {
   if (!text.includes("/skill:")) return text;

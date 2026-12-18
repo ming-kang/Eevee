@@ -17,16 +17,19 @@ import {
   TaskManager,
 } from "@eevee/agent";
 import type { OutputReadOptions, ProjectHandle } from "@eevee/core";
+import { BackgroundTaskId, type ProjectId, TicketId, WorkerId } from "@eevee/protocol";
 import { createEeveeClient, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
 import type { Engine } from "../src/engine.ts";
 import { startEngineHttpServer } from "../src/http.ts";
 import { terminateProcessTree } from "../src/process-tree.ts";
-import { waitFor, withTempDir } from "./helpers.ts";
+import { TEST_PROJECT_ID, waitFor, withTempDir } from "./helpers.ts";
+
+const TASK_ID = BackgroundTaskId.from(1);
 
 const TICKET_OWNER: TaskOwner = {
   kind: "ticket",
-  ticketId: "tk-0a1b2c3d",
-  conversationId: 1,
+  ticketId: TicketId.from(1),
+  workerId: WorkerId.from(1),
 };
 
 function createStreamFixture(options: {
@@ -102,7 +105,7 @@ test("subscribeTaskStream reports onEnd('failed', message) when terminal drain t
   const manager = new TaskManager();
   const convId = 1 as ConversationId;
   const runningTask: BackgroundTaskRecord = {
-    id: "task-1",
+    id: TASK_ID,
     command: "echo hi",
     status: "running",
     startedAt: 1,
@@ -133,7 +136,7 @@ test("subscribeTaskStream reports onEnd('failed', message) when terminal drain t
     kill: () => {},
     detachCancel: () => {},
   };
-  manager.attach(convId, "task-1", running);
+  manager.attach(convId, TASK_ID, running);
 
   let readCalls = 0;
   const { subscribeStream, emitTask } = createStreamFixture({
@@ -173,7 +176,7 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
   const manager = new TaskManager();
   const convId = 2 as ConversationId;
   const runningTask: BackgroundTaskRecord = {
-    id: "task-1",
+    id: TASK_ID,
     command: "echo sse",
     status: "running",
     startedAt: 1,
@@ -196,7 +199,7 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
     kill: () => {},
     detachCancel: () => {},
   };
-  manager.attach(convId, "task-1", running);
+  manager.attach(convId, TASK_ID, running);
 
   const { subscribeStream, emitTask } = createStreamFixture({
     task: runningTask,
@@ -211,9 +214,9 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
     acquireProject: async () => ({ release: () => {} }),
     projects: {
       subscribeTaskStream: (
-        _projectId: string,
+        _projectId: ProjectId,
         _owner: TaskOwner,
-        _taskId: string,
+        _taskId: BackgroundTaskId,
         opts?: OutputReadOptions,
       ) => subscribeStream(opts),
     },
@@ -227,7 +230,7 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
     const client = createEeveeClient({ baseUrl: server.url });
     const events: TaskStreamEvent[] = [];
     const loop = (async () => {
-      for await (const evt of client.streamTask("proj-1", TICKET_OWNER, "task-1")) {
+      for await (const evt of client.streamTask(TEST_PROJECT_ID, TICKET_OWNER, TASK_ID)) {
         events.push(evt);
         if (evt.type === "snapshot") {
           emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
@@ -255,7 +258,7 @@ test("subscribeTaskStream with head mode catches up [endByte, live.totalBytes) i
   const manager = new TaskManager();
   const convId = 3 as ConversationId;
   const runningTask: BackgroundTaskRecord = {
-    id: "task-1",
+    id: TASK_ID,
     command: "emit-many",
     status: "running",
     startedAt: 1,
@@ -292,7 +295,7 @@ test("subscribeTaskStream with head mode catches up [endByte, live.totalBytes) i
     kill: () => {},
     detachCancel: () => {},
   };
-  manager.attach(convId, "task-1", running);
+  manager.attach(convId, TASK_ID, running);
 
   const { subscribeStream, emitTask } = createStreamFixture({
     task: runningTask,
@@ -372,7 +375,7 @@ test("subscribeTaskStream with head mode catches up pre-retained disk bytes when
 
     const droppedBytes = Buffer.byteLength(preRetained, "utf8");
     const runningTask: BackgroundTaskRecord = {
-      id: "task-1",
+      id: TASK_ID,
       command: "stream-big",
       status: "running",
       startedAt: 1,
@@ -407,7 +410,7 @@ test("subscribeTaskStream with head mode catches up pre-retained disk bytes when
       kill: () => {},
       detachCancel: () => {},
     };
-    manager.attach(convId, "task-1", running);
+    manager.attach(convId, TASK_ID, running);
 
     const { subscribeStream, emitTask } = createStreamFixture({
       task: runningTask,
@@ -415,7 +418,7 @@ test("subscribeTaskStream with head mode catches up pre-retained disk bytes when
       conversationId: convId,
       readOutput: async (opts) => ({
         task: runningTask,
-        output: await manager.readOutput(convId, "task-1", runningTask, opts),
+        output: await manager.readOutput(convId, TASK_ID, runningTask, opts),
       }),
     });
 

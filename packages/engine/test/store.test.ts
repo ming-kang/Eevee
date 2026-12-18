@@ -114,7 +114,7 @@ test("EngineStore uses a single project identity and evolves optional project fi
       }
     };
     assert.deepEqual(inspectDb(freshDb), {
-      userVersion: 4,
+      userVersion: 5,
       columns: [
         "id",
         "doc_json",
@@ -123,6 +123,7 @@ test("EngineStore uses a single project identity and evolves optional project fi
         "deleting_at",
         "activity_json",
         "needs_recovery",
+        "session_initialized",
       ],
     });
     const reopened = EngineStore.open(freshDb);
@@ -138,20 +139,20 @@ test("EngineStore uses a single project identity and evolves optional project fi
       .prepare(
         "INSERT INTO projects (id, doc_json, created_at, updated_at, activity_json) VALUES (?, ?, 1, 1, '{}')",
       )
-      .run("minimal-1", JSON.stringify({ title: "Minimal One", workspaces: [dir] }));
+      .run(created.id, JSON.stringify({ title: "Minimal One", workspaces: [dir] }));
     rawDb.close();
     const minimal = EngineStore.open(minimalDb);
     try {
-      assert.equal(minimal.getProject("minimal-1")?.env, undefined);
-      assert.equal(minimal.setProjectSkillsPolicy("minimal-1", { foo: "disabled" }), true);
-      assert.equal(minimal.setProjectMcpServers("minimal-1", { srv: { command: "cmd" } }), true);
-      const updated = minimal.updateProject("minimal-1", {
+      assert.equal(minimal.getProject(created.id)?.env, undefined);
+      assert.equal(minimal.setProjectSkillsPolicy(created.id, { foo: "disabled" }), true);
+      assert.equal(minimal.setProjectMcpServers(created.id, { srv: { command: "cmd" } }), true);
+      const updated = minimal.updateProject(created.id, {
         env: { NODE_ENV: "test" },
         instructions: "Keep it simple",
       });
       assert.deepEqual(updated?.env, { NODE_ENV: "test" });
-      assert.deepEqual(minimal.getProjectSkillsPolicy("minimal-1"), { foo: "disabled" });
-      assert.deepEqual(minimal.getProjectMcpServers("minimal-1"), { srv: { command: "cmd" } });
+      assert.deepEqual(minimal.getProjectSkillsPolicy(created.id), { foo: "disabled" });
+      assert.deepEqual(minimal.getProjectMcpServers(created.id), { srv: { command: "cmd" } });
     } finally {
       minimal.close();
     }
@@ -259,6 +260,27 @@ test("incompatible stores remain untouched when opened with the new project layo
     assert.deepEqual(await readFile(file), original);
   });
 });
+
+for (const version of [0, 4]) {
+  test(`legacy project database v${version} is refused without rewriting it`, async () => {
+    await withTempDir(async (dir) => {
+      const file = join(dir, "engine.sqlite");
+      createV1(file, JSON_V1, (db) =>
+        db.exec(`
+        ALTER TABLE projects ADD COLUMN deleting_at INTEGER;
+        ALTER TABLE projects ADD COLUMN activity_json TEXT NOT NULL;
+        ALTER TABLE projects ADD COLUMN needs_recovery INTEGER NOT NULL DEFAULT 0;
+        INSERT INTO projects VALUES ('p_old', '{}', 1, 1, NULL, '{}', 0);
+        PRAGMA user_version = ${version};
+      `),
+      );
+      const original = await readFile(file);
+      assert.throws(() => EngineStore.open(file), IncompatibleStoreError);
+      assert.deepEqual(await readFile(file), original);
+      assert.deepEqual(await readdir(dir), ["engine.sqlite"]);
+    });
+  });
+}
 
 test("future SQLite versions are refused without changing database bytes or creating sidecars", async () => {
   await withTempDir(async (dir) => {

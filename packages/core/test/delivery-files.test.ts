@@ -28,14 +28,14 @@ test("delivered files are pinned to the workspace that holds them", async (t) =>
   const draft = join(f.dir, "draft");
   const final = join(f.dir, "final");
   const p = f.project;
-  const { id } = await startTicket(p, { title: "Paper", prompt: "Check." });
+  const { id, workerId } = await startTicket(p, { title: "Paper", prompt: "Check." });
   await waitFor(() => isProjectQuiet(p), "report");
-  await reviewReport(p, id, 1);
+  await reviewReport(p, id, workerId);
   const accept = async (artifacts: { title: string; path: string }[]) =>
     routerUpdateTicket(p, id, {
       status: "done",
       expectedRevision: (await p.tickets.get(id)).revision,
-      acceptance: { runs: [1], artifacts },
+      acceptance: { reportWorkers: [workerId], artifacts },
     });
 
   await assert.rejects(accept([{ title: "Missing", path: "missing.md" }]), /missing\.md/);

@@ -3,28 +3,28 @@ import test from "node:test";
 import { resolveWorkspaceIndex } from "@eevee/protocol";
 import { extractMarkdownRefs } from "../src/markdown-refs.ts";
 
-const ticketId = "tk-1234abcd";
+const ticketId = "t-17";
 const ticket = `eevee:${ticketId}`;
 
 test("Markdown refs retain link order, normalized file locations, images and ticket targets", () => {
   const source = [
     "> [Draft][d] and ![chart](eevee:file/fig%201.png)",
     "",
-    `- [revision](${ticket}/3) and [artifact](${ticket}/3/0123456789abcdef)`,
+    `- [revision](${ticket}/delivery/3) and [artifact](${ticket}/delivery/3/item/2)`,
     "- ![plot][p] and [report][r]",
     "",
     "[d]: eevee:file/./notes//plan.md?workspace=My%20Docs&diff#L2-5",
     "[p]: eevee:file/plot.svg",
-    `[r]: ${ticket}/report/R-00005`,
+    `[r]: eevee:w-42/report`,
     `[unused]: ${ticket}`,
   ].join("\n");
   assert.deepEqual(extractMarkdownRefs(source), [
     { kind: "file", path: "notes/plan.md", workspace: "My Docs", start: 2, end: 5, diff: true },
     { kind: "file", path: "fig 1.png" },
     { kind: "ticket", ticketId, revision: 3 },
-    { kind: "ticket", ticketId, revision: 3, artifactId: "0123456789abcdef" },
+    { kind: "ticket", ticketId, revision: 3, item: 2 },
     { kind: "file", path: "plot.svg" },
-    { kind: "ticket", ticketId, reportId: "R-00005" },
+    { kind: "worker", workerId: "w-42", view: "report" },
   ]);
 });
 
@@ -50,10 +50,13 @@ test("only real user envelopes count, without hiding adjacent Markdown", () => {
   const envelope = `<ticket id="${ticketId}">\nDetails\n</ticket>`;
   assert.deepEqual(extractMarkdownRefs(envelope), []);
   assert.deepEqual(extractMarkdownRefs(`\`\`\`\n${envelope}\n\`\`\``, "user"), []);
-  assert.deepEqual(extractMarkdownRefs(`Review\n${envelope}\n[link](${ticket}/2)`, "user"), [
-    { kind: "ticket", ticketId },
-    { kind: "ticket", ticketId, revision: 2 },
-  ]);
+  assert.deepEqual(
+    extractMarkdownRefs(`Review\n${envelope}\n[link](${ticket}/delivery/2)`, "user"),
+    [
+      { kind: "ticket", ticketId },
+      { kind: "ticket", ticketId, revision: 2 },
+    ],
+  );
 });
 
 test("workspace hints resolve indices, exact roots and unambiguous basenames", () => {

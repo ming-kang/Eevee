@@ -6,6 +6,7 @@ import {
   McpServerConfigSchema,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
+  type ProjectId,
   parseWithSchema,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
@@ -52,7 +53,7 @@ export function resolveEffectiveProjectMcp(
   };
 }
 
-export function projectMcpEntries(store: EngineStore, projectId: string): McpServerEntry[] {
+export function projectMcpEntries(store: EngineStore, projectId: ProjectId): McpServerEntry[] {
   return resolveEffectiveProjectMcp(
     getMcpServersRecord(store),
     store.getProjectMcpServers(projectId) ?? {},

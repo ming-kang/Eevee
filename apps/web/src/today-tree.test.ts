@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { TodayNode } from "@eevee/protocol";
+import { NodeId, TicketId, type TodayNode } from "@eevee/protocol";
 import {
   earlierTodayDates,
   formatDay,
@@ -15,42 +15,44 @@ import {
 } from "./today-tree.ts";
 
 const nodes: TodayNode[] = [
-  { id: "n-aaaaaaaa", text: "Plan" },
-  { id: "n-bbbbbbbb", parentId: "n-aaaaaaaa", text: "Draft", todo: "todo" },
-  { id: "n-cccccccc", parentId: "n-bbbbbbbb", text: "Outline", todo: "done" },
-  { id: "n-dddddddd", text: "Ship", todo: "todo" },
+  { id: NodeId.from(1), text: "Plan" },
+  { id: NodeId.from(2), parentId: NodeId.from(1), text: "Draft", todo: "todo" },
+  { id: NodeId.from(3), parentId: NodeId.from(2), text: "Outline", todo: "done" },
+  { id: NodeId.from(4), text: "Ship", todo: "todo" },
 ];
 
 test("lists Today nodes depth first with their depth and child count", () => {
   assert.deepEqual(
     todayRows(nodes).map(({ node, depth, childCount }) => [node.id, depth, childCount]),
     [
-      ["n-aaaaaaaa", 0, 1],
-      ["n-bbbbbbbb", 1, 1],
-      ["n-cccccccc", 2, 0],
-      ["n-dddddddd", 0, 0],
+      [NodeId.from(1), 0, 1],
+      [NodeId.from(2), 1, 1],
+      [NodeId.from(3), 2, 0],
+      [NodeId.from(4), 0, 0],
     ],
   );
 });
 
 test("hides the children of a folded node", () => {
-  const folded = nodes.map((node) => (node.id === "n-bbbbbbbb" ? { ...node, folded: true } : node));
+  const folded = nodes.map((node) =>
+    node.id === NodeId.from(2) ? { ...node, folded: true } : node,
+  );
   assert.deepEqual(
     todayRows(folded).map(({ node }) => node.id),
-    ["n-aaaaaaaa", "n-bbbbbbbb", "n-dddddddd"],
+    [NodeId.from(1), NodeId.from(2), NodeId.from(4)],
   );
 });
 
 test("inline ticket links preserve surrounding text and repeated mentions; stale IDs remain editable", () => {
-  const ticket = { id: "tk-0a1b2c3d" };
-  assert.deepEqual(linkedTodayParts("见@tk-0a1b2c3d 和 @tk-0a1b2c3d!", [ticket]), [
+  const ticket = { id: TicketId.from(1) };
+  assert.deepEqual(linkedTodayParts("见@t-1 和 @t-1!", [ticket]), [
     { offset: 0, text: "见" },
-    { offset: 1, text: "@tk-0a1b2c3d", ticket },
-    { offset: 13, text: " 和 " },
-    { offset: 16, text: "@tk-0a1b2c3d", ticket },
-    { offset: 28, text: "!" },
+    { offset: 1, text: "@t-1", ticket },
+    { offset: 5, text: " 和 " },
+    { offset: 8, text: "@t-1", ticket },
+    { offset: 12, text: "!" },
   ]);
-  assert.equal(linkedTodayParts("@tk-ffffffff @tk-0a1b2c3d9", [ticket]), undefined);
+  assert.equal(linkedTodayParts("@t-2 @t-19 @t-1x @t-1_ @t-1- @t-01", [ticket]), undefined);
 });
 
 test("adopts outside edits unless the line has unsaved changes", () => {
@@ -65,29 +67,34 @@ test("adopts outside edits unless the line has unsaved changes", () => {
 });
 
 test("focus shows a node's subtree with depths relative to it, even when it is folded", () => {
-  const folded = nodes.map((node) => (node.id === "n-aaaaaaaa" ? { ...node, folded: true } : node));
+  const folded = nodes.map((node) =>
+    node.id === NodeId.from(1) ? { ...node, folded: true } : node,
+  );
   assert.deepEqual(
-    todaySubtreeRows(folded, "n-aaaaaaaa").map(({ node, depth }) => [node.id, depth]),
+    todaySubtreeRows(folded, NodeId.from(1)).map(({ node, depth }) => [node.id, depth]),
     [
-      ["n-bbbbbbbb", 0],
-      ["n-cccccccc", 1],
+      [NodeId.from(2), 0],
+      [NodeId.from(3), 1],
     ],
   );
-  assert.deepEqual(todaySubtreeRows(nodes, "n-dddddddd"), []);
-  assert.deepEqual(todaySubtreeRows(nodes, "n-99999999"), []);
+  assert.deepEqual(todaySubtreeRows(nodes, NodeId.from(4)), []);
+  assert.deepEqual(todaySubtreeRows(nodes, NodeId.from(99999999)), []);
 });
 
 test("indent nests a line under its previous sibling and outdent lifts it after its parent", () => {
-  assert.deepEqual(indentPlacement(nodes, "n-dddddddd"), {
-    parentId: "n-aaaaaaaa",
-    after: "n-bbbbbbbb",
+  assert.deepEqual(indentPlacement(nodes, NodeId.from(4)), {
+    parentId: NodeId.from(1),
+    after: NodeId.from(2),
   });
-  assert.deepEqual(outdentPlacement(nodes, "n-cccccccc"), {
-    parentId: "n-aaaaaaaa",
-    after: "n-bbbbbbbb",
+  assert.deepEqual(outdentPlacement(nodes, NodeId.from(3)), {
+    parentId: NodeId.from(1),
+    after: NodeId.from(2),
   });
-  assert.deepEqual(outdentPlacement(nodes, "n-bbbbbbbb"), { parentId: null, after: "n-aaaaaaaa" });
-  assert.equal(outdentPlacement(nodes, "n-aaaaaaaa"), undefined);
+  assert.deepEqual(outdentPlacement(nodes, NodeId.from(2)), {
+    parentId: null,
+    after: NodeId.from(1),
+  });
+  assert.equal(outdentPlacement(nodes, NodeId.from(1)), undefined);
 });
 
 test("earlier days list non-empty pages before the shown date, newest first", () => {
@@ -113,8 +120,8 @@ test("formats day labels without the year unless it differs from today", () => {
 
 test("Enter splits a line at the selection and keeps the sibling level and to-do style", () => {
   const node: TodayNode = {
-    id: "n-eeeeeeee",
-    parentId: "n-aaaaaaaa",
+    id: NodeId.from(5),
+    parentId: NodeId.from(1),
     text: "Build and ship",
     todo: "done",
   };
@@ -125,7 +132,7 @@ test("Enter splits a line at the selection and keeps the sibling level and to-do
   });
   assert.deepEqual(nextLine(outline, node, 0, 0), {
     before: "Build and ship",
-    insert: { text: "", parentId: node.parentId, after: "n-bbbbbbbb", todo: "todo" },
+    insert: { text: "", parentId: node.parentId, after: NodeId.from(2), todo: "todo" },
   });
   assert.equal(nextLine(outline, { ...node, text: "" }, 0, 0), undefined);
 });

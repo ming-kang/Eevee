@@ -18,7 +18,7 @@ import type {
   ProjectState,
   ProjectSummary,
 } from "@eevee/protocol";
-import { type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
+import { canInitializeSession, type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
 import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import { EventHub, notify, type ProjectActivityEvent, type ProjectFrame } from "./event-hub.ts";
@@ -56,8 +56,8 @@ type ProjectPoolDeps = {
   readonly userHomeDir?: string | null;
   readonly openProjectStorage?: OpenProjectStorage;
   readonly projectIdleMs?: number;
-  readonly onReport?: (projectId: string, report: Report) => void;
-  readonly onPumpError?: (projectId: string, error: unknown) => void;
+  readonly onReport?: (projectId: ProjectId, report: Report) => void;
+  readonly onPumpError?: (projectId: ProjectId, error: unknown) => void;
 };
 
 type OpenProject = {
@@ -127,7 +127,7 @@ class ProjectSlot {
   }
 }
 
-function projectNotFound(projectId: string): EngineError {
+function projectNotFound(projectId: ProjectId): EngineError {
   return new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
 }
 
@@ -135,7 +135,7 @@ export class ProjectPool {
   readonly #deps: ProjectPoolDeps;
   readonly #assertReady: AssertReadyFn;
   readonly #idleMs: number;
-  readonly #slots = new Map<string, ProjectSlot>();
+  readonly #slots = new Map<ProjectId, ProjectSlot>();
   readonly #frames: EventHub;
   readonly #activityListeners = new Set<(event: ProjectActivityEvent) => void>();
   readonly #idleSweep: ReturnType<typeof setInterval> | undefined;
@@ -168,27 +168,30 @@ export class ProjectPool {
     return () => this.#activityListeners.delete(listener);
   }
 
-  subscribeProjectFrames(projectId: string, listener: (frame: ProjectFrame) => void): () => void {
+  subscribeProjectFrames(
+    projectId: ProjectId,
+    listener: (frame: ProjectFrame) => void,
+  ): () => void {
     return this.#frames.subscribeProject(projectId, listener);
   }
 
-  isProjectOpen(projectId: string): boolean {
+  isProjectOpen(projectId: ProjectId): boolean {
     return this.#slots.get(projectId)?.open !== undefined;
   }
 
-  isDeleting(projectId: string): boolean {
+  isDeleting(projectId: ProjectId): boolean {
     return this.#slots.get(projectId)?.deleting ?? false;
   }
 
-  getOpenHandle(projectId: string): ProjectHandle | undefined {
+  getOpenHandle(projectId: ProjectId): ProjectHandle | undefined {
     return this.#slots.get(projectId)?.open?.handle;
   }
 
-  getOpenMcpView(projectId: string): McpView | undefined {
+  getOpenMcpView(projectId: ProjectId): McpView | undefined {
     return this.#slots.get(projectId)?.open?.mcp.view;
   }
 
-  projectSnapshot(projectId: string): EngineProjectSnapshot {
+  projectSnapshot(projectId: ProjectId): EngineProjectSnapshot {
     const open = this.#slots.get(projectId)?.open;
     if (open !== undefined) return open.config.snapshot();
     return readEngineProjectSnapshot(
@@ -198,16 +201,16 @@ export class ProjectPool {
     );
   }
 
-  acquireProject(projectId: string): Promise<ProjectLease> {
+  acquireProject(projectId: ProjectId): Promise<ProjectLease> {
     return this.#enter(projectId, true);
   }
 
-  async openProject(projectId: string): Promise<ProjectHandle> {
+  async openProject(projectId: ProjectId): Promise<ProjectHandle> {
     return (await this.#enter(projectId, false)).handle;
   }
 
   async deleteProject<T>(
-    projectId: string,
+    projectId: ProjectId,
     remove: (deletion: ProjectDeletion) => Promise<T>,
   ): Promise<T> {
     const slot = this.#slot(projectId);
@@ -248,8 +251,8 @@ export class ProjectPool {
     );
   }
 
-  async configApplied(projectId?: string): Promise<void> {
-    const wait = async (id: string, slot: ProjectSlot | undefined) => {
+  async configApplied(projectId?: ProjectId): Promise<void> {
+    const wait = async (id: ProjectId, slot: ProjectSlot | undefined) => {
       const open = slot?.open;
       if (!slot || !open || slot.deleting) return;
       const { handle, release } = this.#use(id, slot, open, true);
@@ -283,7 +286,7 @@ export class ProjectPool {
     );
   }
 
-  async #enter(projectId: string, lease: boolean): Promise<ProjectLease> {
+  async #enter(projectId: ProjectId, lease: boolean): Promise<ProjectLease> {
     this.#requireProject(projectId);
     const slot = this.#slot(projectId);
     if (slot.open !== undefined) return this.#use(projectId, slot, slot.open, lease);
@@ -295,7 +298,7 @@ export class ProjectPool {
     });
   }
 
-  #use(projectId: string, slot: ProjectSlot, open: OpenProject, lease: boolean): ProjectLease {
+  #use(projectId: ProjectId, slot: ProjectSlot, open: OpenProject, lease: boolean): ProjectLease {
     slot.usedAt = Date.now();
     if (!lease) return { handle: open.handle, release: () => {} };
     slot.leases += 1;
@@ -312,7 +315,7 @@ export class ProjectPool {
     };
   }
 
-  #report(projectId: string, error: unknown): void {
+  #report(projectId: ProjectId, error: unknown): void {
     try {
       (this.#deps.onPumpError ?? console.error)(projectId, error);
     } catch (reportError) {
@@ -349,7 +352,7 @@ export class ProjectPool {
     }
   }
 
-  async #ensureOpen(projectId: string, slot: ProjectSlot): Promise<OpenProject> {
+  async #ensureOpen(projectId: ProjectId, slot: ProjectSlot): Promise<OpenProject> {
     if (slot.open !== undefined) return slot.open;
     const open = await this.#openNow(this.#requireProject(projectId));
     slot.open = open;
@@ -370,7 +373,7 @@ export class ProjectPool {
     return open;
   }
 
-  #slot(projectId: string): ProjectSlot {
+  #slot(projectId: ProjectId): ProjectSlot {
     let slot = this.#slots.get(projectId);
     if (slot === undefined) {
       slot = new ProjectSlot();
@@ -379,27 +382,27 @@ export class ProjectPool {
     return slot;
   }
 
-  #run<T>(projectId: string, slot: ProjectSlot, transition: () => Promise<T>): Promise<T> {
+  #run<T>(projectId: ProjectId, slot: ProjectSlot, transition: () => Promise<T>): Promise<T> {
     return slot.run(transition).finally(() => this.#prune(projectId, slot));
   }
 
-  #prune(projectId: string, slot: ProjectSlot): void {
+  #prune(projectId: ProjectId, slot: ProjectSlot): void {
     if (slot.idle && this.#slots.get(projectId) === slot) this.#slots.delete(projectId);
   }
 
-  #assertLive(projectId: string): void {
+  #assertLive(projectId: ProjectId): void {
     if (this.#closed) throw new EngineError(503, "engine_closed", "Engine is closing");
     if (this.isDeleting(projectId)) throw projectNotFound(projectId);
   }
 
-  #requireProject(projectId: string): ProjectDetail {
+  #requireProject(projectId: ProjectId): ProjectDetail {
     this.#assertLive(projectId);
     const project = this.#deps.store.getProject(projectId);
     if (project === undefined) throw projectNotFound(projectId);
     return project;
   }
 
-  async #close(projectId: string, slot: ProjectSlot): Promise<void> {
+  async #close(projectId: ProjectId, slot: ProjectSlot): Promise<void> {
     const open = slot.open;
     if (open === undefined) return;
     open.activity.stop();
@@ -455,12 +458,21 @@ export class ProjectPool {
     let storage: Storage | undefined;
     let mcpBinding: ProjectMcpBinding | undefined;
     try {
+      const initialized = store.sessionInitialized(project.id);
+      const allowSessionCreation = canInitializeSession(paths.sessionDb, initialized);
       storage = await openStorage(paths.sessionDb, project);
       this.#assertLive(project.id);
-      store.markProjectActive(project.id);
       mcpBinding = mcp.bindProject(project.id, config);
       const handle = await openCoreProject(storage, {
         projectId: project.id,
+        allowSessionCreation,
+        onSessionVerified: () => {
+          this.#assertLive(project.id);
+          store.transaction(() => {
+            if (!initialized) store.markSessionInitialized(project.id);
+            store.markProjectActive(project.id);
+          });
+        },
         config,
         models: this.#deps.models,
         openMemoryIndex: () => openRouterIndex(paths.memoryIndex),

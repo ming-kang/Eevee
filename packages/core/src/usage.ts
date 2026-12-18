@@ -23,6 +23,7 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { listStoredTickets } from "./ticket-store.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 export type DailyUsageBucket = Readonly<ProtocolDailyUsageBucket>;
 
@@ -381,7 +382,7 @@ export async function ticketUsage(
     tickets.map(async ({ id, workers }) => {
       const usage = await Promise.all(
         workers.map((worker) =>
-          harness.snapshot(UsageDoc, worker.conversationId as ConversationId, context),
+          harness.snapshot(UsageDoc, workerConversationId(worker.id), context),
         ),
       );
       const totals = sumUsageTotals(

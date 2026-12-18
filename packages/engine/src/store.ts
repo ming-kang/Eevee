@@ -25,6 +25,7 @@ import {
   ProjectActivitySummarySchema,
   type ProjectDetail,
   ProjectEnvSchema,
+  ProjectId,
   type ProjectSummary,
   parseWithSchema,
   SchemaValidationError,
@@ -76,7 +77,7 @@ type ProjectRow = {
 };
 
 type CachedProjectEntry = {
-  readonly id: string;
+  readonly id: ProjectId;
   readonly doc: StoredProjectDoc;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -99,7 +100,7 @@ type KvCacheEntry =
     };
 
 type ProjectMcpEntry = {
-  readonly id: string;
+  readonly id: ProjectId;
   readonly servers: Record<string, McpServerEntryInput> | undefined;
 };
 
@@ -108,7 +109,7 @@ export type ProjectDeletion = {
   readonly deletingAt: number;
 };
 
-const CURRENT_SCHEMA_VERSION = 4;
+const CURRENT_SCHEMA_VERSION = 5;
 export const KV_PENDING_IMPORT = "pending_config_import";
 
 export class IncompatibleStoreError extends Error {
@@ -127,7 +128,8 @@ function initializeSchema(db: DatabaseSync): void {
       updated_at INTEGER NOT NULL,
       deleting_at INTEGER,
       activity_json TEXT NOT NULL,
-      needs_recovery INTEGER NOT NULL DEFAULT 0
+      needs_recovery INTEGER NOT NULL DEFAULT 0,
+      session_initialized INTEGER NOT NULL DEFAULT 0 CHECK (session_initialized IN (0, 1))
     );
     CREATE INDEX idx_projects_created_at ON projects(created_at);
     CREATE TABLE kv (
@@ -146,7 +148,8 @@ function readUserVersion(db: DatabaseSync): number {
       `Engine database version ${version} is newer than supported version ${CURRENT_SCHEMA_VERSION}`,
     );
   }
-  if (version !== 0 && version !== CURRENT_SCHEMA_VERSION) {
+  if (version === 0 && !db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get()) return 0;
+  if (version !== CURRENT_SCHEMA_VERSION) {
     throw new IncompatibleStoreError(
       `Engine database version ${version} is incompatible. Use a new EEVEE_HOME; the original database was not modified.`,
     );
@@ -281,7 +284,7 @@ function readDoc<S extends Schema>(raw: string, schema: S, label: string): Stati
   return parseWithSchema(schema, parseJsonText(raw, label), label);
 }
 
-function idleProjectActivity(projectId: string): ProjectActivitySummary {
+function idleProjectActivity(projectId: ProjectId): ProjectActivitySummary {
   return {
     projectId,
     routerActivity: "idle",
@@ -306,6 +309,7 @@ function readProjectActivity(row: ProjectRow): ProjectActivitySummary | undefine
 }
 
 function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
+  if (!ProjectId.is(row.id)) return undefined;
   let doc: StoredProjectDoc;
   try {
     doc = readDoc(row.doc_json, StoredProjectDocSchema, `project "${row.id}" doc_json`);
@@ -352,16 +356,16 @@ export function normalizeWorkspaces(workspaces: readonly string[]): string[] {
 
 type StoreChange =
   | { readonly scope: "global" }
-  | { readonly scope: "project"; readonly projectId: string };
+  | { readonly scope: "project"; readonly projectId: ProjectId };
 
 export class EngineStore {
   readonly #db: DatabaseSync;
   readonly #stmts = new Map<string, StatementSync>();
   readonly #kvCache = new Map<string, KvCacheEntry>();
-  readonly #projectCache = new Map<string, CachedProjectEntry>();
+  readonly #projectCache = new Map<ProjectId, CachedProjectEntry>();
   readonly #changeListeners = new Set<(change: StoreChange) => void>();
   readonly #pendingChanges = new Map<string, StoreChange>();
-  #projectOrderCache: readonly string[] | undefined;
+  #projectOrderCache: readonly ProjectId[] | undefined;
   #revision = 0;
   #closed = false;
   #transactionDepth = 0;
@@ -467,7 +471,7 @@ export class EngineStore {
     this.#projectOrderCache = undefined;
   }
 
-  #getProjectEntry(id: string): CachedProjectEntry | undefined {
+  #getProjectEntry(id: ProjectId): CachedProjectEntry | undefined {
     const cached = this.#projectCache.get(id);
     if (cached !== undefined) return cached;
     if (this.#projectOrderCache !== undefined) return undefined;
@@ -494,7 +498,7 @@ export class EngineStore {
     ).all() as ProjectRow[];
     const entries = rows.map(rowToProjectEntry).filter((entry) => entry !== undefined);
     this.#projectCache.clear();
-    const order: string[] = [];
+    const order: ProjectId[] = [];
     for (const entry of entries) {
       this.#projectCache.set(entry.id, entry);
       order.push(entry.id);
@@ -504,7 +508,7 @@ export class EngineStore {
   }
 
   #mutateProject(
-    id: string,
+    id: ProjectId,
     transform: (doc: StoredProjectDoc) => StoredProjectDoc,
   ): CachedProjectEntry | undefined {
     return this.transaction(() => {
@@ -539,7 +543,7 @@ export class EngineStore {
       throw new StoreValidationError("Project requires at least one workspace");
     }
     const title = input.title?.trim() || basename(firstWorkspace) || firstWorkspace;
-    const id = `p_${randomUUID()}`;
+    const id = ProjectId.parse(`p-${randomUUID()}`);
     const now = Date.now();
     const normalizedTools = input.tools === undefined ? undefined : cloneToolsSettings(input.tools);
     const normalizedEnv = normalizeProjectEnv(input.env);
@@ -580,7 +584,7 @@ export class EngineStore {
     });
   }
 
-  listProjectIds(): string[] {
+  listProjectIds(): ProjectId[] {
     return this.#loadAllProjectEntries().map((entry) => entry.id);
   }
 
@@ -588,17 +592,33 @@ export class EngineStore {
     return this.#loadAllProjectEntries().map((entry) => entry.activity);
   }
 
-  getProjectActivity(projectId: string): ProjectActivitySummary | undefined {
+  getProjectActivity(projectId: ProjectId): ProjectActivitySummary | undefined {
     return this.#getProjectEntry(projectId)?.activity;
   }
 
-  listRecoveryProjectIds(): string[] {
+  listRecoveryProjectIds(): ProjectId[] {
     return this.#loadAllProjectEntries()
       .filter((entry) => entry.needsRecovery)
       .map((entry) => entry.id);
   }
 
-  markProjectActive(projectId: string): void {
+  sessionInitialized(projectId: ProjectId): boolean {
+    const row = this.#stmt(
+      "SELECT session_initialized FROM projects WHERE id = ? AND deleting_at IS NULL",
+    ).get(projectId);
+    if (row?.session_initialized === 0) return false;
+    if (row?.session_initialized === 1) return true;
+    throw new Error(`Invalid session initialization state for ${projectId}`);
+  }
+
+  markSessionInitialized(projectId: ProjectId): void {
+    const result = this.#stmt(
+      "UPDATE projects SET session_initialized = 1 WHERE id = ? AND deleting_at IS NULL AND session_initialized = 0",
+    ).run(projectId);
+    if (result.changes !== 1) throw new Error(`Cannot initialize project session for ${projectId}`);
+  }
+
+  markProjectActive(projectId: ProjectId): void {
     const existing = this.#getProjectEntry(projectId);
     if (existing !== undefined) this.saveProjectActivity(existing.activity, true);
   }
@@ -630,12 +650,12 @@ export class EngineStore {
     return this.#loadAllProjectEntries().map(toProjectSummary);
   }
 
-  getProject(id: string): ProjectDetail | undefined {
+  getProject(id: ProjectId): ProjectDetail | undefined {
     const entry = this.#getProjectEntry(id);
     return entry === undefined ? undefined : toProjectDetail(entry);
   }
 
-  updateProject(id: string, patch: UpdateProjectInput): ProjectDetail | undefined {
+  updateProject(id: ProjectId, patch: UpdateProjectInput): ProjectDetail | undefined {
     const merge = patch.merge === true;
     const updated = this.#mutateProject(id, (existing) => {
       const {
@@ -671,7 +691,7 @@ export class EngineStore {
     return updated === undefined ? undefined : toProjectDetail(updated);
   }
 
-  #forgetProject(id: string): void {
+  #forgetProject(id: ProjectId): void {
     this.#projectCache.delete(id);
     if (this.#projectOrderCache !== undefined) {
       this.#projectOrderCache = this.#projectOrderCache.filter((item) => item !== id);
@@ -679,7 +699,7 @@ export class EngineStore {
     this.#recordChange({ scope: "project", projectId: id });
   }
 
-  markProjectDeleting(id: string): ProjectDeletion | undefined {
+  markProjectDeleting(id: ProjectId): ProjectDeletion | undefined {
     return this.transaction(() => {
       if (!this.#getProjectEntry(id)) return undefined;
       const deletingAt = Date.now();
@@ -705,11 +725,11 @@ export class EngineStore {
     });
   }
 
-  getProjectSkillsPolicy(projectId: string): SkillPolicyMap | undefined {
+  getProjectSkillsPolicy(projectId: ProjectId): SkillPolicyMap | undefined {
     return cloneSkillsPolicy(this.#getProjectEntry(projectId)?.doc.skillsPolicy);
   }
 
-  setProjectSkillsPolicy(projectId: string, policy: SkillPolicyMap | null): boolean {
+  setProjectSkillsPolicy(projectId: ProjectId, policy: SkillPolicyMap | null): boolean {
     const nextPolicy =
       policy === null
         ? undefined
@@ -724,12 +744,12 @@ export class EngineStore {
     );
   }
 
-  getProjectMcpServers(projectId: string): Record<string, McpServerEntryInput> | undefined {
+  getProjectMcpServers(projectId: ProjectId): Record<string, McpServerEntryInput> | undefined {
     return cloneMcpServers(this.#getProjectEntry(projectId)?.doc.mcpServers);
   }
 
   setProjectMcpServers(
-    projectId: string,
+    projectId: ProjectId,
     servers: Record<string, McpServerEntryInput> | null,
   ): boolean {
     const nextServers =

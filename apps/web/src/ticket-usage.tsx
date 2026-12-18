@@ -1,11 +1,11 @@
-import type { TicketUsage } from "@eevee/protocol";
+import type { ProjectId, TicketUsage } from "@eevee/protocol";
 import { useCallback, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { useProjectSignal } from "./project-events.tsx";
 import { ticketUsageLabel, ticketUsageStale } from "./ticket-usage-core.ts";
 
-export function useTicketUsage(projectId: string): Readonly<Record<string, TicketUsage>> {
+export function useTicketUsage(projectId: ProjectId): Readonly<Record<string, TicketUsage>> {
   const [revision, setRevision] = useState(0);
   useProjectSignal((signal) => {
     if (ticketUsageStale(signal)) setRevision((value) => value + 1);

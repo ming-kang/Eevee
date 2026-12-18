@@ -1,8 +1,12 @@
 import {
+  type BackgroundTaskId,
   type ConversationViewPayload,
   type EntryRecordPayload,
+  type ProjectId,
   parseConversationView,
+  type QuestionId,
   type RouterQuestion,
+  type TicketId,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
 import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Reply, Search, X } from "lucide-react";
@@ -161,7 +165,7 @@ const Message = memo(function Message({
   flashing?: boolean;
   quoteTarget?: TranscriptTarget;
   onJumpQuote?: (target: TranscriptTarget) => void;
-  onOpenTask?: (taskId: string) => void;
+  onOpenTask?: (taskId: BackgroundTaskId) => void;
   quote?: Quote;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
@@ -172,7 +176,7 @@ const Message = memo(function Message({
   const chat = mode === "chat";
   const time = chat ? formatMessageTime(item.at) : "";
   const sender = item.from && (
-    <span className="notice-from">{item.from === "router" ? "Router" : "Worker"}</span>
+    <span className="notice-from">{item.from === "router" ? "Router" : item.from}</span>
   );
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
@@ -320,7 +324,7 @@ const Message = memo(function Message({
         <button
           type="button"
           className="notice-action"
-          onClick={() => onOpenTask(item.taskId as string)}
+          onClick={() => item.taskId && onOpenTask(item.taskId)}
         >
           {t("Show task")} <ArrowRight />
         </button>
@@ -410,19 +414,19 @@ export const Transcript = memo(function Transcript({
   openQuoteAnchor,
 }: {
   view?: ConversationViewPayload;
-  projectId: string;
+  projectId: ProjectId;
   loadEarlier: (before: number) => Promise<{ entries: EntryRecordPayload[]; more: boolean }>;
   empty?: ReactNode;
   hidden?: boolean;
   mode?: "chat" | "log";
   findRef?: Ref<() => void>;
   questions?: readonly RouterQuestion[];
-  questionFocus?: { id: string };
-  ensureQuestion?: (id: string, opts?: { readonly force?: boolean }) => void;
-  questionStatus?: ReadonlyMap<string, QuestionLoadState>;
+  questionFocus?: { id: QuestionId };
+  ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
+  questionStatus?: ReadonlyMap<QuestionId, QuestionLoadState>;
   messageFocus?: MessageFocus;
-  ticketId?: string;
-  onOpenTask?: (taskId: string) => void;
+  ticketId?: TicketId;
+  onOpenTask?: (taskId: BackgroundTaskId) => void;
   retry?: RetryAction;
   retryTurn?: RetryAction;
   quote?: Quote;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ticketLink } from "./board.ts";
+import { parseEeveeRef } from "./eevee-links.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { plainText } from "./markdown-text.ts";
 import {
@@ -12,13 +12,17 @@ import {
 } from "./render-markdown.ts";
 
 test("internal links can only navigate to an exact Ticket, acceptance revision and artifact", () => {
-  const ticket = "eevee:tk-5fd0c210";
-  const id = "037bb48737e31ed8";
-  const item = `${ticket}/13/${id}`;
-  const root = { kind: "ticket", id: "tk-5fd0c210" };
+  const ticketLink = (href: string) => {
+    const ref = parseEeveeRef(href);
+    return ref?.kind === "ticket" ? ref.selection : undefined;
+  };
+  const ticket = "eevee:t-17";
+  const id = 2;
+  const item = `${ticket}/delivery/13/item/${id}`;
+  const root = { kind: "ticket", id: "t-17" };
   assert.deepEqual(ticketLink(ticket), root);
-  assert.deepEqual(ticketLink(`${ticket}/13`), { ...root, delivery: { revision: 13 } });
-  assert.deepEqual(ticketLink(item), { ...root, delivery: { revision: 13, artifactId: id } });
+  assert.deepEqual(ticketLink(`${ticket}/delivery/13`), { ...root, delivery: { revision: 13 } });
+  assert.deepEqual(ticketLink(item), { ...root, delivery: { revision: 13, item: id } });
   assert.match(
     renderMarkdown(`[图 **6**](${item})`),
     new RegExp(
@@ -33,7 +37,9 @@ test("internal links can only navigate to an exact Ticket, acceptance revision a
     `${ticket}/1/no`,
     `${item}?other`,
     `${item}/next`,
-    `${ticket}0`,
+    `${ticket}x`,
+    `${ticket}/delivery/13/item/0`,
+    `${ticket}/delivery/013`,
     "eevee://tk-5fd0c210",
     `${ticket}/1/%22onclick=`,
   ]) {

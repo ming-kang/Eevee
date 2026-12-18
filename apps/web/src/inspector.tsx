@@ -1,6 +1,7 @@
 import {
   isClosedTicket,
   type ProjectSummary,
+  type QuestionId,
   type RouterQuestion,
   type TicketSummary as Ticket,
 } from "@eevee/protocol";
@@ -49,7 +50,7 @@ export const Inspector = memo(function Inspector({
   tickets: Ticket[];
   questions: readonly RouterQuestion[];
   ticketsHistory?: ProjectHistoryLoader;
-  openQuestion: (id: string) => void;
+  openQuestion: (id: QuestionId) => void;
   visitDraft: () => void;
   tab: Tab;
   setTab: (tab: Tab) => void;

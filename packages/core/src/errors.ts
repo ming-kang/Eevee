@@ -12,7 +12,6 @@ export type ProjectErrorCode =
   | "question_closed"
   | "invalid_answer"
   | "task_not_found"
-  | "task_ambiguous"
   | "task_not_running"
   | "log_unavailable"
   | "revision_conflict"
