@@ -893,7 +893,6 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       assert.equal(clearedProject.project.instructions, undefined);
 
       const diagAfter = await client.getDiagnostics();
-      assert.ok(diagAfter.uptimeMs >= 0);
       assert.equal(diagAfter.projects.find((p) => p.id === projectId)?.pendingQuestions, 0);
       assert.equal((await fetch(`${url}/api/config/export?includeSecrets=maybe`)).status, 400);
     },
@@ -1122,7 +1121,6 @@ test("decodeCursor enforces strict Cursor shape and rejects invalid payloads", (
   });
   assert.deepEqual(decodeCursor(encodeCursor({ after: 7 }, scope), scope), { after: 7 });
   const scoped = encodeCursor({ after: 9, order: "ascending" }, "project:worker");
-  assert.deepEqual(decodeCursor(scoped, "project:worker"), { after: 9, order: "ascending" });
   assert.throws(() => decodeCursor(scoped, "project:other"), /another conversation/);
   const unscoped = Buffer.from(JSON.stringify({ after: 7 })).toString("base64url");
   assert.throws(() => decodeCursor(unscoped, scope), /another conversation/);

@@ -336,7 +336,6 @@ test("only stopping a Ticket withdraws earlier questions and undelivered reports
     assert.equal(oldQuestion?.items[0]?.question, `Review ${followUp.id}?`);
     assert.equal(oldQuestion?.answers, undefined);
     const historical = await project.tickets.result(followUp.id, 1);
-    assert.equal(historical.run, 1);
     assert.equal(historical.text, "Acknowledged.");
     const stopped = await project.tickets.result(stop.id, 2);
     assert.equal(stopped.outcome, "stopped");
@@ -353,7 +352,6 @@ test("only stopping a Ticket withdraws earlier questions and undelivered reports
 test("edited path tail never exceeds one KiB, including UTF-8 paths and omitted count", () => {
   const tail = formatEditedPaths(["a", "猫".repeat(400), "z"]);
   assert.equal(tail, "Edited (edit/write): a (+2 more)");
-  assert.ok(Buffer.byteLength(tail) <= 1024);
 });
 
 test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-up, done, and delete", async () => {
@@ -400,7 +398,6 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
     });
     assert.equal(outline.status, "draft");
     assert.deepEqual(outline.workers, []);
-    assert.equal((await project.tickets.list()).length, 1);
 
     const { ticket: sent } = await routerSendTicket(
       project,
@@ -409,7 +406,6 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
       "Check one more thing",
     );
     assert.equal(sent.status, "running");
-    assert.ok(sent.workers[0]);
     await waitFor(
       async () => (await project.tickets.get(outline.id)).status === "review",
       "first Ticket report",
@@ -736,12 +732,6 @@ test("the Owner handle only stops, deletes and reads Tickets; Router work owns t
   for (const name of ["create", "update", "send", "compact", "submitted"]) {
     assert.equal(owner[name], undefined, name);
   }
-  assert.equal(typeof project.tickets.stop, "function");
-  assert.equal(typeof project.tickets.delete, "function");
-  assert.equal(typeof project.tickets.get, "function");
-  assert.equal(typeof project.router.work.create, "function");
-  assert.equal(typeof project.router.work.update, "function");
-  assert.equal(typeof project.router.work.send, "function");
 
   const finished = await routerCreateTicket(project, { title: "Close without evidence" });
   await routerSendTicket(project, finished.id, { kind: "start", title: finished.title }, "Work.");

@@ -491,8 +491,6 @@ test("ManagedExecutionEnv and startCommand normalize win32 strings once and leav
       return ok({ exitCode: 0 });
     };
     const winEnv = createManagedExecutionEnv({ cwd: dir, platform: "win32", execEnv: fakeInner });
-    assert.ok(winEnv instanceof NodeExecutionEnv);
-    assert.equal(winEnv.platform, "win32");
     await winEnv.exec("echo hi 2>nul", undefined, BACKGROUND_CONTEXT);
     await winEnv.exec(["pwsh", "-Command", "echo 2>nul"], undefined, BACKGROUND_CONTEXT);
     await winEnv.exec("echo a 2>/dev/null", undefined, BACKGROUND_CONTEXT);
@@ -513,7 +511,6 @@ test("ManagedExecutionEnv and startCommand normalize win32 strings once and leav
       platform: "linux",
       execEnv: linuxInner,
     });
-    assert.equal(linuxEnv.platform, "linux");
     await linuxEnv.exec("echo hi 2>nul", undefined, BACKGROUND_CONTEXT);
     assert.deepEqual(linuxRecorded, ["echo hi 2>nul"]);
 

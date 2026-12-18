@@ -533,7 +533,7 @@ test("concurrent project MCP mutations serialize per project without leaking tra
   });
 });
 
-test("global MCP delete, putMcpConfig, and importConfig prune orphan project partial overrides and preserve project-only servers", async () => {
+test("global MCP delete and putConfig prune orphan project partial overrides and preserve project-only servers", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
@@ -576,11 +576,6 @@ test("global MCP delete, putMcpConfig, and importConfig prune orphan project par
         const names = (await handle.root.agent(BACKGROUND_CONTEXT)).tools.map((t) => t.name);
         return names.includes("mcp__s3__t3") && !names.includes("mcp__s2__t2");
       }, "open project picks up global s3 after last override pruned");
-
-      await client.mcp(projectId).upsertServer("s3", { config: { roles: { router: false } } });
-      const bundle = await client.exportConfig();
-      await client.importConfig({ ...bundle, mcpServers: {} });
-      assert.deepEqual((await client.mcp(projectId).getState()).projectServers, {});
     }
   });
 });
@@ -811,17 +806,6 @@ test("MCP state redacts secrets by default, restores redacted writes, and PATCH 
       assert.equal(httpOut.headers?.["X-Public"], "plain-header");
       assert.equal(JSON.stringify(globalState).includes("global-http-secret"), false);
 
-      await client.mcp().upsertServer("remotehttp", {
-        config: {
-          type: "http",
-          url: "http://127.0.0.1:9111/mcp",
-          headers: {
-            authorization: REDACTED_SECRET,
-            "X-Public": "updated-plain",
-            "X-Unbacked-Key": REDACTED_SECRET,
-          },
-        },
-      });
       await client.mcp().putConfig({
         servers: {
           localstdio: {

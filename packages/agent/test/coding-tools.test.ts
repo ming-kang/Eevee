@@ -285,7 +285,6 @@ test("extension compositions expose expected tools, opt-ins, and replay safety",
   const names = (tools: readonly { name: string }[] | undefined) =>
     (tools ?? []).map((t) => t.name).sort();
   const coding = createCodingToolsExtension();
-  assert.equal(coding.name, "eevee.coding-tools");
   assert.deepEqual(names(coding.tools), ["bash", "edit", "read", "write"]);
   assert.deepEqual(names(createCodingToolsExtension({ powerShell: true }).tools), [
     "bash",

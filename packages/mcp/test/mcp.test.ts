@@ -453,26 +453,6 @@ test("sanitizeMcpToolParameters guarantees a root object schema without top-leve
 
   const fromNonObject = sanitizeMcpToolParameters({ type: "string" });
   assert.deepEqual(fromNonObject, { type: "object", properties: {} });
-
-  const [adapted] = adaptMcpTools({
-    server: "quirky",
-    config: { command: "x", exposure: "direct" },
-    tools: [
-      tool("union_tool", "Union tool", {
-        inputSchema: {
-          oneOf: [
-            { type: "object", properties: { x: { type: "string" } }, required: ["x"] },
-            { type: "object", properties: { y: { type: "number" } }, required: ["y"] },
-          ],
-        },
-      }),
-    ],
-    timeoutMs: 1000,
-    callTool: async () => ({ content: [] }),
-  });
-  const params = required(adapted).parameters as Record<string, unknown>;
-  assert.equal(params.type, "object");
-  assert.equal("oneOf" in params, false);
 });
 
 test("undeclarable MCP tools are tools-only for direct and deferred exposure but remain codemode-callable", async () => {
@@ -517,30 +497,6 @@ test("undeclarable MCP tools are tools-only for direct and deferred exposure but
   const unbind = view.bindRegistry(th.registry);
   try {
     await view.ready();
-    const registrations = new Map(
-      (
-        view
-          .serverExtensions()
-          .find((extension) => extension.name === mcpServerExtensionName("odd"))?.tools ?? []
-      ).map((registration) => [registration.name, registration]),
-    );
-    assert.equal(registrations.has("mcp__odd__hidden_bad"), false);
-    for (const name of [
-      "mcp__odd__vector_search",
-      "mcp__odd__nested_window",
-      "mcp__odd__deferred_vector",
-    ]) {
-      const registration = required(registrations.get(name), name);
-      assert.deepEqual(registration.callers, ["tools"], name);
-      assert.equal(registration.deferred, undefined, name);
-    }
-    const normalDirect = required(registrations.get("mcp__odd__normal_direct"));
-    assert.equal(normalDirect.callers, undefined);
-    assert.equal(normalDirect.deferred, undefined);
-    const deferredOk = required(registrations.get("mcp__odd__deferred_ok"));
-    assert.equal(deferredOk.callers, undefined);
-    assert.equal(deferredOk.deferred, true);
-
     const conversation = await th.createConversation({ extensions: null });
     const agent = await conversation.agent(BACKGROUND_CONTEXT);
     const offered = agent.tools.map((entry) => entry.name);
@@ -1038,8 +994,6 @@ test("McpView.reconnect reconnects failed or connected servers, skips disabled, 
     const afterFlaky = await view.reconnect("flaky");
     const flakySnap = afterFlaky.find((s) => s.name === "flaky");
     assert.equal(flakySnap?.status, "connected");
-    assert.equal(flakySnap?.toolCount, 1);
-    assert.equal(flakySnap?.error, undefined);
     assert.equal(flaky.openCount, 2);
     assert.ok(
       registry

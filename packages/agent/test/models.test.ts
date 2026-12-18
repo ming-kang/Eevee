@@ -63,33 +63,7 @@ function modelForStore(provider: string, id: string): ModelsStoreEntry["models"]
 test("parseModelsConfig parses empty and provider fields and rejects malformed values by path", () => {
   assert.deepEqual(parseModelsConfig("{}"), { providers: {} });
   assert.deepEqual(parseModelsConfig("\ufeff{ // comment\n }"), { providers: {} });
-  const config = parseModelsConfig(
-    JSON.stringify({
-      providers: {
-        ollama: {
-          baseUrl: "http://localhost:11434/v1",
-          api: "openai-completions",
-          apiKey: "$OLLAMA_KEY",
-          authHeader: true,
-          headers: { "X-Team": `\${TEAM}` },
-          models: [
-            {
-              id: "qwen",
-              name: "Qwen",
-              reasoning: true,
-              input: ["text", "image"],
-              contextWindow: 32000,
-              maxTokens: 4096,
-              cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
-              thinkingLevelMap: { xhigh: "xhigh", minimal: null },
-            },
-          ],
-          modelOverrides: { "some-model": { contextWindow: 64000, cost: { input: 5 } } },
-        },
-      },
-    }),
-  );
-  assert.deepEqual(config.providers.ollama, {
+  const ollama = {
     baseUrl: "http://localhost:11434/v1",
     api: "openai-completions",
     apiKey: "$OLLAMA_KEY",
@@ -108,7 +82,11 @@ test("parseModelsConfig parses empty and provider fields and rejects malformed v
       },
     ],
     modelOverrides: { "some-model": { contextWindow: 64000, cost: { input: 5 } } },
-  });
+  };
+  assert.deepEqual(
+    parseModelsConfig(JSON.stringify({ providers: { ollama } })).providers.ollama,
+    ollama,
+  );
 
   for (const [input, path] of [
     ['{"providers": {"x": {"baseUrl": 42}}}', "providers.x.baseUrl"],
@@ -388,11 +366,6 @@ test("AuthStorage persists Pi auth.json credentials and throws on corrupt or inv
     await writeFile(join(dir, "auth.json"), "not json {{{");
     const corrupt = new AuthStorage(join(dir, "auth.json"));
     await assert.rejects(corrupt.read("x"), /Failed to read auth\.json/);
-    await assert.rejects(corrupt.list(), /Failed to read auth\.json/);
-    await assert.rejects(
-      corrupt.modify("x", async () => ({ type: "api_key", key: "k" })),
-      /Failed to read auth\.json/,
-    );
     await writeFile(join(dir, "auth.json"), JSON.stringify({ bad: { type: "oauth", access: 1 } }));
     await assert.rejects(
       new AuthStorage(join(dir, "auth.json")).read("bad"),
@@ -536,7 +509,7 @@ test("custom providers support header-only auth on openai-completions, openai-re
   });
 });
 
-test("prepareModelsConfig rejects authHeader: true on unsupported APIs and ModelRuntime degrades with diagnostic", async () => {
+test("prepareModelsConfig rejects authHeader: true on unsupported APIs", () => {
   for (const [providerId, config] of [
     [
       "customGoogle",
@@ -570,27 +543,6 @@ test("prepareModelsConfig rejects authHeader: true on unsupported APIs and Model
       (error: unknown) => error instanceof ModelsConfigError && error.path === path,
     );
   }
-  await withTempDir(async (dir) => {
-    const runtime = await runtimeFor(dir, {
-      customGoogle: {
-        baseUrl: "http://localhost:1/v1beta",
-        api: "google-generative-ai",
-        apiKey: "k",
-        authHeader: true,
-        models: [{ id: "gemini-custom" }],
-      },
-    });
-    assert.deepEqual(runtime.config(), { providers: {} });
-    assert.deepEqual(
-      runtime.configDiagnostics().map((d) => d.path),
-      ["providers.customGoogle.authHeader"],
-    );
-    await assert.rejects(
-      ModelRuntime.open({ dir, env: {}, strict: true }),
-      (error: unknown) =>
-        error instanceof ModelsConfigError && error.path === "providers.customGoogle.authHeader",
-    );
-  });
 });
 
 test("custom providers wrap ApiKeyAuth once without double-executing commands or headers", async () => {

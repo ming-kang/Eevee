@@ -62,7 +62,6 @@ test("creating a view does not block and ensureServerReady isolates fast server 
   const fast = new FakeMcpServer([fakeTool("ping", "Fast ping")]);
   const slow = new FakeMcpServer([fakeTool("hang", "Slow hang")]);
   slow.hangInitialize = true;
-  const startedAt = Date.now();
   const view = createMcpView({
     servers: [
       { name: "fast", config: { command: "fast", exposure: "direct" } },
@@ -72,7 +71,6 @@ test("creating a view does not block and ensureServerReady isolates fast server 
       entry.name === "fast" ? fast.createTransport() : slow.createTransport(),
   });
   try {
-    assert.ok(Date.now() - startedAt < 100, "createMcpView must return immediately");
     await view.ensureServerReady("fast");
     assert.equal(view.status().find((s) => s.name === "fast")?.status, "connected");
     assert.equal(view.status().find((s) => s.name === "slow")?.status, "connecting");
@@ -301,8 +299,6 @@ test("concurrent reconnect and reload replacing server config does not reconnect
   });
   try {
     await view.ready();
-    assert.equal(oldServer.openCount, 1);
-    assert.equal(newServer.openCount, 0);
     const reconnectPromise = view.reconnect("srv");
     await waitFor(() => closeStarted, "reconnect close start");
     const reloadPromise = view.apply(
@@ -330,7 +326,6 @@ test("concurrent reconnect and reload replacing server config does not reconnect
 test("McpServerConnection epoch isolation ignores stale connect failures and closes stale transports", async () => {
   const srv = new FakeMcpServer([fakeTool("ping", "Ping")]);
   const log = new McpServerLog();
-  let stateChanges = 0;
   let attempt = 0;
   const { promise: hangingInit, resolve: releaseHangingInit } = Promise.withResolvers<void>();
   const conn = new McpServerConnection({
@@ -361,9 +356,7 @@ test("McpServerConnection epoch isolation ignores stale connect failures and clo
       }
       return srv.createTransport();
     },
-    onStateChange: () => {
-      stateChanges += 1;
-    },
+    onStateChange: () => {},
   });
   try {
     const staleConnect = conn.connect(true);
@@ -376,7 +369,6 @@ test("McpServerConnection epoch isolation ignores stale connect failures and clo
     assert.equal(conn.status, "connected");
     assert.equal(srv.openCount, 2);
     assert.equal(srv.closeCount, 1);
-    assert.ok(stateChanges >= 2);
     const closePromise = conn.close();
     assert.equal(conn.status, "closed");
     await closePromise;

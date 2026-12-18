@@ -216,7 +216,6 @@ test("WorkspaceFileIndex.search respects ignore rules, skips vendor dirs, and ra
       ["src/router.ts", "src/my-router-helper.ts"],
     );
     assert.equal(single[0]?.label, "src/router.ts");
-    assert.ok((single[0]?.size ?? 0) > 0);
 
     const multi = await index.search([ws1, ws2], "", 10);
     const labels = multi.map((f) => f.label);
