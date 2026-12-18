@@ -1,12 +1,7 @@
 import type { ProjectState } from "@eevee/protocol";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "./api.ts";
-import {
-  foldProjectFrame,
-  type ProjectFeedSignal,
-  sameProjectState,
-  VERIFY_EVERY_EVENTS,
-} from "./project-events-core.ts";
+import { foldProjectFrame, type ProjectFeedSignal } from "./project-events-core.ts";
 
 type SignalListener = (signal: ProjectFeedSignal) => void;
 type Subscribe = (listener: SignalListener) => () => void;
@@ -48,8 +43,6 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
     const controller = new AbortController();
     const { signal } = controller;
     let current: ProjectState | undefined;
-    let resume = false;
-    let applied = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
     setState(undefined);
     setRemoved(false);
@@ -73,32 +66,11 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
       { signal },
     );
 
-    const verify = async () => {
-      const expected = current;
-      if (expected === undefined) return;
-      try {
-        const fresh = await api.getProjectState(projectId, signal);
-        if (signal.aborted || current !== expected || fresh.seq !== expected.seq) return;
-        if (!sameProjectState(fresh, expected)) {
-          console.warn("Eevee: folded project state differs from the engine snapshot", {
-            seq: fresh.seq,
-          });
-          current = fresh;
-          setState(fresh);
-          emit({ type: "snapshot", state: fresh });
-        }
-      } catch {}
-    };
-
     async function run() {
       let restart = false;
+      let sawSnapshot = false;
       try {
-        const after = resume && current !== undefined ? current.seq : undefined;
-        let replaying = after !== undefined;
-        for await (const frame of api.streamProjectEvents(projectId, {
-          signal,
-          ...(after === undefined ? {} : { after }),
-        })) {
+        for await (const frame of api.streamProjectEvents(projectId, { signal })) {
           if (signal.aborted) return;
           setError("");
           if (frame.type === "removed") {
@@ -107,15 +79,13 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
             return;
           }
           if (frame.type === "reset") {
-            resume = false;
             restart = true;
             break;
           }
           if (frame.type === "end") break;
-          const step = foldProjectFrame(current, frame, replaying);
-          if (frame.type === "snapshot" || frame.type === "live") replaying = false;
+          const step = foldProjectFrame(current, frame);
+          if (frame.type === "snapshot") sawSnapshot = true;
           if (step.gap) {
-            resume = false;
             restart = true;
             break;
           }
@@ -123,19 +93,13 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
             current = step.state;
             setState(current);
           }
-          resume = current !== undefined;
-          if (step.signal === undefined) continue;
-          emit(step.signal);
-          if (step.signal.type === "event") {
-            applied += 1;
-            if (import.meta.env.DEV && applied % VERIFY_EVERY_EVENTS === 0) void verify();
-          }
+          if (step.signal !== undefined) emit(step.signal);
         }
         if (!signal.aborted && !restart) setError("Disconnected. Reconnecting…");
       } catch (cause) {
         if (!signal.aborted) setError(errorMessage(cause));
       }
-      if (!signal.aborted) retry = setTimeout(run, restart ? 0 : RECONNECT_MS);
+      if (!signal.aborted) retry = setTimeout(run, restart && sawSnapshot ? 0 : RECONNECT_MS);
     }
 
     void run();

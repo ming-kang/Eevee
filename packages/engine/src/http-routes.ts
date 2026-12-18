@@ -54,7 +54,6 @@ import {
   parseListProjectTasksQuery,
   parseListTasksQuery,
   parseModelsQuery,
-  parseProjectEventsAfter,
   parseProjectFilesQuery,
   parseProjectFileTreeQuery,
   parseReadTaskQuery,
@@ -474,10 +473,8 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("GET", "/projects/:projectId/state", async ({ res, params }) => {
       sendJson(res, 200, await projects.getState(params.projectId));
     }),
-    route("GET", "/projects/:projectId/events", async ({ req, res, url, params }) => {
-      const header = req.headers["last-event-id"];
-      const after = parseProjectEventsAfter(url, typeof header === "string" ? header : undefined);
-      await streams.handleProjectEventsStream(req, res, params.projectId, after);
+    route("GET", "/projects/:projectId/events", async ({ req, res, params }) => {
+      await streams.handleProjectEventsStream(req, res, params.projectId);
     }),
     route("GET", "/projects/:projectId/memory", ({ res, params }) => {
       sendJson(res, 200, projects.getMemory(params.projectId));

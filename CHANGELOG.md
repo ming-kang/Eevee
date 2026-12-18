@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** Project event streams now start with a snapshot and send one `change` per visible commit. Reconnect for a fresh snapshot instead of replaying with `after`. Ticket timelines are display history, not the state sync protocol.
 - **Breaking:** Projects use permanent IDs independent of their titles. Recreating a project cannot reconnect an old tab or reuse its draft. Start with a new `EEVEE_HOME`; older databases are refused without modifying them.
 - Settings → Providers saves new custom providers and their models together, keeping API keys in `auth.json` instead of `models.json`. Removing a custom provider also clears its saved credentials. Reverting a built-in provider's overrides keeps its login.
 - Model discovery follows Google catalog pages, skips non-chat Google models, and uses the same endpoint for discovery and import. Choose the API when a provider uses several.

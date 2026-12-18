@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { EditTodayRequest, EeveeEvent } from "@eevee/protocol";
+import { applyProjectChange, type EditTodayRequest, type ProjectChange } from "@eevee/protocol";
 import { TodayDoc } from "../src/docs.ts";
 import { openTestProject, routerCreateTicket, waitFor } from "./project-fixture.ts";
 
@@ -95,42 +95,54 @@ test("remapping colliding IDs keeps destination parents distinct from moved desc
 test("a move changes both days and announces only mentions newly present on the destination", async (t) => {
   const project = await setup(t);
   const { id } = await routerCreateTicket(project, { title: "Release" });
-  const seen: EeveeEvent[] = [];
-  t.after(project.subscribeEvents({ event: (event) => seen.push(event) }));
   const original = await project.today.edit(source, { text: `Child @${id} @${id}` });
   const [child] = original.nodes;
   assert.ok(child);
   const parent = await project.today.edit(destination, { text: `Parent @${id}` });
+  await project.settled();
+  const seen: ProjectChange[] = [];
+  t.after(project.subscribeEvents({ change: (change) => seen.push(change) }));
   const before = await project.snapshot(BACKGROUND_CONTEXT);
+  const beforeEventCount = (await project.tickets.events(id)).events.length;
   await project.today.edit(source, { nodeId: child.id, moveToDate: destination, todo: "todo" });
+  await project.settled();
   const after = await project.snapshot(BACKGROUND_CONTEXT);
-  await waitFor(() => seen.some((event) => event.seq >= after.seq), "Today events");
-  const events = seen.filter((event) => event.seq > before.seq);
+  await waitFor(() => (seen.at(-1)?.seq ?? before.seq) >= after.seq, "Today changes");
+  const changes = seen.filter((change) => change.seq > before.seq && change.seq <= after.seq);
+  let expectedSeq = before.seq;
+  for (const change of changes) {
+    assert.equal(change.previousSeq, expectedSeq);
+    expectedSeq = change.seq;
+  }
+  assert.equal(expectedSeq, after.seq);
   assert.deepEqual(
-    events
-      .flatMap((event) => (event.type === "today.changed" ? [event.data] : []))
-      .map(({ updatedAt: _, ...data }) => data),
+    changes
+      .flatMap((change) => change.today)
+      .map(({ updatedAt: _, ...summary }) => summary)
+      .sort((a, b) => a.date.localeCompare(b.date)),
     [
       {
         date: source,
         revision: original.revision + 1,
-        nodeIds: [],
         nodeCount: 0,
         openTodos: 0,
-        actor: "user",
       },
       {
         date: destination,
         revision: parent.revision + 1,
-        nodeIds: [child.id],
         nodeCount: 2,
         openTodos: 1,
-        actor: "user",
       },
     ],
   );
+  assert.ok(changes.some((change) => change.timelines.includes(id)));
+  const projected = changes.reduce(applyProjectChange, before);
+  assert.deepEqual(projected.today, after.today);
+  assert.deepEqual(projected.tickets, after.tickets);
+  assert.equal(projected.seq, after.seq);
+  const newEvents = (await project.tickets.events(id)).events.slice(beforeEventCount);
   assert.deepEqual(
-    events.flatMap((event) => (event.type === "ticket.mentioned" ? [event.data] : [])),
+    newEvents.flatMap((event) => (event.type === "ticket.mentioned" ? [event.data] : [])),
     [{ date: destination, nodeId: child.id }],
   );
 });

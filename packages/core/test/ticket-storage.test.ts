@@ -9,6 +9,7 @@ import {
   WorkerRunDoc,
   WorkQueueDoc,
 } from "../src/docs.ts";
+import { appendEvents, EventsDoc } from "../src/events.ts";
 import { recordTaskTransition } from "../src/task-events.ts";
 import { workerUpdateTicket } from "../src/ticket-ops.ts";
 import { ticketForConversation } from "../src/ticket-store.ts";
@@ -87,4 +88,53 @@ test("only active Tickets survive in the work queue, with a durable owner per Wo
   );
   assert.equal(await harness.snapshot(TicketDoc, id, context), undefined);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.ids, []);
+});
+
+test("a task trimmed during its own commit still updates the project view atomically", async (t) => {
+  const fixture = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
+  t.after(() => fixture.close());
+  const { project } = fixture;
+  const { harness } = project;
+  const { id, conversationId } = await startTicket(project, {
+    title: "Full history",
+    prompt: "Wait",
+  });
+  await project.settled();
+  await harness.commit(
+    (tx) =>
+      appendEvents(
+        tx,
+        Array.from({ length: 1000 }, (_, i) => ({
+          type: "ticket.mentioned" as const,
+          ticketId: id,
+          data: { date: "2026-12-01", nodeId: `n-${i}` },
+        })),
+      ),
+    context,
+  );
+  const before = await project.snapshot();
+  const observed: number[] = [];
+  const stop = project.subscribeEvents({
+    change: (change) => {
+      for (const ticket of change.tickets) observed.push(ticket.activeTasks);
+    },
+  });
+  t.after(stop);
+  await harness.commit(
+    (tx) =>
+      recordTaskTransition(tx, {
+        kind: "started",
+        at: Date.now(),
+        conversationId: conversationId as ConversationId,
+        taskId: "task-1",
+        command: "echo ok",
+      }),
+    context,
+  );
+  const timeline = await harness.snapshot(EventsDoc, `ticket:${id}`, context);
+  assert.ok(timeline && !timeline.events.some((e) => e.type === "task.started"));
+  assert.deepEqual(observed, [1]);
+  assert.equal((await project.snapshot()).seq, before.seq + 1);
+  await project.today.edit("2026-12-01", { text: "Later" });
+  assert.equal((await project.snapshot()).tickets[0]?.activeTasks, 1);
 });

@@ -25,15 +25,14 @@ import { useNow, useProjectSignal } from "./project-events.tsx";
 import { relativeTime } from "./project-events-core.ts";
 import type { Quote } from "./quote.ts";
 import {
-  applyReportDescription,
   earlierSpecVersion,
   loadTicketResultRange,
   mergeTicketResultPage,
-  type ReportDescriptionUpdate,
   reportIndexLabel,
   reportSummaryText,
   reportTranscript,
   ticketResultsOutsideTimeline,
+  ticketResultsStale,
   ticketResultUnavailable,
 } from "./ticket-results-core.ts";
 import { AssistantFooter } from "./transcript-work.tsx";
@@ -103,13 +102,10 @@ function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: 
   }, [oldest, setFloor]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  const pending = useRef<ReportDescriptionUpdate[]>(undefined);
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const updates: ReportDescriptionUpdate[] = [];
-    pending.current = updates;
     setBusy(true);
     setError("");
     loadTicketResultRange(
@@ -118,13 +114,11 @@ function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: 
     ).then(
       (response) => {
         if (signal.aborted) return;
-        pending.current = undefined;
-        setPage((current) => mergeTicketResultPage(current, response, updates));
+        setPage((current) => mergeTicketResultPage(current, response));
         setBusy(false);
       },
       (cause) => {
         if (signal.aborted) return;
-        pending.current = undefined;
         setError(errorMessage(cause));
         setBusy(false);
       },
@@ -133,25 +127,7 @@ function useTicketResultIndex(projectId: string, ticketId: string, reportsOnly: 
   }, [projectId, ticketId, reportsOnly, request]);
 
   useProjectSignal((signal) => {
-    if (signal.type === "event") {
-      const { event } = signal;
-      if (event.ticketId !== ticketId) return;
-      if (event.type === "report.described") {
-        const update = {
-          run: event.run,
-          conversationId: event.conversationId,
-          description: event.data.description,
-          accepted: event.data.accepted,
-        };
-        pending.current?.push(update);
-        setPage((current) => {
-          const results = applyReportDescription(current.results, update);
-          return results === current.results ? current : { ...current, results };
-        });
-        return;
-      }
-      if (event.type !== "run.ended" || (reportsOnly && !event.data.reportRef)) return;
-    }
+    if (!ticketResultsStale(signal, ticketId)) return;
     setRequest(page.results.length ? { floor: page.more ? page.results.at(-1)?.run : 1 } : {});
   });
 
@@ -225,13 +201,7 @@ export function TicketResultDetails({
   const [attempt, setAttempt] = useState(0);
   const actions = useContext(ReportActions);
   useProjectSignal((signal) => {
-    if (
-      signal.type === "snapshot" ||
-      (signal.event.ticketId === ticketId &&
-        signal.event.run === run &&
-        signal.event.type === "report.described")
-    )
-      setAttempt((value) => value + 1);
+    if (ticketResultsStale(signal, ticketId)) setAttempt((value) => value + 1);
   });
   const load = useCallback(
     async (signal: AbortSignal) => {

@@ -89,7 +89,7 @@ import {
   type TicketUsageTotals,
   ticketUsage,
 } from "./usage.ts";
-import { readProjectSnapshot, readRouterSummary } from "./views.ts";
+import { readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
 
@@ -295,7 +295,7 @@ export class ProjectRuntime {
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
       const files = new RouterFiles(harness, () => this.#config().workspaces, this.#deps.onError);
       this.#files = files;
-      this.#events = await ProjectEventFeed.open(harness, {
+      this.#events = await ProjectEventFeed.open(harness, this.projectId, {
         onAssistantEntry: (entry) => files.capture(entry),
         context: this.#livingContext,
         ...reportError,
@@ -336,17 +336,15 @@ export class ProjectRuntime {
     }
   }
 
-  snapshot(context: Context): Promise<ProjectState> {
-    return readProjectSnapshot(this.#requireHarness(), this.projectId, context);
+  async snapshot(context: Context): Promise<ProjectState> {
+    context.abortSignal?.throwIfAborted();
+    if (!this.#events) throw new Error("Project event feed is not open");
+    return this.#events.snapshot();
   }
 
   subscribeEvents(listener: ProjectEventListener): () => void {
     if (this.#events === undefined) throw new Error("Project event feed is not open");
     return this.#events.subscribe(listener);
-  }
-
-  get eventSeq(): number {
-    return this.#events?.seq ?? 0;
   }
 
   async settled(): Promise<void> {

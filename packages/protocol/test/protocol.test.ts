@@ -354,8 +354,18 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     tickets: [],
     questions: [],
   };
-  const evBase = { seq: 5, v: 1, at: 2, ticketId: "tk-0a1b2c3d", run: 1, conversationId: 1 };
-  const ev = { ...evBase, type: "progress.set" as const, data: { text: "Halfway" } };
+  const change = {
+    previousSeq: 4,
+    seq: 5,
+    tickets: [],
+    removedTicketIds: [],
+    today: [],
+    questions: [],
+    timelines: [],
+    results: [],
+    routerTasks: false,
+    router: { activity: "running" },
+  };
   const readiness = {
     ready: false,
     issues: [{ code: "missing_model", message: "No router", area: "router_model" as const }],
@@ -384,10 +394,9 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
       if (url.includes("/projects/demo/events"))
         return sseResponse([
           frame("snapshot", { seq: 4, state }, "4"),
-          frame("event", ev, "5"),
-          frame("live", { router: { activity: "running" } }),
+          frame("change", change, "5"),
           frame("removed", { projectId: "demo" }),
-          frame("event", ev, "6"),
+          frame("change", change, "6"),
         ]);
       if (url.includes("/projects/unsafe/router/stream"))
         return sseResponse([
@@ -453,13 +462,11 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
   await assert.rejects(client.getProject("invalid-payload"), SchemaValidationError);
   assert.deepEqual(await client.getProjectState("demo"), state);
   const stateEvents: ProjectEventsStreamEvent[] = [];
-  for await (const event of client.streamProjectEvents("demo", { after: 3 }))
-    stateEvents.push(event);
-  assert.equal(new URL(requests.at(-1)?.url ?? "").searchParams.get("after"), "3");
+  for await (const event of client.streamProjectEvents("demo")) stateEvents.push(event);
+  assert.equal(new URL(requests.at(-1)?.url ?? "").searchParams.get("after"), null);
   assert.deepEqual(stateEvents, [
     { type: "snapshot", seq: 4, state },
-    { type: "event", event: ev },
-    { type: "live", router: { activity: "running" } },
+    { type: "change", change },
     { type: "removed", projectId: "demo" },
   ]);
   const convEvents: ConversationStreamEvent[] = [];

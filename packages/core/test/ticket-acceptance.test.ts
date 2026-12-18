@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { applyEvent, type UpdateTicketRequest } from "@eevee/protocol";
+import { applyProjectChange, type ProjectChange, type UpdateTicketRequest } from "@eevee/protocol";
 import { appendEvents, TicketResultsDoc } from "../src/index.ts";
 import { routerOpening } from "../src/router-opening.ts";
 import {
@@ -121,7 +121,12 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   await p.questions.answer(pending.id, { answers: ["That is fine."] });
   await waitFor(() => isProjectQuiet(p), "the user reply");
   await reviewReport(p, ticketId, 1);
+  await p.settled();
+  const changes: ProjectChange[] = [];
+  const unsubscribe = p.subscribeEvents({ change: (change) => changes.push(change) });
+  t.after(unsubscribe);
   const before = await p.snapshot();
+  const beforeEventCount = (await p.tickets.events(ticketId)).events.length;
   assert.equal(before.tickets[0]?.status, "review");
   assert.equal(before.tickets[0]?.acceptance, undefined);
   revision = (await p.tickets.get(ticketId)).revision;
@@ -153,8 +158,27 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   assert.match(inspection, /Accepted by router.*spec v1.*R-00001.*Checked the final copy/i);
   assert.doesNotMatch(inspection, /Layout notes\./);
   assert.match(await ask("List."), /accepted.*R-00001/i);
-  const events = (await p.tickets.events(ticketId)).events.filter((e) => e.seq > before.seq);
-  assert.deepEqual(events.reduce(applyEvent, before).tickets, (await p.snapshot()).tickets);
+  await p.settled();
+  const after = await p.snapshot();
+  await waitFor(() => (changes.at(-1)?.seq ?? before.seq) >= after.seq, "acceptance changes");
+  unsubscribe();
+  const applied = changes.filter((change) => change.seq > before.seq && change.seq <= after.seq);
+  let expectedSeq = before.seq;
+  for (const change of applied) {
+    assert.equal(change.previousSeq, expectedSeq);
+    expectedSeq = change.seq;
+  }
+  assert.equal(expectedSeq, after.seq);
+  assert.deepEqual(applied.reduce(applyProjectChange, before).tickets, after.tickets);
+  const acceptanceEvents = (await p.tickets.events(ticketId)).events.slice(beforeEventCount);
+  assert.ok(
+    acceptanceEvents.some(
+      (event) =>
+        event.type === "ticket.status" &&
+        event.data.to === "done" &&
+        event.data.acceptance?.revision === first.revision,
+    ),
+  );
   await assert.rejects(
     routerSendTicket(p, ticketId, { kind: "start", title: "Too soon" }, "Verify."),
     /[Rr]eopen/,

@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import {
-  applyEvent,
-  type EeveeEvent,
+  applyProjectChange,
   type ProjectState,
   type StopTicketRequest,
   type UpdateTicketRequest,
@@ -77,7 +76,6 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
   });
   const { client, dir } = engine;
   const streamAbort = new AbortController();
-  const events: EeveeEvent[] = [];
   let state: ProjectState | undefined;
   let stream: Promise<void> | undefined;
   t.after(async () => {
@@ -99,26 +97,20 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
       signal: streamAbort.signal,
     })) {
       if (frame.type === "snapshot") state = frame.state;
-      if (frame.type === "event" && state) {
-        state = applyEvent(state, frame.event);
-        if (frame.event.ticketId === ticketId) events.push(frame.event);
-      }
+      if (frame.type === "change" && state) state = applyProjectChange(state, frame.change);
     }
   })();
   await waitFor(() => !!state, "initial Project SSE snapshot");
   async function checkProjection() {
-    const current = (await client.getProjectState(projectId)).tickets[0];
-    await waitFor(
-      () => state?.tickets[0]?.last?.seq === current?.last?.seq,
-      "Project SSE catches up",
-    );
-    assert.deepEqual(state?.tickets[0], current);
+    const current = await client.getProjectState(projectId);
+    await waitFor(() => (state?.seq ?? -1) >= current.seq, "Project SSE catches up");
+    assert.deepEqual(state?.tickets[0], current.tickets[0]);
   }
   return {
     client,
     projectId,
     ticketId,
-    events,
+    events: async () => (await client.listTicketEvents(projectId, ticketId)).events,
     aborted,
     entered,
     checkProjection,
@@ -197,14 +189,16 @@ test("HTTP stops only the targeted concurrent Worker; SSE attributes both runs a
   assert.deepEqual(await p.results(), expected.toReversed());
   await p.checkProjection();
   assert.deepEqual(
-    p.events.filter((e) => e.type === "run.started").map((e) => [e.run, e.conversationId]),
+    (await p.events())
+      .filter((e) => e.type === "run.started")
+      .map((e) => [e.run, e.conversationId]),
     [
       [1, a.conversationId],
       [2, b.conversationId],
     ],
   );
   assert.deepEqual(
-    p.events
+    (await p.events())
       .filter((e) => e.type === "run.ended")
       .map((e) => [e.run, e.conversationId, e.data.outcome]),
     expected.map(([run, conversationId, outcome]) => [run, conversationId, outcome]),
@@ -287,8 +281,8 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   await waitFor(() => p.entered.has("B"), "B active");
   const c = await p.dispatch("C");
   await waitFor(
-    () =>
-      p.events.some(
+    async () =>
+      (await p.events()).some(
         (e) => e.type === "run.queued" && e.run === c.run && e.conversationId === c.conversationId,
       ),
     "C queued behind B",
@@ -334,7 +328,7 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   ];
   assert.deepEqual(await p.results(), expected);
   await p.checkProjection();
-  const ended = p.events
+  const ended = (await p.events())
     .filter((e) => e.type === "run.ended")
     .sort((x, y) => (y.run ?? 0) - (x.run ?? 0));
   assert.deepEqual(

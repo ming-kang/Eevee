@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   type EeveeEvent,
+  type ProjectChange,
+  type ProjectState,
   TICKET_RESULT_PAGE_SIZE,
   type TicketResultSummary,
 } from "@eevee/protocol";
 import { buildTimeline } from "./project-events-core.ts";
 import {
-  applyReportDescription,
   earlierSpecVersion,
   loadTicketResultRange,
   mergeTicketResultPage,
@@ -17,6 +18,7 @@ import {
   reportTranscript,
   ticketResultRun,
   ticketResultsOutsideTimeline,
+  ticketResultsStale,
   ticketResultUnavailable,
 } from "./ticket-results-core.ts";
 
@@ -162,68 +164,71 @@ test("report index labels use stable report IDs and description fallbacks", () =
   assert.equal(reportIndexLabel({ ...summary(1), preview: undefined }), "R-00001");
 });
 
-test("live description changes patch loaded results and ignore unrelated runs", () => {
-  const results = [summary(3), summary(2), summary(1)];
-  const updated = applyReportDescription(results, {
-    run: 2,
-    conversationId: 1,
-    description: "Found cause",
+test("ticket result views refresh only on snapshots and changes affecting their ticket results", () => {
+  const state: ProjectState = {
+    projectId: "demo",
+    seq: 4,
+    router: { activity: "idle" },
+    today: [],
+    tickets: [],
+    questions: [],
+  };
+  const change = (partial: Partial<ProjectChange> = {}): ProjectChange => ({
+    previousSeq: 4,
+    seq: 5,
+    tickets: [],
+    removedTicketIds: [],
+    today: [],
+    questions: [],
+    timelines: [],
+    results: [],
+    routerTasks: false,
+    ...partial,
   });
-  assert.equal(updated[1]?.description, "Found cause");
-  assert.equal(updated[0], results[0]);
-  assert.notEqual(updated, results);
+  assert.equal(ticketResultsStale({ type: "snapshot", state }, ticketId), true);
   assert.equal(
-    applyReportDescription(updated, {
-      run: 2,
-      conversationId: 1,
-      description: "Found cause",
-    }),
-    updated,
+    ticketResultsStale({ type: "change", change: change({ results: [ticketId] }) }, ticketId),
+    true,
   );
   assert.equal(
-    applyReportDescription(updated, {
-      run: 2,
-      conversationId: 99,
-      description: "Other",
-    }),
-    updated,
+    ticketResultsStale({ type: "change", change: change({ results: ["tk-other"] }) }, ticketId),
+    false,
   );
   assert.equal(
-    applyReportDescription(updated, { run: 9, conversationId: 1, description: "Missing" }),
-    updated,
+    ticketResultsStale(
+      {
+        type: "change",
+        change: change({
+          timelines: [ticketId],
+          removedTicketIds: [ticketId],
+          routerTasks: true,
+          router: { activity: "running" },
+        }),
+      },
+      ticketId,
+    ),
+    false,
   );
-
-  const accepted = applyReportDescription(updated, {
-    run: 2,
-    conversationId: 1,
-    description: "Verified fix",
-    accepted: true,
-  });
-  assert.equal(accepted[1]?.description, "Verified fix");
-  assert.equal(accepted[1]?.accepted, true);
-  const describedAgain = applyReportDescription(accepted, {
-    run: 2,
-    conversationId: 1,
-    description: "Verified in Edge",
-  });
-  assert.equal(describedAgain[1]?.accepted, true);
-  const rejected = applyReportDescription(describedAgain, {
-    run: 2,
-    conversationId: 1,
-    description: "Safari is missing",
-    accepted: false,
-  });
-  assert.equal(rejected[1]?.accepted, false);
 });
 
-test("description and review updates received while loading win over an old response", () => {
-  const stale = { ...summary(1), description: "Old", accepted: false };
-  const page = mergeTicketResultPage({ results: [] }, { results: [stale], more: false }, [
-    { run: 1, conversationId: 1, description: "Recent", accepted: true },
-    { run: 1, conversationId: 1, description: "Latest" },
-  ]);
-  assert.equal(page.results[0]?.description, "Latest");
-  assert.equal(page.results[0]?.accepted, true);
+test("re-fetched result pages overwrite descriptions and review outcomes while keeping older loaded runs", () => {
+  const existing = {
+    results: [summary(3), { ...summary(2), description: "Old", accepted: false }, summary(1)],
+  };
+  const refreshed = mergeTicketResultPage(existing, {
+    results: [summary(4), { ...summary(2), description: "Verified", accepted: true }],
+    more: true,
+  });
+  assert.deepEqual(
+    refreshed.results.map((item) => [item.run, item.description, item.accepted]),
+    [
+      [4, undefined, undefined],
+      [3, undefined, undefined],
+      [2, "Verified", true],
+      [1, undefined, undefined],
+    ],
+  );
+  assert.equal(refreshed.more, true);
 });
 
 test("refreshing loaded result pages keeps late reports and only fetches the displayed range", async () => {

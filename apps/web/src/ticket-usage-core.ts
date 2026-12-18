@@ -3,7 +3,7 @@ import type { ProjectFeedSignal } from "./project-events-core.ts";
 
 export function ticketUsageStale(signal: ProjectFeedSignal): boolean {
   if (signal.type === "snapshot") return true;
-  return signal.event.type === "run.ended" || signal.event.type === "ticket.deleted";
+  return signal.change.results.length > 0 || signal.change.removedTicketIds.length > 0;
 }
 
 const tokenFormat = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });

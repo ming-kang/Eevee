@@ -242,7 +242,6 @@ export const TicketSummarySchema = obj({
   createdAt: num(),
   updatedAt: num(),
   revision: int({ minimum: 1 }),
-  last: opt(EeveeEventSchema),
 });
 export type TicketSummary = Static<typeof TicketSummarySchema>;
 
@@ -253,5 +252,9 @@ export const TicketEventsResponseSchema = obj({
 });
 export type TicketEventsResponse = Static<typeof TicketEventsResponseSchema>;
 
-export const EventsResetFrameSchema = obj({ reason: oneOf(["overflow", "gap", "restart"]) });
+export const EventsResetFrameSchema = obj({
+  reason: oneOf(["overflow", "gap", "restart", "too_large"]),
+  bytes: opt(int({ minimum: 0 })),
+  limit: opt(int({ minimum: 1 })),
+});
 export type EventsResetFrame = Static<typeof EventsResetFrameSchema>;

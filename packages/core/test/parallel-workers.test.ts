@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { applyEvent, parseNoticeData } from "@eevee/protocol";
+import { applyProjectChange, type ProjectChange, parseNoticeData } from "@eevee/protocol";
 import { SPEC_CHANGED_NOTE } from "../src/ticket-ops.ts";
 import {
   fauxResponses,
@@ -49,6 +49,9 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
   const { project } = fixture;
   const { tickets } = project;
   const { id } = await routerCreateTicket(project, { title: "One job" });
+  await project.settled();
+  const changes: ProjectChange[] = [];
+  t.after(project.subscribeEvents({ change: (change) => changes.push(change) }));
   const initial = await project.snapshot();
   const dispatch = (label: string, ticketId = id) => {
     gates.set(label, Promise.withResolvers<void>());
@@ -56,11 +59,19 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
   };
   const release = (label: string) => gates.get(label)?.resolve();
   async function checkProjection() {
-    const { events } = await tickets.events(id);
-    const replay = events.filter((e) => e.seq > initial.seq).reduce(applyEvent, initial);
+    await project.settled();
     const state = await project.snapshot();
+    await waitFor(() => (changes.at(-1)?.seq ?? initial.seq) >= state.seq, "project change feed");
+    const applied = changes.filter((change) => change.seq > initial.seq && change.seq <= state.seq);
+    let expectedSeq = initial.seq;
+    for (const change of applied) {
+      assert.equal(change.previousSeq, expectedSeq);
+      expectedSeq = change.seq;
+    }
+    assert.equal(expectedSeq, state.seq);
+    const projected = applied.reduce(applyProjectChange, initial);
     assert.deepEqual(
-      replay.tickets.find((item) => item.id === id),
+      projected.tickets.find((item) => item.id === id),
       state.tickets.find((item) => item.id === id),
     );
   }

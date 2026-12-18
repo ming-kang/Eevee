@@ -1,10 +1,5 @@
 import { type ProjectId, type StreamEndEvent, StreamEndEventSchema } from "../schemas/common.ts";
-import {
-  type EeveeEvent,
-  EeveeEventSchema,
-  type EventsResetFrame,
-  EventsResetFrameSchema,
-} from "../schemas/events.ts";
+import { type EventsResetFrame, EventsResetFrameSchema } from "../schemas/events.ts";
 import {
   type CreateProjectRequest,
   type CreateProjectResponse,
@@ -18,13 +13,14 @@ import {
   type ListProjectsResponse,
   ListProjectsResponseSchema,
   type ProjectActivitySummary,
+  type ProjectChange,
+  ProjectChangeSchema,
   type ProjectDailyUsageResponse,
   ProjectDailyUsageResponseSchema,
   type ProjectFileTreeResponse,
   ProjectFileTreeResponseSchema,
   type ProjectGitStatusResponse,
   ProjectGitStatusResponseSchema,
-  ProjectLiveFrameSchema,
   type ProjectMemoryResponse,
   ProjectMemoryResponseSchema,
   ProjectSnapshotFrameSchema,
@@ -41,7 +37,6 @@ import {
   type PutProjectMemoryRequest,
   type ResolveProjectFileResponse,
   ResolveProjectFileResponseSchema,
-  type RouterSummary,
   type UpdateProjectRequest,
   type WorkspaceFile,
   type WorkspaceGitDiffResponse,
@@ -54,8 +49,7 @@ import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export type ProjectEventsStreamEvent =
   | { readonly type: "snapshot"; readonly seq: number; readonly state: ProjectState }
-  | { readonly type: "event"; readonly event: EeveeEvent }
-  | { readonly type: "live"; readonly router: RouterSummary }
+  | { readonly type: "change"; readonly change: ProjectChange }
   | { readonly type: "reset"; readonly reason: EventsResetFrame["reason"] }
   | { readonly type: "removed"; readonly projectId: ProjectId }
   | {
@@ -83,7 +77,6 @@ export type ProjectSummariesStreamEvent =
 
 export type StreamProjectEventsOptions = {
   readonly signal?: AbortSignal;
-  readonly after?: number;
 };
 export type StreamProjectSummariesOptions = { readonly signal?: AbortSignal };
 
@@ -150,8 +143,7 @@ export function createProjectsClient(transport: HttpTransport) {
       projectId: string,
       opts?: StreamProjectEventsOptions,
     ): AsyncGenerator<ProjectEventsStreamEvent> {
-      const query = buildQuery({ after: opts?.after });
-      const path = `/projects/${encodeURIComponent(projectId)}/events${query}`;
+      const path = `/projects/${encodeURIComponent(projectId)}/events`;
       return transport.streamDecodedSse<ProjectEventsStreamEvent>(
         path,
         {
@@ -160,9 +152,9 @@ export function createProjectsClient(transport: HttpTransport) {
             event.type === "end" || event.type === "removed" || event.type === "reset",
         },
         (sse) => {
-          if (sse.event === "event") {
-            const event = transport.decodeSseEvent(sse, EeveeEventSchema, "project event payload");
-            return { type: "event", event };
+          if (sse.event === "change") {
+            const change = transport.decodeSseEvent(sse, ProjectChangeSchema, "project change");
+            return { type: "change", change };
           }
           if (sse.event === "snapshot") {
             const frame = transport.decodeSseEvent(
@@ -171,14 +163,6 @@ export function createProjectsClient(transport: HttpTransport) {
               "project snapshot SSE payload",
             );
             return { type: "snapshot", seq: frame.seq, state: frame.state };
-          }
-          if (sse.event === "live") {
-            const frame = transport.decodeSseEvent(
-              sse,
-              ProjectLiveFrameSchema,
-              "project live SSE payload",
-            );
-            return { type: "live", router: frame.router };
           }
           if (sse.event === "reset") {
             const frame = transport.decodeSseEvent(

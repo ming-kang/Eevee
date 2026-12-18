@@ -1,48 +1,51 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProjectEventListener } from "@eevee/core";
-import { EventHub, HUB_BUFFER_EVENTS } from "../src/event-hub.ts";
+import type { ProjectChange, ProjectState } from "@eevee/protocol";
+import { EventHub } from "../src/event-hub.ts";
 
-const PROJECT = "p1";
-
-test("live Router activity does not evict Ticket events from replay", () => {
+test("late initial reads and detached sessions never overwrite a committed view", async () => {
   const hub = new EventHub(() => true);
-  let events: ProjectEventListener | undefined;
-  let seq = 0;
-  hub.attach(PROJECT, {
-    snapshot: async () => ({
-      projectId: PROJECT,
-      seq: 0,
-      router: { activity: "idle" },
-      today: [],
-      tickets: [],
-      questions: [],
-    }),
-    subscribeEvents: (listener) => {
-      events = listener;
-      return () => {
-        events = undefined;
-      };
-    },
-    get eventSeq() {
-      return seq;
+  const initial: ProjectState = {
+    projectId: "p",
+    seq: 0,
+    router: { activity: "idle" },
+    today: [],
+    tickets: [],
+    questions: [],
+  };
+  const gate = Promise.withResolvers<ProjectState>();
+  let listener: ProjectEventListener | undefined;
+  hub.attach("p", {
+    snapshot: () => gate.promise,
+    subscribeEvents: (l) => {
+      listener = l;
+      return () => {};
     },
   });
-  assert.deepEqual(hub.replay(PROJECT, 0), []);
-  assert.ok(events);
-  seq = 1;
-  const seen = {
-    seq,
-    v: 1,
-    at: 1,
-    ticketId: "tk-12345678",
-    type: "ticket.seen",
-    data: {},
-  } as const;
-  events.event?.(seen);
-  for (let i = 0; i <= HUB_BUFFER_EVENTS; i++) {
-    events.live?.({ activity: i % 2 === 0 ? "running" : "idle" });
-  }
-  assert.deepEqual(hub.replay(PROJECT, 0), [seen]);
+  const frames: string[] = [];
+  hub.subscribeProject("p", (frame) => frames.push(frame.type));
+  const patch: ProjectChange = {
+    previousSeq: 0,
+    seq: 1,
+    router: { activity: "running" },
+    tickets: [],
+    removedTicketIds: [],
+    today: [],
+    questions: [],
+    timelines: [],
+    results: [],
+    routerTasks: false,
+  };
+  const next: ProjectState = { ...initial, seq: 1, router: { activity: "running" } };
+  assert.ok(listener);
+  listener.change?.(patch, next);
+  gate.resolve(initial);
+  await gate.promise;
+  assert.deepEqual(hub.get("p"), next);
+  hub.detach("p", "reset");
+  listener.change?.(patch, next);
+  assert.equal(hub.get("p"), undefined);
+  assert.deepEqual(frames, ["change", "reset"]);
   hub.close();
 });

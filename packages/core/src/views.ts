@@ -1,13 +1,13 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
   AgentDoc,
+  type AgentState,
   type DocumentReader,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import {
-  type EeveeEvent,
   type ModelChoice,
   type ProjectActivitySummary,
   type ProjectId,
@@ -18,8 +18,7 @@ import {
   summarizeTicket,
 } from "@eevee/protocol";
 import { ProjectIndexDoc, readRouterQuestions } from "./docs.ts";
-import { EventsDoc, readLatestSeq } from "./events.ts";
-import { listTickets } from "./ticket-ops.ts";
+import { listStoredTickets } from "./ticket-store.ts";
 import { listTodaySummaries } from "./today-ops.ts";
 
 export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
@@ -51,6 +50,14 @@ export async function readRouterSummary(
     reader.snapshot(AgentDoc, ROOT_CONVERSATION_ID, context),
     reader.snapshot(ProjectIndexDoc, context),
   ]);
+  return routerSummary(live, agentState, index?.lastRouterReplyAt);
+}
+
+export function routerSummary(
+  live: Readonly<LiveState> | undefined,
+  agentState: Readonly<AgentState> | undefined,
+  lastReplyAt?: number,
+): RouterSummary {
   const activity = deriveRouterActivity(live);
   const runFailure = activity === "failed" ? extractRunFailure(live) : undefined;
   const model: ModelChoice | undefined =
@@ -67,44 +74,22 @@ export async function readRouterSummary(
     activity,
     ...(model === undefined ? {} : { model }),
     ...(runFailure === undefined ? {} : { runFailure }),
-    ...(index?.lastRouterReplyAt === undefined ? {} : { lastReplyAt: index.lastRouterReplyAt }),
+    ...(lastReplyAt === undefined ? {} : { lastReplyAt }),
   };
 }
 
-const SNAPSHOT_ATTEMPTS = 10;
-
-export async function readProjectSnapshot(
+export async function loadProjectView(
   reader: DocumentReader,
   projectId: ProjectId,
   context: Context,
 ): Promise<ProjectState> {
-  for (let attempt = 1; ; attempt++) {
-    const seq = await readLatestSeq(reader, context);
-    const [router, today, tickets, questions] = await Promise.all([
-      readRouterSummary(reader, context),
-      listTodaySummaries(reader, context),
-      listTickets(reader, context),
-      readRouterQuestions(reader, context),
-    ]);
-    const streams = await Promise.all(
-      tickets.map((ticket) => reader.snapshot(EventsDoc, `ticket:${ticket.id}`, context)),
-    );
-    if ((await readLatestSeq(reader, context)) !== seq && attempt < SNAPSHOT_ATTEMPTS) continue;
-    return {
-      projectId,
-      seq,
-      router,
-      today,
-      tickets: tickets.map((ticket, i) => {
-        const last = streams[i]?.events.at(-1);
-        return summarizeTicket(
-          ticket,
-          last === undefined ? undefined : (JSON.parse(JSON.stringify(last)) as EeveeEvent),
-        );
-      }),
-      questions,
-    };
-  }
+  const [router, today, tickets, questions] = await Promise.all([
+    readRouterSummary(reader, context),
+    listTodaySummaries(reader, context),
+    listStoredTickets(reader, context),
+    readRouterQuestions(reader, context),
+  ]);
+  return { projectId, seq: 0, router, today, tickets: tickets.map(summarizeTicket), questions };
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {

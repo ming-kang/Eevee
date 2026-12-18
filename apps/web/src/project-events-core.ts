@@ -1,24 +1,24 @@
 import {
-  applyEvent,
+  applyProjectChange,
   type BackgroundTaskRecord,
   type EeveeEvent,
   type EeveeEventOf,
   FAILED_TASK_STATUSES,
   isActiveTaskStatus,
+  type ProjectChange,
   type ProjectState,
   progressSummary,
-  stateWithoutRouter,
   type Ticket,
+  type TicketEventsResponse,
   type TicketSummary,
 } from "@eevee/protocol";
-import type { ProjectEventsStreamEvent } from "@eevee/protocol/client";
+import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client";
 import type { Translate } from "./i18n-core.ts";
 
-export const VERIFY_EVERY_EVENTS = 50;
 export const RECENT_TASK_MS = 5 * 60 * 1000;
 
 export type ProjectFeedSignal =
-  | { readonly type: "event"; readonly event: EeveeEvent }
+  | { readonly type: "change"; readonly change: ProjectChange }
   | { readonly type: "snapshot"; readonly state: ProjectState };
 
 type FoldStep = {
@@ -30,32 +30,28 @@ type FoldStep = {
 export function foldProjectFrame(
   state: ProjectState | undefined,
   frame: ProjectEventsStreamEvent,
-  replaying = false,
 ): FoldStep {
   switch (frame.type) {
     case "snapshot":
       return { state: frame.state, signal: { type: "snapshot", state: frame.state } };
-    case "event": {
-      if (state === undefined || frame.event.seq <= state.seq) return { state };
-      if (frame.event.seq !== state.seq + 1) return { state, gap: true };
-      return {
-        state: applyEvent(state, frame.event),
-        signal: { type: "event", event: frame.event },
-      };
-    }
-    case "live": {
-      const next = state && { ...state, router: frame.router };
-      return replaying && next
-        ? { state: next, signal: { type: "snapshot", state: next } }
-        : { state: next };
+    case "change": {
+      if (state === undefined) return { state, gap: true };
+      const { change } = frame;
+      if (!(change.seq > change.previousSeq)) return { state, gap: true };
+      if (change.seq <= state.seq) return { state };
+      if (change.previousSeq !== state.seq) return { state, gap: true };
+      try {
+        return {
+          state: applyProjectChange(state, change),
+          signal: { type: "change", change },
+        };
+      } catch {
+        return { state, gap: true };
+      }
     }
     default:
       return { state };
   }
-}
-
-export function sameProjectState(left: ProjectState, right: ProjectState): boolean {
-  return JSON.stringify(stateWithoutRouter(left)) === JSON.stringify(stateWithoutRouter(right));
 }
 
 type TaskStarted = EeveeEventOf<"task.started">;
@@ -319,29 +315,24 @@ export function stripSummary(tasks: readonly BackgroundTaskRecord[]): StripSumma
 
 export function ticketMentionsStale(signal: ProjectFeedSignal, before?: number): boolean {
   if (before !== undefined) return false;
-  return (
-    signal.type === "snapshot" ||
-    signal.event.type === "router.run.started" ||
-    signal.event.type === "router.run.ended"
-  );
+  return signal.type === "snapshot" || signal.change.router !== undefined;
 }
 
-export function ticketEventsTouchTasks(
-  event: EeveeEvent,
-  ticketId: string,
-  conversationId?: number,
-): boolean {
-  return (
-    event.ticketId === ticketId &&
-    (conversationId === undefined || event.conversationId === conversationId) &&
-    (event.type === "task.started" || event.type === "task.ended" || event.type === "run.ended")
-  );
+export function ticketTasksStale(signal: ProjectFeedSignal, ticketId: string): boolean {
+  if (signal.type === "snapshot") return true;
+  return signal.change.tickets.some((ticket) => ticket.id === ticketId);
 }
 
-export function routerTaskEvent(event: EeveeEvent): boolean {
-  return (
-    (event.type === "task.started" || event.type === "task.ended") && event.data.owner === "router"
-  );
+export function taskListStale(signal: ProjectFeedSignal, owner: TaskOwner): boolean {
+  if (signal.type === "snapshot") return true;
+  return owner.kind === "router"
+    ? signal.change.routerTasks
+    : signal.change.tickets.some((ticket) => ticket.id === owner.ticketId);
+}
+
+export function ticketTimelineStale(signal: ProjectFeedSignal, ticketId: string): boolean {
+  if (signal.type === "snapshot") return true;
+  return signal.change.timelines.includes(ticketId);
 }
 
 export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticket {
@@ -386,4 +377,126 @@ export function mergeTimelineEvents(
   }
   if (!changed) return current as EeveeEvent[];
   return [...bySeq.values()].sort((left, right) => left.seq - right.seq);
+}
+
+export type TimelineWindow = {
+  readonly events: readonly EeveeEvent[];
+  readonly more: boolean;
+  readonly trimmed: boolean;
+};
+
+export const EMPTY_TIMELINE_WINDOW: TimelineWindow = {
+  events: [],
+  more: false,
+  trimmed: false,
+};
+
+export type TimelineRefreshResult = {
+  readonly events: readonly EeveeEvent[];
+  readonly more: boolean;
+  readonly trimmedBefore?: number;
+};
+
+function hasTrimmedOlder(
+  events: readonly EeveeEvent[],
+  more: boolean,
+  trimmedBefore: number | undefined,
+): boolean {
+  if (more || trimmedBefore === undefined) return false;
+  const oldest = events[0]?.seq;
+  return oldest === undefined || oldest > trimmedBefore;
+}
+
+export function applyTimelineEarlierPage(
+  current: TimelineWindow,
+  page: TicketEventsResponse,
+): TimelineWindow {
+  const events = mergeTimelineEvents(current.events, page.events);
+  return {
+    events,
+    more: page.more,
+    trimmed: hasTrimmedOlder(events, page.more, page.trimmedBefore),
+  };
+}
+
+export function applyTimelineRefresh(
+  current: TimelineWindow,
+  refresh: TimelineRefreshResult,
+): TimelineWindow {
+  const incoming = mergeTimelineEvents([], refresh.events);
+  const currentOldest = current.events[0]?.seq;
+  const currentNewest = current.events.at(-1)?.seq;
+  if (currentOldest === undefined || currentNewest === undefined) {
+    return {
+      events: incoming,
+      more: refresh.more,
+      trimmed: hasTrimmedOlder(incoming, refresh.more, refresh.trimmedBefore),
+    };
+  }
+  const incomingOldest = incoming[0]?.seq;
+  if (incomingOldest === undefined) {
+    return refresh.more
+      ? current
+      : {
+          events: [],
+          more: false,
+          trimmed: hasTrimmedOlder([], false, refresh.trimmedBefore),
+        };
+  }
+  if (incomingOldest > currentNewest) {
+    return {
+      events: incoming,
+      more: refresh.more,
+      trimmed: hasTrimmedOlder(incoming, refresh.more, refresh.trimmedBefore),
+    };
+  }
+  const events = mergeTimelineEvents(current.events, incoming);
+  if (incomingOldest <= currentOldest || !refresh.more) {
+    return {
+      events,
+      more: refresh.more,
+      trimmed:
+        !refresh.more &&
+        (current.trimmed ||
+          (refresh.trimmedBefore !== undefined &&
+            (current.more || hasTrimmedOlder(events, false, refresh.trimmedBefore)))),
+    };
+  }
+  return {
+    events,
+    more: current.more,
+    trimmed:
+      !current.more && (current.trimmed || hasTrimmedOlder(events, false, refresh.trimmedBefore)),
+  };
+}
+
+export async function loadTimelineRefresh(
+  fetchPage: (before?: number) => Promise<TicketEventsResponse>,
+  stopAtSeq?: number,
+): Promise<TimelineRefreshResult> {
+  let events: EeveeEvent[] = [];
+  let before: number | undefined;
+  let more = false;
+  let trimmedBefore: number | undefined;
+  for (;;) {
+    const page = await fetchPage(before);
+    events = mergeTimelineEvents(events, page.events);
+    more = page.more;
+    if (page.trimmedBefore !== undefined) {
+      trimmedBefore =
+        trimmedBefore === undefined
+          ? page.trimmedBefore
+          : Math.max(trimmedBefore, page.trimmedBefore);
+    }
+    const oldest = page.events[0]?.seq;
+    if (stopAtSeq === undefined || !page.more || oldest === undefined) break;
+    if (oldest <= stopAtSeq) break;
+    if (before !== undefined && oldest >= before) break;
+    before = oldest;
+  }
+  return {
+    events,
+    more,
+    ...(trimmedBefore === undefined ? {} : { trimmedBefore }),
+  };
 }

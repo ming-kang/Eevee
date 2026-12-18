@@ -250,7 +250,6 @@ export type ProjectHandle = {
   readonly questions: ProjectQuestionsHandle;
   snapshot(context?: Context): Promise<ProjectState>;
   subscribeEvents(listener: ProjectEventListener): () => void;
-  readonly eventSeq: number;
   settled(): Promise<void>;
   readonly busy: boolean;
   usage(context?: Context): Promise<UsageState>;
@@ -381,9 +380,6 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     questions,
     snapshot: (context = BACKGROUND_CONTEXT) => runtime.snapshot(context),
     subscribeEvents: (listener) => runtime.subscribeEvents(listener),
-    get eventSeq() {
-      return runtime.eventSeq;
-    },
     settled: () => runtime.settled(),
     get busy() {
       return runtime.busy;

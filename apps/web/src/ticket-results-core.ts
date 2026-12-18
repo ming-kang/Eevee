@@ -9,14 +9,7 @@ import {
   type TicketResultsQuery,
   type TicketResultsResponse,
 } from "@eevee/protocol";
-import type { TimelineItem } from "./project-events-core.ts";
-
-export type ReportDescriptionUpdate = {
-  readonly run: number;
-  readonly conversationId: number;
-  readonly description: string;
-  readonly accepted?: boolean;
-};
+import type { ProjectFeedSignal, TimelineItem } from "./project-events-core.ts";
 
 export type ReportTranscript = {
   kind: "record";
@@ -61,23 +54,17 @@ export function earlierSpecVersion(
     : undefined;
 }
 
+export function ticketResultsStale(signal: ProjectFeedSignal, ticketId: string): boolean {
+  if (signal.type === "snapshot") return true;
+  return signal.change.results.includes(ticketId);
+}
+
 export function mergeTicketResultPage(
   current: Pick<TicketResultsResponse, "results">,
   page: TicketResultsResponse,
-  updates: readonly ReportDescriptionUpdate[] = [],
 ): TicketResultsResponse {
   const results = new Map(current.results.map((result) => [result.run, result]));
   for (const result of page.results) results.set(result.run, result);
-  for (const update of updates) {
-    const row = results.get(update.run);
-    if (row?.conversationId === update.conversationId) {
-      results.set(row.run, {
-        ...row,
-        description: update.description,
-        ...(update.accepted === undefined ? {} : { accepted: update.accepted }),
-      });
-    }
-  }
   return {
     results: [...results.values()].sort((left, right) => right.run - left.run),
     more: page.more,
@@ -121,27 +108,6 @@ export function reportIndexLabel(
   const id = formatReportId(result.run);
   const summary = reportSummaryText(result);
   return summary ? `${id} · ${summary}` : id;
-}
-
-export function applyReportDescription(
-  results: TicketResultSummary[],
-  update: ReportDescriptionUpdate,
-): TicketResultSummary[] {
-  const index = results.findIndex(
-    (row) => row.run === update.run && row.conversationId === update.conversationId,
-  );
-  const row = results[index];
-  if (
-    !row ||
-    (row.description === update.description &&
-      (update.accepted === undefined || row.accepted === update.accepted))
-  )
-    return results;
-  return results.with(index, {
-    ...row,
-    description: update.description,
-    ...(update.accepted === undefined ? {} : { accepted: update.accepted }),
-  });
 }
 
 export async function loadTicketResultRange(

@@ -48,10 +48,6 @@ export const TicketResultsQuerySchema = obj({
 });
 export type TicketResultsQuery = Static<typeof TicketResultsQuerySchema>;
 
-export const ProjectEventsQuerySchema = obj({
-  after: opt(int({ minimum: 0 })),
-});
-
 export const SearchTodayQuerySchema = obj({
   query: opt(str()),
   todo: opt(TodayTodoStateSchema),

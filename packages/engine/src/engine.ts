@@ -3,7 +3,6 @@ import { readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
 import type {
-  EeveeEvent,
   ProjectActivitySummary,
   ProjectDiagnostic,
   ProjectState,
@@ -115,10 +114,6 @@ export class Engine {
 
   cachedProjectState(projectId: string): ProjectState | undefined {
     return this.#ctx.pool.getCachedState(projectId);
-  }
-
-  replayProjectEvents(projectId: string, after: number): EeveeEvent[] | undefined {
-    return this.#ctx.pool.replayEvents(projectId, after);
   }
 
   async snapshotAllSummaries(

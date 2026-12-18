@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { type ConversationId, LiveDoc } from "@earendil-works/pi-durable";
-import { applyEvent, type ProjectState } from "@eevee/protocol";
+import { applyProjectChange, type ProjectChange, type ProjectState } from "@eevee/protocol";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -21,25 +21,54 @@ type PhaseProject = {
       status: string;
       workers: readonly { conversationId: number; n: number; phase?: string; status: string }[];
     }>;
-    events: (ticketId: string) => Promise<{ events: Parameters<typeof applyEvent>[1][] }>;
+    events: (ticketId: string) => Promise<{ events: readonly { type: string }[] }>;
     stop: (
       ticketId: string,
       input: { status: "stopped"; conversationId: number; run: number },
     ) => Promise<unknown>;
   };
+  settled: () => Promise<void>;
   snapshot: () => Promise<ProjectState>;
+  subscribeEvents: (listener: { change?: (change: ProjectChange) => void }) => () => void;
 };
 
-async function assertPhaseParity(project: PhaseProject, initial: ProjectState, ticketId: string) {
-  const { events } = await project.tickets.events(ticketId);
-  const replay = events.filter((event) => event.seq > initial.seq).reduce(applyEvent, initial);
-  const snapshotTicket = (await project.snapshot()).tickets.find(
-    (ticket) => ticket.id === ticketId,
+type PhaseTracker = {
+  readonly project: PhaseProject;
+  readonly initial: ProjectState;
+  readonly changes: ProjectChange[];
+};
+
+async function trackPhaseProject(t: TestContext, project: PhaseProject): Promise<PhaseTracker> {
+  await project.settled();
+  const changes: ProjectChange[] = [];
+  t.after(project.subscribeEvents({ change: (change) => changes.push(change) }));
+  const initial = await project.snapshot();
+  return { project, initial, changes };
+}
+
+async function assertPhaseParity(tracker: PhaseTracker, ticketId: string) {
+  await tracker.project.settled();
+  const snapshot = await tracker.project.snapshot();
+  await waitFor(
+    () => (tracker.changes.at(-1)?.seq ?? tracker.initial.seq) >= snapshot.seq,
+    "project change feed",
   );
-  const replayTicket = replay.tickets.find((ticket) => ticket.id === ticketId);
-  assert.deepEqual(replayTicket?.workerProgress, snapshotTicket?.workerProgress);
-  assert.equal(replayTicket?.status, snapshotTicket?.status);
-  return { replayTicket, snapshotTicket };
+  const applied = tracker.changes.filter(
+    (change) => change.seq > tracker.initial.seq && change.seq <= snapshot.seq,
+  );
+  let expectedSeq = tracker.initial.seq;
+  for (const change of applied) {
+    assert.equal(change.previousSeq, expectedSeq);
+    expectedSeq = change.seq;
+  }
+  assert.equal(expectedSeq, snapshot.seq);
+  const projected = applied.reduce(applyProjectChange, tracker.initial);
+  const snapshotTicket = snapshot.tickets.find((ticket) => ticket.id === ticketId);
+  const projectedTicket = projected.tickets.find((ticket) => ticket.id === ticketId);
+  assert.deepEqual(projectedTicket?.workerProgress, snapshotTicket?.workerProgress);
+  assert.equal(projectedTicket?.status, snapshotTicket?.status);
+  assert.deepEqual(projectedTicket, snapshotTicket);
+  return { projectedTicket, snapshotTicket };
 }
 
 async function storedPhases(project: PhaseProject, ticketId: string) {
@@ -71,7 +100,7 @@ test("queued Worker stays queued when steered, then runs and ends without a phas
     await f.close();
   });
   const project = f.project;
-  const initial = await project.snapshot();
+  const tracker = await trackPhaseProject(t, project);
   const ticket = await routerCreateTicket(project, { title: "Phases" });
   const receipt = await routerSendTicket(
     project,
@@ -80,7 +109,7 @@ test("queued Worker stays queued when steered, then runs and ends without a phas
     "Hold phase.",
   );
   assert.deepEqual(await storedPhases(project, ticket.id), ["queued"]);
-  await assertPhaseParity(project, initial, ticket.id);
+  await assertPhaseParity(tracker, ticket.id);
   await routerSendTicket(
     project,
     ticket.id,
@@ -88,7 +117,7 @@ test("queued Worker stays queued when steered, then runs and ends without a phas
     "Extra guidance.",
   );
   assert.deepEqual(await storedPhases(project, ticket.id), ["queued"]);
-  const queued = await assertPhaseParity(project, initial, ticket.id);
+  const queued = await assertPhaseParity(tracker, ticket.id);
   assert.equal(queued.snapshotTicket?.workerProgress?.[0]?.phase, "queued");
 
   f.config.update((current) => ({
@@ -99,7 +128,7 @@ test("queued Worker stays queued when steered, then runs and ends without a phas
   await waitFor(() => started, "queued Worker admitted");
   assert.match(seen.join("\n"), /Extra guidance\./);
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined]);
-  const running = await assertPhaseParity(project, initial, ticket.id);
+  const running = await assertPhaseParity(tracker, ticket.id);
   assert.equal(running.snapshotTicket?.workerProgress?.[0]?.phase, undefined);
 
   gate.resolve();
@@ -109,7 +138,7 @@ test("queued Worker stays queued when steered, then runs and ends without a phas
     done.workers.map((worker) => [worker.status, worker.phase]),
     [["review", undefined]],
   );
-  const ended = await assertPhaseParity(project, initial, ticket.id);
+  const ended = await assertPhaseParity(tracker, ticket.id);
   assert.equal(ended.snapshotTicket?.workerProgress, undefined);
 });
 
@@ -137,7 +166,7 @@ test("waiting Worker phase clears when the Router reply resumes it, and at the e
     await f.close();
   });
   const project = f.project;
-  const initial = await project.snapshot();
+  const tracker = await trackPhaseProject(t, project);
   const ticket = await routerCreateTicket(project, { title: "Waiting" });
   const receipt = await routerSendTicket(
     project,
@@ -149,7 +178,7 @@ test("waiting Worker phase clears when the Router reply resumes it, and at the e
     async () => (await storedPhases(project, ticket.id))[0] === "waiting",
     "Worker waiting for Router",
   );
-  const waiting = await assertPhaseParity(project, initial, ticket.id);
+  const waiting = await assertPhaseParity(tracker, ticket.id);
   assert.equal(waiting.snapshotTicket?.workerProgress?.[0]?.phase, "waiting");
 
   await routerSendTicket(
@@ -160,13 +189,13 @@ test("waiting Worker phase clears when the Router reply resumes it, and at the e
   );
   await waitFor(() => resumed, "Worker resumed by Router reply");
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined]);
-  const running = await assertPhaseParity(project, initial, ticket.id);
+  const running = await assertPhaseParity(tracker, ticket.id);
   assert.equal(running.snapshotTicket?.workerProgress?.[0]?.phase, undefined);
 
   gate.resolve();
   await waitFor(() => isProjectQuiet(project), "Worker report");
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined]);
-  const ended = await assertPhaseParity(project, initial, ticket.id);
+  const ended = await assertPhaseParity(tracker, ticket.id);
   assert.equal(ended.snapshotTicket?.workerProgress, undefined);
 });
 
@@ -206,7 +235,7 @@ test("two waiting Workers keep independent phases until each Router reply resume
     await f.close();
   });
   const project = f.project;
-  const initial = await project.snapshot();
+  const tracker = await trackPhaseProject(t, project);
   const ticket = await routerCreateTicket(project, { title: "Both waiting" });
   const a = await routerSendTicket(
     project,
@@ -224,7 +253,7 @@ test("two waiting Workers keep independent phases until each Router reply resume
     async () => (await storedPhases(project, ticket.id)).every((phase) => phase === "waiting"),
     "both Workers waiting",
   );
-  const waiting = await assertPhaseParity(project, initial, ticket.id);
+  const waiting = await assertPhaseParity(tracker, ticket.id);
   assert.deepEqual(
     waiting.snapshotTicket?.workerProgress?.map((entry) => entry.phase),
     ["waiting", "waiting"],
@@ -238,7 +267,7 @@ test("two waiting Workers keep independent phases until each Router reply resume
   );
   await waitFor(() => resumedA, "Worker A resumed");
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined, "waiting"]);
-  const partial = await assertPhaseParity(project, initial, ticket.id);
+  const partial = await assertPhaseParity(tracker, ticket.id);
   assert.deepEqual(
     partial.snapshotTicket?.workerProgress?.map((entry) => [entry.run, entry.phase]),
     [
@@ -255,7 +284,7 @@ test("two waiting Workers keep independent phases until each Router reply resume
   );
   await waitFor(() => resumedB, "Worker B resumed");
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined, undefined]);
-  await assertPhaseParity(project, initial, ticket.id);
+  await assertPhaseParity(tracker, ticket.id);
 
   gateA.resolve();
   gateB.resolve();
@@ -265,7 +294,7 @@ test("two waiting Workers keep independent phases until each Router reply resume
     done.workers.map((worker) => worker.phase),
     [undefined, undefined],
   );
-  const ended = await assertPhaseParity(project, initial, ticket.id);
+  const ended = await assertPhaseParity(tracker, ticket.id);
   assert.equal(ended.snapshotTicket?.workerProgress, undefined);
 });
 
@@ -293,7 +322,6 @@ test("waiting Worker resumed immediately after restart clears its phase", async 
     await f.close();
   });
   const project = f.project;
-  const initial = await project.snapshot();
   const ticket = await routerCreateTicket(project, { title: "Waiting restart" });
   const receipt = await routerSendTicket(
     project,
@@ -306,6 +334,11 @@ test("waiting Worker resumed immediately after restart clears its phase", async 
     "Worker waiting for Router",
   );
   const reopened = await f.restart();
+  const tracker = await trackPhaseProject(t, reopened);
+  assert.equal(
+    tracker.initial.tickets.find((item) => item.id === ticket.id)?.workerProgress?.[0]?.phase,
+    "waiting",
+  );
   await routerSendTicket(
     reopened,
     ticket.id,
@@ -314,11 +347,11 @@ test("waiting Worker resumed immediately after restart clears its phase", async 
   );
   await waitFor(() => resumed, "Worker resumed after restart", 4_000);
   assert.deepEqual(await storedPhases(reopened, ticket.id), [undefined]);
-  const running = await assertPhaseParity(reopened, initial, ticket.id);
+  const running = await assertPhaseParity(tracker, ticket.id);
   assert.equal(running.snapshotTicket?.workerProgress?.[0]?.phase, undefined);
   gate.resolve();
   await waitFor(() => isProjectQuiet(reopened), "Worker report");
-  const ended = await assertPhaseParity(reopened, initial, ticket.id);
+  const ended = await assertPhaseParity(tracker, ticket.id);
   assert.equal(ended.snapshotTicket?.workerProgress, undefined);
 });
 
@@ -347,7 +380,7 @@ test("running, waiting and queued Workers expose independent phases in one snaps
     await f.close();
   });
   const project = f.project;
-  const initial = await project.snapshot();
+  const tracker = await trackPhaseProject(t, project);
   const ticket = await routerCreateTicket(project, { title: "Mixed phases" });
   await routerSendTicket(project, ticket.id, { kind: "start", title: "Held" }, "Hold mixed.");
   await waitFor(() => held, "first Worker running");
@@ -368,7 +401,7 @@ test("running, waiting and queued Workers expose independent phases in one snaps
     "third Worker queued",
   );
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined, "waiting", "queued"]);
-  const mixed = await assertPhaseParity(project, initial, ticket.id);
+  const mixed = await assertPhaseParity(tracker, ticket.id);
   assert.deepEqual(
     mixed.snapshotTicket?.workerProgress?.map((entry) => entry.phase),
     [undefined, "waiting", "queued"],
@@ -382,7 +415,7 @@ test("running, waiting and queued Workers expose independent phases in one snaps
   );
   await waitFor(() => isProjectQuiet(project), "all Workers settled");
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined, undefined, undefined]);
-  const ended = await assertPhaseParity(project, initial, ticket.id);
+  const ended = await assertPhaseParity(tracker, ticket.id);
   assert.equal(ended.snapshotTicket?.workerProgress, undefined);
 });
 
@@ -410,7 +443,7 @@ test("waiting Worker answered with no live run still resumes and clears its phas
     await f.close();
   });
   const project = f.project;
-  const initial = await project.snapshot();
+  const tracker = await trackPhaseProject(t, project);
   const ticket = await routerCreateTicket(project, { title: "Waiting no live run" });
   const receipt = await routerSendTicket(
     project,
@@ -434,22 +467,22 @@ test("waiting Worker answered with no live run still resumes and clears its phas
   );
   await waitFor(() => resumed, "Worker resumed after queued reply", 4_000);
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined]);
-  const running = await assertPhaseParity(project, initial, ticket.id);
+  const running = await assertPhaseParity(tracker, ticket.id);
   assert.equal(running.snapshotTicket?.workerProgress?.[0]?.phase, undefined);
   gate.resolve();
   await waitFor(() => isProjectQuiet(project), "Worker report");
-  const ended = await assertPhaseParity(project, initial, ticket.id);
+  const ended = await assertPhaseParity(tracker, ticket.id);
   assert.equal(ended.snapshotTicket?.workerProgress, undefined);
 });
 
-test("stopping a queued Worker clears its phase in the snapshot and the replay", async (t) => {
+test("stopping a queued Worker clears its phase in the snapshot and subscribed patches", async (t) => {
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fauxResponses(() => reply("Ack.")),
   });
   t.after(() => f.close());
   const project = f.project;
-  const initial = await project.snapshot();
+  const tracker = await trackPhaseProject(t, project);
   const ticket = await routerCreateTicket(project, { title: "Stop queued" });
   const receipt = await routerSendTicket(
     project,
@@ -465,7 +498,7 @@ test("stopping a queued Worker clears its phase in the snapshot and the replay",
   });
   assert.equal(stopped.status, "stopped");
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined]);
-  const ended = await assertPhaseParity(project, initial, ticket.id);
+  const ended = await assertPhaseParity(tracker, ticket.id);
   assert.equal(ended.snapshotTicket?.workerProgress, undefined);
   assert.equal((await project.tickets.result(ticket.id, receipt.run)).outcome, "stopped");
 });

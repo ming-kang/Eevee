@@ -12,7 +12,6 @@ import {
 } from "@eevee/core";
 import type { McpView } from "@eevee/mcp";
 import type {
-  EeveeEvent,
   ProjectActivitySummary,
   ProjectDetail,
   ProjectId,
@@ -144,10 +143,6 @@ export class ProjectPool {
 
   subscribeProjectFrames(projectId: string, listener: (frame: ProjectFrame) => void): () => void {
     return this.#states.subscribeProject(projectId, listener);
-  }
-
-  replayEvents(projectId: string, after: number): EeveeEvent[] | undefined {
-    return this.#states.replay(projectId, after);
   }
 
   isProjectOpen(projectId: string): boolean {

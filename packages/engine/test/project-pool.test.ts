@@ -54,7 +54,7 @@ test("reusing a title never revives an old URL or cursor", async () => {
     await (await createRouterWork(engine, second.id)).create({ title: "Second" });
     assert.notEqual(first.id, second.id);
     await assert.rejects(engine.openProject(first.id), isNotFound);
-    assert.equal(engine.replayProjectEvents(first.id, 1), undefined);
+    assert.equal(engine.cachedProjectState(first.id), undefined);
   });
 });
 

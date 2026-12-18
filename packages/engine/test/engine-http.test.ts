@@ -16,12 +16,11 @@ import { LiveDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
   ApiErrorSchema,
-  applyEvent,
+  applyProjectChange,
   HealthResponseSchema,
   ListProjectsResponseSchema,
   type ProjectState,
   parseWithSchema,
-  stateWithoutRouter,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent, ProjectEventsStreamEvent } from "@eevee/protocol/client";
 import { decodeCursor, encodeCursor } from "../src/cursor.ts";
@@ -281,10 +280,8 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and Router 
         })) {
           stateEvents.push(evt);
           if (evt.type === "snapshot") folded = evt.state;
-          else if (evt.type === "event" && folded !== undefined)
-            folded = applyEvent(folded, evt.event);
-          else if (evt.type === "live" && folded !== undefined)
-            folded = { ...folded, router: evt.router };
+          else if (evt.type === "change" && folded !== undefined)
+            folded = applyProjectChange(folded, evt.change);
         }
       })();
       const convLoop = (async () => {
@@ -307,7 +304,9 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and Router 
           folded?.tickets.some((t) => t.id === ticketId && t.status === "review") ?? false;
         return hasRouterFinal && hasIdleTicket;
       }, "SSE conversation and state updates");
-      const stateSeqs = stateEvents.flatMap((evt) => (evt.type === "event" ? [evt.event.seq] : []));
+      const stateSeqs = stateEvents.flatMap((evt) =>
+        evt.type === "change" ? [evt.change.seq] : [],
+      );
       assert.deepEqual(
         stateSeqs,
         [...stateSeqs].sort((a, b) => a - b),
@@ -315,8 +314,10 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and Router 
       const state = await client.getProjectState(projectId);
       await waitFor(() => (folded?.seq ?? 0) >= state.seq, "event stream catches up");
       assert.ok(folded !== undefined);
-      assert.deepEqual(stateWithoutRouter(folded), stateWithoutRouter(state));
-      assert.ok(stateEvents.some((evt) => evt.type === "event" && evt.event.type === "run.ended"));
+      assert.deepEqual(folded.tickets, state.tickets);
+      assert.ok(
+        stateEvents.some((evt) => evt.type === "change" && evt.change.results.includes(ticketId)),
+      );
       stateAbort.abort();
       convAbort.abort();
       await Promise.all([stateLoop, convLoop]);

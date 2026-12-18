@@ -3,34 +3,40 @@ import { test } from "node:test";
 import type {
   EeveeEvent,
   EeveeEventOf,
+  ProjectChange,
   ProjectState,
   Ticket,
+  TicketEventsResponse,
   TicketSummary,
 } from "@eevee/protocol";
 import { workerStatusLabel } from "./board.ts";
 import { type Translate, translate } from "./i18n-core.ts";
 import {
+  applyTimelineEarlierPage,
+  applyTimelineRefresh,
   buildTimeline,
   describeEvent,
+  EMPTY_TIMELINE_WINDOW,
   foldProjectFrame,
+  loadTimelineRefresh,
   mergeTicketDetail,
   RECENT_TASK_MS,
   recentTasks,
-  routerTaskEvent,
   shortAge,
   stripSummary,
   taskLabel,
-  ticketEventsTouchTasks,
+  taskListStale,
   ticketMentionsStale,
+  ticketTasksStale,
+  ticketTimelineStale,
   timelineItemTarget,
 } from "./project-events-core.ts";
+import { ticketUsageStale } from "./ticket-usage-core.ts";
 import {
   appendTaskOutput,
-  applyTaskEvent,
   isActiveTask,
   isFailedTask,
   lastOutputLine,
-  mergeTaskList,
   orderTasks,
   replaceTaskList,
   TASK_TAIL_LIMIT,
@@ -39,88 +45,300 @@ import {
 } from "./worker-tasks-core.ts";
 
 const TICKET = "tk-0a1b2c3d";
+const OTHER_TICKET = "tk-9f8e7d6c";
+const baseTicket: TicketSummary = {
+  id: TICKET,
+  specVersion: 1,
+  title: "Fix login",
+  todos: [],
+  status: "running",
+  run: { n: 1 },
+  activeTasks: 0,
+  failedTasks: 0,
+  createdAt: 1,
+  updatedAt: 1,
+  revision: 1,
+};
 const base: ProjectState = {
   projectId: "demo",
   seq: 4,
   router: { activity: "idle" },
   today: [],
-  tickets: [
-    {
-      id: TICKET,
-      specVersion: 1,
-      title: "Fix login",
-      todos: [],
-      status: "running",
-      run: { n: 1 },
-      activeTasks: 0,
-      failedTasks: 0,
-      createdAt: 1,
-      updatedAt: 1,
-      revision: 1,
-    },
-  ],
+  tickets: [baseTicket],
   questions: [],
 };
+
+const emptyChange = (
+  previousSeq: number,
+  seq: number,
+  partial: Partial<ProjectChange> = {},
+): ProjectChange => ({
+  previousSeq,
+  seq,
+  tickets: [],
+  removedTicketIds: [],
+  today: [],
+  questions: [],
+  timelines: [],
+  results: [],
+  routerTasks: false,
+  ...partial,
+});
+
 const event = (seq: number, partial: Record<string, unknown>): EeveeEvent =>
   ({ v: 1, seq, at: seq * 1000, ...partial }) as EeveeEvent;
 const tev = (seq: number, type: string, data: unknown, run = 1) =>
   event(seq, { type, ticketId: TICKET, run, data });
 const en: Translate = (key, params) => translate("en", key, params);
 
-test("folds events in order, skips duplicates, and reports gaps", () => {
-  const edited = tev(5, "ticket.edited", {
-    fields: ["title"],
+test("folds snapshots and contiguous project changes, skips stale patches, and reports gaps", () => {
+  const snap = foldProjectFrame(undefined, { type: "snapshot", seq: 4, state: base });
+  assert.equal(snap.state, base);
+  assert.deepEqual(snap.signal, { type: "snapshot", state: base });
+
+  const updatedTicket: TicketSummary = {
+    ...baseTicket,
     specVersion: 2,
     title: "New login",
+    run: { n: 2 },
+    activeTasks: 1,
+    revision: 2,
+    updatedAt: 5000,
+  };
+  const change = emptyChange(4, 7, {
+    tickets: [updatedTicket],
+    router: { activity: "running" },
+    timelines: [TICKET],
   });
-  const step = foldProjectFrame(base, { type: "event", event: edited });
+  const step = foldProjectFrame(base, { type: "change", change });
+  assert.equal(step.gap, undefined);
+  assert.equal(step.state?.seq, 7);
   assert.equal(step.state?.tickets[0]?.specVersion, 2);
   assert.equal(step.state?.tickets[0]?.title, "New login");
-  assert.deepEqual(step.signal, { type: "event", event: edited });
-  const duplicate = foldProjectFrame(step.state, { type: "event", event: edited });
+  assert.equal(step.state?.tickets[0]?.run?.n, 2);
+  assert.equal(step.state?.router.activity, "running");
+  assert.deepEqual(step.signal, { type: "change", change });
+
+  const duplicate = foldProjectFrame(step.state, { type: "change", change });
   assert.equal(duplicate.state, step.state);
   assert.equal(duplicate.signal, undefined);
-  const gap = foldProjectFrame(step.state, {
-    type: "event",
-    event: tev(9, "ticket.edited", { fields: ["body"], specVersion: 3 }),
+  assert.equal(duplicate.gap, undefined);
+
+  const older = foldProjectFrame(step.state, {
+    type: "change",
+    change: emptyChange(1, 3, { tickets: [baseTicket] }),
   });
-  assert.equal(gap.gap, true);
-  assert.equal(foldProjectFrame(undefined, { type: "snapshot", seq: 4, state: base }).state, base);
+  assert.equal(older.state, step.state);
+  assert.equal(older.signal, undefined);
+  assert.equal(older.gap, undefined);
+
+  for (const invalid of [
+    emptyChange(8, 9),
+    emptyChange(5, 9),
+    emptyChange(7, 7),
+    emptyChange(7, 6),
+  ]) {
+    const resync = foldProjectFrame(step.state, { type: "change", change: invalid });
+    assert.equal(resync.state, step.state);
+    assert.equal(resync.signal, undefined);
+    assert.equal(resync.gap, true);
+  }
+
+  const beforeSnapshot = foldProjectFrame(undefined, {
+    type: "change",
+    change: emptyChange(0, 1),
+  });
+  assert.equal(beforeSnapshot.state, undefined);
+  assert.equal(beforeSnapshot.signal, undefined);
+  assert.equal(beforeSnapshot.gap, true);
+
+  const removed = foldProjectFrame(step.state, {
+    type: "change",
+    change: emptyChange(7, 8, { removedTicketIds: [TICKET] }),
+  });
+  assert.equal(removed.state?.seq, 8);
+  assert.deepEqual(removed.state?.tickets, []);
+
+  assert.deepEqual(foldProjectFrame(step.state, { type: "reset", reason: "gap" }), {
+    state: step.state,
+  });
 });
 
-test("finishing an event replay refreshes dependent views even without new events", () => {
-  const frame = { type: "live", router: base.router } as const;
-  assert.equal(foldProjectFrame(base, frame).signal, undefined);
-  const resumed = foldProjectFrame(base, frame, true);
-  assert.deepEqual(resumed.signal, { type: "snapshot", state: resumed.state });
-});
-
-test("ticket mentions refresh on Router turns and reconnects only on the newest page", () => {
-  const replay = foldProjectFrame(base, { type: "live", router: base.router }, true);
-  assert.ok(replay.signal);
+test("ticket mentions refresh on Router summary updates and snapshots only on the newest page", () => {
   for (const signal of [
-    { type: "event", event: event(5, { type: "router.run.started", data: {} }) },
+    { type: "change", change: emptyChange(4, 5, { router: { activity: "running" } }) },
     {
-      type: "event",
-      event: event(6, { type: "router.run.ended", data: { outcome: "completed" } }),
+      type: "change",
+      change: emptyChange(5, 6, { router: { activity: "idle", lastReplyAt: 6000 } }),
     },
     { type: "snapshot", state: base },
-    replay.signal,
   ] as const) {
     assert.equal(ticketMentionsStale(signal), true);
     assert.equal(ticketMentionsStale(signal, 20), false);
   }
 });
 
-test("worker and Board activity do not invalidate ticket mentions", () => {
-  for (const unrelated of [
-    tev(5, "run.started", {}),
-    tev(6, "run.ended", { outcome: "review" }),
-    tev(7, "ticket.edited", { fields: ["body"], specVersion: 2 }),
-    tev(8, "ticket.mentioned", { date: "2026-01-01", nodeId: "node-1" }),
+test("non-Router project changes do not invalidate ticket mentions", () => {
+  for (const change of [
+    emptyChange(4, 5, { tickets: [baseTicket] }),
+    emptyChange(4, 5, { removedTicketIds: [TICKET] }),
+    emptyChange(4, 5, { timelines: [TICKET], results: [TICKET] }),
+    emptyChange(4, 5, { routerTasks: true }),
+    emptyChange(4, 5, {
+      today: [{ date: "2026-01-01", revision: 2, nodeCount: 1, openTodos: 0, updatedAt: 5 }],
+    }),
   ]) {
-    assert.equal(ticketMentionsStale({ type: "event", event: unrelated }), false);
+    assert.equal(ticketMentionsStale({ type: "change", change }), false);
   }
+});
+
+test("task, usage, and timeline invalidation follow specific ProjectChange fields", () => {
+  const snapshot = { type: "snapshot", state: base } as const;
+  const ticketUpsert = {
+    type: "change",
+    change: emptyChange(4, 5, { tickets: [{ ...baseTicket, activeTasks: 1 }] }),
+  } as const;
+  const otherTicketUpsert = {
+    type: "change",
+    change: emptyChange(4, 5, { tickets: [{ ...baseTicket, id: OTHER_TICKET }] }),
+  } as const;
+  const routerTasksChange = {
+    type: "change",
+    change: emptyChange(4, 5, { routerTasks: true }),
+  } as const;
+  const timelineChange = {
+    type: "change",
+    change: emptyChange(4, 5, { timelines: [TICKET] }),
+  } as const;
+  const resultChange = {
+    type: "change",
+    change: emptyChange(4, 5, { results: [TICKET] }),
+  } as const;
+  const deletedTicket = {
+    type: "change",
+    change: emptyChange(4, 5, { removedTicketIds: [TICKET] }),
+  } as const;
+  const routerActivity = {
+    type: "change",
+    change: emptyChange(4, 5, { router: { activity: "running" } }),
+  } as const;
+
+  const routerOwner = { kind: "router" } as const;
+  const workerOwner = { kind: "ticket", ticketId: TICKET, conversationId: 11 } as const;
+
+  assert.equal(taskListStale(snapshot, routerOwner), true);
+  assert.equal(taskListStale(routerTasksChange, routerOwner), true);
+  assert.equal(taskListStale(ticketUpsert, routerOwner), false);
+  assert.equal(taskListStale(routerActivity, routerOwner), false);
+
+  assert.equal(taskListStale(snapshot, workerOwner), true);
+  assert.equal(taskListStale(ticketUpsert, workerOwner), true);
+  assert.equal(taskListStale(otherTicketUpsert, workerOwner), false);
+  assert.equal(taskListStale(routerTasksChange, workerOwner), false);
+  assert.equal(taskListStale(timelineChange, workerOwner), false);
+
+  assert.equal(ticketTasksStale(snapshot, TICKET), true);
+  assert.equal(ticketTasksStale(ticketUpsert, TICKET), true);
+  assert.equal(ticketTasksStale(otherTicketUpsert, TICKET), false);
+  assert.equal(ticketTasksStale(routerTasksChange, TICKET), false);
+
+  assert.equal(ticketUsageStale(snapshot), true);
+  assert.equal(ticketUsageStale(resultChange), true);
+  assert.equal(ticketUsageStale(deletedTicket), true);
+  assert.equal(ticketUsageStale(ticketUpsert), false);
+  assert.equal(ticketUsageStale(timelineChange), false);
+  assert.equal(ticketUsageStale(routerTasksChange), false);
+  assert.equal(ticketUsageStale(routerActivity), false);
+
+  assert.equal(ticketTimelineStale(snapshot, TICKET), true);
+  assert.equal(ticketTimelineStale(timelineChange, TICKET), true);
+  assert.equal(ticketTimelineStale(timelineChange, OTHER_TICKET), false);
+  assert.equal(ticketTimelineStale(ticketUpsert, TICKET), false);
+  assert.equal(ticketTimelineStale(resultChange, TICKET), false);
+});
+
+test("timeline window refresh preserves loaded earlier pages and bridges multi-page bursts", async () => {
+  const seqEvent = (seq: number) => tev(seq, "progress.set", { text: `step ${seq}` });
+  const range = (start: number, end: number) =>
+    Array.from({ length: end - start + 1 }, (_, i) => seqEvent(start + i));
+
+  let state = applyTimelineRefresh(EMPTY_TIMELINE_WINDOW, {
+    events: range(6, 10),
+    more: true,
+  });
+  assert.deepEqual(
+    state.events.map((item) => item.seq),
+    [6, 7, 8, 9, 10],
+  );
+  assert.equal(state.more, true);
+  assert.equal(state.trimmed, false);
+
+  state = applyTimelineEarlierPage(state, { events: range(1, 5), more: false });
+  assert.deepEqual(
+    state.events.map((item) => item.seq),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  );
+  assert.equal(state.more, false);
+
+  state = applyTimelineRefresh(state, { events: range(7, 11), more: true });
+  assert.deepEqual(
+    state.events.map((item) => item.seq),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  );
+  assert.equal(state.more, false);
+  assert.equal(state.trimmed, false);
+
+  const calls: Array<number | undefined> = [];
+  const pages: TicketEventsResponse[] = [
+    { events: range(16, 20), more: true },
+    { events: range(11, 15), more: true },
+    { events: range(6, 10), more: true },
+  ];
+  const burst = await loadTimelineRefresh(async (before) => {
+    calls.push(before);
+    return pages[calls.length - 1] ?? { events: [], more: false };
+  }, 11);
+  assert.deepEqual(calls, [undefined, 16]);
+  state = applyTimelineRefresh(state, burst);
+  assert.deepEqual(
+    state.events.map((item) => item.seq),
+    Array.from({ length: 20 }, (_, i) => i + 1),
+  );
+  assert.equal(state.more, false);
+
+  const trimmed = applyTimelineRefresh(state, {
+    events: range(31, 35),
+    more: false,
+    trimmedBefore: 30,
+  });
+  assert.deepEqual(
+    trimmed.events.map((item) => item.seq),
+    [31, 32, 33, 34, 35],
+  );
+  assert.equal(trimmed.more, false);
+  assert.equal(trimmed.trimmed, true);
+
+  const overlappingTrim = applyTimelineRefresh(
+    { events: range(1, 10), more: false, trimmed: false },
+    { events: range(6, 11), more: false, trimmedBefore: 5 },
+  );
+  assert.equal(overlappingTrim.events[0]?.seq, 1);
+  assert.equal(overlappingTrim.trimmed, false);
+
+  const trimmedUnloadedPrefix = applyTimelineRefresh(
+    { events: range(55, 60), more: true, trimmed: false },
+    { events: range(56, 61), more: false, trimmedBefore: 55 },
+  );
+  assert.equal(trimmedUnloadedPrefix.more, false);
+  assert.equal(trimmedUnloadedPrefix.trimmed, true);
+
+  const stalledCalls: Array<number | undefined> = [];
+  const stalled = await loadTimelineRefresh(async (before) => {
+    stalledCalls.push(before);
+    return { events: range(16, 20), more: true };
+  }, 10);
+  assert.equal(stalledCalls.length, 2);
+  assert.equal(stalled.events.length, 5);
 });
 
 test("timeline groups by run newest-first, merges progress/tasks, and dedupes by sequence", () => {
@@ -165,72 +383,29 @@ test("timeline groups by run newest-first, merges progress/tasks, and dedupes by
   assert.ok(ended?.kind === "event" && describeEvent(ended.event, en) === "Run failed: boom");
 });
 
-test("starting or stopping a peer updates the snapshot without a fake Ticket transition in the timeline", () => {
+test("timeline omits no-op Ticket status transitions and blank progress rows", () => {
   const dispatched = tev(5, "ticket.status", { from: "running", to: "running" }, 2);
   const started = tev(6, "run.started", {}, 2);
   const stopping = tev(7, "ticket.status", { from: "running", to: "running" }, 1);
   const ended = tev(8, "run.ended", { outcome: "stopped" }, 1);
-  const { state } = foldProjectFrame(base, { type: "event", event: dispatched });
-  assert.equal(state?.tickets[0]?.run?.n, 2);
   const timeline = buildTimeline([dispatched, started, stopping, ended]);
   assert.deepEqual(
     timeline.map((group) => group.items),
     [[{ kind: "event", event: started }], [{ kind: "event", event: ended }]],
   );
-});
 
-test("SSE marks older reports before the Ticket detail reloads, without blank progress rows", () => {
-  const change = event(5, {
+  const edited = event(9, {
     type: "ticket.edited",
     ticketId: TICKET,
     data: { fields: ["body"], specVersion: 2 },
   });
-  const clear = event(6, { type: "progress.set", ticketId: TICKET, data: { text: "" } });
-  const { state } = foldProjectFrame(base, { type: "event", event: change });
-  assert.equal(state?.tickets[0]?.specVersion, 2);
-  assert.deepEqual(buildTimeline([change, clear])[0]?.items, [{ kind: "event", event: change }]);
+  const clear = event(10, { type: "progress.set", ticketId: TICKET, data: { text: "" } });
+  assert.deepEqual(buildTimeline([edited, clear])[0]?.items, [{ kind: "event", event: edited }]);
 });
 
-test("a Worker finishing refreshes its tasks and the ticket's newly detached services", () => {
-  const reported = event(1, {
-    type: "run.ended",
-    ticketId: TICKET,
-    conversationId: 11,
-    run: 1,
-    data: { outcome: "review", durationMs: 50 },
-  });
-  assert.equal(ticketEventsTouchTasks(reported, TICKET, 11), true);
-  assert.equal(ticketEventsTouchTasks(reported, TICKET), true);
-  assert.equal(ticketEventsTouchTasks(reported, TICKET, 22), false);
-  assert.equal(ticketEventsTouchTasks(reported, "another-ticket"), false);
-});
-
-test("recent task strip derives from authoritative records and summarizes", () => {
-  const started = event(1, {
-    type: "task.started",
-    data: { taskId: "r1", owner: "router", command: "git fetch" },
-  });
-  const ticketTask = event(2, {
-    type: "task.started",
-    ticketId: TICKET,
-    run: 1,
-    conversationId: 11,
-    data: { taskId: "t1", owner: "ticket", command: "npm test" },
-  });
-  assert.equal(routerTaskEvent(started), true);
-  assert.equal(routerTaskEvent(ticketTask), false);
-  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET, 11), true);
-  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET, 22), false);
-  const active = applyTaskEvent([], started);
-  assert.deepEqual(active, [
-    { id: "r1", command: "git fetch", status: "running", startedAt: 1000 },
-  ]);
-  const ended = event(3, {
-    type: "task.ended",
-    data: { taskId: "r1", owner: "router", status: "completed", exitCode: 0, durationMs: 2000 },
-  });
-  const finished = applyTaskEvent(active, ended);
-  assert.deepEqual(finished, [
+test("recent task strip filters and summarizes authoritative task records", () => {
+  const active = [{ id: "r1", command: "git fetch", status: "running", startedAt: 1000 }] as const;
+  const finished = [
     {
       id: "r1",
       command: "git fetch",
@@ -239,7 +414,7 @@ test("recent task strip derives from authoritative records and summarizes", () =
       endedAt: 3000,
       exitCode: 0,
     },
-  ]);
+  ] as const;
   assert.deepEqual(recentTasks(finished, 3000), finished);
   assert.deepEqual(recentTasks(finished, 3000 + RECENT_TASK_MS), []);
   assert.deepEqual(recentTasks(active, 3000 + RECENT_TASK_MS), active);
@@ -265,34 +440,6 @@ test("recent task strip derives from authoritative records and summarizes", () =
   assert.deepEqual(stripSummary([running, failed]), { label: "{count} failed", count: 1 });
   assert.deepEqual(stripSummary([running, done]), { label: "{count} running", count: 1 });
   assert.deepEqual(stripSummary([done]), { label: "{count} finished", count: 1 });
-});
-
-test("live task events survive snapshot gaps and never un-end", () => {
-  const endedBeforeSnapshot = event(5, {
-    type: "task.ended",
-    data: { taskId: "late", owner: "router", status: "failed", exitCode: 2, durationMs: 2000 },
-  });
-  const ended = applyTaskEvent([], endedBeforeSnapshot);
-  assert.deepEqual(ended, [
-    {
-      id: "late",
-      command: "late",
-      status: "failed",
-      startedAt: 3000,
-      endedAt: 5000,
-      exitCode: 2,
-    },
-  ]);
-  const stale = { id: "late", command: "late", status: "running", startedAt: 3000 } as const;
-  assert.deepEqual(mergeTaskList(ended, [stale]), ended);
-  assert.deepEqual(mergeTaskList(ended, []), ended);
-  assert.deepEqual(replaceTaskList(ended, [stale]), ended);
-  assert.deepEqual(replaceTaskList(ended, []), []);
-  const duplicateStart = event(6, {
-    type: "task.started",
-    data: { taskId: "late", owner: "router", command: "late" },
-  });
-  assert.equal(applyTaskEvent(ended, duplicateStart), ended);
 });
 
 test("ticket detail merges current status and revision without reassigning Workers or acceptance", () => {
@@ -331,15 +478,15 @@ test("ticket detail merges current status and revision without reassigning Worke
     createdAt: 1,
     updatedAt: 1,
   };
-  const summary = {
-    ...base.tickets[0],
+  const summary: TicketSummary = {
+    ...baseTicket,
     title: "Current title",
     specVersion: 3,
     status: "running",
     revision: 4,
     activeTasks: 2,
     failedTasks: 0,
-  } as TicketSummary;
+  };
   const merged = mergeTicketDetail(summary, detail);
   assert.equal(merged.title, "Current title");
   assert.equal(merged.status, "running");
@@ -372,7 +519,7 @@ test("ticket detail merges current status and revision without reassigning Worke
   assert.equal(working.workers[0], a);
 });
 
-test("report description events describe live updates without touching the original text", () => {
+test("report description events describe timeline display rows", () => {
   const described = tev(9, "report.described", { description: "Kept input" }, 1);
   described.conversationId = 11;
   assert.equal(describeEvent(described, en), "Report described: Kept input");
@@ -415,7 +562,6 @@ test("worker tasks: timers, bounded tail, failed-first ordering, and refresh nev
   assert.equal(isFailedTask({ status: "interrupted" }), true);
   const ended = { id: "a", command: "x", status: "completed", startedAt: 1, endedAt: 2 } as const;
   const stale = { id: "a", command: "x", status: "running", startedAt: 1 } as const;
-  assert.deepEqual(mergeTaskList([ended], [stale]), [ended]);
   assert.deepEqual(replaceTaskList([ended], [stale]), [ended]);
   assert.deepEqual(replaceTaskList([ended], []), []);
   assert.deepEqual(updateTaskList([ended], stale), [ended]);

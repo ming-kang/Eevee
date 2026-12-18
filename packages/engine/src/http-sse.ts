@@ -6,7 +6,6 @@ import type {
   ConversationWindow,
 } from "@earendil-works/pi-durable";
 import { deriveProjectActivitySummary, type TaskOwner } from "@eevee/core";
-import type { ProjectState } from "@eevee/protocol";
 import type { Engine, LoginSseFrame, PoolStateEvent, ProjectFrame } from "./engine.ts";
 import type { StreamTaskQuery } from "./http-io.ts";
 
@@ -33,7 +32,6 @@ export type SseStreamHandlers = {
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    after: number | undefined,
   ) => Promise<void>;
   readonly handleRouterStream: (
     req: IncomingMessage,
@@ -441,10 +439,9 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    after: number | undefined,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
-      await engine.openProject(projectId);
+      const project = await engine.openProject(projectId);
       const queued: ProjectFrame[] = [];
       let ready = false;
       let lastSeq = 0;
@@ -459,13 +456,13 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
           void stream.finish({ event: "removed", data: { projectId } });
           return;
         }
-        if (frame.type === "live") {
-          stream.send("live", { router: frame.router });
+        if (frame.change.seq <= lastSeq) return;
+        if (frame.change.previousSeq !== lastSeq) {
+          void stream.finish({ event: "reset", data: { reason: "gap" } });
           return;
         }
-        if (frame.event.seq <= lastSeq) return;
-        lastSeq = frame.event.seq;
-        stream.send("event", frame.event, frame.event.seq);
+        lastSeq = frame.change.seq;
+        stream.send("change", frame.change, lastSeq);
       };
 
       stream.addDisposer(
@@ -484,24 +481,11 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
         }),
       );
 
-      const replay = after === undefined ? undefined : engine.replayProjectEvents(projectId, after);
-      let snapshot: ProjectState | undefined;
-      if (replay === undefined) {
-        const handle = await engine.openProject(projectId);
-        snapshot = await handle.snapshot(BACKGROUND_CONTEXT);
-      }
+      const snapshot = await project.snapshot(BACKGROUND_CONTEXT);
       if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
       stream.flush();
-
-      if (snapshot !== undefined) {
-        lastSeq = snapshot.seq;
-        stream.send("snapshot", { seq: snapshot.seq, state: snapshot }, snapshot.seq);
-      } else {
-        lastSeq = after ?? 0;
-        for (const event of replay ?? []) deliver({ type: "event", event });
-        const router = engine.cachedProjectState(projectId)?.router;
-        if (router !== undefined) deliver({ type: "live", router });
-      }
+      lastSeq = snapshot.seq;
+      stream.send("snapshot", { seq: snapshot.seq, state: snapshot }, snapshot.seq);
       ready = true;
       for (const frame of queued) deliver(frame);
       queued.length = 0;

@@ -12,7 +12,6 @@ import {
   ListProjectTasksQuerySchema,
   ListTasksQuerySchema,
   ModelsQuerySchema,
-  ProjectEventsQuerySchema,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
   type ProjectFileTreeQuery,
@@ -280,16 +279,6 @@ export function parseTicketResultsQuery(url: URL): TicketResultsQuery {
     limit: queryInt,
     reportsOnly: queryBool,
   });
-}
-
-export function parseProjectEventsAfter(
-  url: URL,
-  lastEventId: string | undefined,
-): number | undefined {
-  const query = parseQueryWithSchema(url, ProjectEventsQuerySchema, { after: queryInt });
-  if (query.after !== undefined) return query.after;
-  if (lastEventId === undefined || !/^\d+$/.test(lastEventId)) return undefined;
-  return Number(lastEventId);
 }
 
 const TASK_STREAM_QUERY_COERCERS = {

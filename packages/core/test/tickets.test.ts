@@ -9,10 +9,9 @@ import {
 } from "@earendil-works/pi-ai";
 import { type ConversationId, InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
 import {
-  applyEvent,
-  type EeveeEvent,
+  applyProjectChange,
+  type ProjectChange,
   parseNoticeData,
-  stateWithoutRouter,
   type UpdateTicketRequest,
 } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
@@ -545,14 +544,17 @@ test("Today lines mention existing Tickets without creating or starting them", a
     config: { title: "Mention" },
   });
   const project = fixture.project;
-  const seen: EeveeEvent[] = [];
-  const unsubscribe = project.subscribeEvents({ event: (event) => seen.push(event) });
+  const seen: ProjectChange[] = [];
+  let unsubscribe = () => {};
   try {
     const ticket = await routerCreateTicket(project, {
       title: "Ship the release notes",
       todos: [{ text: "Collect merged PRs" }],
     });
+    await project.settled();
+    unsubscribe = project.subscribeEvents({ change: (change) => seen.push(change) });
     const before = await project.snapshot(BACKGROUND_CONTEXT);
+    const beforeEventCount = (await project.tickets.events(ticket.id)).events.length;
     const added = await project.today.edit(undefined, { text: `Release @${ticket.id}` });
     const lineId = added.nodes[0]?.id;
     assert.ok(lineId);
@@ -568,16 +570,30 @@ test("Today lines mention existing Tickets without creating or starting them", a
         ["Collect merged PRs", "done", lineId],
       ],
     );
+    await project.settled();
     const after = await project.snapshot(BACKGROUND_CONTEXT);
-    await waitFor(async () => (seen.at(-1)?.seq ?? 0) >= after.seq, "event feed to catch up");
-    const types = seen.filter((event) => event.seq > before.seq).map((event) => event.type);
-    assert.ok(types.includes("today.changed"));
+    await waitFor(
+      () => (seen.at(-1)?.seq ?? before.seq) >= after.seq,
+      "project change feed to catch up",
+    );
+    const changes = seen.filter((change) => change.seq > before.seq && change.seq <= after.seq);
+    let expectedSeq = before.seq;
+    for (const change of changes) {
+      assert.equal(change.previousSeq, expectedSeq);
+      expectedSeq = change.seq;
+    }
+    assert.equal(expectedSeq, after.seq);
+    assert.ok(changes.some((change) => change.today.length > 0));
+    assert.ok(changes.some((change) => change.timelines.includes(ticket.id)));
+    assert.ok(changes.every((change) => change.tickets.length === 0));
+    const folded = changes.reduce(applyProjectChange, before);
+    assert.deepEqual(folded, after);
+    const ticketEvents = (await project.tickets.events(ticket.id)).events.slice(beforeEventCount);
+    const types = ticketEvents.map((event) => event.type);
     assert.ok(types.includes("ticket.mentioned"));
     for (const type of ["ticket.created", "ticket.status", "run.started"] as const) {
       assert.ok(!types.includes(type), type);
     }
-    const folded = seen.filter((event) => event.seq > before.seq).reduce(applyEvent, before);
-    assert.deepEqual(stateWithoutRouter(folded), stateWithoutRouter(after));
     const unchanged = await project.tickets.get(ticket.id);
     assert.equal(unchanged.status, "draft");
     assert.deepEqual(unchanged.workers, []);

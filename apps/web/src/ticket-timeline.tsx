@@ -1,18 +1,23 @@
-import { type EeveeEvent, formatReportId, type Ticket } from "@eevee/protocol";
+import { formatReportId, type Ticket } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { useNow, useProjectSignal } from "./project-events.tsx";
 import {
+  applyTimelineEarlierPage,
+  applyTimelineRefresh,
   buildTimeline,
   describeEvent,
-  mergeTimelineEvents,
+  EMPTY_TIMELINE_WINDOW,
+  loadTimelineRefresh,
   relativeTime,
   type TimelineItem,
   type TimelineRun,
   type TimelineTarget,
+  type TimelineWindow,
   taskLabel,
+  ticketTimelineStale,
   timelineItemTarget,
   timelineItemTone,
 } from "./project-events-core.ts";
@@ -129,52 +134,96 @@ export function TicketTimeline({
   const { id: ticketId } = ticket;
   const { t } = useI18n();
   const now = useNow(RELATIVE_TIME_TICK_MS);
-  const [events, setEvents] = useState<EeveeEvent[]>([]);
-  const [more, setMore] = useState(false);
-  const [trimmed, setTrimmed] = useState(false);
+  const [windowState, setWindowState] = useState<TimelineWindow>(EMPTY_TIMELINE_WINDOW);
+  const windowRef = useRef(windowState);
+  windowRef.current = windowState;
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const load = useCallback(
-    async (before: number | undefined, signal?: AbortSignal) => {
-      const page = await api.listTicketEvents(projectId, ticketId, {
+  const [failedAction, setFailedAction] = useState<"earlier" | "refresh">();
+  const refreshController = useRef<AbortController | undefined>(undefined);
+  const earlierController = useRef<AbortController | undefined>(undefined);
+
+  const fetchPage = useCallback(
+    (before: number | undefined, signal?: AbortSignal) =>
+      api.listTicketEvents(projectId, ticketId, {
         limit: PAGE_SIZE,
         ...(before === undefined ? {} : { before }),
         ...(signal ? { signal } : {}),
-      });
-      if (signal?.aborted) return;
-      setEvents((current) => mergeTimelineEvents(current, page.events));
-      setMore(page.more);
-      setTrimmed(!page.more && page.trimmedBefore !== undefined);
-      setLoaded(true);
-      setError("");
-    },
+      }),
     [projectId, ticketId],
   );
-  useEffect(() => {
+
+  const refresh = useCallback(async () => {
+    refreshController.current?.abort();
     const controller = new AbortController();
-    load(undefined, controller.signal).catch((cause) => {
-      if (!controller.signal.aborted) setError(errorMessage(cause));
-    });
-    return () => controller.abort();
-  }, [load]);
-  useProjectSignal((signal) => {
-    if (signal.type === "event") {
-      if (signal.event.ticketId === ticketId)
-        setEvents((current) => mergeTimelineEvents(current, [signal.event]));
-    } else {
-      load(undefined).catch((cause) => setError(errorMessage(cause)));
+    refreshController.current = controller;
+    const { signal } = controller;
+    try {
+      const stopAtSeq = windowRef.current.events.at(-1)?.seq;
+      const result = await loadTimelineRefresh((before) => fetchPage(before, signal), stopAtSeq);
+      if (signal.aborted) return;
+      setWindowState((current) => applyTimelineRefresh(current, result));
+      setLoaded(true);
+      setError("");
+      setFailedAction(undefined);
+    } catch (cause) {
+      if (!signal.aborted) {
+        setError(errorMessage(cause));
+        setFailedAction("refresh");
+      }
     }
+  }, [fetchPage]);
+
+  useEffect(() => {
+    setWindowState(EMPTY_TIMELINE_WINDOW);
+    windowRef.current = EMPTY_TIMELINE_WINDOW;
+    setLoaded(false);
+    setBusy(false);
+    setError("");
+    setFailedAction(undefined);
+    void refresh();
+    return () => {
+      refreshController.current?.abort();
+      earlierController.current?.abort();
+    };
+  }, [refresh]);
+
+  useProjectSignal((signal) => {
+    if (ticketTimelineStale(signal, ticketId)) void refresh();
   });
+
+  const { events, more, trimmed } = windowState;
   const runs = useMemo(() => buildTimeline(events), [events]);
+
   const loadEarlier = () => {
     const oldest = events[0]?.seq;
     if (oldest === undefined || busy) return;
+    earlierController.current?.abort();
+    const controller = new AbortController();
+    earlierController.current = controller;
     setBusy(true);
-    load(oldest)
-      .catch((cause) => setError(errorMessage(cause)))
-      .finally(() => setBusy(false));
+    fetchPage(oldest, controller.signal)
+      .then(
+        (page) => {
+          if (controller.signal.aborted) return;
+          setWindowState((current) => applyTimelineEarlierPage(current, page));
+          setLoaded(true);
+          setError("");
+          setFailedAction(undefined);
+        },
+        (cause) => {
+          if (!controller.signal.aborted) {
+            setError(errorMessage(cause));
+            setFailedAction("earlier");
+          }
+        },
+      )
+      .finally(() => {
+        if (earlierController.current === controller) setBusy(false);
+      });
   };
+
   if (!loaded && !error) return null;
   return (
     <div className="ticket-timeline scroll">
@@ -184,8 +233,8 @@ export function TicketTimeline({
           type="button"
           className="button"
           onClick={() => {
-            if (loaded && more) loadEarlier();
-            else void load(undefined).catch((cause) => setError(errorMessage(cause)));
+            if (failedAction === "earlier") loadEarlier();
+            else void refresh();
           }}
         >
           {t("Retry")}
