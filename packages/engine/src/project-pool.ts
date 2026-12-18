@@ -248,17 +248,29 @@ export class ProjectPool {
     );
   }
 
-  configApplied(projectId?: string): Promise<void> {
-    const slots =
-      projectId === undefined ? [...this.#slots.values()] : [this.#slots.get(projectId)];
-    return Promise.all(
-      slots.map((slot) => {
-        const open = slot?.open;
-        if (open === undefined) return undefined;
-        const connections = open.mcp.view.applied();
-        return connections.then(() => open.handle.configApplied());
-      }),
-    ).then(() => undefined);
+  async configApplied(projectId?: string): Promise<void> {
+    const wait = async (id: string, slot: ProjectSlot | undefined) => {
+      const open = slot?.open;
+      if (!slot || !open || slot.deleting) return;
+      const { handle, release } = this.#use(id, slot, open, true);
+      const target = handle.configStatus.desiredGeneration;
+      try {
+        await open.mcp.view.applied();
+        if (slot.open === open && !slot.deleting) await handle.configApplied();
+        if (slot.open !== open || slot.deleting) {
+          if (projectId === undefined) return;
+          this.#assertLive(id);
+          if (!this.#deps.store.getProject(id)) throw projectNotFound(id);
+          throw new EngineError(503, "project_closed", "Project closed while applying settings");
+        }
+        if (handle.configStatus.appliedGeneration < target)
+          throw new EngineError(503, "config_pending", "Project settings have not been applied");
+      } finally {
+        release();
+      }
+    };
+    if (projectId !== undefined) return wait(projectId, this.#slots.get(projectId));
+    await Promise.all([...this.#slots].map(([id, slot]) => wait(id, slot)));
   }
 
   async closeAll(): Promise<void> {

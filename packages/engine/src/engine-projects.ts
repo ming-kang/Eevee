@@ -105,7 +105,7 @@ import {
   removeTrash,
   trashProjectDirectory,
 } from "./data-dir.ts";
-import { enqueueConfigMutation } from "./engine-config.ts";
+import { commitConfig } from "./engine-config.ts";
 import {
   EngineError,
   guardAsync,
@@ -434,7 +434,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       if (patch.workspaces !== undefined) {
         await assertWorkspacesReady(patch.workspaces);
       }
-      return enqueueConfigMutation(deps.mcp, async () => {
+      return commitConfig(deps, projectId, () => {
         let updated: ProjectDetail | undefined;
         try {
           updated = deps.store.updateProject(projectId, patch);
@@ -444,7 +444,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
         if (updated === undefined) {
           throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
         }
-        await deps.mcp.configApplied(projectId);
         return { project: updated };
       });
     }),

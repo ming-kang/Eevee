@@ -237,7 +237,7 @@ export async function openEngineContext(
       modelRuntime,
       mutationQueue,
       assertOpen,
-      configApplied: () => configApplied(),
+      configApplied,
     });
 
     const skills = createSkillsHandle({ ...skillsDeps, mutationQueue, assertOpen, configApplied });
@@ -248,7 +248,8 @@ export async function openEngineContext(
       layout,
       store,
       pool,
-      mcp: mcpDeps,
+      mutationQueue,
+      configApplied,
       knobs,
       models,
       skills: skillsDeps,

@@ -8,6 +8,7 @@ import {
   validateMcpServerEntry,
 } from "@eevee/mcp";
 import {
+  deepEqualJson,
   type LoginInputRequest,
   type McpLogsResponse,
   type McpServerEntryInput,
@@ -33,7 +34,7 @@ import {
   restoreMcpServerEntry,
   restoreMcpServerMap,
 } from "./config-redaction.ts";
-import { enqueueConfigMutation } from "./engine-config.ts";
+import { commitConfig, enqueueConfigMutation } from "./engine-config.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import type { EngineMcpDeps } from "./engine-mcp-deps.ts";
 import {
@@ -278,10 +279,28 @@ function getScopeLogs(deps: EngineMcpDeps, scope: McpScope, serverName: string):
   };
 }
 
-async function replaceMcpServers(
+async function commitMcpConfig<T extends McpStateResponse | ProjectMcpStateResponse>(
   deps: EngineMcpDeps,
-  servers: Record<string, unknown>,
-): Promise<McpStateResponse> {
+  scope: McpScope,
+  save: () => void,
+  read: () => T,
+): Promise<T> {
+  const { saved, servers } = await commitConfig(deps, scopeProjectId(scope), () => {
+    save();
+    return { saved: read(), servers: readMcpScope(deps, scope).servers };
+  });
+  deps.assertOpen();
+  const current = readMcpScope(deps, scope);
+  return deepEqualJson(servers, current.servers)
+    ? { ...saved, status: scopeStatus(deps, current) }
+    : saved;
+}
+
+function commitGlobalMcp(deps: EngineMcpDeps, save: () => void) {
+  return commitMcpConfig(deps, GLOBAL_MCP_SCOPE, save, () => getMcpState(deps));
+}
+
+function replaceMcpServers(deps: EngineMcpDeps, servers: Record<string, unknown>): void {
   const parsed = parseMcpConfig({ mcpServers: servers });
   if (parsed.errors.length > 0) {
     throw new EngineError(400, "invalid_mcp_config", parsed.errors.join("; "));
@@ -291,15 +310,13 @@ async function replaceMcpServers(
     deps.store.setKv(KV_MCP_SERVERS, nextServers);
     pruneOrphanProjectMcpOverrides(deps.store, nextServers);
   });
-  await deps.configApplied();
-  return getMcpState(deps);
 }
 
 function putMcpConfig(
   deps: EngineMcpDeps,
   input: PutGlobalMcpConfigRequest,
 ): Promise<McpStateResponse> {
-  return enqueueConfigMutation(deps, () =>
+  return commitGlobalMcp(deps, () =>
     replaceMcpServers(deps, restoreMcpServerMap(input.servers, getMcpServersRecord(deps.store))),
   );
 }
@@ -309,7 +326,7 @@ function upsertMcpServer(
   name: string,
   input: UpsertGlobalMcpServerRequest,
 ): Promise<McpStateResponse> {
-  return enqueueConfigMutation(deps, () => {
+  return commitGlobalMcp(deps, () => {
     const current = getMcpServersRecord(deps.store);
     const restored = restoreMcpServerEntry(
       input.config,
@@ -329,7 +346,7 @@ function patchMcpServer(
   input: PatchMcpServerRequest,
 ): Promise<McpStateResponse> {
   const patch = parseWithSchema(PatchMcpServerRequestSchema, input, "PatchMcpServerRequest");
-  return enqueueConfigMutation(deps, () => {
+  return commitGlobalMcp(deps, () => {
     const current = getMcpServersRecord(deps.store);
     const patched = applyMcpServerPatch(
       Object.hasOwn(current, name) ? current[name] : undefined,
@@ -344,7 +361,7 @@ function patchMcpServer(
 }
 
 function deleteMcpServer(deps: EngineMcpDeps, name: string): Promise<McpStateResponse> {
-  return enqueueConfigMutation(deps, () => {
+  return commitGlobalMcp(deps, () => {
     const current = { ...getMcpServersRecord(deps.store) };
     if (!Object.hasOwn(current, name)) {
       throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${name}"`);
@@ -413,24 +430,27 @@ function mutateProjectMcpServers(
   ) => Readonly<Record<string, unknown>>,
 ): Promise<ProjectMcpStateResponse> {
   deps.requireProject(projectId);
-  return enqueueConfigMutation(deps, async () => {
-    deps.requireProject(projectId);
-    deps.store.transaction(() => {
-      const globalServers = getMcpServersRecord(deps.store);
-      const current = deps.store.getProjectMcpServers(projectId) ?? {};
-      const { normalizedProjectServers } = resolveEffectiveProjectMcp(
-        globalServers,
-        buildNextServers(current, globalServers),
-        true,
-      );
-      deps.store.setProjectMcpServers(
-        projectId,
-        Object.keys(normalizedProjectServers).length === 0 ? null : normalizedProjectServers,
-      );
-    });
-    await deps.configApplied(projectId);
-    return getProjectMcpState(deps, projectId);
-  });
+  return commitMcpConfig(
+    deps,
+    projectMcpScope(projectId),
+    () => {
+      deps.requireProject(projectId);
+      deps.store.transaction(() => {
+        const globalServers = getMcpServersRecord(deps.store);
+        const current = deps.store.getProjectMcpServers(projectId) ?? {};
+        const { normalizedProjectServers } = resolveEffectiveProjectMcp(
+          globalServers,
+          buildNextServers(current, globalServers),
+          true,
+        );
+        deps.store.setProjectMcpServers(
+          projectId,
+          Object.keys(normalizedProjectServers).length === 0 ? null : normalizedProjectServers,
+        );
+      });
+    },
+    () => getProjectMcpState(deps, projectId),
+  );
 }
 
 type ScopedMcpCommon = Pick<

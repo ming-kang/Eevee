@@ -16,13 +16,13 @@ import {
   type SkillTriggerMode,
 } from "@eevee/protocol";
 import {
+  type ConfigMutationDeps,
+  commitConfig,
   effectiveSkillsPolicy,
-  enqueueConfigMutation,
   KV_SKILLS_POLICY,
   readGlobalSkillsPolicy,
 } from "./engine-config.ts";
 import { EngineError, guardAsync } from "./engine-error.ts";
-import type { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore } from "./store.ts";
 
 export type SkillsDeps = {
@@ -52,18 +52,11 @@ function applySkillsPolicyPatch(
   return next;
 }
 
-export function createSkillsHandle(
-  deps: SkillsDeps & {
-    readonly mutationQueue: KeyedSerialQueue;
-    readonly assertOpen: () => void;
-    readonly configApplied: (projectId?: string) => Promise<void>;
-  },
-): SkillsHandle {
-  const enqueuePolicy = <T>(projectId: string | undefined, fn: () => Promise<T>) =>
-    enqueueConfigMutation(deps, async () => {
-      const result = await fn();
-      await deps.configApplied(projectId);
-      return result;
+export function createSkillsHandle(deps: SkillsDeps & ConfigMutationDeps): SkillsHandle {
+  const enqueuePolicy = (projectId: string | undefined, save: () => void) =>
+    commitConfig(deps, projectId, () => {
+      save();
+      return listSkills(deps, projectId);
     });
 
   return {
@@ -87,16 +80,15 @@ export function createSkillsHandle(
 
 async function listSkills(deps: SkillsDeps, projectId?: string): Promise<SkillsListResponse> {
   const project = projectId === undefined ? undefined : deps.requireProject(projectId);
-  const { skills, diagnostics } = await discoverSkillsWithDiagnostics({
-    ...(project === undefined ? {} : { workspaces: project.workspaces }),
-    ...(deps.userHomeDir === undefined ? {} : { userHomeDir: deps.userHomeDir }),
-  });
-
   const globalPolicy = readGlobalSkillsPolicy(deps.store);
   const projectPolicy =
     projectId === undefined ? undefined : deps.store.getProjectSkillsPolicy(projectId);
   const effectivePolicy =
     projectId === undefined ? globalPolicy : effectiveSkillsPolicy(deps.store, projectId);
+  const { skills, diagnostics } = await discoverSkillsWithDiagnostics({
+    ...(project === undefined ? {} : { workspaces: project.workspaces }),
+    ...(deps.userHomeDir === undefined ? {} : { userHomeDir: deps.userHomeDir }),
+  });
 
   const entries: SkillEntry[] = skills.map((skill) => {
     const defaultMode = resolveSkillTriggerMode(skill);
@@ -136,37 +128,29 @@ async function listSkills(deps: SkillsDeps, projectId?: string): Promise<SkillsL
   };
 }
 
-async function putGlobalSkillsPolicy(
-  deps: SkillsDeps,
-  input: PutSkillsPolicyRequest,
-): Promise<SkillsListResponse> {
+function putGlobalSkillsPolicy(deps: SkillsDeps, input: PutSkillsPolicyRequest): void {
   const validated = parseWithSchema(PutSkillsPolicyRequestSchema, input, "PutSkillsPolicyRequest");
   if (validated.policy === null || Object.keys(validated.policy).length === 0) {
     deps.store.deleteKv(KV_SKILLS_POLICY);
   } else {
     deps.store.setKv(KV_SKILLS_POLICY, { ...validated.policy });
   }
-  return listSkills(deps);
 }
 
-async function putProjectSkillsPolicy(
+function putProjectSkillsPolicy(
   deps: SkillsDeps,
   projectId: string,
   input: PutSkillsPolicyRequest,
-): Promise<SkillsListResponse> {
+): void {
   deps.requireProject(projectId);
   const validated = parseWithSchema(PutSkillsPolicyRequestSchema, input, "PutSkillsPolicyRequest");
   deps.store.setProjectSkillsPolicy(
     projectId,
     validated.policy === null ? null : { ...validated.policy },
   );
-  return listSkills(deps, projectId);
 }
 
-async function patchGlobalSkillsPolicy(
-  deps: SkillsDeps,
-  input: PatchSkillsPolicyRequest,
-): Promise<SkillsListResponse> {
+function patchGlobalSkillsPolicy(deps: SkillsDeps, input: PatchSkillsPolicyRequest): void {
   const validated = parseWithSchema(
     PatchSkillsPolicyRequestSchema,
     input,
@@ -178,14 +162,13 @@ async function patchGlobalSkillsPolicy(
   } else {
     deps.store.setKv(KV_SKILLS_POLICY, next);
   }
-  return listSkills(deps);
 }
 
-async function patchProjectSkillsPolicy(
+function patchProjectSkillsPolicy(
   deps: SkillsDeps,
   projectId: string,
   input: PatchSkillsPolicyRequest,
-): Promise<SkillsListResponse> {
+): void {
   deps.requireProject(projectId);
   const validated = parseWithSchema(
     PatchSkillsPolicyRequestSchema,
@@ -195,7 +178,6 @@ async function patchProjectSkillsPolicy(
   const current = deps.store.getProjectSkillsPolicy(projectId) ?? {};
   const next = applySkillsPolicyPatch(current, validated.entries);
   deps.store.setProjectSkillsPolicy(projectId, Object.keys(next).length === 0 ? null : next);
-  return listSkills(deps, projectId);
 }
 
 export async function expandMessageSkills(

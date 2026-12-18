@@ -138,39 +138,24 @@ function normalizeEngineSettings(settings: EngineSettings): EngineSettings {
     : { ...settings, proxy: normalizeNetworkProxy(settings.proxy) };
 }
 
-async function putModelProfiles(
-  store: EngineStore,
-  doc: ModelProfilesDocument,
-  configApplied: () => Promise<void>,
-): Promise<ModelProfilesDocument> {
+function putModelProfiles(store: EngineStore, doc: ModelProfilesDocument): ModelProfilesDocument {
   const validated = parseWithSchema(ModelProfilesDocumentSchema, doc, "ModelProfilesDocument");
   store.setKv(KV_MODEL_PROFILES, validated);
-  await configApplied();
   return validated;
 }
 
-async function patchEngineSettings(
-  store: EngineStore,
-  patch: EngineSettingsPatch,
-  configApplied: () => Promise<void>,
-): Promise<EngineSettings> {
+function patchEngineSettings(store: EngineStore, patch: EngineSettingsPatch): EngineSettings {
   const validated = parseWithSchema(EngineSettingsPatchSchema, patch, "EngineSettingsPatch");
   const next = mergeEngineSettings(readEngineSettings(store), validated);
   store.setKv(KV_SETTINGS, next);
-  await configApplied();
   return next;
 }
 
-async function putEngineSettings(
-  store: EngineStore,
-  next: EngineSettings,
-  configApplied: () => Promise<void>,
-): Promise<EngineSettings> {
+function putEngineSettings(store: EngineStore, next: EngineSettings): EngineSettings {
   const validated = normalizeEngineSettings(
     parseWithSchema(EngineSettingsSchema, next, "EngineSettings"),
   );
   store.setKv(KV_SETTINGS, validated);
-  await configApplied();
   return validated;
 }
 
@@ -286,21 +271,39 @@ async function exportEngineConfig(
   };
 }
 
-type ImportConfigDeps = ExportConfigDeps & {
-  readonly modelRuntime: ModelRuntime;
+export type ConfigMutationDeps = {
   readonly mutationQueue: KeyedSerialQueue;
   readonly assertOpen: () => void;
-  readonly configApplied: () => Promise<void>;
+  readonly configApplied: (projectId?: string) => Promise<void>;
 };
 
+type ImportConfigDeps = ExportConfigDeps &
+  ConfigMutationDeps & {
+    readonly modelRuntime: ModelRuntime;
+  };
+
 export function enqueueConfigMutation<T>(
-  deps: Pick<ImportConfigDeps, "mutationQueue" | "assertOpen">,
+  deps: Pick<ConfigMutationDeps, "mutationQueue" | "assertOpen">,
   run: () => Promise<T>,
 ): Promise<T> {
   return deps.mutationQueue.enqueue("config", async () => {
     deps.assertOpen();
     return run();
   });
+}
+
+export async function commitConfig<T>(
+  deps: ConfigMutationDeps,
+  projectId: string | undefined,
+  commit: () => T,
+): Promise<Awaited<T>> {
+  const { value, applied } = await enqueueConfigMutation(deps, async () => {
+    const value = commit();
+    return { value, applied: deps.configApplied(projectId) };
+  });
+  const [result] = await Promise.all([value, applied]);
+  deps.assertOpen();
+  return result;
 }
 
 const PendingImportSchema = obj({ modelsHash: str(), config: ConfigBundleSchema });
@@ -400,14 +403,14 @@ export function createSettingsHandle(
   return {
     get: guardSync(deps.assertOpen, () => readEngineSettings(deps.store)),
     patch: guardAsync(deps.assertOpen, (patch) =>
-      enqueueConfigMutation(deps, () => patchEngineSettings(deps.store, patch, deps.configApplied)),
+      commitConfig(deps, undefined, () => patchEngineSettings(deps.store, patch)),
     ),
     put: guardAsync(deps.assertOpen, (next) =>
-      enqueueConfigMutation(deps, () => putEngineSettings(deps.store, next, deps.configApplied)),
+      commitConfig(deps, undefined, () => putEngineSettings(deps.store, next)),
     ),
     getModelProfiles: guardSync(deps.assertOpen, deps.knobs.modelProfiles),
     putModelProfiles: guardAsync(deps.assertOpen, (doc) =>
-      enqueueConfigMutation(deps, () => putModelProfiles(deps.store, doc, deps.configApplied)),
+      commitConfig(deps, undefined, () => putModelProfiles(deps.store, doc)),
     ),
     exportConfig: guardAsync(deps.assertOpen, (opts) =>
       enqueueConfigMutation(deps, () => exportEngineConfig(deps, opts)),
