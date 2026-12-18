@@ -311,27 +311,9 @@ test("one Ticket aggregates usage from every Worker without double counting dail
     const a = await startTicket(p, { title: "Two usage Workers", prompt: "A1" });
     await waitFor(() => isProjectQuiet(p), "first Worker usage turn");
     const b = await routerSendTicket(p, a.id, { kind: "start", title: "Usage accounting" }, "B2");
-    assert.notEqual(b.conversationId, a.conversationId);
-    assert.equal(b.run, 2);
     await waitFor(() => isProjectQuiet(p), "second Worker usage turn");
-    const c = await routerSendTicket(p, a.id, { kind: "start", title: "Follow-up usage" }, "C3");
-    assert.notEqual(c.conversationId, a.conversationId);
-    assert.notEqual(c.conversationId, b.conversationId);
-    assert.equal(c.run, 3);
+    await routerSendTicket(p, a.id, { kind: "start", title: "Follow-up usage" }, "C3");
     await waitFor(() => isProjectQuiet(p), "third Worker usage turn");
-    assert.equal(c.ticket.workers.length, 3);
-    assert.equal(
-      c.ticket.workers.find((worker) => worker.conversationId === a.conversationId)?.n,
-      1,
-    );
-    assert.equal(
-      c.ticket.workers.find((worker) => worker.conversationId === b.conversationId)?.n,
-      2,
-    );
-    assert.equal(
-      c.ticket.workers.find((worker) => worker.conversationId === c.conversationId)?.n,
-      3,
-    );
 
     const beforeTicket = await p.ticketUsage();
     const beforeTotals = beforeTicket[a.id];

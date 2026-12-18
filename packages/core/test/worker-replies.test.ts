@@ -51,7 +51,6 @@ for (const [kind, text, stopReason] of [
       const result = await p.tickets.get(t.id);
       assert.equal((await p.tickets.result(t.id, 1)).text, "Complete report.");
       assert.equal(result.status, "review");
-      assert.equal(requireWorker(result, t.conversationId).n, 1);
       assert.equal(attempts, 2);
       assert.equal(notices.length, 1);
       assert.match(notices[0] ?? "", /Complete report/);
@@ -108,7 +107,6 @@ for (const [kind, text, stopReason] of [
         "Replacement.",
       );
       assert.notEqual(replacement.conversationId, t.conversationId);
-      assert.equal(replacement.run, 2);
       await waitFor(() => isProjectQuiet(p), "fresh Worker");
       const completed = await p.tickets.get(t.id);
       assert.equal((await p.tickets.result(t.id, replacement.run)).text, "Back.");

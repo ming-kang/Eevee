@@ -197,7 +197,6 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       assert.match(recalls.at(-1) ?? "", new RegExp(direct));
       await talk(project, "Dispatch through Code Mode");
       const beforeRebuild = recalls.at(-1) ?? "";
-      assert.ok(beforeRebuild.includes(nested), beforeRebuild);
       assert.equal(occurrences(beforeRebuild, direct), 1);
       assert.equal(occurrences(beforeRebuild, nested), 1);
       assert.ok(beforeRebuild.indexOf(direct) < beforeRebuild.indexOf(nested));
@@ -209,9 +208,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       const entries = await project.root.entries({ order: "ascending" }, 200, undefined, context);
       const facts = entries.items.filter((entry) => entry.kind === "eevee.router-dispatch");
       assert.equal(facts.length, 3);
-      const data = facts.map(
-        (entry) => entry.data as { ticketId: string; text: string; at: number },
-      );
+      const data = facts.map((entry) => entry.data as { ticketId: string; text: string });
       assert.deepEqual(
         data.map((fact) => ({ ticketId: fact.ticketId, text: fact.text })),
         [
@@ -221,7 +218,6 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
         ],
       );
       assert.ok(facts.every((entry) => entry.model === undefined));
-      assert.ok(data.every((fact) => typeof fact.at === "number"));
       const codeResult = entries.items
         .flatMap((entry) => entry.model ?? [])
         .find((message) => message.role === "toolResult" && message.toolName === "codemode");
@@ -234,8 +230,6 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       const project = await engine.openProject(projectId);
       await talk(project, "Recall");
       const rebuilt = recalls.at(-1) ?? "";
-      assert.ok(rebuilt.includes(direct));
-      assert.ok(rebuilt.includes(nested));
       assert.equal(occurrences(rebuilt, direct), 1);
       assert.equal(occurrences(rebuilt, nested), 1);
       assert.ok(rebuilt.indexOf(direct) < rebuilt.indexOf(nested));

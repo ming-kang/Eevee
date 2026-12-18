@@ -26,7 +26,7 @@ export const ROUTER_EXTENSIONS = [
   AGENT_EXTENSIONS.cachedCompaction,
   ROUTER_EXTENSION,
 ] as const;
-export const WORKER_EXTENSIONS = [
+const WORKER_EXTENSIONS = [
   ...SHARED_EXTENSIONS,
   AGENT_EXTENSIONS.cachedCompaction,
   WORKER_EXTENSION,

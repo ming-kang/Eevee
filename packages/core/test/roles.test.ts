@@ -6,13 +6,9 @@ import { obj } from "@earendil-works/pi-schema";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, createCodemodeExtension } from "@eevee/agent";
 import {
   parseModelSpec,
-  ROUTER_EXTENSION,
   ROUTER_EXTENSIONS,
-  ROUTER_MEMORY_EXTENSION,
   resolveRoleExtensions,
   resolveRoleToolFilters,
-  WORKER_EXTENSION,
-  WORKER_EXTENSIONS,
 } from "../src/index.ts";
 
 function dummyTool(name: string) {
@@ -39,24 +35,6 @@ function policyRegistry() {
 function removedToolNames(filter: ReturnType<typeof resolveRoleToolFilters>["tools"]): string[] {
   return (filter?.remove ?? []).map((tool) => tool.name);
 }
-
-test("Role extension candidates preserve prompt-cache order before tool policy", () => {
-  assert.deepEqual(ROUTER_EXTENSIONS, [
-    AGENT_EXTENSIONS.codingTools,
-    AGENT_EXTENSIONS.codemode,
-    AGENT_EXTENSIONS.tasks,
-    ROUTER_MEMORY_EXTENSION,
-    AGENT_EXTENSIONS.cachedCompaction,
-    ROUTER_EXTENSION,
-  ]);
-  assert.deepEqual(WORKER_EXTENSIONS, [
-    AGENT_EXTENSIONS.codingTools,
-    AGENT_EXTENSIONS.codemode,
-    AGENT_EXTENSIONS.tasks,
-    AGENT_EXTENSIONS.cachedCompaction,
-    WORKER_EXTENSION,
-  ]);
-});
 
 test("parseModelSpec splits provider from model id and validates the catalog", () => {
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });

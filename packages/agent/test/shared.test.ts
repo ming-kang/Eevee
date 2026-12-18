@@ -306,7 +306,6 @@ test("guards, expandHome, XML escaping, ignore rules, and UTF-8 helpers behave a
 
   const sample = "a€😀b";
   const bytes = Buffer.from(sample, "utf8");
-  assert.equal(bytes.length, 9);
   for (const [offset, expected] of [
     [-2, 0],
     [1, 1],

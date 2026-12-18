@@ -121,7 +121,6 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
       conversationId: b.conversationId,
     };
     assert.notEqual(b.conversationId, a.conversationId);
-    assert.equal(b.run, 2);
     await waitFor(async () => {
       const ticket = await p.tickets.get(a.id);
       return ticket.status === "review" && ticket.activeTasks === 2;

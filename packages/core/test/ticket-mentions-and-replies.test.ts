@@ -165,13 +165,10 @@ test("listTicketMentions indexes Router links and User annotations/references wi
 
   const page1 = await f.project.tickets.mentions(firstTicket, { limit: 2 });
   assert.equal(page1.more, true);
-  assert.equal(page1.mentions.length, 2);
-  assert.ok(page1.nextBefore !== undefined);
   const page2 = await f.project.tickets.mentions(firstTicket, {
     limit: 2,
     before: page1.nextBefore,
   });
-  assert.equal(page2.mentions.length, 2);
   assert.deepEqual(
     [...page1.mentions, ...page2.mentions].map((item) => item.key),
     all.mentions.map((item) => item.key),

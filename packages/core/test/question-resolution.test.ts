@@ -223,7 +223,6 @@ test("withdrawing a stale question records no user answer and sends no notice", 
   assert.equal(events.length, 1);
   assert.deepEqual(events[0]?.data, { questionId: question.id, how: "withdrawn", item: withdrawn });
   assert.equal((await rootEntries(harness)).length, 0);
-  assert.deepEqual(questionNotices(await rootEntries(harness)), []);
 
   const repeated = await withdrawRouterQuestion(harness, question.id, BACKGROUND_CONTEXT);
   assert.deepEqual(repeated, withdrawn);

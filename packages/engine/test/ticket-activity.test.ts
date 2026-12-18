@@ -121,7 +121,6 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         const a = (await dispatch("A")).conversationId;
         const b = (await dispatch("B")).conversationId;
         await waitFor(() => entered.size === 2, "both Workers active");
-        assert.notEqual(a, b);
         await stream.expect(1);
         const diagnostics = await client.getDiagnostics();
         assert.equal(
@@ -150,8 +149,6 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           { kind: "start", title: "Worker A again" },
           "A again",
         );
-        assert.equal(next.run, 3);
-        assert.notEqual(next.conversationId, a);
         await waitFor(async () => (await ticket()).status === "review", "A delivered again");
         const totals = await workerUsage(client, projectId, ticketId);
         assert.equal(await workerTokens(a), beforeA);

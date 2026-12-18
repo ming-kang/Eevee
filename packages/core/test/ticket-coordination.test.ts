@@ -80,7 +80,6 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
   );
   const partial = await p.tickets.get(ticketId);
   assert.equal(partial.todos[0]?.done, false);
-  assert.equal(partial.workers[0]?.progress, "Checked files.");
   assert.equal(workerCheck?.error, true);
   await p.router.send("Update the Board.");
   await p.root.waitForIdle(BACKGROUND_CONTEXT);

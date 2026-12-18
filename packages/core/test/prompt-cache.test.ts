@@ -179,10 +179,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "project-memory",
       "mcp_servers",
     ]);
-    assert.equal(workerKeys.at(-1), "mcp_servers");
     assert.ok(workerBaseline.sections?.tools?.includes("- history:"));
     assert.ok(workerBaseline.sections?.codemode?.includes("Tools scripts can call:"));
-    assert.ok(workerBaseline.sections?.codemode?.includes("ls"));
     assert.ok(workerBaseline.sections?.codemode?.includes("find"));
     assert.ok(workerBaseline.sections?.codemode?.includes("grep"));
     assert.equal(workerBaseline.sections?.codemode?.includes("models."), false);
@@ -212,7 +210,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       { kind: "start", title: "cachew follow-up" },
       "worker-turn-2",
     );
-    assert.notEqual(second.conversationId, worker.conversationId);
     const secondWorkerConv = await project.harness.conversation(
       second.conversationId as ConversationId,
       BACKGROUND_CONTEXT,

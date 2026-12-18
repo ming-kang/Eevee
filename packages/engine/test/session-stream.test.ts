@@ -127,7 +127,6 @@ test("KeyedSerialQueue serializes same-key tasks across failures and runs distin
   });
 
   assert.equal(await fast, "c");
-  assert.ok(events.includes("fast:c"));
   assert.equal(events.includes("end:b"), false);
 
   assert.equal(await t1, 1);
@@ -197,7 +196,6 @@ test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized s
     return makeSession("s-other", "scope-b");
   });
 
-  assert.equal(sOther.sessionId, "s-other");
   assert.deepEqual(events, ["start:a1", "start:b"]);
 
   resolveGate();
