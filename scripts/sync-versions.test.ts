@@ -56,7 +56,6 @@ test("syncVersions rewrites stale internal pins and leaves synced and external d
   withFixture(baseFixture, (root) => {
     const result = syncVersions(root);
     assert.equal(result.version, "0.1.0");
-    assert.equal(result.updates.length, 2);
     assert.deepEqual(
       result.updates.map((update) => [update.dependency, update.from, update.section]),
       [
@@ -73,10 +72,8 @@ test("syncVersions rewrites stale internal pins and leaves synced and external d
 
 test("syncVersions is idempotent: a second run reports no updates", () => {
   withFixture(baseFixture, (root) => {
-    assert.equal(syncVersions(root).updates.length, 2);
-    const second = syncVersions(root);
-    assert.equal(second.version, "0.1.0");
-    assert.deepEqual(second.updates, []);
+    syncVersions(root);
+    assert.deepEqual(syncVersions(root).updates, []);
   });
 });
 

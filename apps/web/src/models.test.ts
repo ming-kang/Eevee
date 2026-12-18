@@ -10,7 +10,6 @@ import {
 } from "./model-picker-core.ts";
 import {
   BUILTIN_MODEL_PROFILES,
-  isBuiltinProfileId,
   replaceCustomModelProfiles,
   splitModelProfiles,
   updateBuiltinProfileModel,
@@ -117,12 +116,7 @@ const preciseModel: ModelChoice = {
   thinkingLevel: "high",
 };
 const customModel: ModelChoice = { provider: "openai", modelId: "o4-mini" };
-test("built-in profiles keep canonical order/ids and splitModelProfiles isolates customs", () => {
-  assert.deepEqual(
-    BUILTIN_MODEL_PROFILES.map(({ id }) => id),
-    ["Quick", "Balanced", "Precise"],
-  );
-  for (const id of ["Quick", "Balanced", "Precise"]) assert.equal(isBuiltinProfileId(id), true);
+test("splitModelProfiles keeps canonical built-in order and descriptions and isolates customs", () => {
   const { builtins, custom } = splitModelProfiles([
     { id: "Precise", description: "stale text", model: preciseModel },
     { id: "Research", description: "Long context research", model: customModel },

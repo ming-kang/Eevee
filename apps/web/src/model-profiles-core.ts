@@ -28,7 +28,7 @@ const BUILTIN_PROFILE_ID_SET: ReadonlySet<string> = new Set(
   BUILTIN_MODEL_PROFILES.map((profile) => profile.id),
 );
 
-export function isBuiltinProfileId(id: string): id is BuiltinProfileId {
+function isBuiltinProfileId(id: string): id is BuiltinProfileId {
   return BUILTIN_PROFILE_ID_SET.has(id);
 }
 

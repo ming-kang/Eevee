@@ -14,7 +14,7 @@ test("createTestEnvironment redirects home and temp variables to the isolated ho
   assert.equal(env.XDG_CONFIG_HOME, join(home, ".config"));
 });
 
-test("createTestEnvironment strips EEVEE_HOME, credentials, and proxy variables", () => {
+test("createTestEnvironment strips EEVEE_HOME, credentials, and proxy variables but keeps unrelated ones", () => {
   const env = createTestEnvironment(
     {
       EEVEE_HOME: "/real/.eevee",
@@ -24,6 +24,7 @@ test("createTestEnvironment strips EEVEE_HOME, credentials, and proxy variables"
       HTTP_PROXY: "http://127.0.0.1:7890",
       https_proxy: "http://127.0.0.1:7890",
       PATH: "/usr/bin",
+      SYSTEMROOT: "C:\\Windows",
     },
     home,
   );
@@ -33,11 +34,6 @@ test("createTestEnvironment strips EEVEE_HOME, credentials, and proxy variables"
   assert.equal(env.AWS_ACCESS_KEY_ID, undefined);
   assert.equal(env.HTTP_PROXY, undefined);
   assert.equal(env.https_proxy, undefined);
-  assert.equal(env.PATH, "/usr/bin");
-});
-
-test("createTestEnvironment preserves unrelated variables", () => {
-  const env = createTestEnvironment({ PATH: "/usr/bin", SYSTEMROOT: "C:\\Windows" }, home);
   assert.equal(env.PATH, "/usr/bin");
   assert.equal(env.SYSTEMROOT, "C:\\Windows");
 });

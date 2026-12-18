@@ -36,7 +36,6 @@ test("effective widths preserve measured defaults, trim inspector first, and hon
   assert.equal(trimmed.nav, 400);
   assert.equal(trimmed.inspector, 361);
   assert.equal(trimmed.inspectorMax, 361);
-  assert.equal(prefs.viewportWidth - trimmed.nav - trimmed.inspector, 440);
   assert.equal(resolveEffectivePanelWidths({ ...prefs, viewportWidth: 1600 }).inspector, 640);
 });
 
@@ -89,7 +88,7 @@ const quickOpenItems: QuickOpenCandidate[] = [
   { kind: "today", name: "2026-12-10" },
 ];
 
-test("quick open preserves order on blank and ranks exact/prefix/path matches", () => {
+test("quick open ranks an exact name match before path matches", () => {
   assert.deepEqual(
     filterQuickOpen(quickOpenItems, "app.tsx").map((i) => i.name),
     ["app.tsx", "documents.tsx"],

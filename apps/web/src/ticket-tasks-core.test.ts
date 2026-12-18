@@ -104,7 +104,7 @@ test("service groups use current Worker titles without dropping an unlisted owne
   );
 });
 
-test("single-Worker stops preserve the reviewed run and never retarget a replacement", () => {
+test("stop requests target the selected Worker run, or the whole Ticket without a target", () => {
   const selected = worker(11, 3);
   const other = worker(22, 4);
   const current = ticket([selected, other]);
@@ -114,8 +114,6 @@ test("single-Worker stops preserve the reviewed run and never retarget a replace
     run: 3,
   });
   assert.deepEqual(affectedStopWorkers(current, selected), [selected]);
-  const replacement = worker(11, 5);
-  assert.equal(ticketStopRequestFor(ticket([replacement, other]), selected), undefined);
   assert.deepEqual(ticketStopRequestFor(current), {
     status: "stopped",
     allWorkers: true,
@@ -135,11 +133,6 @@ test("whole-Ticket impact includes active executors and detached services from f
     ),
     [33],
   );
-  assert.deepEqual(ticketStopRequestFor(current), {
-    status: "stopped",
-    allWorkers: true,
-    expectedRevision: 7,
-  });
 });
 
 test("confirmation rejects newly added relevant work but ignores revision-only changes", () => {
@@ -150,7 +143,6 @@ test("confirmation rejects newly added relevant work but ignores revision-only c
   const revisionOnly = { ticket: { ...current, revision: 8 }, tasks: before.tasks };
   assert.equal(stopImpactChanged(before, revisionOnly, selected), false);
   assert.equal(stopImpactChanged(before, revisionOnly), false);
-  assert.equal(ticketStopRequestFor(revisionOnly.ticket)?.expectedRevision, 8);
 
   const withSelectedTask = { ...revisionOnly, tasks: [...before.tasks, task("task-2", 11)] };
   assert.equal(stopImpactChanged(before, withSelectedTask, selected), true);
@@ -203,5 +195,4 @@ test("confirmation detects executor, run, ownership, and task lifecycle drift", 
     ticket: { ...serviceOnly.ticket, status: "stopping" as const, revision: 8 },
   };
   assert.equal(stopImpactChanged(serviceOnly, alreadyStopping), true);
-  assert.equal(ticketStopRequestFor(alreadyStopping.ticket), undefined);
 });

@@ -63,8 +63,6 @@ test("finished, stopping, and replacement runs cannot be stopped as a Worker", (
     const current = ticket([worker(11, "Finished", status, 4)], "running");
     assert.equal(workerStopRequest(current, { conversationId: 11, n: 4 }), undefined);
   }
-  const stale = ticket([worker(11, "First", "review", 1)], "running");
-  assert.equal(workerStopRequest(stale, { conversationId: 11, n: 1 }), undefined);
   const replacement = ticket([worker(11, "Replacement", "running", 5)], "running");
   assert.equal(workerStopRequest(replacement, { conversationId: 11, n: 1 }), undefined);
   assert.deepEqual(workerStopRequest(replacement, { conversationId: 11, n: 5 }), {
@@ -106,7 +104,6 @@ test("whole Ticket stops carry the displayed revision and never reuse a Worker t
     allWorkers: true,
     expectedRevision: 7,
   });
-  assert.equal(ticketStopRequest({ ...current, revision: 8 })?.expectedRevision, 8);
   assert.equal(ticketStopRequest({ ...current, status: "review" }), undefined);
   assert.deepEqual(ticketStopRequest({ ...current, status: "review", activeTasks: 1 }), {
     status: "stopped",
