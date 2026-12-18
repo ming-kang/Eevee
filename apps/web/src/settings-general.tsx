@@ -337,6 +337,14 @@ function DiagnosticsRows() {
               <dd className="min-w-0 wrap-anywhere tabular-nums">{value}</dd>
             </div>
           ))}
+          {activeProjects.map(({ id, title, configStatus }) =>
+            configStatus && configStatus.desiredGeneration !== configStatus.appliedGeneration ? (
+              <div key={id} className="contents">
+                <dt className="text-muted">{title}</dt>
+                <dd>{configStatus.failed ? t("Saved, not applied") : t("Applying settings…")}</dd>
+              </div>
+            ) : null,
+          )}
         </dl>
       )}
     </div>

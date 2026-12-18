@@ -598,6 +598,8 @@ export const zhCN = {
   Uptime: "运行时长",
   "{count} min": "{count} 分钟",
   "Active projects": "已打开项目",
+  "Saved, not applied": "已保存，未生效",
+  "Applying settings…": "正在应用设置…",
   "{count} of {total} connected": "{count} / {total} 已连接",
   Usage: "用量",
   "Select project": "选择项目",

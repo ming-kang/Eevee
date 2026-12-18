@@ -109,6 +109,13 @@ const ProjectDiagnosticSchema = obj({
   id: str({ minLength: 1 }),
   title: str({ minLength: 1 }),
   state: oneOf(["active", "not_open"]),
+  configStatus: opt(
+    obj({
+      desiredGeneration: int({ minimum: 0 }),
+      appliedGeneration: int({ minimum: 0 }),
+      failed: bool(),
+    }),
+  ),
   runningTickets: opt(int({ minimum: 0 })),
   totalTickets: opt(int({ minimum: 0 })),
   pendingQuestions: opt(int({ minimum: 0 })),

@@ -743,3 +743,41 @@ test("process network proxy routes fetch and child env through the proxy, then r
     proxyServer.close();
   }
 });
+
+test("transient project config apply failure retries and converges without another mutation", async () => {
+  await withTestEngine(
+    async ({ engine, client, dir }) => {
+      const { id } = await engine.projects.create({ workspaces: [dir] });
+      const handle = await engine.openProject(id);
+      const status = async () =>
+        (await client.getDiagnostics()).projects.find((p) => p.id === id)?.configStatus;
+      const nextRouter = { provider: "faux", modelId: "faux-2" };
+
+      const configure = handle.root.configure.bind(handle.root);
+      handle.root.configure = async (change, context) => {
+        if (change.model?.modelId === nextRouter.modelId)
+          throw new Error("transient configure failure");
+        return configure(change, context);
+      };
+
+      await assert.rejects(
+        engine.settings.put({ models: { router: nextRouter } }),
+        /transient configure failure/,
+      );
+      assert.deepEqual(engine.settings.get().models?.router, nextRouter);
+      assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).model?.modelId, MODEL_ID);
+      const pending = await status();
+      assert.ok(pending?.failed && pending.desiredGeneration > pending.appliedGeneration);
+
+      handle.root.configure = configure;
+      await waitFor(
+        () => handle.configStatus.appliedGeneration === pending.desiredGeneration,
+        "saved router config applied without a second write",
+        2_000,
+      );
+      assert.deepEqual((await handle.root.agent(BACKGROUND_CONTEXT)).model, nextRouter);
+      assert.equal((await status())?.failed, false);
+    },
+    { modelIds: [MODEL_ID, "faux-2"], userHomeDir: null },
+  );
+});

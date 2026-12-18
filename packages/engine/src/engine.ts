@@ -152,6 +152,7 @@ export class Engine {
           id: project.id,
           title: project.title,
           state: handle === undefined ? "not_open" : "active",
+          ...(handle && { configStatus: handle.configStatus }),
           ...(state === undefined ? {} : summarizeDiagnosticCounts(state)),
         };
       }),

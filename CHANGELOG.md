@@ -10,6 +10,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Configuration imports reject backups that still contain the retired `workerKeepRecentRatio` setting. Remove the field before importing a v0.0.4 backup.
 - Configuration imports preserve the previous model file if saving settings fails. After an interruption, the Engine finishes saving the settings on startup only if `models.json` still matches the import. If an open project cannot apply saved settings, the import reports the error without undoing the save.
 - A crashed Engine no longer blocks immediate edits to model and sign-in files. Long-running updates keep their lock while the process is alive.
+- Open projects retry failed settings updates automatically. Settings → Diagnostics shows projects whose saved changes have not taken effect.
 - **Breaking:** Project snapshots return recent rows and totals instead of all history. Follow `history` cursors with `GET /projects/:projectId/history`. For rows marked `partial`, read the Ticket or question by ID to get the complete content.
 - **Breaking:** Projects use permanent IDs independent of their titles. Recreating a project cannot reconnect an old tab or reuse its draft. Start with a new `EEVEE_HOME`; older databases are refused without modifying them.
 - Settings → Providers saves new custom providers and their models together, keeping API keys in `auth.json` instead of `models.json`. Removing a custom provider also clears its saved credentials. Reverting a built-in provider's overrides keeps its login.
