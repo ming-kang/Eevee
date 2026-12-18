@@ -4,7 +4,6 @@ import type { Usage } from "@earendil-works/pi-ai";
 import {
   type ConversationId,
   type Cursor,
-  type DocumentReader,
   type EntryId,
   type Harness,
   ReadOnlySession,
@@ -21,6 +20,7 @@ import {
   DailyUsageDoc,
   type DailyUsageState,
   DreamerUsageDoc,
+  WorkerRunDoc,
 } from "./docs.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 
@@ -42,7 +42,6 @@ type DailyUsageScan = {
   readonly deltas: readonly ConversationUsageDelta[];
 };
 
-type DailyUsageReader = DocumentReader & Pick<Harness, "conversation">;
 type DailyUsageWriter = Pick<Harness, "commit">;
 
 const DAILY_ENTRY_PAGE_LIMIT = 500;
@@ -167,25 +166,38 @@ function formatDailyUsageBuckets(
     }));
 }
 
+async function workerConversationIds(
+  harness: Harness,
+  context: Context,
+): Promise<ConversationId[]> {
+  const ids: ConversationId[] = [];
+  let cursor: Cursor | undefined;
+  do {
+    const page = await harness.commit((tx) => tx.scanConversations({}, 128, cursor), context);
+    const workers = await Promise.all(
+      page.items.map(async ({ id }) =>
+        (await harness.snapshot(WorkerRunDoc, id, context)) ? id : undefined,
+      ),
+    );
+    for (const id of workers) if (id !== undefined) ids.push(id);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return ids;
+}
+
 async function scanDailyUsageDeltas(
-  reader: DailyUsageReader,
+  reader: Harness,
   routerConversationId: ConversationId,
   context: Context,
 ): Promise<DailyUsageScan> {
-  const [snapshot, tickets] = await Promise.all([
+  const [snapshot, workers] = await Promise.all([
     reader.snapshot(DailyUsageDoc, context),
-    listStoredTickets(reader, context),
+    workerConversationIds(reader, context),
   ]);
-  const convIds = new Set<ConversationId>([routerConversationId]);
-  for (const ticket of tickets) {
-    for (const worker of ticket.workers) {
-      convIds.add(worker.conversationId as ConversationId);
-    }
-  }
-
+  const convIds = [routerConversationId, ...workers];
   const initialCursors = snapshot?.cursors ?? {};
   const scannedDeltas = await Promise.all(
-    [...convIds].map(async (convId): Promise<ConversationUsageDelta | undefined> => {
+    convIds.map(async (convId): Promise<ConversationUsageDelta | undefined> => {
       const conv = await reader.conversation(convId, context);
       if (!conv) return undefined;
       const convKey = String(convId);
@@ -389,14 +401,8 @@ export async function projectUsage(
   const [total, router, workers, compactionUsage, dreamerUsage] = await Promise.all([
     harness.usage(context),
     harness.snapshot(UsageDoc, routerConversationId, context),
-    listStoredTickets(harness, context).then((tickets) =>
-      Promise.all(
-        tickets.flatMap((ticket) =>
-          ticket.workers.map((worker) =>
-            harness.snapshot(UsageDoc, worker.conversationId as ConversationId, context),
-          ),
-        ),
-      ),
+    workerConversationIds(harness, context).then((ids) =>
+      Promise.all(ids.map((id) => harness.snapshot(UsageDoc, id, context))),
     ),
     harness.snapshot(CompactionUsageDoc, context),
     harness.snapshot(DreamerUsageDoc, context),

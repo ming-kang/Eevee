@@ -381,3 +381,62 @@ test("one Ticket aggregates usage from every Worker without double counting dail
     await fixture.close();
   }
 });
+
+test("deleting a Ticket before reading usage retains each Worker's UTC day and cost", async () => {
+  const fixture = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
+  try {
+    const p = fixture.project;
+    await p.harness.commit(async (tx) => {
+      for (let i = 0; i < 128; i++)
+        await tx.createConversation({ ownership: { kind: "ownerless" } });
+    }, BACKGROUND_CONTEXT);
+    const first = await startTicket(p, { title: "Deleted Ticket", prompt: "W1" });
+    const second = await routerSendTicket(p, first.id, { kind: "start", title: "Worker 2" }, "W2");
+    await p.harness.commit(async (tx) => {
+      for (const [worker, day, input] of [
+        [first, 10, 200],
+        [second, 11, 400],
+      ] as const) {
+        const id = worker.conversationId as ConversationId;
+        const cost = input / 100;
+        const usage = {
+          input,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: input,
+          cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+        };
+        (await tx.doc(UsageDoc, id)).models["faux/faux-1"] = usage;
+        await tx.appendEntry(AssistantEntry, id, {
+          model: [
+            { ...fauxAssistantMessage("work", { timestamp: Date.UTC(2026, 3, day) }), usage },
+          ],
+        });
+      }
+    }, BACKGROUND_CONTEXT);
+    await p.router.work.update(first.id, { status: "stopped", allWorkers: true });
+    assert.equal(await p.harness.snapshot(DailyUsageDoc, BACKGROUND_CONTEXT), undefined);
+    await p.tickets.delete(first.id);
+    const [daily, other, report] = await Promise.all([
+      p.dailyUsage(),
+      p.dailyUsage(),
+      p.usageReport(),
+    ]);
+    assert.deepEqual(other, daily);
+    assert.deepEqual(report.byRole.worker, { totalTokens: 600, cost: 6 });
+    assert.deepEqual(
+      daily.map(({ date, totalTokens, cost }) => [date, totalTokens, cost]),
+      [
+        ["2026-04-10", 200, 2],
+        ["2026-04-11", 400, 4],
+      ],
+    );
+    assert.deepEqual(await p.ticketUsage(), {});
+    const restarted = await fixture.restart();
+    assert.deepEqual(await restarted.dailyUsage(), daily);
+    assert.deepEqual(await restarted.usageReport(), report);
+  } finally {
+    await fixture.close();
+  }
+});

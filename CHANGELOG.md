@@ -44,6 +44,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, the old `/memory/*` recall endpoints and the `memory.updated` event. The Router's `memory` tool now uses `search` and `read` instead of the binary tree. Saved conversations and user-maintained project memory are unchanged.
 
 ### Fixed
+- Deleting a Ticket no longer removes its Workers’ usage from project history or changes daily totals based on when you opened Usage.
 - Temporary failures saving Board summaries no longer interrupt live project updates. Summaries catch up automatically when storage recovers.
 - Moving a Today note to another day now checks its parent and position on the destination page and keeps its children attached.
 - Stopping a Ticket or receiving a failed report no longer triggers a delivery notification.

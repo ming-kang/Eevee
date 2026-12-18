@@ -318,3 +318,54 @@ test("failed activity writes never interrupt SSE and retry the latest summary wi
     { userHomeDir: null, onPumpError: (_, error) => errors.push(error) },
   );
 });
+
+test("Worker usage survives deletion and restart whether or not daily usage was read", async () => {
+  await withTempDir(async (dir) => {
+    const options = { dir, userHomeDir: null, responseFactory: () => fauxAssistantMessage("Done") };
+    const saved = await withTestEngine(async ({ client, engine }) => {
+      const projects = [];
+      for (const warm of [false, true]) {
+        const { id } = await engine.projects.create({ workspaces: [dir] });
+        const work = await createRouterWork(engine, id);
+        const ticket = await work.create({ title: "Work" });
+        await work.send(ticket.id, { kind: "start", title: "Worker" }, "Run delegation");
+        await waitFor(async () => {
+          await work.handle.settled();
+          const outbox = await work.handle.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);
+          const router = await work.handle.harness.snapshot(
+            UsageDoc,
+            work.handle.root.id,
+            BACKGROUND_CONTEXT,
+          );
+          return (
+            !work.handle.busy &&
+            !outbox?.pending.length &&
+            Object.keys(router?.models ?? {}).length > 0
+          );
+        }, "Router processed Worker report");
+        const before = await work.handle.usageReport();
+        assert.ok(before.byRole.worker.totalTokens > 0);
+        if (warm) await client.getProjectDailyUsage(id);
+        await client.deleteTicket(id, ticket.id);
+        projects.push({ id, before });
+      }
+      return projects;
+    }, options);
+    await withTestEngine(async ({ client }) => {
+      for (const { id, before } of saved) {
+        const [report, days] = await Promise.all([
+          client.getProjectUsage(id),
+          client.getProjectDailyUsage(id),
+        ]);
+        assert.deepEqual(report.byRole, before.byRole);
+        assert.deepEqual(report.usage, before.usage);
+        assert.deepEqual(days.daily, report.daily);
+        assert.equal(
+          days.daily.reduce((n, day) => n + day.totalTokens, 0),
+          before.byRole.worker.totalTokens + before.byRole.router.totalTokens,
+        );
+        assert.deepEqual((await client.getProjectTicketUsage(id)).tickets, {});
+      }
+    }, options);
+  });
+});
