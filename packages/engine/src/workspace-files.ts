@@ -1,7 +1,13 @@
 import type { Stats } from "node:fs";
 import { access, constants, lstat, opendir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { createIgnoreRule, errorCode, type IgnoreRule, isIgnoredByRules } from "@eevee/agent";
+import {
+  createIgnoreRule,
+  errorCode,
+  errorMessage,
+  type IgnoreRule,
+  isIgnoredByRules,
+} from "@eevee/agent";
 import { type WorkspaceFileRef, workspacePathCandidates } from "@eevee/core";
 import type { ProjectFileTreeResponse, WorkspaceFile } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
@@ -115,7 +121,7 @@ export function isContainedIn(root: string, candidate: string): boolean {
 function workspaceUnreadableError(targetPath: string, error: unknown): EngineError {
   const code = errorCode(error);
   const status = code === "EACCES" || code === "EPERM" ? 403 : 422;
-  const detail = error instanceof Error ? error.message : String(error);
+  const detail = errorMessage(error);
   return new EngineError(
     status,
     "workspace_unreadable",

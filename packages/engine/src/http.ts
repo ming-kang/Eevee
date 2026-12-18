@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { errorMessage } from "@eevee/agent";
 import { logOperation } from "@eevee/core";
 import { API_PREFIX } from "@eevee/protocol";
 import { createDirectoryPicker, type DirectoryPicker } from "./directory-picker.ts";
@@ -104,7 +105,7 @@ export async function startEngineHttpServer(
       sendApiError(res, 400, {
         code: "invalid_url",
         message: "Malformed request URL",
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       });
       return;
     }
@@ -134,7 +135,7 @@ export async function startEngineHttpServer(
         }
         sendApiError(res, 500, {
           code: "internal_error",
-          message: error instanceof Error ? error.message : String(error),
+          message: errorMessage(error),
         });
       }
       return;
@@ -150,7 +151,7 @@ export async function startEngineHttpServer(
       sendApiError(res, 400, {
         code: "invalid_url",
         message: "Malformed request URL",
-        detail: error instanceof Error ? error.message : String(error),
+        detail: errorMessage(error),
       });
       return;
     }
@@ -206,7 +207,7 @@ export async function startEngineHttpServer(
       logOperation("http.unhandled_error", { ...(route === undefined ? {} : { route }) });
       sendApiError(res, 500, {
         code: "internal_error",
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
       });
     }
   }

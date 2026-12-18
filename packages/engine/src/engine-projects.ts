@@ -14,6 +14,7 @@ import type {
 import {
   canonicalJson,
   discoverPromptTemplates,
+  errorMessage,
   expandPromptTemplate,
   type TaskStream,
 } from "@eevee/agent";
@@ -323,11 +324,7 @@ function validateTaskReadOptions(options?: OutputReadOptions): void {
   try {
     validateProtocolTaskReadOptions(options);
   } catch (error) {
-    throw new EngineError(
-      400,
-      "invalid_query",
-      error instanceof Error ? error.message : String(error),
-    );
+    throw new EngineError(400, "invalid_query", errorMessage(error));
   }
 }
 

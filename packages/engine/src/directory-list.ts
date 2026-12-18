@@ -1,6 +1,7 @@
 import { mkdir, opendir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { errorCode } from "@eevee/agent";
 import type {
   CreateDirectoryRequest,
   DirectoryEntry,
@@ -121,7 +122,7 @@ export async function createDirectory({
   try {
     await mkdir(path);
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST") {
+    if (errorCode(error) === "EEXIST") {
       throw new EngineError(409, "directory_exists", "A file or folder already has this name.");
     }
     throw new EngineError(

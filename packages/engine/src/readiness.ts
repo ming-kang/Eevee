@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { access, opendir, stat } from "node:fs/promises";
 import type { Models } from "@earendil-works/pi-ai";
-import { errorCode } from "@eevee/agent";
+import { errorCode, errorMessage } from "@eevee/agent";
 import { type AssertReadyFn, ProjectError } from "@eevee/core";
 import type { ModelChoice, ReadinessArea, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
 import type { EngineKnobs } from "./engine-config.ts";
@@ -33,7 +33,7 @@ async function checkWorkspaceDir(dirPath: string): Promise<ReadinessIssue | unde
         area: "workspace",
       };
     }
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = errorMessage(error);
     return {
       code: "workspace_unreadable",
       message: `Workspace directory is inaccessible (${dirPath}): ${detail}`,

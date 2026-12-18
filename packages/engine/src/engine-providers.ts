@@ -1,5 +1,5 @@
 import type { Api, CredentialStore, Model, Models, Provider } from "@earendil-works/pi-ai";
-import { getConfigValueEnvVarNames } from "@eevee/agent";
+import { errorMessage, getConfigValueEnvVarNames } from "@eevee/agent";
 import {
   type ComposeEnvironment,
   type ModelRuntime,
@@ -298,7 +298,7 @@ export async function probeProviderCatalog(
       connectionNote,
       models: [],
       truncated: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
     };
   }
 }

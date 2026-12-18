@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isRecord } from "@eevee/agent";
+import { isEnoent, isRecord } from "@eevee/agent";
 import { API_PREFIX, BLOB_ID_PATTERN } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
@@ -74,7 +74,7 @@ export class ProjectBlobStore {
       );
     }
     const data = await readFile(join(this.#dir, blobId)).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      if (isEnoent(error)) {
         throw new EngineError(404, "blob_not_found", `Blob ${blobId} not found`);
       }
       throw error;

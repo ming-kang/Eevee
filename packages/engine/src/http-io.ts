@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
 import { bool, obj, opt, type Schema, type Static } from "@earendil-works/pi-schema";
+import { errorMessage } from "@eevee/agent";
 import type { OutputReadOptions } from "@eevee/core";
 import {
   type ApiError,
@@ -140,12 +141,7 @@ export async function readJsonBody(req: IncomingMessage, maxBytes?: number): Pro
   try {
     return JSON.parse(text) as unknown;
   } catch (error) {
-    throw new EngineError(
-      400,
-      "invalid_json",
-      "Malformed JSON request body",
-      error instanceof Error ? error.message : String(error),
-    );
+    throw new EngineError(400, "invalid_json", "Malformed JSON request body", errorMessage(error));
   }
 }
 
@@ -155,12 +151,7 @@ export async function readOptionalJsonBody(req: IncomingMessage): Promise<unknow
   try {
     return JSON.parse(text) as unknown;
   } catch (error) {
-    throw new EngineError(
-      400,
-      "invalid_json",
-      "Malformed JSON request body",
-      error instanceof Error ? error.message : String(error),
-    );
+    throw new EngineError(400, "invalid_json", "Malformed JSON request body", errorMessage(error));
   }
 }
 

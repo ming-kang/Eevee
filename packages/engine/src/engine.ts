@@ -1,5 +1,5 @@
 import type { Models } from "@earendil-works/pi-ai";
-import { readOutputFileSlice } from "@eevee/agent";
+import { errorMessage, readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
 import type {
@@ -125,7 +125,7 @@ export class Engine {
     } catch (error) {
       this.#recovery = {
         status: "failed",
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
       };
       throw error;
     }
