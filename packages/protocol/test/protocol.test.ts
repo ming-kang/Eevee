@@ -70,16 +70,6 @@ function sseResponse(chunks: readonly string[]): Response {
   return new Response(stream, { headers: { "content-type": "text/event-stream" } });
 }
 
-function _makeSampleRouterQuestion(id = "q-1", status: "pending" | "withdrawn" = "pending") {
-  return {
-    id,
-    status,
-    items: [{ question: "Which?", options: [{ label: "a" }], recommended: "a" }],
-    createdAt: 12,
-    updatedAt: 12,
-  };
-}
-
 test("ids and answers enforce their formats", () => {
   ok(ProjectIdSchema, "demo-1.a_b");
   bad(ProjectIdSchema, "-bad");
