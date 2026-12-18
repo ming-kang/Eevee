@@ -18,12 +18,7 @@ import {
   expandPromptTemplate,
   type TaskStream,
 } from "@eevee/agent";
-import {
-  deduplicatedReceipt,
-  type OutputReadOptions,
-  type RouterSubmissionResult,
-  type TaskOwner,
-} from "@eevee/core";
+import type { OutputReadOptions, TaskOwner } from "@eevee/core";
 import {
   type AnswerQuestionRequest,
   annotationBlock,
@@ -348,29 +343,14 @@ function validateTaskReadOptions(options?: OutputReadOptions): void {
   }
 }
 
-function submissionFingerprint(input: SendMessageRequest): string {
-  const payload = {
-    text: input.text ?? "",
-    attachments: input.attachments ?? [],
-    mode: input.mode ?? "steer",
-  };
-  return createHash("sha256").update(canonicalJson(payload)).digest("hex");
-}
-
-function messageRequest(input: SendMessageRequest) {
-  return input.requestId === undefined
-    ? undefined
-    : { requestId: input.requestId, fingerprint: submissionFingerprint(input) };
-}
-
-function submissionResponse(result: RouterSubmissionResult): SendRouterMessageResponse {
-  return {
-    ok: true,
-    ...(result.requestId === undefined ? {} : { requestId: result.requestId }),
-    submissionId: result.submissionId,
-    mode: result.mode,
-    ...(result.deduplicated ? { deduplicated: true } : {}),
-  };
+function routerSendOptions(input: SendMessageRequest) {
+  const { text = "", attachments = [], mode = "steer", requestId } = input;
+  const original = { text, ...(attachments.length && { attachments }) };
+  if (requestId === undefined) return { mode, original };
+  const fingerprint = createHash("sha256")
+    .update(canonicalJson({ text, attachments, mode }))
+    .digest("hex");
+  return { mode, original, request: { requestId, fingerprint } };
 }
 
 async function prepareMessageContent(
@@ -383,12 +363,14 @@ async function prepareMessageContent(
   const rawText = await expandPromptTemplate(deps.layout.root, project.workspaces, body);
   const expandedText =
     rawText.length > 0 ? await expandMessageSkills(deps.skills, projectId, rawText) : "";
-  return buildUserMessageContent({
+  const content = await buildUserMessageContent({
     annotations: annotationBlock(annotations),
     text: expandedText,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     workspaces: project.workspaces,
   });
+  deps.requireProject(projectId);
+  return content;
 }
 
 async function finishProjectDeletion(
@@ -582,27 +564,13 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     sendRouterMessage: (projectId, input) =>
       inputQueue.enqueue(projectId, () =>
-        inProject(deps, projectId, async (handle) => {
-          const request = messageRequest(input);
-          if (request) {
-            const receipt = await handle.router.submission(request.requestId, BACKGROUND_CONTEXT);
-            if (receipt)
-              return submissionResponse(deduplicatedReceipt(receipt, request.fingerprint));
-          }
-          const content = await prepareMessageContent(deps, projectId, input);
-          deps.requireProject(projectId);
-          const result = await handle.router.send(content, BACKGROUND_CONTEXT, {
-            mode: input.mode ?? "steer",
-            ...(content !== input.text && {
-              original: {
-                text: input.text ?? "",
-                ...(input.attachments?.length && { attachments: input.attachments }),
-              },
-            }),
-            ...(request === undefined ? {} : { request }),
-          });
-          return request === undefined ? { ok: true as const } : submissionResponse(result);
-        }),
+        inProject(deps, projectId, (handle) =>
+          handle.router.send(
+            () => prepareMessageContent(deps, projectId, input),
+            BACKGROUND_CONTEXT,
+            routerSendOptions(input),
+          ),
+        ),
       ),
 
     listPromptTemplates: guardAsync(assertOpen, async (projectId) => {

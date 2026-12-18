@@ -18,7 +18,6 @@ import type {
   Report,
   Storage,
   UsageState,
-  UserInput,
 } from "@earendil-works/pi-durable";
 import type {
   BackgroundTaskRecord,
@@ -43,7 +42,7 @@ import type {
   QuestionId,
   RestoreRouterInputsResponse,
   RouterQuestion,
-  RouterSummary,
+  SendRouterMessageResponse,
   StopTicketRequest,
   Ticket,
   TicketAcceptancesQuery,
@@ -61,25 +60,22 @@ import type {
   TodayTodoState,
   WorkerId,
 } from "@eevee/protocol";
-import { type RouterSubmissionReceipt, readRouterQuestion, readRouterQuestions } from "./docs.ts";
+import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { ProjectEventListener } from "./event-feed.ts";
+import { readTicketEvents } from "./events.ts";
 import type { McpToolSource } from "./mcp-source.ts";
+import type { MemoryIndex } from "./memory/records.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
 import { readProjectHistory } from "./project-history.ts";
-import { ProjectRuntime, type RouterSendResult } from "./project-runtime.ts";
+import { ProjectRuntime } from "./project-runtime.ts";
 import {
   answerRouterQuestion,
   type CreateRouterQuestionInput,
   createRouterQuestion,
 } from "./question-ops.ts";
-
-export { deduplicatedReceipt, type RouterSubmissionResult } from "./project-runtime.ts";
-
-import { readTicketEvents } from "./events.ts";
-import type { MemoryIndex } from "./memory/records.ts";
 import { retryRouter } from "./router-retry.ts";
-import { type RouterSendOptions, restoreRouterInputs } from "./submissions.ts";
+import { type RouterInput, type RouterSendOptions, restoreRouterInputs } from "./submissions.ts";
 import {
   killTask,
   listProjectTasks,
@@ -127,19 +123,18 @@ export type OpenProjectDeps = {
 type ProjectRouterHandle = {
   readonly work: ProjectRuntime["work"];
   send(
-    content: UserInput,
+    input: RouterInput,
     context?: Context,
     options?: RouterSendOptions,
-  ): Promise<RouterSendResult>;
+  ): Promise<SendRouterMessageResponse>;
   fileTarget(
     entryId: number,
     ref: WorkspaceFileRef,
     context?: Context,
   ): Promise<WorkspacePath | undefined>;
-  submission(requestId: string, context?: Context): Promise<RouterSubmissionReceipt | undefined>;
-  pause(context?: Context): Promise<RouterSummary>;
+  pause(context?: Context): Promise<void>;
   restoreInputs(id?: number, context?: Context): Promise<RestoreRouterInputsResponse>;
-  retry(context?: Context): Promise<RouterSummary>;
+  retry(context?: Context): Promise<void>;
   startCompaction(
     instructions?: string,
     context?: Context,
@@ -311,13 +306,11 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
 
   const router: ProjectRouterHandle = {
     work: runtime.work,
-    send: (content, context = BACKGROUND_CONTEXT, options) =>
-      runtime.sendRouterMessage(content, context, options),
+    send: (input, context = BACKGROUND_CONTEXT, options) =>
+      runtime.sendRouterMessage(input, context, options),
     fileTarget: (entryId, ref, context = BACKGROUND_CONTEXT) =>
       runtime.routerFileTarget(entryId, ref, context),
-    submission: (requestId, context = BACKGROUND_CONTEXT) =>
-      runtime.findRouterSubmission(requestId, context),
-    pause: (context = BACKGROUND_CONTEXT) => runtime.pauseRouter(context),
+    pause: (context = BACKGROUND_CONTEXT) => root.abort(context),
     restoreInputs: (id, context = BACKGROUND_CONTEXT) =>
       restoreRouterInputs(harness, root, id, context),
     retry: (context = BACKGROUND_CONTEXT) => retryRouter(harness, root, context),

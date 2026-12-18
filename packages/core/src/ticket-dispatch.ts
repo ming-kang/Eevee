@@ -3,7 +3,6 @@ import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationHandle,
   configure,
-  type DocumentReader,
   type Harness,
   LiveDoc,
   ROOT_CONVERSATION_ID,
@@ -34,14 +33,14 @@ import {
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type TicketEventDraft, ticketEvent } from "./events.ts";
 import { bumpRevision } from "./revision.ts";
-import { assertFingerprint, retainReceipts, type SubmissionRequest } from "./submissions.ts";
+import { findReceipt, retainReceipts, type SubmissionRequest } from "./submissions.ts";
 import { readTicket, toTicket } from "./ticket-ops.ts";
 import { readStoredTicket, requireTicketInTx, setTicketStatus } from "./ticket-store.ts";
 import { latestDispatch, requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
-type TicketSendOptions = { readonly callId: string; readonly request: SubmissionRequest };
+type TicketSendOptions = { readonly callId: string; readonly taskId: number };
 
 type NewWorkerTarget = Extract<WorkerTarget, { kind: "start" }>;
 
@@ -62,41 +61,27 @@ function parseTarget(target: WorkerTarget): WorkerTarget {
   return normalized;
 }
 
-function boundRequest(target: WorkerTarget, request: SubmissionRequest): SubmissionRequest {
+function dispatchRequest(target: WorkerTarget, content: string, taskId: number): SubmissionRequest {
   const identity =
     target.kind === "start"
       ? [target.kind, target.title, target.profile, target.history]
       : [target.kind, target.workerId];
   return {
-    requestId: request.requestId,
+    requestId: `router/${taskId}`,
     fingerprint: createHash("sha256")
-      .update(JSON.stringify([request.fingerprint, ...identity]))
+      .update(JSON.stringify([content, ...identity]))
       .digest("hex"),
   };
 }
 
-function lookupReceipt(receipts: readonly TicketReceipt[], request: SubmissionRequest) {
-  const receipt = receipts.find((item) => item.requestId === request.requestId);
+function replayDispatch(receipts: readonly TicketReceipt[], request: SubmissionRequest) {
+  const receipt = findReceipt(receipts, request);
   if (!receipt) return;
-  assertFingerprint(receipt, request.fingerprint);
   return {
     workerId: receipt.workerId,
     dispatchNo: receipt.dispatchNo,
     ...(receipt.reported === true && { reported: true as const }),
   };
-}
-
-async function submittedTicket(
-  reader: DocumentReader,
-  id: TicketId,
-  target: WorkerTarget,
-  request: SubmissionRequest,
-  context: Context,
-): Promise<SendTicketResponse | undefined> {
-  const previous = await reader.snapshot(TicketSubmissionsDoc, id, context);
-  const binding =
-    previous && lookupReceipt(previous.receipts, boundRequest(parseTarget(target), request));
-  if (binding) return { ticket: await readTicket(reader, id, context), ...binding };
 }
 
 async function startWorker(
@@ -166,7 +151,7 @@ async function deliver(
 export async function sendTicket(
   harness: Harness,
   launcher: WorkerLauncher,
-  ticketId: TicketId,
+  id: TicketId,
   target: WorkerTarget,
   content: string,
   context: Context,
@@ -175,10 +160,11 @@ export async function sendTicket(
   const normalized = parseTarget(target);
   if (typeof content !== "string" || !content.trim())
     throw new ProjectError("invalid_message", "Ticket message must not be empty.");
-  const id = ticketId;
+  const request = dispatchRequest(normalized, content, options.taskId);
   const before = await readStoredTicket(harness, id, context);
-  const previous = await submittedTicket(harness, id, target, options.request, context);
-  if (previous) return previous;
+  const previous = await harness.snapshot(TicketSubmissionsDoc, id, context);
+  const binding = replayDispatch(previous?.receipts ?? [], request);
+  if (binding) return { ticket: await readTicket(harness, id, context), ...binding };
   if (normalized.kind === "start" && isClosedTicket(before))
     throw new ProjectError("ticket_busy", "Reopen the Ticket before starting another Worker.");
   const existing =
@@ -191,11 +177,10 @@ export async function sendTicket(
     existing?.status === "running"
       ? await harness.conversation(workerConversationId(existing.id), context)
       : undefined;
-  const request = boundRequest(normalized, options.request);
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, id);
     const submissions = await tx.doc(TicketSubmissionsDoc, id, null);
-    const replay = lookupReceipt(submissions.receipts, request);
+    const replay = replayDispatch(submissions.receipts, request);
     if (replay) return { ticket: toTicket(ticket), ...replay };
     const now = Date.now();
     function remember(worker: StoredWorker, reported = false) {

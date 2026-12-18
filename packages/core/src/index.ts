@@ -19,11 +19,9 @@ export {
 } from "./memory/records.ts";
 export { logOperation } from "./operational-log.ts";
 export {
-  deduplicatedReceipt,
   type OutputReadOptions,
   openProject,
   type ProjectHandle,
-  type RouterSubmissionResult,
   type TaskOwner,
   type UserInput,
 } from "./project.ts";

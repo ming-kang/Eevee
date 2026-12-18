@@ -215,6 +215,26 @@ test("SerialPass defers execution while preserving active, idle, coalescing, and
   assert.equal(inFlightRuns, 1);
 });
 
+test("a new request preempts a delayed pass without a second wakeup", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let runs = 0;
+  const pass = new SerialPass(async () => {
+    runs++;
+    if (runs === 1) pass.requestAfter(100);
+  });
+  pass.request();
+  await pass.idle();
+  assert.equal(pass.active, true);
+
+  pass.request();
+  await pass.idle();
+  assert.equal(runs, 2);
+  assert.equal(pass.active, false);
+  t.mock.timers.tick(100);
+  await flushMicrotasks();
+  assert.equal(runs, 2);
+});
+
 test("non-retry SerialPass does not retry on error and stays unaffected", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const errors: unknown[] = [];

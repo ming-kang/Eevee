@@ -94,17 +94,13 @@ export class ProjectEventFeed {
     this.#state = boundProjectView(initial, this.#ticketIds, this.#dayCount);
     this.#options = options;
     const context = options.context ?? BACKGROUND_CONTEXT;
-    this.#replyPass = durablePass(
-      async () => {
-        const at = this.#pendingReplyAt;
-        await harness.commit(async (tx) => {
-          const index = await tx.doc(ProjectIndexDoc);
-          index.lastRouterReplyAt = Math.max(at, index.lastRouterReplyAt ?? 0);
-        }, context);
-      },
-      context,
-      options,
-    );
+    this.#replyPass = durablePass(async () => {
+      const at = this.#pendingReplyAt;
+      await harness.commit(async (tx) => {
+        const index = await tx.doc(ProjectIndexDoc);
+        index.lastRouterReplyAt = Math.max(at, index.lastRouterReplyAt ?? 0);
+      }, context);
+    }, options);
     this.#observation = harness.observeCommits({
       advance: (publication) => this.#publish(publication),
       end: () => this.#replyPass.close(),

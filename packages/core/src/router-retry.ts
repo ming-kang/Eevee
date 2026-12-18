@@ -15,10 +15,9 @@ import {
   type Tx,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { REPLY_RECOVERY_ENTRY_KIND, type RouterSummary } from "@eevee/protocol";
+import { REPLY_RECOVERY_ENTRY_KIND } from "@eevee/protocol";
 import { DATE_ANCHOR_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { readRouterSummary } from "./views.ts";
 
 async function compactedPrompt(tx: Tx, conversationId: ConversationId, firstKept: EntryId) {
   let cursor: Cursor | undefined;
@@ -82,7 +81,7 @@ export async function retryRouter(
   harness: Harness,
   root: Conversation,
   context: Context,
-): Promise<RouterSummary> {
+): Promise<void> {
   const view = await root.context(context);
   const last = view.entries.at(-1)?.id;
   const tail = view.head && (last === undefined || view.head.id > last) ? view.head.id : last;
@@ -107,5 +106,4 @@ export async function retryRouter(
     }
     if (edits.length) await tx.appendEntry(root.id, { kind: ROUTER_RETRY_ENTRY_KIND, edits });
   }, context);
-  return readRouterSummary(harness, context);
 }

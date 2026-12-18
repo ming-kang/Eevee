@@ -8,16 +8,22 @@ import type { ProjectHandle } from "@eevee/core";
 import { extractContentText } from "@eevee/protocol";
 import { withTestEngine } from "./helpers.ts";
 
-function holdReceiptLookup(handle: ProjectHandle) {
+function holdPreparation(handle: ProjectHandle) {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const submission = handle.router.submission;
-  handle.router.submission = async (...args) => {
-    handle.router.submission = submission;
-    const receipt = await submission(...args);
-    entered.resolve();
-    await release.promise;
-    return receipt;
+  const send = handle.router.send;
+  handle.router.send = (prepare, context, options) => {
+    handle.router.send = send;
+    assert.ok(typeof prepare === "function");
+    return send(
+      async () => {
+        entered.resolve();
+        await release.promise;
+        return prepare();
+      },
+      context,
+      options,
+    );
   };
   return { entered: entered.promise, release: release.resolve };
 }
@@ -32,7 +38,7 @@ test("Router admits slow inputs in order, independently per project, and replays
     const { id } = await projects.create({ workspaces: [dir] });
     const other = await projects.create({ workspaces: [dir] });
     const handle = await engine.openProject(id);
-    const gate = holdReceiptLookup(handle);
+    const gate = holdPreparation(handle);
     const first = projects.sendRouterMessage(id, {
       text: "/first",
       mode: "followUp",
@@ -85,12 +91,12 @@ test("pause, restore and manual compaction cannot overtake an earlier input", as
     const { id } = await projects.create({ workspaces: [dir] });
     const handle = await engine.openProject(id);
     const order: string[] = [];
-    const gate = holdReceiptLookup(handle);
+    const gate = holdPreparation(handle);
     const { router, root } = handle;
-    const send = router.send;
-    router.send = (...args) => {
-      order.push("send");
-      return send(...args);
+    const admit = root.admit.bind(root);
+    root.admit = (tx, submission) => {
+      if (submission.type === "input") order.push("send");
+      return admit(tx, submission);
     };
     const compact = root.compact.bind(root);
     root.compact = (...args) => {
@@ -145,7 +151,7 @@ test("late preparation cannot start work after project deletion or Engine shutdo
   await withTestEngine(async ({ engine, foreground, dir }) => {
     for (const close of [false, true]) {
       const { id } = await engine.projects.create({ workspaces: [dir] });
-      const gate = holdReceiptLookup(await engine.openProject(id));
+      const gate = holdPreparation(await engine.openProject(id));
       const sent = engine.projects.sendRouterMessage(id, {
         text: "/skill:missing Late",
         requestId: "late",

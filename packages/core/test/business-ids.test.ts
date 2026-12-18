@@ -341,6 +341,35 @@ test("rolled-back transactions do not burn candidate serials", async (t) => {
   );
 });
 
+test("concurrent Router preparations admit one input and replay the same receipt after restart", async (t) => {
+  const f = await openTestProject({ responses: [fauxAssistantMessage("Received.")] });
+  t.after(() => f.close());
+  const { router, root } = f.project;
+  const options = { request: { requestId: "same", fingerprint: "prompt" } };
+  const preparing = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<string>();
+  const slow = router.send(
+    () => {
+      preparing.resolve();
+      return release.promise;
+    },
+    BACKGROUND_CONTEXT,
+    options,
+  );
+  await preparing.promise;
+  const sent = await router.send("First expansion", BACKGROUND_CONTEXT, options);
+  release.resolve("Second expansion");
+  const replay = { ...sent, deduplicated: true };
+  assert.deepEqual(await slow, replay);
+  await root.waitForIdle(BACKGROUND_CONTEXT);
+  const entries = await root.entries({}, 20, undefined, BACKGROUND_CONTEXT);
+  assert.equal(entries.items.filter((entry) => entry.kind === "pi.user").length, 1);
+
+  const reopened = await f.restart();
+  const neverPrepare = async () => assert.fail("replay must not re-expand the prompt");
+  assert.deepEqual(await reopened.router.send(neverPrepare, BACKGROUND_CONTEXT, options), replay);
+});
+
 test("idempotent replays preserve Ticket, Worker run, Question and acceptance identities", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses(() => fauxAssistantMessage("Delivered.")),

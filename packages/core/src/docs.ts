@@ -113,8 +113,6 @@ export function lastNodeSerial(index: Readonly<ProjectIndexState>): number {
   return last;
 }
 
-export type RouterSubmissionMode = InputMode;
-
 export type RouterSubmissionReceipt = MessageReceipt & {
   submissionId: number;
   mode: InputMode;

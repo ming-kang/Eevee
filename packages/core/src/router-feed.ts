@@ -1,15 +1,10 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import {
-  type CommitObservation,
-  type Harness,
-  ROOT_CONVERSATION_ID,
-} from "@earendil-works/pi-durable";
+import { type Harness, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { progressSummary, type TicketReportNoticeData, type TicketResult } from "@eevee/protocol";
 import { type StoredTicket, TicketDoc, WorkQueueDoc } from "./docs.ts";
 import { appendEvents } from "./events.ts";
 import { admitNotice, ticketReportNotice } from "./notice.ts";
 import { RouterOutboxDoc } from "./router-outbox.ts";
-import { durablePass, type SerialPass, type SerialPassRetryOptions } from "./serial-pass.ts";
+import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { ticketResultInTx } from "./ticket-results.ts";
 import { formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
 
@@ -46,90 +41,27 @@ function reportBody(ticket: StoredTicket, result: TicketResult): string {
   return parts.filter(Boolean).join("\n\n");
 }
 
-export class RouterFeed {
-  readonly #harness: Harness;
-  readonly #context: Context;
-  readonly #unsubscribeClose: () => void;
-  readonly #observation: CommitObservation;
-  readonly #pass: SerialPass;
-  #timer: ReturnType<typeof setTimeout> | undefined;
-  #closed = false;
-
-  constructor(
-    harness: Harness,
-    options: {
-      context?: Context;
-      onError?: (error: unknown) => void;
-      retry?: Partial<SerialPassRetryOptions>;
-    } = {},
-  ) {
-    this.#harness = harness;
-    this.#context = options.context ?? BACKGROUND_CONTEXT;
-    this.#pass = durablePass(() => this.#run(), this.#context, options);
-    this.#unsubscribeClose = harness.subscribeClose(() => this.#stop());
-    this.#observation = harness.observeCommits({
-      advance: (publication) => {
-        if (
-          publication.changes.some(
-            (change) => change.type === "document" && WATCHED_KINDS.has(change.record.kind),
-          )
-        ) {
-          this.request();
-        }
-      },
-      end: () => this.#stop(),
-    });
+export class RouterFeed extends DocumentPass {
+  constructor(harness: Harness, options: DurablePassOptions = {}) {
+    super(harness, options, (change) => WATCHED_KINDS.has(change.record.kind));
   }
 
-  request(): void {
-    this.#pass.request();
-  }
-
-  close(): void {
-    this.#unsubscribeClose();
-    this.#observation.detach();
-    this.#stop();
-  }
-
-  #stop(): void {
-    this.#closed = true;
-    clearTimeout(this.#timer);
-    this.#timer = undefined;
-    this.#pass.close();
-  }
-
-  idle(): Promise<void> {
-    return this.#pass.idle();
-  }
-
-  get active(): boolean {
-    return this.#pass.active || this.#timer !== undefined;
-  }
-
-  async #run(): Promise<void> {
-    clearTimeout(this.#timer);
-    this.#timer = undefined;
-    if (this.#closed) return;
-    const outbox = await this.#harness.snapshot(RouterOutboxDoc, this.#context);
-    const first = outbox?.pending[0];
-    if (first === undefined || this.#closed) return;
-    const queue = await this.#harness.snapshot(WorkQueueDoc, this.#context);
-    if (this.#closed) return;
+  protected override async run(): Promise<void> {
+    const pending = (await this.harness.snapshot(RouterOutboxDoc, this.context))?.pending ?? [];
+    const first = pending[0];
+    if (!first || this.pass.closed) return;
+    const queue = await this.harness.snapshot(WorkQueueDoc, this.context);
+    if (this.pass.closed) return;
     const hasActiveTickets = Boolean(queue?.ticketIds.length);
-    const pending = outbox?.pending ?? [];
     const urgent = pending.some(({ outcome }) => outcome !== "review");
     const delay = first.at + REPORT_WINDOW_MS - Date.now();
     if (!urgent && hasActiveTickets && delay > 0 && pending.length < MAX_REPORTS_PER_NOTICE) {
-      this.#timer = setTimeout(() => {
-        this.#timer = undefined;
-        this.request();
-      }, delay);
-      this.#timer.unref?.();
+      this.pass.requestAfter(delay);
       return;
     }
-    const root = await this.#harness.conversation(ROOT_CONVERSATION_ID, this.#context);
-    if (root === undefined || this.#closed) return;
-    await this.#harness.commit(async (tx) => {
+    const root = await this.harness.conversation(ROOT_CONVERSATION_ID, this.context);
+    if (root === undefined || this.pass.closed) return;
+    await this.harness.commit(async (tx) => {
       const doc = await tx.doc(RouterOutboxDoc);
       const batch = doc.pending.slice(0, MAX_REPORTS_PER_NOTICE).map((entry) => ({ ...entry }));
       const head = batch[0];
@@ -165,6 +97,6 @@ export class RouterFeed {
         requestId: `eevee.ticket.ended:${head.id}`,
       });
       await appendEvents(tx, [{ type: "router.notified", data: { noticeIds } }]);
-    }, this.#context);
+    }, this.context);
   }
 }

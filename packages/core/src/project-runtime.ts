@@ -10,7 +10,6 @@ import {
   type Registry,
   ROOT_CONVERSATION_ID,
   type Storage,
-  type UserInput,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createManagedExecutionEnv, TaskManager } from "@eevee/agent";
@@ -19,7 +18,7 @@ import {
   deepEqualJson,
   type ProjectId,
   type ProjectState,
-  type RouterSummary,
+  type SendRouterMessageResponse,
   type StopTicketRequest,
   type Ticket,
   type TicketId,
@@ -27,21 +26,11 @@ import {
   type WorkerId,
   type WorkerTarget,
 } from "@eevee/protocol";
-import { localCalendarDate } from "./date-anchor.ts";
-import {
-  DATE_ANCHOR_ENTRY_KIND,
-  ProjectIndexDoc,
-  type RouterSubmissionMode,
-  type RouterSubmissionReceipt,
-  RouterSubmissionsDoc,
-  type StoredWorker,
-  WorkQueueDoc,
-} from "./docs.ts";
+import { RouterSubmissionsDoc, type StoredWorker, WorkQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
 import { RouterMemory } from "./memory/runtime.ts";
-import { yieldRouterNotice } from "./notice.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
@@ -58,10 +47,10 @@ import { RouterOutboxDoc } from "./router-outbox.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import {
-  assertFingerprint,
+  admitRouterMessage,
+  type RouterInput,
   type RouterSendOptions,
-  retainReceipts,
-  syncQueuedDrafts,
+  replayRouterMessage,
 } from "./submissions.ts";
 import { recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks } from "./task-ops.ts";
@@ -76,31 +65,8 @@ import {
   type TicketUsageTotals,
   ticketUsage,
 } from "./usage.ts";
-import { readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
-
-export type RouterSubmissionResult = {
-  readonly submissionId: number;
-  readonly mode: RouterSubmissionMode;
-  readonly requestId?: string;
-  readonly deduplicated: boolean;
-};
-
-export type RouterSendResult = RouterSubmissionResult & { readonly summary: RouterSummary };
-
-export function deduplicatedReceipt(
-  receipt: RouterSubmissionReceipt,
-  fingerprint: string,
-): RouterSubmissionResult {
-  assertFingerprint(receipt, fingerprint);
-  return {
-    requestId: receipt.requestId,
-    submissionId: receipt.submissionId,
-    mode: receipt.mode,
-    deduplicated: true,
-  };
-}
 
 export class ProjectRuntime {
   readonly tasks: TaskManager;
@@ -258,7 +224,8 @@ export class ProjectRuntime {
       this.#routerFeed = new RouterFeed(harness, { context: this.#livingContext, ...reportError });
 
       this.#applied = { config, generation };
-      this.#configPass = durablePass(() => this.#applyConfigChanges(), this.#livingContext, {
+      this.#configPass = durablePass(() => this.#applyConfigChanges(), {
+        context: this.#livingContext,
         retry: { maxRetries: 5 },
         onError: (error) => {
           if (!this.#living.signal.aborted) this.#deps.onError?.(error);
@@ -354,86 +321,24 @@ export class ProjectRuntime {
     return this.#files?.target(entryId, ref, context);
   }
 
-  async findRouterSubmission(
-    requestId: string,
-    context: Context,
-  ): Promise<RouterSubmissionReceipt | undefined> {
-    const doc = await this.#requireHarness().snapshot(RouterSubmissionsDoc, context);
-    const receipt = doc?.receipts.find((item) => item.requestId === requestId);
-    return receipt === undefined ? undefined : { ...receipt };
-  }
-
   async sendRouterMessage(
-    content: UserInput,
+    input: RouterInput,
     context: Context,
     options: RouterSendOptions = {},
-  ): Promise<RouterSendResult> {
+  ): Promise<SendRouterMessageResponse> {
+    const harness = this.#requireHarness();
+    if (options.request) {
+      const submissions = await harness.snapshot(RouterSubmissionsDoc, context);
+      const replay = replayRouterMessage(submissions?.receipts ?? [], options.request);
+      if (replay) return replay;
+    }
+    const content = typeof input === "function" ? await input() : input;
     if (typeof content === "string" ? content.trim() === "" : content.length === 0) {
       throw new ProjectError("invalid_message", "Message content must not be empty.");
     }
-    const harness = this.#requireHarness();
-    const mode = options.mode ?? "steer";
-    const request = options.request;
-    if (request !== undefined) {
-      const existing = await this.findRouterSubmission(request.requestId, context);
-      if (existing !== undefined) {
-        return {
-          ...deduplicatedReceipt(existing, request.fingerprint),
-          summary: await readRouterSummary(harness, context),
-        };
-      }
-    }
     await this.#deps.assertReady?.("router");
-    const root = this.#requireRoot();
     await this.#memory?.refreshIfIdle(context);
-    if (mode === "steer") await yieldRouterNotice(harness, context);
-    const { date, weekday, timeZone } = localCalendarDate();
-    // Pi permits only one admission per transaction; the date must precede the input.
-    const indexSnapshot = await harness.snapshot(ProjectIndexDoc, context);
-    if (indexSnapshot?.routerInputDate !== date) {
-      await harness.commit(async (tx) => {
-        const index = await tx.doc(ProjectIndexDoc);
-        if (index.routerInputDate !== date) {
-          const anchor = `[Date: ${date} ${weekday}, ${timeZone}]`;
-          await root.admit(tx, {
-            type: "write",
-            entry: {
-              kind: DATE_ANCHOR_ENTRY_KIND,
-              model: [{ role: "user", content: anchor, timestamp: Date.now() }],
-              data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
-            },
-          });
-          index.routerInputDate = date;
-        }
-      }, context);
-    }
-    const result = await harness.commit(async (tx): Promise<RouterSubmissionResult> => {
-      const submissions = await tx.doc(RouterSubmissionsDoc);
-      const existing =
-        request && submissions.receipts.find((item) => item.requestId === request.requestId);
-      if (existing && request) return deduplicatedReceipt(existing, request.fingerprint);
-      const submissionId = await root.admit(tx, {
-        type: "input",
-        content,
-        whenBusy: mode,
-        ...(request && { requestId: request.requestId }),
-      });
-      await syncQueuedDrafts(tx, submissions, submissionId, options.original);
-      if (!request) return { submissionId, mode, deduplicated: false };
-      submissions.receipts = retainReceipts(submissions.receipts, {
-        ...request,
-        submissionId,
-        mode,
-        createdAt: Date.now(),
-      });
-      return { requestId: request.requestId, submissionId, mode, deduplicated: false };
-    }, context);
-    return { ...result, summary: await readRouterSummary(harness, context) };
-  }
-
-  async pauseRouter(context: Context): Promise<RouterSummary> {
-    await this.#requireRoot().abort(context);
-    return readRouterSummary(this.#requireHarness(), context);
+    return admitRouterMessage(harness, this.#requireRoot(), content, options, context);
   }
 
   readonly work = {
@@ -454,7 +359,7 @@ export class ProjectRuntime {
     ) =>
       sendTicket(this.#requireHarness(), this.#launcher, id, target, content, context, {
         callId,
-        request: { requestId: `router/${taskId}`, fingerprint: content },
+        taskId,
       }),
   };
 

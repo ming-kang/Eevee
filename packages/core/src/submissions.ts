@@ -13,12 +13,21 @@ import {
   type InputMode,
   type MessageAttachment,
   type RestoreRouterInputsResponse,
+  type SendRouterMessageResponse,
 } from "@eevee/protocol";
-import { RouterSubmissionsDoc } from "./docs.ts";
+import { localCalendarDate } from "./date-anchor.ts";
+import {
+  DATE_ANCHOR_ENTRY_KIND,
+  ProjectIndexDoc,
+  type RouterSubmissionReceipt,
+  RouterSubmissionsDoc,
+} from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { yieldRouterNotice } from "./notice.ts";
 
 export type SubmissionRequest = { requestId: string; fingerprint: string };
 export type RouterDraft = { text: string; attachments?: MessageAttachment[] };
+export type RouterInput = UserInput | (() => Promise<UserInput>);
 export type RouterSendOptions = {
   readonly original?: RouterDraft;
   readonly mode?: InputMode;
@@ -26,7 +35,69 @@ export type RouterSendOptions = {
 };
 export type MessageReceipt = SubmissionRequest & { createdAt: number };
 
-export async function syncQueuedDrafts(
+export function replayRouterMessage(
+  receipts: readonly RouterSubmissionReceipt[],
+  request: SubmissionRequest,
+): SendRouterMessageResponse | undefined {
+  const receipt = findReceipt(receipts, request);
+  if (!receipt) return;
+  const { requestId, submissionId, mode } = receipt;
+  return { ok: true, requestId, submissionId, mode, deduplicated: true };
+}
+
+async function anchorRouterDate(harness: Harness, root: Conversation, context: Context) {
+  const { date, weekday, timeZone } = localCalendarDate();
+  if ((await harness.snapshot(ProjectIndexDoc, context))?.routerInputDate === date) return;
+  // Pi admits once per transaction; the date must precede the input.
+  await harness.commit(async (tx) => {
+    const index = await tx.doc(ProjectIndexDoc);
+    if (index.routerInputDate === date) return;
+    const anchor = `[Date: ${date} ${weekday}, ${timeZone}]`;
+    await root.admit(tx, {
+      type: "write",
+      entry: {
+        kind: DATE_ANCHOR_ENTRY_KIND,
+        model: [{ role: "user", content: anchor, timestamp: Date.now() }],
+        data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
+      },
+    });
+    index.routerInputDate = date;
+  }, context);
+}
+
+export async function admitRouterMessage(
+  harness: Harness,
+  root: Conversation,
+  content: UserInput,
+  { request, original, mode = "steer" }: RouterSendOptions,
+  context: Context,
+): Promise<SendRouterMessageResponse> {
+  if (mode === "steer") await yieldRouterNotice(harness, context);
+  await anchorRouterDate(harness, root, context);
+  return harness.commit(async (tx): Promise<SendRouterMessageResponse> => {
+    const submissions = await tx.doc(RouterSubmissionsDoc);
+    const replay = request && replayRouterMessage(submissions.receipts, request);
+    if (replay) return replay;
+    const submissionId = await root.admit(tx, {
+      type: "input",
+      content,
+      whenBusy: mode,
+      ...(request && { requestId: request.requestId }),
+    });
+    const draft = original?.text === content ? undefined : original;
+    await syncQueuedDrafts(tx, submissions, submissionId, draft);
+    if (!request) return { ok: true };
+    submissions.receipts = retainReceipts(submissions.receipts, {
+      ...request,
+      submissionId,
+      mode,
+      createdAt: Date.now(),
+    });
+    return { ok: true, requestId: request.requestId, submissionId, mode };
+  }, context);
+}
+
+async function syncQueuedDrafts(
   tx: Tx,
   submissions: { originals?: Record<string, RouterDraft> },
   id?: SubmissionId,
@@ -118,11 +189,16 @@ export function retainReceipts<T extends MessageReceipt>(
   return kept.slice(-LIMIT);
 }
 
-export function assertFingerprint(receipt: SubmissionRequest, fingerprint: string): void {
-  if (receipt.fingerprint !== fingerprint) {
+export function findReceipt<T extends MessageReceipt>(
+  receipts: readonly T[],
+  request: SubmissionRequest,
+): T | undefined {
+  const receipt = receipts.find((item) => item.requestId === request.requestId);
+  if (receipt && receipt.fingerprint !== request.fingerprint) {
     throw new ProjectError(
       "idempotency_mismatch",
       `Request ID ${receipt.requestId} was already used for a different message.`,
     );
   }
+  return receipt;
 }

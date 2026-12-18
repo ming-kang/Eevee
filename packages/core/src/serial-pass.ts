@@ -1,7 +1,13 @@
-import type { Context } from "@earendil-works/chord/context";
-import { ReadOnlySession, SessionFailed } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import {
+  type CommitChange,
+  type CommitObservation,
+  type Harness,
+  ReadOnlySession,
+  SessionFailed,
+} from "@earendil-works/pi-durable";
 
-export type SerialPassRetryOptions = {
+type SerialPassRetryOptions = {
   readonly maxRetries: number;
   readonly baseDelayMs: number;
   readonly maxDelayMs: number;
@@ -13,14 +19,107 @@ type SerialPassOptions = {
   readonly retry?: SerialPassRetryOptions;
 };
 
+export class SerialPass {
+  readonly #run: () => Promise<void>;
+  readonly #options: SerialPassOptions;
+  #pending: Promise<void> | undefined;
+  #running = false;
+  #requested = false;
+  #closed = false;
+  #retryAttempt = 0;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(run: () => Promise<void>, options: SerialPassOptions = {}) {
+    this.#run = run;
+    this.#options = options;
+  }
+
+  request(): void {
+    if (this.#closed) return;
+    this.#clearTimer();
+    this.#requested = true;
+    // Session observers cannot call back into the Session until advance returns.
+    this.#pending ??= Promise.resolve().then(() => this.#drain());
+  }
+
+  requestAfter(delayMs: number): void {
+    if (this.#closed || this.#requested) return;
+    this.#clearTimer();
+    this.#timer = setTimeout(() => this.request(), delayMs);
+    this.#timer.unref?.();
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#requested = false;
+    this.#clearTimer();
+    if (!this.#running) this.#pending = undefined;
+  }
+
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  get active(): boolean {
+    return this.#pending !== undefined || this.#timer !== undefined;
+  }
+
+  idle(): Promise<void> {
+    return this.#pending ?? Promise.resolve();
+  }
+
+  async #drain(): Promise<void> {
+    this.#running = true;
+    try {
+      while (this.#requested) {
+        this.#requested = false;
+        try {
+          await this.#run();
+          this.#retryAttempt = 0;
+        } catch (error) {
+          this.#options.onError?.(error);
+          if (this.#options.retry) this.#scheduleRetry(error, this.#options.retry);
+        }
+      }
+    } finally {
+      this.#running = false;
+      this.#pending = undefined;
+    }
+  }
+
+  #scheduleRetry(error: unknown, retry: SerialPassRetryOptions): void {
+    this.#requested = false;
+    if (
+      this.#closed ||
+      this.#retryAttempt >= retry.maxRetries ||
+      retry.shouldRetry?.(error) === false
+    ) {
+      this.#retryAttempt = 0;
+      return;
+    }
+    const delayMs = Math.min(retry.maxDelayMs, retry.baseDelayMs * 2 ** this.#retryAttempt);
+    this.#retryAttempt += 1;
+    this.requestAfter(delayMs);
+  }
+
+  #clearTimer(): void {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
+}
+
+export type DurablePassOptions = {
+  readonly context?: Context;
+  readonly onError?: (error: unknown) => void;
+  readonly retry?: Partial<SerialPassRetryOptions>;
+};
+
 export function durablePass(
   run: () => Promise<void>,
-  context: Context,
-  options: { onError?: (error: unknown) => void; retry?: Partial<SerialPassRetryOptions> },
+  { context = BACKGROUND_CONTEXT, retry, onError }: DurablePassOptions,
 ): SerialPass {
-  const retry = options.retry;
   return new SerialPass(run, {
-    ...(options.onError && { onError: options.onError }),
+    onError,
     retry: {
       maxRetries: Infinity,
       baseDelayMs: 100,
@@ -34,118 +133,48 @@ export function durablePass(
   });
 }
 
-export class SerialPass {
-  readonly #run: () => Promise<void>;
-  readonly #onError?: (error: unknown) => void;
-  readonly #retry?: SerialPassRetryOptions;
-  #scheduled = false;
-  #running = false;
-  #requested = false;
-  #closed = false;
-  #retryAttempt = 0;
-  #retryTimer: ReturnType<typeof setTimeout> | undefined;
-  #idleWaiters = new Set<() => void>();
+export abstract class DocumentPass {
+  protected readonly harness: Harness;
+  protected readonly context: Context;
+  protected readonly pass: SerialPass;
+  readonly #unsubscribeClose: () => void;
+  readonly #observation: CommitObservation;
 
-  constructor(run: () => Promise<void>, options: SerialPassOptions = {}) {
-    this.#run = run;
-    this.#onError = options.onError;
-    this.#retry = options.retry;
-  }
-
-  request(): void {
-    if (this.#closed) return;
-    this.#clearRetryTimer();
-    this.#requested = true;
-    this.#schedule();
-  }
-
-  close(): void {
-    this.#closed = true;
-    this.#requested = false;
-    this.#scheduled = false;
-    this.#retryAttempt = 0;
-    this.#clearRetryTimer();
-    this.#flushIdle();
-  }
-
-  get active(): boolean {
-    return this.#scheduled || this.#running || this.#retryTimer !== undefined;
-  }
-
-  async idle(): Promise<void> {
-    if (!this.#scheduled && !this.#running) return;
-    await new Promise<void>((resolve) => {
-      this.#idleWaiters.add(resolve);
+  protected constructor(
+    harness: Harness,
+    options: DurablePassOptions,
+    matches: (change: Extract<CommitChange, { type: "document" }>) => boolean,
+  ) {
+    this.harness = harness;
+    this.context = options.context ?? BACKGROUND_CONTEXT;
+    this.pass = durablePass(() => this.run(), options);
+    const stop = () => this.pass.close();
+    this.#unsubscribeClose = harness.subscribeClose(stop);
+    this.#observation = harness.observeCommits({
+      advance: ({ changes }) => {
+        if (changes.some((change) => change.type === "document" && matches(change))) this.request();
+      },
+      end: stop,
     });
   }
 
-  #schedule(): void {
-    if (this.#closed || this.#running || this.#scheduled) return;
-    this.#scheduled = true;
-    queueMicrotask(() => this.#start());
+  protected abstract run(): Promise<void>;
+
+  request(): void {
+    this.pass.request();
   }
 
-  #start(): void {
-    if (!this.#scheduled) return;
-    this.#scheduled = false;
-    if (this.#closed || !this.#requested || this.#running) {
-      this.#flushIdle();
-      return;
-    }
-    this.#running = true;
-    void this.#drain();
+  close(): void {
+    this.#unsubscribeClose();
+    this.#observation.detach();
+    this.pass.close();
   }
 
-  async #drain(): Promise<void> {
-    try {
-      while (this.#requested && !this.#closed) {
-        this.#requested = false;
-        try {
-          await this.#run();
-          this.#retryAttempt = 0;
-        } catch (error) {
-          this.#onError?.(error);
-          if (this.#retry !== undefined) {
-            this.#scheduleRetry(error);
-            break;
-          }
-        }
-      }
-    } finally {
-      this.#running = false;
-      this.#flushIdle();
-    }
+  idle(): Promise<void> {
+    return this.pass.idle();
   }
 
-  #scheduleRetry(error: unknown): void {
-    this.#requested = false;
-    const retry = this.#retry;
-    if (
-      retry === undefined ||
-      this.#closed ||
-      this.#retryAttempt >= retry.maxRetries ||
-      retry.shouldRetry?.(error) === false
-    ) {
-      this.#retryAttempt = 0;
-      return;
-    }
-    const delayMs = Math.min(retry.maxDelayMs, retry.baseDelayMs * 2 ** this.#retryAttempt);
-    this.#retryAttempt += 1;
-    this.#clearRetryTimer();
-    this.#retryTimer = setTimeout(() => this.request(), delayMs);
-    this.#retryTimer.unref?.();
-  }
-
-  #clearRetryTimer(): void {
-    if (this.#retryTimer === undefined) return;
-    clearTimeout(this.#retryTimer);
-    this.#retryTimer = undefined;
-  }
-
-  #flushIdle(): void {
-    if (this.#running || this.#scheduled) return;
-    const waiters = [...this.#idleWaiters];
-    this.#idleWaiters.clear();
-    for (const resolve of waiters) resolve();
+  get active(): boolean {
+    return this.pass.active;
   }
 }
