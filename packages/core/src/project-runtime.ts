@@ -59,7 +59,7 @@ import { RouterFeed } from "./router-feed.ts";
 import { RouterFiles } from "./router-files.ts";
 import { RouterOutboxDoc } from "./router-outbox.ts";
 import { RunScheduler } from "./run-scheduler.ts";
-import { SerialPass } from "./serial-pass.ts";
+import { durablePass, type SerialPass } from "./serial-pass.ts";
 import {
   assertFingerprint,
   type RouterSendOptions,
@@ -131,7 +131,9 @@ export class ProjectRuntime {
   readonly #environments = new Map<string, NodeExecutionEnv>();
   readonly #compactionUsage: CompactionUsageTracker;
 
-  #applied: ProjectConfig | undefined;
+  #applied: { config: ProjectConfig; generation: number } | undefined;
+  #desiredGeneration = 0;
+  #rolesChangedAt = 0;
   #configError: unknown;
   #configPass: SerialPass | undefined;
   #unsubscribeConfig: (() => void) | undefined;
@@ -145,7 +147,6 @@ export class ProjectRuntime {
   #scheduler: RunScheduler | undefined;
   #routerFeed: RouterFeed | undefined;
   #memory: RouterMemory | undefined;
-  #mcpSyncPass: SerialPass | undefined;
   #closePromise: Promise<void> | undefined;
 
   constructor(deps: OpenProjectDeps) {
@@ -253,7 +254,6 @@ export class ProjectRuntime {
         }
       }
 
-      const onError = this.#reportUnlessClosed();
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
       const files = new RouterFiles(harness, () => this.#config().workspaces, this.#deps.onError);
       this.#files = files;
@@ -271,19 +271,22 @@ export class ProjectRuntime {
       });
       this.#routerFeed = new RouterFeed(harness, { context: this.#livingContext, ...reportError });
 
-      this.#mcpSyncPass = new SerialPass(async () => {
-        if (!this.#living.signal.aborted) await this.#reconfigureRoles(this.#livingContext);
-      }, onError);
-      if (this.#deps.mcp !== undefined) {
-        this.#unsubscribeMcp = this.#deps.mcp.subscribe(() => {
-          this.#mcpSyncPass?.request();
-        });
-      }
-
-      this.#applied = config;
-      this.#configPass = new SerialPass(() => this.#applyConfigChanges(), onError);
-      this.#unsubscribeConfig = this.#deps.config.subscribe(() => {
-        this.#configPass?.request();
+      this.#applied = { config, generation: 0 };
+      const pass = durablePass(() => this.#applyConfigChanges(), this.#livingContext, {
+        retry: { maxRetries: 5 },
+        onError: (error) => {
+          if (!this.#living.signal.aborted) this.#deps.onError?.(error);
+        },
+      });
+      this.#configPass = pass;
+      const changed = () => {
+        this.#desiredGeneration++;
+        pass.request();
+      };
+      this.#unsubscribeConfig = this.#deps.config.subscribe(changed);
+      this.#unsubscribeMcp = this.#deps.mcp?.subscribe(() => {
+        changed();
+        this.#rolesChangedAt = this.#desiredGeneration;
       });
 
       await this.#reconfigureRoles(this.#livingContext, openingWorkers);
@@ -344,10 +347,18 @@ export class ProjectRuntime {
   }
 
   async canEvict(context: Context = BACKGROUND_CONTEXT): Promise<boolean> {
-    if (this.busy || this.#configPass?.active || this.#mcpSyncPass?.active || this.#memory?.busy) {
+    if (this.busy || this.#configPass?.active || this.#memory?.busy) {
       return false;
     }
     return !(await this.needsRecovery(context));
+  }
+
+  get configStatus() {
+    return {
+      desiredGeneration: this.#desiredGeneration,
+      appliedGeneration: this.#applied?.generation ?? 0,
+      failed: this.#configError !== undefined,
+    };
   }
 
   async configApplied(context: Context): Promise<void> {
@@ -356,7 +367,6 @@ export class ProjectRuntime {
     if (pass === undefined) throw new Error("Project config is not open");
     pass.request();
     await pass.idle();
-    await this.#mcpSyncPass?.idle();
     context.abortSignal?.throwIfAborted();
     if (this.#configError !== undefined) throw this.#configError;
   }
@@ -531,28 +541,33 @@ export class ProjectRuntime {
   }
 
   async #applyConfigChanges(): Promise<void> {
-    if (this.#living.signal.aborted) return;
-    const previous = this.#applied;
-    const next = this.#config();
+    const applied = this.#applied;
+    if (!applied || this.#living.signal.aborted) return;
+    const generation = this.#desiredGeneration;
     try {
-      if (previous !== undefined && previous !== next) {
-        await this.#reconcileConfig(previous, next, this.#livingContext);
+      const next = this.#config();
+      const refreshRoles = this.#rolesChangedAt > applied.generation;
+      if (applied.config !== next || refreshRoles || this.#configError !== undefined) {
+        await this.#reconcileConfig(applied.config, next, refreshRoles);
       }
-      this.#applied = next;
+      this.#applied = { config: next, generation };
       this.#configError = undefined;
     } catch (error) {
       this.#configError = error;
-      throw error;
+      // Throwing would replace the newer pending pass with a retry of this failure.
+      if (generation === this.#desiredGeneration) throw error;
     }
   }
 
   async #reconcileConfig(
     previous: ProjectConfig,
     next: ProjectConfig,
-    context: Context,
+    refreshRoles: boolean,
   ): Promise<void> {
-    const cwdChanged = previous.workspaces[0] !== next.workspaces[0];
-    const routerChanged = routerModelChanged(previous, next);
+    const context = this.#livingContext;
+    const retry = this.#configError !== undefined;
+    const cwdChanged = retry || previous.workspaces[0] !== next.workspaces[0];
+    const routerChanged = retry || routerModelChanged(previous, next);
     if (cwdChanged || routerChanged) {
       await this.#requireRoot().configure(
         {
@@ -562,16 +577,18 @@ export class ProjectRuntime {
         context,
       );
     }
-    if (!deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
+    if (retry || !deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
       this.#memory?.reconfigure();
     }
     if (
+      retry ||
+      refreshRoles ||
       !deepEqualJson(previous.toolPolicy, next.toolPolicy) ||
       workerCompactionChanged(previous, next)
     ) {
       await this.#reconfigureRoles(context);
     }
-    if (previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers)
+    if (retry || previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers)
       this.#scheduler?.request();
   }
 
@@ -611,16 +628,6 @@ export class ProjectRuntime {
     );
   }
 
-  #reportUnlessClosed(): { readonly onError?: (error: unknown) => void } {
-    const report = this.#deps.onError;
-    if (report === undefined) return {};
-    return {
-      onError: (error) => {
-        if (!this.#living.signal.aborted) report(error);
-      },
-    };
-  }
-
   #requireHarness(): Harness {
     if (this.#harness === undefined) throw new Error("Project harness is not open yet");
     return this.#harness;
@@ -645,11 +652,9 @@ export class ProjectRuntime {
   async #dispose(): Promise<void> {
     this.#living.abort();
     this.#unsubscribeConfig?.();
+    this.#unsubscribeMcp?.();
     this.#configPass?.close();
     await this.#configPass?.idle();
-    this.#unsubscribeMcp?.();
-    this.#mcpSyncPass?.close();
-    await this.#mcpSyncPass?.idle();
     await this.#events?.close();
     await this.#files?.idle();
     this.#scheduler?.close();

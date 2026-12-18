@@ -304,3 +304,43 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
     await fixture.close();
   }
 });
+
+test("a new config supersedes a failed in-flight update even when reverting to the original model", async (t) => {
+  const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-2" }] });
+  const fixture = await openTestProject({ faux });
+  const { config, project } = fixture;
+  const changed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.after(() => {
+    release.resolve();
+    return fixture.close();
+  });
+
+  await project.configApplied();
+  const original = config.current();
+  const intermediate = { provider: faux.provider.id, modelId: "faux-2" };
+  const configure = project.root.configure.bind(project.root);
+  project.root.configure = async (change, context) => {
+    project.root.configure = configure;
+    await configure(change, context);
+    changed.resolve();
+    await release.promise;
+    throw new Error("stale configure failure");
+  };
+  config.update((current) => ({
+    ...current,
+    modelSlots: { ...current.modelSlots, router: intermediate },
+  }));
+  await changed.promise;
+  assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).model, intermediate);
+
+  config.update(() => original);
+  const applied = project.configApplied();
+  release.resolve();
+  await applied;
+  assert.deepEqual(
+    (await project.root.agent(BACKGROUND_CONTEXT)).model,
+    original.modelSlots?.router,
+  );
+  assert.equal(project.configStatus.appliedGeneration, project.configStatus.desiredGeneration);
+});

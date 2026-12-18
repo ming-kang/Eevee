@@ -265,6 +265,7 @@ export type ProjectHandle = {
   usageReport(context?: Context): ReturnType<ProjectRuntime["usageReport"]>;
   dailyUsage(context?: Context): Promise<DailyUsageBucket[]>;
   ticketUsage(context?: Context): Promise<Record<string, TicketUsageTotals>>;
+  readonly configStatus: ProjectRuntime["configStatus"];
   configApplied(context?: Context): Promise<void>;
   close(): Promise<void>;
 };
@@ -406,6 +407,9 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     usageReport: (context = BACKGROUND_CONTEXT) => runtime.usageReport(context),
     dailyUsage: (context = BACKGROUND_CONTEXT) => runtime.dailyUsage(context),
     ticketUsage: (context = BACKGROUND_CONTEXT) => runtime.ticketUsage(context),
+    get configStatus() {
+      return runtime.configStatus;
+    },
     configApplied: (context = BACKGROUND_CONTEXT) => runtime.configApplied(context),
     close: () => runtime.close(),
   };
