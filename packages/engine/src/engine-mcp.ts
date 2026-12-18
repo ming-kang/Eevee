@@ -33,6 +33,7 @@ import {
   restoreMcpServerEntry,
   restoreMcpServerMap,
 } from "./config-redaction.ts";
+import { enqueueConfigMutation } from "./engine-config.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import type { EngineMcpDeps } from "./engine-mcp-deps.ts";
 import {
@@ -294,18 +295,11 @@ async function replaceMcpServers(
   return getMcpState(deps);
 }
 
-function enqueueGlobal<T>(deps: EngineMcpDeps, run: () => Promise<T>): Promise<T> {
-  return deps.mutationQueue.enqueue("global", async () => {
-    deps.assertOpen();
-    return run();
-  });
-}
-
 function putMcpConfig(
   deps: EngineMcpDeps,
   input: PutGlobalMcpConfigRequest,
 ): Promise<McpStateResponse> {
-  return enqueueGlobal(deps, () =>
+  return enqueueConfigMutation(deps, () =>
     replaceMcpServers(deps, restoreMcpServerMap(input.servers, getMcpServersRecord(deps.store))),
   );
 }
@@ -315,7 +309,7 @@ function upsertMcpServer(
   name: string,
   input: UpsertGlobalMcpServerRequest,
 ): Promise<McpStateResponse> {
-  return enqueueGlobal(deps, () => {
+  return enqueueConfigMutation(deps, () => {
     const current = getMcpServersRecord(deps.store);
     const restored = restoreMcpServerEntry(
       input.config,
@@ -335,7 +329,7 @@ function patchMcpServer(
   input: PatchMcpServerRequest,
 ): Promise<McpStateResponse> {
   const patch = parseWithSchema(PatchMcpServerRequestSchema, input, "PatchMcpServerRequest");
-  return enqueueGlobal(deps, () => {
+  return enqueueConfigMutation(deps, () => {
     const current = getMcpServersRecord(deps.store);
     const patched = applyMcpServerPatch(
       Object.hasOwn(current, name) ? current[name] : undefined,
@@ -350,7 +344,7 @@ function patchMcpServer(
 }
 
 function deleteMcpServer(deps: EngineMcpDeps, name: string): Promise<McpStateResponse> {
-  return enqueueGlobal(deps, () => {
+  return enqueueConfigMutation(deps, () => {
     const current = { ...getMcpServersRecord(deps.store) };
     if (!Object.hasOwn(current, name)) {
       throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${name}"`);
@@ -417,8 +411,7 @@ function mutateProjectMcpServers(
   ) => Readonly<Record<string, unknown>>,
 ): Promise<ProjectMcpStateResponse> {
   deps.requireProject(projectId);
-  return deps.mutationQueue.enqueue(`project-mcp:${projectId}`, async () => {
-    deps.assertOpen();
+  return enqueueConfigMutation(deps, async () => {
     deps.requireProject(projectId);
     deps.store.transaction(() => {
       const globalServers = getMcpServersRecord(deps.store);
@@ -471,36 +464,38 @@ function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon
   return {
     reconnect: guardAsync(assertOpen, (input = {}) => reconnectScope(deps, scope, input)),
     getLogs: guardSync(assertOpen, (serverName) => getScopeLogs(deps, scope, serverName)),
-    startLogin: guardAsync(assertOpen, async (serverName) => {
-      const { spec, entry } = authSpec(serverName);
-      if (entry.config.enabled === false)
-        throw new EngineError(409, "mcp_server_disabled", "MCP server is disabled");
-      return runtime.loginSessions.startInteraction(
-        key(serverName),
-        "oauth",
-        async (interaction) => {
-          try {
-            await runtime.oauth.signIn(spec, {
-              signal: interaction.signal,
-              open: (url) => interaction.notify({ type: "auth_url", url }),
-              prompt: (signal) =>
-                interaction.prompt({
-                  type: "secret",
-                  message: "Paste the redirect URL if the browser cannot reach the callback.",
-                  signal,
-                }),
-            });
-            await runtime.reconnectOAuth(spec);
-            await deps.configApplied(scopeProjectId(scope));
-          } catch {
-            throw new Error(
-              "MCP sign-in failed. Check the server's OAuth configuration and try again.",
-            );
-          }
-        },
-        serverName,
-      );
-    }),
+    startLogin: guardAsync(assertOpen, (serverName) =>
+      enqueueConfigMutation(deps, async () => {
+        const { spec, entry } = authSpec(serverName);
+        if (entry.config.enabled === false)
+          throw new EngineError(409, "mcp_server_disabled", "MCP server is disabled");
+        return runtime.loginSessions.startInteraction(
+          key(serverName),
+          "oauth",
+          async (interaction) => {
+            try {
+              await runtime.oauth.signIn(spec, {
+                signal: interaction.signal,
+                open: (url) => interaction.notify({ type: "auth_url", url }),
+                prompt: (signal) =>
+                  interaction.prompt({
+                    type: "secret",
+                    message: "Paste the redirect URL if the browser cannot reach the callback.",
+                    signal,
+                  }),
+              });
+              await runtime.reconnectOAuth(spec);
+              await deps.configApplied(scopeProjectId(scope));
+            } catch {
+              throw new Error(
+                "MCP sign-in failed. Check the server's OAuth configuration and try again.",
+              );
+            }
+          },
+          serverName,
+        );
+      }),
+    ),
     subscribeLogin: guardSync(assertOpen, (name, id, onFrame) =>
       runtime.loginSessions.subscribe(key(name), id, onFrame),
     ),

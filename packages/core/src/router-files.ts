@@ -1,12 +1,5 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import {
-  AssistantEntry,
-  type Conversation,
-  defineDocFamily,
-  type EntryId,
-  type EntryRecord,
-  type Harness,
-} from "@earendil-works/pi-durable";
+import { defineDocFamily, type EntryRecord, type Harness } from "@earendil-works/pi-durable";
 import { extractContentText, resolveWorkspaceIndex } from "@eevee/protocol";
 import { extractMarkdownRefs } from "./markdown-refs.ts";
 import { SerialPass } from "./serial-pass.ts";
@@ -67,28 +60,22 @@ type Pending = { id: number; texts: string[]; workspaces: readonly string[] };
 
 export class RouterFiles {
   readonly #harness: Harness;
-  readonly #root: Conversation;
   readonly #workspaces: () => readonly string[];
   readonly #pending: Pending[] = [];
   readonly #pass: SerialPass;
-  readonly #failed = new Set<number>();
 
   constructor(
     harness: Harness,
-    root: Conversation,
     workspaces: () => readonly string[],
     onError?: (error: unknown) => void,
   ) {
     this.#harness = harness;
-    this.#root = root;
     this.#workspaces = workspaces;
     this.#pass = new SerialPass(async () => {
-      await Promise.resolve();
       for (const item of this.#pending.splice(0)) {
         try {
           await this.#persist(item);
         } catch (error) {
-          this.#failed.add(item.id);
           onError?.(error);
         }
       }
@@ -124,20 +111,9 @@ export class RouterFiles {
   ): Promise<WorkspacePath | undefined> {
     if (!Number.isSafeInteger(entryId) || entryId < 1) return undefined;
     await this.idle();
-    if (this.#failed.has(entryId)) return undefined;
     const doc = await this.#harness.snapshot(RouterFilesDoc, String(entryId), context);
-    const key = keyOf(ref);
-    if (doc) {
-      const target = doc.targets[key];
-      if (!target || !this.#workspaces().includes(target.workspace)) return undefined;
-      return pinWorkspaceFile([target.workspace], target.path).catch(() => undefined);
-    }
-    const id = entryId as EntryId;
-    const [entry] = (
-      await this.#root.entries({ minEntryId: id, maxEntryId: id }, 1, undefined, context)
-    ).items;
-    if (!entry || !AssistantEntry.is(entry)) return undefined;
-    const printed = fileRefs(fileTexts(entry)).get(key);
-    return printed && resolveRef(this.#workspaces(), printed);
+    const target = doc?.targets[keyOf(ref)];
+    if (!target || !this.#workspaces().includes(target.workspace)) return undefined;
+    return pinWorkspaceFile([target.workspace], target.path).catch(() => undefined);
   }
 }

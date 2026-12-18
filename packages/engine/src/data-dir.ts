@@ -56,11 +56,11 @@ export function dataDirLayout(root: string): DataDirLayout {
   };
 }
 
-export function projectPaths(layout: DataDirLayout, storageId: string): ProjectPaths {
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(storageId) || storageId.endsWith(".")) {
+export function projectPaths(layout: DataDirLayout, projectId: string): ProjectPaths {
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(projectId) || projectId.endsWith(".")) {
     throw new Error("Invalid project storage ID");
   }
-  const dir = join(layout.projectsDir, storageId);
+  const dir = join(layout.projectsDir, projectId);
   return {
     dir,
     sessionDb: join(dir, PROJECT_DB_FILE),
@@ -76,41 +76,41 @@ function projectDirectoryExists(dir: string): boolean {
   return true;
 }
 
-function checkProjectOwner(dir: string, storageId: string, allowMissing: boolean): boolean {
+function checkProjectOwner(dir: string, id: string): void {
   const owner = join(dir, ".owner");
   const stat = lstatSync(owner, { throwIfNoEntry: false });
-  if (stat === undefined && allowMissing) return false;
-  if (!stat?.isFile() || readFileSync(owner, "utf8") !== storageId) {
+  if (!stat?.isFile() || readFileSync(owner, "utf8") !== id) {
     throw new Error(`Project storage ownership mismatch: ${dir}`);
   }
-  return true;
 }
 
 export function prepareProjectDirectory(
   layout: DataDirLayout,
-  storageId: string,
-  mode: "create" | "open" | "legacy",
+  id: string,
+  mode: "create" | "open",
 ): ProjectPaths {
-  const paths = projectPaths(layout, storageId);
-  if (mode === "create" || !projectDirectoryExists(paths.dir)) {
+  const paths = projectPaths(layout, id);
+  if (mode === "create") {
     mkdirSync(paths.dir);
-  } else if (checkProjectOwner(paths.dir, storageId, mode === "legacy")) {
-    return paths;
+    writeFileSync(join(paths.dir, ".owner"), id, { flag: "wx" });
+  } else {
+    if (!projectDirectoryExists(paths.dir))
+      throw new Error(`Missing project directory: ${paths.dir}`);
+    checkProjectOwner(paths.dir, id);
   }
-  writeFileSync(join(paths.dir, ".owner"), storageId, { flag: "wx" });
   return paths;
 }
 
 export async function trashProjectDirectory(
   layout: DataDirLayout,
-  { id, storageId, deletingAt }: ProjectDeletion,
+  { id, deletingAt }: ProjectDeletion,
 ): Promise<string | undefined> {
   if (!Number.isSafeInteger(deletingAt)) throw new Error("Invalid project deletion timestamp");
-  const { dir } = projectPaths(layout, storageId);
+  const { dir } = projectPaths(layout, id);
   if (!projectDirectoryExists(dir)) return undefined;
-  checkProjectOwner(dir, storageId, storageId === id);
+  checkProjectOwner(dir, id);
   await mkdir(layout.trashDir, { recursive: true });
-  const destination = join(layout.trashDir, `${storageId}-${deletingAt}`);
+  const destination = join(layout.trashDir, `${id}-${deletingAt}`);
   await rename(dir, destination);
   return destination;
 }

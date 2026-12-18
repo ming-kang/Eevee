@@ -114,7 +114,7 @@ test("Router tool text keeps the named fallback, never a shadow, deleted source 
   }
 });
 
-test("Unbound legacy entries resolve only links actually printed and contained in a current workspace", async (t) => {
+test("Unbound entries never re-resolve printed links against the current workspace", async (t) => {
   const fixture = await setup();
   t.after(() => fixture.close());
   const [main, docs] = fixture.config.current().workspaces;
@@ -146,10 +146,7 @@ test("Unbound legacy entries resolve only links actually printed and contained i
     }
   });
   const { fileTarget } = fixture.project.router;
-  assert.deepEqual(await fileTarget(id, { path: "paper.md", workspace: "1" }), {
-    workspace: docs,
-    path: "paper.md",
-  });
+  assert.equal(await fileTarget(id, { path: "paper.md", workspace: "1" }), undefined);
   assert.equal(await fileTarget(id, { path: "paper.md" }), undefined);
   assert.equal(await fileTarget(id, { path: "outside/fig.png" }), undefined);
   assert.equal(await fileTarget(id + 1, { path: "paper.md", workspace: "1" }), undefined);

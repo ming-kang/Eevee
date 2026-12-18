@@ -8,7 +8,7 @@ import { progressSummary, type TicketReportNoticeData, type TicketResult } from 
 import { type StoredTicket, TicketsDoc } from "./docs.ts";
 import { appendEvents, RouterOutboxDoc } from "./events.ts";
 import { admitNotice, ticketReportNotice } from "./notice.ts";
-import { SerialPass } from "./serial-pass.ts";
+import { durablePass, type SerialPass, type SerialPassRetryOptions } from "./serial-pass.ts";
 import { ticketResultInTx } from "./ticket-results.ts";
 import { formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
 
@@ -48,20 +48,24 @@ function reportBody(ticket: StoredTicket, result: TicketResult): string {
 export class RouterFeed {
   readonly #harness: Harness;
   readonly #context: Context;
+  readonly #unsubscribeClose: () => void;
   readonly #observation: CommitObservation;
   readonly #pass: SerialPass;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #closed = false;
 
   constructor(
     harness: Harness,
-    options: { context?: Context; onError?: (error: unknown) => void } = {},
+    options: {
+      context?: Context;
+      onError?: (error: unknown) => void;
+      retry?: Partial<SerialPassRetryOptions>;
+    } = {},
   ) {
     this.#harness = harness;
     this.#context = options.context ?? BACKGROUND_CONTEXT;
-    this.#pass = new SerialPass(
-      () => this.#run(),
-      options.onError === undefined ? {} : { onError: options.onError },
-    );
+    this.#pass = durablePass(() => this.#run(), this.#context, options);
+    this.#unsubscribeClose = harness.subscribeClose(() => this.#stop());
     this.#observation = harness.observeCommits({
       advance: (publication) => {
         if (
@@ -72,7 +76,7 @@ export class RouterFeed {
           this.request();
         }
       },
-      end: () => undefined,
+      end: () => this.#stop(),
     });
   }
 
@@ -81,7 +85,13 @@ export class RouterFeed {
   }
 
   close(): void {
+    this.#unsubscribeClose();
     this.#observation.detach();
+    this.#stop();
+  }
+
+  #stop(): void {
+    this.#closed = true;
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#pass.close();
@@ -98,10 +108,12 @@ export class RouterFeed {
   async #run(): Promise<void> {
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    if (this.#closed) return;
     const outbox = await this.#harness.snapshot(RouterOutboxDoc, this.#context);
     const first = outbox?.pending[0];
-    if (first === undefined) return;
+    if (first === undefined || this.#closed) return;
     const board = await this.#harness.snapshot(TicketsDoc, this.#context);
+    if (this.#closed) return;
     const hasActiveTickets = (board?.tickets ?? []).some(
       (ticket) => ticket.status === "running" || ticket.status === "stopping",
     );
@@ -113,11 +125,11 @@ export class RouterFeed {
         this.#timer = undefined;
         this.request();
       }, delay);
-      this.#timer.unref();
+      this.#timer.unref?.();
       return;
     }
     const root = await this.#harness.conversation(ROOT_CONVERSATION_ID, this.#context);
-    if (root === undefined) return;
+    if (root === undefined || this.#closed) return;
     await this.#harness.commit(async (tx) => {
       const doc = await tx.doc(RouterOutboxDoc);
       const batch = doc.pending.slice(0, MAX_REPORTS_PER_NOTICE).map((entry) => ({ ...entry }));

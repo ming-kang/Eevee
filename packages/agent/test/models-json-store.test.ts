@@ -196,6 +196,11 @@ test("writeModelsJsonFile validates and composes once, returning the prepared co
 
     const written = await readFile(file, "utf8");
     await assert.rejects(
+      writeModelsJsonFile(file, { providers: {} }, { expectedText: original }),
+      /changed/,
+    );
+    assert.equal(await readFile(file, "utf8"), written);
+    await assert.rejects(
       writeModelsJsonFile(file, {
         providers: {
           broken: {

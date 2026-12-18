@@ -12,7 +12,7 @@ import { DATE_ANCHOR_ENTRY_KIND, type StoredTicket, TicketsDoc, WorkerRunDoc } f
 import { appendEvents, ticketEvent } from "./events.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { bumpRevision } from "./revision.ts";
-import { SerialPass } from "./serial-pass.ts";
+import { durablePass, type SerialPass, type SerialPassRetryOptions } from "./serial-pass.ts";
 import { formatTicketBrief, WorkerReply, workerBriefInTx } from "./ticket-ops.ts";
 import { hasActiveRun, syncTicketActivity } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
@@ -44,16 +44,19 @@ async function scheduledWorker(tx: Tx, run: ScheduledRun) {
 export class RunScheduler {
   readonly #harness: Harness;
   readonly #context: Context;
+  readonly #unsubscribeClose: () => void;
   readonly #observation: CommitObservation;
   readonly #pass: SerialPass;
   readonly #maxActiveWorkers: () => number;
   readonly #stopTasks: (conversationId: ConversationId) => Promise<number>;
+  #closed = false;
 
   constructor(
     harness: Harness,
     options: {
       context?: Context;
       onError?: (error: unknown) => void;
+      retry?: Partial<SerialPassRetryOptions>;
       maxActiveWorkers?: () => number;
       stopTasks: (conversationId: ConversationId) => Promise<number>;
     },
@@ -63,10 +66,8 @@ export class RunScheduler {
     this.#maxActiveWorkers =
       options.maxActiveWorkers ?? (() => DEFAULT_PROJECT_LIMITS.maxActiveWorkers);
     this.#stopTasks = options.stopTasks;
-    this.#pass = new SerialPass(
-      () => this.#run(),
-      options.onError === undefined ? {} : { onError: options.onError },
-    );
+    this.#pass = durablePass(() => this.#run(), this.#context, options);
+    this.#unsubscribeClose = harness.subscribeClose(() => this.#stop());
     this.#observation = harness.observeCommits({
       advance: (publication) => {
         if (
@@ -84,7 +85,7 @@ export class RunScheduler {
         )
           this.request();
       },
-      end: () => undefined,
+      end: () => this.#stop(),
     });
   }
 
@@ -93,7 +94,13 @@ export class RunScheduler {
   }
 
   close(): void {
+    this.#unsubscribeClose();
     this.#observation.detach();
+    this.#stop();
+  }
+
+  #stop(): void {
+    this.#closed = true;
     this.#pass.close();
   }
 
@@ -106,9 +113,12 @@ export class RunScheduler {
   }
 
   async #run(): Promise<void> {
+    if (this.#closed) return;
     const board = await this.#harness.snapshot(TicketsDoc, this.#context);
+    if (this.#closed) return;
     const runs: ScheduledRun[] = [];
     for (const ticket of board?.tickets ?? []) {
+      if (this.#closed) return;
       if (ticket.status !== "running" && ticket.status !== "stopping") continue;
       if (
         ticket.status === "stopping" &&
@@ -130,6 +140,7 @@ export class RunScheduler {
     const states = await Promise.all(
       runs.map((run) => this.#harness.snapshot(WorkerRunDoc, run.conversationId, this.#context)),
     );
+    if (this.#closed) return;
     const active: ScheduledRun[] = [];
     const queued: { run: ScheduledRun; seq: number; noticed: boolean }[] = [];
     runs.forEach((run, index) => {
@@ -146,12 +157,13 @@ export class RunScheduler {
     let available = Math.max(0, this.#maxActiveWorkers() - active.length);
     let position = 0;
     for (const { run, noticed } of queued.sort((a, b) => a.seq - b.seq)) {
+      if (this.#closed) return;
       if (available > 0 && (await this.#advance(run, true))) {
         available--;
         continue;
       }
       position++;
-      if (!noticed) await this.#noticeQueued(run, position);
+      if (!noticed && !this.#closed) await this.#noticeQueued(run, position);
     }
   }
 

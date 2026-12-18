@@ -252,11 +252,14 @@ export async function mutateModelsJson<T>(
 export async function writeModelsJsonFile(
   filePath: string,
   config: ModelsConfig,
-  options?: ComposeOptions,
+  options?: ComposeOptions & { readonly expectedText?: string | undefined },
 ): Promise<PreparedModelsConfig> {
   return commitModelsJson(filePath, async () => {
     const prepared = prepareModelsConfig(parseModelsConfigValue(config), options);
     const existingRawText = await readOptionalRawText(filePath);
+    if (options && "expectedText" in options && options.expectedText !== existingRawText) {
+      throw new Error("models.json changed during import. Retry with the current file.");
+    }
     return {
       result: prepared,
       nextText: `${JSON.stringify(prepared.config, null, 2)}\n`,

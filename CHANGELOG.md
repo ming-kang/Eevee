@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** Projects use permanent IDs independent of their titles. Recreating a project cannot reconnect an old tab or reuse its draft. Start with a new `EEVEE_HOME`; older databases are refused without modifying them.
 - Settings → Providers saves new custom providers and their models together, keeping API keys in `auth.json` instead of `models.json`. Removing a custom provider also clears its saved credentials. Reverting a built-in provider's overrides keeps its login.
 - Model discovery follows Google catalog pages, skips non-chat Google models, and uses the same endpoint for discovery and import. Choose the API when a provider uses several.
 - Find messages from the conversation header and use the composer toolbar to reference files or Tickets and open slash commands. The Board shows open Ticket counts, to-do progress and actions separately from summaries, and search now matches pending questions.

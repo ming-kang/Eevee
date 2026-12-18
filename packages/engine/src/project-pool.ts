@@ -185,8 +185,17 @@ export class ProjectPool {
     const slot = existing ?? this.#slot(projectId);
     return this.#openTransition(projectId, slot, async () => {
       if (slot.open === undefined) {
-        slot.open = await this.#openNow(this.#requireProject(projectId));
-        this.#states.attach(projectId, slot.open.handle);
+        const open = await this.#openNow(this.#requireProject(projectId));
+        slot.open = open;
+        this.#states.attach(projectId, open.handle);
+        open.handle.harness.subscribeClose(() => {
+          if (slot.open !== open) return;
+          slot.open = undefined;
+          void this.#run(projectId, slot, async () => {
+            this.#states.detach(projectId, "reset");
+            await this.#dispose(open);
+          }).catch((error) => this.#deps.onPumpError?.(projectId, error));
+        });
       }
       return slot.open.handle;
     });
@@ -333,6 +342,10 @@ export class ProjectPool {
     if (open === undefined) return;
     slot.open = undefined;
     this.#states.detach(projectId);
+    await this.#dispose(open);
+  }
+
+  async #dispose(open: OpenProject): Promise<void> {
     open.config.close();
     try {
       await open.handle.close();
@@ -343,13 +356,7 @@ export class ProjectPool {
 
   async #openNow(project: ProjectSummary): Promise<OpenProject> {
     const { layout, store, mcp, knobs } = this.#deps;
-    const storageId = store.getProjectStorageId(project.id);
-    if (storageId === undefined) throw projectNotFound(project.id);
-    const paths = prepareProjectDirectory(
-      layout,
-      storageId,
-      storageId === project.id ? "legacy" : "open",
-    );
+    const paths = prepareProjectDirectory(layout, project.id, "open");
     await mkdir(paths.logsDir, { recursive: true });
 
     const openStorage: OpenProjectStorage =

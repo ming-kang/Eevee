@@ -67,7 +67,6 @@ export type StoredProjectDoc = Static<typeof StoredProjectDocSchema>;
 type ProjectRow = {
   readonly id: string;
   readonly doc_json: string;
-  readonly storage_id: string;
   readonly created_at: number;
   readonly updated_at: number;
 };
@@ -75,12 +74,11 @@ type ProjectRow = {
 type CachedProjectEntry = {
   readonly id: string;
   readonly doc: StoredProjectDoc;
-  readonly storageId: string;
   readonly createdAt: number;
   readonly updatedAt: number;
 };
 
-const PROJECT_ROW_COLUMNS = "id, doc_json, storage_id, created_at, updated_at";
+const PROJECT_ROW_COLUMNS = "id, doc_json, created_at, updated_at";
 
 type KvRow = {
   readonly value_json: string;
@@ -101,11 +99,10 @@ export type ProjectMcpEntry = {
 
 export type ProjectDeletion = {
   readonly id: string;
-  readonly storageId: string;
   readonly deletingAt: number;
 };
 
-type Migration = (db: DatabaseSync) => void;
+const CURRENT_SCHEMA_VERSION = 3;
 
 export class IncompatibleStoreError extends Error {
   constructor(message: string) {
@@ -114,112 +111,24 @@ export class IncompatibleStoreError extends Error {
   }
 }
 
-const LEGACY_PROJECT_FIELDS = [
-  ["memory", "memory", false],
-  ["tools_json", "tools", true],
-  ["env_json", "env", true],
-  ["instructions", "instructions", false],
-  ["skills_policy_json", "skillsPolicy", true],
-  ["mcp_json", "mcpServers", true],
-] as const;
-
-function readLegacyJson(value: string): unknown {
-  try {
-    return JSON.parse(value) as unknown;
-  } catch {
-    return value;
-  }
-}
-
-function migrateProjectLayout(db: DatabaseSync): void {
-  const columns = new Set(
-    db
-      .prepare("PRAGMA table_info('projects')")
-      .all()
-      .map((row) => row.name),
-  );
-  const common = ["id", "created_at", "updated_at"];
-  const docColumns = [...common, "doc_json"];
-  const legacyColumns = [...common, "title", "workspaces_json"];
-  if (docColumns.every((name) => columns.has(name)) && columns.size === docColumns.length) {
-    db.exec("ALTER TABLE projects ADD COLUMN storage_id TEXT");
-    db.exec("ALTER TABLE projects ADD COLUMN deleting_at INTEGER");
-    db.exec("UPDATE projects SET storage_id = id");
-  } else if (
-    legacyColumns.every((name) => columns.has(name)) &&
-    [...columns].every(
-      (name) =>
-        legacyColumns.some((column) => column === name) ||
-        LEGACY_PROJECT_FIELDS.some(([column]) => column === name),
-    )
-  ) {
-    db.exec(`
-      CREATE TABLE projects_v2 (
-        id TEXT PRIMARY KEY,
-        doc_json TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        storage_id TEXT NOT NULL,
-        deleting_at INTEGER
-      )
-    `);
-    const insert = db.prepare(
-      "INSERT INTO projects_v2 (id, doc_json, created_at, updated_at, storage_id) VALUES (?, ?, ?, ?, ?)",
-    );
-    for (const row of db.prepare("SELECT * FROM projects").iterate()) {
-      if (
-        typeof row.id !== "string" ||
-        typeof row.title !== "string" ||
-        typeof row.workspaces_json !== "string" ||
-        typeof row.created_at !== "number" ||
-        typeof row.updated_at !== "number"
-      ) {
-        throw new IncompatibleStoreError("Invalid row in legacy v1 projects table");
-      }
-      const label = `legacy project "${row.id}"`;
-      const doc: Record<string, unknown> = {
-        title: row.title,
-        workspaces: readLegacyJson(row.workspaces_json),
-      };
-      for (const [column, key, json] of LEGACY_PROJECT_FIELDS) {
-        const value = row[column];
-        if (value == null) continue;
-        if (typeof value !== "string")
-          throw new IncompatibleStoreError(`Invalid ${column} in ${label}`);
-        doc[key] = json ? readLegacyJson(value) : value;
-      }
-      insert.run(row.id, JSON.stringify(doc), row.created_at, row.updated_at, row.id);
-    }
-    db.exec("DROP TABLE projects; ALTER TABLE projects_v2 RENAME TO projects;");
-  } else {
-    throw new IncompatibleStoreError("Unrecognized v1 projects table layout");
-  }
+function initializeSchema(db: DatabaseSync): void {
   db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_projects_created_at_id ON projects(created_at, id);
-    CREATE UNIQUE INDEX idx_projects_storage_id ON projects(storage_id);
+    CREATE TABLE projects (
+      id TEXT PRIMARY KEY NOT NULL,
+      doc_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      deleting_at INTEGER
+    );
+    CREATE INDEX idx_projects_created_at ON projects(created_at);
+    CREATE TABLE kv (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};
   `);
 }
-
-const MIGRATIONS: readonly Migration[] = [
-  (db) => {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS projects (
-        id TEXT PRIMARY KEY,
-        doc_json TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_projects_created_at_id ON projects(created_at, id);
-      CREATE TABLE IF NOT EXISTS kv (
-        key TEXT PRIMARY KEY,
-        value_json TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-    `);
-  },
-  migrateProjectLayout,
-];
-const CURRENT_SCHEMA_VERSION = MIGRATIONS.length;
 
 function readUserVersion(db: DatabaseSync): number {
   const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
@@ -228,8 +137,10 @@ function readUserVersion(db: DatabaseSync): number {
       `Engine database version ${version} is newer than supported version ${CURRENT_SCHEMA_VERSION}`,
     );
   }
-  if (!Number.isInteger(version) || version < 0) {
-    throw new IncompatibleStoreError(`Invalid Engine database version ${version}`);
+  if (version !== 0 && version !== CURRENT_SCHEMA_VERSION) {
+    throw new IncompatibleStoreError(
+      `Engine database version ${version} is incompatible. Use a new EEVEE_HOME; the original database was not modified.`,
+    );
   }
   return version;
 }
@@ -346,21 +257,7 @@ function readDoc<S extends Schema>(raw: string, schema: S, label: string): Stati
   return parseWithSchema(schema, parseJsonText(raw, label), label);
 }
 
-function baseSlug(source: string): string {
-  const sanitized = source
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^[^a-z0-9]+/, "")
-    .replace(/[-.]+$/, "");
-  const trimmed = sanitized.slice(0, 52).replace(/[-.]+$/, "");
-  return trimmed.length > 0 ? trimmed : "project";
-}
-
 function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
-  if (typeof row.storage_id !== "string") {
-    console.warn(`Skipping project "${row.id}": missing project storage ID`);
-    return undefined;
-  }
   let doc: StoredProjectDoc;
   try {
     doc = readDoc(row.doc_json, StoredProjectDocSchema, `project "${row.id}" doc_json`);
@@ -376,7 +273,6 @@ function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
   return {
     id: row.id,
     doc,
-    storageId: row.storage_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -465,12 +361,15 @@ export class EngineStore {
     const depth = this.#transactionDepth;
     const savepoint = depth > 0 ? `eevee_sp_${depth}` : undefined;
     this.#db.exec(savepoint === undefined ? "BEGIN IMMEDIATE;" : `SAVEPOINT ${savepoint};`);
+    const pendingCount = this.#pendingChanges.size;
     this.#transactionDepth = depth + 1;
     try {
       const result = fn();
       this.#db.exec(savepoint === undefined ? "COMMIT;" : `RELEASE SAVEPOINT ${savepoint};`);
       return result;
     } catch (error) {
+      for (const key of [...this.#pendingChanges.keys()].slice(pendingCount))
+        this.#pendingChanges.delete(key);
       this.#invalidateAllCaches();
       try {
         this.#db.exec(
@@ -499,10 +398,7 @@ export class EngineStore {
     try {
       const store = new EngineStore(db);
       const version = readUserVersion(db);
-      if (dbPath !== ":memory:" && version > 0 && version < CURRENT_SCHEMA_VERSION) {
-        db.prepare("VACUUM INTO ?").run(`${dbPath}.bak-v${version}-${Date.now()}-${randomUUID()}`);
-      }
-      if (version < CURRENT_SCHEMA_VERSION) store.#migrate();
+      if (version === 0) store.transaction(() => initializeSchema(db));
       db.exec(
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;",
       );
@@ -543,7 +439,7 @@ export class EngineStore {
       return entries;
     }
     const rows = this.#stmt(
-      `SELECT ${PROJECT_ROW_COLUMNS} FROM projects WHERE deleting_at IS NULL ORDER BY created_at ASC, id ASC`,
+      `SELECT ${PROJECT_ROW_COLUMNS} FROM projects WHERE deleting_at IS NULL ORDER BY created_at, rowid`,
     ).all() as ProjectRow[];
     const entries = rows.map(rowToProjectEntry).filter((entry) => entry !== undefined);
     this.#projectCache.clear();
@@ -585,16 +481,6 @@ export class EngineStore {
     });
   }
 
-  #migrate(): void {
-    this.transaction(() => {
-      const currentVersion = readUserVersion(this.#db);
-      for (let version = currentVersion; version < MIGRATIONS.length; version += 1) {
-        MIGRATIONS[version]?.(this.#db);
-        this.#db.exec(`PRAGMA user_version = ${version + 1};`);
-      }
-    });
-  }
-
   createProject(input: CreateProjectRequest): ProjectSummary {
     const workspaces = normalizeWorkspaces(input.workspaces);
     const firstWorkspace = workspaces[0];
@@ -602,7 +488,7 @@ export class EngineStore {
       throw new StoreValidationError("Project requires at least one workspace");
     }
     const title = input.title?.trim() || basename(firstWorkspace) || firstWorkspace;
-    const base = baseSlug(title);
+    const id = `p_${randomUUID()}`;
     const now = Date.now();
     const normalizedTools = input.tools === undefined ? undefined : cloneToolsSettings(input.tools);
     const normalizedEnv = normalizeProjectEnv(input.env);
@@ -624,23 +510,12 @@ export class EngineStore {
     );
 
     return this.transaction(() => {
-      const checkStmt = this.#stmt("SELECT 1 FROM projects WHERE id = ? LIMIT 1");
-      let id = base;
-      let suffix = 2;
-      while (checkStmt.get(id) !== undefined) {
-        id = `${base}-${suffix}`;
-        suffix += 1;
-      }
-
-      const storageId = `p_${randomUUID()}`;
       this.#stmt(
-        "INSERT INTO projects (id, doc_json, created_at, updated_at, storage_id) VALUES (?, ?, ?, ?, ?)",
-      ).run(id, JSON.stringify(doc), now, now, storageId);
-
+        "INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
+      ).run(id, JSON.stringify(doc), now, now);
       const entry: CachedProjectEntry = {
         id,
         doc,
-        storageId,
         createdAt: now,
         updatedAt: now,
       };
@@ -745,32 +620,28 @@ export class EngineStore {
     this.#recordChange({ scope: "project", projectId: id });
   }
 
-  getProjectStorageId(id: string): string | undefined {
-    return this.#getProjectEntry(id)?.storageId;
-  }
-
   markProjectDeleting(id: string): ProjectDeletion | undefined {
     return this.transaction(() => {
-      const storageId = this.getProjectStorageId(id);
-      if (storageId === undefined) return undefined;
+      if (!this.#getProjectEntry(id)) return undefined;
       const deletingAt = Date.now();
       this.#stmt("UPDATE projects SET deleting_at = ? WHERE id = ?").run(deletingAt, id);
       this.#forgetProject(id);
-      return { id, storageId, deletingAt };
+      return { id, deletingAt };
     });
   }
 
   listDeletingProjects(): ProjectDeletion[] {
     return this.#stmt(
-      "SELECT id, storage_id AS storageId, deleting_at AS deletingAt FROM projects WHERE deleting_at IS NOT NULL",
+      "SELECT id, deleting_at AS deletingAt FROM projects WHERE deleting_at IS NOT NULL",
     ).all() as ProjectDeletion[];
   }
 
-  finishProjectDeletion({ id, storageId, deletingAt }: ProjectDeletion): boolean {
+  finishProjectDeletion({ id, deletingAt }: ProjectDeletion): boolean {
     return this.transaction(() => {
-      const result = this.#stmt(
-        "DELETE FROM projects WHERE id = ? AND storage_id = ? AND deleting_at = ?",
-      ).run(id, storageId, deletingAt);
+      const result = this.#stmt("DELETE FROM projects WHERE id = ? AND deleting_at = ?").run(
+        id,
+        deletingAt,
+      );
       return Number(result.changes) > 0;
     });
   }

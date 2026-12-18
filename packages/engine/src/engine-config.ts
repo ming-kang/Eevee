@@ -43,6 +43,7 @@ import {
   getMcpServersRecord,
   KV_MCP_SERVERS,
   McpServersMapSchema,
+  type PrunedProjectMcpOverride,
   pruneOrphanProjectMcpOverrides,
 } from "./mcp-config.ts";
 import { normalizeNetworkProxy } from "./network-proxy.ts";
@@ -140,9 +141,14 @@ function normalizeEngineSettings(settings: EngineSettings): EngineSettings {
     : { ...settings, proxy: normalizeNetworkProxy(settings.proxy) };
 }
 
-function putModelProfiles(store: EngineStore, doc: ModelProfilesDocument): ModelProfilesDocument {
+async function putModelProfiles(
+  store: EngineStore,
+  doc: ModelProfilesDocument,
+  configApplied: () => Promise<void>,
+): Promise<ModelProfilesDocument> {
   const validated = parseWithSchema(ModelProfilesDocumentSchema, doc, "ModelProfilesDocument");
   store.setKv(KV_MODEL_PROFILES, validated);
+  await configApplied();
   return validated;
 }
 
@@ -300,15 +306,35 @@ type ImportConfigDeps = ExportConfigDeps & {
   readonly configApplied: () => Promise<void>;
 };
 
+type KvRollbackEntry = {
+  readonly key: string;
+  readonly read: () => unknown;
+  readonly previous: unknown;
+  readonly written: unknown;
+};
+
+function writeSetting(store: EngineStore, key: string, value: unknown): void {
+  if (value === undefined) store.deleteKv(key);
+  else store.setKv(key, value);
+}
+
+export function enqueueConfigMutation<T>(
+  deps: Pick<ImportConfigDeps, "mutationQueue" | "assertOpen">,
+  run: () => Promise<T>,
+): Promise<T> {
+  return deps.mutationQueue.enqueue("config", async () => {
+    deps.assertOpen();
+    return run();
+  });
+}
+
 async function importEngineConfig(
   deps: ImportConfigDeps,
   input: ConfigBundle,
 ): Promise<ConfigBundle> {
   const bundle = parseConfigBackup(input);
 
-  return deps.mutationQueue.enqueue("global", async () => {
-    deps.assertOpen();
-
+  return enqueueConfigMutation(deps, async () => {
     const nextSettings = normalizeEngineSettings(
       restoreEngineSettings(bundle.settings, readEngineSettings(deps.store)),
     );
@@ -336,10 +362,13 @@ async function importEngineConfig(
       restoredModelsConfig = restoreModelsConfig(bundle.modelsConfig, existingModelsConfig);
     }
 
-    let modelsWritten = false;
+    let writtenModelsRaw: string | undefined;
     const rollbackModels = async (): Promise<void> => {
-      if (!modelsWritten) return;
+      if (writtenModelsRaw === undefined) return;
       await withFileLock(deps.layout.modelsFile, async () => {
+        const currentRaw = await readOptionalFileText(deps.layout.modelsFile);
+        if (currentRaw !== writtenModelsRaw) return;
+        if (currentRaw === previousModelsRaw) return;
         if (previousModelsRaw !== undefined) {
           await writeFileAtomic(deps.layout.modelsFile, previousModelsRaw, 0o600);
         } else {
@@ -353,8 +382,9 @@ async function importEngineConfig(
       if (restoredModelsConfig !== undefined) {
         const prepared = await writeModelsJsonFile(deps.layout.modelsFile, restoredModelsConfig, {
           env: deps.env,
+          expectedText: previousModelsRaw,
         });
-        modelsWritten = true;
+        writtenModelsRaw = `${JSON.stringify(prepared.config, null, 2)}\n`;
         await deps.modelRuntime.applyPreparedConfig(prepared);
       }
     } catch (error) {
@@ -365,50 +395,26 @@ async function importEngineConfig(
     }
 
     const nextGlobalMcp = normalizeMcpServerMap(parsedMcp.servers);
-    let kvSnapshots: readonly {
-      readonly key: string;
-      readonly present: boolean;
-      readonly value: unknown;
-    }[];
-    let previousProjects: ReturnType<EngineStore["listProjectMcpEntries"]>;
+    let kvSnapshots: readonly KvRollbackEntry[];
+    let prunedProjects: readonly PrunedProjectMcpOverride[];
 
     try {
-      ({ kvSnapshots, previousProjects } = deps.store.transaction(() => {
-        const snapshots = [
-          {
-            key: KV_SETTINGS,
-            present: deps.store.hasKv(KV_SETTINGS),
-            value: deps.store.getKvParsed(KV_SETTINGS, StoredEngineSettingsSchema),
-          },
-          {
-            key: KV_MODEL_PROFILES,
-            present: deps.store.hasKv(KV_MODEL_PROFILES),
-            value: deps.store.getKvParsed(KV_MODEL_PROFILES, ModelProfilesDocumentSchema),
-          },
-          {
-            key: KV_SKILLS_POLICY,
-            present: deps.store.hasKv(KV_SKILLS_POLICY),
-            value: deps.store.getKvParsed(KV_SKILLS_POLICY, SkillPolicyMapSchema),
-          },
-          {
-            key: KV_MCP_SERVERS,
-            present: deps.store.hasKv(KV_MCP_SERVERS),
-            value: deps.store.getKvParsed(KV_MCP_SERVERS, McpServersMapSchema),
-          },
-        ];
-        const prevProjects = deps.store.listProjectMcpEntries();
-
-        deps.store.setKv(KV_SETTINGS, nextSettings);
-        deps.store.setKv(KV_MODEL_PROFILES, bundle.modelProfiles);
-        if (bundle.skillsPolicy !== undefined) {
-          deps.store.setKv(KV_SKILLS_POLICY, bundle.skillsPolicy);
-        } else {
-          deps.store.deleteKv(KV_SKILLS_POLICY);
-        }
-        deps.store.setKv(KV_MCP_SERVERS, nextGlobalMcp);
-        pruneOrphanProjectMcpOverrides(deps.store, nextGlobalMcp);
-
-        return { kvSnapshots: snapshots, previousProjects: prevProjects };
+      const store = deps.store;
+      const settings = [
+        [KV_SETTINGS, StoredEngineSettingsSchema, nextSettings],
+        [KV_MODEL_PROFILES, ModelProfilesDocumentSchema, bundle.modelProfiles],
+        [KV_SKILLS_POLICY, SkillPolicyMapSchema, bundle.skillsPolicy],
+        [KV_MCP_SERVERS, McpServersMapSchema, nextGlobalMcp],
+      ] as const;
+      ({ kvSnapshots, prunedProjects } = store.transaction(() => {
+        const snapshots = settings.map(([key, schema, value]) => {
+          const read = () => store.getKvReadonly(key, schema);
+          const previous = read();
+          writeSetting(store, key, value);
+          return { key, read, previous, written: read() };
+        });
+        const pruned = pruneOrphanProjectMcpOverrides(deps.store, nextGlobalMcp);
+        return { kvSnapshots: snapshots, prunedProjects: pruned };
       }));
     } catch (error) {
       await rollbackModels().catch(() => undefined);
@@ -418,22 +424,21 @@ async function importEngineConfig(
     try {
       await deps.configApplied();
     } catch (error) {
+      await rollbackModels().catch(() => undefined);
       deps.store.transaction(() => {
-        for (const entry of kvSnapshots) {
-          if (!entry.present || entry.value === undefined) {
-            deps.store.deleteKv(entry.key);
-          } else {
-            deps.store.setKv(entry.key, entry.value);
+        for (const { key, read, previous, written } of kvSnapshots) {
+          if (!deepEqualJson(previous, written) && deepEqualJson(read(), written)) {
+            writeSetting(deps.store, key, previous);
           }
         }
-        for (const project of previousProjects) {
+        for (const project of prunedProjects) {
+          if (deps.store.getProject(project.id) === undefined) continue;
           const current = deps.store.getProjectMcpServers(project.id);
-          if (!deepEqualJson(current, project.servers)) {
-            deps.store.setProjectMcpServers(project.id, project.servers ?? null);
+          if (deepEqualJson(current, project.next)) {
+            deps.store.setProjectMcpServers(project.id, project.previous);
           }
         }
       });
-      await rollbackModels().catch(() => undefined);
       await deps.configApplied().catch(() => undefined);
       throw error;
     }
@@ -458,25 +463,18 @@ export function createSettingsHandle(
   return {
     get: guardSync(deps.assertOpen, () => readEngineSettings(deps.store)),
     patch: guardAsync(deps.assertOpen, (patch) =>
-      deps.mutationQueue.enqueue("global", async () => {
-        deps.assertOpen();
-        return patchEngineSettings(deps.store, patch, deps.configApplied);
-      }),
+      enqueueConfigMutation(deps, () => patchEngineSettings(deps.store, patch, deps.configApplied)),
     ),
     put: guardAsync(deps.assertOpen, (next) =>
-      deps.mutationQueue.enqueue("global", async () => {
-        deps.assertOpen();
-        return putEngineSettings(deps.store, next, deps.configApplied);
-      }),
+      enqueueConfigMutation(deps, () => putEngineSettings(deps.store, next, deps.configApplied)),
     ),
     getModelProfiles: guardSync(deps.assertOpen, deps.knobs.modelProfiles),
     putModelProfiles: guardAsync(deps.assertOpen, (doc) =>
-      deps.mutationQueue.enqueue("global", async () => {
-        deps.assertOpen();
-        return putModelProfiles(deps.store, doc);
-      }),
+      enqueueConfigMutation(deps, () => putModelProfiles(deps.store, doc, deps.configApplied)),
     ),
-    exportConfig: guardAsync(deps.assertOpen, (opts) => exportEngineConfig(deps, opts)),
+    exportConfig: guardAsync(deps.assertOpen, (opts) =>
+      enqueueConfigMutation(deps, () => exportEngineConfig(deps, opts)),
+    ),
     importConfig: guardAsync(deps.assertOpen, (input) => importEngineConfig(deps, input)),
   };
 }

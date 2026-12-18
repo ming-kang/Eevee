@@ -53,9 +53,7 @@ test("Router recall works without Dreamer and excludes a regenerated answer, inc
     await withTestEngine(async ({ engine, client }) => {
       projectId = (await client.createProject({ title: "History", workspaces: [dir] })).project.id;
       const project = await engine.openProject(projectId);
-      const storageId = engine.store.getProjectStorageId(projectId);
-      assert.ok(storageId);
-      path = projectPaths(engine.layout, storageId).memoryIndex;
+      path = projectPaths(engine.layout, projectId).memoryIndex;
       await talk(project, `${"甲".repeat(500)}项目伙伴\nKeep this exact line.${"乙".repeat(500)}`);
       await project.router.retry();
       await project.root.waitForIdle(context);
@@ -192,9 +190,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       const project = await engine.openProject(projectId);
       const work = await createRouterWork(engine, projectId);
       ticketId = (await work.create({ title: "Long messages" })).id;
-      const storageId = engine.store.getProjectStorageId(projectId);
-      assert.ok(storageId);
-      path = projectPaths(engine.layout, storageId).memoryIndex;
+      path = projectPaths(engine.layout, projectId).memoryIndex;
 
       await talk(project, "Fail a send");
       await talk(project, "Dispatch directly");
@@ -348,9 +344,7 @@ test("optional Dreamer publishes from original exchanges, compaction uses the vi
     await withTestEngine(async ({ engine, client }) => {
       id = (await client.createProject({ title: "Dream", workspaces: [dir] })).project.id;
       const project = await engine.openProject(id);
-      const storageId = engine.store.getProjectStorageId(id);
-      assert.ok(storageId);
-      path = projectPaths(engine.layout, storageId).memoryIndex;
+      path = projectPaths(engine.layout, id).memoryIndex;
       await talk(project, exchange);
       assert.equal(calls.length, 0);
       await client.patchSettings({

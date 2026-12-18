@@ -75,15 +75,10 @@ export class EngineMcpRuntime {
   }
 
   projectContext(projectId: string, config: ProjectConfig): McpScopeContext {
-    const storageId = this.#store.getProjectStorageId(projectId);
-    if (storageId === undefined) {
+    if (!this.#store.getProject(projectId)) {
       throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
     }
-    const { logsDir } = prepareProjectDirectory(
-      this.#layout,
-      storageId,
-      storageId === projectId ? "legacy" : "open",
-    );
+    const { logsDir } = prepareProjectDirectory(this.#layout, projectId, "open");
     return {
       scope: `project:${projectId}`,
       cwd: config.workspaces[0],

@@ -297,12 +297,7 @@ export class ProjectRuntime {
 
       const onError = this.#reportUnlessClosed();
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
-      const files = new RouterFiles(
-        harness,
-        root,
-        () => this.#config().workspaces,
-        this.#deps.onError,
-      );
+      const files = new RouterFiles(harness, () => this.#config().workspaces, this.#deps.onError);
       this.#files = files;
       this.#events = await ProjectEventFeed.open(harness, {
         onAssistantEntry: (entry) => files.capture(entry),

@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import * as ai from "@earendil-works/pi-ai";
-import { type ConversationId, createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
+import {
+  type ConversationId,
+  createRegistry,
+  Harness,
+  InboxDoc,
+  type Storage,
+} from "@earendil-works/pi-durable";
 import { extractContentText, parseNoticeData, type TicketReportNoticeData } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, TicketsDoc, WorkerRunDoc } from "../src/docs.ts";
 import { RouterOutboxDoc } from "../src/events.ts";
@@ -222,4 +228,183 @@ test("a fresh Worker preserves queued reports until an explicit stop withdraws t
     (await deliveredReports(p)).map((part) => [part.run, part.status]),
     [[3, "stopped"]],
   );
+});
+
+test("recovers a stopped queued Worker notice after a transient outbox snapshot rejection", async (t) => {
+  const errors: unknown[] = [];
+  const f = await fx.openTestProject({
+    prefix: "eevee-worker-notice-retry-",
+    projectId: "worker-notice-retry",
+    config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
+    responses: fx.fauxResponses(responder()),
+    project: { onError: (error) => errors.push(error) },
+  });
+  t.after(() => f.close());
+
+  const { id } = await fx.routerCreateTicket(f.project, { title: "Queued stop" });
+  const started = await fx.routerSendTicket(
+    f.project,
+    id,
+    { kind: "start", title: "Queued" },
+    "Wait in queue.",
+  );
+  await f.project.settled();
+
+  const harness = f.project.harness;
+  const originalSnapshot = harness.snapshot.bind(harness) as (
+    ...args: unknown[]
+  ) => Promise<unknown>;
+  let failOnce = true;
+  harness.snapshot = ((...args: unknown[]) => {
+    if (failOnce && args[0] === RouterOutboxDoc) {
+      failOnce = false;
+      return Promise.reject(new Error("transient outbox snapshot failure"));
+    }
+    return originalSnapshot(...args);
+  }) as Harness["snapshot"];
+
+  await f.project.tickets.stop(id, { status: "stopped", allWorkers: true });
+
+  await wait(() => errors.length === 1, "transient outbox error");
+  await f.project.settled();
+  assert.ok(
+    f.project.busy || (await outbox(harness)).length === 0,
+    "durable pending notice must not be stranded with project.busy === false",
+  );
+
+  await wait(() => fx.isProjectQuiet(f.project), "recovered stopped queued Worker notice");
+  assert.deepEqual(await outbox(harness), []);
+  assert.equal((await f.project.tickets.result(id, 1)).outcome, "stopped");
+  assert.deepEqual(
+    (await deliveredReports(f.project)).map((part) => [part.run, part.status]),
+    [[1, "stopped"]],
+  );
+  assert.equal(errors.length, 1);
+  assert.equal(started.run, 1);
+});
+
+test("real storage failure during notice delivery closes harness without retrying and recovers on reopen", async (t) => {
+  const errors: unknown[] = [];
+  const reports: string[] = [];
+  const f = await fx.openTestProject({
+    prefix: "eevee-worker-notice-storage-fail-",
+    projectId: "worker-notice-storage-fail",
+    config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
+    responses: fx.fauxResponses(responder()),
+    project: {
+      onError: (error) => errors.push(error),
+      onReport: (report) => reports.push(report.kind),
+    },
+  });
+  let restoreStorageClose: (() => void) | undefined;
+  t.after(async () => {
+    restoreStorageClose?.();
+    await f.close();
+  });
+
+  const { id } = await fx.routerCreateTicket(f.project, { title: "Storage fail" });
+  const started = await fx.routerSendTicket(
+    f.project,
+    id,
+    { kind: "start", title: "Queued" },
+    "Wait in queue.",
+  );
+  await f.project.settled();
+
+  let failOutboxCommit = false;
+  let failedCommits = 0;
+  let backingStorage: Storage | undefined;
+  await f.restart(async (storage) => {
+    backingStorage = storage;
+    const originalCommit = storage.commit.bind(storage);
+    storage.commit = async (batches, receive, context) => {
+      if (
+        failOutboxCommit &&
+        batches.some((batch) =>
+          batch.some(
+            (write) =>
+              write.type === "submission" &&
+              write.value.requestId?.startsWith("eevee.ticket.ended:"),
+          ),
+        )
+      ) {
+        failedCommits += 1;
+        throw new Error("storage offline during notice commit");
+      }
+      return originalCommit(batches, receive, context);
+    };
+  });
+  assert.ok(backingStorage);
+  const storage = backingStorage;
+  const originalClose = storage.close.bind(storage);
+  storage.close = async () => {};
+  restoreStorageClose = () => {
+    storage.close = originalClose;
+  };
+
+  failOutboxCommit = true;
+  await f.project.tickets.stop(id, { status: "stopped", allWorkers: true });
+
+  const sessionEnd = await f.project.harness.closed;
+  assert.equal(sessionEnd.kind, "failed");
+  assert.ok(reports.includes("storage_failed"));
+  await f.project.settled();
+  assert.equal(f.project.busy, false);
+
+  const errorsAtFailure = errors.length;
+  const failedCommitsAtFailure = failedCommits;
+  assert.equal(failedCommitsAtFailure, 1);
+
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(errors.length, errorsAtFailure, "failed session must not keep retrying RouterFeed");
+  assert.equal(failedCommits, failedCommitsAtFailure);
+  assert.equal(f.project.busy, false);
+
+  failOutboxCommit = false;
+  await f.restart();
+  await wait(() => fx.isProjectQuiet(f.project), "reopened notice delivery");
+  assert.deepEqual(await outbox(f.project.harness), []);
+  assert.deepEqual(
+    (await deliveredReports(f.project)).map((part) => [part.run, part.status]),
+    [[started.run, "stopped"]],
+  );
+});
+
+test("closing a project while RouterFeed is waiting to retry shuts down promptly", async (t) => {
+  const errors: unknown[] = [];
+  const f = await fx.openTestProject({
+    prefix: "eevee-worker-notice-close-",
+    projectId: "worker-notice-close",
+    config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
+    responses: fx.fauxResponses(responder()),
+    project: { onError: (error) => errors.push(error) },
+  });
+  let closed = false;
+  t.after(async () => {
+    if (!closed) await f.close();
+  });
+
+  const { id } = await fx.routerCreateTicket(f.project, { title: "Close during retry" });
+  await fx.routerSendTicket(f.project, id, { kind: "start", title: "Queued" }, "Wait in queue.");
+  await f.project.settled();
+
+  const harness = f.project.harness;
+  const originalSnapshot = harness.snapshot.bind(harness) as (
+    ...args: unknown[]
+  ) => Promise<unknown>;
+  harness.snapshot = ((...args: unknown[]) => {
+    if (args[0] === RouterOutboxDoc) {
+      return Promise.reject(new Error("persistent non-storage outbox error"));
+    }
+    return originalSnapshot(...args);
+  }) as Harness["snapshot"];
+
+  await f.project.tickets.stop(id, { status: "stopped", allWorkers: true });
+  await wait(() => errors.length >= 2, "exponential backoff active");
+  await f.project.settled();
+
+  const startedAt = Date.now();
+  closed = true;
+  await f.close();
+  assert.ok(Date.now() - startedAt < 500, "project.close must not wait on retry backoff");
 });

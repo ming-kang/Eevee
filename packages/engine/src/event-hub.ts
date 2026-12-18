@@ -19,7 +19,8 @@ export type PoolStateEvent =
 export type ProjectFrame =
   | { readonly type: "event"; readonly event: EeveeEvent }
   | { readonly type: "live"; readonly router: RouterSummary }
-  | { readonly type: "removed" };
+  | { readonly type: "removed" }
+  | { readonly type: "reset" };
 
 type StateListener = (event: PoolStateEvent) => void;
 type FrameListener = (frame: ProjectFrame) => void;
@@ -114,22 +115,22 @@ export class EventHub {
       });
   }
 
-  detach(projectId: string): void {
+  detach(projectId: string, reason?: "removed" | "reset"): void {
     const channel = this.#channels.get(projectId);
+    this.#cache.delete(projectId);
     if (channel === undefined) return;
     channel.stop();
     this.#channels.delete(projectId);
+    if (!reason) return;
+    for (const listener of [...channel.listeners]) {
+      try {
+        listener({ type: reason });
+      } catch {}
+    }
   }
 
   remove(projectId: string): void {
-    const channel = this.#channels.get(projectId);
-    this.detach(projectId);
-    this.#cache.delete(projectId);
-    for (const listener of [...(channel?.listeners ?? [])]) {
-      try {
-        listener({ type: "removed" });
-      } catch {}
-    }
+    this.detach(projectId, "removed");
     this.#emit({ type: "removed", projectId });
   }
 

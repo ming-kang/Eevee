@@ -33,6 +33,7 @@ import {
   type UpsertProviderRequest,
   validateProviderBaseUrl,
 } from "@eevee/protocol";
+import { enqueueConfigMutation } from "./engine-config.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import {
   hasLiteralApiKey,
@@ -247,11 +248,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
     mutation: ModelsMutation<T>,
     changeCredential?: (models: Models) => Promise<void>,
   ) => requireModelRuntime(providerDeps).editConfig(mutation, changeCredential);
-  const inGlobalMutation = <T>(fn: () => Promise<T>): Promise<T> =>
-    mutationQueue.enqueue("global", async () => {
-      assertOpen();
-      return fn();
-    });
+  const inGlobalMutation = <T>(fn: () => Promise<T>): Promise<T> => enqueueConfigMutation(deps, fn);
   const inProviderAuthMutation = <T>(providerId: string, fn: () => Promise<T>): Promise<T> =>
     inGlobalMutation(() =>
       mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {
@@ -449,10 +446,12 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       changeAuth(providerId, (models) => models.logout(providerId)),
     ),
     startLogin: guardAsync(assertOpen, (providerId, input) =>
-      mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {
-        assertOpen();
-        return loginSessions.start(providerDeps.models(), providerId, input.type);
-      }),
+      inGlobalMutation(() =>
+        mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {
+          assertOpen();
+          return loginSessions.start(providerDeps.models(), providerId, input.type);
+        }),
+      ),
     ),
     subscribeLogin: guardSync(assertOpen, (providerId, sessionId, onFrame) =>
       loginSessions.subscribe(providerId, sessionId, onFrame),

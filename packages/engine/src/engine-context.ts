@@ -217,7 +217,7 @@ export async function openEngineContext(
       configApplied: () => configApplied(),
     });
 
-    const skills = createSkillsHandle({ ...skillsDeps, mutationQueue, assertOpen });
+    const skills = createSkillsHandle({ ...skillsDeps, mutationQueue, assertOpen, configApplied });
 
     const mcp = createEngineMcpAccessor(mcpDeps);
 

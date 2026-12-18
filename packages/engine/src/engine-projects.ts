@@ -95,6 +95,7 @@ import {
   removeTrash,
   trashProjectDirectory,
 } from "./data-dir.ts";
+import { enqueueConfigMutation } from "./engine-config.ts";
 import {
   EngineError,
   guardAsync,
@@ -387,15 +388,13 @@ export async function sweepDeletedProjects(
 export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   const { assertOpen } = deps;
   const inputQueue = new KeyedSerialQueue();
-  const blobStores = new Map<string, { storageId: string; blobs: ProjectBlobStore }>();
+  const blobStores = new Map<string, ProjectBlobStore>();
   const blobsFor = (projectId: string): ProjectBlobStore => {
     deps.requireProject(projectId);
-    const storageId = deps.store.getProjectStorageId(projectId);
-    if (storageId === undefined) throw new Error("Missing project storage ID");
     const cached = blobStores.get(projectId);
-    if (cached?.storageId === storageId) return cached.blobs;
-    const blobs = new ProjectBlobStore(projectPaths(deps.layout, storageId).dir, projectId);
-    blobStores.set(projectId, { storageId, blobs });
+    if (cached) return cached;
+    const blobs = new ProjectBlobStore(projectPaths(deps.layout, projectId).dir, projectId);
+    blobStores.set(projectId, blobs);
     return blobs;
   };
 
@@ -406,9 +405,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       try {
         created = deps.store.transaction(() => {
           const project = deps.store.createProject(input);
-          const storageId = deps.store.getProjectStorageId(project.id);
-          if (storageId === undefined) throw new Error("Missing project storage ID");
-          prepareProjectDirectory(deps.layout, storageId, "create");
+          prepareProjectDirectory(deps.layout, project.id, "create");
           return project;
         });
       } catch (error) {
@@ -427,19 +424,19 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       if (patch.workspaces !== undefined) {
         await assertWorkspacesReady(patch.workspaces);
       }
-      let updated: ProjectDetail | undefined;
-      try {
-        updated = deps.store.updateProject(projectId, patch);
-      } catch (error) {
-        throw toEngineError(error);
-      }
-      if (updated === undefined) {
-        throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
-      }
-      if (patch.workspaces !== undefined || patch.tools !== undefined || patch.env !== undefined) {
+      return enqueueConfigMutation(deps.mcp, async () => {
+        let updated: ProjectDetail | undefined;
+        try {
+          updated = deps.store.updateProject(projectId, patch);
+        } catch (error) {
+          throw toEngineError(error);
+        }
+        if (updated === undefined) {
+          throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+        }
         await deps.mcp.configApplied(projectId);
-      }
-      return { project: updated };
+        return { project: updated };
+      });
     }),
 
     delete: guardAsync(assertOpen, async (projectId) => {

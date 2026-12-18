@@ -451,6 +451,10 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
 
       const deliver = (frame: ProjectFrame) => {
         if (stream.ended) return;
+        if (frame.type === "reset") {
+          void stream.finish({ event: "reset", data: { reason: "restart" } });
+          return;
+        }
         if (frame.type === "removed") {
           void stream.finish({ event: "removed", data: { projectId } });
           return;

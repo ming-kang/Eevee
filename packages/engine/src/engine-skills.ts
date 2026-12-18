@@ -17,6 +17,7 @@ import {
 } from "@eevee/protocol";
 import {
   effectiveSkillsPolicy,
+  enqueueConfigMutation,
   KV_SKILLS_POLICY,
   readGlobalSkillsPolicy,
 } from "./engine-config.ts";
@@ -55,16 +56,15 @@ export function createSkillsHandle(
   deps: SkillsDeps & {
     readonly mutationQueue: KeyedSerialQueue;
     readonly assertOpen: () => void;
+    readonly configApplied: (projectId?: string) => Promise<void>;
   },
 ): SkillsHandle {
-  const enqueuePolicy = <T>(projectId: string | undefined, fn: () => Promise<T>): Promise<T> =>
-    deps.mutationQueue.enqueue(
-      projectId === undefined ? "global" : `project-skills:${projectId}`,
-      async () => {
-        deps.assertOpen();
-        return fn();
-      },
-    );
+  const enqueuePolicy = <T>(projectId: string | undefined, fn: () => Promise<T>) =>
+    enqueueConfigMutation(deps, async () => {
+      const result = await fn();
+      await deps.configApplied(projectId);
+      return result;
+    });
 
   return {
     list: guardAsync(deps.assertOpen, (projectId) => listSkills(deps, projectId)),

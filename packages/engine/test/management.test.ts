@@ -377,9 +377,7 @@ test("project deletion closes open handle, removes its storage directory, and le
       await client.sendRouterMessage(projectId, { text: "hi" });
       await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
-      const storageId = engine.store.getProjectStorageId(projectId);
-      assert.ok(storageId);
-      const projectDataDir = join(home, "projects", storageId);
+      const projectDataDir = join(home, "projects", projectId);
       assert.equal(existsSync(projectDataDir), true);
 
       const deleted = await client.deleteProject(projectId);

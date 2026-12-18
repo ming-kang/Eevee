@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { int, obj } from "@earendil-works/pi-schema";
-import { Engine, StoreValidationError } from "../src/index.ts";
+import { StoreValidationError } from "../src/index.ts";
 import { EngineStore, IncompatibleStoreError } from "../src/store.ts";
 import { withTempDir } from "./helpers.ts";
 
@@ -60,6 +60,24 @@ test("EngineStore.subscribe reports each changed scope once, after the outermost
       });
       assert.deepEqual(changes, [{ scope: "global" }, { scope: "project", projectId: project.id }]);
       changes.length = 0;
+      assert.throws(() =>
+        store.transaction(() => {
+          store.setKv("k2", { v: 3 });
+          throw new Error("rollback");
+        }),
+      );
+      assert.deepEqual(changes, []);
+      store.transaction(() => {
+        store.updateProject(project.id, { title: "Committed" });
+        assert.throws(() =>
+          store.transaction(() => {
+            store.setKv("k1", { v: 4 });
+            throw new Error("rollback inner");
+          }),
+        );
+      });
+      assert.deepEqual(changes, [{ scope: "project", projectId: project.id }]);
+      changes.length = 0;
       unsubscribe();
       store.setKv("k1", { v: 3 });
       assert.deepEqual(changes, []);
@@ -69,7 +87,7 @@ test("EngineStore.subscribe reports each changed scope once, after the outermost
   });
 });
 
-test("EngineStore uses v2 layout and evolves optional project fields without DDL migrations", async () => {
+test("EngineStore uses a single project identity and evolves optional project fields without DDL migrations", async () => {
   await withTempDir(async (dir) => {
     const freshDb = join(dir, "fresh.sqlite");
     const store1 = EngineStore.open(freshDb);
@@ -96,8 +114,8 @@ test("EngineStore uses v2 layout and evolves optional project fields without DDL
       }
     };
     assert.deepEqual(inspectDb(freshDb), {
-      userVersion: 2,
-      columns: ["id", "doc_json", "created_at", "updated_at", "storage_id", "deleting_at"],
+      userVersion: 3,
+      columns: ["id", "doc_json", "created_at", "updated_at", "deleting_at"],
     });
     const reopened = EngineStore.open(freshDb);
     assert.equal(reopened.getProject(created.id)?.title, "Fresh");
@@ -109,10 +127,8 @@ test("EngineStore uses v2 layout and evolves optional project fields without DDL
     EngineStore.open(minimalDb).close();
     const rawDb = new DatabaseSync(minimalDb);
     rawDb
-      .prepare(
-        "INSERT INTO projects (id, storage_id, doc_json, created_at, updated_at) VALUES (?, ?, ?, 1, 1)",
-      )
-      .run("minimal-1", "minimal-1", JSON.stringify({ title: "Minimal One", workspaces: [dir] }));
+      .prepare("INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, 1, 1)")
+      .run("minimal-1", JSON.stringify({ title: "Minimal One", workspaces: [dir] }));
     rawDb.close();
     const minimal = EngineStore.open(minimalDb);
     try {
@@ -208,13 +224,6 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
   });
 });
 
-const LEGACY_V1 = `
-  CREATE TABLE projects (
-    id TEXT PRIMARY KEY, title TEXT NOT NULL, workspaces_json TEXT NOT NULL, memory TEXT,
-    tools_json TEXT, env_json TEXT, instructions TEXT, skills_policy_json TEXT, mcp_json TEXT,
-    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-  );
-`;
 const JSON_V1 = `
   CREATE TABLE projects (
     id TEXT PRIMARY KEY, doc_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
@@ -231,96 +240,13 @@ function createV1(file: string, layout: string, init: (db: DatabaseSync) => void
   init(db);
 }
 
-test("legacy v1 migrates all project columns and backs up committed WAL data", async () => {
+test("incompatible stores remain untouched when opened with the new project layout", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "engine.sqlite");
-    createV1(file, LEGACY_V1, (db) => {
-      db.exec("CREATE INDEX idx_projects_created_at_id ON projects(created_at, id)");
-    });
-    using writer = new DatabaseSync(file);
-    writer.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
-    const tools = { worker: { bash: false }, codemode: { mode: "inline" } };
-    const insert = writer.prepare("INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    insert.run(
-      "legacy",
-      "Legacy",
-      JSON.stringify([dir]),
-      "memory",
-      JSON.stringify(tools),
-      '{"TOKEN":"secret"}',
-      "instructions",
-      '{"skill":"disabled"}',
-      '{"server":{"command":"tool"}}',
-      42,
-      43,
-    );
-    insert.run("broken", "Broken", "{unfinished", null, null, null, null, null, null, 44, 45);
-
-    const store = EngineStore.open(file);
-    try {
-      assert.deepEqual(store.listProjects(), [
-        {
-          id: "legacy",
-          title: "Legacy",
-          workspaces: [dir],
-          memory: "memory",
-          tools: { worker: { bash: false } },
-          instructions: "instructions",
-          createdAt: 42,
-          updatedAt: 43,
-        },
-      ]);
-      assert.deepEqual(store.getProject("legacy")?.env, { TOKEN: "secret" });
-      assert.deepEqual(store.getProjectSkillsPolicy("legacy"), { skill: "disabled" });
-      assert.deepEqual(store.getProjectMcpServers("legacy"), { server: { command: "tool" } });
-      assert.equal(store.getProjectStorageId("legacy"), "legacy");
-    } finally {
-      store.close();
-    }
-    using upgraded = new DatabaseSync(file);
-    assert.equal(upgraded.prepare("PRAGMA user_version").get()?.user_version, 2);
-    const doc = String(upgraded.prepare("SELECT doc_json FROM projects").get()?.doc_json);
-    assert.deepEqual(JSON.parse(doc).tools, tools);
-    const backups = (await readdir(dir)).filter((name) => name.startsWith("engine.sqlite.bak-v1-"));
-    assert.equal(backups.length, 1);
-    const [backupName] = backups;
-    assert.ok(backupName);
-    using backup = new DatabaseSync(join(dir, backupName), { readOnly: true });
-    assert.equal(backup.prepare("PRAGMA user_version").get()?.user_version, 1);
-    assert.equal(backup.prepare("SELECT title FROM projects").get()?.title, "Legacy");
-  });
-});
-
-test("JSON-doc v1 keeps its storage path and preserves extra fields on update", async () => {
-  await withTempDir(async (dir) => {
-    const file = join(dir, "engine.sqlite");
-    const projectDir = join(dir, "projects", "existing");
-    await mkdir(projectDir, { recursive: true });
-    await writeFile(join(projectDir, "existing-data"), "preserved");
-    const raw = JSON.stringify({
-      v: 1,
-      title: "Existing",
-      workspaces: [dir],
-      extra: { nested: true },
-      futureSetting: ["preserve"],
-      tools: { futureToggle: "preserve" },
-    });
-    createV1(file, JSON_V1, (db) => {
-      db.prepare("INSERT INTO projects VALUES (?, ?, ?, ?)").run("existing", raw, 10, 20);
-    });
-    const engine = await Engine.open({ dataDir: dir, userHomeDir: null });
-    try {
-      assert.equal(engine.store.getProjectStorageId("existing"), "existing");
-      await engine.openProject("existing");
-      assert.equal(await readFile(join(projectDir, ".owner"), "utf8"), "existing");
-      assert.equal(await readFile(join(projectDir, "existing-data"), "utf8"), "preserved");
-      await engine.projects.update("existing", { title: "Renamed" });
-    } finally {
-      await engine.close();
-    }
-    using db = new DatabaseSync(file);
-    const doc = String(db.prepare("SELECT doc_json FROM projects").get()?.doc_json);
-    assert.deepEqual(JSON.parse(doc), { ...JSON.parse(raw), title: "Renamed" });
+    createV1(file, JSON_V1, (db) => db.exec("PRAGMA user_version = 2"));
+    const original = await readFile(file);
+    assert.throws(() => EngineStore.open(file), IncompatibleStoreError);
+    assert.deepEqual(await readFile(file), original);
   });
 });
 
