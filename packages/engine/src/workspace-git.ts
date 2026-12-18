@@ -10,7 +10,7 @@ import type {
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import { terminateProcessTree } from "./process-tree.ts";
-import { resolveInsideWorkspace } from "./workspace-files.ts";
+import { isContainedIn, resolveInsideWorkspace } from "./workspace-files.ts";
 
 const GIT_TIMEOUT_MS = 5_000;
 const GIT_PIPE_RELEASE_MS = 2_000;
@@ -226,13 +226,6 @@ export function parseGitStatusPorcelain(output: string, prefix = ""): WorkspaceG
   }
 
   return entries;
-}
-
-function isContainedIn(root: string, candidate: string): boolean {
-  const rel = relative(root, candidate);
-  if (rel === "") return true;
-  if (isAbsolute(rel)) return false;
-  return rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
 async function resolveWorkspaceGitTarget(

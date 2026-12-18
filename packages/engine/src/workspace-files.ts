@@ -105,7 +105,7 @@ export function mimeForPath(filePath: string): string {
   return EXT_MIME[ext] ?? "application/octet-stream";
 }
 
-function isContainedIn(root: string, candidate: string): boolean {
+export function isContainedIn(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
   if (rel === "") return true;
   if (isAbsolute(rel)) return false;

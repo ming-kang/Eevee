@@ -1,18 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { DataDirLayout } from "./data-dir.ts";
-import { readPidStateFile, removePidStateFile, writePidStateFile } from "./state-file.ts";
-
-function errorCode(error: unknown): string | undefined {
-  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
-  return typeof (error as { code?: unknown }).code === "string"
-    ? (error as { code: string }).code
-    : undefined;
-}
-
-function isEnoent(error: unknown): boolean {
-  return errorCode(error) === "ENOENT";
-}
+import {
+  errorCode,
+  isEnoent,
+  readPidStateFile,
+  removePidStateFile,
+  writePidStateFile,
+} from "./state-file.ts";
 
 export type EngineRuntimeState = {
   readonly pid: number;
