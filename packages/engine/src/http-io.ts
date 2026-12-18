@@ -437,25 +437,9 @@ type ParamName<Path extends string> = Path extends `${infer Part}/${infer Rest}`
     ? Name
     : never;
 
-type ParamKeys<Path extends string> = ParamName<Path> & keyof PathParams;
-
-type OptionalParamKeys<Path extends string> = {
-  [K in ParamKeys<Path>]: Path extends infer Branch
-    ? Branch extends string
-      ? K extends ParamName<Branch>
-        ? never
-        : K
-      : never
-    : never;
-}[ParamKeys<Path>];
-
-type RequiredParamKeys<Path extends string> = Exclude<ParamKeys<Path>, OptionalParamKeys<Path>>;
-
-export type PathParamsFor<Path extends string> = {
-  readonly [K in RequiredParamKeys<Path>]: PathParams[K];
-} & {
-  readonly [K in OptionalParamKeys<Path>]?: PathParams[K];
-};
+export type PathParamsFor<Path extends string> = Path extends string
+  ? Pick<PathParams, ParamName<Path> & keyof PathParams>
+  : never;
 
 type RouteContext<Path extends string> = {
   readonly req: IncomingMessage;
@@ -482,13 +466,12 @@ export function route<Path extends string>(
   };
 }
 
-export function prefixedRoute<Prefix extends string, Suffix extends string>(
-  method: string,
-  prefix: Prefix,
-  suffix: Suffix,
-  handle: (context: RouteContext<`${Prefix}${Suffix}`>) => Promise<void> | void,
-): Route {
-  return route(method, `${prefix}${suffix}`, handle);
+export function prefixedRoutes<Prefix extends string>(prefix: Prefix) {
+  return <Suffix extends string>(
+    method: string,
+    suffix: Suffix,
+    handle: (context: RouteContext<`${Prefix}${Suffix}`>) => Promise<void> | void,
+  ): Route => route(method, `${prefix}${suffix}`, handle);
 }
 
 type TrieNode = {
