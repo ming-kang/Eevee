@@ -249,12 +249,13 @@ function ConfigBackup() {
               disabled={action.busy}
               onClick={() =>
                 void action.run(async () => {
-                  await api.importConfig(pending.bundle);
-                  invalidateModelCatalog();
-                  invalidateQueryCache("model-profiles");
+                  await api.importConfig(pending.bundle).finally(() => {
+                    invalidateModelCatalog();
+                    invalidateQueryCache("model-profiles");
+                    refreshReadiness();
+                  });
                   setPending(undefined);
                   setFeedback("Config imported");
-                  refreshReadiness();
                 })
               }
             >
