@@ -39,6 +39,7 @@ import {
   TaskLogUnavailableError,
 } from "./output.ts";
 import type { TaskKillReason, TaskManager } from "./runner.ts";
+import { endTaskInTx } from "./task-def.ts";
 
 const DEFAULT_LIST_FINISHED_LIMIT = 5;
 const MAX_LIST_FINISHED_LIMIT = 100;
@@ -254,37 +255,28 @@ export async function killConversationTask(
   context: Context,
 ): Promise<KillConversationTaskResult> {
   const taskId = record.id;
-  await ops.commit(async (tx) => {
+  const durableId = record.durableTaskId as TaskId | undefined;
+  const active = await ops.commit(async (tx) => {
     const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
-    if (doc.status === "queued" || doc.status === "running") {
-      doc.status = "stopping";
-    }
+    if (!isTaskActiveStatus(doc.status)) return false;
+    doc.status = "stopping";
+    return true;
   }, context);
 
-  const hadLive = manager.kill(conversationId, taskId, reason);
-  if (hadLive) {
-    if (record.durableTaskId !== undefined) {
-      await ops.waitForTask(record.durableTaskId as TaskId, context);
-    }
-  } else if (ops.abortTask !== undefined && record.durableTaskId !== undefined) {
-    await ops.abortTask(record.durableTaskId as TaskId, context);
-    await ops.waitForTask(record.durableTaskId as TaskId, context);
-  } else {
-    // The process is already gone; mark the record so a still-live durable
-    // task ends quietly instead of reporting an interruption.
-    await ops.commit(async (tx) => {
-      const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
-      if (isTaskActiveStatus(doc.status)) {
-        doc.status = "cancelled";
-        doc.cancelReason = reason;
-        doc.endedAt = ops.now();
-        await manager.notifyEnded(tx, conversationId, doc);
-      }
-    }, context);
-    if (record.durableTaskId !== undefined) {
-      await ops.waitForTask(record.durableTaskId as TaskId, context);
+  const acquired = active
+    ? await manager.acquire(conversationId, taskId, { cancel: reason })
+    : undefined;
+  if (acquired?.kind === "missing") {
+    if (ops.abortTask !== undefined && durableId !== undefined) {
+      await ops.abortTask(durableId, context);
+    } else {
+      const outcome = { status: "cancelled", cancelReason: reason } as const;
+      await ops.commit(async (tx) => {
+        await endTaskInTx(tx, manager, conversationId, taskId, { outcome }, ops.now());
+      }, context);
     }
   }
+  if (durableId !== undefined) await ops.waitForTask(durableId, context);
 
   const after = await ops.snapshot(TaskRecordDoc, conversationId, taskId, context);
   const finalRecord =

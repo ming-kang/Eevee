@@ -1624,3 +1624,210 @@ test("TaskManager.delete(..., false) clears retained memoryLog without leaking",
   assert.equal((await manager.readOutput(convId, "task-1", record)).text, "");
   assert.equal(manager.lastOutputAtOf(convId, "task-1"), undefined);
 });
+
+test("a queued cancellation and durable wait share the pending adoption and its first reason", async () => {
+  const manager = new TaskManager({ maxActiveTotal: 1 });
+  const cid = 31 as ConversationId;
+  const gate = Promise.withResolvers<void>();
+  manager.attach(cid, "blocker", makeRunningCommand());
+  try {
+    const adoption = manager.withAdoption(cid, async () => {
+      await gate.promise;
+      void manager.enqueueQueued(cid, "pending", () => assert.fail("must not start"));
+    });
+    const running = manager.acquire(cid, "pending", { signal: new AbortController().signal });
+    const cancelling = manager.acquire(cid, "pending", { cancel: "user" });
+    gate.resolve();
+    await adoption;
+    const expected = { kind: "cancelled", reason: "user" };
+    assert.deepEqual(await running, expected);
+    assert.deepEqual(await cancelling, expected);
+    assert.deepEqual(await manager.acquire(cid, "pending", { cancel: "tool" }), expected);
+    manager.delete(cid, "blocker", false);
+    assert.equal(manager.hasPendingWork(), false);
+  } finally {
+    manager.killAll();
+  }
+});
+
+async function withQueuedTask(
+  check: (th: TestHarness, manager: TaskManager, conv: Conversation) => Promise<void>,
+) {
+  await withTempDir(async (dir) => {
+    const manager = new TaskManager({
+      maxActiveTotal: 1,
+      logPath: (_, id) => join(dir, `${id}.log`),
+    });
+    const { th } = await taskHarness(dir, manager);
+    try {
+      const conv = await th.createConversation();
+      manager.attach(conv.id, "blocker", makeRunningCommand());
+      await check(th, manager, conv);
+    } finally {
+      manager.killAll();
+      await th.cleanup();
+    }
+  });
+}
+
+async function queueShell(th: TestHarness, conv: Conversation) {
+  await runTurn(th, conv, [
+    toolMessage("bash", { command: "echo queued", background: true }),
+    textMessage("queued"),
+    textMessage("noted"),
+  ]);
+  const task = await taskRecord(th, conv.id, "task-1");
+  assert.ok(task?.durableTaskId !== undefined);
+  return task.durableTaskId as TaskId;
+}
+
+for (const timing of ["before", "during"] as const) {
+  test(`queued launch throwing ${timing} the durable wait reports the error once`, async () => {
+    await withQueuedTask(async (th, manager, conv) => {
+      const waiting = Promise.withResolvers<void>();
+      const acquire = manager.acquire.bind(manager);
+      manager.acquire = (...args) => {
+        const pending = acquire(...args);
+        waiting.resolve();
+        return pending;
+      };
+      const enqueue = manager.enqueueQueued.bind(manager);
+      manager.enqueueQueued = (cid, id) => {
+        const pending = enqueue(cid, id, () => {
+          throw new Error("injected launch error");
+        });
+        if (timing === "before") manager.delete(cid, "blocker", false);
+        return pending;
+      };
+      const ended: string[] = [];
+      manager.setTransitionHook((_, event) => {
+        if (event.kind === "ended") ended.push(event.status);
+      });
+      const durableId = await queueShell(th, conv);
+      if (timing === "during") {
+        await waiting.promise;
+        manager.delete(conv.id, "blocker", false);
+      }
+      await th.harness.waitForTask(durableId, BACKGROUND_CONTEXT);
+      const record = await taskRecord(th, conv.id, "task-1");
+      assert.equal(record?.status, "failed", JSON.stringify(record));
+      assert.equal(record.error, "injected launch error");
+      assert.equal(record.cancelReason, undefined);
+      assert.equal(record.logPath, undefined);
+      assert.ok(record.endedAt !== undefined);
+      assert.deepEqual(ended, ["failed"]);
+      await conv.waitForIdle(BACKGROUND_CONTEXT);
+      const notices = (await conversationEntries(conv)).filter(
+        (entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND,
+      );
+      assert.equal(notices.length, 1);
+      assert.deepEqual(notices[0]?.data, {
+        taskId: "task-1",
+        command: "echo queued",
+        status: "failed",
+        error: "injected launch error",
+      });
+      assert.match(JSON.stringify(notices[0]?.model), /injected launch error/);
+    });
+  });
+}
+
+for (const [code, message, status] of [
+  [7, undefined, "failed"],
+  ["spawn_error", "cannot start", "failed"],
+  ["timeout", "timeout:5", "timed_out"],
+] as const) {
+  test(`queued command reports ${status} for ${code} after promotion`, async () => {
+    await withQueuedTask(async (th, manager, conv) => {
+      th.env.exec = async () =>
+        typeof code === "number" ? ok({ exitCode: code }) : err(new ExecutionError(code, message));
+      const id = await queueShell(th, conv);
+      manager.delete(conv.id, "blocker", false);
+      await th.harness.waitForTask(id, BACKGROUND_CONTEXT);
+      const record = await taskRecord(th, conv.id, "task-1");
+      assert.equal(record?.status, status);
+      assert.equal(record.error, message);
+      assert.equal(record.exitCode, typeof code === "number" ? code : undefined);
+      assert.equal(record.cancelReason, undefined);
+      await conv.waitForIdle(BACKGROUND_CONTEXT);
+      assert.ok(await hasNotification(conv));
+    });
+  });
+}
+
+test("a late tool kill cannot replace a settled command while its log is closing", async () => {
+  await withQueuedTask(async (th, manager, conv) => {
+    const closing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const finish = manager.finishLog.bind(manager);
+    manager.finishLog = async (...args) => {
+      closing.resolve();
+      await release.promise;
+      await finish(...args);
+    };
+    const ended: string[] = [];
+    manager.setTransitionHook((_, event) => {
+      if (event.kind === "ended") ended.push(event.status);
+    });
+    await queueShell(th, conv);
+    manager.delete(conv.id, "blocker", false);
+    await closing.promise;
+    const task = await taskRecord(th, conv.id, "task-1");
+    assert.ok(task);
+    const result = await killConversationTask(
+      manager,
+      conv.id,
+      task,
+      "tool",
+      {
+        commit: (change, ctx) => th.harness.commit(change, ctx),
+        snapshot: (token, cid, key, ctx) => th.harness.snapshot(token, cid, key, ctx),
+        waitForTask: (id, ctx) => {
+          release.resolve();
+          return th.harness.waitForTask(id, ctx);
+        },
+        now: Date.now,
+      },
+      BACKGROUND_CONTEXT,
+    );
+    assert.equal(result.status, "completed");
+    assert.deepEqual(ended, ["completed"]);
+    await conv.waitForIdle(BACKGROUND_CONTEXT);
+    assert.ok(await hasNotification(conv));
+  });
+});
+
+test("closing the host leaves a queued task for recovery without starting or cancelling it", async () => {
+  await withQueuedTask(async (th, manager, conv) => {
+    const ended: string[] = [];
+    manager.setTransitionHook((_, event) => {
+      if (event.kind === "ended") ended.push(event.status);
+    });
+    await queueShell(th, conv);
+    await th.harness.close(BACKGROUND_CONTEXT);
+    manager.delete(conv.id, "blocker", false);
+    assert.equal(manager.get(conv.id, "task-1"), undefined);
+    assert.equal(manager.hasPendingWork(), false);
+    assert.deepEqual(ended, []);
+  });
+});
+
+test("aborting a queued durable task discards its log reservation without starting it", async () => {
+  await withQueuedTask(async (th, manager, conv) => {
+    let started = false;
+    th.env.exec = async () => {
+      started = true;
+      return ok({ exitCode: 0 });
+    };
+    const id = await queueShell(th, conv);
+    await th.harness.abortTask(id, BACKGROUND_CONTEXT);
+    await th.harness.waitForTask(id, BACKGROUND_CONTEXT);
+    manager.delete(conv.id, "blocker", false);
+    const record = await taskRecord(th, conv.id, "task-1");
+    assert.equal(record?.status, "cancelled");
+    assert.equal(record.cancelReason, "abort");
+    assert.equal(record.logPath, undefined);
+    assert.equal(started, false);
+    assert.equal(await hasNotification(conv), false);
+  });
+});

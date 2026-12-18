@@ -401,7 +401,7 @@ test("TaskManager.openStream on a queued task attaches live output seamlessly vi
   });
 
   finishBlocker();
-  assert.ok((await queuedPromise) !== undefined);
+  assert.equal((await queuedPromise).kind, "running");
   promoted.appendText("hello-after-queue\n");
   promotedLastOutputAt = 5555;
   for (const listener of listeners) listener("hello-after-queue\n");

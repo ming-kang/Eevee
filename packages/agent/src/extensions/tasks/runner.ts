@@ -53,6 +53,16 @@ export type TaskLogStatus = {
   readonly overflowFailed?: boolean;
 };
 
+type UnstartedOutcome =
+  | { readonly kind: "cancelled"; readonly reason: TaskKillReason }
+  | { readonly kind: "failed"; readonly error: string };
+
+export type TaskAcquisition =
+  | { readonly kind: "running"; readonly command: RunningCommand }
+  | UnstartedOutcome
+  | { readonly kind: "missing" }
+  | { readonly kind: "signal" };
+
 type ActiveTaskEntry = {
   readonly conversationId: ConversationId;
   readonly taskId: string;
@@ -94,13 +104,6 @@ type ConversationLabeler = (
 ) => string | undefined | Promise<string | undefined>;
 
 type TaskKey = string;
-
-type QueuedTaskEntry = {
-  readonly conversationId: ConversationId;
-  readonly taskId: string;
-  readonly launch: () => RunningCommand;
-  readonly resolve: (running: RunningCommand | undefined) => void;
-};
 
 class LogWriter {
   readonly #maxLogBytes: number;
@@ -247,10 +250,10 @@ class LogWriter {
 
 type QueuedPhase = {
   readonly phase: "queued";
-  queued?: QueuedTaskEntry;
-  readonly promise: Promise<RunningCommand | undefined>;
+  readonly launch: () => RunningCommand;
+  readonly acquisition: Promise<TaskAcquisition>;
+  readonly resolve: (result: TaskAcquisition) => void;
   readonly startListeners: Set<(running: RunningCommand) => void>;
-  cancelReason?: TaskKillReason;
 };
 
 type RunningPhase = {
@@ -263,11 +266,14 @@ type RetainedPhase = {
   readonly phase: "retained";
   readonly lastOutputAt?: number;
   readonly memoryLog?: CommandOutputBytes;
-  logWriter?: LogWriter;
-  logStatus?: TaskLogStatus;
+  readonly logStatus?: TaskLogStatus;
 };
 
-type TaskPhase = QueuedPhase | RunningPhase | RetainedPhase;
+type TaskPhase =
+  | QueuedPhase
+  | RunningPhase
+  | RetainedPhase
+  | { readonly phase: "unstarted"; readonly outcome: UnstartedOutcome };
 
 type TaskEntry = {
   readonly conversationId: ConversationId;
@@ -312,7 +318,7 @@ export class TaskManager {
   readonly maxActiveTotal: number;
   readonly maxFinishedPerConversation: number;
   readonly #entries = new Map<TaskKey, TaskEntry>();
-  readonly #queue: QueuedTaskEntry[] = [];
+  readonly #queue: TaskEntry[] = [];
   readonly #pendingAdoptions = new Map<ConversationId, Set<Promise<void>>>();
   #describeConversation: ConversationLabeler | undefined;
   #transitionHook: TaskTransitionHook | undefined;
@@ -338,21 +344,10 @@ export class TaskManager {
     return `${conversationId}:${taskId}`;
   }
 
-  #pruneRetained(key: TaskKey, state: RetainedPhase): void {
-    if (
-      state.memoryLog === undefined &&
-      state.lastOutputAt === undefined &&
-      state.logWriter === undefined &&
-      !hasNotableLogStatus(state.logStatus)
-    ) {
-      this.#entries.delete(key);
-    }
-  }
-
   #clearQueue(): void {
-    const queued = this.#queue.splice(0, this.#queue.length);
-    for (const item of queued) {
-      item.resolve(undefined);
+    for (const entry of this.#queue.splice(0)) {
+      this.#entries.delete(this.#key(entry.conversationId, entry.taskId));
+      if (entry.state.phase === "queued") entry.state.resolve({ kind: "signal" });
     }
   }
 
@@ -424,60 +419,64 @@ export class TaskManager {
     conversationId: ConversationId,
     taskId: string,
     launch: () => RunningCommand,
-  ): Promise<RunningCommand | undefined> {
+  ): Promise<TaskAcquisition> {
     const key = this.#key(conversationId, taskId);
-    const { promise, resolve } = Promise.withResolvers<RunningCommand | undefined>();
-    const queued: QueuedTaskEntry = {
+    const { promise, resolve } = Promise.withResolvers<TaskAcquisition>();
+    const entry: TaskEntry = {
       conversationId,
       taskId,
-      launch,
-      resolve,
+      state: { phase: "queued", launch, acquisition: promise, resolve, startListeners: new Set() },
     };
-    this.#entries.set(key, {
-      conversationId,
-      taskId,
-      state: {
-        phase: "queued",
-        queued,
-        promise,
-        startListeners: new Set(),
-      },
-    });
-    this.#queue.push(queued);
+    this.#entries.set(key, entry);
+    this.#queue.push(entry);
     this.pumpQueue();
     return promise;
   }
 
-  waitForQueued(
+  async acquire(
     conversationId: ConversationId,
     taskId: string,
-  ): Promise<RunningCommand | undefined> | undefined {
-    const entry = this.#entries.get(this.#key(conversationId, taskId));
-    return entry?.state.phase === "queued" ? entry.state.promise : undefined;
-  }
+    request: { signal: AbortSignal } | { cancel: TaskKillReason },
+  ): Promise<TaskAcquisition> {
+    const key = this.#key(conversationId, taskId);
+    if (!this.#entries.has(key)) await this.waitForPendingAdoptions(conversationId);
+    const state = this.#entries.get(key)?.state;
+    if ("cancel" in request) this.kill(conversationId, taskId, request.cancel);
+    if (state?.phase === "running") return { kind: "running", command: state.running };
+    if ("signal" in request && request.signal.aborted) {
+      this.cancelQueued(conversationId, taskId);
+      return { kind: "signal" };
+    }
+    if (state?.phase === "unstarted") return state.outcome;
+    if (state?.phase !== "queued") return { kind: "missing" };
+    if ("cancel" in request) return state.acquisition;
 
-  queuedCancelReason(conversationId: ConversationId, taskId: string): TaskKillReason | undefined {
-    const entry = this.#entries.get(this.#key(conversationId, taskId));
-    return entry?.state.phase === "queued" ? entry.state.cancelReason : undefined;
+    const { signal } = request;
+    const stop = () => this.cancelQueued(conversationId, taskId);
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await state.acquisition;
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
   }
 
   cancelQueued(conversationId: ConversationId, taskId: string, reason?: TaskKillReason): boolean {
     const key = this.#key(conversationId, taskId);
     const entry = this.#entries.get(key);
-    if (entry === undefined || entry.state.phase !== "queued" || entry.state.queued === undefined) {
-      return false;
-    }
-    const queued = entry.state.queued;
-    const idx = this.#queue.indexOf(queued);
-    if (idx >= 0) this.#queue.splice(idx, 1);
-    entry.state.queued = undefined;
-    entry.state.startListeners.clear();
-    if (reason !== undefined) {
-      entry.state.cancelReason = reason;
-    } else {
+    if (entry?.state.phase !== "queued") return false;
+    const index = this.#queue.indexOf(entry);
+    if (index < 0) return false;
+    this.#queue.splice(index, 1);
+    const { resolve } = entry.state;
+    if (reason === undefined) {
       this.#entries.delete(key);
+      resolve({ kind: "signal" });
+    } else {
+      const outcome = { kind: "cancelled", reason } as const;
+      entry.state = { phase: "unstarted", outcome };
+      resolve(outcome);
     }
-    queued.resolve(undefined);
     return true;
   }
 
@@ -487,9 +486,7 @@ export class TaskManager {
     listener: (running: RunningCommand) => void,
   ): () => void {
     const entry = this.#entries.get(this.#key(conversationId, taskId));
-    if (entry === undefined || entry.state.phase !== "queued" || entry.state.queued === undefined) {
-      return () => {};
-    }
+    if (entry?.state.phase !== "queued") return () => {};
     const listeners = entry.state.startListeners;
     listeners.add(listener);
     return () => {
@@ -502,35 +499,34 @@ export class TaskManager {
     let index = 0;
     while (index < this.#queue.length) {
       if (this.activeCount() >= this.maxActiveTotal) break;
-      const queued = this.#queue[index];
-      if (queued === undefined) break;
-      if (!this.hasCapacity(queued.conversationId)) {
+      const entry = this.#queue[index];
+      if (entry === undefined) break;
+      if (!this.hasCapacity(entry.conversationId)) {
         index += 1;
         continue;
       }
       this.#queue.splice(index, 1);
-      const key = this.#key(queued.conversationId, queued.taskId);
-      const entry = this.#entries.get(key);
-      const listeners = entry?.state.phase === "queued" ? [...entry.state.startListeners] : [];
-      if (entry?.state.phase === "queued") {
-        entry.state.queued = undefined;
-        entry.state.startListeners.clear();
-      }
+      const { state, conversationId, taskId } = entry;
+      if (state.phase !== "queued") continue;
       let running: RunningCommand;
       try {
-        running = queued.launch();
-      } catch {
-        this.#entries.delete(key);
-        queued.resolve(undefined);
+        running = state.launch();
+      } catch (error) {
+        const outcome = {
+          kind: "failed",
+          error: errorMessage(error) || "Failed to start queued task",
+        } as const;
+        entry.state = { phase: "unstarted", outcome };
+        state.resolve(outcome);
         continue;
       }
-      this.attach(queued.conversationId, queued.taskId, running);
-      for (const listener of listeners) {
+      this.attach(conversationId, taskId, running);
+      for (const listener of state.startListeners) {
         try {
           listener(running);
         } catch {}
       }
-      queued.resolve(running);
+      state.resolve({ kind: "running", command: running });
     }
   }
 
@@ -618,33 +614,29 @@ export class TaskManager {
     const entry = this.#entries.get(key);
     if (entry === undefined) return;
 
-    if (!retain) {
-      const wasRunning = entry.state.phase === "running";
-      if (entry.state.phase === "queued" && entry.state.queued !== undefined) {
-        const idx = this.#queue.indexOf(entry.state.queued);
-        if (idx >= 0) this.#queue.splice(idx, 1);
-        entry.state.queued.resolve(undefined);
-      } else if (entry.state.phase === "running" || entry.state.phase === "retained") {
-        entry.state.logWriter?.destroy();
-      }
-      this.#entries.delete(key);
-      if (wasRunning) this.pumpQueue();
+    const { state } = entry;
+    if (state.phase === "queued") {
+      if (!retain) this.cancelQueued(conversationId, taskId);
       return;
     }
-
-    if (entry.state.phase !== "running") return;
-    const { running, logWriter } = entry.state;
-    const memoryLog = retainMemoryLog(running.outputBytes());
-    const logStatus = logWriter?.status();
-    const retained: RetainedPhase = {
-      phase: "retained",
-      ...(running.lastOutputAt === undefined ? {} : { lastOutputAt: running.lastOutputAt }),
-      ...(memoryLog === undefined ? {} : { memoryLog }),
-      ...(logWriter === undefined ? {} : { logWriter }),
-      ...(logStatus === undefined ? {} : { logStatus }),
-    };
-    entry.state = retained;
-    this.#pruneRetained(key, retained);
+    if (state.phase !== "running") {
+      if (!retain || state.phase === "unstarted") this.#entries.delete(key);
+      return;
+    }
+    state.logWriter?.destroy();
+    const { running } = state;
+    const memoryLog = retain ? retainMemoryLog(running.outputBytes()) : undefined;
+    const logStatus = state.logWriter?.status();
+    if (
+      retain &&
+      (memoryLog !== undefined ||
+        running.lastOutputAt !== undefined ||
+        hasNotableLogStatus(logStatus))
+    ) {
+      entry.state = { phase: "retained", lastOutputAt: running.lastOutputAt, memoryLog, logStatus };
+    } else {
+      this.#entries.delete(key);
+    }
     this.pumpQueue();
   }
 
@@ -652,13 +644,10 @@ export class TaskManager {
     const entry = this.#entries.get(this.#key(conversationId, taskId));
     if (entry === undefined) return false;
     if (entry.state.phase === "running") {
-      entry.state.running.kill(reason);
+      if (!entry.state.running.settled) entry.state.running.kill(reason);
       return true;
     }
-    if (entry.state.phase === "queued" && entry.state.queued !== undefined) {
-      return this.cancelQueued(conversationId, taskId, reason);
-    }
-    return false;
+    return this.cancelQueued(conversationId, taskId, reason);
   }
 
   openStream(options: TaskManagerStreamOptions): Promise<TaskStream> {
@@ -666,12 +655,10 @@ export class TaskManager {
   }
 
   logStatus(conversationId: ConversationId, taskId: string): TaskLogStatus {
-    const entry = this.#entries.get(this.#key(conversationId, taskId));
-    if (entry === undefined || entry.state.phase === "queued") return { logTruncated: false };
-    if (entry.state.phase === "running") {
-      return entry.state.logWriter?.status() ?? { logTruncated: false };
-    }
-    return entry.state.logWriter?.status() ?? entry.state.logStatus ?? { logTruncated: false };
+    const state = this.#entries.get(this.#key(conversationId, taskId))?.state;
+    if (state?.phase === "running" && state.logWriter) return state.logWriter.status();
+    if (state?.phase === "retained" && state.logStatus) return state.logStatus;
+    return { logTruncated: false };
   }
 
   async openLog(conversationId: ConversationId, taskId: string, running: RunningCommand) {
@@ -687,17 +674,8 @@ export class TaskManager {
   }
 
   async finishLog(conversationId: ConversationId, taskId: string, footer?: string): Promise<void> {
-    const key = this.#key(conversationId, taskId);
-    const entry = this.#entries.get(key);
-    if (entry === undefined || entry.state.phase === "queued") return;
-    const writer = entry.state.logWriter;
-    if (writer === undefined) return;
-    entry.state.logWriter = undefined;
-    const status = await writer.close(footer === undefined ? undefined : { footer });
-    if (entry.state.phase === "retained") {
-      entry.state.logStatus = status;
-      this.#pruneRetained(key, entry.state);
-    }
+    const state = this.#entries.get(this.#key(conversationId, taskId))?.state;
+    if (state?.phase === "running") await state.logWriter?.close({ footer });
   }
 
   async cleanupLog(logPath: string): Promise<void> {
@@ -707,12 +685,7 @@ export class TaskManager {
   async evict(conversationId: ConversationId, taskId: string, logPath?: string): Promise<void> {
     const key = this.#key(conversationId, taskId);
     const entry = this.#entries.get(key);
-    if (
-      entry !== undefined &&
-      (entry.state.phase === "retained" ||
-        (entry.state.phase === "queued" && entry.state.queued === undefined))
-    ) {
-      if (entry.state.phase === "retained") entry.state.logWriter?.destroy();
+    if (entry?.state.phase === "retained" || entry?.state.phase === "unstarted") {
       this.#entries.delete(key);
     }
     if (logPath !== undefined) {
@@ -763,8 +736,6 @@ export class TaskManager {
       if (entry.state.phase === "running") {
         entry.state.running.detachCancel();
         entry.state.logWriter?.destroy();
-      } else if (entry.state.phase === "retained") {
-        entry.state.logWriter?.destroy();
       }
     }
     this.#entries.clear();
@@ -779,8 +750,6 @@ export class TaskManager {
         entry.state.running.detachCancel();
         running.push(entry.state.running);
         if (entry.state.logWriter !== undefined) writers.push(entry.state.logWriter);
-      } else if (entry.state.phase === "retained" && entry.state.logWriter !== undefined) {
-        writers.push(entry.state.logWriter);
       }
     }
     if (running.length > 0) {

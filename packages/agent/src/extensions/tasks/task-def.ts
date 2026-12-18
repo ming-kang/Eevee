@@ -1,10 +1,8 @@
 import { stat } from "node:fs/promises";
 import type { Context } from "@earendil-works/chord/context";
 import {
-  type ConversationHandle,
   type ConversationId,
   defineTask,
-  type JsonObject,
   ROOT_CONVERSATION_ID,
   type Task,
   type TaskRuntime,
@@ -24,6 +22,7 @@ import { utf8TailBytes } from "./output.ts";
 import type {
   CommandOutcome,
   RunningCommand,
+  TaskAcquisition,
   TaskKillReason,
   TaskLogStatus,
   TaskManager,
@@ -58,11 +57,26 @@ const TERMINAL_ABORTED = {
   outcome: { status: "aborted" },
 } as const;
 
-type TerminalState = typeof TERMINAL_COMPLETED | typeof TERMINAL_ABORTED;
+type ShellInvocation = {
+  readonly runtime: TaskRuntime<BackgroundShellInput, BackgroundShellCheckpoint, null, object>;
+  readonly context: Context;
+  readonly manager: TaskManager;
+  readonly taskId: string;
+  readonly aborting: boolean;
+};
 
-type TerminalNotification = {
-  readonly tail: string;
-  readonly data: JsonObject;
+type TaskOutcome =
+  | { readonly status: "completed" | "failed"; readonly exitCode: number }
+  | { readonly status: "failed" | "timed_out" | "interrupted"; readonly error: string }
+  | { readonly status: "cancelled"; readonly cancelReason: TaskKillReason };
+
+type TaskCompletion = {
+  readonly outcome: TaskOutcome;
+  readonly unstarted?: boolean;
+  readonly lastOutputAt?: number;
+  readonly logStatus?: TaskLogStatus;
+  readonly tail?: string;
+  readonly logBytes?: number;
 };
 
 class LastOutputFlusher {
@@ -159,12 +173,6 @@ class LastOutputFlusher {
   }
 }
 
-function signalAborted(signal: AbortSignal): Promise<void> {
-  return signal.aborted
-    ? Promise.resolve()
-    : new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-}
-
 function buildCompletionNotice(
   record: BackgroundTaskRecord,
   tail: string,
@@ -198,13 +206,34 @@ function buildCompletionNotice(
   return lines.join("\n");
 }
 
-function logFooter(outcome: CommandOutcome, killed: boolean, killReason?: TaskKillReason): string {
-  if (killed) {
-    return killReason === "user" ? "\n[cancelled by user]\n" : "\n[cancelled]\n";
+function commandOutcome(
+  command: RunningCommand,
+  result: CommandOutcome,
+  log: TaskLogStatus,
+  aborting: boolean,
+): TaskOutcome {
+  if (log.overflowFailed) {
+    return { status: "failed", error: log.logError ?? "Output exceeded background log size limit" };
   }
-  return outcome.kind === "exit"
+  if (command.killed || aborting) {
+    return {
+      status: "cancelled",
+      cancelReason: command.killReason ?? (aborting ? "abort" : "tool"),
+    };
+  }
+  if (result.kind === "exit") {
+    return { status: result.exitCode === 0 ? "completed" : "failed", exitCode: result.exitCode };
+  }
+  return { status: result.code === "timeout" ? "timed_out" : "failed", error: result.message };
+}
+
+function logFooter(outcome: TaskOutcome): string {
+  if (outcome.status === "cancelled") {
+    return outcome.cancelReason === "user" ? "\n[cancelled by user]\n" : "\n[cancelled]\n";
+  }
+  return "exitCode" in outcome
     ? `\n[exited with code ${outcome.exitCode}]\n`
-    : `\n[error: ${outcome.message}]\n`;
+    : `\n[error: ${outcome.error}]\n`;
 }
 
 async function runEvictions(
@@ -239,107 +268,195 @@ async function evictFinishedTasks(
   return toEvict;
 }
 
-async function commitTerminalState(
-  runtime: TaskRuntime<BackgroundShellInput, BackgroundShellCheckpoint, null, object>,
-  context: Context,
-  manager: TaskManager,
-  options: {
-    readonly taskId: string;
-    readonly terminalState: TerminalState;
-    readonly evictInPhase?: boolean;
-    readonly conv?: ConversationHandle;
-    readonly logBytes?: number;
-    readonly updateDoc: (doc: BackgroundTaskRecord) => TerminalNotification | undefined;
-  },
-): Promise<void> {
-  const { taskId, terminalState, evictInPhase = true, conv, updateDoc } = options;
-  const conversationId = runtime.conversationId;
-  let evicted: EvictedTask[] = [];
-  await runtime.commit(async (tx) => {
-    const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
-    if (isTaskActiveStatus(doc.status)) {
-      const notice = updateDoc(doc);
-      await manager.notifyEnded(tx, conversationId, doc);
-      if (!doc.detached && notice !== undefined && conv !== undefined) {
-        await conv.admit(tx, {
-          type: "input",
-          content: buildCompletionNotice({ ...doc }, notice.tail, options.logBytes),
-          whenBusy: conversationId === ROOT_CONVERSATION_ID ? "followUp" : "steer",
-          onAbort: "keep",
-          requestId: `eevee.task.done:${taskId}`,
-          entry: {
-            kind: TASK_NOTIFICATION_ENTRY_KIND,
-            data: notice.data,
-          },
-        });
-      }
-    }
-    evicted = await evictFinishedTasks(tx, conversationId, manager.maxFinishedPerConversation);
-    if (evicted.length === 0) return terminalState;
-    return evictInPhase
-      ? ({ status: "running", checkpoint: { phase: "evict", evicted } } as const)
-      : undefined;
-  }, context);
-
-  if (!evictInPhase && evicted.length > 0) {
-    await runEvictions(manager, conversationId, evicted);
-    await runtime.commit(() => terminalState, context);
-  }
-}
-
-async function teardownForAbort(
+export async function endTaskInTx(
+  tx: Tx,
   manager: TaskManager,
   conversationId: ConversationId,
   taskId: string,
-): Promise<{
-  readonly killReason: TaskKillReason;
-  readonly wasQueued: boolean;
-  readonly finalLastOutputAt: number | undefined;
-  readonly logStatus: TaskLogStatus;
-}> {
-  if (
-    manager.get(conversationId, taskId) === undefined &&
-    manager.waitForQueued(conversationId, taskId) === undefined
-  ) {
-    await manager.waitForPendingAdoptions(conversationId);
-  }
+  completion: TaskCompletion,
+  endedAt: number,
+): Promise<BackgroundTaskRecord | undefined> {
+  const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
+  if (!isTaskActiveStatus(doc.status)) return undefined;
 
-  const running = manager.get(conversationId, taskId);
-  if (running !== undefined) {
-    const killReason = running.killReason ?? "abort";
-    running.kill(killReason);
-    await running.done;
-    const finalLastOutputAt = running.lastOutputAt;
+  const { outcome, lastOutputAt, logStatus } = completion;
+  if (completion.unstarted || (doc.status === "queued" && outcome.status === "cancelled")) {
+    delete doc.logPath;
+  }
+  Object.assign(doc, outcome);
+  doc.endedAt = endedAt;
+  if (lastOutputAt !== undefined) doc.lastOutputAt = Math.max(doc.lastOutputAt ?? 0, lastOutputAt);
+  if (logStatus?.logTruncated) doc.logTruncated = true;
+  if (logStatus?.logError !== undefined) doc.logError = logStatus.logError;
+  await manager.notifyEnded(tx, conversationId, doc);
+  return doc;
+}
+
+async function commitTerminalState(
+  invocation: ShellInvocation,
+  completion: TaskCompletion,
+): Promise<void> {
+  const { runtime, context, manager, taskId, aborting } = invocation;
+  const { outcome, logBytes } = completion;
+  const conversationId = runtime.conversationId;
+  const terminal = aborting ? TERMINAL_ABORTED : TERMINAL_COMPLETED;
+  const notify = !aborting && (outcome.status !== "cancelled" || outcome.cancelReason === "user");
+  const conv = notify ? await runtime.conversation(conversationId, context) : undefined;
+  let evicted: EvictedTask[] = [];
+  await runtime.commit(async (tx) => {
+    const doc = await endTaskInTx(tx, manager, conversationId, taskId, completion, runtime.now());
+    if (doc !== undefined && !doc.detached && conv !== undefined) {
+      const interrupted = outcome.status === "interrupted";
+      await conv.admit(tx, {
+        type: "input",
+        content: buildCompletionNotice(doc, completion.tail ?? "", logBytes),
+        whenBusy: conversationId === ROOT_CONVERSATION_ID ? "followUp" : "steer",
+        onAbort: "keep",
+        requestId: `eevee.task.done:${taskId}`,
+        entry: {
+          kind: TASK_NOTIFICATION_ENTRY_KIND,
+          data: {
+            taskId,
+            command: doc.command,
+            ...outcome,
+            ...(interrupted && doc.pid !== undefined ? { pid: doc.pid } : {}),
+            ...(interrupted && doc.logPath !== undefined ? { logPath: doc.logPath } : {}),
+            ...(logBytes === undefined ? {} : { logBytes }),
+          },
+        },
+      });
+    }
+    evicted = await evictFinishedTasks(tx, conversationId, manager.maxFinishedPerConversation);
+    if (evicted.length === 0) return terminal;
+    return aborting ? undefined : { status: "running", checkpoint: { phase: "evict", evicted } };
+  }, context);
+
+  manager.delete(conversationId, taskId);
+  if (aborting && evicted.length > 0) {
+    await runEvictions(manager, conversationId, evicted);
+    await runtime.commit(() => terminal, context);
+  }
+}
+
+async function monitorCommand(
+  invocation: ShellInvocation,
+  command: RunningCommand,
+): Promise<CommandOutcome> {
+  const { runtime, context, manager, taskId } = invocation;
+  const { conversationId, signal } = runtime;
+  const detach = () => command.detachCancel();
+  if (signal.aborted) detach();
+  else signal.addEventListener("abort", detach, { once: true });
+  let flusher: LastOutputFlusher | undefined;
+  try {
+    if (!signal.aborted) {
+      const record = await runtime.snapshot(TaskRecordDoc, conversationId, taskId, context);
+      if (record?.status === "queued") {
+        await runtime.commit(async (tx) => {
+          const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
+          if (doc.status === "queued") {
+            doc.status = "running";
+            doc.startedAt = runtime.now();
+          }
+        }, context);
+      }
+    }
+    await manager.openLog(conversationId, taskId, command);
+    flusher = new LastOutputFlusher(
+      command,
+      () => signal.aborted,
+      (timestamp) =>
+        runtime.commit(async (tx) => {
+          const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
+          if (isTaskActiveStatus(doc.status) && (doc.lastOutputAt ?? 0) < timestamp) {
+            doc.lastOutputAt = timestamp;
+          }
+        }, context),
+    );
+    return await command.done;
+  } finally {
+    signal.removeEventListener("abort", detach);
+    await flusher?.stop();
+  }
+}
+
+async function finishCommand(
+  invocation: ShellInvocation,
+  command: RunningCommand,
+): Promise<TaskCompletion | undefined> {
+  const { runtime, manager, taskId, aborting } = invocation;
+  const { conversationId } = runtime;
+  const result = aborting ? await command.done : await monitorCommand(invocation, command);
+  if (!aborting && runtime.signal.aborted) {
+    await manager.finishLog(conversationId, taskId);
     manager.delete(conversationId, taskId);
-    await manager.finishLog(conversationId, taskId, "\n[cancelled]\n");
-    return {
-      killReason,
-      wasQueued: false,
-      finalLastOutputAt,
-      logStatus: manager.logStatus(conversationId, taskId),
-    };
+    return undefined;
   }
-
-  const existingReason = manager.queuedCancelReason(conversationId, taskId);
-  const cancelledQueued = manager.cancelQueued(conversationId, taskId, existingReason ?? "abort");
-  if (cancelledQueued || existingReason !== undefined) {
-    manager.delete(conversationId, taskId, false);
-    return {
-      killReason: existingReason ?? "abort",
-      wasQueued: true,
-      finalLastOutputAt: undefined,
-      logStatus: { logTruncated: false },
-    };
-  }
-
-  const finalLastOutputAt = manager.lastOutputAtOf(conversationId, taskId);
-  await manager.finishLog(conversationId, taskId, "\n[cancelled]\n");
+  const outcome = commandOutcome(
+    command,
+    result,
+    manager.logStatus(conversationId, taskId),
+    aborting,
+  );
+  await manager.finishLog(conversationId, taskId, logFooter(outcome));
   return {
-    killReason: "abort",
-    wasQueued: false,
-    finalLastOutputAt,
+    outcome,
+    lastOutputAt: command.lastOutputAt,
     logStatus: manager.logStatus(conversationId, taskId),
+    tail: utf8TailBytes(command.outputBytes().bytes, NOTIFICATION_TAIL_BYTES).text,
   };
+}
+
+async function resolveTask(
+  invocation: ShellInvocation,
+  acquired: TaskAcquisition,
+): Promise<TaskCompletion | undefined> {
+  const { runtime, context, manager, taskId, aborting } = invocation;
+  const { conversationId } = runtime;
+  switch (acquired.kind) {
+    case "signal":
+      return undefined;
+    case "running":
+      return finishCommand(invocation, acquired.command);
+    case "cancelled":
+      return { outcome: { status: "cancelled", cancelReason: acquired.reason }, unstarted: true };
+    case "failed":
+      return { outcome: { status: "failed", error: acquired.error }, unstarted: true };
+    case "missing": {
+      if (aborting) {
+        return {
+          outcome: { status: "cancelled", cancelReason: "abort" },
+          lastOutputAt: manager.lastOutputAtOf(conversationId, taskId),
+          logStatus: manager.logStatus(conversationId, taskId),
+        };
+      }
+      const record = await runtime.snapshot(TaskRecordDoc, conversationId, taskId, context);
+      if (record === undefined || !isTaskActiveStatus(record.status)) {
+        await runtime.commit(() => TERMINAL_COMPLETED, context);
+        return undefined;
+      }
+      const log =
+        record.logPath === undefined
+          ? undefined
+          : await stat(record.logPath).catch(() => undefined);
+      return {
+        outcome: { status: "interrupted", error: LOST_TASK_HANDLE_DETAIL },
+        logBytes: log?.isFile() ? log.size : undefined,
+      };
+    }
+  }
+}
+
+async function settleTask(invocation: ShellInvocation): Promise<void> {
+  const { runtime, manager, taskId, aborting } = invocation;
+  const acquired = await manager.acquire(
+    runtime.conversationId,
+    taskId,
+    aborting ? { cancel: "abort" } : { signal: runtime.signal },
+  );
+  const completion = await resolveTask(invocation, acquired);
+  if (completion === undefined || (!aborting && runtime.signal.aborted)) return;
+  await commitTerminalState(invocation, completion);
 }
 
 export type BackgroundShellTask = Task<
@@ -355,259 +472,20 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
     version: 1,
     initial: () => ({ phase: "run" }),
     phases: {
-      run: async (task, runtime, context) => {
-        const { taskId, command } = task.input;
-        const conversationId = runtime.conversationId;
-        let running = manager.get(conversationId, taskId);
-        if (running === undefined && manager.waitForQueued(conversationId, taskId) === undefined) {
-          await manager.waitForPendingAdoptions(conversationId);
-          running = manager.get(conversationId, taskId);
-        }
-
-        if (running === undefined) {
-          const queuedPromise = manager.waitForQueued(conversationId, taskId);
-          if (queuedPromise !== undefined) {
-            const queuedRaced = await Promise.race([
-              queuedPromise.then((cmd) => ({ kind: "started" as const, cmd })),
-              signalAborted(runtime.signal).then(() => ({ kind: "signal" as const })),
-            ]);
-            if (queuedRaced.kind === "signal") {
-              manager.cancelQueued(conversationId, taskId);
-              return;
-            }
-            if (queuedRaced.cmd === undefined) {
-              const reason = manager.queuedCancelReason(conversationId, taskId) ?? "tool";
-              manager.delete(conversationId, taskId, false);
-              const shouldNotify = reason === "user";
-              const conv = shouldNotify
-                ? await runtime.conversation(conversationId, context)
-                : undefined;
-              await commitTerminalState(runtime, context, manager, {
-                taskId,
-                terminalState: TERMINAL_COMPLETED,
-                ...(conv === undefined ? {} : { conv }),
-                updateDoc: (doc) => {
-                  delete doc.logPath;
-                  doc.status = "cancelled";
-                  doc.cancelReason = reason;
-                  doc.endedAt = runtime.now();
-                  if (!shouldNotify) return undefined;
-                  return {
-                    tail: "",
-                    data: {
-                      taskId,
-                      status: "cancelled",
-                      command,
-                      cancelReason: reason,
-                    },
-                  };
-                },
-              });
-              return;
-            }
-            running = queuedRaced.cmd;
-          } else {
-            const record = await runtime.snapshot(TaskRecordDoc, conversationId, taskId, context);
-            if (record === undefined || !isTaskActiveStatus(record.status)) {
-              await runtime.commit(() => TERMINAL_COMPLETED, context);
-              return;
-            }
-            const conv = await runtime.conversation(conversationId, context);
-            const log =
-              record.logPath === undefined
-                ? undefined
-                : await stat(record.logPath).catch(() => undefined);
-            const logBytes = log?.isFile() ? log.size : undefined;
-            await commitTerminalState(runtime, context, manager, {
-              taskId,
-              terminalState: TERMINAL_COMPLETED,
-              ...(conv === undefined ? {} : { conv }),
-              logBytes,
-              updateDoc: (doc) => {
-                doc.status = "interrupted";
-                doc.error = LOST_TASK_HANDLE_DETAIL;
-                doc.endedAt = runtime.now();
-                return {
-                  tail: "",
-                  data: {
-                    taskId,
-                    status: "interrupted",
-                    command,
-                    error: doc.error,
-                    ...(doc.pid === undefined ? {} : { pid: doc.pid }),
-                    ...(doc.logPath === undefined ? {} : { logPath: doc.logPath }),
-                    ...(logBytes === undefined ? {} : { logBytes }),
-                  },
-                };
-              },
-            });
-            return;
-          }
-        }
-
-        if (!runtime.signal.aborted) {
-          const currentRecord = await runtime.snapshot(
-            TaskRecordDoc,
-            conversationId,
-            taskId,
-            context,
-          );
-          if (currentRecord?.status === "queued") {
-            await runtime.commit(async (tx) => {
-              const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
-              if (doc.status === "queued") {
-                doc.status = "running";
-                doc.startedAt = runtime.now();
-              }
-            }, context);
-          }
-        }
-
-        await manager.openLog(conversationId, taskId, running);
-
-        const flusher = new LastOutputFlusher(
-          running,
-          () => runtime.signal.aborted,
-          (committed) =>
-            runtime.commit(async (tx) => {
-              const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
-              if (isTaskActiveStatus(doc.status) && (doc.lastOutputAt ?? 0) < committed) {
-                doc.lastOutputAt = committed;
-              }
-            }, context),
-        );
-
-        let raced:
-          | { readonly kind: "done"; readonly outcome: CommandOutcome }
-          | { readonly kind: "signal" };
-        try {
-          raced = await Promise.race([
-            running.done.then((outcome) => ({ kind: "done" as const, outcome })),
-            signalAborted(runtime.signal).then(() => ({ kind: "signal" as const })),
-          ]);
-        } finally {
-          await flusher.stop();
-        }
-
-        if (raced.kind === "signal") {
-          // A close leaves the task active to recover as "interrupted" on reopen;
-          // an abort mark runs the abort handler next.
-          running.detachCancel();
-          await running.done;
-          manager.delete(conversationId, taskId);
-          await manager.finishLog(conversationId, taskId);
-          return;
-        }
-
-        const outcome = raced.outcome;
-        const tail = utf8TailBytes(running.outputBytes().bytes, NOTIFICATION_TAIL_BYTES).text;
-        const killed = running.killed;
-        const killReason = running.killReason;
-        const finalLastOutputAt =
-          running.lastOutputAt ?? manager.lastOutputAtOf(conversationId, taskId);
-        const preLogStatus = manager.logStatus(conversationId, taskId);
-        manager.delete(conversationId, taskId);
-        const footer = preLogStatus.overflowFailed
-          ? `\n[error: ${preLogStatus.logError ?? "Output exceeded background log size limit"}]\n`
-          : preLogStatus.logTruncated
-            ? undefined
-            : logFooter(outcome, killed, killReason);
-        await manager.finishLog(conversationId, taskId, footer);
-        const logStatus = manager.logStatus(conversationId, taskId);
-
-        let nextStatus: BackgroundTaskRecord["status"];
-        let exitCode: number | undefined;
-        let error: string | undefined;
-        let cancelReason: BackgroundTaskRecord["cancelReason"];
-        let shouldNotify: boolean;
-
-        if (logStatus.overflowFailed) {
-          nextStatus = "failed";
-          error = logStatus.logError ?? "Output exceeded background log size limit";
-          shouldNotify = true;
-        } else if (killed) {
-          nextStatus = "cancelled";
-          cancelReason = killReason ?? "tool";
-          shouldNotify = cancelReason === "user";
-        } else if (outcome.kind === "exit") {
-          exitCode = outcome.exitCode;
-          nextStatus = outcome.exitCode === 0 ? "completed" : "failed";
-          shouldNotify = true;
-        } else {
-          nextStatus = outcome.code === "timeout" ? "timed_out" : "failed";
-          error = outcome.message;
-          shouldNotify = true;
-        }
-
-        const conv = shouldNotify ? await runtime.conversation(conversationId, context) : undefined;
-        await commitTerminalState(runtime, context, manager, {
-          taskId,
-          terminalState: TERMINAL_COMPLETED,
-          ...(conv === undefined ? {} : { conv }),
-          updateDoc: (doc) => {
-            doc.status = nextStatus;
-            doc.endedAt = runtime.now();
-            if (finalLastOutputAt !== undefined) {
-              doc.lastOutputAt = Math.max(doc.lastOutputAt ?? 0, finalLastOutputAt);
-            }
-            if (exitCode !== undefined) doc.exitCode = exitCode;
-            if (error !== undefined) doc.error = error;
-            if (cancelReason !== undefined) doc.cancelReason = cancelReason;
-            if (logStatus.logTruncated) doc.logTruncated = true;
-            if (logStatus.logError !== undefined) doc.logError = logStatus.logError;
-
-            if (!shouldNotify) return undefined;
-            return {
-              tail,
-              data: {
-                taskId,
-                status: nextStatus,
-                command,
-                ...(exitCode === undefined ? {} : { exitCode }),
-                ...(error === undefined ? {} : { error }),
-                ...(cancelReason === undefined ? {} : { cancelReason }),
-              },
-            };
-          },
-        });
-      },
+      run: (task, runtime, context) =>
+        settleTask({ runtime, context, manager, taskId: task.input.taskId, aborting: false }),
       evict: async (task, runtime, context) => {
         await runEvictions(manager, runtime.conversationId, task.state.checkpoint.evicted);
         await runtime.commit(() => TERMINAL_COMPLETED, context);
       },
     },
     abort: async (task, runtime, context) => {
-      const { taskId } = task.input;
-      const conversationId = runtime.conversationId;
       if (task.state.checkpoint.phase === "evict") {
-        await runEvictions(manager, conversationId, task.state.checkpoint.evicted);
+        await runEvictions(manager, runtime.conversationId, task.state.checkpoint.evicted);
         await runtime.commit(() => TERMINAL_ABORTED, context);
         return;
       }
-      const { killReason, wasQueued, finalLastOutputAt, logStatus } = await teardownForAbort(
-        manager,
-        conversationId,
-        taskId,
-      );
-      await commitTerminalState(runtime, context, manager, {
-        taskId,
-        terminalState: TERMINAL_ABORTED,
-        evictInPhase: false,
-        updateDoc: (doc) => {
-          if (wasQueued || doc.status === "queued") {
-            delete doc.logPath;
-          }
-          doc.status = "cancelled";
-          doc.cancelReason = doc.cancelReason ?? killReason;
-          doc.endedAt = runtime.now();
-          if (finalLastOutputAt !== undefined) {
-            doc.lastOutputAt = Math.max(doc.lastOutputAt ?? 0, finalLastOutputAt);
-          }
-          if (logStatus.logTruncated) doc.logTruncated = true;
-          if (logStatus.logError !== undefined) doc.logError = logStatus.logError;
-          return undefined;
-        },
-      });
+      await settleTask({ runtime, context, manager, taskId: task.input.taskId, aborting: true });
     },
   });
 }
