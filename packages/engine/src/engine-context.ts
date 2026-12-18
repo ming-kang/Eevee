@@ -160,6 +160,7 @@ export async function openEngineContext(
       onPumpError: options.onPumpError,
     });
     const requireProject = (projectId: string): ProjectDetail => {
+      assertOpen();
       const project = pool.isDeleting(projectId) ? undefined : store.getProject(projectId);
       if (project === undefined) {
         throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);

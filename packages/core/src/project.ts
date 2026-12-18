@@ -134,6 +134,10 @@ type ProjectRouterHandle = {
   pause(context?: Context): Promise<RouterSummary>;
   restoreInputs(id?: number, context?: Context): Promise<RestoreRouterInputsResponse>;
   retry(context?: Context): Promise<RouterSummary>;
+  startCompaction(
+    instructions?: string,
+    context?: Context,
+  ): Promise<() => Promise<CompactConversationResponse>>;
   compact(instructions?: string, context?: Context): Promise<CompactConversationResponse>;
   entries(
     query: Omit<EntryQuery, "conversationId">,
@@ -274,22 +278,24 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
   const runtime = new ProjectRuntime(deps);
   const { harness, root } = await runtime.start(storage);
 
-  async function compact(
-    conversation: Conversation,
-    instructions: string | undefined,
-    context: Context,
-  ): Promise<CompactConversationResponse> {
-    const task = await conversation.compact(instructions, context);
-    const {
-      state: { outcome },
-    } = await harness.waitForTask(task, context);
-    if (outcome.status !== "completed") {
-      return { ok: true, compacted: false, reason: `Compaction ${outcome.status}.` };
-    }
-    if (outcome.result.entryId === undefined && outcome.result.submissionId === undefined) {
-      return { ok: true, compacted: false, reason: "Not enough conversation history to compact." };
-    }
-    return { ok: true, compacted: true };
+  async function startCompaction(instructions?: string, context = BACKGROUND_CONTEXT) {
+    const task = await root.compact(instructions, context);
+    return async (): Promise<CompactConversationResponse> => {
+      const {
+        state: { outcome },
+      } = await harness.waitForTask(task, context);
+      if (outcome.status !== "completed") {
+        return { ok: true, compacted: false, reason: `Compaction ${outcome.status}.` };
+      }
+      if (outcome.result.entryId === undefined && outcome.result.submissionId === undefined) {
+        return {
+          ok: true,
+          compacted: false,
+          reason: "Not enough conversation history to compact.",
+        };
+      }
+      return { ok: true, compacted: true };
+    };
   }
 
   const router: ProjectRouterHandle = {
@@ -304,7 +310,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     restoreInputs: (id, context = BACKGROUND_CONTEXT) =>
       restoreRouterInputs(harness, root, id, context),
     retry: (context = BACKGROUND_CONTEXT) => retryRouter(harness, root, context),
-    compact: (instructions, context = BACKGROUND_CONTEXT) => compact(root, instructions, context),
+    startCompaction,
+    compact: async (instructions, context) => (await startCompaction(instructions, context))(),
     entries: (query, limit, cursor, context = BACKGROUND_CONTEXT) =>
       root.entries(query, limit, cursor, context),
     watch: (context = BACKGROUND_CONTEXT, window) => root.watch(context, window),

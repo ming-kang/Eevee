@@ -557,22 +557,19 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       return deps.workspaceIndex.listTree(project.workspaces, validated);
     }),
 
-    sendRouterMessage: guardAsync(assertOpen, async (projectId, input) => {
-      const mode = input.mode ?? "steer";
-      const request = messageRequest(input);
-      if (request !== undefined) {
-        const receipt = await inProject(deps, projectId, (handle) =>
-          handle.router.submission(request.requestId, BACKGROUND_CONTEXT),
-        );
-        if (receipt !== undefined) {
-          return submissionResponse(deduplicatedReceipt(receipt, request.fingerprint));
-        }
-      }
-      const content = await prepareMessageContent(deps, projectId, input);
-      const result = await inputQueue.enqueue(projectId, () =>
-        inProject(deps, projectId, (handle) =>
-          handle.router.send(content, BACKGROUND_CONTEXT, {
-            mode,
+    sendRouterMessage: (projectId, input) =>
+      inputQueue.enqueue(projectId, () =>
+        inProject(deps, projectId, async (handle) => {
+          const request = messageRequest(input);
+          if (request) {
+            const receipt = await handle.router.submission(request.requestId, BACKGROUND_CONTEXT);
+            if (receipt)
+              return submissionResponse(deduplicatedReceipt(receipt, request.fingerprint));
+          }
+          const content = await prepareMessageContent(deps, projectId, input);
+          deps.requireProject(projectId);
+          const result = await handle.router.send(content, BACKGROUND_CONTEXT, {
+            mode: input.mode ?? "steer",
             ...(content !== input.text && {
               original: {
                 text: input.text ?? "",
@@ -580,11 +577,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
               },
             }),
             ...(request === undefined ? {} : { request }),
-          }),
-        ),
-      );
-      return request === undefined ? { ok: true } : submissionResponse(result);
-    }),
+          });
+          return request === undefined ? { ok: true as const } : submissionResponse(result);
+        }),
+      ),
 
     listPromptTemplates: guardAsync(assertOpen, async (projectId) => {
       const project = deps.requireProject(projectId);
@@ -619,9 +615,20 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     compactRouter: async (projectId, input) => {
       const instructions = input?.instructions?.trim() || undefined;
-      return inProject(deps, projectId, (handle) =>
-        handle.router.compact(instructions, BACKGROUND_CONTEXT),
-      );
+      let release: (() => void) | undefined;
+      try {
+        const wait = await inputQueue.enqueue(projectId, async () => {
+          assertOpen();
+          const lease = await deps.pool.acquireProject(projectId);
+          release = lease.release;
+          return lease.handle.router.startCompaction(instructions);
+        });
+        return await wait();
+      } catch (error) {
+        throw toEngineError(error);
+      } finally {
+        release?.();
+      }
     },
 
     listRouterEntries: guardAsync(assertOpen, async (projectId, params = {}) => {

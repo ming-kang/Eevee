@@ -209,6 +209,7 @@ export async function expandMessageSkills(
     workspaces: project.workspaces,
     ...(deps.userHomeDir === undefined ? {} : { userHomeDir: deps.userHomeDir }),
   });
+  deps.requireProject(projectId);
   const policy = effectiveSkillsPolicy(deps.store, projectId);
   const expanded = await expandSkillReferences(text, skills, { policy });
   if (expanded.blocked.length > 0) {
