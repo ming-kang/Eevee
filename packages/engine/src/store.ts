@@ -206,6 +206,21 @@ function cloneToolsSettings(tools: ToolsSettings): ToolsSettings {
   };
 }
 
+function patchField<T, R>(
+  next: T | null | undefined,
+  current: R | undefined,
+  apply: (value: T) => R | undefined,
+): R | undefined {
+  if (next === null) return undefined;
+  return next === undefined ? current : apply(next);
+}
+
+function requireTitle(title: string): string {
+  const trimmed = title.trim();
+  if (trimmed.length === 0) throw new StoreValidationError("Project title cannot be empty");
+  return trimmed;
+}
+
 function normalizeProjectEnv(
   env: Readonly<Record<string, string>> | undefined,
 ): Record<string, string> | undefined {
@@ -620,66 +635,36 @@ export class EngineStore {
   }
 
   updateProject(id: string, patch: UpdateProjectInput): ProjectDetail | undefined {
+    const merge = patch.merge === true;
     const updated = this.#mutateProject(id, (existing) => {
-      const nextTitle =
-        patch.title !== undefined
-          ? (() => {
-              const trimmed = patch.title.trim();
-              if (trimmed.length === 0) {
-                throw new StoreValidationError("Project title cannot be empty");
-              }
-              return trimmed;
-            })()
-          : existing.title;
-      const nextWorkspaces =
-        patch.workspaces !== undefined
-          ? normalizeWorkspaces(patch.workspaces)
-          : [...existing.workspaces];
-      const nextMemory =
-        patch.memory === null
-          ? undefined
-          : patch.memory !== undefined
-            ? patch.memory
-            : existing.memory;
-      const merge = patch.merge === true;
-      const mergedTools =
-        patch.tools === null
-          ? undefined
-          : patch.tools !== undefined
-            ? merge
-              ? mergeToolsSettings(existing.tools, patch.tools)
-              : patch.tools
-            : existing.tools;
-      const nextTools = mergedTools === undefined ? undefined : cloneToolsSettings(mergedTools);
-      const nextEnv =
-        patch.env === null
-          ? undefined
-          : patch.env !== undefined
-            ? normalizeProjectEnv(merge ? { ...existing.env, ...patch.env } : patch.env)
-            : existing.env;
-      const nextInstructions =
-        patch.instructions === null
-          ? undefined
-          : patch.instructions !== undefined
-            ? patch.instructions.trim().length > 0
-              ? patch.instructions
-              : undefined
-            : existing.instructions;
-
-      const { memory: _memory, env: _env, instructions: _instructions, tools, ...extra } = existing;
+      const {
+        memory: _memory,
+        env: _env,
+        instructions: _instructions,
+        tools: _tools,
+        ...rest
+      } = existing;
+      const memory = patchField(patch.memory, existing.memory, (value) => value);
+      const tools = patchField(patch.tools, existing.tools, (value) =>
+        merge ? mergeToolsSettings(existing.tools, value) : value,
+      );
+      const env = patchField(patch.env, existing.env, (value) =>
+        normalizeProjectEnv(merge ? { ...existing.env, ...value } : value),
+      );
+      const instructions = patchField(patch.instructions, existing.instructions, (value) =>
+        value.trim().length > 0 ? value : undefined,
+      );
       return {
-        ...extra,
-        title: nextTitle,
-        workspaces: nextWorkspaces,
-        ...(nextMemory === undefined ? {} : { memory: nextMemory }),
-        ...(nextTools === undefined
-          ? {}
-          : {
-              tools:
-                patch.tools === undefined ? tools : merge ? { ...tools, ...nextTools } : nextTools,
-            }),
-        ...(nextEnv === undefined ? {} : { env: nextEnv }),
-        ...(nextInstructions === undefined ? {} : { instructions: nextInstructions }),
+        ...rest,
+        title: patch.title === undefined ? existing.title : requireTitle(patch.title),
+        workspaces:
+          patch.workspaces === undefined
+            ? [...existing.workspaces]
+            : normalizeWorkspaces(patch.workspaces),
+        ...(memory === undefined ? {} : { memory }),
+        ...(tools === undefined ? {} : { tools: cloneToolsSettings(tools) }),
+        ...(env === undefined ? {} : { env }),
+        ...(instructions === undefined ? {} : { instructions }),
       };
     });
     return updated === undefined ? undefined : toProjectDetail(updated);
