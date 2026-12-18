@@ -184,22 +184,27 @@ export class ModelRuntime {
     });
   }
 
-  replaceConfig(build: (current: ModelsConfig | undefined) => ModelsConfig): Promise<void> {
+  replaceConfig(
+    build: (current: ModelsConfig | undefined) => ModelsConfig,
+    transaction?: { stage(text: string): void; commit(): void },
+  ): Promise<void> {
     return this.#serialize(async () => {
       await writeModelsJsonFile(join(this.dir, MODELS_FILE), build, {
         env: this.#env,
-        apply: (prepared) => this.#install(prepared),
+        stage: transaction?.stage,
+        apply: (prepared) => this.#install(prepared, transaction?.commit),
       });
     });
   }
 
   async #install(
     prepared: PreparedModelsConfig,
-    changeCredential?: CredentialChange,
+    beforePublish?: (models: Models) => void | Promise<void>,
   ): Promise<void> {
     const models = this.buildModels(prepared.providers);
     await this.hydrateStoredCatalogs(models);
-    await changeCredential?.(models);
+    const pending = beforePublish?.(models);
+    if (pending) await pending;
     this.#config = prepared.config;
     this.#models = models;
     this.#diagnostics = prepared.diagnostics;

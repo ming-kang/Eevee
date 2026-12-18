@@ -11,6 +11,7 @@ import {
   type EngineKnobs,
   engineKnobs,
   readEngineSettings,
+  recoverConfigImport,
   type SettingsHandle,
 } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
@@ -97,6 +98,7 @@ export async function openEngineContext(
   let mcpRuntime: EngineMcpRuntime | undefined;
   let networkProxy: ProcessNetworkProxy | undefined;
   try {
+    await recoverConfigImport(store, layout);
     await sweepDeletedProjects(layout, store);
     const proxy = bindProcessNetworkProxy(() => readEngineSettings(store).proxy);
     networkProxy = proxy;

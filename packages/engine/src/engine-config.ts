@@ -1,11 +1,14 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { clampThinkingLevel, type Models } from "@earendil-works/pi-ai";
+import { obj, str } from "@earendil-works/pi-schema";
 import { isEnoent } from "@eevee/agent";
 import { type ModelRuntime, ModelsConfigError, parseModelsConfig } from "@eevee/agent/models";
 import { type ModelSlots, type ProjectLimits, resolveProjectLimits } from "@eevee/core";
 import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
   type ConfigBundle,
+  ConfigBundleSchema,
   DEFAULT_MODEL_PROFILE_PRESETS,
   type EngineSettings,
   type EngineSettingsPatch,
@@ -34,11 +37,17 @@ import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import {
   getMcpServersRecord,
   KV_MCP_SERVERS,
+  McpServersMapSchema,
   pruneOrphanProjectMcpOverrides,
 } from "./mcp-config.ts";
 import { normalizeNetworkProxy } from "./network-proxy.ts";
 import type { KeyedSerialQueue } from "./serial-queue.ts";
-import { type EngineStore, mergeModelSlots, mergeToolsSettings } from "./store.ts";
+import {
+  type EngineStore,
+  KV_PENDING_IMPORT,
+  mergeModelSlots,
+  mergeToolsSettings,
+} from "./store.ts";
 
 export const KV_SETTINGS = "settings";
 const KV_MODEL_PROFILES = "model_profiles";
@@ -294,43 +303,82 @@ export function enqueueConfigMutation<T>(
   });
 }
 
+const PendingImportSchema = obj({ modelsHash: str(), config: ConfigBundleSchema });
+
+function modelsHash(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+function commitImport(store: EngineStore, config: ConfigBundle): void {
+  store.transaction(() => {
+    store.setKv(KV_SETTINGS, config.settings);
+    store.setKv(KV_MODEL_PROFILES, config.modelProfiles);
+    if (config.skillsPolicy === undefined) store.deleteKv(KV_SKILLS_POLICY);
+    else store.setKv(KV_SKILLS_POLICY, config.skillsPolicy);
+    store.setKv(KV_MCP_SERVERS, config.mcpServers);
+    pruneOrphanProjectMcpOverrides(store, config.mcpServers);
+    if (store.hasKv(KV_PENDING_IMPORT)) store.deleteKv(KV_PENDING_IMPORT);
+  });
+}
+
+export async function recoverConfigImport(
+  store: EngineStore,
+  layout: DataDirLayout,
+): Promise<void> {
+  const pending = store.getKvParsed(KV_PENDING_IMPORT, PendingImportSchema);
+  if (!pending) return;
+  const text = await readFile(layout.modelsFile, "utf8").catch((error: unknown) => {
+    if (!isEnoent(error)) throw error;
+    return undefined;
+  });
+  if (text !== undefined && modelsHash(text) === pending.modelsHash) {
+    commitImport(store, pending.config);
+  } else {
+    store.deleteKv(KV_PENDING_IMPORT);
+  }
+}
+
 async function importEngineConfig(
   deps: ImportConfigDeps,
   input: ConfigBundle,
 ): Promise<ConfigBundle> {
-  const bundle = parseConfigBackup(input);
+  const { modelsConfig, ...config } = parseConfigBackup(input);
 
   return enqueueConfigMutation(deps, async () => {
     const store = deps.store;
-    const nextSettings = normalizeEngineSettings(
-      restoreEngineSettings(bundle.settings, readEngineSettings(store)),
+    config.settings = normalizeEngineSettings(
+      restoreEngineSettings(config.settings, readEngineSettings(store)),
     );
-    const restoredMcpServers = restoreMcpServerMap(bundle.mcpServers, getMcpServersRecord(store));
-    const parsedMcp = parseMcpConfig({ mcpServers: restoredMcpServers });
+    const mcpServers = restoreMcpServerMap(config.mcpServers, getMcpServersRecord(store));
+    const parsedMcp = parseMcpConfig({ mcpServers });
     if (parsedMcp.errors.length > 0) {
       throw new EngineError(400, "invalid_mcp_config", parsedMcp.errors.join("; "));
     }
-    const nextGlobalMcp = normalizeMcpServerMap(parsedMcp.servers);
+    config.mcpServers = parseWithSchema(
+      McpServersMapSchema,
+      normalizeMcpServerMap(parsedMcp.servers),
+      "MCP servers",
+    );
 
-    const modelsConfig = bundle.modelsConfig;
-    if (modelsConfig !== undefined) {
-      await deps.modelRuntime
-        .replaceConfig((current) => restoreModelsConfig(modelsConfig, current))
-        .catch((error: unknown) => {
-          if (error instanceof ModelsConfigError)
-            throw new EngineError(400, "invalid_models_config", error.message);
-          throw error;
-        });
+    if (modelsConfig === undefined) {
+      commitImport(store, config);
+    } else {
+      try {
+        await deps.modelRuntime.replaceConfig(
+          (current) => restoreModelsConfig(modelsConfig, current),
+          {
+            stage: (text) =>
+              store.setKv(KV_PENDING_IMPORT, { modelsHash: modelsHash(text), config }),
+            commit: () => commitImport(store, config),
+          },
+        );
+      } catch (error) {
+        if (store.hasKv(KV_PENDING_IMPORT)) store.deleteKv(KV_PENDING_IMPORT);
+        if (error instanceof ModelsConfigError)
+          throw new EngineError(400, "invalid_models_config", error.message);
+        throw error;
+      }
     }
-
-    store.transaction(() => {
-      store.setKv(KV_SETTINGS, nextSettings);
-      store.setKv(KV_MODEL_PROFILES, bundle.modelProfiles);
-      if (bundle.skillsPolicy === undefined) store.deleteKv(KV_SKILLS_POLICY);
-      else store.setKv(KV_SKILLS_POLICY, bundle.skillsPolicy);
-      store.setKv(KV_MCP_SERVERS, nextGlobalMcp);
-      pruneOrphanProjectMcpOverrides(store, nextGlobalMcp);
-    });
     await deps.configApplied();
     return exportEngineConfig(deps);
   });

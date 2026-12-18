@@ -109,6 +109,7 @@ export type ProjectDeletion = {
 };
 
 const CURRENT_SCHEMA_VERSION = 4;
+export const KV_PENDING_IMPORT = "pending_config_import";
 
 export class IncompatibleStoreError extends Error {
   constructor(message: string) {
@@ -789,6 +790,10 @@ export class EngineStore {
     return ref === undefined ? undefined : structuredClone(ref);
   }
 
+  #recordKvChange(key: string): void {
+    if (key !== KV_PENDING_IMPORT) this.#recordChange({ scope: "global" });
+  }
+
   setKv(key: string, value: unknown): void {
     const now = Date.now();
     this.#kvCache.delete(key);
@@ -799,13 +804,13 @@ export class EngineStore {
          value_json = excluded.value_json,
          updated_at = excluded.updated_at`,
     ).run(key, JSON.stringify(value), now);
-    this.#recordChange({ scope: "global" });
+    this.#recordKvChange(key);
   }
 
   deleteKv(key: string): boolean {
     this.#kvCache.delete(key);
     const result = this.#stmt("DELETE FROM kv WHERE key = ?").run(key);
-    this.#recordChange({ scope: "global" });
+    this.#recordKvChange(key);
     return Number(result.changes) > 0;
   }
 

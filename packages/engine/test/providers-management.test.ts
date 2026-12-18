@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import { createModels, fauxProvider, type Models, type Provider } from "@earendil-works/pi-ai";
 import {
@@ -617,60 +618,77 @@ test("importConfig applies prepared models config on success and rejects invalid
   );
 });
 
-test("importConfig rolls back models.json and model runtime when prepared catalog hydration fails", async () => {
-  await withTestEngine(
-    async ({ engine, home: dir }) => {
-      const file = join(dir, "models.json");
-      const original = modelsJson({
-        original: {
-          baseUrl: "http://127.0.0.1:1/v1",
-          api: "openai-completions",
-          models: [{ id: "orig-model" }],
-        },
-      });
-      await writeFile(file, original);
-      await engine.modelRuntime.reload();
-      assert.ok(engine.models().getModel("original", "orig-model"));
-
-      const originalHydrate = engine.modelRuntime.hydrateStoredCatalogs.bind(engine.modelRuntime);
-      let failOnce = true;
-      engine.modelRuntime.hydrateStoredCatalogs = async (models) => {
-        if (failOnce) {
-          failOnce = false;
-          throw new Error("simulated hydration failure");
+for (const failure of ["hydration", "SQLite", "SQLite without prior file"] as const) {
+  test(`importConfig preserves the model file, runtime and settings on failure: ${failure}`, async () => {
+    await withTestEngine(
+      async ({ engine }) => {
+        const file = engine.layout.modelsFile;
+        const original =
+          failure === "SQLite without prior file"
+            ? undefined
+            : `// original\n${modelsJson({
+                original: {
+                  baseUrl: "http://127.0.0.1:1/v1",
+                  api: "openai-completions",
+                  models: [{ id: "orig-model" }],
+                },
+              })}`;
+        if (original !== undefined) {
+          await writeFile(file, original);
+          await engine.modelRuntime.reload();
+          assert.ok(engine.models().getModel("original", "orig-model"));
         }
-        return originalHydrate(models);
-      };
-      await assert.rejects(
-        engine.settings.importConfig({
-          version: 1,
-          settings: { backgroundAfterMs: 21 },
-          modelProfiles: { profiles: [] },
-          mcpServers: {},
-          modelsConfig: {
-            providers: {
-              imported: {
-                baseUrl: "http://127.0.0.1:4/v1",
-                api: "openai-completions",
-                models: [{ id: "imp-model" }],
+        await engine.settings.put({ backgroundAfterMs: 10 });
+        const changes: string[] = [];
+        const unsubscribe = engine.store.subscribe((change) => changes.push(change.scope));
+        if (failure === "hydration") {
+          engine.modelRuntime.hydrateStoredCatalogs = async () => {
+            throw new Error("simulated hydration failure");
+          };
+        } else {
+          using db = new DatabaseSync(engine.layout.engineDb);
+          db.exec(`
+            CREATE TRIGGER abort_import BEFORE INSERT ON kv WHEN NEW.key = 'model_profiles'
+            BEGIN SELECT RAISE(ABORT, 'simulated SQLite failure'); END;
+          `);
+        }
+
+        await assert.rejects(
+          engine.settings.importConfig({
+            version: 1,
+            settings: { backgroundAfterMs: 22 },
+            modelProfiles: { profiles: [] },
+            mcpServers: {},
+            modelsConfig: {
+              providers: {
+                imported: {
+                  baseUrl: "http://127.0.0.1:4/v1",
+                  api: "openai-completions",
+                  models: [{ id: "imp-model" }],
+                },
               },
             },
-          },
-        }),
-        /simulated hydration failure/,
-      );
-      assert.equal(await readFile(file, "utf8"), original);
-      assert.deepEqual(engine.settings.get(), {});
-      assert.ok(engine.models().getModel("original", "orig-model"));
-      assert.equal(
-        engine.modelRuntime.resolveModel({ provider: "imported", modelId: "imp-model" }),
-        undefined,
-      );
-      assert.deepEqual(engine.modelRuntime.configDiagnostics(), []);
-    },
-    { faux: false, userHomeDir: null },
-  );
-});
+          }),
+          failure === "hydration" ? /simulated hydration failure/ : /simulated SQLite failure/,
+        );
+
+        unsubscribe();
+        assert.deepEqual(changes, []);
+        assert.deepEqual(engine.settings.get(), { backgroundAfterMs: 10 });
+        if (original === undefined) {
+          await assert.rejects(readFile(file), { code: "ENOENT" });
+        } else {
+          assert.equal(await readFile(file, "utf8"), original);
+          assert.ok(engine.models().getModel("original", "orig-model"));
+        }
+        assert.equal(engine.models().getModel("imported", "imp-model"), undefined);
+        assert.equal(engine.modelRuntime.config().providers.imported, undefined);
+        assert.deepEqual(engine.modelRuntime.configDiagnostics(), []);
+      },
+      { faux: false, userHomeDir: null },
+    );
+  });
+}
 
 test("updateProviderModel clears null optional fields on custom models without resurrecting old values", async () => {
   const { client, home: dir } = shared;

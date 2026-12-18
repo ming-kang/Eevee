@@ -261,7 +261,10 @@ function parseReplaceableConfig(rawText: string | undefined): ModelsConfig | und
 export async function writeModelsJsonFile(
   filePath: string,
   build: (current: ModelsConfig | undefined) => ModelsConfig,
-  options?: ComposeOptions & { apply?: (prepared: PreparedModelsConfig) => Promise<void> },
+  options?: ComposeOptions & {
+    stage?: (text: string) => void;
+    apply?: (prepared: PreparedModelsConfig) => Promise<void>;
+  },
 ): Promise<PreparedModelsConfig> {
   return commitModelsJson(
     filePath,
@@ -269,11 +272,10 @@ export async function writeModelsJsonFile(
       const existingRawText = await readOptionalRawText(filePath);
       const config = build(parseReplaceableConfig(existingRawText));
       const prepared = prepareModelsConfig(parseModelsConfigValue(config), options);
-      return {
-        result: prepared,
-        nextText: `${JSON.stringify(prepared.config, null, 2)}\n`,
-        existingRawText,
-      };
+      const nextText = `${JSON.stringify(prepared.config, null, 2)}\n`;
+      if (nextText === existingRawText) return { result: prepared };
+      options?.stage?.(nextText);
+      return { result: prepared, nextText, existingRawText };
     },
     options?.apply,
   );
