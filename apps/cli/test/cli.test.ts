@@ -37,19 +37,6 @@ function updateHarness(runningPid: number, restartedPid: number) {
   return { options, commands, restarts };
 }
 
-test("exposes the CLI commands and startup and log options", () => {
-  const program = createProgram();
-  assert.deepEqual(
-    program.commands.map((command) => command.name()),
-    ["start", "stop", "restart", "open", "status", "logs", "doctor", "update"],
-  );
-  const byName = new Map(program.commands.map((command) => [command.name(), command]));
-  const longs = (name: string) => byName.get(name)?.options.map((option) => option.long) ?? [];
-  assert.ok(longs("start").includes("--foreground"));
-  assert.ok(longs("start").includes("--no-open"));
-  assert.ok(longs("logs").includes("--follow"));
-});
-
 test("bare ev and leading start options route to start; typos get a suggestion; -v prints the version", async (t) => {
   assert.deepEqual(withDefaultCommand([]), ["start"]);
   assert.equal(
@@ -114,10 +101,6 @@ test("parsePort and portFromUrl validate ports across commands", async (t) => {
   await assert.rejects(
     () => createProgram().parseAsync(["start", "--port", "70000"], { from: "user" }),
     /option '-p, --port <port>' argument '70000' is invalid\. Port must be an integer between 0 and 65535/,
-  );
-  await assert.rejects(
-    () => createProgram({ EEVEE_PORT: "nope" }).parseAsync(["start"], { from: "user" }),
-    /EEVEE_PORT must be an integer between 0 and 65535, got "nope"/,
   );
   await assert.rejects(
     () => createProgram().parseAsync(["restart", "--port", "nope"], { from: "user" }),

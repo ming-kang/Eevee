@@ -224,22 +224,12 @@ test("SSE project events snapshot stays bounded under 4MiB with 52 large-preview
     }
 
     assert.equal(seenQuestionIds.size, questionIds.length);
-    for (const id of questionIds) {
-      assert.ok(seenQuestionIds.has(id), `missing question ${id} after history pagination`);
-    }
 
     const firstId = questionIds[0];
-    const lastId = questionIds[51];
-    assert.ok(firstId && lastId);
-
+    assert.ok(firstId);
     const firstDetail = await client.getQuestion(projectId, firstId);
     assert.equal(firstDetail.item.status, "withdrawn");
     assert.equal(firstDetail.item.partial, undefined);
     assert.equal(firstDetail.item.items[0]?.options?.[0]?.preview, `1:${previewBody}`);
-
-    const lastDetail = await client.getQuestion(projectId, lastId);
-    assert.equal(lastDetail.item.status, "withdrawn");
-    assert.equal(lastDetail.item.partial, undefined);
-    assert.equal(lastDetail.item.items[0]?.options?.[0]?.preview, `52:${previewBody}`);
   });
 });

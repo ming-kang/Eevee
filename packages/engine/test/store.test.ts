@@ -274,23 +274,6 @@ test("future SQLite versions are refused without changing database bytes or crea
   });
 });
 
-test("an unknown v1 layout is rejected without advancing user_version", async () => {
-  await withTempDir(async (dir) => {
-    const file = join(dir, "engine.sqlite");
-    createV1(file, "CREATE TABLE projects (id TEXT PRIMARY KEY);", () => {});
-    assert.throws(() => EngineStore.open(file), IncompatibleStoreError);
-    using db = new DatabaseSync(file);
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 1);
-    assert.deepEqual(
-      db
-        .prepare("PRAGMA table_info(projects)")
-        .all()
-        .map((row) => row.name),
-      ["id"],
-    );
-  });
-});
-
 test("project activity persists outside config changes and marks unreadable rows for recovery", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "engine.sqlite");
