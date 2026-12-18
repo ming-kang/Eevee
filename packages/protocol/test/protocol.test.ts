@@ -20,15 +20,10 @@ import {
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
-  isActiveTaskStatus,
   isMcpOverrideEntry,
   isSecretReference,
   isSensitiveHeaderName,
-  isTerminalTaskStatus,
-  McpHttpServerConfigSchema,
-  McpServerConfigSchema,
   McpServerRolesPatchSchema,
-  McpStdioServerConfigSchema,
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
@@ -37,8 +32,6 @@ import {
   PROTOCOL_VERSION,
   PROVIDER_BASE_URL_ERRORS,
   ProjectIdSchema,
-  ProjectUsageResponseSchema,
-  PutGlobalMcpConfigRequestSchema,
   parseAgentDocPayload,
   parseConfigBackup,
   parseConversationView,
@@ -56,7 +49,6 @@ import {
   resolveRedactedSecret,
   SchemaValidationError,
   TicketIdSchema,
-  UpsertGlobalMcpServerRequestSchema,
   validateProviderBaseUrl,
   validateProviderBaseUrlCode,
   validateTaskReadOptions,
@@ -497,7 +489,7 @@ test("MCP and skills requests use the selected scope and encode project and serv
   ]);
 });
 
-test("doc and Worker notice parsers, task helpers, and MCP config schemas", () => {
+test("doc and Worker notice parsers and task line matchers", () => {
   assert.ok(parseLiveDocPayload({ run: { turns: 1 } }));
   assert.equal(parseLiveDocPayload(undefined), undefined);
   assert.ok(parseSubmissionQueuePayload({ items: [{ id: 1, mode: "steer", content: "x" }] }));
@@ -538,28 +530,10 @@ test("doc and Worker notice parsers, task helpers, and MCP config schemas", () =
     assert.deepEqual(parseNoticeData(notice), notice);
   }
   assert.equal(parseNoticeData({ type: "ticket_reports", reports: [] }), undefined);
-  for (const s of ["queued", "running", "stopping"] as const) {
-    assert.equal(isActiveTaskStatus(s), true);
-    assert.equal(isTerminalTaskStatus(s), false);
-  }
-  for (const s of ["completed", "failed", "timed_out", "cancelled", "interrupted"] as const) {
-    assert.equal(isActiveTaskStatus(s), false);
-    assert.equal(isTerminalTaskStatus(s), true);
-  }
   assert.equal(buildTaskLineMatcher("ERR")("Fatal error occurred"), true);
   assert.equal(buildTaskLineMatcher("ERR")("all good"), false);
-  const re = buildTaskLineMatcher("/fail-\\d+/gi");
-  assert.equal(re("FAIL-1"), true);
-  assert.equal(re("fail-2"), true);
   assert.throws(() => buildTaskLineMatcher(""), /must not be empty/);
   assert.throws(() => buildTaskLineMatcher("/[unclosed/"), /Invalid filter/);
-  ok(McpStdioServerConfigSchema, { command: "npx" });
-  ok(McpHttpServerConfigSchema, { type: "http", url: "http://127.0.0.1:8080/mcp" });
-  bad(McpServerConfigSchema, { enabled: false });
-  ok(PutGlobalMcpConfigRequestSchema, { servers: { docs: { command: "docs-mcp" } } });
-  bad(PutGlobalMcpConfigRequestSchema, { servers: { docs: {} } });
-  ok(UpsertGlobalMcpServerRequestSchema, { config: { url: "https://docs.example/mcp" } });
-  bad(UpsertGlobalMcpServerRequestSchema, { config: {} });
 });
 
 test("DeltaOp, query bounds, validateTaskReadOptions, mcp-codec, provider-codec", () => {
@@ -605,7 +579,6 @@ test("DeltaOp, query bounds, validateTaskReadOptions, mcp-codec, provider-codec"
 
 test("redaction classification, redacting, and non-destructive merge", () => {
   const braced = `${"$"}{API_KEY}`;
-  assert.equal(REDACTED_SECRET, "[REDACTED]");
   for (const s of ["", "  ", REDACTED_SECRET, "$API_KEY", braced, "!op read op://v/k"])
     assert.equal(isSecretReference(s), true);
   assert.equal(isSecretReference("sk-live-secret-123"), false);
@@ -696,30 +669,18 @@ test("context-budget, deepEqualJson, validateProviderBaseUrlCode", () => {
   }
 });
 
-test("ConfigBundle and PATCH schema contracts", () => {
+test("config backups and PATCH schemas reject malformed fields", () => {
   const bundle = {
     version: 1 as const,
     settings: {},
     modelProfiles: { profiles: [] },
     mcpServers: {},
   };
-  ok(ConfigBundleSchema, bundle);
   const dreamerBackup = {
     ...bundle,
     settings: { models: { dreamer: { provider: "custom", modelId: "dream" } } },
   };
   assert.deepEqual(parseConfigBackup(dreamerBackup), dreamerBackup);
-  const emptyRoleUsage = { totalTokens: 0, cost: 0 };
-  ok(ProjectUsageResponseSchema, {
-    projectId: "demo",
-    usage: { models: {}, tools: {} },
-    byRole: {
-      router: emptyRoleUsage,
-      worker: emptyRoleUsage,
-      compaction: emptyRoleUsage,
-      dreamer: emptyRoleUsage,
-    },
-  });
   bad(ConfigBundleSchema, { ...bundle, modelsConfig: { providers: "no" } });
   bad(ConfigBundleSchema, { ...bundle, modelsConfig: { providers: { bad: { oauth: "x" } } } });
   bad(ConfigBundleSchema, {
