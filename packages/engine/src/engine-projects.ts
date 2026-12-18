@@ -11,7 +11,12 @@ import type {
   EntryRecord,
   Page,
 } from "@earendil-works/pi-durable";
-import { discoverPromptTemplates, expandPromptTemplate, type TaskStream } from "@eevee/agent";
+import {
+  canonicalJson,
+  discoverPromptTemplates,
+  expandPromptTemplate,
+  type TaskStream,
+} from "@eevee/agent";
 import {
   deduplicatedReceipt,
   type OutputReadOptions,
@@ -324,19 +329,6 @@ function validateTaskReadOptions(options?: OutputReadOptions): void {
       error instanceof Error ? error.message : String(error),
     );
   }
-}
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (typeof value === "object" && value !== null) {
-    const record = value as Record<string, unknown>;
-    const fields = Object.keys(record)
-      .filter((key) => record[key] !== undefined)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
-    return `{${fields.join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 function submissionFingerprint(input: SendMessageRequest): string {

@@ -40,3 +40,20 @@ export function parseJsonc(text: string): unknown {
   }
   return value;
 }
+
+export function canonicalJson(value: unknown, precomputed?: ReadonlyMap<object, string>): string {
+  if (typeof value === "object" && value !== null) {
+    const cached = precomputed?.get(value);
+    if (cached !== undefined) return cached;
+  }
+  if (Array.isArray(value))
+    return `[${value.map((item) => canonicalJson(item, precomputed)).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const fields = Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item, precomputed)}`);
+    return `{${fields.join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}

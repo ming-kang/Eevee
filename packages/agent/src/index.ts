@@ -69,7 +69,7 @@ export {
   type IgnoreRule,
   isIgnoredByRules,
 } from "./shared/ignore.ts";
-export { parseJsonc } from "./shared/json.ts";
+export { canonicalJson, parseJsonc } from "./shared/json.ts";
 export { expandHome } from "./shared/paths.ts";
 export { formatSize, utf8HeadClip } from "./shared/truncate.ts";
 export { createManagedExecutionEnv } from "./shell/index.ts";

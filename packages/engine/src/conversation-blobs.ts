@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isRecord } from "@eevee/agent";
 import { API_PREFIX, BLOB_ID_PATTERN } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
@@ -10,10 +11,6 @@ const BLOB_ID = new RegExp(BLOB_ID_PATTERN);
 export type BlobContent = { readonly data: Buffer; readonly mimeType: string };
 
 type InlineImage = Record<string, unknown> & { type: "image"; data: string; mimeType: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isInlineImage(value: Record<string, unknown>): value is InlineImage {
   return (

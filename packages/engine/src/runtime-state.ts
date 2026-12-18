@@ -1,13 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { errorCode, isEnoent } from "@eevee/agent";
 import type { DataDirLayout } from "./data-dir.ts";
-import {
-  errorCode,
-  isEnoent,
-  readPidStateFile,
-  removePidStateFile,
-  writePidStateFile,
-} from "./state-file.ts";
+import { readPidStateFile, removePidStateFile, writePidStateFile } from "./state-file.ts";
 
 export type EngineRuntimeState = {
   readonly pid: number;
