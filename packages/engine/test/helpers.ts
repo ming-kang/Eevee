@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,6 +98,21 @@ export async function withTempDir(
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+}
+
+export function interruptEngine(home: string, input: string): void {
+  const child = spawnSync(
+    process.execPath,
+    ["--conditions=eevee-source", "--input-type=module", "-"],
+    {
+      env: { ...process.env, EEVEE_HOME: home },
+      encoding: "utf8",
+      timeout: 15_000,
+      windowsHide: true,
+      input,
+    },
+  );
+  assert.equal(child.status, 42, child.error?.message ?? child.stderr);
 }
 
 export function mcpTool(name: string, description: string): McpTool {

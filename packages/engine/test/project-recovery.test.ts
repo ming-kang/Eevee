@@ -11,6 +11,7 @@ import { Engine } from "../src/engine.ts";
 import { startForegroundEngine } from "../src/index.ts";
 import {
   createRouterWork,
+  interruptEngine,
   lastMessage,
   MODEL_ID,
   messageText,
@@ -149,6 +150,47 @@ test("startup reopens only projects with unfinished work", async () => {
       assert.equal(second.engine.isProjectOpen(settledId), false);
     } finally {
       await second.foreground.close();
+    }
+  });
+});
+
+test("startup recovers a queued Worker after an abrupt process exit", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const helpers = new URL("./helpers.ts", import.meta.url);
+    interruptEngine(
+      home,
+      `
+      import { createRouterWork, startTestEngine } from ${JSON.stringify(helpers.href)};
+      const { engine } = await startTestEngine({
+        dir: process.env.EEVEE_HOME, dataDir: process.env.EEVEE_HOME, userHomeDir: null, maxActiveWorkers: 0
+      });
+      const workspaces = [process.env.EEVEE_HOME];
+      await engine.projects.create({ title: "Cold", workspaces });
+      const { id } = await engine.projects.create({ title: "Queued", workspaces });
+      const work = await createRouterWork(engine, id);
+      const ticket = await work.create({ title: "Queued work" });
+      await work.send(ticket.id, { kind: "start", title: "Queued Worker" }, "run queued task");
+      process.exit(42);
+    `,
+    );
+
+    const recovered = await startHomeEngine(home, { maxActiveWorkers: 1 });
+    try {
+      await recovered.foreground.recovery;
+      const queued = recovered.engine.projects.list().find((project) => project.title === "Queued");
+      assert.ok(queued);
+      assert.deepEqual(recovered.openedIds, [queued.id]);
+      await waitFor(
+        () => recovered.prompts.some((prompt) => prompt.endsWith("run queued task")),
+        "recovered Worker prompt without opening the project manually",
+      );
+      await waitFor(async () => {
+        const { tickets } = await recovered.engine.projects.listTickets(queued.id);
+        return tickets[0]?.status === "review";
+      }, "recovered Worker finished");
+    } finally {
+      await recovered.foreground.close();
     }
   });
 });
