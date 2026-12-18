@@ -43,7 +43,7 @@ export function restoreEngineSettings(
   return { ...incoming, proxy: { ...incoming.proxy, url } };
 }
 
-export function redactMcpServerEntry<T extends McpServerEntryInput>(entry: T): T {
+function redactMcpServerEntry<T extends McpServerEntryInput>(entry: T): T {
   const clone = structuredClone(entry);
   if ("headers" in clone && clone.headers !== undefined) {
     clone.headers = redactHeaders(clone.headers);

@@ -17,7 +17,7 @@ export const SSE_MAX_FRAME_BYTES = SSE_MAX_BUFFERED_BYTES;
 const SNAPSHOT_TARGET_BYTES = SSE_MAX_FRAME_BYTES / 2;
 const PROJECT_EVENTS_MAX_QUEUED = 2_000;
 
-export type SseStreamDeps = {
+type SseStreamDeps = {
   readonly engine: Engine;
   readonly isClosing: () => boolean;
   readonly trackCloser: (closer: () => Promise<void>) => () => void;

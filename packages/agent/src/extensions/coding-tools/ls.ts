@@ -12,7 +12,7 @@ const lsStructuredOutput = obj({
   entryLimitReached: opt(num()),
 });
 
-export type LsToolDetails = {
+type LsToolDetails = {
   readonly truncation?: TruncationResult;
   readonly entryLimitReached?: number;
 };

@@ -41,7 +41,7 @@ export type TaskOwner =
       readonly conversationId: number;
     };
 
-export type ResolvedTask = {
+type ResolvedTask = {
   readonly label: string;
   readonly conversationId: ConversationId;
   readonly record: BackgroundTaskRecord;
@@ -61,7 +61,7 @@ async function resolveOwner(
   };
 }
 
-export type TaskCommitSource = DocumentReader & Pick<Session, "observeCommits">;
+type TaskCommitSource = DocumentReader & Pick<Session, "observeCommits">;
 
 function filterAndLimitTasks<T extends BackgroundTaskRecord>(
   tasks: readonly T[],
@@ -85,7 +85,7 @@ function filterAndLimitTasks<T extends BackgroundTaskRecord>(
   return [...active, ...tail(finished)];
 }
 
-export async function resolveTask(
+async function resolveTask(
   reader: DocumentReader,
   owner: TaskOwner,
   taskId: string,
@@ -124,7 +124,7 @@ export async function listTasks(
 
 type ProjectTaskOwner = { conversationId: ConversationId; ticketId?: string };
 
-export async function projectTaskOwners(
+async function projectTaskOwners(
   reader: DocumentReader,
   context: Context,
   { ticketId, status }: ListProjectTasksQuery = {},

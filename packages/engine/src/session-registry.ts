@@ -7,7 +7,7 @@ export type ManagedSessionEntry<TFrame> = {
   readonly stream: BufferedSessionStream<TFrame>;
 };
 
-export type KeyedSessionRegistryOptions = {
+type KeyedSessionRegistryOptions = {
   readonly retentionMs?: number;
 };
 

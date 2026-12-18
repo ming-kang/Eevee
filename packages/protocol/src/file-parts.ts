@@ -1,15 +1,15 @@
 export const MAX_MESSAGE_ATTACHMENTS = 4;
 export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
-export const MAX_INLINE_FILE_CHARS = 100_000;
+const MAX_INLINE_FILE_CHARS = 100_000;
 
-export type FilePartRef = {
+type FilePartRef = {
   readonly name: string;
   readonly mimeType: string;
   readonly size: number;
   readonly path?: string;
 };
 
-export type FilePartSource = {
+type FilePartSource = {
   readonly name?: string;
   readonly mimeType: string;
   readonly data: string;

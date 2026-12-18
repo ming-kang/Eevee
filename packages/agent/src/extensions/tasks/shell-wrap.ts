@@ -49,7 +49,7 @@ type AbortRace = {
   dispose(): void;
 };
 
-export type ShellWrapDependencies = {
+type ShellWrapDependencies = {
   readonly manager: TaskManager;
   readonly backgroundShellTask: BackgroundShellTask;
   readonly backgroundAfterMs: () => number | undefined;
@@ -57,12 +57,12 @@ export type ShellWrapDependencies = {
   readonly resolvePowerShell?: () => Promise<ResolvedPowerShell | undefined>;
 };
 
-export type AdoptedCommand = {
+type AdoptedCommand = {
   readonly taskId: string;
   readonly durableTaskId: number;
 };
 
-export type AdoptCommandOptions = {
+type AdoptCommandOptions = {
   readonly api: ToolExecutionApi;
   readonly manager: TaskManager;
   readonly backgroundShellTask: BackgroundShellTask;
@@ -73,7 +73,7 @@ export type AdoptCommandOptions = {
   readonly context: Context;
 };
 
-export type AdoptQueuedCommandOptions = {
+type AdoptQueuedCommandOptions = {
   readonly api: ToolExecutionApi;
   readonly manager: TaskManager;
   readonly backgroundShellTask: BackgroundShellTask;

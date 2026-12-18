@@ -25,9 +25,9 @@ import {
   prepareModelsConfig,
 } from "./provider-composer.ts";
 
-export type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;
+type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;
 
-export type MutableModelsConfig = Mutable<ModelsConfig>;
+type MutableModelsConfig = Mutable<ModelsConfig>;
 export type ProviderConfigPatch = {
   [K in keyof ProviderConfig]?: ProviderConfig[K] | null;
 };
@@ -38,7 +38,7 @@ export type ModelOverridePatch = {
   [K in keyof ModelOverrideConfig]?: ModelOverrideConfig[K] | null;
 };
 
-export type ModelsJsonDocument = {
+type ModelsJsonDocument = {
   readonly exists: boolean;
   readonly config: ModelsConfig;
   readonly rawText: string;

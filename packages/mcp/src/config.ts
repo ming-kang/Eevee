@@ -59,7 +59,7 @@ export type McpServerEntry = {
   readonly config: McpServerConfig;
 };
 
-export type ParsedMcpConfig = {
+type ParsedMcpConfig = {
   readonly servers: McpServerEntry[];
   readonly errors: string[];
 };

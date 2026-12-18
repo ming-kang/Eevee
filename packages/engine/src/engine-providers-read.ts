@@ -45,7 +45,7 @@ import {
   providerOrThrow,
 } from "./engine-providers.ts";
 
-export type ProviderSummaryContext = {
+type ProviderSummaryContext = {
   readonly models?: Models;
   readonly runtime?: ModelRuntime;
   readonly config?: ModelsConfig;
@@ -57,7 +57,7 @@ export type AffectedRoleAction =
   | "model_deleted"
   | "model_updated";
 
-export async function summarizeProvider(
+async function summarizeProvider(
   deps: ProviderDeps,
   provider: Provider,
   context?: ProviderSummaryContext,

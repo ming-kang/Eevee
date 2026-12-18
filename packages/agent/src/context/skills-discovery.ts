@@ -17,8 +17,8 @@ import {
   statTarget,
 } from "./git-worktree.ts";
 
-export const SKILL_FILE = "SKILL.md";
-export const AGENTS_SKILLS_DIR = ".agents/skills";
+const SKILL_FILE = "SKILL.md";
+const AGENTS_SKILLS_DIR = ".agents/skills";
 
 const IGNORE_FILENAMES = [".gitignore", ".ignore", ".fdignore"] as const;
 const MAX_SKILL_NAME_LENGTH = 64;

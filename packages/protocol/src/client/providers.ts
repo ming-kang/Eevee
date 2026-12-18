@@ -48,13 +48,13 @@ import {
 } from "../schemas/providers.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
-export type ListModelsOptions = {
+type ListModelsOptions = {
   readonly provider?: string;
   readonly available?: boolean;
   readonly signal?: AbortSignal;
 };
 
-export type StreamLoginOptions = {
+type StreamLoginOptions = {
   readonly signal?: AbortSignal;
 };
 

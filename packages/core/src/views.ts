@@ -29,7 +29,7 @@ function extractRunFailure(live: Readonly<LiveState> | undefined): RunFailureSum
   };
 }
 
-export function deriveRouterActivity(live: Readonly<LiveState> | undefined): RouterActivity {
+function deriveRouterActivity(live: Readonly<LiveState> | undefined): RouterActivity {
   if (live?.run !== undefined) return "running";
   if (live?.runFailure !== undefined && !DELIBERATE_FAILURE_REASONS.has(live.runFailure.reason)) {
     return "failed";

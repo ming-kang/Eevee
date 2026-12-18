@@ -14,7 +14,7 @@ import {
   parseUsageDocPayload,
 } from "./schemas/conversation-docs.ts";
 
-export type ExtractedToolCall = {
+type ExtractedToolCall = {
   readonly id: string;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
@@ -45,14 +45,14 @@ export type QueuedConversationInput = {
   readonly entryKind?: string;
 };
 
-export type ParsedConversationAgent = {
+type ParsedConversationAgent = {
   readonly model?: ModelChoice;
   readonly modelLabel?: string;
   readonly thinkingLevel?: ThinkingLevel;
   readonly cwd?: string;
 };
 
-export type ConversationUsageSummary = {
+type ConversationUsageSummary = {
   readonly input: number;
   readonly output: number;
   readonly cacheRead: number;
@@ -61,7 +61,7 @@ export type ConversationUsageSummary = {
   readonly cost: number;
 };
 
-export type ParsedConversationView = {
+type ParsedConversationView = {
   readonly live: ParsedConversationLive;
   readonly queuedInputs: readonly QueuedConversationInput[];
   readonly agent: ParsedConversationAgent;
@@ -153,7 +153,7 @@ export function extractContentToolCalls(content: unknown): ExtractedToolCall[] {
   return calls;
 }
 
-export function summarizeUsageState(
+function summarizeUsageState(
   usage: UsageStatePayload | undefined,
 ): ConversationUsageSummary | undefined {
   if (!usage) return undefined;

@@ -25,12 +25,12 @@ export {
   isTaskTerminalStatus,
 };
 
-export type TaskIdResolution =
+type TaskIdResolution =
   | { readonly kind: "match"; readonly record: BackgroundTaskRecord }
   | { readonly kind: "ambiguous"; readonly matches: readonly BackgroundTaskRecord[] }
   | { readonly kind: "not_found" };
 
-export type TasksBoard = {
+type TasksBoard = {
   nextSeq: number;
   order: string[];
 };

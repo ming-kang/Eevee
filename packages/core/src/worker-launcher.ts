@@ -18,7 +18,7 @@ export type AssertReadyFn = (
   },
 ) => void | Promise<void>;
 
-export type WorkerModelSelection = {
+type WorkerModelSelection = {
   readonly profile?: string;
   readonly model?: ModelChoice;
 };
@@ -30,7 +30,7 @@ export type WorkerLaunchPlan = {
   readonly agent: AgentChange;
 };
 
-export type WorkerLauncherDeps = {
+type WorkerLauncherDeps = {
   readonly models: () => Models;
   readonly registry: Registry;
   readonly mcp?: McpToolSource;

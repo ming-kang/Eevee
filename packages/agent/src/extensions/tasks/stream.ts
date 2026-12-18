@@ -18,7 +18,7 @@ import {
 } from "./output.ts";
 import type { TaskManager } from "./runner.ts";
 
-export type TaskStreamCallbacks = {
+type TaskStreamCallbacks = {
   readonly onChunk: (chunk: TaskStreamChunkEvent) => void;
   readonly onStatus: (task: BackgroundTaskRecord) => void;
   readonly onEnd: (
@@ -27,7 +27,7 @@ export type TaskStreamCallbacks = {
   ) => void;
 };
 
-export type TaskStreamSnapshot = {
+type TaskStreamSnapshot = {
   readonly task: BackgroundTaskRecord;
   readonly output: OutputSlice;
 };

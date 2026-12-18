@@ -69,7 +69,7 @@ export type KillConversationTaskOperations = {
   readonly now: () => number;
 };
 
-export type KillConversationTaskResult = {
+type KillConversationTaskResult = {
   readonly status: BackgroundTaskStatus;
   readonly record: BackgroundTaskRecord | undefined;
 };

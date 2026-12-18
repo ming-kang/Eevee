@@ -19,10 +19,10 @@ import {
 } from "../schemas/tasks.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
-export type ListTasksOptions = ListTasksQuery & { readonly signal?: AbortSignal };
-export type ListProjectTasksOptions = ListProjectTasksQuery & { readonly signal?: AbortSignal };
+type ListTasksOptions = ListTasksQuery & { readonly signal?: AbortSignal };
+type ListProjectTasksOptions = ListProjectTasksQuery & { readonly signal?: AbortSignal };
 
-export type ReadTaskOptions = {
+type ReadTaskOptions = {
   readonly mode?: TaskReadMode;
   readonly bytes?: number;
   readonly sinceBytes?: number;
@@ -32,7 +32,7 @@ export type ReadTaskOptions = {
   readonly signal?: AbortSignal;
 };
 
-export type StreamTaskOptions = {
+type StreamTaskOptions = {
   readonly mode?: TaskReadMode;
   readonly bytes?: number;
   readonly sinceBytes?: number;

@@ -105,7 +105,7 @@ export const CreateDirectoryRequestSchema = obj({
 });
 export type CreateDirectoryRequest = Static<typeof CreateDirectoryRequestSchema>;
 
-export const ProjectDiagnosticSchema = obj({
+const ProjectDiagnosticSchema = obj({
   id: str({ minLength: 1 }),
   title: str({ minLength: 1 }),
   state: oneOf(["active", "not_open"]),

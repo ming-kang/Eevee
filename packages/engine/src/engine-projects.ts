@@ -339,7 +339,7 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export function submissionFingerprint(input: SendMessageRequest): string {
+function submissionFingerprint(input: SendMessageRequest): string {
   const payload = {
     text: input.text ?? "",
     attachments: input.attachments ?? [],

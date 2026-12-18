@@ -18,7 +18,7 @@ export type ProjectErrorCode =
   | "revision_conflict"
   | "idempotency_mismatch";
 
-export type ProjectErrorOptions = {
+type ProjectErrorOptions = {
   readonly retryable?: boolean;
   readonly detail?: string;
   readonly currentRevision?: number;

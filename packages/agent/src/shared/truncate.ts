@@ -11,7 +11,7 @@ export type TruncationResult = {
   readonly outputBytes: number;
 };
 
-export type TruncateOptions = {
+type TruncateOptions = {
   readonly maxLines?: number;
   readonly maxBytes?: number;
 };
@@ -124,7 +124,7 @@ export function utf8TailClip(text: string, maxBytes: number): string {
   return buf.subarray(alignUtf8Start(buf, buf.length - maxBytes)).toString("utf8");
 }
 
-export const GREP_MAX_LINE_LENGTH = 500;
+const GREP_MAX_LINE_LENGTH = 500;
 
 function isHighSurrogate(unit: number): boolean {
   return unit >= 0xd800 && unit <= 0xdbff;
@@ -134,7 +134,7 @@ function isLowSurrogate(unit: number): boolean {
   return unit >= 0xdc00 && unit <= 0xdfff;
 }
 
-export function sliceHead(text: string, maxUnits: number): string {
+function sliceHead(text: string, maxUnits: number): string {
   const end = Math.max(0, maxUnits);
   return isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))
     ? text.slice(0, end - 1)

@@ -24,7 +24,7 @@ type TransportSpecBase<Config extends McpServerConfig> = {
   readonly entry: { readonly name: string; readonly config: Config };
 };
 
-export type StdioTransportSpec = TransportSpecBase<McpStdioServerConfig> & {
+type StdioTransportSpec = TransportSpecBase<McpStdioServerConfig> & {
   readonly transport: "stdio";
   readonly scope: string;
   readonly cwd: string;
@@ -67,7 +67,7 @@ function canonicalJson(value: unknown, precomputed?: ReadonlyMap<object, string>
   return JSON.stringify(value) ?? "null";
 }
 
-export function connectionKey(
+function connectionKey(
   identity: unknown,
   precomputed?: ReadonlyMap<object, string>,
 ): ConnectionKey {

@@ -10,7 +10,7 @@ const MAX_ERROR_BYTES = 4096;
 const MAX_MODELS = 2000;
 const MAX_PAGES = 10;
 
-export type ProbedModel = {
+type ProbedModel = {
   readonly id: string;
   readonly name?: string;
   readonly contextWindow?: number;
@@ -19,14 +19,14 @@ export type ProbedModel = {
   readonly reasoning?: boolean;
 };
 
-export type ProviderProbeResult = {
+type ProviderProbeResult = {
   readonly models: readonly ProbedModel[];
   readonly url: string;
   readonly pageCount: number;
   readonly truncated: boolean;
 };
 
-export type ProbeProviderModelsOptions = {
+type ProbeProviderModelsOptions = {
   readonly baseUrl: string;
   readonly auth?: ModelAuth;
   readonly api?: string;

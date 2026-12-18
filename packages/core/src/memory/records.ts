@@ -10,7 +10,7 @@ export const MEMORY_SOURCES = [
   "worker",
   "report",
 ] as const;
-export type MemorySource = (typeof MEMORY_SOURCES)[number];
+type MemorySource = (typeof MEMORY_SOURCES)[number];
 
 export type MemoryEvent = {
   id: number;

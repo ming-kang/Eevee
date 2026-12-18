@@ -134,7 +134,7 @@ export async function readTicket(
   return toTicket(await readStoredTicket(reader, ticketId, context));
 }
 
-export async function createTicketInTx(
+async function createTicketInTx(
   tx: Tx,
   input: CreateTicketRequest,
   now = Date.now(),
@@ -245,7 +245,7 @@ export function formatTicketBrief(ticket: TicketContent): string {
     .join("\n");
 }
 
-export type TicketUpdateOptions = {
+type TicketUpdateOptions = {
   readonly by: TicketCloser;
   readonly workspaces?: readonly string[];
 };

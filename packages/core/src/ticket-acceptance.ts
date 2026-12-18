@@ -16,7 +16,7 @@ import { setTicketStatus } from "./ticket-store.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
 import { pinWorkspaceFile, type WorkspacePath } from "./workspace-paths.ts";
 
-export type DeliveredFiles = ReadonlyMap<string, WorkspacePath>;
+type DeliveredFiles = ReadonlyMap<string, WorkspacePath>;
 
 export async function pinDeliveredFiles(
   input: TicketAcceptanceInput,

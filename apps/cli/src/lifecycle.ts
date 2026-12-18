@@ -38,7 +38,7 @@ export function portFromUrl(url: string): number | undefined {
   }
 }
 
-export function showCrashNotices(env: NodeJS.ProcessEnv): void {
+function showCrashNotices(env: NodeJS.ProcessEnv): void {
   try {
     const layout = dataDirLayout(resolveDataDir(env));
     for (const crash of takeCrashNotices(layout.root)) {
@@ -82,7 +82,7 @@ export async function getEngineStatus(
   }
 }
 
-export type EngineStatusReport = {
+type EngineStatusReport = {
   readonly running: boolean;
   readonly version: string;
   readonly dataDir: string;
@@ -91,7 +91,7 @@ export type EngineStatusReport = {
   readonly port?: number;
 };
 
-export async function buildStatusReport(
+async function buildStatusReport(
   env: NodeJS.ProcessEnv,
   getStatus: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined> = getEngineStatus,
 ): Promise<EngineStatusReport> {
@@ -138,7 +138,7 @@ export async function printEngineStatus(
   return report;
 }
 
-export type StartOptions = {
+type StartOptions = {
   readonly open?: boolean;
   readonly openBrowser?: (url: string) => void;
 };
@@ -347,7 +347,7 @@ export async function restartEngine(
   });
 }
 
-export type OpenOptions = {
+type OpenOptions = {
   readonly port?: number;
   readonly openBrowser?: (url: string) => void;
   readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;

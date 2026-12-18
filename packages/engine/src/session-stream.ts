@@ -1,6 +1,6 @@
-export const DEFAULT_SESSION_RETENTION_MS = 60_000;
+const DEFAULT_SESSION_RETENTION_MS = 60_000;
 
-export type BufferedSessionStreamOptions = {
+type BufferedSessionStreamOptions = {
   readonly retentionMs?: number;
   readonly onExpire?: () => void;
 };

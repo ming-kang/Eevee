@@ -7,15 +7,15 @@ import type {
 } from "@earendil-works/pi-mcp";
 import { errorMessage, formatSize } from "@eevee/agent";
 
-export type ResourceContentItem = TextResourceContents | BlobResourceContents;
+type ResourceContentItem = TextResourceContents | BlobResourceContents;
 
-export type ConvertedResourceContent = {
+type ConvertedResourceContent = {
   readonly modelBlock: LlmContent;
   readonly structured: JsonObject;
   readonly savedPath?: string;
 };
 
-export type ConvertResourceContentOptions = {
+type ConvertResourceContentOptions = {
   readonly saveOutput?: McpOutputSaver;
   readonly defaultBinaryMimeType?: string;
   readonly catchSaveError?: boolean;
@@ -26,7 +26,7 @@ export function extensionOf(uri: string): string {
   return /\.[A-Za-z0-9]{1,8}$/.exec(path)?.[0] ?? ".bin";
 }
 
-export function isTextMimeType(mimeType: string | undefined): boolean {
+function isTextMimeType(mimeType: string | undefined): boolean {
   if (mimeType === undefined) return false;
   const type = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   return (

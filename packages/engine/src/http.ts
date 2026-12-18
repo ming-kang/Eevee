@@ -13,7 +13,7 @@ import {
   type StaticAssetHandler,
 } from "./http-static.ts";
 
-export type EngineHttpServerOptions = {
+type EngineHttpServerOptions = {
   readonly host?: string;
   readonly port?: number;
   readonly webDistDir?: string | false;

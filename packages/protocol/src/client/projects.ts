@@ -77,19 +77,19 @@ export type ProjectSummariesStreamEvent =
       readonly message?: string;
     };
 
-export type StreamProjectEventsOptions = {
+type StreamProjectEventsOptions = {
   readonly signal?: AbortSignal;
 };
-export type StreamProjectSummariesOptions = { readonly signal?: AbortSignal };
+type StreamProjectSummariesOptions = { readonly signal?: AbortSignal };
 
-export type ListProjectFilesOptions = {
+type ListProjectFilesOptions = {
   readonly q?: string;
   readonly workspace?: number;
   readonly limit?: number;
   readonly signal?: AbortSignal;
 };
 
-export type ListProjectFileTreeOptions = {
+type ListProjectFileTreeOptions = {
   readonly workspace?: number;
   readonly refresh?: boolean;
   readonly signal?: AbortSignal;

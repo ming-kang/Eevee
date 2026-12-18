@@ -30,20 +30,20 @@ import type {
   TaskShell,
 } from "./runner.ts";
 
-export const BACKGROUND_SHELL_TASK_NAME = "eevee.background-shell";
+const BACKGROUND_SHELL_TASK_NAME = "eevee.background-shell";
 
-export type BackgroundShellInput = {
+type BackgroundShellInput = {
   readonly taskId: string;
   readonly command: string;
   readonly shell?: TaskShell;
 };
 
-export type EvictedTask = {
+type EvictedTask = {
   readonly id: string;
   readonly logPath?: string;
 };
 
-export type BackgroundShellCheckpoint =
+type BackgroundShellCheckpoint =
   | { readonly phase: "run" }
   | { readonly phase: "evict"; readonly evicted: readonly EvictedTask[] };
 

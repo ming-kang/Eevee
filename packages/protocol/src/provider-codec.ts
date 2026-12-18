@@ -13,7 +13,7 @@ export function modelCatalogUrl(base: URL, api?: string): URL {
   return url;
 }
 
-export type ProviderBaseUrlErrorCode =
+type ProviderBaseUrlErrorCode =
   | "required"
   | "whitespace"
   | "absolute"

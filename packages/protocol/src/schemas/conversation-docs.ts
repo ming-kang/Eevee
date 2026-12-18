@@ -266,10 +266,7 @@ const NoticeDataSchema = union([
 ]);
 export type NoticeData = Static<typeof NoticeDataSchema>;
 
-export function parseOptionalWithSchema<S extends Schema>(
-  schema: S,
-  raw: unknown,
-): Static<S> | undefined {
+function parseOptionalWithSchema<S extends Schema>(schema: S, raw: unknown): Static<S> | undefined {
   const result = validateWithSchema(schema, raw);
   return result.ok ? result.value : undefined;
 }

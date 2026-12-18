@@ -8,7 +8,7 @@ export type SerialPassRetryOptions = {
   readonly shouldRetry?: (error: unknown) => boolean;
 };
 
-export type SerialPassOptions = {
+type SerialPassOptions = {
   readonly onError?: (error: unknown) => void;
   readonly retry?: SerialPassRetryOptions;
 };

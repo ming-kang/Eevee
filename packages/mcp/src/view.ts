@@ -39,7 +39,7 @@ import {
 
 export type McpRole = "router" | "worker";
 
-export type McpViewOptions = {
+type McpViewOptions = {
   readonly pool: McpConnectionPool;
   readonly saveOutput?: McpOutputSaver;
 };

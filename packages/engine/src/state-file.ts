@@ -26,11 +26,11 @@ async function writeFileAtomic(filePath: string, content: string, mode?: number)
   }
 }
 
-export type PidState = {
+type PidState = {
   readonly pid: number;
 };
 
-export async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> {
+async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> {
   await writeFileAtomic(filePath, `${JSON.stringify(value, null, 2)}\n`, 0o600);
 }
 

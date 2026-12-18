@@ -209,7 +209,7 @@ function createScopedMcpRoutes<
   ];
 }
 
-export type EngineRoutesOptions = {
+type EngineRoutesOptions = {
   readonly streams: SseStreamHandlers;
   readonly directoryPicker: DirectoryPicker;
 };

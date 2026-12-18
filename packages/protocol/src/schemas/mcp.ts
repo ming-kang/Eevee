@@ -14,7 +14,7 @@ import {
   union,
 } from "@earendil-works/pi-schema";
 
-export const McpServerStatusSchema = oneOf([
+const McpServerStatusSchema = oneOf([
   "idle",
   "connecting",
   "connected",
@@ -86,7 +86,7 @@ const MCP_CONFIG_BASE_FIELDS = {
   roles: opt(McpServerRolesInputSchema),
 } as const;
 
-export const McpStdioServerConfigSchema = obj({
+const McpStdioServerConfigSchema = obj({
   ...MCP_CONFIG_BASE_FIELDS,
   type: opt(lit("stdio")),
   command: str({ minLength: 1 }),
@@ -95,7 +95,7 @@ export const McpStdioServerConfigSchema = obj({
   cwd: opt(str()),
 });
 
-export const McpHttpServerConfigSchema = obj({
+const McpHttpServerConfigSchema = obj({
   ...MCP_CONFIG_BASE_FIELDS,
   type: opt(oneOf(["http", "streamable-http"])),
   url: str({ minLength: 1 }),

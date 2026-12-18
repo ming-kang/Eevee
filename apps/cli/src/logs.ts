@@ -89,7 +89,7 @@ async function readChunkFromOffset(
   }
 }
 
-export type LogsOptions = {
+type LogsOptions = {
   readonly lines?: number;
   readonly follow?: boolean;
   readonly raw?: boolean;

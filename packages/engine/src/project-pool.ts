@@ -41,12 +41,12 @@ export type OpenProjectStorage = (
   project: ProjectSummary,
 ) => Promise<Storage>;
 
-export type ProjectLease = {
+type ProjectLease = {
   readonly handle: ProjectHandle;
   readonly release: () => void;
 };
 
-export type ProjectPoolDeps = {
+type ProjectPoolDeps = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
   readonly mcp: EngineMcpRuntime;

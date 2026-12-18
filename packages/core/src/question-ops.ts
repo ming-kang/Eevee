@@ -27,7 +27,7 @@ import { ProjectError } from "./errors.ts";
 import { appendEvents, type EventDraft } from "./events.ts";
 import { admitNotice, type TicketNoticeScope } from "./notice.ts";
 
-export type QuestionMutationHost = DocumentReader & {
+type QuestionMutationHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
   conversation(id: ConversationId, context: Context): Promise<ConversationHandle | undefined>;
   now?(): number;
@@ -42,7 +42,7 @@ function aboutTicket({ ticketId }: RouterQuestion): string {
   return ticketId === undefined ? "" : ` about Ticket ${ticketId}`;
 }
 
-export function formatQuestionAnsweredNotice(item: RouterQuestion): string {
+function formatQuestionAnsweredNotice(item: RouterQuestion): string {
   const answers = item.answers ?? [];
   const lines = [
     `The user answered your ${item.items.length === 1 ? "question" : "questions"} ${item.id}${aboutTicket(item)}:`,

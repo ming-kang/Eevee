@@ -8,7 +8,7 @@ import type {
 import { errorMessage } from "../shared/guards.ts";
 import { extractAuthSecrets, redactSecrets, withAbortTimeout } from "./sanitize.ts";
 
-export type ModelSmokeTestOptions = {
+type ModelSmokeTestOptions = {
   readonly models: Models;
   readonly providerId: string;
   readonly modelId: string;
@@ -18,7 +18,7 @@ export type ModelSmokeTestOptions = {
   readonly timeoutMs?: number;
 };
 
-export type ModelSmokeTestResult = {
+type ModelSmokeTestResult = {
   readonly ok: boolean;
   readonly ttftMs?: number;
   readonly totalMs: number;

@@ -26,24 +26,24 @@ import { listStoredTickets } from "./ticket-store.ts";
 
 export type DailyUsageBucket = Readonly<ProtocolDailyUsageBucket>;
 
-export type ScannedUsageTurn = DailyUsageBucketStats & {
+type ScannedUsageTurn = DailyUsageBucketStats & {
   readonly entryId: number;
   readonly date: string;
 };
 
-export type ConversationUsageDelta = {
+type ConversationUsageDelta = {
   readonly convKey: string;
   readonly maxEntryId: number;
   readonly items: readonly ScannedUsageTurn[];
 };
 
-export type DailyUsageScan = {
+type DailyUsageScan = {
   readonly snapshot: Readonly<DailyUsageState> | undefined;
   readonly deltas: readonly ConversationUsageDelta[];
 };
 
-export type DailyUsageReader = DocumentReader & Pick<Harness, "conversation">;
-export type DailyUsageWriter = Pick<Harness, "commit">;
+type DailyUsageReader = DocumentReader & Pick<Harness, "conversation">;
+type DailyUsageWriter = Pick<Harness, "commit">;
 
 const DAILY_ENTRY_PAGE_LIMIT = 500;
 
@@ -167,7 +167,7 @@ function formatDailyUsageBuckets(
     }));
 }
 
-export async function scanDailyUsageDeltas(
+async function scanDailyUsageDeltas(
   reader: DailyUsageReader,
   routerConversationId: ConversationId,
   context: Context,
@@ -247,7 +247,7 @@ export async function scanDailyUsageDeltas(
   return { snapshot, deltas };
 }
 
-export function mergeDailyUsageBuckets(scan: DailyUsageScan): DailyUsageBucket[] {
+function mergeDailyUsageBuckets(scan: DailyUsageScan): DailyUsageBucket[] {
   const merged: Record<string, DailyUsageBucketStats> = {};
   for (const [date, stats] of Object.entries(scan.snapshot?.buckets ?? {})) {
     merged[date] = { ...stats };
@@ -265,7 +265,7 @@ export function mergeDailyUsageBuckets(scan: DailyUsageScan): DailyUsageBucket[]
   return formatDailyUsageBuckets(merged);
 }
 
-export async function persistDailyUsageDeltas(
+async function persistDailyUsageDeltas(
   writer: DailyUsageWriter,
   deltas: readonly ConversationUsageDelta[],
   context: Context,
@@ -343,7 +343,7 @@ export type TicketUsageTotals = {
   cost: number;
 };
 
-export function sumUsageTotals(
+function sumUsageTotals(
   buckets: readonly Readonly<Record<string, JsonRepresentation<Usage>>>[],
 ): TicketUsageTotals {
   const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: 0 };

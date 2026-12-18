@@ -85,10 +85,7 @@ export function createSkillsHandle(
   };
 }
 
-export async function listSkills(
-  deps: SkillsDeps,
-  projectId?: string,
-): Promise<SkillsListResponse> {
+async function listSkills(deps: SkillsDeps, projectId?: string): Promise<SkillsListResponse> {
   const project = projectId === undefined ? undefined : deps.requireProject(projectId);
   const { skills, diagnostics } = await discoverSkillsWithDiagnostics({
     ...(project === undefined ? {} : { workspaces: project.workspaces }),
@@ -139,7 +136,7 @@ export async function listSkills(
   };
 }
 
-export async function putGlobalSkillsPolicy(
+async function putGlobalSkillsPolicy(
   deps: SkillsDeps,
   input: PutSkillsPolicyRequest,
 ): Promise<SkillsListResponse> {
@@ -152,7 +149,7 @@ export async function putGlobalSkillsPolicy(
   return listSkills(deps);
 }
 
-export async function putProjectSkillsPolicy(
+async function putProjectSkillsPolicy(
   deps: SkillsDeps,
   projectId: string,
   input: PutSkillsPolicyRequest,
@@ -166,7 +163,7 @@ export async function putProjectSkillsPolicy(
   return listSkills(deps, projectId);
 }
 
-export async function patchGlobalSkillsPolicy(
+async function patchGlobalSkillsPolicy(
   deps: SkillsDeps,
   input: PatchSkillsPolicyRequest,
 ): Promise<SkillsListResponse> {
@@ -184,7 +181,7 @@ export async function patchGlobalSkillsPolicy(
   return listSkills(deps);
 }
 
-export async function patchProjectSkillsPolicy(
+async function patchProjectSkillsPolicy(
   deps: SkillsDeps,
   projectId: string,
   input: PatchSkillsPolicyRequest,

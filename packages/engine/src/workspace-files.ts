@@ -492,7 +492,7 @@ async function buildWorkspaceSnapshot(
   };
 }
 
-export type WorkspaceFileIndexOptions = {
+type WorkspaceFileIndexOptions = {
   readonly maxScan?: number;
   readonly maxTreePaths?: number;
 };

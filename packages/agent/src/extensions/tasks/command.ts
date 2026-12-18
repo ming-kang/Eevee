@@ -60,7 +60,7 @@ export type CommandOutcome =
       readonly spillPath?: string;
     };
 
-export type CommandOutput = {
+type CommandOutput = {
   readonly text: string;
   readonly totalBytes: number;
   readonly droppedBytes: number;

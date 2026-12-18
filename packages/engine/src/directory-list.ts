@@ -8,7 +8,7 @@ import type {
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
-export type ListDirectoriesOptions = {
+type ListDirectoriesOptions = {
   readonly path?: string;
   readonly q?: string;
   readonly limit?: number;

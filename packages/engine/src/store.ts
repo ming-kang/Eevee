@@ -35,7 +35,7 @@ import {
 } from "@eevee/protocol";
 import { StoreValidationError } from "./engine-error.ts";
 
-export type UpdateProjectInput = {
+type UpdateProjectInput = {
   readonly title?: string;
   readonly workspaces?: readonly string[];
   readonly memory?: string | null;
@@ -64,7 +64,7 @@ const StoredProjectDocSchema = obj(
   { open: true },
 );
 
-export type StoredProjectDoc = Static<typeof StoredProjectDocSchema>;
+type StoredProjectDoc = Static<typeof StoredProjectDocSchema>;
 
 type ProjectRow = {
   readonly id: string;
@@ -98,7 +98,7 @@ type KvCacheEntry =
       readonly parsed: WeakMap<Schema, unknown>;
     };
 
-export type ProjectMcpEntry = {
+type ProjectMcpEntry = {
   readonly id: string;
   readonly servers: Record<string, McpServerEntryInput> | undefined;
 };
@@ -334,7 +334,7 @@ export function normalizeWorkspaces(workspaces: readonly string[]): string[] {
   return resolved;
 }
 
-export type StoreChange =
+type StoreChange =
   | { readonly scope: "global" }
   | { readonly scope: "project"; readonly projectId: string };
 

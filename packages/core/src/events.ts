@@ -15,9 +15,10 @@ import {
   type TicketEventsResponse,
 } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker } from "./docs.ts";
-export type EventsState = { events: EeveeEvent[]; trimmedBefore?: number };
 
-export const EventSeqDoc = defineDoc<{ next: number; todayStreams?: string[] }>({
+type EventsState = { events: EeveeEvent[]; trimmedBefore?: number };
+
+const EventSeqDoc = defineDoc<{ next: number; todayStreams?: string[] }>({
   kind: "eevee.event-seq",
   version: 1,
   scope: "session",
@@ -34,7 +35,7 @@ export const EventsDoc = defineDocFamily<EventsState, null>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
-export const TODAY_STREAM_DAYS = 14;
+const TODAY_STREAM_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const STREAM_LIMITS = { ticket: 1000, router: 500, today: 200, project: 500 } as const;
@@ -71,7 +72,7 @@ export type EventDraft = {
   };
 }[EeveeEventType];
 
-export function eventStream(event: Pick<EeveeEvent, "type" | "ticketId" | "data">): string {
+function eventStream(event: Pick<EeveeEvent, "type" | "ticketId" | "data">): string {
   if (event.ticketId !== undefined) return `ticket:${event.ticketId}`;
   if (event.type === "today.changed") {
     return `today:${(event.data as EeveeEventOf<"today.changed">["data"]).date}`;

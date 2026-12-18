@@ -3,7 +3,7 @@ import { withFileLock, writeFileAtomic } from "./file-lock.ts";
 import { errorMessage, isEnoent, isRecord } from "./guards.ts";
 import { parseJsonc } from "./json.ts";
 
-export type LockedJsonMapStoreOptions<T> = {
+type LockedJsonMapStoreOptions<T> = {
   readonly filePath: string;
   readonly validateEntry: (key: string, value: unknown) => T;
   readonly mode?: number;

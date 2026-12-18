@@ -19,7 +19,7 @@ import { toolSearch } from "./tool-search.ts";
 import { adaptMcpTools } from "./tools.ts";
 
 export const MCP_EXTENSION = "eevee.mcp";
-export const MCP_SERVER_EXTENSION_PREFIX = "eevee.mcp.";
+const MCP_SERVER_EXTENSION_PREFIX = "eevee.mcp.";
 export const MCP_SERVERS_CHARACTER_BUDGET = 4096;
 
 export function mcpServerExtensionName(server: string): string {

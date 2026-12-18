@@ -3,7 +3,7 @@ import { execSync } from "node:child_process";
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENV_NAME_PREFIX_RE = /^[A-Za-z_][A-Za-z0-9_]*/;
 
-export type ResolveConfigValueOptions = {
+type ResolveConfigValueOptions = {
   readonly commandCache?: Map<string, string | undefined>;
 };
 
@@ -14,7 +14,7 @@ export type ConfigValueFailure = {
   readonly missingEnvVars: readonly string[];
 };
 
-export type ResolveConfigRecordStrictOptions = ResolveConfigValueOptions & {
+type ResolveConfigRecordStrictOptions = ResolveConfigValueOptions & {
   readonly label?: string;
   readonly formatError?: (failure: ConfigValueFailure) => Error;
 };

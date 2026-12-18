@@ -46,7 +46,7 @@ export type ProjectIndexState = {
   lastRouterReplyAt?: number;
 };
 
-export type RouterQuestionDocState = RouterQuestion;
+type RouterQuestionDocState = RouterQuestion;
 
 export type StoredWorker = TicketWorker & { activeTasks: number };
 
@@ -147,7 +147,7 @@ export const TicketSubmissionsDoc = defineDocFamily<{ receipts: TicketReceipt[] 
   checkpointWhen: () => true,
 });
 
-export type WorkerExecution =
+type WorkerExecution =
   | { kind: "queued"; seq: number; inputs: string[]; noticed?: boolean }
   | { kind: "running" }
   | { kind: "waiting"; taskId: TaskId; text: string }
@@ -206,7 +206,7 @@ export const RouterQuestionDoc = defineDocFamily<RouterQuestionDocState, null>({
   checkpointWhen: () => true,
 });
 
-export type CompactionUsageState = {
+type CompactionUsageState = {
   models: Record<string, JsonRepresentation<Usage>>;
 };
 
@@ -218,7 +218,7 @@ export const CompactionUsageDoc = defineDoc<CompactionUsageState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
-export type DreamerUsageState = {
+type DreamerUsageState = {
   models: Record<string, JsonRepresentation<Usage>>;
 };
 

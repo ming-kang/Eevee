@@ -55,7 +55,7 @@ type ConnectionState =
       readonly closePromise: Promise<void>;
     };
 
-export type McpServerConnectionOptions = {
+type McpServerConnectionOptions = {
   readonly spec: TransportSpec;
   readonly clientInfo: { readonly name: string; readonly version: string };
   readonly defaultTimeoutMs: number;

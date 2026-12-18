@@ -6,7 +6,7 @@ import { ENGINE_VERSION, type EngineRuntimeState } from "@eevee/engine/runtime";
 import { getEngineStatus, type RestartOptions, restartEngine } from "./lifecycle.ts";
 
 export const NPM_PACKAGE_NAME = "@astralyn/eevee";
-export const NPM_REGISTRY_LATEST_URL = `https://registry.npmjs.org/${NPM_PACKAGE_NAME}/latest`;
+const NPM_REGISTRY_LATEST_URL = `https://registry.npmjs.org/${NPM_PACKAGE_NAME}/latest`;
 
 type ParsedVersion = {
   readonly major: number;
@@ -41,7 +41,7 @@ export function compareVersions(a: string, b: string): number {
   return pa.prerelease < pb.prerelease ? -1 : 1;
 }
 
-export type CommandRunner = (command: string, args: readonly string[], cwd?: string) => void;
+type CommandRunner = (command: string, args: readonly string[], cwd?: string) => void;
 
 export function resolveUpdateCommand(
   command: string,
@@ -71,7 +71,7 @@ function defaultRunCommand(command: string, args: readonly string[], cwd?: strin
   }
 }
 
-export type UpdateOptions = {
+type UpdateOptions = {
   readonly check?: boolean;
   readonly npm?: boolean;
   readonly entry?: string;
@@ -89,7 +89,7 @@ export type UpdateOptions = {
   ) => Promise<EngineRuntimeState>;
 };
 
-export type UpdateResult =
+type UpdateResult =
   | {
       readonly mode: "git";
       readonly checkedOnly: boolean;

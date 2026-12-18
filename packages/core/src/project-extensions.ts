@@ -74,7 +74,7 @@ export function createCompactionUsageTracker(
   };
 }
 
-export type ProjectExtensionsOptions = {
+type ProjectExtensionsOptions = {
   readonly registry: Registry;
   readonly memory?: () => RouterMemory | undefined;
   readonly onError?: (error: unknown) => void;

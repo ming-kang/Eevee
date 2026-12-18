@@ -18,7 +18,7 @@ import type { EngineProjectConfigSource } from "./project-config-source.ts";
 import { LoginSessionManager } from "./provider-login.ts";
 import type { EngineStore } from "./store.ts";
 
-export type EngineMcpRuntimeOptions = {
+type EngineMcpRuntimeOptions = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
   readonly env?: McpEnv;

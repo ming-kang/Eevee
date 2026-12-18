@@ -9,7 +9,7 @@ export type FileOperations = {
   readonly edited: Set<string>;
 };
 
-export type CompactionFileLists = {
+type CompactionFileLists = {
   readonly readFiles: string[];
   readonly modifiedFiles: string[];
 };
@@ -199,7 +199,7 @@ export function computeFileLists(fileOps: FileOperations): CompactionFileLists {
   return { readFiles, modifiedFiles };
 }
 
-export function formatFileOperations(
+function formatFileOperations(
   readFiles: readonly string[],
   modifiedFiles: readonly string[],
 ): string {

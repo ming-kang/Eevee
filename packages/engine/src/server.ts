@@ -15,8 +15,8 @@ import {
   writeEngineState,
 } from "./runtime-state.ts";
 
-export const DEFAULT_ENGINE_HOST = "127.0.0.1";
-export const DEFAULT_ENGINE_PORT = 13300;
+const DEFAULT_ENGINE_HOST = "127.0.0.1";
+const DEFAULT_ENGINE_PORT = 13300;
 
 export type StartForegroundEngineOptions = {
   readonly dataDir?: string;

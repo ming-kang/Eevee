@@ -1,6 +1,6 @@
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
 
-export type ToolPromptMeta = {
+type ToolPromptMeta = {
   readonly promptSnippet?: string;
   readonly promptGuidelines?: readonly string[];
 };

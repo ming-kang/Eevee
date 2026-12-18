@@ -54,7 +54,7 @@ export type McpResourceHost = {
   ): Promise<ReadResourceResult>;
 };
 
-export type McpResourceToolDetails = {
+type McpResourceToolDetails = {
   readonly server?: string;
   readonly uri?: string;
   readonly count?: number;
@@ -63,16 +63,13 @@ export type McpResourceToolDetails = {
   readonly fullOutputPath?: string;
 };
 
-export type CreateMcpResourceToolsOptions = {
+type CreateMcpResourceToolsOptions = {
   readonly host: McpResourceHost;
   readonly saveOutput?: McpOutputSaver;
   readonly timeoutMs?: number;
 };
 
-export function isMcpUiResource(resource: {
-  readonly uri?: string;
-  readonly mimeType?: string;
-}): boolean {
+function isMcpUiResource(resource: { readonly uri?: string; readonly mimeType?: string }): boolean {
   if (resource.uri?.trim().toLowerCase().startsWith("ui://")) return true;
   return resource.mimeType !== undefined && /(?:^|;\s*)profile=mcp-app\b/i.test(resource.mimeType);
 }

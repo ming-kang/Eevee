@@ -69,7 +69,7 @@ export function isPathWithin(parent: string, child: string): boolean {
   return childKey.startsWith(parentKey.endsWith(sep) ? parentKey : `${parentKey}${sep}`);
 }
 
-export function ancestorsOf(dir: string): string[] {
+function ancestorsOf(dir: string): string[] {
   const chain: string[] = [];
   let current = resolve(dir);
   while (true) {
@@ -81,7 +81,7 @@ export function ancestorsOf(dir: string): string[] {
   return chain.reverse();
 }
 
-export async function findGitPaths(cwd: string): Promise<GitPaths | undefined> {
+async function findGitPaths(cwd: string): Promise<GitPaths | undefined> {
   let dir = resolve(cwd);
   while (true) {
     const gitPath = join(dir, ".git");

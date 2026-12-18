@@ -13,7 +13,7 @@ export type EngineRecoveryState =
   | { readonly status: "pending" }
   | { readonly status: "failed"; readonly message: string };
 
-export async function checkWorkspaceDir(dirPath: string): Promise<ReadinessIssue | undefined> {
+async function checkWorkspaceDir(dirPath: string): Promise<ReadinessIssue | undefined> {
   let info: Awaited<ReturnType<typeof stat>>;
   try {
     info = await stat(dirPath);
@@ -79,7 +79,7 @@ export async function assertWorkspacesReady(workspaces: readonly string[]): Prom
   return normalized;
 }
 
-export async function checkModelSlotReady(
+async function checkModelSlotReady(
   models: Models,
   choice: ModelChoice | undefined,
   role: "router" | "worker",
@@ -117,7 +117,7 @@ export async function checkModelSlotReady(
   return undefined;
 }
 
-export type ProjectAssertReadyDeps = {
+type ProjectAssertReadyDeps = {
   readonly models: () => Models;
   readonly knobs: EngineKnobs;
 };
@@ -149,7 +149,7 @@ export function createProjectAssertReady(deps: ProjectAssertReadyDeps): AssertRe
   };
 }
 
-export type ReadinessReportDeps = {
+type ReadinessReportDeps = {
   readonly recovery: EngineRecoveryState;
   readonly models: () => Models;
   readonly knobs: EngineKnobs;

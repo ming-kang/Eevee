@@ -14,7 +14,7 @@ export type ProjectLimits = {
   readonly workerContextTokens: number;
 };
 
-export const PROJECT_LIMIT_KEYS = [
+const PROJECT_LIMIT_KEYS = [
   "maxActiveWorkers",
   "backgroundAfterMs",
   "routerContextTokens",
@@ -28,7 +28,7 @@ export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
   workerContextTokens: DEFAULT_WORKER_CONTEXT_TOKENS,
 };
 
-export type ProjectLimitsLayer = {
+type ProjectLimitsLayer = {
   readonly [Key in keyof ProjectLimits]?: number | undefined;
 };
 

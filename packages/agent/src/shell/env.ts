@@ -13,7 +13,7 @@ import { createMountLoader, type Mount, rewriteMsysPath } from "./mounts.ts";
 import { type NormalizeCommandResult, normalizePosixBashCommand } from "./normalize.ts";
 import { withWindowsJob } from "./windows-job.ts";
 
-export type ManagedExecutionEnvOptions = {
+type ManagedExecutionEnvOptions = {
   readonly cwd: string;
   readonly shellPath?: string;
   readonly shellEnv?: NodeJS.ProcessEnv;

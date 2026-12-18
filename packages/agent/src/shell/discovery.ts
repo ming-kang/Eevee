@@ -8,7 +8,7 @@ export const POWERSHELL_UTF8_PREAMBLE =
 export const WINDOWS_POWERSHELL_EXIT_SUFFIX =
   '\n;\nif ($?) { exit 0 }\nif (($LASTEXITCODE -eq 0) -and ("$($Error[0].FullyQualifiedErrorId)" -like "NativeCommandError*")) { exit 0 }\nexit 1';
 
-export const WINDOWS_POWERSHELL_ARGS = [
+const WINDOWS_POWERSHELL_ARGS = [
   "-NoProfile",
   "-NonInteractive",
   "-ExecutionPolicy",
@@ -16,7 +16,7 @@ export const WINDOWS_POWERSHELL_ARGS = [
   "-Command",
 ] as const;
 
-export const POSIX_POWERSHELL_ARGS = ["-NoProfile", "-NonInteractive", "-Command"] as const;
+const POSIX_POWERSHELL_ARGS = ["-NoProfile", "-NonInteractive", "-Command"] as const;
 
 const WINDOWS_ROOT = /^[a-z]:[\\/]/i;
 const LEGACY_WSL_BASH = /^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$/i;
@@ -29,7 +29,7 @@ export type ResolveWindowsBashOptions = {
   readonly findOnPath?: () => Promise<string | undefined>;
 };
 
-export type PowerShellKind = "pwsh" | "windows-powershell";
+type PowerShellKind = "pwsh" | "windows-powershell";
 
 export type ResolvedPowerShell = {
   readonly executable: string;
@@ -37,7 +37,7 @@ export type ResolvedPowerShell = {
   buildArgs(command: string): string[];
 };
 
-export type ResolvePowerShellOptions = {
+type ResolvePowerShellOptions = {
   readonly shellPath?: string;
   readonly platform?: NodeJS.Platform;
   readonly env?: Readonly<Record<string, string | undefined>>;

@@ -29,11 +29,11 @@ type TodayHost = DocumentReader & {
 
 const MAX_SEARCH_MATCHES = 50;
 
-export function currentTodayDate(now: Date = new Date()): string {
+function currentTodayDate(now: Date = new Date()): string {
   return localCalendarDate(now).date;
 }
 
-export function resolveTodayDate(date: string | undefined): string {
+function resolveTodayDate(date: string | undefined): string {
   const value = date?.trim() || currentTodayDate();
   if (!isTodayDate(value)) {
     throw new ProjectError("invalid_message", `Invalid date ${value}; use YYYY-MM-DD.`);
@@ -160,7 +160,7 @@ function insertAt(
 
 type ParsedLine = { depth: number; text: string; todo?: TodayTodoState };
 
-export function parseOutline(text: string): ParsedLine[] {
+function parseOutline(text: string): ParsedLine[] {
   const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
   const indents = lines.map((line) => {
     const match = /^[\t ]*/.exec(line)?.[0] ?? "";
@@ -196,11 +196,11 @@ function ensureDateListed(index: { todayDates?: string[] }, date: string): void 
   index.todayDates = dates;
 }
 
-export type TodayEditResult = { readonly page: TodayPage; readonly nodeIds: readonly string[] };
+type TodayEditResult = { readonly page: TodayPage; readonly nodeIds: readonly string[] };
 
 const MENTION_PATTERN = /@(tk-[a-z0-9]{8})\b/g;
 
-export function ticketMentions(text: string): string[] {
+function ticketMentions(text: string): string[] {
   return [...new Set([...text.matchAll(MENTION_PATTERN)].map((match) => match[1] as string))];
 }
 

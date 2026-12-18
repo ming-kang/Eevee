@@ -507,7 +507,7 @@ type TrieNode = {
   readonly routes: Map<string, Route>;
 };
 
-export type RouteTrieMatch = {
+type RouteTrieMatch = {
   readonly methods: ReadonlyMap<string, Route>;
   readonly allowHeader: string;
 };

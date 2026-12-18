@@ -13,8 +13,8 @@ import { durablePass, type SerialPass, type SerialPassRetryOptions } from "./ser
 import { ticketResultInTx } from "./ticket-results.ts";
 import { formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
 
-export const REPORT_WINDOW_MS = 350;
-export const MAX_REPORTS_PER_NOTICE = 8;
+const REPORT_WINDOW_MS = 350;
+const MAX_REPORTS_PER_NOTICE = 8;
 
 const WATCHED_KINDS = new Set([RouterOutboxDoc.definition.kind, WorkQueueDoc.definition.kind]);
 

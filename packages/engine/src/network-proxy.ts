@@ -31,7 +31,7 @@ export function normalizeNetworkProxy(proxy: NetworkProxy): NetworkProxy {
   return { url, ...(noProxy === "" ? {} : { noProxy }) };
 }
 
-export function proxyEnvironment(proxy: NetworkProxy | undefined): ProxyEnvironment {
+function proxyEnvironment(proxy: NetworkProxy | undefined): ProxyEnvironment {
   if (proxy === undefined) return {};
   const noProxy = [...new Set([...LOOPBACK_HOSTS, ...splitNoProxy(proxy.noProxy)])].join(",");
   return {

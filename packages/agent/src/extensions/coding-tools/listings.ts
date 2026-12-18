@@ -9,12 +9,12 @@ import {
   truncateHead,
 } from "../../shared/truncate.ts";
 
-export type WalkEntry = {
+type WalkEntry = {
   readonly path: string;
   readonly kind: "file" | "directory" | "symlink";
 };
 
-export type WalkResult =
+type WalkResult =
   | { ok: true; entries: WalkEntry[]; truncated: boolean }
   | { ok: false; error: string };
 

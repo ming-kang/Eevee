@@ -8,8 +8,8 @@ const AUTH_FILE = "auth.json";
 const MODELS_FILE = "models.json";
 const MODELS_STORE_FILE = "models-store.json";
 
-export const ENGINE_DB_FILE = "engine.sqlite";
-export const PROJECT_DB_FILE = "session.sqlite";
+const ENGINE_DB_FILE = "engine.sqlite";
+const PROJECT_DB_FILE = "session.sqlite";
 export const ENGINE_STATE_FILE = "engine.json";
 
 export type DataDirLayout = {
@@ -26,7 +26,7 @@ export type DataDirLayout = {
   readonly trashDir: string;
 };
 
-export type ProjectPaths = {
+type ProjectPaths = {
   readonly dir: string;
   readonly sessionDb: string;
   readonly memoryIndex: string;

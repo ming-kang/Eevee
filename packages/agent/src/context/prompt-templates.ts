@@ -6,7 +6,7 @@ import { stripBom } from "../shared/json.ts";
 
 const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 
-export type PromptTemplate = {
+type PromptTemplate = {
   name: string;
   description: string;
   argumentHint?: string;

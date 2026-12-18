@@ -7,7 +7,7 @@ import {
 } from "../schemas/today.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
-export type SearchTodayOptions = {
+type SearchTodayOptions = {
   readonly query?: string;
   readonly todo?: TodayTodoState;
   readonly signal?: AbortSignal;

@@ -15,7 +15,7 @@ export type Mount = {
   readonly target: string;
 };
 
-export type MountLoaderOptions = ResolveWindowsBashOptions & {
+type MountLoaderOptions = ResolveWindowsBashOptions & {
   readonly shellArgs?: readonly string[];
   readonly readMounts?: () => Promise<readonly Mount[]>;
   readonly resolveShell?: () => Promise<string | undefined>;

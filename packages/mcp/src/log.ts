@@ -2,11 +2,11 @@ import { appendFile, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { utf8HeadClip } from "@eevee/agent";
 
-export const DEFAULT_MCP_LOG_MAX_FILE_BYTES = 5 * 1024 * 1024;
-export const DEFAULT_MCP_RING_LINES = 100;
-export const DEFAULT_MCP_RING_BYTES = 32 * 1024;
+const DEFAULT_MCP_LOG_MAX_FILE_BYTES = 5 * 1024 * 1024;
+const DEFAULT_MCP_RING_LINES = 100;
+const DEFAULT_MCP_RING_BYTES = 32 * 1024;
 
-export type McpServerLogOptions = {
+type McpServerLogOptions = {
   readonly logPath?: string;
   readonly maxFileBytes?: number;
   readonly maxLinesPerServer?: number;

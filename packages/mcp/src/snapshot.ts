@@ -46,7 +46,7 @@ export function buildOfflineMcpSnapshot(entry: McpServerEntry): McpServerSnapsho
   };
 }
 
-export type McpConnectionState = {
+type McpConnectionState = {
   readonly status: McpServerStatus;
   readonly tools: readonly { readonly name: string; readonly description?: string }[];
   readonly instructions?: string;

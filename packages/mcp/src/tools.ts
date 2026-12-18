@@ -19,7 +19,7 @@ import { READ_MCP_RESOURCE_TOOL_NAME } from "./resources.ts";
 
 export { createMcpResultSchema };
 
-export type McpToolDetails = {
+type McpToolDetails = {
   readonly server: string;
   readonly tool: string;
   readonly fullOutputPath?: string;
@@ -32,7 +32,7 @@ function textOf(content: readonly LlmContent[]): string {
     .join("\n");
 }
 
-export type ConvertMcpResultOptions = {
+type ConvertMcpResultOptions = {
   readonly saveOutput?: McpOutputSaver;
 };
 
@@ -63,13 +63,13 @@ export async function convertMcpResult(
   };
 }
 
-export type McpToolCaller = (
+type McpToolCaller = (
   name: string,
   args: Record<string, unknown>,
   options: McpRequestOptions,
 ) => Promise<CallToolResult>;
 
-export type AdaptMcpToolsOptions = {
+type AdaptMcpToolsOptions = {
   readonly server: string;
   readonly tools: readonly McpTool[];
   readonly config: McpServerConfig;

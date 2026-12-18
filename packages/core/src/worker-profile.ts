@@ -3,12 +3,12 @@ import type { ModelChoice } from "@eevee/agent";
 import { ProjectError } from "./errors.ts";
 import { type ModelProfileEntry, parseModelSpec } from "./roles.ts";
 
-export type ResolvedModelProfile = {
+type ResolvedModelProfile = {
   readonly profileId: string;
   readonly model: ModelChoice;
 };
 
-export function resolveProfileChoice(
+function resolveProfileChoice(
   profiles: readonly ModelProfileEntry[],
   rawProfile: string,
   models: Models,

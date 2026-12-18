@@ -23,7 +23,7 @@ async function safeAuth<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-export class McpOAuthCredentialStore {
+class McpOAuthCredentialStore {
   readonly #directory: string;
 
   constructor(home: string) {

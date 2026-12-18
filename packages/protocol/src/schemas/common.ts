@@ -169,13 +169,7 @@ export const ApiErrorSchema = obj({
 });
 export type ApiError = Static<typeof ApiErrorSchema>;
 
-export const ReadinessAreaSchema = oneOf([
-  "workspace",
-  "router_model",
-  "worker_model",
-  "auth",
-  "engine",
-]);
+const ReadinessAreaSchema = oneOf(["workspace", "router_model", "worker_model", "auth", "engine"]);
 export type ReadinessArea = Static<typeof ReadinessAreaSchema>;
 
 const ReadinessIssueSchema = obj({

@@ -235,7 +235,7 @@ async function finishProviderMutation(
   return affectedRoles.length === 0 ? detail : { ...detail, affectedRoles };
 }
 
-export type ProvidersHandleDeps = {
+type ProvidersHandleDeps = {
   readonly providerDeps: ProviderDeps;
   readonly loginSessions: LoginSessionManager;
   readonly mutationQueue: KeyedSerialQueue;

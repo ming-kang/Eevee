@@ -14,14 +14,14 @@ import {
   REQUIRED_NODE_VERSION,
 } from "./lifecycle.ts";
 
-export type DoctorCrashEntry = {
+type DoctorCrashEntry = {
   readonly at: string;
   readonly pid: number;
   readonly kind: Crash["kind"];
   readonly reported: boolean;
 };
 
-export type DoctorReadiness =
+type DoctorReadiness =
   | {
       readonly checked: false;
       readonly reason: string;
@@ -33,7 +33,7 @@ export type DoctorReadiness =
       readonly error?: string;
     };
 
-export type DoctorReport = {
+type DoctorReport = {
   readonly ok: boolean;
   readonly node: {
     readonly version: string;
@@ -55,7 +55,7 @@ export type DoctorReport = {
   readonly readiness: DoctorReadiness;
 };
 
-export type DoctorOptions = {
+type DoctorOptions = {
   readonly json?: boolean;
   readonly nodeVersion?: string;
   readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;

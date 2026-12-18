@@ -2,7 +2,7 @@ import { defineDoc, type Tx } from "@earendil-works/pi-durable";
 import type { RunOutcome } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker, TicketCloser } from "./docs.ts";
 
-export type RouterOutboxEntry = {
+type RouterOutboxEntry = {
   id: number;
   ticketId: string;
   conversationId: number;

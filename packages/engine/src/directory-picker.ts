@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import type { PickDirectoryRequest, PickDirectoryResponse } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
-export type PickerCommandResult = {
+type PickerCommandResult = {
   readonly stdout: string;
   readonly stderr: string;
   readonly code: number | null;
@@ -21,7 +21,7 @@ export type PickerCommandRunner = (
   },
 ) => Promise<PickerCommandResult>;
 
-export type DirectoryPickerOptions = {
+type DirectoryPickerOptions = {
   readonly platform?: NodeJS.Platform;
   readonly env?: NodeJS.ProcessEnv;
   readonly runner?: PickerCommandRunner;

@@ -122,7 +122,7 @@ function mergeSamplingByLevel(
   return merged as Model<Api>["samplingParamsByThinkingLevel"];
 }
 
-export function entryEndpoint(
+function entryEndpoint(
   entry: ModelEntryConfig,
   config: ProviderConfig,
   providerId: string,

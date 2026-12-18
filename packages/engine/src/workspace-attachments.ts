@@ -13,12 +13,12 @@ import { EngineError } from "./engine-error.ts";
 import { imageHeaderIssue } from "./image-header.ts";
 import { mimeForPath, resolveInsideWorkspace } from "./workspace-files.ts";
 
-export type ResolvedFileMention = {
+type ResolvedFileMention = {
   readonly workspace: number;
   readonly path: string;
 };
 
-export type ReadWorkspaceFileResult = {
+type ReadWorkspaceFileResult = {
   readonly name: string;
   readonly mimeType: string;
   readonly data: string;
@@ -115,7 +115,7 @@ function sniffMime(filePath: string, bytes: Uint8Array): string {
   return isUtf8(bytes) ? "text/plain" : guessed;
 }
 
-export async function readWorkspaceFile(
+async function readWorkspaceFile(
   workspaces: readonly string[],
   workspaceIndex: number,
   relPath: string,

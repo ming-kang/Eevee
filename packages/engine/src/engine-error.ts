@@ -16,7 +16,7 @@ export class StoreValidationError extends Error {
   }
 }
 
-export type EngineErrorOptions = {
+type EngineErrorOptions = {
   readonly retryable?: boolean;
   readonly detail?: string;
   readonly currentRevision?: number;

@@ -13,7 +13,7 @@ import { renderRulesSection, renderToolsSection } from "./tool-meta.ts";
 
 export const BASE_EXTENSION = "eevee.base";
 
-export type BaseExtensionOptions = Omit<PromptContextOptions, "workspaces"> & {
+type BaseExtensionOptions = Omit<PromptContextOptions, "workspaces"> & {
   readonly workspaces?: readonly string[] | (() => readonly string[]);
   readonly skillPolicy?: SkillPolicyMap | (() => SkillPolicyMap | undefined);
 };

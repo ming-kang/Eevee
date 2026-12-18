@@ -124,7 +124,7 @@ export const TicketAcceptancesResponseSchema = obj({
 });
 export type TicketAcceptancesResponse = Static<typeof TicketAcceptancesResponseSchema>;
 
-export const TicketMentionSchema = obj({
+const TicketMentionSchema = obj({
   entryId: int({ minimum: 1 }),
   conversationId: int({ minimum: 1 }),
   key: str({ minLength: 1 }),
@@ -233,7 +233,7 @@ export function isClosedTicket(ticket: Pick<Ticket, "status">) {
   return ticket.status === "done" || ticket.status === "stopped";
 }
 
-export const CreateTicketRequestSchema = obj({
+const CreateTicketRequestSchema = obj({
   title: str({ minLength: 1 }),
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),

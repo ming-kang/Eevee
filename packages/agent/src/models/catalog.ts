@@ -13,7 +13,7 @@ export const SUPPORTED_CHAT_APIS: readonly KnownApi[] = Object.freeze(
   Object.keys(CHAT_API_STREAMS) as KnownApi[],
 );
 
-export type BuiltinProviderInfo = {
+type BuiltinProviderInfo = {
   readonly id: string;
   readonly name: string;
   readonly baseUrl?: string;
@@ -152,7 +152,7 @@ export function compatFieldsForApi(api: string): readonly CompatFieldInfo[] {
   return fields;
 }
 
-export type BuiltinModelMatch = {
+type BuiltinModelMatch = {
   readonly model: Model<KnownApi>;
   readonly providerId: string;
   readonly tier: "exact" | "normalized" | "fuzzy";
