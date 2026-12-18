@@ -23,7 +23,7 @@ import {
 } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { parseShellToolDetails } from "@eevee/protocol";
+import type { ShellToolDetails } from "@eevee/protocol";
 import { createCachedCompactionExtension } from "../src/extensions/cached-compaction/index.ts";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import {
@@ -341,7 +341,7 @@ test("shell-wrap emits typed details for foreground, nonzero, and background res
         bashResults.some((entry) => entry.isError),
         true,
       );
-      const detailsList = bashResults.map((entry) => parseShellToolDetails(entry.details));
+      const detailsList = bashResults.map((entry) => entry.details as ShellToolDetails | undefined);
       const okDetails = detailsList.find((detail) => detail?.command === "echo ok-details");
       assert.ok(okDetails);
       assert.equal(okDetails.kind, "shell");

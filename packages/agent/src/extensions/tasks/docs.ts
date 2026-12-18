@@ -58,11 +58,6 @@ export const TaskRecordDoc = defineDocFamily<BackgroundTaskRecord, null>({
 
 export const TASK_RECORD_DOC_KIND = TaskRecordDoc.definition.kind;
 
-export const TASK_DOCUMENT_KINDS: ReadonlySet<string> = new Set([
-  TasksBoardDoc.definition.kind,
-  TASK_RECORD_DOC_KIND,
-]);
-
 export async function pendingTasksInTx(tx: Tx, conversationId: ConversationId) {
   const { order } = await tx.doc(TasksBoardDoc, conversationId);
   const tasks = await Promise.all(

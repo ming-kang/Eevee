@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { ProjectError } from "../src/errors.ts";
 import type { ProjectHandle } from "../src/index.ts";
-import { assertExpectedRevision, bumpRevision, withRevision } from "../src/revision.ts";
+import { assertExpectedRevision, bumpRevision } from "../src/revision.ts";
 import {
   fauxResponses,
   lastNonSystem,
@@ -28,12 +28,10 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-test("legacy records default to revision 1, mutations bump, and stale expected revisions conflict", () => {
-  const legacy: { id: string; updatedAt: number; revision?: number } = { id: "n", updatedAt: 1 };
-  assert.equal(withRevision(legacy).revision, 1);
-  bumpRevision(legacy, 5);
-  assert.deepEqual(legacy, { id: "n", updatedAt: 5, revision: 2 });
-  const note = { id: "n", revision: 3 };
+test("mutations bump revisions and stale expected revisions conflict", () => {
+  const note = { id: "n", updatedAt: 1, revision: 2 };
+  bumpRevision(note, 5);
+  assert.deepEqual(note, { id: "n", updatedAt: 5, revision: 3 });
   assertExpectedRevision("Note", note, undefined);
   assertExpectedRevision("Note", note, 3);
   assert.throws(
@@ -41,8 +39,7 @@ test("legacy records default to revision 1, mutations bump, and stale expected r
     (error: unknown) =>
       error instanceof ProjectError &&
       error.code === "revision_conflict" &&
-      error.currentRevision === 3 &&
-      (error.current as { revision: number }).revision === 3,
+      error.currentRevision === 3,
   );
 });
 

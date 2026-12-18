@@ -40,10 +40,6 @@ const settingsFields = {
   proxy: opt(NetworkProxySchema),
 };
 export const EngineSettingsSchema = obj(settingsFields);
-export const StoredEngineSettingsSchema = obj({
-  ...settingsFields,
-  workerKeepRecentRatio: opt(num()),
-});
 export type EngineSettings = Static<typeof EngineSettingsSchema>;
 
 export const EngineSettingsPatchSchema = obj({
@@ -67,13 +63,10 @@ const bundleFields = {
   modelsConfig: opt(ModelsConfigInputSchema),
 };
 export const ConfigBundleSchema = obj({ ...bundleFields, settings: EngineSettingsSchema });
-const BackupSchema = obj({ ...bundleFields, settings: StoredEngineSettingsSchema });
 export type ConfigBundle = Static<typeof ConfigBundleSchema>;
 
 export function parseConfigBackup(value: unknown): ConfigBundle {
-  const bundle = parseWithSchema(BackupSchema, value, "ConfigBundle");
-  const { workerKeepRecentRatio: _retired, ...settings } = bundle.settings;
-  return { ...bundle, settings };
+  return parseWithSchema(ConfigBundleSchema, value, "ConfigBundle");
 }
 
 export const PickDirectoryRequestSchema = obj({

@@ -56,7 +56,6 @@ export const QuestionIdSchema = str({ pattern: "^q-[1-9][0-9]*$" });
 export type QuestionId = Static<typeof QuestionIdSchema>;
 
 export const RouterQuestionStatusSchema = oneOf(["pending", "answered", "withdrawn"]);
-export type RouterQuestionStatus = Static<typeof RouterQuestionStatusSchema>;
 
 export const RouterActivitySchema = oneOf(["idle", "running", "failed"]);
 export type RouterActivity = Static<typeof RouterActivitySchema>;

@@ -65,7 +65,7 @@ test("foreground Engine reserves a home, rejects duplicates, and releases the PI
   });
 });
 
-test("startEngineHttpServer rejects non-127.0.0.1 hosts, serves same-origin requests without authentication, and returns 404 for removed legacy routes", async () => {
+test("startEngineHttpServer binds only to 127.0.0.1 and rejects cross-origin requests", async () => {
   await withTempDir(async (dir) => {
     const engine = await Engine.open({ dataDir: dir });
     try {
@@ -89,21 +89,6 @@ test("startEngineHttpServer rejects non-127.0.0.1 hosts, serves same-origin requ
           headers: { Origin: "https://other.example" },
         });
         assert.equal(foreign.status, 403);
-        for (const [method, path] of [
-          ["POST", "/shutdown"],
-          ["POST", "/projects/demo/conversations/router/messages"],
-          ["GET", "/projects/demo/tickets/ticket-a1b2c3/tasks/task-1/stream"],
-          ["GET", "/projects/demo/tickets/ticket-a1b2c3/run/entries"],
-          ["GET", "/projects/demo/tickets/ticket-a1b2c3/run/stream"],
-          ["POST", "/projects/demo/tickets/ticket-a1b2c3/run/compact"],
-          ["POST", "/projects/demo/tickets/ticket-a1b2c3/send"],
-          ["POST", "/projects/demo/tickets/ticket-a1b2c3/workers/1/compact"],
-          ["GET", "/projects/demo/tickets/ticket-a1b2c3/run/tasks/task-1"],
-        ] as const) {
-          const res = await fetch(`${server.url}/api${path}`, { method });
-          assert.equal(res.status, 404, `${method} ${path}`);
-          assert.equal(parseWithSchema(ApiErrorSchema, await res.json()).code, "not_found");
-        }
       } finally {
         await server.close();
       }

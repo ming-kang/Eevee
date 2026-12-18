@@ -391,23 +391,8 @@ test("project deletion closes open handle, removes its storage directory, and le
   });
 });
 
-test("saved settings preserve an optional Dreamer model and discard legacy Worker retention ratios", async () => {
-  await withTestEngine(async ({ client, engine, dir }) => {
-    const legacy = {
-      maxActiveWorkers: 2,
-      workerContextTokens: 12_000,
-      routerInstructions: "Keep this setting",
-    };
-    engine.store.setKv(KV_SETTINGS, { ...legacy, workerKeepRecentRatio: 0.2 });
-    assert.deepEqual(await client.getSettings(), legacy);
-    const legacyProject = (await client.createProject({ title: "Legacy", workspaces: [dir] }))
-      .project.id;
-    await engine.openProject(legacyProject);
-    assert.deepEqual(await client.patchSettings({ backgroundAfterMs: 25 }), {
-      ...legacy,
-      backgroundAfterMs: 25,
-    });
-
+test("saved settings preserve an optional Dreamer model through export and import", async () => {
+  await withTestEngine(async ({ client, engine }) => {
     const router = { provider: "faux", modelId: MODEL_ID };
     const worker = { provider: "faux", modelId: "other" };
     const dreamer = { provider: "faux", modelId: "dream" };

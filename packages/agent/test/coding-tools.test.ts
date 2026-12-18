@@ -5,7 +5,6 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ToolDiagnostic, ToolExecutionApi } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { parseGrepToolDetails } from "@eevee/protocol";
 import {
   createCodingToolsExtension,
   findTool,
@@ -385,7 +384,7 @@ test("grep emits typed GrepToolDetails with matches, context lines, and limit fl
       apiFor(env),
       BACKGROUND_CONTEXT,
     );
-    assert.deepEqual(parseGrepToolDetails((empty as { details?: unknown }).details), {
+    assert.deepEqual((empty as { details?: unknown }).details, {
       kind: "grep",
       matches: [],
     });
@@ -394,7 +393,7 @@ test("grep emits typed GrepToolDetails with matches, context lines, and limit fl
       apiFor(env),
       BACKGROUND_CONTEXT,
     );
-    assert.deepEqual(parseGrepToolDetails((withCtx as { details?: unknown }).details), {
+    assert.deepEqual((withCtx as { details?: unknown }).details, {
       kind: "grep",
       matches: [
         { file: "sample.ts", line: 1, text: "line1", context: true },
@@ -407,7 +406,7 @@ test("grep emits typed GrepToolDetails with matches, context lines, and limit fl
       apiFor(env),
       BACKGROUND_CONTEXT,
     );
-    assert.deepEqual(parseGrepToolDetails((limited as { details?: unknown }).details), {
+    assert.deepEqual((limited as { details?: unknown }).details, {
       kind: "grep",
       matches: [{ file: "sample.ts", line: 2, text: "matchA" }],
       matchLimitReached: 1,

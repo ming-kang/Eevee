@@ -45,7 +45,6 @@ export {
   resolveTaskId,
   runningTasksNote,
   sliceRetainedOutput,
-  TASK_DOCUMENT_KINDS,
   TASK_READ_MAX_BYTES,
   TASK_RECORD_DOC_KIND,
   TaskLogUnavailableError,

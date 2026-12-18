@@ -52,7 +52,6 @@ export {
   listConversationTasks,
   pendingTasksInTx,
   resolveTaskId,
-  TASK_DOCUMENT_KINDS,
   TASK_NOTIFICATION_ENTRY_KIND,
   TASK_RECORD_DOC_KIND,
   TaskRecordDoc,

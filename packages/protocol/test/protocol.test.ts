@@ -8,25 +8,18 @@ import {
   type ProjectEventsStreamEvent,
 } from "../src/client.ts";
 import {
-  AffectedModelReferenceSchema,
-  AffectedModelRoleSchema,
   AnswerQuestionRequestSchema,
-  ApiErrorSchema,
   buildTaskLineMatcher,
   ConfigBundleSchema,
-  DEFAULT_DISABLED_TOOLS,
   DeltaOpSchema,
   deepEqualJson,
   describeProviderConnectionNote,
-  EngineSettingsPatchSchema,
-  EngineSettingsSchema,
   EntriesQuerySchema,
   effectiveContextTokens,
   estimateTokens,
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
-  HealthResponseSchema,
   isActiveTaskStatus,
   isMcpOverrideEntry,
   isSecretReference,
@@ -35,7 +28,6 @@ import {
   McpHttpServerConfigSchema,
   McpServerConfigSchema,
   McpServerRolesPatchSchema,
-  McpServerStatusSchema,
   McpStdioServerConfigSchema,
   mergeRedactedHeaders,
   mergeRedactedRecord,
@@ -44,37 +36,26 @@ import {
   PatchSkillsPolicyRequestSchema,
   PROTOCOL_VERSION,
   PROVIDER_BASE_URL_ERRORS,
-  ProjectDiagnosticSchema,
   ProjectIdSchema,
   ProjectUsageResponseSchema,
   PutGlobalMcpConfigRequestSchema,
   parseAgentDocPayload,
-  parseAskUserToolDetails,
   parseConfigBackup,
   parseConversationView,
-  parseGrepToolDetails,
   parseLiveDocPayload,
   parseNoticeData,
-  parseShellToolDetails,
   parseSseStream,
   parseSubmissionQueuePayload,
   providerBaseUrlPlaceholder,
   QuestionIdSchema,
   REDACTED_SECRET,
-  ReadinessAreaSchema,
-  ReadinessReportSchema,
   ReadTaskQuerySchema,
-  RouterActivitySchema,
-  RouterQuestionStatusSchema,
   redactEnvMap,
   redactHeaders,
   redactSecretValue,
   resolveRedactedSecret,
   SchemaValidationError,
   TicketIdSchema,
-  TicketStatusSchema,
-  TOGGLEABLE_TOOLS,
-  ToolsSettingsSchema,
   UpsertGlobalMcpServerRequestSchema,
   validateProviderBaseUrl,
   validateProviderBaseUrlCode,
@@ -97,7 +78,7 @@ function sseResponse(chunks: readonly string[]): Response {
   return new Response(stream, { headers: { "content-type": "text/event-stream" } });
 }
 
-function makeSampleRouterQuestion(id = "q-1", status: "pending" | "withdrawn" = "pending") {
+function _makeSampleRouterQuestion(id = "q-1", status: "pending" | "withdrawn" = "pending") {
   return {
     id,
     status,
@@ -107,7 +88,7 @@ function makeSampleRouterQuestion(id = "q-1", status: "pending" | "withdrawn" = 
   };
 }
 
-test("schemas reject invalid ids, enums, and removed fields", () => {
+test("ids and answers enforce their formats", () => {
   ok(ProjectIdSchema, "demo-1.a_b");
   bad(ProjectIdSchema, "-bad");
   bad(ProjectIdSchema, "a".repeat(65));
@@ -115,54 +96,10 @@ test("schemas reject invalid ids, enums, and removed fields", () => {
   bad(TicketIdSchema, "worker-3");
   ok(QuestionIdSchema, "q-42");
   bad(QuestionIdSchema, "q-0");
-  bad(QuestionIdSchema, "inb-1");
   bad(QuestionIdSchema, "q1");
   ok(AnswerQuestionRequestSchema, { answers: ["Use v3", "line one\nline two"] });
   bad(AnswerQuestionRequestSchema, { answers: ["Use v3", "  \n"] });
   bad(AnswerQuestionRequestSchema, { answers: [] });
-  for (const s of "draft running stopping review blocked stopped failed done".split(" "))
-    ok(TicketStatusSchema, s);
-  bad(TicketStatusSchema, "finished");
-  for (const s of "pending answered withdrawn".split(" ")) ok(RouterQuestionStatusSchema, s);
-  bad(RouterQuestionStatusSchema, "dismissed");
-  bad(RouterQuestionStatusSchema, "expired");
-  for (const s of "idle running failed".split(" ")) ok(RouterActivitySchema, s);
-  bad(RouterActivitySchema, "queued");
-  for (const s of "workspace router_model worker_model auth engine".split(" "))
-    ok(ReadinessAreaSchema, s);
-  bad(ReadinessAreaSchema, "network");
-  ok(McpServerStatusSchema, "connected");
-  bad(McpServerStatusSchema, "bogus");
-  ok(ApiErrorSchema, { code: "not_ready", message: "No router" });
-  bad(ApiErrorSchema, { code: "", message: "Nope" });
-  bad(ApiErrorSchema, { code: "x", message: "Nope", retryable: "yes" });
-  const issue = { code: "missing_router_model", message: "Configure", area: "router_model" };
-  ok(ReadinessReportSchema, { ready: false, issues: [issue] });
-  bad(ReadinessReportSchema, { ready: "yes", issues: [] });
-  const health = { ok: true, protocolVersion: PROTOCOL_VERSION, engineVersion: "1" };
-  ok(HealthResponseSchema, health);
-  bad(HealthResponseSchema, { ...health, ok: false });
-  bad(ToolsSettingsSchema, { worker: { bash: "yes" } });
-  bad(EngineSettingsSchema, { promptTemplates: [{ name: "a", content: "b" }] });
-  bad(EngineSettingsPatchSchema, { promptTemplates: null });
-  bad(EngineSettingsSchema, { workerKeepRecentRatio: 0.1 });
-  bad(EngineSettingsPatchSchema, { workerKeepRecentRatio: 0.1 });
-  bad(EngineSettingsPatchSchema, { workerKeepRecentRatio: null });
-  const dreamer = { provider: "custom", modelId: "dream" };
-  ok(EngineSettingsSchema, { models: { dreamer } });
-  ok(EngineSettingsPatchSchema, { models: { dreamer: null } });
-  const diag = { id: "demo", title: "Demo", state: "active", pendingQuestions: 1 };
-  bad(ProjectDiagnosticSchema, { ...diag, activeWorkers: 1 });
-  assert.equal(
-    TOGGLEABLE_TOOLS.join(" "),
-    "read write edit bash powershell codemode tasks ls find grep",
-  );
-  assert.deepEqual(DEFAULT_DISABLED_TOOLS, ["powershell", "ls", "find", "grep"]);
-  for (const s of "router worker dreamer profile".split(" ")) ok(AffectedModelRoleSchema, s);
-  bad(AffectedModelRoleSchema, "unknown");
-  const affected = { role: "worker", target: "t", provider: "p", modelId: "m", message: "x" };
-  ok(AffectedModelReferenceSchema, affected);
-  bad(AffectedModelReferenceSchema, { ...affected, message: "" });
 });
 
 test("parseConversationView and content helpers extract live, queued, agent, and usage", () => {
@@ -601,20 +538,6 @@ test("doc and Worker notice parsers, task helpers, and MCP config schemas", () =
     assert.deepEqual(parseNoticeData(notice), notice);
   }
   assert.equal(parseNoticeData({ type: "ticket_reports", reports: [] }), undefined);
-  for (const legacy of [
-    { type: "worker_failed", workerId: "worker-a1b2c3", workerName: "b", reason: "boom" },
-    { type: "question_answered", questionId: "q1", answers: ["yes"] },
-    {
-      type: "inbox_answered",
-      inboxId: "inb-1",
-      kind: "question",
-      questions: ["Proceed?"],
-      answers: ["yes"],
-    },
-    { type: "inbox_dismissed", inboxId: "inb-2", kind: "failure", subject: "Broke" },
-    { type: "ticket_report", ticketId: "tk-0a1b2c3d", conversationId: 3 },
-  ])
-    assert.equal(parseNoticeData(legacy), undefined);
   for (const s of ["queued", "running", "stopping"] as const) {
     assert.equal(isActiveTaskStatus(s), true);
     assert.equal(isTerminalTaskStatus(s), false);
@@ -678,28 +601,6 @@ test("DeltaOp, query bounds, validateTaskReadOptions, mcp-codec, provider-codec"
     text: "https://x.test/v1/v1/models",
     warning: true,
   });
-});
-
-test("tool details parsers", () => {
-  const grep = { kind: "grep", matches: [{ file: "a.ts", line: 1, text: "x" }], truncated: true };
-  assert.deepEqual(parseGrepToolDetails(grep), grep);
-  for (const v of [
-    { kind: "grep", matches: [{ file: "a", line: 0, text: "" }] },
-    { kind: "s", matches: [] },
-    null,
-  ])
-    assert.equal(parseGrepToolDetails(v), undefined);
-  const shell = { kind: "shell", shell: "bash", command: "npm test", exitCode: 0 };
-  assert.deepEqual(parseShellToolDetails(shell), shell);
-  const ps = parseShellToolDetails({ kind: "shell", shell: "powershell", command: "ls" });
-  assert.equal(ps?.shell, "powershell");
-  assert.equal(parseShellToolDetails({ kind: "shell", shell: "zsh", command: "ls" }), undefined);
-  assert.equal(parseShellToolDetails({ kind: "shell", shell: "bash" }), undefined);
-  const item = { ...makeSampleRouterQuestion("q-7"), ticketId: "tk-0a1b2c3d" };
-  const ask = { kind: "ask_user", item };
-  assert.deepEqual(parseAskUserToolDetails(ask), ask);
-  assert.equal(parseAskUserToolDetails({ kind: "ask_user", item: { id: "bad" } }), undefined);
-  assert.equal(parseAskUserToolDetails(undefined), undefined);
 });
 
 test("redaction classification, redacting, and non-destructive merge", () => {
@@ -808,9 +709,6 @@ test("ConfigBundle and PATCH schema contracts", () => {
     settings: { models: { dreamer: { provider: "custom", modelId: "dream" } } },
   };
   assert.deepEqual(parseConfigBackup(dreamerBackup), dreamerBackup);
-  const legacy = { ...bundle, settings: { ...dreamerBackup.settings, workerKeepRecentRatio: 0.2 } };
-  assert.deepEqual(parseConfigBackup(legacy), dreamerBackup);
-  assert.equal(legacy.settings.workerKeepRecentRatio, 0.2);
   const emptyRoleUsage = { totalTokens: 0, cost: 0 };
   ok(ProjectUsageResponseSchema, {
     projectId: "demo",

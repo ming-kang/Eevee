@@ -25,7 +25,6 @@ import {
   parseWithSchema,
   type SkillPolicyMap,
   SkillPolicyMapSchema,
-  StoredEngineSettingsSchema,
   type ToolsSettings,
 } from "@eevee/protocol";
 import {
@@ -63,9 +62,7 @@ type EngineDefaults = {
 };
 
 export function readEngineSettings(store: EngineStore): EngineSettings {
-  const settings = store.getKvParsed(KV_SETTINGS, StoredEngineSettingsSchema) ?? {};
-  delete settings.workerKeepRecentRatio;
-  return settings;
+  return store.getKvParsed(KV_SETTINGS, EngineSettingsSchema) ?? {};
 }
 
 export function readModelProfiles(store: EngineStore): ModelProfilesDocument {
@@ -212,7 +209,7 @@ export function engineKnobs(
   const current = () => {
     const rev = store.revision;
     if (cachedSnapshot !== undefined && cachedRev === rev) return cachedSnapshot;
-    const settings = store.getKvReadonly(KV_SETTINGS, StoredEngineSettingsSchema) ?? {};
+    const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
     cachedSnapshot = {
       modelSlots: resolveModelSlots(settings.models, defaults.defaultModelSlots),
       limits: resolveProjectLimits(defaults, settings),
@@ -247,7 +244,7 @@ export function engineKnobs(
       };
     },
     toolPolicy: (projectId) => {
-      const settings = store.getKvReadonly(KV_SETTINGS, StoredEngineSettingsSchema) ?? {};
+      const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
       return mergeToolsSettings(settings.tools, store.getProject(projectId)?.tools);
     },
   };
@@ -401,7 +398,7 @@ async function importEngineConfig(
     try {
       const store = deps.store;
       const settings = [
-        [KV_SETTINGS, StoredEngineSettingsSchema, nextSettings],
+        [KV_SETTINGS, EngineSettingsSchema, nextSettings],
         [KV_MODEL_PROFILES, ModelProfilesDocumentSchema, bundle.modelProfiles],
         [KV_SKILLS_POLICY, SkillPolicyMapSchema, bundle.skillsPolicy],
         [KV_MCP_SERVERS, McpServersMapSchema, nextGlobalMcp],

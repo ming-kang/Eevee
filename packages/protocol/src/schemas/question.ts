@@ -6,7 +6,6 @@ const QuestionOptionSchema = obj({
   description: opt(str()),
   preview: opt(str()),
 });
-export type QuestionOption = Static<typeof QuestionOptionSchema>;
 
 export const QuestionItemSchema = obj({
   question: str({ minLength: 1 }),
@@ -39,5 +38,3 @@ export const RouterQuestionResponseSchema = obj({
   item: RouterQuestionSchema,
 });
 export type RouterQuestionResponse = Static<typeof RouterQuestionResponseSchema>;
-export type AnswerQuestionResponse = RouterQuestionResponse;
-export const AnswerQuestionResponseSchema = RouterQuestionResponseSchema;

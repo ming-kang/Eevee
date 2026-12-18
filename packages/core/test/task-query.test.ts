@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { DocumentReader } from "@earendil-works/pi-durable";
-import { type BackgroundTaskRecord, TASK_DOCUMENT_KINDS, TASK_RECORD_DOC_KIND } from "@eevee/agent";
+import { type BackgroundTaskRecord, TASK_RECORD_DOC_KIND } from "@eevee/agent";
 import {
   ProjectIndexDoc,
   RouterQuestionDoc,
@@ -78,7 +78,6 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
         reads.push(`${owner}:${id}`);
         return tasks[owner]?.find((task) => task.id === id);
       }
-      assert.ok(TASK_DOCUMENT_KINDS.has(kind), kind);
       reads.push(`board:${owner}`);
       return { order: tasks[owner]?.map((task) => task.id) ?? [] };
     },

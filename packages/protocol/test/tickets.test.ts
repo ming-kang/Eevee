@@ -76,9 +76,6 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   ok(WorkerTargetSchema, { kind: "start", title: "x".repeat(120) });
   ok(WorkerTargetSchema, { kind: "start", title: "Input", history: "ticket" });
   ok(WorkerTargetSchema, { kind: "send", conversationId: 2 });
-  bad(WorkerTargetSchema, { kind: "start", title: "Input", assignment: "Removed" });
-  bad(WorkerTargetSchema, { kind: "new", title: "Input", assignment: "Removed" });
-  bad(WorkerTargetSchema, { kind: "continue", conversationId: 2 });
   bad(WorkerTargetSchema, { kind: "start" });
   bad(WorkerTargetSchema, { kind: "start", title: "" });
   bad(WorkerTargetSchema, { kind: "start", title: "Input\nSearch" });
@@ -107,14 +104,12 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
   ok(TicketWorkerSchema, worker());
   ok(TicketWorkerSchema, worker({ title: "Input", history: "own" }));
   ok(TicketWorkerSchema, worker({ title: "Input", history: "ticket" }));
-  bad(TicketWorkerSchema, { ...worker(), assignment: "Removed" });
   bad(TicketWorkerSchema, worker({ title: "" }));
   bad(TicketWorkerSchema, worker({ title: "   " }));
   bad(TicketWorkerSchema, worker({ title: "x".repeat(121) }));
   bad(TicketWorkerSchema, worker({ history: "all" as "own" }));
 
   ok(TicketSchema, ticket({ workers: [worker()] }));
-  bad(TicketSchema, { ...ticket({ workers: [worker()] }), progress: "Overall" });
 
   const content = {
     title: "Overlap",
@@ -137,7 +132,6 @@ test("Worker targets, workers, ticket summaries and requests enforce the P4 cont
     },
   };
   ok(TicketContentSchema, content);
-  bad(TicketContentSchema, { ...content, assignment: "Removed" });
   bad(TicketContentSchema, { ...content, progress: 1 });
   bad(TicketContentSchema, {
     ...content,

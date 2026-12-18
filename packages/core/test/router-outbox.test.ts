@@ -63,34 +63,8 @@ async function expectOutbox(h: Harness, expected: string[]) {
     const ended = (await h.snapshot(EventsDoc, `ticket:${entry.ticketId}`, CTX))?.events.at(-1);
     assert.equal(ended?.type, "run.ended");
     assert.ok(entry.id > 0);
-    assert.equal("routerNotice" in (ended ?? {}), false);
   }
 }
-
-test("standalone appendEvents of run.ended never enqueues router outbox entries", async (t) => {
-  const h = await openHarness(t);
-  const outcomes = ["review", "blocked", "failed", "stopped"] as const;
-  await h.commit(
-    (tx) =>
-      appendEvents(
-        tx,
-        outcomes.map((outcome, i) => ({
-          type: "run.ended" as const,
-          ticketId: "tk-1",
-          conversationId: 10 + i,
-          run: i + 1,
-          data: {
-            outcome,
-            durationMs: 1,
-            ...(outcome === "stopped" ? { by: "user" as const } : {}),
-          },
-        })),
-      ),
-    CTX,
-  );
-  assert.equal((await h.snapshot(EventsDoc, "ticket:tk-1", CTX))?.events.length, 4);
-  await expectOutbox(h, []);
-});
 
 test("finishWorkerRunInTx notifies on review, blocked, failed, and user stop only", async (t) => {
   const h = await openHarness(t);

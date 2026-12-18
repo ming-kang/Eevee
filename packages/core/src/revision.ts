@@ -1,26 +1,21 @@
 import { ProjectError } from "./errors.ts";
 
-export type Revisioned = { revision?: number };
+type Revisioned = { revision: number; updatedAt: number };
 
-export function withRevision<T extends Revisioned>(item: T): T & { revision: number } {
-  return { ...item, revision: item.revision ?? 1 };
-}
-
-export function assertExpectedRevision<T extends Revisioned>(
+export function assertExpectedRevision(
   label: string,
-  item: T,
+  item: Revisioned,
   expectedRevision: number | undefined,
 ): void {
-  const revision = item.revision ?? 1;
-  if (expectedRevision === undefined || expectedRevision === revision) return;
+  if (expectedRevision === undefined || expectedRevision === item.revision) return;
   throw new ProjectError(
     "revision_conflict",
-    `${label} changed since revision ${expectedRevision}; current revision is ${revision}.`,
-    { currentRevision: revision, current: withRevision(JSON.parse(JSON.stringify(item)) as T) },
+    `${label} changed since revision ${expectedRevision}; current revision is ${item.revision}.`,
+    { currentRevision: item.revision, current: JSON.parse(JSON.stringify(item)) },
   );
 }
 
 export function bumpRevision(item: Revisioned, now = Date.now()): void {
-  item.revision = (item.revision ?? 1) + 1;
-  if ("updatedAt" in item) (item as { updatedAt: number }).updatedAt = now;
+  item.revision += 1;
+  item.updatedAt = now;
 }

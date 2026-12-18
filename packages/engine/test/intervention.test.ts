@@ -6,7 +6,6 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type FauxResponseFactory,
   fauxAssistantMessage,
-  fauxProvider,
   fauxToolCall,
   type Message,
 } from "@earendil-works/pi-ai";
@@ -905,30 +904,5 @@ test("Router steer to a held Worker is queued once and yields a single final rep
       assert.ok(reports[0]?.includes(result.text));
     },
     { responseFactory },
-  );
-});
-
-test("removed Worker send endpoint cannot dispatch with image attachments", async () => {
-  await withTestEngine(
-    async ({ client, dir, engine, url }) => {
-      const {
-        project: { id },
-      } = await client.createProject({ workspaces: [dir] });
-      const work = await createRouterWork(engine, id);
-      const ticket = await work.create({ title: "Text only" });
-      const res = await fetch(`${url}/api/projects/${id}/tickets/${ticket.id}/send`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          target: { kind: "start", title: "Inspect image" },
-          attachments: [image],
-        }),
-      });
-      assert.equal(res.status, 404);
-      const after = (await client.getTicket(id, ticket.id)).ticket;
-      assert.equal(after.status, "draft");
-      assert.deepEqual(after.workers, []);
-    },
-    { faux: fauxProvider({ models: [{ id: "faux-1", input: ["text"] }] }) },
   );
 });
