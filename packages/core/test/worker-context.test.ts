@@ -11,7 +11,10 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import { CompactionEntry, type ConversationId } from "@earendil-works/pi-durable";
-import { resolveRouterCompactionSettings, resolveWorkerCompactionSettings } from "../src/index.ts";
+import {
+  resolveRouterCompactionSettings,
+  resolveWorkerCompactionSettings,
+} from "../src/role-config.ts";
 import { formatTicketBrief } from "../src/ticket-ops.ts";
 import {
   compactTicketWorker,

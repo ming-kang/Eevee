@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { TicketDoc, TicketResultsDoc } from "../src/index.ts";
+import { TicketDoc } from "../src/docs.ts";
 import { routerTicketViewInTx } from "../src/router-tickets.ts";
+import { TicketResultsDoc } from "../src/ticket-results.ts";
 import {
   fauxResponses,
   isProjectQuiet,

@@ -12,7 +12,7 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension } from "@earendil-works/pi-durable";
-import type { McpToolSource } from "../src/index.ts";
+import type { McpToolSource } from "../src/mcp-source.ts";
 import {
   conversationEntries,
   fauxResponses,

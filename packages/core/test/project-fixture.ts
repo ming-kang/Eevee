@@ -30,7 +30,6 @@ import type {
   WorkerTarget,
 } from "@eevee/protocol";
 import {
-  type OpenProjectDeps,
   openProject,
   type ProjectConfig,
   type ProjectConfigSource,
@@ -38,6 +37,7 @@ import {
   type ProjectLimits,
   resolveProjectLimits,
 } from "../src/index.ts";
+import type { OpenProjectDeps } from "../src/project.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { describeReportInTx } from "../src/ticket-results.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";

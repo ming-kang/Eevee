@@ -9,7 +9,7 @@ import {
   ROUTER_EXTENSIONS,
   resolveRoleExtensions,
   resolveRoleToolFilters,
-} from "../src/index.ts";
+} from "../src/roles.ts";
 
 function dummyTool(name: string) {
   return defineTool({

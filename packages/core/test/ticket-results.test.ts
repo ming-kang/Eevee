@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { appendEvents, enqueueSettlementInTx, TicketResultsDoc } from "../src/index.ts";
+import { appendEvents } from "../src/events.ts";
+import { enqueueSettlementInTx } from "../src/router-outbox.ts";
+import { TicketResultsDoc } from "../src/ticket-results.ts";
 import {
   compactTicketWorker,
   fauxResponses,

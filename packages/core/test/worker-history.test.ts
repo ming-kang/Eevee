@@ -10,7 +10,8 @@ import {
   fauxAssistantMessage as reply,
   type ToolCall,
 } from "@earendil-works/pi-ai";
-import { type ProjectHandle, TicketResultsDoc } from "../src/index.ts";
+import type { ProjectHandle } from "../src/index.ts";
+import { TicketResultsDoc } from "../src/ticket-results.ts";
 import {
   compactTicketWorker,
   fauxResponses,

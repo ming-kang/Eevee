@@ -13,7 +13,8 @@ import {
   type HarnessSettings,
   UsageDoc,
 } from "@earendil-works/pi-durable";
-import { CompactionUsageDoc, DailyUsageDoc, projectDailyUsage } from "../src/index.ts";
+import { CompactionUsageDoc, DailyUsageDoc } from "../src/docs.ts";
+import { projectDailyUsage } from "../src/usage.ts";
 import {
   compactTicketWorker,
   conversationEntries,

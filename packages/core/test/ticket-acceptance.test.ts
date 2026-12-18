@@ -5,8 +5,9 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { applyProjectChange, type ProjectChange, type UpdateTicketRequest } from "@eevee/protocol";
-import { appendEvents, TicketResultsDoc } from "../src/index.ts";
+import { appendEvents } from "../src/events.ts";
 import { routerOpening } from "../src/router-opening.ts";
+import { TicketResultsDoc } from "../src/ticket-results.ts";
 import {
   fauxResponses,
   isProjectQuiet,
