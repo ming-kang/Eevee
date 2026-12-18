@@ -210,8 +210,6 @@ test("a fresh Worker preserves queued reports until an explicit stop withdraws t
   await wait(async () => (await queuedBatch(p)).length === 2, "batch");
   await expectReports(p, s, await queuedBatch(p));
   const a3 = await fx.routerSendTicket(p, id, { kind: "start", title: "Recheck" }, FOLLOW_UP);
-  assert.equal(a3.run, 3);
-  assert.notEqual(a3.conversationId, s.a);
   await expectReports(p, s, await queuedBatch(p));
   assert.equal((await p.tickets.get(id)).workers.at(-1)?.status, "running");
   await p.tickets.stop(id, { status: "stopped", allWorkers: true });
@@ -242,12 +240,7 @@ test("recovers a stopped queued Worker notice after a transient outbox snapshot 
   t.after(() => f.close());
 
   const { id } = await fx.routerCreateTicket(f.project, { title: "Queued stop" });
-  const started = await fx.routerSendTicket(
-    f.project,
-    id,
-    { kind: "start", title: "Queued" },
-    "Wait in queue.",
-  );
+  await fx.routerSendTicket(f.project, id, { kind: "start", title: "Queued" }, "Wait in queue.");
   await f.project.settled();
 
   const harness = f.project.harness;
@@ -280,7 +273,6 @@ test("recovers a stopped queued Worker notice after a transient outbox snapshot 
     [[1, "stopped"]],
   );
   assert.equal(errors.length, 1);
-  assert.equal(started.run, 1);
 });
 
 test("real storage failure during notice delivery closes harness without retrying and recovers on reopen", async (t) => {

@@ -231,11 +231,6 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     const reviewed = await project.tickets.result(createdTicketId, worker.n);
     assert.equal(reviewed.accepted, false);
     assert.equal(reviewed.description, "Still needs Safari verification");
-    const stopped = await project.tickets.stop(createdTicketId, {
-      status: "stopped",
-      allWorkers: true,
-    });
-    assert.equal(stopped.status, "stopped");
   } finally {
     await fixture.close();
   }

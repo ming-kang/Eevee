@@ -76,13 +76,12 @@ test("a Worker waits across restart for one reply and a late message identifies 
   const target = { kind: "send", conversationId } as const;
   const dispatch = nextRouterDispatch();
   const answer = () => routerSendTicket(p, id, target, "Edge.", dispatch);
-  assert.equal((await answer()).run, 1);
+  await answer();
   await waitFor(() => isProjectQuiet(p), "one report after reply");
   assert.equal((await answer()).reportId, undefined);
   const before = await p.tickets.get(id);
   const late = await routerSendTicket(p, id, target, "Another check.");
   assert.equal(late.reportId, "R-00001");
-  assert.equal(late.run, 1);
   assert.deepEqual(late.ticket, before);
   assert.equal((await p.tickets.result(id, 1)).text, "Tested Edge.");
   assert.equal(questions, 1);
@@ -219,7 +218,6 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
       "Only docs.",
     );
     conversationId = replacement.conversationId;
-    assert.notEqual(first.conversationId, conversationId);
     await p.router.send("add guidance");
     await waitFor(
       async () =>

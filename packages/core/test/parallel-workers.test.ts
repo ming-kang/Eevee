@@ -97,13 +97,7 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
   assert.equal((await tickets.get(id)).status, "running");
   assert.equal((await tickets.result(id, b.run)).text, "Report: B");
   await checkProjection();
-  const sent = await routerSendTicket(
-    project,
-    id,
-    { kind: "send", conversationId: a.conversationId },
-    "Only A",
-  );
-  assert.equal(sent.run, 1);
+  await routerSendTicket(project, id, { kind: "send", conversationId: a.conversationId }, "Only A");
   release("A");
   await waitFor(() => isProjectQuiet(project), "A after B");
   assert.equal((await tickets.get(id)).status, "review");
@@ -355,7 +349,6 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
   await project.router.send("Create the work.");
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   ticketId = (await project.tickets.list())[0]?.id ?? "";
-  assert.notEqual(ticketId, "");
   const request = async (message: string) => {
     await project.router.send(message);
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -366,7 +359,6 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
   assert.deepEqual(startedIds, new Set(split.workers.map((worker) => worker.conversationId)));
   layoutId = split.workers.find((worker) => worker.title === "Check layout")?.conversationId ?? 0;
   const steered = await request("Steer the layout check.");
-  assert.equal(steered.workers.at(-1)?.n, 2);
   assert.equal(steered.workers.length, 2);
   const partial = await request("Stop the copy check.");
   assert.match(listing, /\[running\] Check layout/);

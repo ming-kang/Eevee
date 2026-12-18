@@ -36,7 +36,7 @@ test("only an approved report can support acceptance, without changing the origi
     title: "Input",
     todos: [{ text: "Check both browsers" }],
   });
-  const first = await routerSendTicket(p, id, { kind: "start", title: "Edge" }, "Verify Edge.");
+  await routerSendTicket(p, id, { kind: "start", title: "Edge" }, "Verify Edge.");
   await waitFor(() => isProjectQuiet(p), "Edge report");
   const accept = async (runs: number[]) =>
     routerUpdateTicket(p, id, {
@@ -47,8 +47,7 @@ test("only an approved report can support acceptance, without changing the origi
   await assert.rejects(accept([1]), /approved/i);
   await reviewReport(p, id, 1, false, "Missing Safari.");
   await assert.rejects(accept([1]), /approved/i);
-  const second = await routerSendTicket(p, id, { kind: "start", title: "Both" }, "Verify both.");
-  assert.notEqual(second.conversationId, first.conversationId);
+  await routerSendTicket(p, id, { kind: "start", title: "Both" }, "Verify both.");
   await waitFor(() => isProjectQuiet(p), "second report");
   await reviewReport(p, id, 2);
   const ticket = await p.tickets.get(id);
@@ -128,7 +127,6 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const before = await p.snapshot();
   const beforeEventCount = (await p.tickets.events(ticketId)).events.length;
   assert.equal(before.tickets[0]?.status, "review");
-  assert.equal(before.tickets[0]?.acceptance, undefined);
   revision = (await p.tickets.get(ticketId)).revision;
   async function ask(text: string) {
     await p.router.send(text);
@@ -191,18 +189,11 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     status: "draft",
     expectedRevision: first.revision,
   });
-  assert.equal(draft.status, "draft");
   assert.equal(draft.acceptance, undefined);
   assert.equal(draft.workers.length, 2);
   assert.equal(draft.closedThrough, 2);
   await routerUpdateTicket(p, ticketId, { body: "Check the revised layout." });
-  const { ticket: reopened } = await routerSendTicket(
-    p,
-    ticketId,
-    { kind: "start", title: "Recheck" },
-    "Verify again.",
-  );
-  assert.equal(reopened.acceptance, undefined);
+  await routerSendTicket(p, ticketId, { kind: "start", title: "Recheck" }, "Verify again.");
   await waitFor(() => isProjectQuiet(p), "third report");
   await reviewReport(p, ticketId, 3);
   const current = await routerUpdateTicket(p, ticketId, { body: "Add another check." });

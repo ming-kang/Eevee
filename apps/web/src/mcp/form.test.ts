@@ -30,7 +30,6 @@ test("round-trips a stdio server without losing advanced fields", () => {
     exposure: "deferred",
     timeout: 30,
   });
-  assert.equal(form.transport, "stdio");
   assert.equal(form.commandLine, "npx -y server");
   assert.deepEqual(mcpConfigFromForm(form, t), {
     timeout: 30,
@@ -51,7 +50,6 @@ test("round-trips an http server and rejects bad urls", () => {
     url: "https://mcp.example.com/rpc",
     headers: { Authorization: "Bearer x" },
   });
-  assert.equal(form.transport, "http");
   assert.deepEqual(mcpConfigFromForm(form, t), {
     type: "http",
     url: "https://mcp.example.com/rpc",

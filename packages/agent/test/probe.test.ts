@@ -272,7 +272,7 @@ test("builtin diffs omit cost tiers and block cross-API protocol fields", () => 
   );
 });
 
-function smokeModels(secret = "smoke-secret"): {
+function smokeModels(): {
   readonly models: Models;
   readonly options: { current?: ModelsSimpleStreamOptions };
 } {
@@ -301,7 +301,7 @@ function smokeModels(secret = "smoke-secret"): {
   };
   const models = {
     getModel: () => selected,
-    getAuth: () => ({ auth: { apiKey: secret }, source: "test" }),
+    getAuth: () => ({ auth: { apiKey: "smoke-secret" }, source: "test" }),
     streamSimple: (_model: Model<Api>, _context: unknown, options?: ModelsSimpleStreamOptions) => {
       current.current = options;
       const stream = createAssistantMessageEventStream();

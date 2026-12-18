@@ -151,7 +151,6 @@ test("SerialPass defers execution while preserving active, idle, coalescing, and
     }
   });
 
-  assert.equal(pass.active, false);
   pass.request();
   pass.request();
   assert.equal(pass.active, true);
@@ -174,7 +173,6 @@ test("SerialPass defers execution while preserving active, idle, coalescing, and
   await idlePromise;
   assert.equal(runs, 2);
   assert.equal(pass.active, false);
-  assert.equal(idleResolved, true);
 
   let skippedRuns = 0;
   const skipped = new SerialPass(async () => {

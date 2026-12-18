@@ -65,8 +65,6 @@ async function assertPhaseParity(tracker: PhaseTracker, ticketId: string) {
   const projected = applied.reduce(applyProjectChange, tracker.initial);
   const snapshotTicket = snapshot.tickets.find((ticket) => ticket.id === ticketId);
   const projectedTicket = projected.tickets.find((ticket) => ticket.id === ticketId);
-  assert.deepEqual(projectedTicket?.workerProgress, snapshotTicket?.workerProgress);
-  assert.equal(projectedTicket?.status, snapshotTicket?.status);
   assert.deepEqual(projectedTicket, snapshotTicket);
   return { projectedTicket, snapshotTicket };
 }
