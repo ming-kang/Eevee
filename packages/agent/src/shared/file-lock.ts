@@ -1,78 +1,74 @@
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { errorCode } from "./guards.ts";
+import { errorCode, isEnoent, isProcessAlive } from "./guards.ts";
 
 const RETRY_DELAY_MS = 25;
 const MAX_WAIT_MS = 10_000;
-const STALE_LOCK_MS = 30_000;
+const inProcessQueues = new Map<string, Promise<void>>();
 
-const inProcessQueues = new Map<string, Promise<unknown>>();
-
-function isRetryableLockError(error: unknown): boolean {
+function isContention(error: unknown): boolean {
   const code = errorCode(error);
-  if (code === "EEXIST") return true;
-  // Windows may keep a freshly removed lock directory delete-pending briefly.
-  if (code === "EPERM" && process.platform === "win32") return true;
-  return false;
+  return (
+    code === "EEXIST" || code === "ENOTEMPTY" || (code === "EPERM" && process.platform === "win32")
+  );
 }
 
-async function acquireLockDir(lockPath: string, signal?: AbortSignal): Promise<void> {
+async function releaseLock(path: string, owner: string) {
+  // A competing reaper may have already removed this exact marker and installed another.
+  await rmdir(join(path, owner));
+  await rmdir(path);
+}
+
+async function reapAbandonedLock(path: string) {
+  try {
+    const owners = await readdir(path);
+    if (!owners.length) return await rmdir(path);
+    const owner = owners[0];
+    if (!owner || owners.length !== 1) return;
+    const pid = Number(/^(\d+)-[\da-f-]{36}$/.exec(owner)?.[1]);
+    if (pid > 0 && pid <= 0x7fffffff && !isProcessAlive(pid)) await releaseLock(path, owner);
+  } catch (error) {
+    if (!isEnoent(error) && !isContention(error)) throw error;
+  }
+}
+
+async function acquireLockDir(lockPath: string, signal?: AbortSignal) {
   const deadline = Date.now() + MAX_WAIT_MS;
-  await mkdir(dirname(lockPath), { recursive: true });
-
-  while (true) {
-    signal?.throwIfAborted();
-    try {
-      await mkdir(lockPath);
-      return;
-    } catch (error) {
-      if (!isRetryableLockError(error)) throw error;
+  const owner = `${process.pid}-${randomUUID()}`;
+  const candidate = `${lockPath}.${owner}`;
+  // Publish the directory and its owner together: rename cannot replace a nonempty directory.
+  await mkdir(join(candidate, owner), { recursive: true, mode: 0o700 });
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
       try {
-        const info = await stat(lockPath);
-        if (Date.now() - info.mtimeMs > STALE_LOCK_MS) {
-          await rm(lockPath, { recursive: true, force: true });
-          continue;
-        }
-      } catch {
-        continue;
+        await rename(candidate, lockPath);
+        return owner;
+      } catch (error) {
+        if (!isContention(error)) throw error;
       }
-      if (Date.now() >= deadline) {
-        throw new Error(`Timed out waiting for file lock: ${lockPath}`);
-      }
-      await delay(RETRY_DELAY_MS, undefined, { signal });
+      if (Date.now() >= deadline) throw new Error(`Timed out waiting for file lock: ${lockPath}`);
+      await reapAbandonedLock(lockPath);
+      await waitForPrevious(delay(RETRY_DELAY_MS), signal);
     }
+  } catch (error) {
+    await rm(candidate, { recursive: true, force: true });
+    throw error;
   }
 }
 
-async function waitForPrevious(previous: Promise<unknown>, signal?: AbortSignal): Promise<void> {
-  if (signal === undefined) {
-    await previous;
-    return;
-  }
+function waitForPrevious(previous: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return previous;
   signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      reject(signal.reason);
-    };
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
-    previous.then(
-      () => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener("abort", onAbort);
-        resolve();
-      },
-      () => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener("abort", onAbort);
-        resolve();
-      },
-    );
+    void previous.then(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    });
   });
 }
 
@@ -90,11 +86,11 @@ export async function withFileLock<T>(
 
   try {
     await waitForPrevious(previous, signal);
-    await acquireLockDir(lockPath, signal);
+    const owner = await acquireLockDir(lockPath, signal);
     try {
       return await fn();
     } finally {
-      await rm(lockPath, { recursive: true, force: true }).catch(() => {});
+      await releaseLock(lockPath, owner).catch(() => {});
     }
   } finally {
     releaseQueue();

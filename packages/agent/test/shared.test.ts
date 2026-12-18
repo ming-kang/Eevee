@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -254,6 +255,30 @@ test("writeFileAtomic and withFileLock write, serialize, break stale locks, and 
     await Promise.all([holder, third]);
     assert.deepEqual(events, ["first:start", "first:end", "third:start", "third:end"]);
     await assert.rejects(stat(`${abortFile}.lock`));
+  });
+});
+
+test("withFileLock does not steal a live process's lock based on its age", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "active.txt");
+    const module = new URL("../src/shared/file-lock.ts", import.meta.url);
+    await withFileLock(file, async () => {
+      const past = new Date(Date.now() - 60_000);
+      await utimes(`${file}.lock`, past, past);
+      const child = spawnSync(process.execPath, ["--input-type=module", "-"], {
+        encoding: "utf8",
+        timeout: 5000,
+        input: `
+          import assert from "node:assert/strict";
+          import { withFileLock } from ${JSON.stringify(module.href)};
+          await assert.rejects(
+            withFileLock(${JSON.stringify(file)}, async () => {}, AbortSignal.timeout(200)),
+            { name: "TimeoutError" },
+          );
+        `,
+      });
+      assert.equal(child.status, 0, child.error?.message ?? child.stderr);
+    });
   });
 });
 

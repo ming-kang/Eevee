@@ -16,6 +16,16 @@ export function errorCode(error: unknown): string | undefined {
     : undefined;
 }
 
+export function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "ESRCH") return false;
+    throw error;
+  }
+}
+
 export function isEnoent(error: unknown): boolean {
   return errorCode(error) === "ENOENT";
 }

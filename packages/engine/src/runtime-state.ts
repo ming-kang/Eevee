@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { errorCode, isEnoent } from "@eevee/agent";
+import { errorCode, isEnoent, isProcessAlive } from "@eevee/agent";
 import type { DataDirLayout } from "./data-dir.ts";
 import { readPidStateFile, removePidStateFile, writePidStateFile } from "./state-file.ts";
 
@@ -32,16 +32,6 @@ export function writeEngineState(file: string, state: EngineRuntimeState): Promi
 
 export function removeEngineState(file: string): Promise<void> {
   return removePidStateFile(file, isEngineState, process.pid);
-}
-
-export function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (errorCode(error) === "ESRCH") return false;
-    throw error;
-  }
 }
 
 export async function readEnginePid(file: string): Promise<number | undefined> {

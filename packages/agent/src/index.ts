@@ -57,7 +57,7 @@ export {
   withFileLock,
   writeFileAtomic,
 } from "./shared/file-lock.ts";
-export { errorCode, errorMessage, isEnoent, isRecord } from "./shared/guards.ts";
+export { errorCode, errorMessage, isEnoent, isProcessAlive, isRecord } from "./shared/guards.ts";
 export {
   createIgnoreRule,
   type IgnoreRule,
