@@ -63,7 +63,46 @@ type OpenProject = {
   readonly handle: ProjectHandle;
   readonly config: EngineProjectConfigSource;
   readonly mcp: ProjectMcpBinding;
+  readonly activity: ActivityWriter;
 };
+
+class ActivityWriter {
+  readonly #save: (summary: ProjectActivitySummary) => void;
+  readonly #report: (error: unknown) => void;
+  #pending?: ProjectActivitySummary;
+  #timer?: ReturnType<typeof setTimeout>;
+  #delay = 100;
+
+  constructor(save: (summary: ProjectActivitySummary) => void, report: (error: unknown) => void) {
+    this.#save = save;
+    this.#report = report;
+  }
+
+  update(state: ProjectState): void {
+    this.#pending = deriveProjectActivitySummary(state);
+    if (!this.#timer) this.#flush();
+  }
+
+  stop(): void {
+    clearTimeout(this.#timer);
+    this.#pending = undefined;
+  }
+
+  #flush(): void {
+    this.#timer = undefined;
+    if (!this.#pending) return;
+    try {
+      this.#save(this.#pending);
+      this.#pending = undefined;
+      this.#delay = 100;
+    } catch (error) {
+      this.#timer = setTimeout(() => this.#flush(), this.#delay);
+      this.#timer.unref?.();
+      this.#delay = Math.min(30_000, this.#delay * 2);
+      this.#report(error);
+    }
+  }
+}
 
 class ProjectSlot {
   open: OpenProject | undefined;
@@ -96,13 +135,14 @@ export class ProjectPool {
   readonly #assertReady: AssertReadyFn;
   readonly #idleMs: number;
   readonly #slots = new Map<string, ProjectSlot>();
-  readonly #frames = new EventHub();
+  readonly #frames: EventHub;
   readonly #activityListeners = new Set<(event: ProjectActivityEvent) => void>();
   readonly #idleSweep: ReturnType<typeof setInterval> | undefined;
   #closed = false;
 
   constructor(deps: ProjectPoolDeps) {
     this.#deps = deps;
+    this.#frames = new EventHub((id, error) => this.#report(id, error));
     this.#assertReady = createProjectAssertReady({
       models: deps.models,
       knobs: deps.knobs,
@@ -259,15 +299,15 @@ export class ProjectPool {
     };
   }
 
-  #recordActivity(projectId: string, state: ProjectState): void {
-    const slot = this.#slots.get(projectId);
-    if (slot?.open === undefined) return;
-    slot.usedAt = Date.now();
-    this.#saveActivity(state, true);
+  #report(projectId: string, error: unknown): void {
+    try {
+      (this.#deps.onPumpError ?? console.error)(projectId, error);
+    } catch (reportError) {
+      console.error(reportError);
+    }
   }
 
-  #saveActivity(state: ProjectState, needsRecovery: boolean): void {
-    const summary = deriveProjectActivitySummary(state);
+  #saveActivity(summary: ProjectActivitySummary, needsRecovery: boolean): void {
     if (this.#deps.store.saveProjectActivity(summary, needsRecovery)) {
       notify(this.#activityListeners, { type: "summary", projectId: summary.projectId, summary });
     }
@@ -300,9 +340,14 @@ export class ProjectPool {
     if (slot.open !== undefined) return slot.open;
     const open = await this.#openNow(this.#requireProject(projectId));
     slot.open = open;
-    this.#frames.attach(projectId, open.handle, (state) => this.#recordActivity(projectId, state));
+    this.#frames.attach(projectId, open.handle, (state) => {
+      if (slot.open !== open || slot.deleting) return;
+      slot.usedAt = Date.now();
+      open.activity.update(state);
+    });
     open.handle.harness.subscribeClose(() => {
       if (slot.open !== open) return;
+      open.activity.stop();
       slot.open = undefined;
       void this.#run(projectId, slot, async () => {
         this.#frames.detach(projectId, "reset");
@@ -344,6 +389,7 @@ export class ProjectPool {
   async #close(projectId: string, slot: ProjectSlot): Promise<void> {
     const open = slot.open;
     if (open === undefined) return;
+    open.activity.stop();
     slot.open = undefined;
     this.#frames.detach(projectId);
     if (slot.deleting) {
@@ -359,7 +405,11 @@ export class ProjectPool {
       clean = await this.#dispose(open);
     } finally {
       if (state !== undefined) {
-        this.#saveActivity(state, dirty || !clean);
+        try {
+          this.#saveActivity(deriveProjectActivitySummary(state), dirty || !clean);
+        } catch (error) {
+          this.#report(projectId, error);
+        }
       }
     }
   }
@@ -420,6 +470,10 @@ export class ProjectPool {
         handle,
         config,
         mcp: mcpBinding,
+        activity: new ActivityWriter(
+          (summary) => this.#saveActivity(summary, true),
+          (error) => this.#report(project.id, error),
+        ),
       };
     } catch (error) {
       config.close();

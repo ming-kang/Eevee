@@ -4,13 +4,14 @@ import type { ProjectEventListener } from "@eevee/core";
 import type { ProjectChange, ProjectState } from "@eevee/protocol";
 import { EventHub } from "../src/event-hub.ts";
 
-test("late initial reads and detached sessions never overwrite a committed view", async () => {
-  const hub = new EventHub();
-  const applied: number[] = [];
-  const initial: ProjectState = {
+function makeState(
+  seq: number,
+  activity: ProjectState["router"]["activity"] = "idle",
+): ProjectState {
+  return {
     projectId: "p",
-    seq: 0,
-    router: { activity: "idle" },
+    seq,
+    router: { activity },
     counts: {
       runningTickets: 0,
       totalTickets: 0,
@@ -22,6 +23,31 @@ test("late initial reads and detached sessions never overwrite a committed view"
     tickets: [],
     questions: [],
   };
+}
+
+function makeChange(
+  previousSeq: number,
+  seq: number,
+  activity: ProjectState["router"]["activity"] = "running",
+): ProjectChange {
+  return {
+    previousSeq,
+    seq,
+    router: { activity },
+    tickets: [],
+    removedTicketIds: [],
+    today: [],
+    questions: [],
+    timelines: [],
+    results: [],
+    routerTasks: false,
+  };
+}
+
+test("late initial reads and detached sessions never overwrite a committed view", async () => {
+  const hub = new EventHub();
+  const applied: number[] = [];
+  const initial = makeState(0);
   const gate = Promise.withResolvers<ProjectState>();
   let listener: ProjectEventListener | undefined;
   hub.attach(
@@ -37,19 +63,8 @@ test("late initial reads and detached sessions never overwrite a committed view"
   );
   const frames: string[] = [];
   hub.subscribeProject("p", (frame) => frames.push(frame.type));
-  const patch: ProjectChange = {
-    previousSeq: 0,
-    seq: 1,
-    router: { activity: "running" },
-    tickets: [],
-    removedTicketIds: [],
-    today: [],
-    questions: [],
-    timelines: [],
-    results: [],
-    routerTasks: false,
-  };
-  const next: ProjectState = { ...initial, seq: 1, router: { activity: "running" } };
+  const patch = makeChange(0, 1);
+  const next = makeState(1, "running");
   assert.ok(listener);
   listener.change?.(patch, next);
   gate.resolve(initial);
@@ -58,5 +73,62 @@ test("late initial reads and detached sessions never overwrite a committed view"
   listener.change?.(patch, { ...next, seq: 2 });
   assert.deepEqual(applied, [1]);
   assert.deepEqual(frames, ["change", "reset"]);
+  hub.close();
+});
+
+test("a failed activity projection never detaches the subscription or drops a change", async () => {
+  const errors: unknown[] = [];
+  const hub = new EventHub((_, error) => errors.push(error));
+  const initial = Promise.resolve(makeState(0));
+  const frames: string[] = [];
+  let listener: ProjectEventListener | undefined;
+  hub.attach(
+    "p",
+    {
+      snapshot: () => initial,
+      subscribeEvents: (l) => {
+        listener = l;
+        return () => {
+          listener = undefined;
+        };
+      },
+    },
+    (state) => {
+      throw new Error(`cannot save ${state.seq}`);
+    },
+  );
+  hub.subscribeProject("p", (frame) => frames.push(frame.type));
+  await initial;
+  assert.ok(listener);
+  listener.change?.(makeChange(0, 1), makeState(1));
+  listener.change?.(makeChange(1, 2), makeState(2));
+  assert.deepEqual(frames, ["change", "change"]);
+  assert.deepEqual(errors.map(String), [
+    "Error: cannot save 0",
+    "Error: cannot save 1",
+    "Error: cannot save 2",
+  ]);
+  hub.close();
+});
+
+test("a failed initial read still resets the stream", async () => {
+  const errors: unknown[] = [];
+  const hub = new EventHub((_, error) => errors.push(error));
+  const initial = Promise.withResolvers<ProjectState>();
+  const frames: string[] = [];
+  hub.attach(
+    "p",
+    {
+      snapshot: () => initial.promise,
+      subscribeEvents: () => () => {},
+    },
+    () => assert.fail("no state available"),
+  );
+  hub.subscribeProject("p", (frame) => frames.push(frame.type));
+  const failure = new Error("snapshot read failed");
+  initial.reject(failure);
+  await initial.promise.catch(() => undefined);
+  assert.deepEqual(frames, ["reset"]);
+  assert.deepEqual(errors, [failure]);
   hub.close();
 });

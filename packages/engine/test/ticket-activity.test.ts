@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -39,6 +40,12 @@ async function openSummaryStream(client: EeveeClient, projectId: string) {
     }
   })();
   return {
+    async expectPending(count: number) {
+      await waitFor(
+        () => latest?.pendingQuestionCount === count,
+        `summary: ${count} pending questions`,
+      );
+    },
     async expect(running: number) {
       await waitFor(() => latest?.runningTicketCount === running, `summary: ${running} running`);
       const state = deriveProjectActivitySummary(await client.getProjectState(projectId));
@@ -262,4 +269,52 @@ test("project summary stream propagates visible Router replies and ticket mentio
       { dir, responseFactory },
     );
   });
+});
+
+test("failed activity writes never interrupt SSE and retry the latest summary without more events", async () => {
+  const errors: unknown[] = [];
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const { id } = await engine.projects.create({ workspaces: [dir] });
+      const project = await engine.openProject(id);
+      const summaries = await openSummaryStream(client, id);
+      const stream = client
+        .streamProjectEvents(id, { signal: AbortSignal.timeout(10_000) })
+        [Symbol.asyncIterator]();
+      using db = new DatabaseSync(engine.layout.engineDb);
+      try {
+        const first = (await stream.next()).value;
+        assert.ok(first?.type === "snapshot");
+        await summaries.expectPending(0);
+        assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
+        db.exec(
+          "CREATE TRIGGER reject_activity BEFORE UPDATE OF activity_json ON projects BEGIN SELECT RAISE(ABORT, 'activity write rejected'); END",
+        );
+        for (const n of [1, 2]) {
+          await project.questions.create({ items: [{ question: `Question ${n}?` }] });
+          const frame = (await stream.next()).value;
+          assert.ok(frame?.type === "change");
+          assert.equal(frame.change.previousSeq, first.seq + n - 1);
+          assert.equal(frame.change.seq, first.seq + n);
+        }
+        assert.equal((await client.getProjectState(id)).counts.pendingQuestions, 2);
+        assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 0);
+        assert.match(String(errors[0]), /activity write rejected/);
+        db.exec("DROP TRIGGER reject_activity");
+        await summaries.expectPending(2);
+        assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 2);
+        const row = db
+          .prepare(
+            "SELECT json_extract(activity_json, '$.pendingQuestionCount') AS n FROM projects WHERE id = ?",
+          )
+          .get(id);
+        assert.equal(row?.n, 2);
+      } finally {
+        db.exec("DROP TRIGGER IF EXISTS reject_activity");
+        await stream.return?.(undefined);
+        await summaries.close();
+      }
+    },
+    { userHomeDir: null, onPumpError: (_, error) => errors.push(error) },
+  );
 });

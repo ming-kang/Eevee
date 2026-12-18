@@ -253,6 +253,35 @@ test("idle projects release their runtime and MCP while leases keep them open", 
   assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 1);
 });
 
+test("failed final activity write leaves recovery armed until the next clean close", async (t) => {
+  const errors: unknown[] = [];
+  const { engine, id } = await openIdleEngine(t, { onPumpError: (_, error) => errors.push(error) });
+  const lease = await engine.acquireProject(id);
+  using db = new DatabaseSync(engine.layout.engineDb);
+  db.exec(
+    "CREATE TRIGGER reject_activity BEFORE UPDATE OF activity_json ON projects BEGIN SELECT RAISE(ABORT, 'activity unavailable'); END",
+  );
+  await lease.handle.questions.create({ items: [{ question: "Recover?" }] });
+  await lease.handle.settled();
+  assert.match(String(errors[0]), /activity unavailable/);
+  lease.release();
+  await waitFor(
+    () => !engine.isProjectOpen(id) && errors.length >= 2,
+    "failed final activity write",
+  );
+  assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
+  db.exec("DROP TRIGGER reject_activity");
+  const next = await engine.acquireProject(id);
+  assert.notEqual(lease.handle, next.handle);
+  await next.handle.questions.create({ items: [{ question: "Next?" }] });
+  next.release();
+  await waitFor(
+    () => !engine.isProjectOpen(id) && engine.store.listRecoveryProjectIds().length === 0,
+    "clean close",
+  );
+  assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 2);
+});
+
 test("a lease taken while eviction is deciding keeps the same runtime open", async (t) => {
   const { engine, id } = await openIdleEngine(t);
   const handle = await engine.openProject(id);

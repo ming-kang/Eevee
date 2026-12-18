@@ -29,7 +29,12 @@ export function notify<T>(listeners: Set<(item: T) => void>, item: T): void {
 
 export class EventHub {
   readonly #channels = new Map<string, Channel>();
+  readonly #onError: (projectId: string, error: unknown) => void;
   #closed = false;
+
+  constructor(onError: (projectId: string, error: unknown) => void = console.error) {
+    this.#onError = onError;
+  }
 
   attach(
     projectId: string,
@@ -39,25 +44,25 @@ export class EventHub {
     if (this.#closed || this.#channels.has(projectId)) return;
     const listeners = new Set<FrameListener>();
     let seq = -1;
-    const apply = (state: ProjectState) => {
-      if (this.#channels.get(projectId) !== channel || state.seq <= seq) return false;
+    const apply = (state: ProjectState, change?: ProjectChange) => {
+      if (this.#channels.get(projectId) !== channel || state.seq <= seq) return;
       seq = state.seq;
-      onState(state);
-      return true;
+      if (change) notify(listeners, { type: "change", change });
+      if (this.#channels.get(projectId) !== channel || seq !== state.seq) return;
+      try {
+        onState(state);
+      } catch (error) {
+        this.#onError(projectId, error);
+      }
     };
-    const stop = source.subscribeEvents({
-      change: (change, state) => {
-        if (apply(state)) notify(listeners, { type: "change", change });
-      },
-    });
+    const stop = source.subscribeEvents({ change: (change, state) => apply(state, change) });
     const channel = { stop, listeners };
     this.#channels.set(projectId, channel);
-    void source
-      .snapshot()
-      .then(apply)
-      .catch(() => {
-        if (this.#channels.get(projectId) === channel) this.detach(projectId, "reset");
-      });
+    void source.snapshot().then(apply, (error) => {
+      if (this.#channels.get(projectId) !== channel) return;
+      this.detach(projectId, "reset");
+      this.#onError(projectId, error);
+    });
   }
 
   detach(projectId: string, reason?: "removed" | "reset"): void {
