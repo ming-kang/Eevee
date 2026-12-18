@@ -163,11 +163,11 @@ test("models.json and .bak enforce 0o600 permissions on POSIX and writeModelsJso
 
     const file2 = join(dir, "imported-models.json");
     await writeFile(file2, '{"providers":{}}', { mode: 0o644 });
-    await writeModelsJsonFile(file2, {
+    await writeModelsJsonFile(file2, () => ({
       providers: {
         imported: { ...localProvider, apiKey: "imported-secret", models: [{ id: "m2" }] },
       },
-    });
+    }));
     assert.equal(
       (await readModelsJsonDocument(file2)).config.providers.imported?.apiKey,
       "imported-secret",
@@ -176,13 +176,14 @@ test("models.json and .bak enforce 0o600 permissions on POSIX and writeModelsJso
   });
 });
 
-test("writeModelsJsonFile validates and composes once, returning the prepared config without writing invalid files", async () => {
+test("writeModelsJsonFile builds from the current file, returns the prepared config, and never writes invalid files", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
     const original = '{"providers":{}}\n';
     await writeFile(file, original);
-    const prepared = await writeModelsJsonFile(file, {
-      providers: { imported: { ...localProvider, models: [{ id: "m1" }] } },
+    const prepared = await writeModelsJsonFile(file, (current) => {
+      assert.deepEqual(current, { providers: {} });
+      return { providers: { imported: { ...localProvider, models: [{ id: "m1" }] } } };
     });
     assert.deepEqual(prepared.config, {
       providers: { imported: { ...localProvider, models: [{ id: "m1" }] } },
@@ -196,12 +197,7 @@ test("writeModelsJsonFile validates and composes once, returning the prepared co
 
     const written = await readFile(file, "utf8");
     await assert.rejects(
-      writeModelsJsonFile(file, { providers: {} }, { expectedText: original }),
-      /changed/,
-    );
-    assert.equal(await readFile(file, "utf8"), written);
-    await assert.rejects(
-      writeModelsJsonFile(file, {
+      writeModelsJsonFile(file, () => ({
         providers: {
           broken: {
             baseUrl: "http://localhost:1/v1",
@@ -209,7 +205,7 @@ test("writeModelsJsonFile validates and composes once, returning the prepared co
             models: [{ id: "x" }],
           },
         },
-      }),
+      })),
       ModelsConfigError,
     );
     assert.equal(await readFile(file, "utf8"), written);

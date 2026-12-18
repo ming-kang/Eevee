@@ -793,7 +793,7 @@ test("getProviderDetail only inspects the requested provider without scanning un
   assert.deepEqual(checkAuthCalls, ["target-p"]);
 });
 
-test("global mutation queue serializes provider, model profile, and global skills writes after importConfig rollback", async () => {
+test("provider, model profile, and global skills writes wait behind an in-flight importConfig", async () => {
   await withTestEngine(
     async ({ engine, dir, home }) => {
       await engine.settings.putModelProfiles({
@@ -876,17 +876,16 @@ test("global mutation queue serializes provider, model profile, and global skill
         putSkillsPromise,
       ]);
       assert.equal(createdProvider.provider.id, "concurrent-p");
-      assert.equal(engine.models().getProvider("imported"), undefined);
-      assert.ok(engine.models().getModel("concurrent-p", "conc-1") !== undefined);
       const diskModels = JSON.parse(await readFile(join(home, "models.json"), "utf8")) as {
         providers: Record<string, unknown>;
       };
-      assert.equal(Object.hasOwn(diskModels.providers, "imported"), false);
-      assert.equal(Object.hasOwn(diskModels.providers, "concurrent-p"), true);
-      assert.deepEqual(engine.settings.get(), {});
-      assert.deepEqual(updatedProfiles, engine.settings.getModelProfiles());
+      assert.deepEqual(Object.keys(diskModels.providers).sort(), ["concurrent-p", "imported"]);
+      assert.ok(engine.models().getModel("imported", "imp-1"));
+      assert.ok(engine.models().getModel("concurrent-p", "conc-1"));
+      assert.deepEqual(engine.settings.get(), { backgroundAfterMs: 9 });
+      assert.deepEqual(engine.settings.getModelProfiles(), updatedProfiles);
+      assert.deepEqual((await engine.skills.list()).globalPolicy, updatedSkills.globalPolicy);
       assert.deepEqual(updatedSkills.globalPolicy, { concurrentSkill: "user" });
-      assert.deepEqual((await engine.skills.list()).globalPolicy, { concurrentSkill: "user" });
     },
     { faux: false, userHomeDir: null },
   );

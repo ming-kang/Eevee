@@ -222,7 +222,6 @@ export async function openEngineContext(
       modelRuntime,
       mutationQueue,
       assertOpen,
-      env: options.env,
       configApplied: () => configApplied(),
     });
 

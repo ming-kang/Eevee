@@ -59,17 +59,10 @@ export function projectMcpEntries(store: EngineStore, projectId: string): McpSer
   ).entries;
 }
 
-export type PrunedProjectMcpOverride = {
-  readonly id: string;
-  readonly previous: Record<string, McpServerEntryInput>;
-  readonly next: Record<string, McpServerEntryInput> | undefined;
-};
-
 export function pruneOrphanProjectMcpOverrides(
   store: EngineStore,
   nextGlobalServers: Readonly<Record<string, unknown>>,
-): PrunedProjectMcpOverride[] {
-  const pruned: PrunedProjectMcpOverride[] = [];
+): void {
   for (const project of store.listProjectMcpEntries()) {
     if (project.servers === undefined) continue;
     let changed = false;
@@ -82,10 +75,10 @@ export function pruneOrphanProjectMcpOverrides(
       nextProjectServers[name] = raw;
     }
     if (changed) {
-      const next = Object.keys(nextProjectServers).length === 0 ? undefined : nextProjectServers;
-      store.setProjectMcpServers(project.id, next ?? null);
-      pruned.push({ id: project.id, previous: project.servers, next });
+      store.setProjectMcpServers(
+        project.id,
+        Object.keys(nextProjectServers).length === 0 ? null : nextProjectServers,
+      );
     }
   }
-  return pruned;
 }

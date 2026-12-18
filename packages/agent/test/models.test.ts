@@ -17,7 +17,6 @@ import {
   type ThinkingLevelConfig,
   upsertProviderConfig,
   withConfigHeaders,
-  writeModelsJsonFile,
 } from "../src/models/index.ts";
 import { withTempDir } from "./harness.ts";
 
@@ -839,14 +838,14 @@ test("ModelRuntime.reload() preserves healthy state transactionally on invalid J
   });
 });
 
-test("ModelRuntime.applyPreparedConfig reuses prepared providers without re-reading models.json and hydrates stored catalogs", async () => {
+test("ModelRuntime.replaceConfig builds from the current file, hydrates stored catalogs, and restores the file when installing fails", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
     await writeFile(file, JSON.stringify({ providers: {} }));
-    const runtime = await ModelRuntime.open({ dir, env: {} });
-    const prepared = await writeModelsJsonFile(
-      file,
-      {
+    const runtime = await ModelRuntime.open({ dir, env: { IMPORT_KEY: "import-secret" } });
+    await runtime.replaceConfig((current) => {
+      assert.deepEqual(current, { providers: {} });
+      return {
         providers: {
           imported: {
             baseUrl: "http://localhost:2/v1",
@@ -855,67 +854,39 @@ test("ModelRuntime.applyPreparedConfig reuses prepared providers without re-read
             models: [{ id: "m2" }],
           },
         },
-      },
-      { env: { IMPORT_KEY: "import-secret" } },
-    );
-    await writeFile(file, '{"providers": {"broken": ');
-    await runtime.applyPreparedConfig(prepared);
-    const importedProvider = runtime.models().getProvider("imported");
-    assert.ok(importedProvider);
-    assert.equal(
-      importedProvider,
-      prepared.providers.find((provider) => provider.id === "imported"),
-    );
+      };
+    });
     assert.deepEqual(Object.keys(runtime.config().providers), ["imported"]);
-    assert.deepEqual(runtime.configDiagnostics(), []);
     assert.equal((await authFor(runtime, "imported", "m2"))?.auth.apiKey, "import-secret");
 
     await runtime.modelsStore.write("radius", {
       models: [modelForStore("radius", "stored-radius")],
       checkedAt: Date.now(),
     });
-    const radiusPrepared = prepareModelsConfig(
-      parseModelsConfig(
-        JSON.stringify({
-          providers: { radius: { oauth: "radius", baseUrl: "https://radius.test" } },
-        }),
-      ),
-      { env: {} },
-    );
-    await runtime.applyPreparedConfig(radiusPrepared);
-    assert.equal(
-      runtime.models().getProvider("radius"),
-      radiusPrepared.providers.find((provider) => provider.id === "radius"),
-    );
+    await runtime.replaceConfig(() => ({
+      providers: { radius: { oauth: "radius", baseUrl: "https://radius.test" } },
+    }));
     assert.ok(runtime.resolveModel({ provider: "radius", modelId: "stored-radius" }));
+    const radiusText = await readFile(file, "utf8");
 
-    const nextPrepared = prepareModelsConfig(
-      parseModelsConfig(
-        JSON.stringify({
-          providers: {
-            p2: {
-              baseUrl: "http://localhost:3/v1",
-              api: "openai-completions",
-              models: [{ id: "m2" }],
-            },
-          },
-        }),
-      ),
-      { env: {} },
-    );
-    const originalHydrate = runtime.hydrateStoredCatalogs.bind(runtime);
     runtime.hydrateStoredCatalogs = async () => {
       throw new Error("simulated hydration failure");
     };
-    await assert.rejects(runtime.applyPreparedConfig(nextPrepared), /simulated hydration failure/);
+    await assert.rejects(
+      runtime.replaceConfig(() => ({
+        providers: {
+          p2: {
+            baseUrl: "http://localhost:3/v1",
+            api: "openai-completions",
+            models: [{ id: "m2" }],
+          },
+        },
+      })),
+      /simulated hydration failure/,
+    );
+    assert.equal(await readFile(file, "utf8"), radiusText);
     assert.ok(runtime.resolveModel({ provider: "radius", modelId: "stored-radius" }));
     assert.equal(runtime.resolveModel({ provider: "p2", modelId: "m2" }), undefined);
-    assert.equal(runtime.config(), radiusPrepared.config);
-    assert.equal(runtime.configDiagnostics(), radiusPrepared.diagnostics);
-    runtime.hydrateStoredCatalogs = originalHydrate;
-    await runtime.applyPreparedConfig(nextPrepared);
-    assert.ok(runtime.resolveModel({ provider: "p2", modelId: "m2" }));
-    assert.equal(runtime.config().providers.radius, undefined);
   });
 });
 

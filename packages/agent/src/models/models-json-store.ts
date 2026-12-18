@@ -249,23 +249,34 @@ export async function mutateModelsJson<T>(
   );
 }
 
+function parseReplaceableConfig(rawText: string | undefined): ModelsConfig | undefined {
+  if (rawText === undefined) return undefined;
+  try {
+    return parseModelsConfig(rawText);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function writeModelsJsonFile(
   filePath: string,
-  config: ModelsConfig,
-  options?: ComposeOptions & { readonly expectedText?: string | undefined },
+  build: (current: ModelsConfig | undefined) => ModelsConfig,
+  options?: ComposeOptions & { apply?: (prepared: PreparedModelsConfig) => Promise<void> },
 ): Promise<PreparedModelsConfig> {
-  return commitModelsJson(filePath, async () => {
-    const prepared = prepareModelsConfig(parseModelsConfigValue(config), options);
-    const existingRawText = await readOptionalRawText(filePath);
-    if (options && "expectedText" in options && options.expectedText !== existingRawText) {
-      throw new Error("models.json changed during import. Retry with the current file.");
-    }
-    return {
-      result: prepared,
-      nextText: `${JSON.stringify(prepared.config, null, 2)}\n`,
-      existingRawText,
-    };
-  });
+  return commitModelsJson(
+    filePath,
+    async () => {
+      const existingRawText = await readOptionalRawText(filePath);
+      const config = build(parseReplaceableConfig(existingRawText));
+      const prepared = prepareModelsConfig(parseModelsConfigValue(config), options);
+      return {
+        result: prepared,
+        nextText: `${JSON.stringify(prepared.config, null, 2)}\n`,
+        existingRawText,
+      };
+    },
+    options?.apply,
+  );
 }
 
 function applyPatch<T extends object>(

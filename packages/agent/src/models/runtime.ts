@@ -25,7 +25,7 @@ import {
   parseModelsConfig,
   parseModelsConfigLenient,
 } from "./model-config.ts";
-import { type ModelsMutation, mutateModelsJson } from "./models-json-store.ts";
+import { type ModelsMutation, mutateModelsJson, writeModelsJsonFile } from "./models-json-store.ts";
 import { FileModelsStore } from "./models-store.ts";
 import { withConfigHeaders } from "./provider-auth.ts";
 import { type PreparedModelsConfig, prepareModelsConfig } from "./provider-composer.ts";
@@ -184,8 +184,13 @@ export class ModelRuntime {
     });
   }
 
-  applyPreparedConfig(prepared: PreparedModelsConfig): Promise<void> {
-    return this.#serialize(() => this.#install(prepared));
+  replaceConfig(build: (current: ModelsConfig | undefined) => ModelsConfig): Promise<void> {
+    return this.#serialize(async () => {
+      await writeModelsJsonFile(join(this.dir, MODELS_FILE), build, {
+        env: this.#env,
+        apply: (prepared) => this.#install(prepared),
+      });
+    });
   }
 
   async #install(

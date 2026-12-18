@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -634,43 +634,23 @@ test("concurrent global MCP mutations serialize cleanly without diverging SQLite
   });
 });
 
-test("importConfig rolls back SQLite KV, pruned project overrides, models.json, and modelRuntime when applying config fails", async () => {
+test("importConfig keeps the imported config when a live project fails to apply it", async () => {
   await withTempDir(async (dir) => {
-    const home = join(dir, "home-with-models");
     const ws = join(dir, "ws");
-    await mkdir(home, { recursive: true });
     await mkdir(ws, { recursive: true });
-    const initialModelsRaw = `${JSON.stringify(
-      {
-        providers: {
-          "orig-p": {
-            baseUrl: "http://127.0.0.1:1/v1",
-            api: "openai-responses",
-            apiKey: "orig-key",
-            models: [{ id: "orig-1", name: "Original Model" }],
-          },
-        },
-      },
-      null,
-      2,
-    )}\n`;
-    await writeFile(join(home, "models.json"), initialModelsRaw, "utf8");
-    const g1Url = "http://127.0.0.1:9999/mcp";
     const servers = new Map([
       ["g1", new FakeMcpServer([mcpTool("t1", "Tool 1")])],
+      ["g2", new FakeMcpServer([mcpTool("t2", "Tool 2")])],
       ["projonly", new FakeMcpServer([mcpTool("tp", "Project Tool")])],
     ]);
     const engine = await Engine.open({
-      dataDir: home,
+      dataDir: join(dir, "home"),
       userHomeDir: null,
       createMcpTransport: transportFactory(servers),
     });
     try {
-      await engine.settings.put({ backgroundAfterMs: 4 });
-      await engine.mcp().putConfig({
-        servers: { g1: { type: "http", url: g1Url, exposure: "direct" } },
-      });
-      const project = await engine.projects.create({ workspaces: [ws], title: "ImportRollback" });
+      await engine.mcp().putConfig({ servers: { g1: { command: "g1-cmd", exposure: "direct" } } });
+      const project = await engine.projects.create({ workspaces: [ws], title: "ImportApply" });
       await engine.mcp(project.id).putConfig({
         servers: {
           g1: { enabled: false },
@@ -679,13 +659,9 @@ test("importConfig rolls back SQLite KV, pruned project overrides, models.json, 
       });
       const handle = await engine.openProject(project.id);
       const originalConfigApplied = handle.configApplied.bind(handle);
-      let failOnce = true;
       handle.configApplied = async () => {
-        if (failOnce) {
-          failOnce = false;
-          throw new Error("simulated import apply failure");
-        }
-        return originalConfigApplied();
+        handle.configApplied = originalConfigApplied;
+        throw new Error("simulated import apply failure");
       };
       await assert.rejects(
         engine.settings.importConfig({
@@ -693,171 +669,30 @@ test("importConfig rolls back SQLite KV, pruned project overrides, models.json, 
           settings: { backgroundAfterMs: 9 },
           modelProfiles: { profiles: [] },
           mcpServers: { g2: { command: "g2-cmd", exposure: "direct" } },
-          modelsConfig: {
-            providers: {
-              imported: {
-                baseUrl: "http://127.0.0.1:2/v1",
-                api: "openai-responses",
-                apiKey: "imp-key",
-                models: [{ id: "imp-1", name: "Imported Model" }],
-              },
-            },
-          },
         }),
         /simulated import apply failure/,
       );
-      assert.deepEqual(readEngineSettings(engine.store), { backgroundAfterMs: 4 });
+      assert.deepEqual(readEngineSettings(engine.store), { backgroundAfterMs: 9 });
       assert.deepEqual(getMcpServersRecord(engine.store), {
-        g1: { type: "http", url: g1Url, exposure: "direct" },
+        g2: { command: "g2-cmd", exposure: "direct" },
       });
       assert.deepEqual(engine.store.getProjectMcpServers(project.id), {
-        g1: { enabled: false },
         projonly: { command: "proj-cmd", exposure: "direct" },
       });
-      assert.equal(await readFile(join(home, "models.json"), "utf8"), initialModelsRaw);
-      assert.ok(engine.modelRuntime.resolveModel({ provider: "orig-p", modelId: "orig-1" }));
-      assert.equal(
-        engine.modelRuntime.resolveModel({ provider: "imported", modelId: "imp-1" }),
-        undefined,
-      );
     } finally {
       await engine.close();
     }
   });
 });
 
-test("failed global importConfig does not lose an overlapping project MCP putConfig", async () => {
-  await withTempDir(async (dir) => {
-    const home = join(dir, "home-overlap");
-    const ws = join(dir, "ws");
-    await mkdir(home, { recursive: true });
-    await mkdir(ws, { recursive: true });
-    const g1Url = "http://127.0.0.1:9999/mcp";
-    const servers = new Map([
-      ["g1", new FakeMcpServer([mcpTool("t1", "Tool 1")])],
-      ["g2", new FakeMcpServer([mcpTool("t2", "Tool 2")])],
-      ["projonly", new FakeMcpServer([mcpTool("tp", "Project Tool")])],
-      ["projnew", new FakeMcpServer([mcpTool("tn", "New Project Tool")])],
-    ]);
-    const engine = await Engine.open({
-      dataDir: home,
-      userHomeDir: null,
-      createMcpTransport: transportFactory(servers),
-    });
-    try {
-      await engine.settings.put({ backgroundAfterMs: 4 });
-      await engine.mcp().putConfig({
-        servers: { g1: { type: "http", url: g1Url, exposure: "direct" } },
-      });
-      const project = await engine.projects.create({ workspaces: [ws], title: "ImportOverlap" });
-      await engine.mcp(project.id).putConfig({
-        servers: {
-          g1: { enabled: false },
-          projonly: { command: "proj-cmd", exposure: "direct" },
-        },
-      });
-      const handle = await engine.openProject(project.id);
-      const applyEntered = Promise.withResolvers<void>();
-      const applyGate = Promise.withResolvers<void>();
-      const originalConfigApplied = handle.configApplied.bind(handle);
-      let failFirst = true;
-      handle.configApplied = async () => {
-        if (failFirst) {
-          failFirst = false;
-          applyEntered.resolve();
-          await applyGate.promise;
-        }
-        return originalConfigApplied();
-      };
-
-      const importPromise = engine.settings.importConfig({
-        version: 1,
-        settings: { backgroundAfterMs: 9 },
-        modelProfiles: { profiles: [] },
-        mcpServers: { g2: { command: "g2-cmd", exposure: "direct" } },
-      });
-      await Promise.race([applyEntered.promise, importPromise]);
-
-      const projectPutPromise = engine.mcp(project.id).putConfig({
-        servers: {
-          projonly: { command: "proj-cmd", exposure: "direct" },
-          projnew: { command: "new-cmd", exposure: "direct" },
-        },
-      });
-      const exportPromise = engine.settings.exportConfig();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      applyGate.reject(new Error("simulated import apply failure"));
-
-      await assert.rejects(importPromise, /simulated import apply failure/);
-      const [projectState, exported] = await Promise.all([projectPutPromise, exportPromise]);
-      assert.deepEqual(projectState.projectServers, {
-        projonly: { command: "proj-cmd", exposure: "direct" },
-        projnew: { command: "new-cmd", exposure: "direct" },
-      });
-      assert.deepEqual(exported.settings, { backgroundAfterMs: 4 });
-      assert.deepEqual(exported.mcpServers, {
-        g1: { type: "http", url: g1Url, exposure: "direct" },
-      });
-      assert.deepEqual(readEngineSettings(engine.store), { backgroundAfterMs: 4 });
-      assert.deepEqual(getMcpServersRecord(engine.store), {
-        g1: { type: "http", url: g1Url, exposure: "direct" },
-      });
-      assert.deepEqual(engine.store.getProjectMcpServers(project.id), {
-        projonly: { command: "proj-cmd", exposure: "direct" },
-        projnew: { command: "new-cmd", exposure: "direct" },
-      });
-      assert.deepEqual(engine.mcp(project.id).getState().projectServers, {
-        projonly: { command: "proj-cmd", exposure: "direct" },
-        projnew: { command: "new-cmd", exposure: "direct" },
-      });
-      const liveToolNames = (await handle.root.agent(BACKGROUND_CONTEXT)).tools.map((t) => t.name);
-      assert.equal(liveToolNames.includes("mcp__projnew__tn"), true);
-      assert.equal(liveToolNames.includes("mcp__g1__t1"), true);
-      assert.equal(liveToolNames.includes("mcp__g2__t2"), false);
-    } finally {
-      await engine.close();
-    }
-  });
-});
-
-test("global MCP mutations serialize with overlapping project MCP mutations and importConfig rollback preserves newer committed state", async () => {
+test("global MCP mutations serialize with overlapping project MCP mutations", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home-serial-mcp");
     const ws = join(dir, "ws");
     await mkdir(home, { recursive: true });
     await mkdir(ws, { recursive: true });
-    const initialModelsRaw = `${JSON.stringify(
-      {
-        providers: {
-          "orig-p": {
-            baseUrl: "http://127.0.0.1:1/v1",
-            api: "openai-responses",
-            apiKey: "orig-key",
-            models: [{ id: "orig-1", name: "Original Model" }],
-          },
-        },
-      },
-      null,
-      2,
-    )}\n`;
-    const externalModelsRaw = `${JSON.stringify(
-      {
-        providers: {
-          "external-p": {
-            baseUrl: "http://127.0.0.1:3/v1",
-            api: "openai-responses",
-            apiKey: "ext-key",
-            models: [{ id: "ext-1", name: "External Model" }],
-          },
-        },
-      },
-      null,
-      2,
-    )}\n`;
-    await writeFile(join(home, "models.json"), initialModelsRaw, "utf8");
     const servers = new Map([
       ["g1", new FakeMcpServer([mcpTool("t1", "Tool 1")])],
-      ["g2", new FakeMcpServer([mcpTool("t2", "Tool 2")])],
       ["projonly", new FakeMcpServer([mcpTool("tp", "Project Tool")])],
       ["projnew", new FakeMcpServer([mcpTool("tn", "New Project Tool")])],
     ]);
@@ -909,61 +744,6 @@ test("global MCP mutations serialize with overlapping project MCP mutations and 
       assert.deepEqual(afterUpsert.projectServers, {
         projonly: { command: "proj-cmd", exposure: "direct" },
         projnew: { command: "new-cmd", exposure: "direct" },
-      });
-
-      await engine.mcp().putConfig({
-        servers: { g1: { command: "g1-cmd", exposure: "direct" } },
-      });
-      await engine.mcp(project.id).upsertServer("g1", { config: { enabled: false } });
-
-      const importEntered = Promise.withResolvers<void>();
-      const importGate = Promise.withResolvers<void>();
-      let failImport = true;
-      handle.configApplied = async () => {
-        if (failImport) {
-          failImport = false;
-          importEntered.resolve();
-          await importGate.promise;
-        }
-        return originalConfigApplied();
-      };
-
-      const importPromise = engine.settings.importConfig({
-        version: 1,
-        settings: { backgroundAfterMs: 15 },
-        modelProfiles: { profiles: [] },
-        mcpServers: { g2: { command: "g2-cmd", exposure: "direct" } },
-        modelsConfig: {
-          providers: {
-            imported: {
-              baseUrl: "http://127.0.0.1:2/v1",
-              api: "openai-responses",
-              apiKey: "imp-key",
-              models: [{ id: "imp-1", name: "Imported Model" }],
-            },
-          },
-        },
-      });
-      await Promise.race([importEntered.promise, importPromise]);
-
-      engine.store.setProjectMcpServers(project.id, {
-        projonly: { command: "proj-cmd", exposure: "direct" },
-      });
-      await writeFile(join(home, "models.json"), externalModelsRaw, "utf8");
-      importGate.reject(new Error("simulated rollback guard failure"));
-
-      await assert.rejects(importPromise, /simulated rollback guard failure/);
-      assert.deepEqual(engine.store.getProjectMcpServers(project.id), {
-        projonly: { command: "proj-cmd", exposure: "direct" },
-      });
-      assert.equal(await readFile(join(home, "models.json"), "utf8"), externalModelsRaw);
-      assert.ok(engine.modelRuntime.resolveModel({ provider: "external-p", modelId: "ext-1" }));
-      assert.equal(
-        engine.modelRuntime.resolveModel({ provider: "imported", modelId: "imp-1" }),
-        undefined,
-      );
-      assert.deepEqual(getMcpServersRecord(engine.store), {
-        g1: { command: "g1-cmd", exposure: "direct" },
       });
     } finally {
       await engine.close();

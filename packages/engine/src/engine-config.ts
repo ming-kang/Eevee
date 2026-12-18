@@ -1,25 +1,18 @@
-import { readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { clampThinkingLevel, type Models } from "@earendil-works/pi-ai";
-import { isEnoent, withFileLock, writeFileAtomic } from "@eevee/agent";
-import {
-  type ModelRuntime,
-  ModelsConfigError,
-  parseModelsConfig,
-  writeModelsJsonFile,
-} from "@eevee/agent/models";
+import { isEnoent } from "@eevee/agent";
+import { type ModelRuntime, ModelsConfigError, parseModelsConfig } from "@eevee/agent/models";
 import { type ModelSlots, type ProjectLimits, resolveProjectLimits } from "@eevee/core";
 import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
   type ConfigBundle,
   DEFAULT_MODEL_PROFILE_PRESETS,
-  deepEqualJson,
   type EngineSettings,
   type EngineSettingsPatch,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
   type ModelProfilesDocument,
   ModelProfilesDocumentSchema,
-  type ModelsConfig,
   type ModelsConfigInput,
   parseConfigBackup,
   parseWithSchema,
@@ -41,8 +34,6 @@ import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import {
   getMcpServersRecord,
   KV_MCP_SERVERS,
-  McpServersMapSchema,
-  type PrunedProjectMcpOverride,
   pruneOrphanProjectMcpOverrides,
 } from "./mcp-config.ts";
 import { normalizeNetworkProxy } from "./network-proxy.ts";
@@ -286,34 +277,12 @@ async function exportEngineConfig(
   };
 }
 
-async function readOptionalFileText(filePath: string): Promise<string | undefined> {
-  try {
-    return await readFile(filePath, "utf8");
-  } catch (error) {
-    if (isEnoent(error)) return undefined;
-    throw error;
-  }
-}
-
 type ImportConfigDeps = ExportConfigDeps & {
   readonly modelRuntime: ModelRuntime;
   readonly mutationQueue: KeyedSerialQueue;
   readonly assertOpen: () => void;
-  readonly env: Readonly<Record<string, string | undefined>> | undefined;
   readonly configApplied: () => Promise<void>;
 };
-
-type KvRollbackEntry = {
-  readonly key: string;
-  readonly read: () => unknown;
-  readonly previous: unknown;
-  readonly written: unknown;
-};
-
-function writeSetting(store: EngineStore, key: string, value: unknown): void {
-  if (value === undefined) store.deleteKv(key);
-  else store.setKv(key, value);
-}
 
 export function enqueueConfigMutation<T>(
   deps: Pick<ImportConfigDeps, "mutationQueue" | "assertOpen">,
@@ -332,114 +301,37 @@ async function importEngineConfig(
   const bundle = parseConfigBackup(input);
 
   return enqueueConfigMutation(deps, async () => {
+    const store = deps.store;
     const nextSettings = normalizeEngineSettings(
-      restoreEngineSettings(bundle.settings, readEngineSettings(deps.store)),
+      restoreEngineSettings(bundle.settings, readEngineSettings(store)),
     );
-    const previousGlobalMcp = getMcpServersRecord(deps.store);
-    const restoredMcpServers = restoreMcpServerMap(bundle.mcpServers, previousGlobalMcp);
+    const restoredMcpServers = restoreMcpServerMap(bundle.mcpServers, getMcpServersRecord(store));
     const parsedMcp = parseMcpConfig({ mcpServers: restoredMcpServers });
     if (parsedMcp.errors.length > 0) {
       throw new EngineError(400, "invalid_mcp_config", parsedMcp.errors.join("; "));
     }
-
-    let previousModelsRaw: string | undefined;
-    let restoredModelsConfig: ModelsConfig | undefined;
-    if (bundle.modelsConfig !== undefined) {
-      previousModelsRaw = await withFileLock(deps.layout.modelsFile, () =>
-        readOptionalFileText(deps.layout.modelsFile),
-      );
-      let existingModelsConfig: ModelsConfig | undefined;
-      if (previousModelsRaw !== undefined) {
-        try {
-          existingModelsConfig = parseModelsConfig(previousModelsRaw);
-        } catch {
-          existingModelsConfig = undefined;
-        }
-      }
-      restoredModelsConfig = restoreModelsConfig(bundle.modelsConfig, existingModelsConfig);
-    }
-
-    let writtenModelsRaw: string | undefined;
-    const rollbackModels = async (): Promise<void> => {
-      if (writtenModelsRaw === undefined) return;
-      await withFileLock(deps.layout.modelsFile, async () => {
-        const currentRaw = await readOptionalFileText(deps.layout.modelsFile);
-        if (currentRaw !== writtenModelsRaw) return;
-        if (currentRaw === previousModelsRaw) return;
-        if (previousModelsRaw !== undefined) {
-          await writeFileAtomic(deps.layout.modelsFile, previousModelsRaw, 0o600);
-        } else {
-          await rm(deps.layout.modelsFile, { force: true });
-        }
-      });
-      await deps.modelRuntime.reload();
-    };
-
-    try {
-      if (restoredModelsConfig !== undefined) {
-        const prepared = await writeModelsJsonFile(deps.layout.modelsFile, restoredModelsConfig, {
-          env: deps.env,
-          expectedText: previousModelsRaw,
-        });
-        writtenModelsRaw = `${JSON.stringify(prepared.config, null, 2)}\n`;
-        await deps.modelRuntime.applyPreparedConfig(prepared);
-      }
-    } catch (error) {
-      await rollbackModels().catch(() => undefined);
-      if (error instanceof ModelsConfigError)
-        throw new EngineError(400, "invalid_models_config", error.message);
-      throw error;
-    }
-
     const nextGlobalMcp = normalizeMcpServerMap(parsedMcp.servers);
-    let kvSnapshots: readonly KvRollbackEntry[];
-    let prunedProjects: readonly PrunedProjectMcpOverride[];
 
-    try {
-      const store = deps.store;
-      const settings = [
-        [KV_SETTINGS, EngineSettingsSchema, nextSettings],
-        [KV_MODEL_PROFILES, ModelProfilesDocumentSchema, bundle.modelProfiles],
-        [KV_SKILLS_POLICY, SkillPolicyMapSchema, bundle.skillsPolicy],
-        [KV_MCP_SERVERS, McpServersMapSchema, nextGlobalMcp],
-      ] as const;
-      ({ kvSnapshots, prunedProjects } = store.transaction(() => {
-        const snapshots = settings.map(([key, schema, value]) => {
-          const read = () => store.getKvReadonly(key, schema);
-          const previous = read();
-          writeSetting(store, key, value);
-          return { key, read, previous, written: read() };
+    const modelsConfig = bundle.modelsConfig;
+    if (modelsConfig !== undefined) {
+      await deps.modelRuntime
+        .replaceConfig((current) => restoreModelsConfig(modelsConfig, current))
+        .catch((error: unknown) => {
+          if (error instanceof ModelsConfigError)
+            throw new EngineError(400, "invalid_models_config", error.message);
+          throw error;
         });
-        const pruned = pruneOrphanProjectMcpOverrides(deps.store, nextGlobalMcp);
-        return { kvSnapshots: snapshots, prunedProjects: pruned };
-      }));
-    } catch (error) {
-      await rollbackModels().catch(() => undefined);
-      throw error;
     }
 
-    try {
-      await deps.configApplied();
-    } catch (error) {
-      await rollbackModels().catch(() => undefined);
-      deps.store.transaction(() => {
-        for (const { key, read, previous, written } of kvSnapshots) {
-          if (!deepEqualJson(previous, written) && deepEqualJson(read(), written)) {
-            writeSetting(deps.store, key, previous);
-          }
-        }
-        for (const project of prunedProjects) {
-          if (deps.store.getProject(project.id) === undefined) continue;
-          const current = deps.store.getProjectMcpServers(project.id);
-          if (deepEqualJson(current, project.next)) {
-            deps.store.setProjectMcpServers(project.id, project.previous);
-          }
-        }
-      });
-      await deps.configApplied().catch(() => undefined);
-      throw error;
-    }
-
+    store.transaction(() => {
+      store.setKv(KV_SETTINGS, nextSettings);
+      store.setKv(KV_MODEL_PROFILES, bundle.modelProfiles);
+      if (bundle.skillsPolicy === undefined) store.deleteKv(KV_SKILLS_POLICY);
+      else store.setKv(KV_SKILLS_POLICY, bundle.skillsPolicy);
+      store.setKv(KV_MCP_SERVERS, nextGlobalMcp);
+      pruneOrphanProjectMcpOverrides(store, nextGlobalMcp);
+    });
+    await deps.configApplied();
     return exportEngineConfig(deps);
   });
 }
