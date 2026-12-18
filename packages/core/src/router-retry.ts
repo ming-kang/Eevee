@@ -1,0 +1,111 @@
+import type { Context } from "@earendil-works/chord/context";
+import {
+  AssistantEntry,
+  CompactionEntry,
+  type ContextEdit,
+  type ContextView,
+  type Conversation,
+  ConversationBusy,
+  type ConversationId,
+  type Cursor,
+  type EntryId,
+  type Harness,
+  LiveDoc,
+  ResetEntry,
+  type Tx,
+  UserEntry,
+} from "@earendil-works/pi-durable";
+import { REPLY_RECOVERY_ENTRY_KIND, type RouterSummary } from "@eevee/protocol";
+import { DATE_ANCHOR_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "./docs.ts";
+import { ProjectError } from "./errors.ts";
+import { readRouterSummary } from "./views.ts";
+
+async function compactedPrompt(tx: Tx, conversationId: ConversationId, firstKept: EntryId) {
+  let cursor: Cursor | undefined;
+  do {
+    const page = await tx.scanEntries({ conversationId, maxEntryId: firstKept }, 200, cursor);
+    for (const entry of page.items) {
+      if (entry.id === firstKept) continue;
+      if (ResetEntry.is(entry)) return;
+      if (
+        entry.head !== undefined ||
+        entry.kind === DATE_ANCHOR_ENTRY_KIND ||
+        entry.kind === REPLY_RECOVERY_ENTRY_KIND
+      )
+        continue;
+      const messages = entry.model?.filter((message) => message.role === "user");
+      if (messages?.length) return UserEntry.is(entry) ? messages : undefined;
+    }
+    cursor = page.next;
+  } while (cursor !== undefined);
+}
+
+function regenerationPlan({ entries, contributions, messages, head }: ContextView) {
+  const promptIndex = contributions.findLastIndex(
+    (items, i) =>
+      entries[i]?.kind !== REPLY_RECOVERY_ENTRY_KIND && items.some((m) => m.role === "user"),
+  );
+  const prompt = entries[promptIndex];
+  const last = messages.findLast((m) => m.role === "user" || m.role === "assistant");
+  if (!prompt || last?.role !== "assistant") return;
+  const firstKept = head?.id === prompt.id && CompactionEntry.is(head) ? head.head : undefined;
+  if (firstKept === undefined && !UserEntry.is(prompt) && !AssistantEntry.is(prompt)) return;
+
+  const edits: ContextEdit[] = [];
+  for (let i = promptIndex + 1; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    if (
+      entry.kind === REPLY_RECOVERY_ENTRY_KIND ||
+      contributions[i]?.some((m) => m.role === "assistant" || m.role === "toolResult")
+    )
+      edits.push({ target: entry.id, action: "omit" });
+  }
+  return { firstKept, edits };
+}
+
+async function regenerationEdits(tx: Tx, id: ConversationId, view: ContextView) {
+  const plan = regenerationPlan(view);
+  const missing = () =>
+    new ProjectError("invalid_action", "No completed Router turn to regenerate.");
+  if (!plan) throw missing();
+  const { firstKept, edits } = plan;
+  if (firstKept !== undefined) {
+    const messages = await compactedPrompt(tx, id, firstKept);
+    if (!messages || !edits[0]) throw missing();
+    edits[0] = { target: edits[0].target, action: "replace", messages };
+  }
+  return edits;
+}
+
+export async function retryRouter(
+  harness: Harness,
+  root: Conversation,
+  context: Context,
+): Promise<RouterSummary> {
+  const view = await root.context(context);
+  const last = view.entries.at(-1)?.id;
+  const tail = view.head && (last === undefined || view.head.id > last) ? view.head.id : last;
+  await harness.commit(async (tx) => {
+    const live = await tx.doc(LiveDoc, root.id);
+    if (live.run !== undefined)
+      throw new ProjectError("invalid_action", "Router is currently running.");
+    if (tail !== (await tx.latestEntryId(root.id))) {
+      throw new ProjectError("invalid_action", "Router history changed; try again.");
+    }
+    const reason = live.runFailure?.reason;
+    const edits =
+      reason === undefined || reason === "nothing_to_answer" || reason === "reset"
+        ? await regenerationEdits(tx, root.id, view)
+        : [];
+    try {
+      await root.admit(tx, { type: "continue" });
+    } catch (error) {
+      if (error instanceof ConversationBusy)
+        throw new ProjectError("invalid_action", "Router is currently running.");
+      throw error;
+    }
+    if (edits.length) await tx.appendEntry(root.id, { kind: ROUTER_RETRY_ENTRY_KIND, edits });
+  }, context);
+  return readRouterSummary(harness, context);
+}

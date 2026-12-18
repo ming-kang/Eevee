@@ -75,6 +75,7 @@ export { deduplicatedReceipt, type RouterSubmissionResult } from "./project-runt
 
 import { readTicketEvents } from "./events.ts";
 import type { MemoryIndex } from "./memory/records.ts";
+import { retryRouter } from "./router-retry.ts";
 import { type RouterSendOptions, restoreRouterInputs } from "./submissions.ts";
 import {
   killTask,
@@ -301,7 +302,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     pause: (context = BACKGROUND_CONTEXT) => runtime.pauseRouter(context),
     restoreInputs: (id, context = BACKGROUND_CONTEXT) =>
       restoreRouterInputs(harness, root, id, context),
-    retry: (context = BACKGROUND_CONTEXT) => runtime.retryRouter(context),
+    retry: (context = BACKGROUND_CONTEXT) => retryRouter(harness, root, context),
     compact: (instructions, context = BACKGROUND_CONTEXT) => compact(root, instructions, context),
     entries: (query, limit, cursor, context = BACKGROUND_CONTEXT) =>
       root.entries(query, limit, cursor, context),

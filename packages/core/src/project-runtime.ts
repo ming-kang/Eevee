@@ -2,26 +2,16 @@ import { resolve } from "node:path";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import {
   type AgentChange,
-  AssistantEntry,
   type CommitObservation,
-  CompactionEntry,
   type CompactionSettings,
-  type ContextEdit,
   type Conversation,
-  ConversationBusy,
   type ConversationId,
-  type Cursor,
   createRegistry,
-  type EntryId,
   Harness,
   type HarnessSettings,
-  LiveDoc,
   type Registry,
-  ResetEntry,
   ROOT_CONVERSATION_ID,
   type Storage,
-  type Tx,
-  UserEntry,
   type UserInput,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -31,7 +21,6 @@ import {
   deepEqualJson,
   type ProjectId,
   type ProjectState,
-  REPLY_RECOVERY_ENTRY_KIND,
   type RouterSummary,
   type StopTicketRequest,
   type Ticket,
@@ -42,7 +31,6 @@ import { localCalendarDate } from "./date-anchor.ts";
 import {
   DATE_ANCHOR_ENTRY_KIND,
   ProjectIndexDoc,
-  ROUTER_RETRY_ENTRY_KIND,
   type RouterSubmissionMode,
   type RouterSubmissionReceipt,
   RouterSubmissionsDoc,
@@ -94,34 +82,6 @@ import {
 import { readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
-
-const ROUTER_SCAN_PAGE = 200;
-
-async function compactedRouterPrompt(tx: Tx, conversationId: ConversationId, firstKept: EntryId) {
-  let cursor: Cursor | undefined;
-  do {
-    const page = await tx.scanEntries(
-      { conversationId, maxEntryId: firstKept },
-      ROUTER_SCAN_PAGE,
-      cursor,
-    );
-    for (const entry of page.items) {
-      if (entry.id === firstKept) continue;
-      if (ResetEntry.is(entry)) return undefined;
-      if (
-        entry.head !== undefined ||
-        entry.kind === DATE_ANCHOR_ENTRY_KIND ||
-        entry.kind === REPLY_RECOVERY_ENTRY_KIND
-      ) {
-        continue;
-      }
-      const messages = entry.model?.filter((message) => message.role === "user") ?? [];
-      if (messages.length > 0) return UserEntry.is(entry) ? messages : undefined;
-    }
-    cursor = page.next;
-  } while (cursor !== undefined);
-  return undefined;
-}
 
 function routerModelChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
   return (
@@ -443,6 +403,7 @@ export class ProjectRuntime {
     await this.#memory?.refreshIfIdle(context);
     if (mode === "steer") await yieldRouterNotice(harness, context);
     const { date, weekday, timeZone } = localCalendarDate();
+    // Pi permits only one admission per transaction; the date must precede the input.
     const indexSnapshot = await harness.snapshot(ProjectIndexDoc, context);
     if (indexSnapshot?.routerInputDate !== date) {
       await harness.commit(async (tx) => {
@@ -488,81 +449,6 @@ export class ProjectRuntime {
   async pauseRouter(context: Context): Promise<RouterSummary> {
     await this.#requireRoot().abort(context);
     return readRouterSummary(this.#requireHarness(), context);
-  }
-
-  async retryRouter(context: Context): Promise<RouterSummary> {
-    const harness = this.#requireHarness();
-    const root = this.#requireRoot();
-    const view = await root.context(context);
-    const lastEntry = view.entries.at(-1)?.id;
-    const headEntry = view.head?.id;
-    const tail =
-      lastEntry === undefined || (headEntry !== undefined && headEntry > lastEntry)
-        ? headEntry
-        : lastEntry;
-    await harness.commit(async (tx) => {
-      const live = await tx.doc(LiveDoc, root.id);
-      if (live.run !== undefined) {
-        throw new ProjectError("invalid_action", "Router is currently running.");
-      }
-      if (tail !== (await tx.latestEntryId(root.id))) {
-        throw new ProjectError("invalid_action", "Router history changed; try again.");
-      }
-      const edits: ContextEdit[] = [];
-      if (
-        live.runFailure === undefined ||
-        live.runFailure.reason === "nothing_to_answer" ||
-        live.runFailure.reason === "reset"
-      ) {
-        const promptIndex = view.contributions.findLastIndex(
-          (messages, index) =>
-            view.entries[index]?.kind !== REPLY_RECOVERY_ENTRY_KIND &&
-            messages.some((message) => message.role === "user"),
-        );
-        const prompt = view.entries[promptIndex];
-        const last = view.messages.findLast(
-          (message) => message.role === "user" || message.role === "assistant",
-        );
-        const restoredPrompt =
-          view.head === prompt && view.head?.head !== undefined && CompactionEntry.is(view.head)
-            ? await compactedRouterPrompt(tx, root.id, view.head.head)
-            : undefined;
-        if (
-          prompt === undefined ||
-          last?.role !== "assistant" ||
-          (restoredPrompt === undefined && !UserEntry.is(prompt) && !AssistantEntry.is(prompt))
-        ) {
-          throw new ProjectError("invalid_action", "No completed Router turn to regenerate.");
-        }
-        for (let i = promptIndex + 1; i < view.entries.length; i++) {
-          const entry = view.entries[i];
-          if (
-            entry !== undefined &&
-            (entry.kind === REPLY_RECOVERY_ENTRY_KIND ||
-              view.contributions[i]?.some(
-                (message) => message.role === "assistant" || message.role === "toolResult",
-              ))
-          ) {
-            edits.push(
-              restoredPrompt !== undefined && edits.length === 0
-                ? { target: entry.id, action: "replace", messages: restoredPrompt }
-                : { target: entry.id, action: "omit" },
-            );
-          }
-        }
-      }
-      try {
-        await root.admit(tx, { type: "continue" });
-        if (edits.length > 0)
-          await tx.appendEntry(root.id, { kind: ROUTER_RETRY_ENTRY_KIND, edits });
-      } catch (error) {
-        if (error instanceof ConversationBusy) {
-          throw new ProjectError("invalid_action", "Router is currently running.");
-        }
-        throw error;
-      }
-    }, context);
-    return readRouterSummary(harness, context);
   }
 
   readonly work = {
