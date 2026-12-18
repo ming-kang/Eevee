@@ -25,13 +25,7 @@ import {
   workspaceUrl,
 } from "./preview.ts";
 import { intersects } from "./preview-focus.ts";
-import {
-  anchoredQuote,
-  markdownQuote,
-  parseQuoteAnchor,
-  quoteAnchorLabel,
-  splitLeadingQuote,
-} from "./quote.ts";
+import { parseQuoteAnchor, quoteAnchorLabel, splitLeadingQuote } from "./quote.ts";
 import { renderMarkdown } from "./render-markdown.ts";
 import { readSpreadsheet } from "./spreadsheet-model.ts";
 
@@ -185,19 +179,12 @@ test("parseUnifiedDiff tracks line numbers; selected lines handle reversed range
   );
 });
 
-test("quotes format multiline text, split leading quotes, and anchor file/note excerpts", () => {
-  assert.equal(markdownQuote("first\r\n\r\nsecond"), "> first\n>\n> second");
+test("quotes split leading quotes and parse file/note anchors", () => {
   assert.deepEqual(splitLeadingQuote("> quoted\n\nMy reply"), {
     quote: "quoted",
     body: "My reply",
   });
   assert.deepEqual(splitLeadingQuote("> quote only"), { body: "> quote only" });
-  assert.equal(
-    markdownQuote(
-      anchoredQuote({ kind: "file", path: "src/a.ts", start: 42, end: 48 }, "one\r\ntwo"),
-    ),
-    "> `src/a.ts:42-48`\n> one\n> two",
-  );
   assert.equal(quoteAnchorLabel({ kind: "note", id: "n-1" }), "@note-n-1");
   assert.deepEqual(parseQuoteAnchor("`paper/method.tex:42-48`\nWe train."), {
     anchor: { kind: "file", path: "paper/method.tex", start: 42, end: 48 },

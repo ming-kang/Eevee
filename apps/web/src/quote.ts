@@ -8,16 +8,6 @@ export {
   splitAnnotations,
 } from "@eevee/protocol";
 
-export function markdownQuote(text: string) {
-  const content = text.trim();
-  if (!content) return "";
-  return content
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => (line ? `> ${line}` : ">"))
-    .join("\n");
-}
-
 export function splitLeadingQuote(text: string): { quote?: string; body: string } {
   const normalized = text.replace(/\r\n?/g, "\n");
   const lines = normalized.split("\n");
@@ -52,14 +42,6 @@ export function quoteAnchorLabel(anchor: QuoteAnchor) {
   if (anchor.start === undefined) return anchor.path + revision;
   const end = anchor.end !== undefined && anchor.end > anchor.start ? `-${anchor.end}` : "";
   return `${anchor.path}:${anchor.start}${end}${revision}`;
-}
-
-export function anchoredQuote(anchor: QuoteAnchor, text: string) {
-  const excerpt = text.replace(/\r\n?/g, "\n").trim();
-  const label = quoteAnchorLabel(anchor)
-    .replace(/[`\r\n]+/g, " ")
-    .trim();
-  return excerpt ? `\`${label}\`\n${excerpt}` : `\`${label}\``;
 }
 
 const ANCHOR_LINE = /^`([^`\n]+)`$/;
