@@ -1,10 +1,8 @@
 import { createHash } from "node:crypto";
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
 import type {
   ContextEdit,
-  ConversationWatch,
-  ConversationWindow,
   Cursor,
   EntryId,
   EntryQuery,
@@ -16,7 +14,6 @@ import {
   discoverPromptTemplates,
   errorMessage,
   expandPromptTemplate,
-  type TaskStream,
 } from "@eevee/agent";
 import type { OutputReadOptions, TaskOwner } from "@eevee/core";
 import {
@@ -193,11 +190,6 @@ export type ProjectsHandle = {
     input?: CompactConversationRequest,
   ): Promise<CompactConversationResponse>;
   listRouterEntries(projectId: ProjectId, params?: ListEntriesParams): Promise<ListEntriesResponse>;
-  watchRouter(
-    projectId: ProjectId,
-    context?: Context,
-    window?: ConversationWindow,
-  ): Promise<ConversationWatch>;
 
   listToday(projectId: ProjectId): Promise<ListTodayResponse>;
   getToday(projectId: ProjectId, date: string): Promise<TodayPageResponse>;
@@ -230,13 +222,6 @@ export type ProjectsHandle = {
     workerId: WorkerId,
     params?: ListEntriesParams,
   ): Promise<ListEntriesResponse>;
-  watchWorker(
-    projectId: ProjectId,
-    ticketId: TicketId,
-    workerId: WorkerId,
-    context?: Context,
-    window?: ConversationWindow,
-  ): Promise<ConversationWatch>;
   listProjectTasks(
     projectId: ProjectId,
     options?: ListProjectTasksQuery,
@@ -252,12 +237,6 @@ export type ProjectsHandle = {
     taskId: BackgroundTaskId,
     options?: OutputReadOptions,
   ): Promise<ReadTaskResponse>;
-  subscribeTaskStream(
-    projectId: ProjectId,
-    owner: TaskOwner,
-    taskId: BackgroundTaskId,
-    options?: OutputReadOptions,
-  ): Promise<TaskStream>;
   killTask(projectId: ProjectId, owner: TaskOwner, taskId: BackgroundTaskId): Promise<TaskResponse>;
 
   getQuestion(projectId: ProjectId, questionId: QuestionId): Promise<RouterQuestionResponse>;
@@ -429,7 +408,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     list: guardSync(assertOpen, () => deps.store.listProjects()),
 
-    get: guardSync(assertOpen, (projectId) => deps.requireProject(projectId)),
+    get: deps.requireProject,
 
     update: guardAsync(assertOpen, async (projectId, patch) => {
       deps.requireProject(projectId);
@@ -451,7 +430,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     }),
 
     delete: guardAsync(assertOpen, async (projectId) => {
-      deps.requireProject(projectId);
       const trash = await deps.pool.deleteProject(projectId, (deletion) =>
         finishProjectDeletion(deps.layout, deps.store, deletion),
       );
@@ -606,19 +584,15 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     compactRouter: async (projectId, input) => {
       const instructions = input?.instructions?.trim() || undefined;
-      let release: (() => void) | undefined;
+      using leases = new DisposableStack();
       try {
         const wait = await inputQueue.enqueue(projectId, async () => {
-          assertOpen();
-          const lease = await deps.pool.acquireProject(projectId);
-          release = lease.release;
-          return lease.handle.router.startCompaction(instructions);
+          const project = leases.use(await deps.pool.acquireProject(projectId));
+          return project.handle.router.startCompaction(instructions);
         });
         return await wait();
       } catch (error) {
         throw toEngineError(error);
-      } finally {
-        release?.();
       }
     },
 
@@ -634,9 +608,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
         ),
       );
     }),
-
-    watchRouter: (projectId, context = BACKGROUND_CONTEXT, window) =>
-      inProject(deps, projectId, (handle) => handle.router.watch(context, window)),
 
     listToday: (projectId) =>
       inProject(deps, projectId, async (handle) => ({ pages: await handle.today.list() })),
@@ -693,11 +664,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       },
     ),
 
-    watchWorker: (projectId, ticketId, workerId, context = BACKGROUND_CONTEXT, window) =>
-      inProject(deps, projectId, (handle) =>
-        handle.tickets.watch(ticketId, workerId, context, window),
-      ),
-
     listProjectTasks: guardAsync(assertOpen, async (projectId, options) => {
       const validated =
         options === undefined ? undefined : parseQueryParams(ListProjectTasksQuerySchema, options);
@@ -718,13 +684,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       validateTaskReadOptions(options);
       return inProject(deps, projectId, (handle) =>
         handle.backgroundTasks.read(owner, taskId, options, BACKGROUND_CONTEXT),
-      );
-    }),
-
-    subscribeTaskStream: guardAsync(assertOpen, async (projectId, owner, taskId, options) => {
-      validateTaskReadOptions(options);
-      return inProject(deps, projectId, (handle) =>
-        handle.backgroundTasks.subscribeStream(owner, taskId, options, BACKGROUND_CONTEXT),
       );
     }),
 

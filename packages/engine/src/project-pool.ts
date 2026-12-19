@@ -31,6 +31,7 @@ import {
 } from "./project-config-source.ts";
 import { createProjectAssertReady } from "./readiness.ts";
 import { openRouterIndex } from "./router-index.ts";
+import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
 
 const RECOVERY_CONCURRENCY = 4;
@@ -41,7 +42,7 @@ export type OpenProjectStorage = (
   project: ProjectSummary,
 ) => Promise<Storage>;
 
-type ProjectLease = {
+type ProjectLease = Disposable & {
   readonly handle: ProjectHandle;
   readonly release: () => void;
 };
@@ -49,6 +50,7 @@ type ProjectLease = {
 type ProjectPoolDeps = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
+  readonly requireProject: (projectId: ProjectId) => ProjectDetail;
   readonly mcp: EngineMcpRuntime;
   readonly models: () => Models;
   readonly subscribeModels?: (listener: () => void) => () => void;
@@ -65,6 +67,8 @@ type OpenProject = {
   readonly config: EngineProjectConfigSource;
   readonly mcp: ProjectMcpBinding;
   readonly activity: ActivityWriter;
+  leases: number;
+  usedAt: number;
 };
 
 class ActivityWriter {
@@ -105,37 +109,25 @@ class ActivityWriter {
   }
 }
 
-class ProjectSlot {
-  open: OpenProject | undefined;
-  deleting = false;
-  leases = 0;
-  usedAt = 0;
-  #pending = 0;
-  #tail: Promise<unknown> = Promise.resolve();
-
-  get idle(): boolean {
-    return this.open === undefined && !this.deleting && this.leases === 0 && this.#pending === 0;
-  }
-
-  run<T>(transition: () => Promise<T>): Promise<T> {
-    this.#pending += 1;
-    const result = this.#tail.then(transition).finally(() => {
-      this.#pending -= 1;
-    });
-    this.#tail = result.catch(() => undefined);
-    return result;
-  }
-}
-
-function projectNotFound(projectId: ProjectId): EngineError {
-  return new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+function lease(open: OpenProject): ProjectLease {
+  open.leases += 1;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    open.leases -= 1;
+    open.usedAt = Date.now();
+  };
+  return { handle: open.handle, release, [Symbol.dispose]: release };
 }
 
 export class ProjectPool {
   readonly #deps: ProjectPoolDeps;
   readonly #assertReady: AssertReadyFn;
   readonly #idleMs: number;
-  readonly #slots = new Map<ProjectId, ProjectSlot>();
+  readonly #open = new Map<ProjectId, OpenProject>();
+  readonly #opening = new Map<ProjectId, Promise<void>>();
+  readonly #lifecycle = new KeyedSerialQueue();
   readonly #frames: EventHub;
   readonly #activityListeners = new Set<(event: ProjectActivityEvent) => void>();
   readonly #idleSweep: ReturnType<typeof setInterval> | undefined;
@@ -176,59 +168,56 @@ export class ProjectPool {
   }
 
   isProjectOpen(projectId: ProjectId): boolean {
-    return this.#slots.get(projectId)?.open !== undefined;
-  }
-
-  isDeleting(projectId: ProjectId): boolean {
-    return this.#slots.get(projectId)?.deleting ?? false;
+    return this.#open.has(projectId);
   }
 
   getOpenHandle(projectId: ProjectId): ProjectHandle | undefined {
-    return this.#slots.get(projectId)?.open?.handle;
+    return this.#open.get(projectId)?.handle;
   }
 
   getOpenMcpView(projectId: ProjectId): McpView | undefined {
-    return this.#slots.get(projectId)?.open?.mcp.view;
+    return this.#open.get(projectId)?.mcp.view;
   }
 
   projectSnapshot(projectId: ProjectId): EngineProjectSnapshot {
-    const open = this.#slots.get(projectId)?.open;
+    const open = this.#open.get(projectId);
     if (open !== undefined) return open.config.snapshot();
     return readEngineProjectSnapshot(
       this.#deps.store,
       this.#deps.knobs,
-      this.#requireProject(projectId),
+      this.#deps.requireProject(projectId),
     );
   }
 
-  acquireProject(projectId: ProjectId): Promise<ProjectLease> {
-    return this.#enter(projectId, true);
+  async acquireProject(projectId: ProjectId): Promise<ProjectLease> {
+    this.#deps.requireProject(projectId);
+    const open = this.#open.get(projectId);
+    if (open) return lease(open);
+    await this.#openOnce(projectId);
+    this.#deps.requireProject(projectId);
+    const current = this.#open.get(projectId);
+    if (!current) throw new EngineError(503, "project_closed", "Project closed while opening");
+    return lease(current);
   }
 
   async openProject(projectId: ProjectId): Promise<ProjectHandle> {
-    return (await this.#enter(projectId, false)).handle;
+    using project = await this.acquireProject(projectId);
+    return project.handle;
   }
 
   async deleteProject<T>(
     projectId: ProjectId,
     remove: (deletion: ProjectDeletion) => Promise<T>,
   ): Promise<T> {
-    const slot = this.#slot(projectId);
-    if (slot.deleting) throw projectNotFound(projectId);
-    slot.deleting = true;
-    try {
-      const deletion = this.#deps.store.markProjectDeleting(projectId);
-      if (deletion === undefined) throw projectNotFound(projectId);
-      this.#frames.detach(projectId, "removed");
-      notify(this.#activityListeners, { type: "removed", projectId });
-      return await slot.run(async () => {
-        await this.#close(projectId, slot);
-        return remove(deletion);
-      });
-    } finally {
-      slot.deleting = false;
-      this.#prune(projectId, slot);
-    }
+    const deletion = this.#deps.store.markProjectDeleting(projectId);
+    if (!deletion) throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+    const open = this.#retire(projectId);
+    this.#frames.detach(projectId, "removed");
+    notify(this.#activityListeners, { type: "removed", projectId });
+    return this.#lifecycle.enqueue(projectId, async () => {
+      if (open) await this.#dispose(open);
+      return remove(deletion);
+    });
   }
 
   async recoverProjects(): Promise<void> {
@@ -252,28 +241,23 @@ export class ProjectPool {
   }
 
   async configApplied(projectId?: ProjectId): Promise<void> {
-    const wait = async (id: ProjectId, slot: ProjectSlot | undefined) => {
-      const open = slot?.open;
-      if (!slot || !open || slot.deleting) return;
-      const { handle, release } = this.#use(id, slot, open, true);
+    const wait = async (id: ProjectId, open: OpenProject | undefined) => {
+      if (!open) return;
+      using project = lease(open);
+      const { handle } = project;
       const target = handle.configStatus.desiredGeneration;
-      try {
-        await open.mcp.view.applied();
-        if (slot.open === open && !slot.deleting) await handle.configApplied();
-        if (slot.open !== open || slot.deleting) {
-          if (projectId === undefined) return;
-          this.#assertLive(id);
-          if (!this.#deps.store.getProject(id)) throw projectNotFound(id);
-          throw new EngineError(503, "project_closed", "Project closed while applying settings");
-        }
-        if (handle.configStatus.appliedGeneration < target)
-          throw new EngineError(503, "config_pending", "Project settings have not been applied");
-      } finally {
-        release();
+      await open.mcp.view.applied();
+      if (this.#open.get(id) === open) await handle.configApplied();
+      if (this.#open.get(id) !== open) {
+        if (projectId === undefined) return;
+        this.#deps.requireProject(id);
+        throw new EngineError(503, "project_closed", "Project closed while applying settings");
       }
+      if (handle.configStatus.appliedGeneration < target)
+        throw new EngineError(503, "config_pending", "Project settings have not been applied");
     };
-    if (projectId !== undefined) return wait(projectId, this.#slots.get(projectId));
-    await Promise.all([...this.#slots].map(([id, slot]) => wait(id, slot)));
+    if (projectId !== undefined) return wait(projectId, this.#open.get(projectId));
+    await Promise.all([...this.#open].map(([id, open]) => wait(id, open)));
   }
 
   async closeAll(): Promise<void> {
@@ -281,38 +265,12 @@ export class ProjectPool {
     clearInterval(this.#idleSweep);
     this.#frames.close();
     this.#activityListeners.clear();
-    await Promise.allSettled(
-      [...this.#slots].map(([projectId, slot]) => slot.run(() => this.#close(projectId, slot))),
-    );
-  }
-
-  async #enter(projectId: ProjectId, lease: boolean): Promise<ProjectLease> {
-    this.#requireProject(projectId);
-    const slot = this.#slot(projectId);
-    if (slot.open !== undefined) return this.#use(projectId, slot, slot.open, lease);
-    return this.#run(projectId, slot, async () => {
-      this.#assertLive(projectId);
-      const open = await this.#ensureOpen(projectId, slot);
-      this.#assertLive(projectId);
-      return this.#use(projectId, slot, open, lease);
-    });
-  }
-
-  #use(projectId: ProjectId, slot: ProjectSlot, open: OpenProject, lease: boolean): ProjectLease {
-    slot.usedAt = Date.now();
-    if (!lease) return { handle: open.handle, release: () => {} };
-    slot.leases += 1;
-    let released = false;
-    return {
-      handle: open.handle,
-      release: () => {
-        if (released) return;
-        released = true;
-        slot.leases -= 1;
-        slot.usedAt = Date.now();
-        this.#prune(projectId, slot);
-      },
-    };
+    for (const id of this.#open.keys()) {
+      void this.#lifecycle
+        .enqueue(id, () => this.#close(id))
+        .catch((error) => this.#report(id, error));
+    }
+    await this.#lifecycle.drainAll();
   }
 
   #report(projectId: ProjectId, error: unknown): void {
@@ -329,89 +287,69 @@ export class ProjectPool {
     }
   }
 
-  #expired(slot: ProjectSlot): boolean {
-    return (
-      slot.open !== undefined &&
-      !slot.deleting &&
-      slot.leases === 0 &&
-      Date.now() - slot.usedAt >= this.#idleMs
-    );
+  #expired(open: OpenProject): boolean {
+    return open.leases === 0 && Date.now() - open.usedAt >= this.#idleMs;
   }
 
   #evictIdle(): void {
-    for (const [projectId, slot] of this.#slots) {
-      if (!this.#expired(slot)) continue;
-      void this.#run(projectId, slot, async () => {
-        const open = slot.open;
-        if (open === undefined || !this.#expired(slot)) return;
-        const evictable = await open.handle.canEvict().catch(() => false);
-        if (evictable && slot.open === open && this.#expired(slot)) {
-          await this.#close(projectId, slot);
-        }
-      }).catch((error) => this.#deps.onPumpError?.(projectId, error));
+    for (const [id, open] of this.#open) {
+      if (!this.#expired(open) || this.#lifecycle.has(id)) continue;
+      void this.#lifecycle
+        .enqueue(id, async () => {
+          if (this.#open.get(id) !== open || !this.#expired(open)) return;
+          const evictable = await open.handle.canEvict().catch(() => false);
+          if (evictable && this.#open.get(id) === open && this.#expired(open)) {
+            await this.#close(id);
+          }
+        })
+        .catch((error) => this.#report(id, error));
     }
   }
 
-  async #ensureOpen(projectId: ProjectId, slot: ProjectSlot): Promise<OpenProject> {
-    if (slot.open !== undefined) return slot.open;
-    const open = await this.#openNow(this.#requireProject(projectId));
-    slot.open = open;
+  #openOnce(projectId: ProjectId): Promise<void> {
+    const pending = this.#opening.get(projectId);
+    if (pending) return pending;
+    const opening = this.#lifecycle.enqueue(projectId, async () => {
+      try {
+        await this.#openNow(this.#deps.requireProject(projectId));
+      } finally {
+        this.#opening.delete(projectId);
+      }
+    });
+    this.#opening.set(projectId, opening);
+    return opening;
+  }
+
+  #attach(projectId: ProjectId, open: OpenProject): void {
+    this.#open.set(projectId, open);
     this.#frames.attach(projectId, open.handle, (state) => {
-      if (slot.open !== open || slot.deleting) return;
-      slot.usedAt = Date.now();
+      if (this.#open.get(projectId) !== open) return;
+      open.usedAt = Date.now();
       open.activity.update(state);
     });
     open.handle.harness.subscribeClose(() => {
-      if (slot.open !== open) return;
-      open.activity.stop();
-      slot.open = undefined;
-      void this.#run(projectId, slot, async () => {
-        this.#frames.detach(projectId, "reset");
-        await this.#dispose(open);
-      }).catch((error) => this.#deps.onPumpError?.(projectId, error));
+      if (this.#open.get(projectId) !== open) return;
+      this.#retire(projectId);
+      void this.#lifecycle
+        .enqueue(projectId, async () => {
+          this.#frames.detach(projectId, "reset");
+          await this.#dispose(open);
+        })
+        .catch((error) => this.#report(projectId, error));
     });
+  }
+
+  #retire(projectId: ProjectId): OpenProject | undefined {
+    const open = this.#open.get(projectId);
+    this.#open.delete(projectId);
+    open?.activity.stop();
     return open;
   }
 
-  #slot(projectId: ProjectId): ProjectSlot {
-    let slot = this.#slots.get(projectId);
-    if (slot === undefined) {
-      slot = new ProjectSlot();
-      this.#slots.set(projectId, slot);
-    }
-    return slot;
-  }
-
-  #run<T>(projectId: ProjectId, slot: ProjectSlot, transition: () => Promise<T>): Promise<T> {
-    return slot.run(transition).finally(() => this.#prune(projectId, slot));
-  }
-
-  #prune(projectId: ProjectId, slot: ProjectSlot): void {
-    if (slot.idle && this.#slots.get(projectId) === slot) this.#slots.delete(projectId);
-  }
-
-  #assertLive(projectId: ProjectId): void {
-    if (this.#closed) throw new EngineError(503, "engine_closed", "Engine is closing");
-    if (this.isDeleting(projectId)) throw projectNotFound(projectId);
-  }
-
-  #requireProject(projectId: ProjectId): ProjectDetail {
-    this.#assertLive(projectId);
-    const project = this.#deps.store.getProject(projectId);
-    if (project === undefined) throw projectNotFound(projectId);
-    return project;
-  }
-
-  async #close(projectId: ProjectId, slot: ProjectSlot): Promise<void> {
-    const open = slot.open;
-    if (open === undefined) return;
-    open.activity.stop();
-    slot.open = undefined;
+  async #close(projectId: ProjectId): Promise<void> {
+    const open = this.#retire(projectId);
+    if (!open) return;
     this.#frames.detach(projectId);
-    if (slot.deleting) {
-      await this.#dispose(open);
-      return;
-    }
     const [state, dirty] = await Promise.all([
       open.handle.snapshot(BACKGROUND_CONTEXT).catch(() => undefined),
       open.handle.needsRecovery(BACKGROUND_CONTEXT).catch(() => true),
@@ -440,7 +378,7 @@ export class ProjectPool {
     return (await open.handle.harness.closed).kind === "closed";
   }
 
-  async #openNow(project: ProjectSummary): Promise<OpenProject> {
+  async #openNow(project: ProjectSummary): Promise<void> {
     const { layout, store, mcp, knobs } = this.#deps;
     const paths = prepareProjectDirectory(layout, project.id, "open");
     await mkdir(paths.logsDir, { recursive: true });
@@ -449,25 +387,21 @@ export class ProjectPool {
       this.#deps.openProjectStorage ?? ((sessionDbPath) => openNodeSqliteStorage(sessionDbPath));
 
     const config = createProjectConfigSource(store, knobs, project.id, this.#deps.subscribeModels);
-    try {
-      config.current();
-    } catch (error) {
-      config.close();
-      throw error;
-    }
     let storage: Storage | undefined;
     let mcpBinding: ProjectMcpBinding | undefined;
+    let handle: ProjectHandle | undefined;
     try {
+      config.current();
       const initialized = store.sessionInitialized(project.id);
       const allowSessionCreation = canInitializeSession(paths.sessionDb, initialized);
       storage = await openStorage(paths.sessionDb, project);
-      this.#assertLive(project.id);
+      this.#deps.requireProject(project.id);
       mcpBinding = mcp.bindProject(project.id, config);
-      const handle = await openCoreProject(storage, {
+      handle = await openCoreProject(storage, {
         projectId: project.id,
         allowSessionCreation,
         onSessionVerified: () => {
-          this.#assertLive(project.id);
+          this.#deps.requireProject(project.id);
           store.transaction(() => {
             if (!initialized) store.markSessionInitialized(project.id);
             store.markProjectActive(project.id);
@@ -491,19 +425,23 @@ export class ProjectPool {
           ? {}
           : { onError: (error) => this.#deps.onPumpError?.(project.id, error) }),
       });
-      return {
+      this.#deps.requireProject(project.id);
+      this.#attach(project.id, {
         handle,
         config,
         mcp: mcpBinding,
+        leases: 0,
+        usedAt: Date.now(),
         activity: new ActivityWriter(
           (summary) => this.#saveActivity(summary, true),
           (error) => this.#report(project.id, error),
         ),
-      };
+      });
     } catch (error) {
       config.close();
+      if (handle) await handle.close().catch(() => undefined);
+      else await storage?.close(BACKGROUND_CONTEXT).catch(() => undefined);
       await mcpBinding?.close();
-      await storage?.close(BACKGROUND_CONTEXT).catch(() => undefined);
       throw error;
     }
   }

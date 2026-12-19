@@ -60,6 +60,27 @@ test("reusing a title never revives an old URL or cursor", async () => {
   });
 });
 
+test("concurrent readers share a failed open and a later request can retry", async (t) => {
+  let attempts = 0;
+  const { engine, id } = await openIdleEngine(t, {
+    projectIdleMs: 0,
+    openProjectStorage: async (path) => {
+      if (++attempts === 1) throw new Error("storage offline");
+      return openNodeSqliteStorage(path);
+    },
+  });
+  await Promise.all([
+    assert.rejects(engine.projects.getState(id), /storage offline/),
+    assert.rejects(engine.projects.listTickets(id), /storage offline/),
+    assert.rejects(engine.openProject(id), /storage offline/),
+  ]);
+  assert.equal(attempts, 1);
+  assert.equal(engine.isProjectOpen(id), false);
+  const [first, second] = await Promise.all([engine.openProject(id), engine.openProject(id)]);
+  assert.equal(first, second);
+  assert.equal(attempts, 2);
+});
+
 test("the first Pi commit can fail and retry without arming recovery", async (t) => {
   let fail = true;
   const { engine, id } = await openIdleEngine(t, {
@@ -333,6 +354,20 @@ test("failed final activity write leaves recovery armed until the next clean clo
     "clean close",
   );
   assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 2);
+});
+
+test("a lease on a closed session cannot keep its replacement alive", async (t) => {
+  const { engine, id } = await openIdleEngine(t);
+  const old = await engine.acquireProject(id);
+  try {
+    await old.handle.close();
+    const current = await engine.acquireProject(id);
+    assert.notEqual(current.handle, old.handle);
+    current.release();
+    await waitFor(() => !engine.isProjectOpen(id), "replacement idle eviction", 1_500);
+  } finally {
+    old.release();
+  }
 });
 
 test("a lease taken while eviction is deciding keeps the same runtime open", async (t) => {

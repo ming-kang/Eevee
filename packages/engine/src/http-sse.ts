@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type {
   ConversationView,
   ConversationWatch,
   ConversationWindow,
 } from "@earendil-works/pi-durable";
-import type { TaskOwner } from "@eevee/core";
+import type { ProjectHandle, TaskOwner } from "@eevee/core";
 import type { BackgroundTaskId, ProjectId, TicketId, WorkerId } from "@eevee/protocol";
 import type { Engine, LoginSseFrame, ProjectFrame } from "./engine.ts";
 import type { StreamTaskQuery } from "./http-io.ts";
@@ -69,12 +69,9 @@ type SseFrame = {
   readonly event: string;
   readonly data: unknown;
   readonly id?: string | number;
-  readonly terminal?: boolean;
 };
 
-type SseOpenOptions = {
-  readonly onServerClose?: () => SseFrame | undefined;
-};
+const END_CLOSED_FRAME: SseFrame = { event: "end", data: { reason: "closed" } };
 
 function encodeSseEvent({ event, data, id }: SseFrame): string {
   const prefix =
@@ -99,16 +96,13 @@ class SseStream {
   readonly #isClosing: () => boolean;
   readonly #trackCloser: SseStreamDeps["trackCloser"];
   readonly #buffered: { text: string; terminal: boolean }[] = [];
-  readonly #disposers: (() => Promise<void> | void)[] = [];
+  readonly #disposers = new AsyncDisposableStack();
   #opened = false;
-  #ready = false;
   #ended = false;
-  #disposed = false;
   #bufferedBytes = 0;
   #keepalive: ReturnType<typeof setInterval> | undefined;
   #stall: ReturnType<typeof setTimeout> | undefined;
   #untrackCloser: () => void = () => {};
-  #onServerClose: (() => SseFrame | undefined) | undefined;
 
   constructor(
     req: IncomingMessage,
@@ -121,76 +115,49 @@ class SseStream {
     this.#trackCloser = deps.trackCloser;
   }
 
-  get opened(): boolean {
-    return this.#opened;
-  }
-
   get ended(): boolean {
     return this.#ended;
   }
 
   addDisposer(disposer: () => Promise<void> | void): void {
-    if (this.#disposed) {
-      void Promise.resolve(disposer()).catch(() => undefined);
-      return;
-    }
-    this.#disposers.push(disposer);
+    this.#disposers.defer(disposer);
   }
 
-  async dispose(): Promise<void> {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    const disposers = this.#disposers.splice(0).reverse();
-    for (const run of disposers) {
-      await Promise.resolve(run()).catch(() => undefined);
-    }
+  dispose(): Promise<void> {
+    return this.#disposers.disposeAsync().catch(() => undefined);
   }
 
   async run(setup: (stream: SseStream) => Promise<void>): Promise<void> {
     try {
       await setup(this);
-      if (!this.#opened) {
-        await this.dispose();
-      }
     } catch (error) {
-      if (this.#opened) {
-        await this.finish();
-      } else {
-        await this.dispose();
-      }
+      if (this.#opened) await this.finish();
       throw error;
+    } finally {
+      if (!this.#opened) await this.dispose();
     }
   }
 
-  open(options: SseOpenOptions = {}): boolean {
+  open(shutdownFrame: SseFrame = END_CLOSED_FRAME): boolean {
     if (this.#ended || this.#isClosing() || this.#res.destroyed || this.#req.socket.destroyed) {
       this.#buffered.length = 0;
       return false;
     }
     this.#opened = true;
-    this.#onServerClose = options.onServerClose;
     openSseHeaders(this.#res);
     this.#keepalive = setInterval(() => this.#write(": keepalive\n\n"), SSE_KEEPALIVE_MS);
     this.#keepalive.unref();
-    this.#untrackCloser = this.#trackCloser(async () => {
-      const frame = this.#ended ? undefined : this.#onServerClose?.();
-      await this.finish(frame);
-    });
+    this.#untrackCloser = this.#trackCloser(() => this.finish(shutdownFrame));
     this.#res.on("close", () => {
       void this.finish();
     });
-    return true;
-  }
-
-  flush(): void {
-    if (!this.#opened || this.#ended) return;
-    this.#ready = true;
     for (const frame of this.#buffered) {
       if (this.#ended) break;
       this.#emit(frame.text, frame.terminal);
     }
     this.#buffered.length = 0;
     this.#bufferedBytes = 0;
+    return !this.#ended;
   }
 
   send(event: string, data: unknown, id?: string | number, terminal = false): void {
@@ -201,19 +168,7 @@ class SseStream {
       ...(id === undefined ? {} : { id }),
     });
     const bytes = Buffer.byteLength(text);
-    if (bytes > SSE_MAX_FRAME_BYTES) {
-      if (!this.#opened) {
-        this.disconnect();
-        return;
-      }
-      this.#buffered.length = 0;
-      void this.finish({
-        event: "reset",
-        data: { reason: "too_large", bytes, limit: SSE_MAX_FRAME_BYTES },
-      });
-      return;
-    }
-    if (!this.#ready) {
+    if (!this.#opened) {
       if (
         this.#buffered.length >= SSE_MAX_BUFFERED_FRAMES ||
         this.#bufferedBytes + bytes > SSE_MAX_BUFFERED_BYTES
@@ -225,12 +180,20 @@ class SseStream {
       this.#buffered.push({ text, terminal });
       return;
     }
+    if (bytes > SSE_MAX_FRAME_BYTES) {
+      void this.finish({
+        event: "reset",
+        data: { reason: "too_large", bytes, limit: SSE_MAX_FRAME_BYTES },
+      });
+      return;
+    }
     this.#emit(text, terminal);
   }
 
   disconnect(): void {
     this.#res.destroy();
-    void this.finish();
+    if (this.#opened) void this.finish();
+    else this.#ended = true;
   }
 
   async finish(terminalFrame?: SseFrame): Promise<void> {
@@ -280,8 +243,6 @@ class SseStream {
   }
 }
 
-const END_CLOSED_FRAME: SseFrame = { event: "end", data: { reason: "closed" } };
-
 function snapshotBytes(view: ConversationView): number {
   return Buffer.byteLength(JSON.stringify({ view }));
 }
@@ -323,25 +284,17 @@ function conversationEndFrame(
 export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers {
   const { engine, isClosing } = deps;
 
-  function streamBufferedSession<TEvent>(
+  function runProjectStream(
     req: IncomingMessage,
     res: ServerResponse,
-    subscribe: (onEvent: (event: TEvent) => void) => () => void,
-    toFrame: (event: TEvent) => SseFrame,
-    shutdownFrame: SseFrame,
-  ): void {
-    const stream = new SseStream(req, res, deps);
-    stream.addDisposer(
-      subscribe((event) => {
-        const frame = toFrame(event);
-        stream.send(frame.event, frame.data, frame.id, frame.terminal);
-      }),
-    );
-    if (!stream.open({ onServerClose: () => shutdownFrame })) {
-      void stream.dispose();
-      return;
-    }
-    stream.flush();
+    projectId: ProjectId,
+    setup: (stream: SseStream, project: ProjectHandle) => Promise<void>,
+  ): Promise<void> {
+    return new SseStream(req, res, deps).run(async (stream) => {
+      const { handle, release } = await engine.acquireProject(projectId);
+      stream.addDisposer(release);
+      await setup(stream, handle);
+    });
   }
 
   function handleLoginStream(
@@ -352,17 +305,20 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     subscribe = (onFrame: (frame: LoginSseFrame) => void) =>
       engine.providers.subscribeLogin(providerId, sessionId, onFrame),
   ): void {
-    streamBufferedSession<LoginSseFrame>(
-      req,
-      res,
-      subscribe,
-      (frame) => ({
-        event: frame.event,
-        data: frame.data,
-        terminal: frame.event === "complete" || frame.event === "error",
-      }),
-      { event: "error", data: { code: "engine_closed", message: "Engine is closing" } },
+    const stream = new SseStream(req, res, deps);
+    stream.addDisposer(
+      subscribe(({ event, data }) =>
+        stream.send(event, data, undefined, event === "complete" || event === "error"),
+      ),
     );
+    if (
+      !stream.open({
+        event: "error",
+        data: { code: "engine_closed", message: "Engine is closing" },
+      })
+    ) {
+      void stream.dispose();
+    }
   }
 
   async function handleProjectSummariesStream(
@@ -371,9 +327,9 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
       const summaries = engine.snapshotAllSummaries();
-      if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
-      stream.flush();
+      if (!stream.open()) return;
       stream.send("snapshot", { summaries });
+      if (stream.ended) return;
       stream.addDisposer(
         engine.subscribeActivity((event) => {
           if (stream.ended) return;
@@ -387,14 +343,12 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     });
   }
 
-  async function handleProjectEventsStream(
+  function handleProjectEventsStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: ProjectId,
   ): Promise<void> {
-    await new SseStream(req, res, deps).run(async (stream) => {
-      const { handle: project, release } = await engine.acquireProject(projectId);
-      stream.addDisposer(release);
+    return runProjectStream(req, res, projectId, async (stream, project) => {
       const queued: ProjectFrame[] = [];
       let ready = false;
       let lastSeq = 0;
@@ -435,8 +389,7 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
       );
 
       const snapshot = await project.snapshot(BACKGROUND_CONTEXT);
-      if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
-      stream.flush();
+      if (!stream.open()) return;
       lastSeq = snapshot.seq;
       stream.send("snapshot", { seq: snapshot.seq, state: snapshot }, snapshot.seq);
       ready = true;
@@ -445,39 +398,30 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     });
   }
 
-  async function handleWatchStream(
+  function handleWatchStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: ProjectId,
-    openWatch: (context: Context, window?: ConversationWindow) => Promise<ConversationWatch>,
     window: ConversationWindow | undefined,
+    openWatch: (project: ProjectHandle, window?: ConversationWindow) => Promise<ConversationWatch>,
   ): Promise<void> {
-    await new SseStream(req, res, deps).run(async (stream) => {
-      stream.addDisposer((await engine.acquireProject(projectId)).release);
-      let watchClosed = false;
-      const watchAbort = new AbortController();
-      const context = withAbortSignal(watchAbort.signal, BACKGROUND_CONTEXT);
+    return runProjectStream(req, res, projectId, async (stream, project) => {
       const blobs = engine.projects.conversationBlobs(projectId);
-      let watch = await openWatch(context, window);
+      let watch = await openWatch(project, window);
       stream.addDisposer(async () => {
-        if (!watchClosed) {
-          watchAbort.abort();
-          await watch.stop().catch(() => undefined);
-        }
+        await watch.stop();
       });
 
       let view = blobs.project(watch.value);
       if (snapshotBytes(view) > SSE_MAX_FRAME_BYTES && view.entries.length > 1) {
         const min = entriesWithinBudget(view, SNAPSHOT_TARGET_BYTES);
         const oversized = watch;
-        watch = await openWatch(context, { min, max: min * 2 });
+        watch = await openWatch(project, { min, max: min * 2 });
         await oversized.stop().catch(() => undefined);
         view = blobs.project(watch.value);
       }
 
-      if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
-
-      stream.flush();
+      if (!stream.open()) return;
       const initialId = view.entries.at(-1)?.id ?? view.before;
       stream.send("snapshot", { view }, initialId);
       if (stream.ended) return;
@@ -494,7 +438,6 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
       });
 
       void watch.closed.then((watchEnd) => {
-        watchClosed = true;
         if (!stream.ended) {
           void stream.finish(conversationEndFrame(watchEnd, isClosing()));
         }
@@ -502,39 +445,7 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     });
   }
 
-  function handleRouterStream(
-    req: IncomingMessage,
-    res: ServerResponse,
-    projectId: ProjectId,
-    window: ConversationWindow | undefined,
-  ): Promise<void> {
-    return handleWatchStream(
-      req,
-      res,
-      projectId,
-      (ctx, scope) => engine.projects.watchRouter(projectId, ctx, scope),
-      window,
-    );
-  }
-
-  function handleWorkerStream(
-    req: IncomingMessage,
-    res: ServerResponse,
-    projectId: ProjectId,
-    ticketId: TicketId,
-    workerId: WorkerId,
-    window: ConversationWindow | undefined,
-  ): Promise<void> {
-    return handleWatchStream(
-      req,
-      res,
-      projectId,
-      (ctx, scope) => engine.projects.watchWorker(projectId, ticketId, workerId, ctx, scope),
-      window,
-    );
-  }
-
-  async function handleTaskStream(
+  function handleTaskStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: ProjectId,
@@ -542,14 +453,11 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     taskId: BackgroundTaskId,
     query: StreamTaskQuery,
   ): Promise<void> {
-    await new SseStream(req, res, deps).run(async (stream) => {
-      stream.addDisposer((await engine.acquireProject(projectId)).release);
-      const taskStream = await engine.projects.subscribeTaskStream(projectId, owner, taskId, query);
+    return runProjectStream(req, res, projectId, async (stream, project) => {
+      const taskStream = await project.backgroundTasks.subscribeStream(owner, taskId, query);
       stream.addDisposer(() => taskStream.close());
 
-      if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
-
-      stream.flush();
+      if (!stream.open()) return;
       stream.send("snapshot", taskStream.snapshot);
       if (stream.ended) return;
 
@@ -574,8 +482,14 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
   return {
     handleProjectSummariesStream,
     handleProjectEventsStream,
-    handleRouterStream,
-    handleWorkerStream,
+    handleRouterStream: (req, res, projectId, window) =>
+      handleWatchStream(req, res, projectId, window, (project, scope) =>
+        project.router.watch(BACKGROUND_CONTEXT, scope),
+      ),
+    handleWorkerStream: (req, res, projectId, ticketId, workerId, window) =>
+      handleWatchStream(req, res, projectId, window, (project, scope) =>
+        project.tickets.watch(ticketId, workerId, BACKGROUND_CONTEXT, scope),
+      ),
     handleTaskStream,
     handleLoginStream,
   };

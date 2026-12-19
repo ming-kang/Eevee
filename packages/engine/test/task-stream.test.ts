@@ -17,7 +17,7 @@ import {
   TaskManager,
 } from "@eevee/agent";
 import type { OutputReadOptions, ProjectHandle } from "@eevee/core";
-import { BackgroundTaskId, type ProjectId, TicketId, WorkerId } from "@eevee/protocol";
+import { BackgroundTaskId, TicketId, WorkerId } from "@eevee/protocol";
 import { createEeveeClient, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
 import type { Engine } from "../src/engine.ts";
 import { startEngineHttpServer } from "../src/http.ts";
@@ -211,15 +211,18 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
   });
 
   const stubEngine = {
-    acquireProject: async () => ({ release: () => {} }),
-    projects: {
-      subscribeTaskStream: (
-        _projectId: ProjectId,
-        _owner: TaskOwner,
-        _taskId: BackgroundTaskId,
-        opts?: OutputReadOptions,
-      ) => subscribeStream(opts),
-    },
+    acquireProject: async () => ({
+      handle: {
+        backgroundTasks: {
+          subscribeStream: (
+            _owner: TaskOwner,
+            _taskId: BackgroundTaskId,
+            opts?: OutputReadOptions,
+          ) => subscribeStream(opts),
+        },
+      },
+      release: () => {},
+    }),
   } as unknown as Engine;
 
   const server = await startEngineHttpServer(stubEngine, {

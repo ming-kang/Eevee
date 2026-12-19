@@ -154,8 +154,15 @@ export async function openEngineContext(
     const mutationQueue = new KeyedSerialQueue();
     const workspaceIndex = new WorkspaceFileIndex();
 
+    const requireProject = (projectId: ProjectId): ProjectDetail => {
+      assertOpen();
+      const project = store.getProject(projectId);
+      if (!project) throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+      return project;
+    };
     const pool = new ProjectPool({
       layout,
+      requireProject,
       store,
       mcp: mcpRuntimeRef,
       models,
@@ -170,14 +177,6 @@ export async function openEngineContext(
       onReport: options.onReport,
       onPumpError: options.onPumpError,
     });
-    const requireProject = (projectId: ProjectId): ProjectDetail => {
-      assertOpen();
-      const project = pool.isDeleting(projectId) ? undefined : store.getProject(projectId);
-      if (project === undefined) {
-        throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
-      }
-      return project;
-    };
 
     const configApplied = (projectId?: ProjectId): Promise<void> =>
       Promise.all([
@@ -192,12 +191,8 @@ export async function openEngineContext(
       assertOpen,
       requireProject,
       withProject: async (projectId, run) => {
-        const { release } = await pool.acquireProject(projectId);
-        try {
-          return await run();
-        } finally {
-          release();
-        }
+        using _lease = await pool.acquireProject(projectId);
+        return await run();
       },
       projectView: (projectId) => pool.getOpenMcpView(projectId),
       projectSnapshot: (projectId) => pool.projectSnapshot(projectId),

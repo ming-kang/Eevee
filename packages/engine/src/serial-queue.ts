@@ -1,6 +1,10 @@
 export class KeyedSerialQueue {
   readonly #chains = new Map<string, Promise<void>>();
 
+  has(key: string): boolean {
+    return this.#chains.has(key);
+  }
+
   enqueue<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.#chains.get(key) ?? Promise.resolve();
     const run = prev.then(() => fn());

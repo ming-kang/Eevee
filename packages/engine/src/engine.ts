@@ -88,13 +88,11 @@ export class Engine {
     return this.#ctx.models();
   }
 
-  async acquireProject(projectId: ProjectId) {
-    this.#ctx.assertOpen();
+  acquireProject(projectId: ProjectId) {
     return this.#ctx.pool.acquireProject(projectId);
   }
 
-  async openProject(projectId: ProjectId): Promise<ProjectHandle> {
-    this.#ctx.assertOpen();
+  openProject(projectId: ProjectId): Promise<ProjectHandle> {
     return this.#ctx.pool.openProject(projectId);
   }
 

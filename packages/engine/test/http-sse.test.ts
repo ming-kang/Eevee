@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
-import { API_PREFIX, type ProjectId } from "@eevee/protocol";
+import type { ProjectHandle } from "@eevee/core";
+import { API_PREFIX } from "@eevee/protocol";
 import { ProjectBlobStore } from "../src/conversation-blobs.ts";
 import type { Engine } from "../src/engine.ts";
 import { createSseStreamHandlers, SSE_MAX_FRAME_BYTES } from "../src/http-sse.ts";
@@ -39,12 +40,17 @@ function captureResponse() {
   return { req, res, frames };
 }
 
-function sseHandlers(projects: object) {
-  return createSseStreamHandlers({
-    engine: { projects, acquireProject: async () => ({ release: () => {} }) } as unknown as Engine,
-    isClosing: () => false,
-    trackCloser: () => () => {},
-  });
+function routerHandlers(
+  watch: ProjectHandle["router"]["watch"],
+  blobs = passthroughBlobs,
+  trackCloser = () => () => {},
+  release = () => {},
+) {
+  const engine = {
+    projects: { conversationBlobs: () => blobs },
+    acquireProject: async () => ({ handle: { router: { watch } }, release }),
+  } as unknown as Engine;
+  return createSseStreamHandlers({ engine, isClosing: () => false, trackCloser });
 }
 
 test("SSE disconnects and disposes when synchronous replay exceeds the pre-ready queue", () => {
@@ -69,6 +75,36 @@ test("SSE disconnects and disposes when synchronous replay exceeds the pre-ready
   assert.equal(disposed, true);
 });
 
+test("a throwing unsubscribe cannot hide a failed snapshot or leak the project lease", async () => {
+  const { req, res } = captureResponse();
+  const cleanup: string[] = [];
+  const engine = {
+    acquireProject: async () => ({
+      handle: {
+        snapshot: async () => {
+          throw new Error("snapshot failed");
+        },
+      },
+      release: () => cleanup.push("release"),
+    }),
+    subscribeProjectFrames: () => () => {
+      cleanup.push("unsubscribe");
+      throw new Error("unsubscribe failed");
+    },
+  } as unknown as Engine;
+  const handlers = createSseStreamHandlers({
+    engine,
+    isClosing: () => false,
+    trackCloser: () => () => {},
+  });
+  await assert.rejects(
+    handlers.handleProjectEventsStream(req, res, TEST_PROJECT_ID),
+    /snapshot failed/,
+  );
+  assert.equal(res.headersSent, false);
+  assert.deepEqual(cleanup, ["unsubscribe", "release"]);
+});
+
 test("a stalled conversation writer disconnects, stops its watch, and releases its closer", async (t) => {
   const req = new IncomingMessage(new Socket());
   const res = new ServerResponse(req);
@@ -78,33 +114,25 @@ test("a stalled conversation writer disconnects, stops its watch, and releases i
   let stopped = false;
   let tracked = 0;
   let send: Parameters<ConversationWatch["start"]>[0] | undefined;
-  const engine = {
-    acquireProject: async () => ({ release: () => {} }),
-    projects: {
-      conversationBlobs: () => passthroughBlobs,
-      watchRouter: async () =>
-        ({
-          value: { entries: [] },
-          start: (listener: Parameters<ConversationWatch["start"]>[0]) => {
-            send = listener;
-          },
-          stop: async () => {
-            stopped = true;
-          },
-          closed: new Promise(() => {}),
-        }) as unknown as ConversationWatch,
-    },
-  } as unknown as Engine;
-  const handlers = createSseStreamHandlers({
-    engine,
-    isClosing: () => false,
-    trackCloser: () => {
+  const released = Promise.withResolvers<void>();
+  const handlers = routerHandlers(
+    async () => ({
+      ...idleWatch({ entries: [] }, async () => {
+        stopped = true;
+      }),
+      start: (listener) => {
+        send = listener;
+      },
+    }),
+    passthroughBlobs,
+    () => {
       tracked += 1;
       return () => {
         tracked -= 1;
       };
     },
-  });
+    released.resolve,
+  );
   try {
     await handlers.handleRouterStream(req, res, TEST_PROJECT_ID, undefined);
     assert.equal(res.destroyed, false);
@@ -113,6 +141,7 @@ test("a stalled conversation writer disconnects, stops its watch, and releases i
     assert.ok(send);
     await send({ kind: "failed", error: new Error("test") }, BACKGROUND_CONTEXT);
     assert.equal(res.destroyed, true);
+    await released.promise;
     assert.equal(stopped, true);
     assert.equal(tracked, 0);
   } finally {
@@ -124,13 +153,11 @@ test("an oversized conversation snapshot emits a clean reset event instead of di
   const { req, res, frames } = captureResponse();
   let stopped = false;
   const huge = "x".repeat(SSE_MAX_FRAME_BYTES + 1);
-  const handlers = sseHandlers({
-    conversationBlobs: () => passthroughBlobs,
-    watchRouter: async () =>
-      idleWatch({ before: 0, entries: [{ id: 1, text: huge }] }, async () => {
-        stopped = true;
-      }),
-  });
+  const handlers = routerHandlers(async () =>
+    idleWatch({ before: 0, entries: [{ id: 1, text: huge }] }, async () => {
+      stopped = true;
+    }),
+  );
   try {
     await handlers.handleRouterStream(req, res, TEST_PROJECT_ID, undefined);
     const output = frames.join("");
@@ -147,16 +174,13 @@ test("an oversized multi-entry snapshot reopens a bounded window that fits the f
   const { req, res, frames } = captureResponse();
   const windows: (ConversationWindow | undefined)[] = [];
   const entry = (id: number) => ({ id, text: "y".repeat(512 * 1024) });
-  const handlers = sseHandlers({
-    conversationBlobs: () => passthroughBlobs,
-    watchRouter: async (_projectId: ProjectId, _context: unknown, window?: ConversationWindow) => {
-      windows.push(window);
-      const count = window?.min ?? 12;
-      return idleWatch({
-        before: 12 - count,
-        entries: Array.from({ length: count }, (_, index) => entry(12 - count + index + 1)),
-      });
-    },
+  const handlers = routerHandlers(async (_context, window) => {
+    windows.push(window);
+    const count = window?.min ?? 12;
+    return idleWatch({
+      before: 12 - count,
+      entries: Array.from({ length: count }, (_, index) => entry(12 - count + index + 1)),
+    });
   });
   try {
     await handlers.handleRouterStream(req, res, TEST_PROJECT_ID, undefined);
@@ -183,10 +207,7 @@ test("large inline images stream as content-addressed blob references below the 
     before: 0,
     entries: [{ id: 1, messages: [{ role: "user", content: [image] }] }],
   };
-  const handlers = sseHandlers({
-    conversationBlobs: () => blobs,
-    watchRouter: async () => idleWatch(value),
-  });
+  const handlers = routerHandlers(async () => idleWatch(value), blobs);
   try {
     await handlers.handleRouterStream(req, res, TEST_PROJECT_ID, undefined);
     const snapshot = frames.find((frame) => frame.includes("\nevent: snapshot\n"));

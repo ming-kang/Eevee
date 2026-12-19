@@ -25,13 +25,10 @@ export async function inProject<T>(
   projectId: ProjectId,
   run: (handle: ProjectHandle) => Promise<T>,
 ): Promise<T> {
-  deps.assertOpen();
-  const { handle, release } = await deps.pool.acquireProject(projectId);
+  using project = await deps.pool.acquireProject(projectId);
   try {
-    return await run(handle);
+    return await run(project.handle);
   } catch (error) {
     throw toEngineError(error);
-  } finally {
-    release();
   }
 }
