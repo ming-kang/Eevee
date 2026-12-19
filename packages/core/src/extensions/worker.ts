@@ -17,7 +17,12 @@ import { withToolPromptMeta } from "@eevee/agent";
 import { TicketContentSchema, TodoId, WorkerId } from "@eevee/protocol";
 import { WorkerRunDoc } from "../docs.ts";
 import type { ProjectConfig } from "../project-config.ts";
-import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
+import {
+  composeRoleInstructions,
+  DEFAULT_WORKER_INSTRUCTIONS,
+  WORKER_EXTENSION,
+  WORKER_PREAMBLE,
+} from "../roles.ts";
 import {
   formatTicketBrief,
   WorkerReply,
@@ -192,9 +197,8 @@ export function createWorkerExtension(deps: {
           "\n",
         );
       }),
-      section(
-        "worker-role",
-        () => (deps.config().workerInstructions ?? DEFAULT_WORKER_INSTRUCTIONS).trim() || undefined,
+      section("worker-role", () =>
+        composeRoleInstructions(DEFAULT_WORKER_INSTRUCTIONS, deps.config().workerInstructions),
       ),
       section("project-memory", () => deps.config().memory?.trim() || undefined),
     ],

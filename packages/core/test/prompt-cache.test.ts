@@ -137,12 +137,15 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "skills",
       "project",
       "router-role",
+      "references",
       "model-profiles",
       "project-memory",
       "today",
       "mcp_servers",
     ]);
     assert.equal(routerBaseline.sections?.instructions, undefined);
+    assert.match(routerBaseline.sections?.references ?? "", /eevee:file\//);
+    assert.equal(routerBaseline.sections?.references?.includes("?workspace="), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- today:"));
     assert.equal(routerBaseline.sections?.tools?.includes("- note:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
@@ -189,7 +192,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.ok(workerBaseline.sections?.rules?.includes("Never poll tasks"));
     assert.ok(workerBaseline.sections?.model?.includes(faux.provider.id));
     assert.ok(workerBaseline.sections?.model?.includes("faux-1"));
-    assert.match(workerBaseline.sections?.preamble ?? "", /coding agent/);
+    assert.match(workerBaseline.sections?.preamble ?? "", /Eevee Worker/);
+    assert.equal(workerBaseline.sections?.preamble?.includes("coding agent"), false);
     assert.equal(
       (workerBaseline.sections?.["agent-context"]?.match(/Project context rules\./g) ?? []).length,
       1,
@@ -231,13 +235,17 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
   }
 });
 
-test("custom routerInstructions and workerInstructions render inside router-role and worker-role keeping volatile tails last", async () => {
+test("custom routerInstructions and workerInstructions append to core role guidance without dropping it", async () => {
   const fixture = await openTestProject({
     prefix: "eevee-core-custom-role-",
-    config: {
+    setup: async (dir) => {
+      await mkdir(join(dir, "extra"), { recursive: true });
+    },
+    config: (dir) => ({
+      workspaces: [dir, join(dir, "extra")],
       routerInstructions: "Custom Router directive.",
       workerInstructions: "Custom Worker directive.",
-    },
+    }),
   });
   const { faux, project } = fixture;
   try {
@@ -264,10 +272,13 @@ test("custom routerInstructions and workerInstructions render inside router-role
 
     const routerSys = (await systemEntries(project.root))[0]?.model?.[0] as SystemMessage;
     assert.ok(routerSys.sections?.["router-role"]?.includes("Custom Router directive."));
+    assert.ok(routerSys.sections?.["router-role"]?.includes("Silence is not consent."));
+    assert.ok(routerSys.sections?.references?.includes("?workspace="));
     assert.equal(routerSys.sections?.instructions, undefined);
 
     const workerSys = (await systemEntries(workerConv))[0]?.model?.[0] as SystemMessage;
     assert.ok(workerSys.sections?.["worker-role"]?.includes("Custom Worker directive."));
+    assert.ok(workerSys.sections?.["worker-role"]?.includes("Leave the checklist to the Router."));
     assert.equal(workerSys.sections?.instructions, undefined);
   } finally {
     await fixture.close();

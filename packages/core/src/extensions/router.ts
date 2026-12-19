@@ -11,7 +11,13 @@ import type {
   WorkerTarget,
 } from "@eevee/protocol";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
-import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
+import {
+  composeRoleInstructions,
+  DEFAULT_ROUTER_INSTRUCTIONS,
+  formatRouterReferences,
+  ROUTER_EXTENSION,
+  ROUTER_PREAMBLE,
+} from "../roles.ts";
 import { routerTodayLine } from "../today-ops.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
 import { routerReportTool } from "./report.ts";
@@ -65,10 +71,10 @@ export function createRouterExtension(deps: RouterTicketDeps) {
           "\n",
         );
       }),
-      section(
-        "router-role",
-        () => (config().routerInstructions ?? DEFAULT_ROUTER_INSTRUCTIONS).trim() || undefined,
+      section("router-role", () =>
+        composeRoleInstructions(DEFAULT_ROUTER_INSTRUCTIONS, config().routerInstructions),
       ),
+      section("references", () => formatRouterReferences(config().workspaces.length)),
       section("model-profiles", () => formatModelProfiles(config().modelProfiles)),
       section("project-memory", () => config().memory?.trim() || undefined),
       section("today", (input, context) => routerTodayLine(input.read, context)),
