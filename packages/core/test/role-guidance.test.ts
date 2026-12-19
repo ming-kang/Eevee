@@ -36,6 +36,8 @@ const ROUTER_RULES: Record<string, RegExp> = {
   "overlapping edits stay sequential": /overlapping edits sequential/g,
   "requirement changes redirect Workers": /redirect affected Workers/g,
   "failures are inspected first": /inspect the cause before replacing it/g,
+  "repeated misses stop retries": /stop retrying and tell the user/g,
+  "interim text is visible": /alongside tool calls is shown to the user/g,
   "user stops are respected": /restart or replace work the user stopped/g,
   "reports are reviewed rigorously": /surface plausibility/g,
   "a found discrepancy is not a fix order": /doesn't authorize a fix/g,
