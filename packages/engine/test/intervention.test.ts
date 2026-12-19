@@ -907,7 +907,7 @@ test("Router steer to a held Worker is queued once and yields a single final rep
   const responseFactory: FauxResponseFactory = async (ctx) => {
     const m = lastMessage(ctx);
     const text = m ? messageText(m) : "";
-    if (text.startsWith("Ticket t-")) {
+    if (text.startsWith("[Worker ")) {
       reports.push(text);
       return fauxAssistantMessage("Ack.");
     }

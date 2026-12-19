@@ -177,6 +177,50 @@ export async function workerTextInTx(
     .join("\n");
 }
 
+export async function routerTicketReviewSummaryInTx(
+  tx: Tx,
+  ticket: StoredTicket,
+  workerId: WorkerId,
+  action: "approve" | "reject",
+): Promise<string> {
+  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const pending = results.filter(
+    (row) =>
+      row.dispatchNo > (ticket.closedThrough ?? 0) && row.entryRef && row.accepted === undefined,
+  );
+  const activeWorkers = ticket.workers.filter(hasActiveRun).length;
+  if (
+    action === "approve" &&
+    !isClosedTicket(ticket) &&
+    activeWorkers === 0 &&
+    ticket.activeTasks === 0 &&
+    pending.length === 0
+  ) {
+    return routerTicketViewInTx(tx, ticket);
+  }
+  const openTodos = ticket.todos.filter((todo) => !todo.done).length;
+  const lines = [
+    `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision}`,
+    `Active Workers: ${activeWorkers} · Background tasks: ${ticket.activeTasks} running · Open to-dos: ${openTodos}/${ticket.todos.length} · Pending review: ${pending.map((row) => row.workerId).join(", ") || "none"}`,
+  ];
+  const { items } = await pendingQuestionsInTx(tx);
+  for (const item of items) {
+    if (item.ticketId !== ticket.id || item.status !== "pending") continue;
+    lines.push(`Awaiting user: ${item.id} · ${singleLine(questionSubject(item))}`);
+  }
+  const reviewed = results.find((row) => row.workerId === workerId);
+  if (
+    action === "approve" &&
+    reviewed?.specVersion !== undefined &&
+    reviewed.specVersion !== ticket.specVersion
+  ) {
+    lines.push(
+      `Note: ${workerId} used spec v${reviewed.specVersion} (current v${ticket.specVersion}). Use ticket read to verify current requirements.`,
+    );
+  }
+  return lines.join("\n");
+}
+
 export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
   const { results, acceptances } = await tx.doc(TicketResultsDoc, ticket.id, null);
   const index = await reportIndexInTx(tx, ticket);

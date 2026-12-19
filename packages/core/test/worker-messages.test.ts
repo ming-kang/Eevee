@@ -226,7 +226,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
     await waitFor(() => isProjectQuiet(p), "quiet");
     assert.deepEqual(seen, [
       [
-        '[Router]\n<ticket title="Guide">\nCurrent\n\nTo-dos:\n- [ ] todo-1 Examples\n</ticket>\n\nOnly docs.',
+        '[Router]\n<ticket title="Guide">\nCurrent\n\nTo-dos:\n- [ ] todo-1 Examples\n</ticket>\n\n[Assignment]\nOnly docs.',
         "[Router]\nCheck examples.",
         "[Router]\nOnly Markdown.",
       ],
@@ -414,7 +414,7 @@ async function routerReportRound() {
       const m = lastNonSystem(ctx);
       const text = m ? messageText(m) : "";
       if (text.endsWith("Start report.")) return reply("Background finding.");
-      if (text.startsWith("Ticket t-") && text.includes("Background finding.")) {
+      if (text.startsWith("[Worker ") && text.includes("Background finding.")) {
         started = true;
         options?.signal?.addEventListener(
           "abort",

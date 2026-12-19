@@ -14,7 +14,7 @@ import {
   TicketResultsResponseSchema,
   WorkerId,
 } from "@eevee/protocol";
-import { formatHistoricalResult, routerTicketViewInTx } from "../router-tickets.ts";
+import { formatHistoricalResult, routerTicketReviewSummaryInTx } from "../router-tickets.ts";
 import { formatReportIndex, requireWorkerTicketInTx } from "../ticket-ops.ts";
 import { describeReportInTx, reportIndexInTx, ticketResultInTx } from "../ticket-results.ts";
 import { requireTicketInTx } from "../ticket-store.ts";
@@ -105,7 +105,10 @@ async function executeReport(
       const verdict =
         action === "describe" ? "" : action === "approve" ? " as approved" : " as rejected";
       const receipt = `Updated report for ${workerId} on ${ticket.id}${verdict} (revision ${ticket.revision}).`;
-      const summary = action === "describe" ? undefined : await routerTicketViewInTx(tx, ticket);
+      const summary =
+        action === "describe"
+          ? undefined
+          : await routerTicketReviewSummaryInTx(tx, ticket, workerId, action);
       return toolResult(summary ? `${receipt}\n\n${summary}` : receipt, {
         workerId,
         revision: ticket.revision,

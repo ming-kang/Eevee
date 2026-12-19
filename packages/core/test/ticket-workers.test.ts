@@ -21,7 +21,7 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Ticket t-")) return reply("Noted.");
+      if (text.startsWith("[Worker ")) return reply("Noted.");
       prompts.push(ctx.messages.map(messageText).join("\n"));
       return reply(`Report ${prompts.length}`);
     }),

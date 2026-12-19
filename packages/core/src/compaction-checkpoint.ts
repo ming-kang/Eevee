@@ -20,11 +20,16 @@ import {
 } from "@eevee/agent";
 import { estimateTokens, parseFilePart, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
 import { ROUTER_MESSAGE_ENTRY_KIND } from "./docs.ts";
-import { routerOpening } from "./router-opening.ts";
+import { ROUTER_CONTINUITY_NOTE, routerOpening } from "./router-opening.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
 import { ticketForConversation } from "./ticket-store.ts";
 import { ticketContent } from "./views.ts";
-import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
+import {
+  ASSIGNMENT_HEADING,
+  formatWorkerInitialContext,
+  INDEPENDENT_CHECK_NOTE,
+  SPEC_CHANGED_NOTE,
+} from "./worker-input.ts";
 
 const MAX_BLOCK_TOKENS = 4096;
 const MAX_MESSAGE_TOKENS = 1024;
@@ -50,8 +55,20 @@ function direction(entry: EntryRecord): string | undefined {
   if (router && text.startsWith(ROUTER_MESSAGE_PREFIX)) {
     text = text.slice(ROUTER_MESSAGE_PREFIX.length);
   }
-  if (text.startsWith(SPEC_CHANGED_NOTE)) text = text.slice(SPEC_CHANGED_NOTE.length);
-  text = text.replace(/^<ticket title="[^"]*">\n[\s\S]*?\n<\/ticket>(?:\n+|$)/, "").trim();
+  if (text.startsWith(SPEC_CHANGED_NOTE)) {
+    text = text
+      .slice(SPEC_CHANGED_NOTE.length)
+      .replace(/^ \(spec v\d+ -> v\d+\)/, "")
+      .trimStart();
+  }
+  text = text.replace(/^<ticket title="[^"]*">\n[\s\S]*?\n<\/ticket>(?:\n+|$)/, "").trimStart();
+  if (text.startsWith(INDEPENDENT_CHECK_NOTE)) {
+    text = text.slice(INDEPENDENT_CHECK_NOTE.length).trimStart();
+  }
+  if (text.startsWith(ASSIGNMENT_HEADING)) {
+    text = text.slice(ASSIGNMENT_HEADING.length);
+  }
+  text = text.trim();
   if (!text) return undefined;
   return `[${router ? "Router" : "User"}]\n${clip(text, MAX_MESSAGE_TOKENS)}`;
 }
@@ -96,12 +113,15 @@ async function ticket(api: HookApi, context: Context): Promise<string | undefine
   const current = await ticketForConversation(api, api.conversationId, context);
   if (current === undefined) return undefined;
   const brief = formatTicketBrief(ticketContent(current.ticket, current.worker));
-  if (estimateTokens(brief) <= MAX_BLOCK_TOKENS) return brief;
-  return formatTicketBrief({
-    title: current.ticket.title,
-    body: "The Ticket is too long to include here. Use ticket read for its instructions and to-dos.",
-    todos: [],
-  });
+  const rendered =
+    estimateTokens(brief) <= MAX_BLOCK_TOKENS
+      ? brief
+      : formatTicketBrief({
+          title: current.ticket.title,
+          body: "The Ticket is too long to include here. Use ticket read for its instructions and to-dos.",
+          todos: [],
+        });
+  return formatWorkerInitialContext(rendered, current.worker.history);
 }
 
 async function backgroundTasks(api: HookApi, context: Context): Promise<string | undefined> {
@@ -137,8 +157,12 @@ export function createCompactionCheckpoints(snapshot: ContextSnapshot) {
   const checkpoint: CheckpointProvider = async ({ firstKept, entries }, api, context) => {
     const recent = directions(api, firstKept, context);
     if (api.conversationId === ROOT_CONVERSATION_ID) {
-      const blocks = await Promise.all([routerOpening(api, context), recent]);
-      return { blocks: blocks.filter((block) => block !== undefined) };
+      const [opening, recentDirections] = await Promise.all([routerOpening(api, context), recent]);
+      return {
+        blocks: [`${opening}\n${ROUTER_CONTINUITY_NOTE}`, recentDirections].filter(
+          (block) => block !== undefined,
+        ),
+      };
     }
     const [brief, messages, tasks, fileOps] = await Promise.all([
       ticket(api, context),

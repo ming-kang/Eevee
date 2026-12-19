@@ -94,15 +94,22 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   await invoke({ ...review, action: "reject" });
   assert.equal((await p.tickets.result(id, focus.workerId)).accepted, false);
   const receipt = await invoke(review);
-  assert.match(receipt, /Fix focus and search/);
+  assert.doesNotMatch(receipt, /Fix focus and search/);
   assert.match(receipt, new RegExp(`Awaiting user: ${pending[0]?.id} · Check focus\\?`));
-  assert.match(receipt, new RegExp(`${focusLink}.*approved`, "i"));
-  assert.match(receipt, new RegExp(`${searchLink}.*pending`, "i"));
+  assert.match(receipt, new RegExp(`Pending review: ${search.workerId}`));
   assert.match(receipt, new RegExp(`revision ${updated.revision + 2}`));
   await invoke(review);
   assert.equal((await p.tickets.get(id)).revision, updated.revision + 2);
   assert.match(await invoke({ action: "list" }), new RegExp(`${focusLink}.*approved`, "i"));
-  await invoke({ ...review, workerId: search.workerId, description: "Search works" });
+  const finalReceipt = await invoke({
+    ...review,
+    workerId: search.workerId,
+    description: "Search works",
+  });
+  assert.match(finalReceipt, /Fix focus and search/);
+  assert.match(finalReceipt, new RegExp(`Awaiting user: ${pending[0]?.id} · Check focus\\?`));
+  assert.match(finalReceipt, new RegExp(`${focusLink}.*approved`, "i"));
+  assert.match(finalReceipt, new RegExp(`${searchLink}.*approved`, "i"));
   const accepted = await routerUpdateTicket(p, id, {
     status: "done",
     expectedRevision: (await p.tickets.get(id)).revision,

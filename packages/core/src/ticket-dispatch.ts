@@ -43,7 +43,7 @@ import {
 } from "./ticket-store.ts";
 import { latestDispatch, requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { toTicket } from "./views.ts";
-import { SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
+import { specChangedNote, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
 type TicketSendOptions = { readonly callId: string; readonly taskId: number };
@@ -140,7 +140,10 @@ async function deliver(
       delete worker.phase;
     }
     if (live.run) {
-      const note = state.specVersionRead === specVersion ? undefined : SPEC_CHANGED_NOTE;
+      const note =
+        state.specVersionRead === specVersion
+          ? undefined
+          : specChangedNote(state.specVersionRead, specVersion);
       await handle.admit(tx, workerInput(input, note));
       return;
     }

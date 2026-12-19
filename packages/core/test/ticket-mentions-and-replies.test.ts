@@ -53,7 +53,7 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
           return reply(`Environment check ready in [Env check](eevee:${ticketId}).`);
         }
       }
-      if (last?.role === "user" && text.includes("Ticket t-")) {
+      if (last?.role === "user" && text.startsWith("[Worker ")) {
         const id = TicketId.parse(/t-\d+/.exec(text)?.[0] ?? ticketId);
         return tool("report", {
           action: "approve",
@@ -119,7 +119,7 @@ test("listTicketMentions indexes Router links and User annotations/references wi
         secondTicket = id;
         return reply(`Tracking [Other work](eevee:${secondTicket}) separately.`);
       }
-      if (last?.role === "user" && text.startsWith("Ticket t-")) return reply("Noted.");
+      if (last?.role === "user" && text.startsWith("[Worker ")) return reply("Noted.");
       if (last?.role === "user" && text.startsWith("[Router]\n<ticket ")) return reply("Done.");
       if (last?.role === "user") {
         step += 1;

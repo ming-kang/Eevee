@@ -70,7 +70,7 @@ function noticeParts(data: unknown, content: unknown): TicketReportNoticeData[] 
   if (notice?.type !== "ticket_reports") return [];
   const text = extractContentText(content);
   for (const report of notice.reports) {
-    assert.ok(text.includes(`Ticket ${report.ticketId} [${report.status}] ${report.title}`), text);
+    assert.ok(text.includes(`${report.workerId} on ${report.ticketId}] ${report.title}`), text);
     assert.ok(text.includes(report.body));
     assert.ok(text.includes(formatEditedPaths(report.editedPaths)));
   }
@@ -144,7 +144,7 @@ function responder(gate?: { entered: Gate; release: Gate }): ai.FauxResponseFact
       await gate.release.promise;
       return say("Router released.");
     }
-    return say(text.startsWith("Ticket t-") ? "Noted." : "Ack.");
+    return say(text.startsWith("[Worker ") ? "Noted." : "Ack.");
   };
 }
 

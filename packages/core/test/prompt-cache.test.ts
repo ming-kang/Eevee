@@ -121,7 +121,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.ok(workerOpen);
     assert.equal(
       messageText(workerOpen),
-      '[Router]\n<ticket title="cachew">\nCheck cache\n\nTo-dos:\n- [ ] todo-1 Measure\n</ticket>\n\nworker-turn-1',
+      '[Router]\n<ticket title="cachew">\nCheck cache\n\nTo-dos:\n- [ ] todo-1 Measure\n</ticket>\n\n[Assignment]\nworker-turn-1',
     );
 
     const routerSysEntries1 = await systemEntries(project.root);

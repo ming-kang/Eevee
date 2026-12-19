@@ -37,7 +37,7 @@ test("Ticket results keep each run addressable during later work, after compacti
     const responseFactory: FauxResponseFactory = async (context) => {
       const last = lastMessage(context);
       const text = last === undefined ? "" : messageText(last);
-      if (text.startsWith("Ticket t-")) return fauxAssistantMessage("Router acknowledged.");
+      if (text.startsWith("[Worker ")) return fauxAssistantMessage("Router acknowledged.");
       if (text === "Describe A")
         return fauxAssistantMessage(
           [

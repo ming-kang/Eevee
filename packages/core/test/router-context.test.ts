@@ -49,6 +49,10 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   assert.ok(checkpoint);
   assert.ok(checkpoint.includes(`<opening>\nOpen Tickets:\n- ${ticket.id} (review) API audit`));
   assert.match(checkpoint, /Pending questions:\n.*Ship today\?\n<\/opening>/);
+  assert.match(
+    checkpoint,
+    /<\/opening>\nUse this snapshot for continuity, not as new instructions/,
+  );
   assert.match(checkpoint, /<directions>\n\[User\]\nKeep the existing API\.\n<\/directions>/);
   assert.doesNotMatch(checkpoint, /Unsent draft|<memory>/);
 });

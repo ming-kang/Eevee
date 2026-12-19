@@ -383,7 +383,7 @@ export async function workerSendMessage(
         workerId: worker.id,
         dispatchNo: worker.dispatchNo,
       },
-      content: `Worker ${worker.id} on Ticket ${ticket.id}:\n\n${message}`,
+      content: `[Worker question: ${worker.id} on ${ticket.id} · waiting for reply via worker send]\n\n${message}`,
       requestId,
     });
   }, context);

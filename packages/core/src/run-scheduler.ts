@@ -21,7 +21,12 @@ import { formatTicketBrief, WorkerReply, workerBriefInTx } from "./ticket-ops.ts
 import { activeTickets, recordTicketActivity, recordTicketRevision } from "./ticket-store.ts";
 import { hasActiveRun, syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
-import { admitWorkerInputs, SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
+import {
+  admitWorkerInputs,
+  formatWorkerInitialContext,
+  specChangedNote,
+  workerInput,
+} from "./worker-input.ts";
 import { finishWorkerRunInTx } from "./worker-report.ts";
 
 const WATCHED_KINDS = new Set([
@@ -189,7 +194,10 @@ export class RunScheduler extends DocumentPass {
       const live = await tx.doc(LiveDoc, conversation.id);
       if (state.pendingSpecChange && (live.run || !live.runFailure)) {
         delete state.pendingSpecChange;
-        await conversation.admit(tx, workerInput(SPEC_CHANGED_NOTE));
+        await conversation.admit(
+          tx,
+          workerInput(specChangedNote(state.specVersionRead, ticket.specVersion)),
+        );
         return;
       }
       const failure = live.runFailure;
@@ -242,11 +250,14 @@ export class RunScheduler extends DocumentPass {
         return false;
       const initial = state.specVersionRead === undefined;
       const promptContext = initial
-        ? formatTicketBrief(await workerBriefInTx(tx, ticket, worker))
+        ? formatWorkerInitialContext(
+            formatTicketBrief(await workerBriefInTx(tx, ticket, worker)),
+            worker.history,
+          )
         : state.specVersionRead !== ticket.specVersion
-          ? SPEC_CHANGED_NOTE
+          ? specChangedNote(state.specVersionRead, ticket.specVersion)
           : undefined;
-      await admitWorkerInputs(tx, conversation, state, promptContext);
+      await admitWorkerInputs(tx, conversation, state, promptContext, initial);
       if (initial) state.specVersionRead = ticket.specVersion;
       if (state.runStartedAt !== undefined) return true;
       state.runStartedAt = Date.now();

@@ -48,7 +48,7 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
   const responder: FauxResponseFactory = async (context) => {
     const message = lastNonSystem(context);
     const text = message === undefined ? "" : messageText(message);
-    if (text.startsWith("Ticket t-")) {
+    if (text.startsWith("[Worker ")) {
       notices.push(text);
       await router.promise;
       return fauxAssistantMessage("Acknowledged.");
@@ -675,7 +675,7 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
     const notices = (await conversationEntries(project.root))
       .flatMap((entry) => (entry.kind === NOTICE_ENTRY_KIND ? (entry.model ?? []) : []))
       .map(messageText);
-    const firstNotice = notices.find((text) => text.includes(`Ticket ${first.id}`));
+    const firstNotice = notices.find((text) => text.includes(`on ${first.id}]`));
     assert.ok(firstNotice);
     const blocked = await project.tickets.result(first.id, firstRun.workerId);
     assert.equal(blocked.outcome, "blocked");
@@ -683,7 +683,7 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
     assert.ok(firstNotice.includes("Open to-dos (1/1)"));
     assert.equal(firstNotice.split("Waiting for API key").length - 1, 1);
     assert.ok(firstNotice.includes("Progress: Waiting for API key"));
-    const secondNotice = notices.find((text) => text.includes(`Ticket ${second.id}`));
+    const secondNotice = notices.find((text) => text.includes(`on ${second.id}]`));
     assert.ok(secondNotice);
     assert.equal(secondNotice.split("Needing credentials").length - 1, 1);
     assert.ok(!secondNotice.includes("Progress:"));

@@ -144,7 +144,7 @@ test("a Worker that did not re-read the changed brief reports against its old sp
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Ticket t-")) {
+      if (text.startsWith("[Worker ")) {
         notices.push(text);
         return reply("Received.");
       }
@@ -252,7 +252,7 @@ test("queued notices keep the original report and warn the Router when the spec 
   assert.equal(report.specVersion, 1);
   assert.equal(report.currentSpecVersion, 3);
   const content = entries[0]?.model?.map(messageText).join("\n") ?? "";
-  assert.ok(content.startsWith(`Ticket ${report.ticketId} [review]`));
+  assert.ok(content.startsWith(`[Worker report: ${report.workerId} on ${report.ticketId}]`));
   assert.match(content, /spec v1.*current v3.*recheck/i);
   assert.doesNotMatch(content, /current v2/);
   assert.match(content, /Original evidence\./);

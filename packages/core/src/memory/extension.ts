@@ -12,7 +12,7 @@ import { withToolPromptMeta } from "@eevee/agent";
 import { effectiveContextTokens, estimateTokens } from "@eevee/protocol";
 import { toolErrorResult } from "../extensions/tool-result.ts";
 import { ROUTER_MEMORY_EXTENSION } from "../roles.ts";
-import { routerOpening } from "../router-opening.ts";
+import { ROUTER_CONTINUITY_NOTE, routerOpening } from "../router-opening.ts";
 import { eventText, MEMORY_SOURCES, type MemoryIndex, memoryDay } from "./records.ts";
 import type { RouterMemory } from "./runtime.ts";
 import { historyBudget, renderMemory, searchPreview } from "./view.ts";
@@ -149,10 +149,11 @@ export function createMemoryExtension(
             const ref = agent?.model;
             const window = ref && api.models.getModel(ref.provider, ref.modelId)?.contextWindow;
             const usable = effectiveContextTokens(window, contextLimit());
-            const budget = historyBudget(usable) - live - estimateTokens(`${opening}\n`);
+            const tail = `${opening}\n${ROUTER_CONTINUITY_NOTE}`;
+            const budget = historyBudget(usable) - live - estimateTokens(`${tail}\n`);
             if (budget < 32) return;
             const view = renderMemory(index, episodes, count, budget, partial);
-            return { kind: "summary", summary: view ? `${view}\n${opening}` : opening };
+            return { kind: "summary", summary: view ? `${view}\n${tail}` : tail };
           } catch (error) {
             context.abortSignal?.throwIfAborted();
             onError?.(error);

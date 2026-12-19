@@ -75,7 +75,7 @@ test("queued Worker stays queued when steered, then runs and ends without a phas
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Ticket t-")) return reply("Noted.");
+      if (text.startsWith("[Worker ")) return reply("Noted.");
       if (ctx.messages.some((m) => m.role === "user" && messageText(m).endsWith("Hold phase."))) {
         started = true;
         seen = ctx.messages.filter((m) => m.role === "user").map(messageText);
@@ -148,7 +148,7 @@ test("waiting Worker phase clears when the Router reply resumes it, and at the e
         return reply([call("ask_router", { question: "Which phase?" })], {
           stopReason: "toolUse",
         });
-      return reply(text.startsWith("Ticket t-") ? "Noted." : "Ack.");
+      return reply(text.startsWith("[Worker ") ? "Noted." : "Ack.");
     }),
   });
   t.after(async () => {
@@ -216,7 +216,7 @@ test("two waiting Workers keep independent phases until each Router reply resume
         return reply([call("ask_router", { question: "Question B?" })], {
           stopReason: "toolUse",
         });
-      return reply(text.startsWith("Ticket t-") ? "Noted." : "Ack.");
+      return reply(text.startsWith("[Worker ") ? "Noted." : "Ack.");
     }),
   });
   t.after(async () => {
@@ -294,7 +294,7 @@ test("waiting Worker resumed immediately after restart clears its phase", async 
         return reply([call("ask_router", { question: "Which phase?" })], {
           stopReason: "toolUse",
         });
-      return reply(text.startsWith("Ticket t-") ? "Noted." : "Ack.");
+      return reply(text.startsWith("[Worker ") ? "Noted." : "Ack.");
     }),
   });
   t.after(async () => {
@@ -352,7 +352,7 @@ test("running, waiting and queued Workers expose independent phases in one snaps
         return reply([call("ask_router", { question: "Mixed question?" })], {
           stopReason: "toolUse",
         });
-      return reply(text.startsWith("Ticket t-") ? "Noted." : "Ack.");
+      return reply(text.startsWith("[Worker ") ? "Noted." : "Ack.");
     }),
   });
   t.after(async () => {
@@ -415,7 +415,7 @@ test("waiting Worker answered with no live run still resumes and clears its phas
         return reply([call("ask_router", { question: "Which phase?" })], {
           stopReason: "toolUse",
         });
-      return reply(text.startsWith("Ticket t-") ? "Noted." : "Ack.");
+      return reply(text.startsWith("[Worker ") ? "Noted." : "Ack.");
     }),
   });
   t.after(async () => {

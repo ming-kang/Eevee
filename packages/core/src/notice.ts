@@ -26,17 +26,31 @@ import { formatEditedPaths } from "./worker-report.ts";
 type WorkerSource = Pick<TicketReportNoticeData, "ticketId" | "workerId">;
 export type TicketNoticeScope = "all" | "deleted" | Pick<WorkerSource, "workerId">;
 
+const OUTCOME_LABELS = {
+  review: "Worker report",
+  blocked: "Worker blocked",
+  failed: "Worker failed",
+  stopped: "Worker stopped by user",
+} as const;
+
 function formatReport(report: TicketReportNoticeData): string {
   const { ticketId, status, title, workerId, specVersion, body } = report;
   const spec =
-    specVersion === undefined ? "" : `; ${reportSpecLabel(specVersion, report.currentSpecVersion)}`;
+    specVersion === undefined ? "" : reportSpecLabel(specVersion, report.currentSpecVersion);
   const link =
     report.answerEntryId === undefined
       ? ""
-      : `, ${formatEeveeRef({ kind: "worker", workerId, view: "report" })}`;
-  const heading = `Ticket ${ticketId} [${status}] ${title} (Worker ${workerId}${link}${spec}):`;
-  if (status === "stopped") return `${heading} stopped by the user from the board.`;
-  if (status === "failed") return `${heading} ${body}`;
+      : formatEeveeRef({ kind: "worker", workerId, view: "report" });
+  const meta = [link, spec].filter(Boolean).join("; ");
+  const details = meta ? ` (${meta})` : "";
+  const label = OUTCOME_LABELS[status];
+  if (status === "stopped") {
+    return `[${label}: ${workerId} on ${ticketId}] ${title} — stopped from the board. Do not restart or replace it unless the user asks.`;
+  }
+  if (status === "failed") {
+    return `[${label}: ${workerId} on ${ticketId}] ${title}: ${body}`;
+  }
+  const heading = `[${label}: ${workerId} on ${ticketId}] ${title}${details}:`;
   return [heading, body, formatEditedPaths(report.editedPaths)].filter(Boolean).join("\n\n");
 }
 

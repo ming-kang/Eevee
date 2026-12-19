@@ -43,7 +43,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
           { stopReason: "toolUse" },
         );
       }
-      if (text.endsWith("\n\nlaunch service")) {
+      if (text.endsWith("[Assignment]\nlaunch service")) {
         const node = JSON.stringify(process.execPath.replaceAll("\\", "/"));
         return reply(
           [

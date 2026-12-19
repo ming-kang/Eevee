@@ -145,7 +145,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
   const responseFactory: FauxResponseFactory = async (context) => {
     const last = lastMessage(context);
     const text = last === undefined ? "" : messageText(last);
-    if (text.startsWith("Ticket t-")) return fauxAssistantMessage("Router acknowledged.");
+    if (text.startsWith("[Worker ")) return fauxAssistantMessage("Router acknowledged.");
     if (last?.role === "toolResult" && last.toolName === "bash") {
       return fauxAssistantMessage("A3 report");
     }

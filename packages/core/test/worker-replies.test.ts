@@ -37,7 +37,7 @@ for (const [kind, text, stopReason] of [
       responses: fauxResponses((ctx) => {
         const last = lastNonSystem(ctx);
         const input = last ? messageText(last) : "";
-        if (input.startsWith("Ticket t-")) {
+        if (input.startsWith("[Worker ")) {
           notices.push(input);
           return reply("Noted.");
         }
@@ -70,7 +70,7 @@ for (const [kind, text, stopReason] of [
       responses: fauxResponses((ctx) => {
         const last = lastNonSystem(ctx);
         const input = last ? messageText(last) : "";
-        if (input.startsWith("Ticket t-")) {
+        if (input.startsWith("[Worker ")) {
           notices.push(input);
           return reply("Noted.");
         }
@@ -89,7 +89,7 @@ for (const [kind, text, stopReason] of [
       assert.equal((await p.tickets.result(t.id, t.workerId)).text, undefined);
       assert.equal(attempts, 2);
       assert.equal(notices.length, 1);
-      assert.match(notices[0] ?? "", /\[failed\]/);
+      assert.match(notices[0] ?? "", /\[Worker failed:/);
       assert.doesNotMatch(notices[0] ?? "", /Partial answer|empty final/);
       await assert.rejects(
         routerSendTicket(p, t.id, { kind: "send", workerId: t.workerId }, "Replacement."),
@@ -120,7 +120,7 @@ test("a true model output limit does not trigger an identical expensive retry", 
     faux: fauxProvider({ models: [{ id: "faux-1", maxTokens: 1 }] }),
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
-      if (last && messageText(last).startsWith("Ticket t-")) return reply("Noted.");
+      if (last && messageText(last).startsWith("[Worker ")) return reply("Noted.");
       attempts++;
       return reply("more than the entire tiny output budget", { stopReason: "length" });
     }),

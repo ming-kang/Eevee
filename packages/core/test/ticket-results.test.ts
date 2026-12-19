@@ -145,7 +145,7 @@ test("a failed run keeps its actual edits without publishing a report", async (t
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const input = last ? messageText(last) : "";
-      if (input.startsWith("Ticket t-")) return reply("Noted.");
+      if (input.startsWith("[Worker ")) return reply("Noted.");
       if (input.endsWith("Change it."))
         return reply([fauxToolCall("write", { path: "partial.ts", content: "export {};\n" })], {
           stopReason: "toolUse",

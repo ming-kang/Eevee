@@ -24,7 +24,7 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last?.role === "user" ? messageText(last) : "";
-      if (text.startsWith("Ticket t-")) return reply("Noted.");
+      if (text.startsWith("[Worker ")) return reply("Noted.");
       const input =
         last?.role === "toolResult"
           ? ctx.messages.find((m) => m.role === "user" && messageText(m).includes("<ticket "))
@@ -142,7 +142,7 @@ test("a restart preserves same-Ticket queue order, appends and cancellation", as
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
-      if (last?.role === "user" && !messageText(last).startsWith("Ticket t-"))
+      if (last?.role === "user" && !messageText(last).startsWith("[Worker "))
         inputs.push(ctx.messages.map(messageText).join("\n"));
       return reply("Noted.");
     }),
@@ -186,7 +186,7 @@ test("active peers get changed requirements without sharing progress or treating
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Ticket t-")) return reply("Noted.");
+      if (text.startsWith("[Worker ")) return reply("Noted.");
       const name = ctx.messages.some((m) => messageText(m).endsWith("Work A.")) ? "A" : "B";
       if (last?.role === "user" && text.endsWith(`Work ${name}.`))
         return reply([call("ticket", { action: "progress", text: `${name} only` })], {
