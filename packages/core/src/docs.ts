@@ -290,6 +290,14 @@ export const DailyUsageDoc = defineDoc<DailyUsageState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
+export function cloneTicketAcceptance(record: Readonly<TicketAcceptance>): TicketAcceptance {
+  return {
+    ...record,
+    reportWorkers: [...record.reportWorkers],
+    ...(record.artifacts && { artifacts: record.artifacts.map((item) => ({ ...item })) }),
+  };
+}
+
 export function cloneQuestionItem(question: QuestionItem): QuestionItem {
   return {
     ...question,

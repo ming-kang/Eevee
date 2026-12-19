@@ -15,12 +15,10 @@ import {
   type WorkerRunState,
   WorkQueueDoc,
 } from "./docs.ts";
-import { appendEvents, ticketEvent } from "./events.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
-import { bumpRevision } from "./revision.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { formatTicketBrief, WorkerReply, workerBriefInTx } from "./ticket-ops.ts";
-import { activeTickets } from "./ticket-store.ts";
+import { activeTickets, recordTicketActivity, recordTicketRevision } from "./ticket-store.ts";
 import { hasActiveRun, syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { admitWorkerInputs, SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
@@ -139,11 +137,7 @@ export class RunScheduler extends DocumentPass {
       )
         return;
       const changes = await syncTicketActivity(tx, ticket);
-      bumpRevision(ticket);
-      await appendEvents(
-        tx,
-        changes.map((draft) => ticketEvent(ticket, draft, { revised: true })),
-      );
+      await recordTicketRevision(tx, ticket, changes);
     }, this.context);
   }
 
@@ -155,9 +149,7 @@ export class RunScheduler extends DocumentPass {
       const state = await tx.doc(WorkerRunDoc, run.conversationId);
       if (state.execution.kind !== "queued" || state.execution.noticed) return;
       state.execution.noticed = true;
-      await appendEvents(tx, [
-        ticketEvent(ticket, { type: "run.queued", worker, data: { position } }),
-      ]);
+      await recordTicketActivity(tx, ticket.id, { type: "run.queued", worker, data: { position } });
     }, this.context);
   }
 
@@ -259,16 +251,14 @@ export class RunScheduler extends DocumentPass {
       if (state.runStartedAt !== undefined) return true;
       state.runStartedAt = Date.now();
       delete worker.phase;
-      await appendEvents(tx, [
-        ticketEvent(ticket, {
-          type: "run.started",
-          worker,
-          data: {
-            ...(worker.model && { model: worker.model }),
-            ...(worker.profile && { profile: worker.profile }),
-          },
-        }),
-      ]);
+      await recordTicketActivity(tx, ticket.id, {
+        type: "run.started",
+        worker,
+        data: {
+          ...(worker.model && { model: worker.model }),
+          ...(worker.profile && { profile: worker.profile }),
+        },
+      });
       return true;
     }, context);
   }

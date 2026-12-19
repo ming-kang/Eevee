@@ -1,4 +1,6 @@
+import { LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import {
+  isClosedTicket,
   progressSummary,
   type TicketEdit,
   type TicketEditedField,
@@ -12,9 +14,12 @@ import {
   nextSerialCounter,
   type StoredTicket,
   type StoredWorker,
+  WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import type { TicketEventDraft } from "./events.ts";
+import { refreshQueuedReportSpecs } from "./notice.ts";
+import type { TicketRevisionEvent } from "./ticket-store.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 export function ticketTitle(title: string): string {
   const trimmed = title.trim();
@@ -61,14 +66,14 @@ function sameTodoSpec(before: readonly TicketTodo[], after: readonly TicketTodo[
   );
 }
 
-function checked(todo: TicketTodo): TicketEventDraft {
+function checked(todo: TicketTodo): TicketRevisionEvent {
   return {
     type: "todo.checked",
     data: { todoId: todo.id, text: todo.text, done: todo.done, by: "router" },
   };
 }
 
-function checkTodos(ticket: StoredTicket, input: TicketEdit): TicketEventDraft[] {
+function checkTodos(ticket: StoredTicket, input: TicketEdit): TicketRevisionEvent[] {
   const desired = new Map<TodoId, boolean>();
   for (const id of input.check ?? []) desired.set(id, true);
   for (const id of input.uncheck ?? []) {
@@ -76,7 +81,7 @@ function checkTodos(ticket: StoredTicket, input: TicketEdit): TicketEventDraft[]
       throw new ProjectError("invalid_message", `Cannot both check and uncheck ${id}.`);
     desired.set(id, false);
   }
-  const events: TicketEventDraft[] = [];
+  const events: TicketRevisionEvent[] = [];
   for (const [id, done] of desired) {
     const todo = ticket.todos.find((t) => t.id === id);
     if (!todo)
@@ -91,7 +96,7 @@ function checkTodos(ticket: StoredTicket, input: TicketEdit): TicketEventDraft[]
   return events;
 }
 
-export function setProgress(worker: StoredWorker, value: string): TicketEventDraft[] {
+export function setProgress(worker: StoredWorker, value: string): TicketRevisionEvent[] {
   const progress = value.trim() || undefined;
   if (worker.progress === progress) return [];
   if (progress) worker.progress = progress;
@@ -103,7 +108,7 @@ function editTodos(
   ticket: StoredTicket,
   input: TicketEdit,
   fields: TicketEditedField[],
-): TicketEventDraft[] {
+): TicketRevisionEvent[] {
   if (input.todos === undefined) return checkTodos(ticket, input);
   if (input.check !== undefined || input.uncheck !== undefined)
     throw new ProjectError("invalid_message", "Use check/uncheck or replace todos, not both.");
@@ -125,7 +130,21 @@ function editTodos(
   return checks.map(checked);
 }
 
-export function editTicket(ticket: StoredTicket, input: TicketEdit): TicketEventDraft[] {
+async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void> {
+  for (const worker of ticket.workers) {
+    if (worker.status !== "running") continue;
+    const id = workerConversationId(worker.id);
+    const run = await tx.doc(WorkerRunDoc, id);
+    if (run.execution.kind === "queued") continue;
+    if ((await tx.doc(LiveDoc, id)).run || worker.activeTasks) run.pendingSpecChange = true;
+  }
+}
+
+export async function editTicketInTx(
+  tx: Tx,
+  ticket: StoredTicket,
+  input: TicketEdit,
+): Promise<TicketRevisionEvent[]> {
   const fields: TicketEditedField[] = [];
   if (input.title !== undefined) {
     const title = ticketTitle(input.title);
@@ -147,8 +166,16 @@ export function editTicket(ticket: StoredTicket, input: TicketEdit): TicketEvent
       fields.push("profile");
     }
   }
-  const specChanged = fields.some((field) => field !== "profile");
-  if (specChanged) ticket.specVersion++;
+  if (fields.some((field) => field !== "profile")) {
+    if (isClosedTicket(ticket))
+      throw new ProjectError(
+        "invalid_message",
+        "Reopen the Ticket before changing its requirements.",
+      );
+    ticket.specVersion++;
+    if (ticket.status === "running") await queueSpecChangesInTx(tx, ticket);
+    await refreshQueuedReportSpecs(tx, ticket.id, ticket.specVersion);
+  }
   if (fields.length)
     events.unshift({
       type: "ticket.edited",

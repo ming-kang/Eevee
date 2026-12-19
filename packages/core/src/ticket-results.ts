@@ -26,12 +26,21 @@ import {
   validateWithSchema,
   WorkerId,
 } from "@eevee/protocol";
-import type { StoredTicket, StoredWorker, WorkerRunState } from "./docs.ts";
+import {
+  cloneTicketAcceptance,
+  type StoredTicket,
+  type StoredWorker,
+  type WorkerRunState,
+} from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { appendEvents, type TicketEventDraft } from "./events.ts";
-import { assertExpectedRevision, bumpRevision } from "./revision.ts";
 import { enqueueSettlementInTx } from "./router-outbox.ts";
-import { readStoredTicket, requireTicketInTx } from "./ticket-store.ts";
+import {
+  assertTicketRevision,
+  readStoredTicket,
+  recordTicketRevision,
+  requireTicketInTx,
+  type TicketRevisionEvent,
+} from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
@@ -61,7 +70,7 @@ export async function settleTicketRunInTx(
   state: WorkerRunState,
   at: number,
   result: WorkerResult,
-): Promise<TicketEventDraft> {
+): Promise<TicketRevisionEvent> {
   const by = state.stopBy;
   const doc = await tx.doc(TicketResultsDoc, ticket.id, null);
   if (worker.status !== "running" && worker.status !== "stopping")
@@ -132,14 +141,7 @@ export async function listTicketAcceptances(
   const end = rows.findLastIndex((record) => record.revision < before) + 1;
   const start = Math.max(0, end - Math.min(100, Math.max(1, limit)));
   return {
-    acceptances: rows
-      .slice(start, end)
-      .reverse()
-      .map((row) => ({
-        ...row,
-        reportWorkers: [...row.reportWorkers],
-        ...(row.artifacts && { artifacts: row.artifacts.map((item) => ({ ...item })) }),
-      })),
+    acceptances: rows.slice(start, end).reverse().map(cloneTicketAcceptance),
     more: start > 0,
   };
 }
@@ -246,18 +248,13 @@ export async function describeReportInTx(
       `Write a single line of up to ${REPORT_DESCRIPTION_CHARS} characters.`,
     );
   if (row.description === text && (accepted === undefined || row.accepted === accepted)) return;
-  assertExpectedRevision(`Ticket ${ticket.id}`, ticket, expectedRevision);
+  assertTicketRevision(ticket, expectedRevision);
   row.description = text;
   if (accepted !== undefined) row.accepted = accepted;
-  bumpRevision(ticket);
-  await appendEvents(tx, [
+  await recordTicketRevision(tx, ticket, [
     {
       type: "report.described",
-      ticketId: ticket.id,
-      dispatchNo: row.dispatchNo,
-      workerId: row.workerId,
-      rev: ticket.revision,
-      at: ticket.updatedAt,
+      worker: { id: row.workerId, dispatchNo: row.dispatchNo },
       data: { description: text, ...(accepted !== undefined && { accepted }) },
     },
   ]);

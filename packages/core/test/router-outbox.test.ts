@@ -11,9 +11,11 @@ import {
   WorkerBindingDoc,
   WorkerRunDoc,
 } from "../src/docs.ts";
-import { appendEvents, EventsDoc, ticketEvent } from "../src/events.ts";
+import { EventsDoc } from "../src/events.ts";
+import { nextRevision } from "../src/revision.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
-import { stopTicketInTx } from "../src/ticket-stop.ts";
+import { stopTicketInTx } from "../src/ticket-closure.ts";
+import { recordTicketRevision } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { finishWorkerRunInTx } from "../src/worker-report.ts";
 
@@ -118,11 +120,15 @@ test("stopTicketInTx on queued Worker notifies for user stop after invalidation,
         outcome: "review",
       });
       state.execution = { kind: "queued", seq: 1, inputs: ["Work."] };
-      const events = await stopTicketInTx(tx, ticket, "all", by, 42);
-      await appendEvents(
+      const next = nextRevision(ticket, 42);
+      const events = await stopTicketInTx(
         tx,
-        events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
+        ticket,
+        { status: "stopped", allWorkers: true },
+        by,
+        next,
       );
+      await recordTicketRevision(tx, ticket, events, next);
     }, CTX);
   }
   await expectOutbox(h, ["t-1:2:stopped"]);

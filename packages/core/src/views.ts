@@ -14,10 +14,56 @@ import type {
   RouterActivity,
   RouterSummary,
   RunFailureSummary,
+  Ticket,
+  TicketContent,
+  TicketWorker,
 } from "@eevee/protocol";
-import { ProjectIndexDoc } from "./docs.ts";
+import {
+  cloneTicketAcceptance,
+  ProjectIndexDoc,
+  type StoredTicket,
+  type StoredWorker,
+} from "./docs.ts";
 
 export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
+
+export function ticketContent(
+  stored: Readonly<StoredTicket>,
+  worker?: StoredWorker,
+): TicketContent {
+  return {
+    title: stored.title,
+    body: stored.body,
+    todos: stored.todos.map((todo) => ({ ...todo })),
+    ...(worker?.progress && { progress: worker.progress }),
+  };
+}
+
+function toWorker({ activeTasks: _, ...worker }: StoredWorker): TicketWorker {
+  return {
+    ...worker,
+    ...(worker.model && { model: { ...worker.model } }),
+    ...(worker.failure && { failure: { ...worker.failure } }),
+  };
+}
+
+export function toTicket(stored: Readonly<StoredTicket>): Ticket {
+  return {
+    id: stored.id,
+    specVersion: stored.specVersion,
+    ...(stored.closedThrough !== undefined && { closedThrough: stored.closedThrough }),
+    ...(stored.acceptance && { acceptance: cloneTicketAcceptance(stored.acceptance) }),
+    ...ticketContent(stored),
+    ...(stored.profile === undefined ? {} : { profile: stored.profile }),
+    status: stored.status,
+    workers: stored.workers.map(toWorker),
+    activeTasks: stored.activeTasks,
+    failedTasks: stored.failedTasks,
+    createdAt: stored.createdAt,
+    updatedAt: stored.updatedAt,
+    revision: stored.revision,
+  };
+}
 
 function extractRunFailure(live: Readonly<LiveState> | undefined): RunFailureSummary | undefined {
   const failure = live?.runFailure;

@@ -5,56 +5,40 @@ import { appendEvents, type EventDraft } from "./events.ts";
 import { trackTicketTasks, workerInTx } from "./ticket-store.ts";
 
 export const recordTaskTransition: TaskTransitionHook = async (tx, transition) => {
-  const found =
-    transition.conversationId === ROOT_CONVERSATION_ID
-      ? undefined
-      : await workerInTx(tx, WorkerId.from(transition.conversationId));
-  const ticket = found?.ticket;
-  const worker = found?.worker;
-  if (found === undefined && transition.conversationId !== ROOT_CONVERSATION_ID) return;
-  const owner = found === undefined ? "router" : "ticket";
-  const envelope = {
-    ...(ticket === undefined ? {} : { ticketId: ticket.id }),
-    ...(worker === undefined ? {} : { workerId: worker.id, dispatchNo: worker.dispatchNo }),
-  };
-  const previous = ticket?.activeTasks ?? 0;
-  let draft: EventDraft;
-  if (transition.kind === "started") {
-    if (ticket && worker) {
+  const { conversationId, taskId, at } = transition;
+  const router = conversationId === ROOT_CONVERSATION_ID;
+  const target = router ? undefined : await workerInTx(tx, WorkerId.from(conversationId));
+  if (!router && !target) return;
+  if (target) {
+    const { ticket, worker } = target;
+    const previous = ticket.activeTasks;
+    if (transition.kind === "started") {
       ticket.activeTasks++;
       worker.activeTasks++;
-    }
-    draft = {
-      type: "task.started",
-      ...envelope,
-      at: transition.at,
-      data: {
-        taskId: transition.taskId,
-        owner,
-        command: clipText(transition.command, TASK_COMMAND_CHARS),
-      },
-    };
-  } else {
-    if (ticket && worker) {
+    } else {
       ticket.activeTasks = Math.max(0, ticket.activeTasks - 1);
       worker.activeTasks = Math.max(0, worker.activeTasks - 1);
-      if (FAILED_TASK_STATUSES.has(transition.status)) {
-        ticket.failedTasks++;
-      }
+      if (FAILED_TASK_STATUSES.has(transition.status)) ticket.failedTasks++;
     }
-    draft = {
-      type: "task.ended",
-      ...envelope,
-      at: transition.at,
-      data: {
-        taskId: transition.taskId,
-        owner,
-        status: transition.status,
-        ...(transition.exitCode === undefined ? {} : { exitCode: transition.exitCode }),
-        durationMs: transition.durationMs,
-      },
-    };
+    await trackTicketTasks(tx, ticket, previous);
   }
-  if (ticket) await trackTicketTasks(tx, ticket, previous);
-  await appendEvents(tx, [draft]);
+
+  const owner = router ? "router" : "ticket";
+  const event: EventDraft =
+    transition.kind === "started"
+      ? {
+          type: "task.started",
+          data: { taskId, owner, command: clipText(transition.command, TASK_COMMAND_CHARS) },
+        }
+      : {
+          type: "task.ended",
+          data: {
+            taskId,
+            owner,
+            status: transition.status,
+            ...(transition.exitCode !== undefined && { exitCode: transition.exitCode }),
+            durationMs: transition.durationMs,
+          },
+        };
+  await appendEvents(tx, [{ ...event, ticketId: target?.ticket.id, worker: target?.worker }], at);
 };

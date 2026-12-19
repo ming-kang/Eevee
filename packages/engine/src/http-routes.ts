@@ -74,6 +74,7 @@ import {
   readJsonBody,
   readOptionalBody,
   readOptionalJsonBody,
+  readRevisionBody,
   readUtf8Body,
   route,
   sendJson,
@@ -89,23 +90,6 @@ import {
 
 function revisionHeaders(revision: number): Record<string, string> {
   return { ETag: `"r${revision}"` };
-}
-
-function expectedRevisionFrom(
-  req: IncomingMessage,
-  bodyRevision: number | undefined,
-): number | undefined {
-  const header = req.headers["if-match"]?.trim();
-  if (header === undefined || header === "*") return bodyRevision;
-  const match = /^(?:W\/)?"r([1-9][0-9]{0,15})"$/.exec(header);
-  const revision = match?.[1] === undefined ? Number.NaN : Number(match[1]);
-  if (!Number.isSafeInteger(revision)) {
-    throw new EngineError(400, "invalid_request", 'If-Match must be an ETag like "r3"');
-  }
-  if (bodyRevision !== undefined && bodyRevision !== revision) {
-    throw new EngineError(400, "invalid_request", "If-Match and expectedRevision disagree");
-  }
-  return revision;
 }
 
 async function withDisconnectSignal(
@@ -702,12 +686,8 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, result, revisionHeaders(result.page.revision));
     }),
     route("PATCH", "/projects/:projectId/today/:date", async ({ req, res, params }) => {
-      const input = await readBody(req, EditTodayRequestSchema, "EditTodayRequest");
-      const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
-      const result = await projects.editToday(params.projectId, params.date, {
-        ...input,
-        ...(expectedRevision === undefined ? {} : { expectedRevision }),
-      });
+      const input = await readRevisionBody(req, EditTodayRequestSchema, "EditTodayRequest");
+      const result = await projects.editToday(params.projectId, params.date, input);
       sendJson(res, 200, result, revisionHeaders(result.page.revision));
     }),
   ];
@@ -777,22 +757,18 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
     route("POST", "/projects/:projectId/tickets/:ticketId/stop", async ({ req, res, params }) => {
-      const input = await readBody(req, StopTicketRequestSchema, "StopTicketRequest");
+      const input = await readRevisionBody(req, StopTicketRequestSchema, "StopTicketRequest");
       const result = await projects.stopTicket(params.projectId, params.ticketId, input);
       sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
     route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
-      const input = await readOptionalBody(req, DeleteRequestSchema, "DeleteRequest");
-      const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
-      sendJson(
-        res,
-        200,
-        await projects.deleteTicket(
-          params.projectId,
-          params.ticketId,
-          expectedRevision === undefined ? {} : { expectedRevision },
-        ),
+      const input = await readRevisionBody(
+        req,
+        DeleteRequestSchema,
+        "DeleteRequest",
+        readOptionalJsonBody,
       );
+      sendJson(res, 200, await projects.deleteTicket(params.projectId, params.ticketId, input));
     }),
   ];
 

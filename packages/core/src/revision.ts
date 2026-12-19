@@ -1,21 +1,22 @@
+import type { Ticket, TodayPage } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 
-type Revisioned = { revision: number; updatedAt: number };
+export type Revision = { readonly revision: number; readonly updatedAt: number };
+
+export function nextRevision(item: Revision, updatedAt = Date.now()): Revision {
+  return { revision: item.revision + 1, updatedAt };
+}
 
 export function assertExpectedRevision(
   label: string,
-  item: Revisioned,
+  currentRevision: number,
   expectedRevision: number | undefined,
+  snapshot: () => Ticket | TodayPage,
 ): void {
-  if (expectedRevision === undefined || expectedRevision === item.revision) return;
+  if (expectedRevision === undefined || expectedRevision === currentRevision) return;
   throw new ProjectError(
     "revision_conflict",
-    `${label} changed since revision ${expectedRevision}; current revision is ${item.revision}.`,
-    { currentRevision: item.revision, current: JSON.parse(JSON.stringify(item)) },
+    `${label} changed since revision ${expectedRevision}; current revision is ${currentRevision}.`,
+    { currentRevision, current: snapshot() },
   );
-}
-
-export function bumpRevision(item: Revisioned, now = Date.now()): void {
-  item.revision += 1;
-  item.updatedAt = now;
 }

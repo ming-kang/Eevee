@@ -27,6 +27,7 @@ import {
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type EventDraft } from "./events.ts";
+import { assertExpectedRevision, nextRevision } from "./revision.ts";
 
 type TodayHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -345,18 +346,13 @@ function pageChanged(
   actor: Actor,
   now: number,
 ): EventDraft {
-  page.revision++;
-  page.updatedAt = now;
+  Object.assign(page, nextRevision(page, now));
   return {
     type: "today.changed",
     data: {
-      date,
-      revision: page.revision,
+      ...summarizeTodayPage({ date, ...page }),
       nodeIds: nodeIds.slice(0, TODAY_NODE_IDS_LIMIT),
       actor,
-      nodeCount: page.nodes.length,
-      openTodos: page.nodes.filter((node) => node.todo === "todo").length,
-      updatedAt: now,
     },
   };
 }
@@ -371,13 +367,9 @@ export async function editToday(
   const resolved = resolveTodayDate(date);
   return host.commit(async (tx) => {
     const page = await tx.doc(TodayDoc, resolved, null);
-    if (input.expectedRevision !== undefined && input.expectedRevision !== page.revision) {
-      throw new ProjectError(
-        "revision_conflict",
-        `Today ${resolved} changed since revision ${input.expectedRevision}; current revision is ${page.revision}.`,
-        { currentRevision: page.revision, current: toPage(resolved, page) },
-      );
-    }
+    assertExpectedRevision(`Today ${resolved}`, page.revision, input.expectedRevision, () =>
+      toPage(resolved, page),
+    );
     const op = todayOperation(resolved, page.nodes, input);
     const targetDate = op.kind === "move" ? op.date : resolved;
     const target = op.kind === "move" ? await tx.doc(TodayDoc, op.date, null) : page;
@@ -409,7 +401,7 @@ export async function editToday(
           });
       }
     }
-    await appendEvents(tx, drafts);
+    await appendEvents(tx, drafts, now);
     return { page: toPage(targetDate, target), nodeIds };
   }, context);
 }

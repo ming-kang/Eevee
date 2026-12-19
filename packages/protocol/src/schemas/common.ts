@@ -157,7 +157,7 @@ export const ApiErrorSchema = obj({
   message: str({ minLength: 1 }),
   retryable: opt(bool()),
   detail: opt(str()),
-  currentRevision: opt(int({ minimum: 1 })),
+  currentRevision: opt(int({ minimum: 0 })),
   current: opt(unknown()),
 });
 export type ApiError = Static<typeof ApiErrorSchema>;

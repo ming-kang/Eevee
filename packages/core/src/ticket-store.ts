@@ -14,6 +14,9 @@ import {
   WorkQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { appendEvents, type EventBody, type EventWorker } from "./events.ts";
+import { assertExpectedRevision, nextRevision } from "./revision.ts";
+import { toTicket } from "./views.ts";
 
 export const ACTIVE_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set(["running", "stopping"]);
 const OPEN_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set([
@@ -22,6 +25,50 @@ const OPEN_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set([
   "blocked",
   "failed",
 ]);
+
+export type TicketRevisionEvent =
+  | EventBody<"ticket.created" | "ticket.edited" | "todo.checked">
+  | (EventBody<"ticket.status"> & { worker?: EventWorker })
+  | (EventBody<"run.steered" | "run.ended" | "progress.set" | "report.described"> & {
+      worker: EventWorker;
+    });
+
+type TicketActivity =
+  | EventBody<"ticket.seen">
+  | (EventBody<"run.queued" | "run.started" | "run.waiting"> & { worker: EventWorker });
+
+export function assertTicketRevision(
+  ticket: StoredTicket,
+  expectedRevision: number | undefined,
+): void {
+  assertExpectedRevision(`Ticket ${ticket.id}`, ticket.revision, expectedRevision, () =>
+    toTicket(ticket),
+  );
+}
+
+export async function recordTicketRevision(
+  tx: Tx,
+  ticket: StoredTicket,
+  events: readonly TicketRevisionEvent[],
+  next = nextRevision(ticket),
+): Promise<void> {
+  if (!events.length) return;
+  ticket.revision = next.revision;
+  ticket.updatedAt = next.updatedAt;
+  await appendEvents(
+    tx,
+    events.map((event) => ({ ...event, ticketId: ticket.id, rev: next.revision })),
+    next.updatedAt,
+  );
+}
+
+export function recordTicketActivity(
+  tx: Tx,
+  ticketId: TicketId,
+  event: TicketActivity,
+): Promise<void> {
+  return appendEvents(tx, [{ ...event, ticketId }]);
+}
 
 function remove(ids: TicketId[], id: TicketId): void {
   const index = ids.indexOf(id);

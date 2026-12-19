@@ -46,6 +46,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, the old `/memory/*` recall endpoints and the `memory.updated` event. The Router's `memory` tool now uses `search` and `read` instead of the binary tree. Saved conversations and user-maintained project memory are unchanged.
 
 ### Fixed
+- Stopping a Ticket now honors `If-Match`. Revision conflicts return the same Ticket as a normal read, without internal storage fields.
+- A blank Today page’s `"r0"` ETag now works for the first edit, and the client preserves conflict details when the current revision is zero.
 - Stopping a background task while its log closes no longer overwrites the command’s result with “cancelled”. Queued tasks also preserve errors thrown during launch.
 - Waiting for a project’s MCP server to connect no longer blocks saving another project or exporting settings.
 - Open projects now update Router and active Worker context budgets when a model definition changes, including catalog refreshes that keep the same model ID.

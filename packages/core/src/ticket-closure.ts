@@ -1,22 +1,44 @@
 import type { Tx } from "@earendil-works/pi-durable";
-import type { TicketId } from "@eevee/protocol";
+import { isClosedTicket, type StopTicketRequest, type TicketId } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, type TicketCloser, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import type { TicketEventDraft } from "./events.ts";
 import { invalidateTicketReportsInTx, type TicketNoticeScope } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
+import type { Revision } from "./revision.ts";
 import { settleTicketRunInTx } from "./ticket-results.ts";
+import { setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
 import {
   hasActiveRun,
+  latestDispatch,
   requireWorker,
   syncTicketActivity,
   workerConversationId,
 } from "./ticket-workers.ts";
 
-type StopTarget = Exclude<TicketNoticeScope, "deleted">;
+function archiveDispatches(ticket: StoredTicket): void {
+  const last = latestDispatch(ticket);
+  if (last) ticket.closedThrough = last.dispatchNo;
+}
 
-function stopTarget(ticket: StoredTicket, target: StopTarget): StoredWorker | undefined {
-  if (target === "all") return;
+export async function reopenTicketInTx(
+  tx: Tx,
+  ticket: StoredTicket,
+): Promise<TicketRevisionEvent[]> {
+  const from = ticket.status;
+  if (!isClosedTicket(ticket))
+    throw new ProjectError(
+      "invalid_message",
+      "Only a completed or stopped Ticket can be reopened.",
+    );
+  await setTicketStatus(tx, ticket, "draft");
+  archiveDispatches(ticket);
+  delete ticket.acceptance;
+  delete ticket.wholeStopRequested;
+  return [{ type: "ticket.status", data: { from, to: "draft" } }];
+}
+
+function stopTarget(ticket: StoredTicket, target: StopTicketRequest): StoredWorker | undefined {
+  if ("allWorkers" in target) return;
   const worker = requireWorker(ticket, target.workerId);
   if (!hasActiveRun(worker) && worker.status !== "stopped")
     throw new ProjectError("ticket_busy", "The selected Worker is no longer active.");
@@ -35,21 +57,36 @@ export async function withdrawTicketMessagesInTx(
   }
 }
 
+export async function closeTicketWorkInTx(
+  tx: Tx,
+  ticket: StoredTicket,
+  next: Revision,
+): Promise<void> {
+  await withdrawTicketMessagesInTx(tx, ticket.id, next.updatedAt, "all");
+  ticket.lastCloseRevision = next.revision;
+  archiveDispatches(ticket);
+}
+
 export async function stopTicketInTx(
   tx: Tx,
   ticket: StoredTicket,
-  input: StopTarget,
+  input: StopTicketRequest,
   by: TicketCloser,
-  now: number,
-): Promise<TicketEventDraft[]> {
+  next: Revision,
+): Promise<TicketRevisionEvent[]> {
   const from = ticket.status;
   if (from === "done")
     throw new ProjectError("invalid_message", "A completed Ticket cannot be stopped.");
   const target = stopTarget(ticket, input);
   if (ticket.wholeStopRequested || (target && target.status !== "running")) return [];
-  await withdrawTicketMessagesInTx(tx, ticket.id, now, input);
-  if (!target) ticket.wholeStopRequested = true;
-  const events: TicketEventDraft[] = [];
+  const now = next.updatedAt;
+  if (target) {
+    await withdrawTicketMessagesInTx(tx, ticket.id, now, { workerId: target.id });
+  } else {
+    await closeTicketWorkInTx(tx, ticket, next);
+    ticket.wholeStopRequested = true;
+  }
+  const events: TicketRevisionEvent[] = [];
   for (const worker of target ? [target] : ticket.workers) {
     if (worker.status !== "running") continue;
     const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));

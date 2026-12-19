@@ -8,8 +8,7 @@ import {
 import { type TicketWorker, WorkerId } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerBindingDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import type { TicketEventDraft } from "./events.ts";
-import { activeTickets, setTicketStatus } from "./ticket-store.ts";
+import { activeTickets, setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
 
 export function workerConversationId(workerId: WorkerId): ConversationId {
   return WorkerId.number(workerId) as ConversationId;
@@ -43,7 +42,7 @@ export async function syncTicketActivity(
   tx: Tx,
   ticket: StoredTicket,
   worker?: StoredWorker,
-): Promise<TicketEventDraft[]> {
+): Promise<TicketRevisionEvent[]> {
   const from = ticket.status;
   const to = workStatus(ticket);
   if (from === to) return [];
@@ -59,14 +58,6 @@ export function requireWorker(ticket: Readonly<StoredTicket>, workerId: WorkerId
       `Unknown Worker ${workerId} on Ticket ${ticket.id}.`,
     );
   return worker;
-}
-
-export function toWorker({ activeTasks: _, ...worker }: StoredWorker): TicketWorker {
-  return {
-    ...worker,
-    ...(worker.model && { model: { ...worker.model } }),
-    ...(worker.failure && { failure: { ...worker.failure } }),
-  };
 }
 
 export async function verifyWorkerBindings(

@@ -21,8 +21,9 @@ import {
 import { estimateTokens, parseFilePart, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
 import { ROUTER_MESSAGE_ENTRY_KIND } from "./docs.ts";
 import { routerOpening } from "./router-opening.ts";
-import { formatTicketBrief, ticketContent } from "./ticket-ops.ts";
+import { formatTicketBrief } from "./ticket-ops.ts";
 import { ticketForConversation } from "./ticket-store.ts";
+import { ticketContent } from "./views.ts";
 import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
 
 const MAX_BLOCK_TOKENS = 4096;

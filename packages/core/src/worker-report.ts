@@ -2,9 +2,9 @@ import type { Tx } from "@earendil-works/pi-durable";
 import { pendingTasksInTx } from "@eevee/agent";
 import { clipText, type TicketTodo } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker, WorkerRunState } from "./docs.ts";
-import { appendEvents, ticketEvent } from "./events.ts";
-import { bumpRevision } from "./revision.ts";
+import { nextRevision } from "./revision.ts";
 import { settleTicketRunInTx, type WorkerResult } from "./ticket-results.ts";
+import { recordTicketRevision } from "./ticket-store.ts";
 import { syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 
 export const MAX_REPORT_CHARS = 4000;
@@ -86,12 +86,8 @@ export async function finishWorkerRunInTx(
   if (active.length > 0 && state.outcome === undefined && end.outcome === "reply") return;
   for (const task of active) task.detached = true;
   const result = end.outcome === "reply" ? classifyReply(end, state.outcome) : end;
-  const now = Date.now();
-  const ended = await settleTicketRunInTx(tx, ticket, run, state, now, result);
-  const events = [...(await syncTicketActivity(tx, ticket, run)), ended];
-  bumpRevision(ticket, now);
-  await appendEvents(
-    tx,
-    events.map((event) => ticketEvent(ticket, event, { revised: true })),
-  );
+  const next = nextRevision(ticket);
+  const ended = await settleTicketRunInTx(tx, ticket, run, state, next.updatedAt, result);
+  const changes = await syncTicketActivity(tx, ticket, run);
+  await recordTicketRevision(tx, ticket, [...changes, ended], next);
 }

@@ -75,6 +75,10 @@ test("the Router edits a report's index entry, not its source, acceptance or req
   await invoke(describe);
   await invoke({ ...describe, description: "Stale", expectedRevision: before.revision }, true);
   assert.deepEqual(await p.tickets.get(id), updated);
+  const described = (await p.tickets.events(id)).events.find((e) => e.type === "report.described");
+  assert.equal(described?.dispatchNo, focus.dispatchNo);
+  assert.equal(described?.rev, updated.revision);
+  assert.equal(described?.at, updated.updatedAt);
   const earlier = await invoke({ action: "list", before: search.workerId });
   assert.match(earlier, new RegExp(`${focusLink}.*Verified in Edge`));
   assert.ok(!earlier.includes(searchLink));

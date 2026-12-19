@@ -14,7 +14,68 @@ import { recordTaskTransition } from "../src/task-events.ts";
 import { workerUpdateTicket } from "../src/ticket-ops.ts";
 import { ticketForConversation } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { openTestProject, routerCreateTicket, startTicket } from "./project-fixture.ts";
+import {
+  openTestProject,
+  routerCreateTicket,
+  routerSendTicket,
+  startTicket,
+} from "./project-fixture.ts";
+
+test("queued activity leaves the revision valid and stopping two Workers records one revision", async (t) => {
+  const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
+  t.after(() => f.close());
+  const { project } = f;
+  const { tickets, router } = project;
+  const first = await startTicket(project, { title: "Check both", prompt: "Check A" });
+  const second = await routerSendTicket(
+    project,
+    first.id,
+    { kind: "start", title: "B" },
+    "Check B",
+  );
+  const { id, revision } = second.ticket;
+  await project.settled();
+  const before = (await tickets.events(id)).events;
+  assert.deepEqual(
+    before.filter((event) => event.rev !== undefined).map((event) => [event.type, event.rev]),
+    [
+      ["ticket.created", 1],
+      ["ticket.status", 2],
+      ["ticket.status", 3],
+    ],
+  );
+  const queued = before.filter((event) => event.type === "run.queued");
+  assert.deepEqual(
+    queued.map((event) => event.workerId),
+    [first.workerId, second.workerId],
+  );
+  assert.ok(queued.every((event) => event.rev === undefined));
+
+  const stop = { status: "stopped", allWorkers: true } as const;
+  const stopped = await router.work.update(id, { ...stop, expectedRevision: revision });
+  assert.equal(stopped.revision, revision + 1);
+  const changes = (await tickets.events(id)).events.slice(before.length);
+  assert.deepEqual(
+    changes.map((event) => [event.type, event.workerId]),
+    [
+      ["ticket.status", undefined],
+      ["run.ended", first.workerId],
+      ["run.ended", second.workerId],
+    ],
+  );
+  for (const event of changes) {
+    assert.equal(event.rev, stopped.revision);
+    assert.equal(event.at, stopped.updatedAt);
+  }
+
+  await assert.rejects(router.work.update(id, { ...stop, expectedRevision: revision }), {
+    code: "revision_conflict",
+    currentRevision: stopped.revision,
+    current: stopped,
+  });
+  assert.deepEqual(await router.work.update(id, stop), stopped);
+  assert.deepEqual((await tickets.events(id)).events.slice(before.length), changes);
+});
 
 test("updating one Worker does not republish unrelated Tickets", async (t) => {
   const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });

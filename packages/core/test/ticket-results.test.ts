@@ -67,8 +67,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
       {
         type: "run.ended",
         ticketId: id,
-        workerId,
-        dispatchNo: 1,
+        worker: { id: workerId, dispatchNo: 1 },
         data: { outcome: "review", durationMs: 1, reportRef },
       },
     ]);
@@ -77,8 +76,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
       Array.from({ length: 1002 }, () => ({
         type: "ticket.status" as const,
         ticketId: id,
-        workerId: b.workerId,
-        dispatchNo: 2,
+        worker: { id: b.workerId, dispatchNo: 2 },
         data: { from: "running" as const, to: "review" as const },
       })),
     );

@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
 import { bool, obj, opt, type Schema, type Static } from "@earendil-works/pi-schema";
-import { errorMessage } from "@eevee/agent";
+import { errorMessage, isRecord } from "@eevee/agent";
 import type { OutputReadOptions } from "@eevee/core";
 import {
   type ApiError,
@@ -172,6 +172,26 @@ export async function readOptionalBody<S extends Schema>(
   label: string,
 ): Promise<Static<S>> {
   return parseWithSchema(schema, await readOptionalJsonBody(req), label);
+}
+
+export async function readRevisionBody<S extends Schema>(
+  req: IncomingMessage,
+  schema: S,
+  label: string,
+  read = readJsonBody,
+): Promise<Static<S>> {
+  const body = await read(req);
+  const header = req.headers["if-match"]?.trim();
+  if (header !== undefined && header !== "*" && isRecord(body)) {
+    const match = /^(?:W\/)?"r(0|[1-9][0-9]{0,15})"$/.exec(header);
+    const revision = Number(match?.[1]);
+    if (!Number.isSafeInteger(revision))
+      throw new EngineError(400, "invalid_request", 'If-Match must be an ETag like "r3"');
+    if (body.expectedRevision !== undefined && body.expectedRevision !== revision)
+      throw new EngineError(400, "invalid_request", "If-Match and expectedRevision disagree");
+    body.expectedRevision = revision;
+  }
+  return parseWithSchema(schema, body, label);
 }
 
 type QueryCoercer = (raw: string, key: string) => unknown;

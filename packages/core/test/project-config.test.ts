@@ -12,9 +12,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { type Agent, AgentDoc, type Conversation } from "@earendil-works/pi-durable";
 import type { WorkerId } from "@eevee/protocol";
-import { ProjectError } from "../src/errors.ts";
 import type { ProjectHandle } from "../src/index.ts";
-import { assertExpectedRevision, bumpRevision } from "../src/revision.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -24,21 +22,6 @@ import {
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
-
-test("mutations bump revisions and stale expected revisions conflict", () => {
-  const note = { id: "n", updatedAt: 1, revision: 2 };
-  bumpRevision(note, 5);
-  assert.deepEqual(note, { id: "n", updatedAt: 5, revision: 3 });
-  assertExpectedRevision("Note", note, undefined);
-  assertExpectedRevision("Note", note, 3);
-  assert.throws(
-    () => assertExpectedRevision("Note", note, 2),
-    (error: unknown) =>
-      error instanceof ProjectError &&
-      error.code === "revision_conflict" &&
-      error.currentRevision === 3,
-  );
-});
 
 test("project config changes reconfigure the Router and dispatch Workers immediately", async () => {
   const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-2" }] });

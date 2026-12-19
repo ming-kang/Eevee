@@ -31,12 +31,18 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { appendEvents, type TicketEventDraft, ticketEvent } from "./events.ts";
-import { bumpRevision } from "./revision.ts";
+import { nextRevision } from "./revision.ts";
 import { findReceipt, retainReceipts, type SubmissionRequest } from "./submissions.ts";
-import { readTicket, toTicket } from "./ticket-ops.ts";
-import { readStoredTicket, requireTicketInTx, setTicketStatus } from "./ticket-store.ts";
+import { readTicket } from "./ticket-ops.ts";
+import {
+  readStoredTicket,
+  recordTicketRevision,
+  requireTicketInTx,
+  setTicketStatus,
+  type TicketRevisionEvent,
+} from "./ticket-store.ts";
 import { latestDispatch, requireWorker, workerConversationId } from "./ticket-workers.ts";
+import { toTicket } from "./views.ts";
 import { SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
@@ -182,7 +188,8 @@ export async function sendTicket(
     const submissions = await tx.doc(TicketSubmissionsDoc, id, null);
     const replay = replayDispatch(submissions.receipts, request);
     if (replay) return { ticket: toTicket(ticket), ...replay };
-    const now = Date.now();
+    const next = nextRevision(ticket);
+    const now = next.updatedAt;
     function remember(worker: StoredWorker, reported = false) {
       const binding = {
         workerId: worker.id,
@@ -216,7 +223,7 @@ export async function sendTicket(
         "Work stopped while this message was being prepared. Confirm the target and send again.",
       );
     let worker: StoredWorker;
-    let event: TicketEventDraft;
+    let event: TicketRevisionEvent;
     if (normalized.kind === "start") {
       if (!plan || (!normalized.profile && ticket.profile !== before.profile))
         throw new ProjectError("ticket_busy", `Ticket ${id} changed; send again.`);
@@ -240,8 +247,7 @@ export async function sendTicket(
     }
     await deliver(tx, worker, handle, ticket.specVersion, content);
     const binding = remember(worker);
-    bumpRevision(ticket, now);
-    await appendEvents(tx, [ticketEvent(ticket, event, { revised: true })]);
+    await recordTicketRevision(tx, ticket, [event], next);
     await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
       data: {
         callId: options.callId,

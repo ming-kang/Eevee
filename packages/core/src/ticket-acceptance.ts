@@ -8,11 +8,12 @@ import {
   type TicketArtifact,
   type WorkerId,
 } from "@eevee/protocol";
-import type { StoredTicket } from "./docs.ts";
+import { cloneTicketAcceptance, type StoredTicket } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import type { TicketEventDraft } from "./events.ts";
+import type { Revision } from "./revision.ts";
+import { closeTicketWorkInTx } from "./ticket-closure.ts";
 import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
-import { setTicketStatus } from "./ticket-store.ts";
+import { setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
 import { pinWorkspaceFile, type WorkspacePath } from "./workspace-paths.ts";
 
@@ -127,8 +128,8 @@ export async function completeTicketInTx(
   tx: Tx,
   ticket: StoredTicket,
   input: PinnedCompletion,
-  now: number,
-): Promise<TicketEventDraft[]> {
+  next: Revision,
+): Promise<TicketRevisionEvent[]> {
   const from = ticket.status;
   if (ticket.activeTasks || from === "stopping" || ticket.workers.some(hasActiveRun))
     throw new ProjectError(
@@ -142,20 +143,17 @@ export async function completeTicketInTx(
   const conclusion = input.acceptance.conclusion?.trim();
   const artifacts = artifactsOf(input.acceptance, input.files);
   const acceptance: TicketAcceptance = {
-    revision: ticket.revision + 1,
+    revision: next.revision,
     by: "router",
-    at: now,
+    at: next.updatedAt,
     specVersion: ticket.specVersion,
     reportWorkers: [...input.acceptance.reportWorkers],
     ...(conclusion && { conclusion }),
     ...(artifacts && { artifacts }),
   };
   history.acceptances.push(acceptance);
-  ticket.acceptance = {
-    ...acceptance,
-    reportWorkers: [...acceptance.reportWorkers],
-    ...(artifacts && { artifacts: artifacts.map((item) => ({ ...item })) }),
-  };
+  ticket.acceptance = cloneTicketAcceptance(acceptance);
   await setTicketStatus(tx, ticket, "done");
+  await closeTicketWorkInTx(tx, ticket, next);
   return [{ type: "ticket.status", data: { from, to: "done", acceptance } }];
 }

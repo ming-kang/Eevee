@@ -14,9 +14,8 @@ import {
   EVENT_VERSIONS,
   type TicketEventsResponse,
   TicketId,
-  type WorkerId,
+  type TicketWorker,
 } from "@eevee/protocol";
-import type { StoredTicket, StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 
 type EventsState = { events: EeveeEvent[]; trimmedBefore?: number };
@@ -63,23 +62,21 @@ const STATE_CARRYING: ReadonlySet<EeveeEventType> = new Set([
   "router.notified",
 ]);
 
-export type EventDraft = {
-  [T in EeveeEventType]: {
-    readonly type: T;
-    readonly data: EeveeEventOf<T>["data"];
-    readonly ticketId?: TicketId;
-    readonly dispatchNo?: number;
-    readonly workerId?: WorkerId;
-    readonly rev?: number;
-    readonly at?: number;
-  };
-}[EeveeEventType];
+export type EventBody<Kind extends EeveeEventType> = {
+  [T in Kind]: Pick<EeveeEventOf<T>, "type" | "data">;
+}[Kind];
 
-function eventStream(event: Pick<EeveeEvent, "type" | "ticketId" | "data">): string {
+export type EventWorker = Pick<TicketWorker, "id" | "dispatchNo">;
+
+export type EventDraft = EventBody<EeveeEventType> & {
+  readonly ticketId?: TicketId;
+  readonly worker?: EventWorker;
+  readonly rev?: number;
+};
+
+function eventStream(event: EeveeEvent): string {
   if (event.ticketId !== undefined) return `ticket:${event.ticketId}`;
-  if (event.type === "today.changed") {
-    return `today:${(event.data as EeveeEventOf<"today.changed">["data"]).date}`;
-  }
+  if (event.type === "today.changed") return `today:${event.data.date}`;
   if (event.type.startsWith("router.") || event.type.startsWith("task.")) return "router";
   return "project";
 }
@@ -144,61 +141,32 @@ async function retireOldTodayStreams(
 export async function appendEvents(
   tx: Tx,
   drafts: readonly EventDraft[],
-  now: number = Date.now(),
-): Promise<EeveeEvent[]> {
-  if (drafts.length === 0) return [];
+  at = Date.now(),
+): Promise<void> {
+  if (drafts.length === 0) return;
   const seqDoc = await tx.doc(EventSeqDoc);
-  const appended: EeveeEvent[] = [];
   for (const draft of drafts) {
-    const seq = seqDoc.next;
-    seqDoc.next += 1;
-    const exempt = STATE_CARRYING.has(draft.type);
-    const { data, truncated } = exempt
-      ? { data: draft.data as Record<string, unknown>, truncated: false }
-      : truncateData(draft.data as Record<string, unknown>);
+    const { ticketId, worker, rev, type } = draft;
+    const { data, truncated } = STATE_CARRYING.has(type)
+      ? { data: draft.data, truncated: false }
+      : truncateData(draft.data);
     const event = {
-      seq,
-      v: EVENT_VERSIONS[draft.type],
-      type: draft.type,
-      at: draft.at ?? now,
-      ...(draft.ticketId === undefined ? {} : { ticketId: draft.ticketId }),
-      ...(draft.dispatchNo === undefined ? {} : { dispatchNo: draft.dispatchNo }),
-      ...(draft.workerId !== undefined && { workerId: draft.workerId }),
-      ...(draft.rev === undefined ? {} : { rev: draft.rev }),
+      seq: seqDoc.next++,
+      v: EVENT_VERSIONS[type],
+      type,
+      at,
+      ...(ticketId !== undefined && { ticketId }),
+      ...(worker && { workerId: worker.id, dispatchNo: worker.dispatchNo }),
+      ...(rev !== undefined && { rev }),
       data: JSON.parse(JSON.stringify(data)),
-      ...(truncated ? { truncated: true } : {}),
+      ...(truncated && { truncated }),
     } as EeveeEvent;
     const stream = eventStream(event);
     if (event.type === "today.changed") await retireOldTodayStreams(tx, seqDoc, event.data.date);
     const doc = await tx.doc(EventsDoc, stream, null);
     doc.events.push(event);
     trimStream(doc, streamLimit(stream));
-    appended.push(event);
   }
-  return appended;
-}
-
-export type TicketEventDraft = {
-  [T in EeveeEventType]: {
-    readonly type: T;
-    readonly data: EeveeEventOf<T>["data"];
-    readonly worker?: StoredWorker;
-  };
-}[EeveeEventType];
-
-export function ticketEvent(
-  ticket: Readonly<StoredTicket>,
-  draft: TicketEventDraft,
-  options: { readonly revised?: boolean; readonly at?: number } = {},
-): EventDraft {
-  const { worker, ...event } = draft;
-  return {
-    ...event,
-    ticketId: ticket.id,
-    ...(worker && { dispatchNo: worker.dispatchNo, workerId: worker.id }),
-    ...(options.revised === true ? { rev: ticket.revision, at: ticket.updatedAt } : {}),
-    ...(options.at === undefined ? {} : { at: options.at }),
-  } as EventDraft;
 }
 
 export async function retireTicketStreamInTx(tx: Tx, ticketId: TicketId): Promise<void> {

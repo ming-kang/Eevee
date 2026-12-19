@@ -241,7 +241,7 @@ test("Today rejects incompatible operations, cycles and stale revisions", async 
     await assert.rejects(today.edit(source, input), { code: "invalid_message" });
   await assert.rejects(
     today.edit(source, { nodeId, text: "Stale", expectedRevision: page.revision + 1 }),
-    { code: "revision_conflict" },
+    { code: "revision_conflict", currentRevision: page.revision, current: page },
   );
   assert.deepEqual(await today.get(source), page);
 });
