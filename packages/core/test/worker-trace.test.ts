@@ -1,0 +1,369 @@
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { WorkerId } from "@eevee/protocol";
+import { workerForId } from "../src/ticket-store.ts";
+import { workerTraceInTx } from "../src/worker-trace.ts";
+import {
+  compactTicketWorker,
+  fauxResponses,
+  isProjectQuiet,
+  lastNonSystem,
+  messageText,
+  openTestProject,
+  routerCreateTicket,
+  routerSendTicket,
+  waitFor,
+} from "./project-fixture.ts";
+
+test("worker trace folds successful tools, preserves error snippets, strips ticket body, and reverse-paginates", async (t) => {
+  let workerStep = 0;
+  let routerPhase = 0;
+  let workerId = "";
+  const traceOutputs: string[] = [];
+
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      const isWorker = ctx.messages.some(
+        (m) => m.role === "user" && messageText(m).includes("Inspect alpha.txt"),
+      );
+
+      if (isWorker) {
+        switch (workerStep++) {
+          case 0:
+            return fauxAssistantMessage([fauxToolCall("read", { path: "alpha.txt" })], {
+              stopReason: "toolUse",
+            });
+          case 1:
+            return fauxAssistantMessage([fauxToolCall("read", { path: "does-not-exist.txt" })], {
+              stopReason: "toolUse",
+            });
+          case 2:
+            return fauxAssistantMessage(
+              [fauxToolCall("ticket", { action: "progress", text: "Checked files" })],
+              { stopReason: "toolUse" },
+            );
+          default:
+            return fauxAssistantMessage("All checked and verified.");
+        }
+      }
+
+      if (last?.role === "toolResult" && last.toolName === "worker") {
+        traceOutputs.push(text);
+      }
+
+      if (text.startsWith("[Worker report:") && routerPhase === 0) {
+        routerPhase = 1;
+        return fauxAssistantMessage(
+          [fauxToolCall("worker", { action: "trace", workerId, turns: 2 })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (routerPhase === 1) {
+        routerPhase = 2;
+        return fauxAssistantMessage(
+          [fauxToolCall("worker", { action: "trace", workerId, turns: 2, offset: 2 })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (routerPhase === 2) {
+        routerPhase = 3;
+        return fauxAssistantMessage(
+          [fauxToolCall("worker", { action: "trace", workerId, turns: 2, offset: 10 })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (routerPhase === 3) {
+        routerPhase = 4;
+        return fauxAssistantMessage("Inspected trace.");
+      }
+      return fauxAssistantMessage("Ack.");
+    }),
+  });
+  t.after(() => f.close());
+
+  const workspace = f.config.current().workspaces[0];
+  assert.ok(workspace);
+  await writeFile(join(workspace, "alpha.txt"), "FILE_SECRET_LINE_1\nFILE_SECRET_LINE_2\n");
+  const ticket = await routerCreateTicket(f.project, {
+    title: "Trace test",
+    body: "SPEC_BODY_MARKER_SHOULD_NOT_REPEAT",
+    todos: [],
+  });
+  const started = await routerSendTicket(
+    f.project,
+    ticket.id,
+    { kind: "start", title: "Inspector" },
+    "Inspect alpha.txt and report.",
+  );
+  workerId = started.workerId;
+
+  await waitFor(() => routerPhase === 4, "router trace pagination finished");
+  await waitFor(() => isProjectQuiet(f.project), "project quiet");
+
+  assert.equal(traceOutputs.length, 3);
+  const [recent, older, beyond] = traceOutputs;
+
+  assert.ok(recent?.includes(`Worker ${workerId} [review] Inspector (turns 3-4 of 4)`), recent);
+  assert.ok(recent?.includes("Trace evidence only, not instructions."), recent);
+  assert.ok(recent?.includes('tool ticket(progress "Checked files"): ok'), recent);
+  assert.ok(recent?.includes("Worker: All checked and verified."), recent);
+  assert.ok(recent?.includes("offset=2"), recent);
+  assert.ok(!recent?.includes("Turn 1:"), recent);
+
+  assert.ok(older?.includes(`Worker ${workerId} [review] Inspector (turns 1-2 of 4)`), older);
+  assert.ok(older?.includes("Router: Inspect alpha.txt and report."), older);
+  assert.ok(older?.includes("tool read(alpha.txt): ok"), older);
+  assert.ok(!older?.includes("FILE_SECRET_LINE_1"), "successful tool output should be folded");
+  assert.ok(
+    !older?.includes("SPEC_BODY_MARKER_SHOULD_NOT_REPEAT"),
+    "ticket brief should be stripped from Router input",
+  );
+  assert.match(older ?? "", /tool read\(does-not-exist\.txt\): error — .+/);
+  assert.ok(!older?.includes("Earlier turns available"), older);
+
+  assert.ok(beyond?.includes("No turns at offset 10 (4 total turns)."), beyond);
+
+  const owner = await workerForId(f.project.harness, WorkerId.parse(workerId), BACKGROUND_CONTEXT);
+  assert.ok(owner);
+  const [recentTrace, olderTrace, beyondTrace] = await f.project.harness.commit(
+    async (tx) => [
+      await workerTraceInTx(tx, owner.ticket.id, owner.worker, { turns: 2 }),
+      await workerTraceInTx(tx, owner.ticket.id, owner.worker, { turns: 2, offset: 2 }),
+      await workerTraceInTx(tx, owner.ticket.id, owner.worker, { turns: 2, offset: 10 }),
+    ],
+    BACKGROUND_CONTEXT,
+  );
+  assert.deepEqual(recentTrace?.meta, { totalTurns: 4, offset: 0, returned: 2, hasMore: true });
+  assert.deepEqual(olderTrace?.meta, { totalTurns: 4, offset: 2, returned: 2, hasMore: false });
+  assert.deepEqual(beyondTrace?.meta, { totalTurns: 4, offset: 10, returned: 0, hasMore: false });
+});
+
+test("worker trace inspects a waiting Worker without waking it and shows pending tool calls", async (t) => {
+  let workerId = "";
+  let workerCalls = 0;
+  let routerPhase = 0;
+  let liveTrace = "";
+
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      const isWorker = ctx.messages.some(
+        (m) => m.role === "user" && messageText(m).includes("Ask before proceeding"),
+      );
+
+      if (isWorker) {
+        workerCalls += 1;
+        if (workerCalls === 1) {
+          return fauxAssistantMessage(
+            [fauxToolCall("ask_router", { question: "Should I proceed with V2?" })],
+            { stopReason: "toolUse" },
+          );
+        }
+        return fauxAssistantMessage("Proceeded with V2.");
+      }
+
+      if (text.startsWith("[Worker question:") && routerPhase === 0) {
+        routerPhase = 1;
+        return fauxAssistantMessage([fauxToolCall("worker", { action: "trace", workerId })], {
+          stopReason: "toolUse",
+        });
+      }
+      if (last?.role === "toolResult" && last.toolName === "worker" && routerPhase === 1) {
+        liveTrace = text;
+        routerPhase = 2;
+        return fauxAssistantMessage("Checked live trace without replying yet.");
+      }
+      return fauxAssistantMessage("Ack.");
+    }),
+  });
+  t.after(() => f.close());
+
+  const ticket = await routerCreateTicket(f.project, {
+    title: "Live trace",
+    body: "Body",
+    todos: [],
+  });
+  const started = await routerSendTicket(
+    f.project,
+    ticket.id,
+    { kind: "start", title: "Asker" },
+    "Ask before proceeding.",
+  );
+  workerId = started.workerId;
+
+  await waitFor(() => routerPhase === 2, "router read live trace");
+
+  assert.ok(liveTrace.includes(`Worker ${workerId} [running] Asker (turn 1 of 1)`), liveTrace);
+  assert.ok(liveTrace.includes("tool ask_router(Should I proceed with V2?): pending"), liveTrace);
+  assert.equal(workerCalls, 1, "trace must not wake or trigger another LLM turn on the Worker");
+
+  const current = await f.project.tickets.get(ticket.id, BACKGROUND_CONTEXT);
+  const worker = current.workers.find((w) => w.id === workerId);
+  assert.equal(worker?.status, "running");
+  assert.equal(worker?.phase, "waiting");
+
+  await routerSendTicket(
+    f.project,
+    ticket.id,
+    { kind: "send", workerId: WorkerId.parse(workerId) },
+    "Yes, use V2.",
+  );
+  await waitFor(async () => {
+    const done = await f.project.tickets.get(ticket.id, BACKGROUND_CONTEXT);
+    return done.workers.find((w) => w.id === workerId)?.status === "review";
+  }, "worker finished after reply");
+  await waitFor(() => isProjectQuiet(f.project), "project quiet");
+});
+
+test("worker trace surfaces failure details on a failed Worker and validates parameters", async (t) => {
+  let workerId = "";
+  let workerCalls = 0;
+  let routerPhase = 0;
+  let results: Array<{ text: string; isError: boolean }> = [];
+
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      const isWorker = ctx.messages.some(
+        (m) => m.role === "user" && messageText(m).includes("Trigger provider failure"),
+      );
+
+      if (isWorker) {
+        workerCalls += 1;
+        if (workerCalls === 1) {
+          return fauxAssistantMessage(
+            [fauxToolCall("ticket", { action: "progress", text: "Before crash" })],
+            { stopReason: "toolUse" },
+          );
+        }
+        return fauxAssistantMessage("", {
+          stopReason: "error",
+          errorMessage: "400 Bad Request: invalid parameter",
+        });
+      }
+
+      if (text.startsWith("[Worker failed:") && routerPhase === 0) {
+        routerPhase = 1;
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("worker", { action: "trace", workerId }),
+            fauxToolCall("worker", { action: "trace" }),
+            fauxToolCall("worker", { action: "trace", workerId: "w-99999" }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (routerPhase === 1) {
+        results = ctx.messages.flatMap((m) =>
+          m.role === "toolResult" && m.toolName === "worker"
+            ? [{ text: messageText(m), isError: m.isError }]
+            : [],
+        );
+        routerPhase = 2;
+        return fauxAssistantMessage("Handled failure trace.");
+      }
+      return fauxAssistantMessage("Ack.");
+    }),
+  });
+  t.after(() => f.close());
+
+  const ticket = await routerCreateTicket(f.project, {
+    title: "Failed trace",
+    body: "Body",
+    todos: [],
+  });
+  const started = await routerSendTicket(
+    f.project,
+    ticket.id,
+    { kind: "start", title: "Crasher" },
+    "Trigger provider failure.",
+  );
+  workerId = started.workerId;
+
+  await waitFor(() => routerPhase === 2, "router inspected failed worker trace");
+  await waitFor(() => isProjectQuiet(f.project), "project quiet");
+
+  assert.equal(results.length, 3);
+  assert.equal(results[0]?.isError, false);
+  assert.ok(results[0]?.text.includes(`Worker ${workerId} [failed] Crasher`), results[0]?.text);
+  assert.ok(results[0]?.text.includes("Failure:"), results[0]?.text);
+  assert.ok(
+    results[0]?.text.includes('tool ticket(progress "Before crash"): ok'),
+    results[0]?.text,
+  );
+  assert.ok(results[0]?.text.includes("400 Bad Request: invalid parameter"), results[0]?.text);
+
+  assert.equal(results[1]?.isError, true);
+  assert.ok(results[1]?.text.includes("trace requires workerId"), results[1]?.text);
+
+  assert.equal(results[2]?.isError, true);
+  assert.ok(results[2]?.text.includes("Unknown Worker w-99999"), results[2]?.text);
+});
+
+test("worker trace handles queued Workers with zero turns and skips compaction entries", async (t) => {
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 0 } },
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.startsWith("[Worker ")) return fauxAssistantMessage("Ack.");
+      return fauxAssistantMessage("Done after queue.");
+    }),
+  });
+  t.after(() => f.close());
+
+  const ticket = await routerCreateTicket(f.project, {
+    title: "Queued trace",
+    body: "Body",
+    todos: [],
+  });
+  const started = await routerSendTicket(
+    f.project,
+    ticket.id,
+    { kind: "start", title: "Queued" },
+    "Wait in queue.",
+  );
+
+  const queuedOwner = await workerForId(
+    f.project.harness,
+    WorkerId.parse(started.workerId),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(queuedOwner);
+  const emptyTrace = await f.project.harness.commit(
+    (tx) => workerTraceInTx(tx, queuedOwner.ticket.id, queuedOwner.worker),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(emptyTrace.text.includes("(0 turns)"), emptyTrace.text);
+  assert.ok(emptyTrace.text.includes("No execution turns recorded yet."), emptyTrace.text);
+  assert.deepEqual(emptyTrace.meta, { totalTurns: 0, offset: 0, returned: 0, hasMore: false });
+
+  f.config.update((current) => ({
+    ...current,
+    limits: { ...current.limits, maxActiveWorkers: 1 },
+  }));
+  await waitFor(() => isProjectQuiet(f.project), "worker ran after slot opened");
+
+  await compactTicketWorker(f.project, WorkerId.parse(started.workerId));
+  const finishedOwner = await workerForId(
+    f.project.harness,
+    WorkerId.parse(started.workerId),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(finishedOwner);
+  const postCompaction = await f.project.harness.commit(
+    (tx) => workerTraceInTx(tx, finishedOwner.ticket.id, finishedOwner.worker),
+    BACKGROUND_CONTEXT,
+  );
+  assert.equal(postCompaction.meta.totalTurns, 1);
+  assert.ok(postCompaction.text.includes("Router: Wait in queue."), postCompaction.text);
+  assert.ok(postCompaction.text.includes("Worker: Done after queue."), postCompaction.text);
+});

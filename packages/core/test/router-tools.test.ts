@@ -212,7 +212,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       );
     hasResult("ticket", true, "title is required to create a Ticket.");
     hasResult("ticket", true, "edit requires ticketId");
-    hasResult("worker", true, "Do not mix parameters.");
+    hasResult("worker", true, "send requires only workerId and message.");
     hasResult("today", true, "todo can be 'todo' or 'done' when searching.");
     hasResult("today", false, `[x] Plan v2 {${noteId}}`);
     assert.ok(

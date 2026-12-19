@@ -1,6 +1,6 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-durable";
-import { bool, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import { bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   formatEeveeRef,
@@ -12,13 +12,14 @@ import {
 } from "@eevee/protocol";
 import { workerTextInTx } from "../router-tickets.ts";
 import { workerForId } from "../ticket-store.ts";
+import { MAX_TRACE_TURNS, workerTraceInTx } from "../worker-trace.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 const workerParameters = obj({
-  action: StringEnum(["start", "send", "stop", "read"] as const, {
+  action: StringEnum(["start", "send", "stop", "read", "trace"] as const, {
     description:
-      "start a new Worker, read its status or progress, send guidance to a running Worker, or stop it.",
+      "start a new Worker, read its status or progress, trace its recent execution turns (tools and errors), send guidance to a running Worker, or stop it.",
   }),
   ticketId: opt({
     ...TicketId.schema,
@@ -43,10 +44,23 @@ const workerParameters = obj({
   ),
   workerId: opt({
     ...WorkerId.schema,
-    description: "read, send, or stop: Worker ID returned by start, e.g. w-42.",
+    description: "read, trace, send, or stop: Worker ID returned by start, e.g. w-42.",
   }),
   message: opt(
     str({ minLength: 1, description: "send: guidance or answer for this running Worker." }),
+  ),
+  turns: opt(
+    int({
+      minimum: 1,
+      maximum: MAX_TRACE_TURNS,
+      description: `trace: max recent turns to return (default 6, max ${MAX_TRACE_TURNS}).`,
+    }),
+  ),
+  offset: opt(
+    int({
+      minimum: 0,
+      description: "trace: skip this many newest turns to read earlier ones (default 0).",
+    }),
   ),
 });
 
@@ -62,6 +76,12 @@ const workerInput = union([
   obj({ action: lit("send"), workerId: WorkerId.schema, message: str({ minLength: 1 }) }),
   obj({ action: lit("stop"), workerId: WorkerId.schema }),
   obj({ action: lit("read"), workerId: WorkerId.schema }),
+  obj({
+    action: lit("trace"),
+    workerId: WorkerId.schema,
+    turns: opt(int({ minimum: 1, maximum: MAX_TRACE_TURNS })),
+    offset: opt(int({ minimum: 0 })),
+  }),
 ]);
 
 const workerResult = obj({
@@ -69,7 +89,31 @@ const workerResult = obj({
   ticketId: TicketId.schema,
   summary: opt(str()),
   reported: opt(bool()),
+  trace: opt(
+    obj({
+      totalTurns: int(),
+      offset: int(),
+      returned: int(),
+      hasMore: bool(),
+    }),
+  ),
 });
+
+function describeWorkerParameterError(args: Record<string, unknown>): string {
+  switch (args.action) {
+    case "start":
+      return "start requires ticketId, title, and prompt (optional profile, history) without workerId, message, turns, or offset.";
+    case "read":
+    case "stop":
+      return `${args.action} requires only workerId.`;
+    case "trace":
+      return `trace requires workerId with optional turns (1-${MAX_TRACE_TURNS}) and offset (>= 0).`;
+    case "send":
+      return "send requires only workerId and message.";
+    default:
+      return "Use start with ticketId, title and prompt; read or stop with workerId; trace with workerId and optional turns/offset; or send with workerId and message. Do not mix parameters.";
+  }
+}
 
 export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "update">) {
   return withToolPromptMeta(
@@ -77,16 +121,14 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
       name: "worker",
       replay: "safe",
       description:
-        "Start a Worker on an existing Ticket, inspect its progress or failure, send guidance, or stop it. Each Worker handles one assignment and submits one final report; start a new Worker for follow-up work.",
+        "Start a Worker on an existing Ticket, inspect its status or recent execution trace, send guidance, or stop it. Use trace to inspect what a running, failed, or finished Worker actually ran without waking it. Each Worker handles one assignment and submits one final report; start a new Worker for follow-up work.",
       parameters: workerParameters,
       structuredOutputSchema: workerResult,
       execute: async (args, api, context) => {
         try {
           const parsed = validateWithSchema(workerInput, args);
           if (!parsed.ok) {
-            return toolErrorResult(
-              "Use start with ticketId, title and prompt; send with workerId and message; or read or stop with workerId. Do not mix parameters.",
-            );
+            return toolErrorResult(describeWorkerParameterError(args));
           }
           const input = parsed.value;
           if (input.action === "start") {
@@ -118,6 +160,25 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
               ticketId: ticket.id,
               summary,
               ...(worker.reportSpecVersion !== undefined && { reported: true }),
+            });
+          }
+
+          if (input.action === "trace") {
+            const owner = await workerForId(api, input.workerId, context);
+            if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
+            const { ticket, worker } = owner;
+            const trace = await api.commit(
+              (tx) =>
+                workerTraceInTx(tx, ticket.id, worker, {
+                  turns: input.turns,
+                  offset: input.offset,
+                }),
+              context,
+            );
+            return toolResult(trace.text, {
+              workerId: input.workerId,
+              ticketId: ticket.id,
+              trace: trace.meta,
             });
           }
           const owner = await workerForId(api, input.workerId, context);
@@ -167,6 +228,6 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
         }
       },
     }),
-    { promptSnippet: "Start, inspect, guide, or stop a Worker on a Ticket" },
+    { promptSnippet: "Start, inspect, trace, guide, or stop a Worker on a Ticket" },
   );
 }

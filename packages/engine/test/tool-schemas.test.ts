@@ -184,8 +184,10 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       "history",
       "workerId",
       "message",
+      "turns",
+      "offset",
     ]);
-    assert.deepEqual(actions(routerWorker.action), ["start", "send", "stop", "read"]);
+    assert.deepEqual(actions(routerWorker.action), ["start", "send", "stop", "read", "trace"]);
     const routerReport = properties("report", routerTools);
     assert.deepEqual(Object.keys(routerReport), [
       "action",
