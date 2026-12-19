@@ -1,15 +1,11 @@
 import {
-  type CompactConversationRequest,
-  type CompactConversationResponse,
   type ConversationViewPayload,
   type InputMode,
   MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
-  type ModelChoice,
+  type ParsedConversationAgent,
   type ProjectId,
-  parseConversationView,
-  type SendMessageRequest,
   type TicketSummary,
 } from "@eevee/protocol";
 import {
@@ -26,26 +22,20 @@ import {
 import {
   type ReactNode,
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { DraftAnnotations } from "./annotations.tsx";
-import { api, useAction, useQuery } from "./api.ts";
+import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
 import {
   AttachmentPreview,
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
-import {
-  readSendShortcut,
-  resolveEnterAction,
-  type SendMoment,
-  sendGate,
-  TOO_LONG_CHARS,
-} from "./composer-gates.ts";
+import { readSendShortcut, resolveEnterAction, sendGate } from "./composer-gates.ts";
 import {
   insertMention,
   mentionGroups,
@@ -54,22 +44,16 @@ import {
   type Suggestion,
   startMention,
 } from "./composer-mentions.ts";
-import {
-  compactInvocation,
-  filterSlashCommands,
-  type SlashCommand,
-  slashQuery,
-} from "./composer-slash.ts";
+import { filterSlashCommands, type SlashCommand, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import { ContextUsageMeter } from "./context-usage.tsx";
-import { draftMessage, hasDraft, isLongPaste } from "./drafts.ts";
+import { draftMessage, isLongPaste } from "./drafts.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
 import { workspaceUrl } from "./preview.ts";
 import type { QuoteAnchor } from "./quote.ts";
+import type { ReadinessNotice } from "./readiness-core.ts";
 import { showToast } from "./toast.tsx";
-import { asRecord } from "./transcript.ts";
 import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
 
@@ -96,17 +80,18 @@ const utf8Encoder = new TextEncoder();
 
 const categoryIcons = { ticket: TicketIcon, file: File };
 
-export const loadAvailableModels = (signal: AbortSignal) =>
-  api.listModels({ available: true, signal });
-
-type ComposerTarget = {
-  name: string;
-  group: LocaleKey;
-  label: LocaleKey;
-  placeholder: LocaleKey;
-  sendLabel: LocaleKey;
-  send(input: SendMessageRequest): Promise<unknown>;
-  compact?: (input: CompactConversationRequest) => Promise<CompactConversationResponse>;
+export type ComposerContext = {
+  projectId: ProjectId;
+  textarea: React.RefObject<HTMLTextAreaElement | null>;
+  tickets: readonly TicketSummary[];
+  hidden: boolean;
+  readiness?: ReadinessNotice;
+  openModels: (section: "models" | "providers", provider?: string) => void;
+  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
+  agent: ParsedConversationAgent;
+  entries?: ConversationViewPayload["entries"];
+  liveBusy: boolean;
+  compacting: boolean;
 };
 
 function DraftAttachments({
@@ -184,39 +169,30 @@ function DraftAttachments({
 
 export function MessageComposer({
   projectId,
-  target,
   input,
   textarea,
-  view,
-  fallbackModel,
-  tickets = [],
+  agent,
+  entries,
+  liveBusy,
+  compacting,
+  tickets,
   hidden,
   disabled,
-  blockReason,
+  readiness,
+  openModels,
   actions,
   children,
   openQuoteAnchor,
-}: {
-  projectId: ProjectId;
-  target: ComposerTarget;
+}: ComposerContext & {
   input: ReturnType<typeof useDraft>;
-  textarea: React.RefObject<HTMLTextAreaElement | null>;
-  view?: ConversationViewPayload;
-  fallbackModel?: ModelChoice;
-  tickets?: readonly TicketSummary[];
-  hidden: boolean;
-  disabled?: boolean;
-  blockReason?: LocaleKey;
+  disabled: boolean;
   actions?: ReactNode;
   children?: ReactNode;
-  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = input;
-  const locked = busy || disabled === true;
-  const { agent, live } = parseConversationView(view);
-  const model = agent.model ?? fallbackModel;
-  const { text, attachments, annotations } = draft;
+  const locked = busy || disabled;
+  const { text, attachments } = draft;
   useLayoutEffect(() => {
     const node = textarea.current;
     if (!node || CSS.supports("field-sizing", "content")) return;
@@ -267,15 +243,11 @@ export function MessageComposer({
       ? []
       : filterSlashCommands(
           [
-            ...(target.compact
-              ? [
-                  {
-                    token: "/compact",
-                    description: t("Compact conversation"),
-                    argumentHint: t("[focus]"),
-                  },
-                ]
-              : []),
+            {
+              token: "/compact",
+              description: t("Compact conversation"),
+              argumentHint: t("[focus]"),
+            },
             ...(slashData.data ?? []),
           ],
           slash,
@@ -300,41 +272,23 @@ export function MessageComposer({
   const showReferences = !!reference && (suggestions.length > 0 || !matches.error);
   const count = slashOpen ? commands.length : suggestions.length;
   const selected = Math.min(active, count - 1);
-  const { data: availableModels } = useQuery(loadAvailableModels, 0, true, {
-    cacheKey: "models:available",
-    staleTimeMs: 30_000,
+  const { model } = agent;
+  const { data: catalog } = useModelCatalog(readiness ? undefined : model);
+  const currentModel = useMemo(
+    () =>
+      model &&
+      catalog?.models.find((item) => item.provider === model.provider && item.id === model.modelId),
+    [catalog, model],
+  );
+  const gate = sendGate(draft, {
+    readiness,
+    model: currentModel,
+    attaching: picker.busy,
   });
-  const [gateFlash, setGateFlash] = useState<string>();
-  const gateFlashTimer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(gateFlashTimer.current), []);
-  function flashGate(tip?: LocaleKey) {
-    if (!tip) return;
-    setGateFlash(t(tip));
-    window.clearTimeout(gateFlashTimer.current);
-    gateFlashTimer.current = window.setTimeout(() => setGateFlash(undefined), 2000);
-  }
-  function buildMoment(): SendMoment {
-    const info = model
-      ? availableModels?.models.find(
-          (item) => item.provider === model.provider && item.id === model.modelId,
-        )
-      : undefined;
-    return {
-      hasDraft: hasDraft(draft),
-      hasImageAttachment: attachments.some(
-        (item) => item.kind !== "paste" && item.mimeType?.startsWith("image/"),
-      ),
-      submitting: busy,
-      attaching: picker.busy,
-      blockReason,
-      compactWithAttachments:
-        Boolean(attachments.length || annotations?.length) && compactInvocation(text) !== undefined,
-      textTooLong: text.length >= TOO_LONG_CHARS,
-      attachmentsFull: attachments.length >= MAX_MESSAGE_ATTACHMENTS,
-      modelSupportsImages: info?.input ? info.input.includes("image") : true,
-    };
-  }
-  const gate = sendGate(buildMoment());
+  const sendDisabled = locked || gate.kind === "empty" || gate.kind === "blocked";
+  const canFollowUp = liveBusy && gate.kind === "message" && !draft.requestId;
+  const noticeId = useId();
+  const section = gate.kind === "blocked" ? gate.section : undefined;
   useLayoutEffect(() => {
     if (selected >= 0) {
       popup.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" });
@@ -422,40 +376,19 @@ export function MessageComposer({
     });
   }
 
-  const canFollowUp = live.busy && hasDraft(draft) && !compactInvocation(text);
-
   function send(mode: InputMode = "steer") {
-    if (disabled) return;
-    const activeGate = sendGate(buildMoment());
-    if (activeGate.sendDisabled) {
-      flashGate(activeGate.gate?.tip);
-      return;
-    }
-    if (locked || picker.busy) return;
+    if (sendDisabled) return;
     setReference(undefined);
     setSlash(undefined);
     void store.send(async (submitted) => {
-      const effective =
-        submitted.text.length >= TOO_LONG_CHARS &&
-        submitted.attachments.length < MAX_MESSAGE_ATTACHMENTS &&
-        !compactInvocation(submitted.text)
-          ? {
-              ...submitted,
-              text: "",
-              attachments: [
-                ...submitted.attachments,
-                { kind: "paste" as const, name: t("Pasted text"), text: submitted.text },
-              ],
-            }
-          : submitted;
-      const compact = compactInvocation(effective.text);
-      if (!compact) return target.send(draftMessage(effective));
-      if (effective.attachments.length) throw new Error(t("Remove attachments before compacting."));
-      if (!target.compact) throw new Error(t("Nothing to compact yet"));
-      const result = await target.compact(compact);
-      if (result.reason) showToast("Compaction: {message}", result.reason);
-      else showToast(result.compacted === false ? "Nothing to compact yet" : "Compaction started");
-      return result;
+      if (gate.kind === "compact") {
+        const result = await api.compactRouter(projectId, gate.request);
+        if (result.reason) showToast("Compaction: {message}", result.reason);
+        else
+          showToast(result.compacted === false ? "Nothing to compact yet" : "Compaction started");
+        return;
+      }
+      return api.sendRouterMessage(projectId, draftMessage(submitted));
     }, mode);
   }
 
@@ -470,7 +403,7 @@ export function MessageComposer({
       {children}
       <fieldset
         className="composer-box"
-        aria-label={t(target.group)}
+        aria-label={t("Router composer")}
         data-drag-over={dragOver || undefined}
         onDragEnter={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
@@ -565,14 +498,41 @@ export function MessageComposer({
         )}
         <DraftAnnotations input={input} locked={locked} open={openQuoteAnchor} />
         <DraftAttachments input={input} locked={picker.busy || locked} projectId={projectId} />
+        {gate.kind === "blocked" ? (
+          <div className="composer-notice" role="status" id={noticeId}>
+            <span>{t(gate.summary)}</span>
+            {section && (
+              <button
+                type="button"
+                className="button"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  textarea.current?.focus({ preventScroll: true });
+                  openModels(section, gate.provider);
+                }}
+              >
+                {t(section === "models" ? "Choose model" : "Open provider settings")}
+              </button>
+            )}
+          </div>
+        ) : error ? (
+          <div className="composer-notice" role="alert" id={noticeId}>
+            <span>
+              {t("Send not confirmed. Your draft is still here.")} {error}
+            </span>
+            <button type="button" className="button" disabled={sendDisabled} onClick={() => send()}>
+              {t("Retry")}
+            </button>
+          </div>
+        ) : null}
         <ErrorLine
-          message={error || picker.error || storageError || (reference ? matches.error : undefined)}
+          message={picker.error || storageError || (reference ? matches.error : undefined)}
         />
         <div className="composer-row">
           <input
             ref={files}
-            id={`${target.name}Attachments`}
-            name={`${target.name}Attachments`}
+            id="routerAttachments"
+            name="routerAttachments"
             type="file"
             hidden
             multiple
@@ -584,12 +544,13 @@ export function MessageComposer({
           />
           <textarea
             ref={textarea}
-            id={`${target.name}Message`}
-            name={`${target.name}Message`}
+            id="routerMessage"
+            name="routerMessage"
             rows={1}
-            aria-label={t(target.label)}
+            aria-label={t("Message Router")}
+            aria-describedby={gate.kind === "blocked" || error ? noticeId : undefined}
             aria-controls={showReferences || commands.length ? suggestionsId : undefined}
-            placeholder={t(target.placeholder)}
+            placeholder={t("Message Router…")}
             value={text}
             readOnly={locked}
             onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
@@ -718,11 +679,10 @@ export function MessageComposer({
           </div>
           <div className="composer-actions">
             <ContextUsageMeter
-              provider={model?.provider}
-              modelId={model?.modelId}
-              entries={view?.entries}
-              compacting={live.compacting}
-              compactionPolicy={asRecord(view?.docs?.["pi.agent"]).compaction}
+              model={currentModel}
+              entries={entries}
+              compacting={compacting}
+              compactionPolicy={agent.compaction}
             />
             {actions}
             {canFollowUp && (
@@ -732,33 +692,21 @@ export function MessageComposer({
                 aria-keyshortcuts="Alt+Enter"
                 aria-label={t("Send after this turn")}
                 title={`${t("Send after this turn")} (Alt+Enter)`}
-                disabled={picker.busy || locked || gate.sendDisabled}
+                disabled={sendDisabled}
                 onClick={() => send("followUp")}
               >
                 <Clock />
               </button>
             )}
-            <span
-              className="send-gate-wrap"
-              onPointerDownCapture={() => {
-                if (gate.sendDisabled) flashGate(gate.gate?.tip);
-              }}
+            <button
+              type="submit"
+              className="primary icon composer-send"
+              aria-label={t("Send message")}
+              title={gate.kind === "blocked" ? t(gate.summary) : t("Send message")}
+              disabled={sendDisabled}
             >
-              <button
-                type="submit"
-                className="primary icon composer-send"
-                aria-label={t(target.sendLabel)}
-                title={gate.sendDisabled && gate.gate ? t(gate.gate.tip) : t(target.sendLabel)}
-                disabled={picker.busy || locked || gate.sendDisabled}
-              >
-                <ArrowUp />
-              </button>
-              {gateFlash && (
-                <span className="send-gate-tip" role="status">
-                  {gateFlash}
-                </span>
-              )}
-            </span>
+              <ArrowUp />
+            </button>
           </div>
         </div>
       </fieldset>

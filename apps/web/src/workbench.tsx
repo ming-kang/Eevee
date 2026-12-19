@@ -4,7 +4,6 @@ import {
   type ProjectState,
   type ProjectSummary,
   type QuestionId,
-  type ReadinessReport,
   type ResolveProjectFileQuery,
   type WorkspaceFile,
 } from "@eevee/protocol";
@@ -64,7 +63,7 @@ import {
   type MessageFocus,
   quoteAnchorLabel as quoteAnchorText,
 } from "./quote.ts";
-import { readinessAttention } from "./readiness-core.ts";
+import type { ReadinessAttention } from "./readiness-core.ts";
 import { Router } from "./router.tsx";
 import { Sash } from "./sash.tsx";
 import type { SettingsSection } from "./settings.tsx";
@@ -104,7 +103,7 @@ export function Workbench({
   edit,
   create,
   settings,
-  report,
+  attention,
   overlay,
   setOverlay,
   appearance,
@@ -116,8 +115,8 @@ export function Workbench({
   initialSelection?: BoardSelection;
   edit: (id?: ProjectId) => void;
   create: () => void;
-  settings: (section?: SettingsSection) => void;
-  report?: ReadinessReport;
+  settings: (section?: SettingsSection, provider?: string) => void;
+  attention?: ReadinessAttention;
   overlay?: Overlay;
   setOverlay: (overlay?: Overlay) => void;
   appearance: Command[];
@@ -651,16 +650,6 @@ export function Workbench({
       ),
     back,
   );
-  const attention = useMemo(() => readinessAttention(report, projects), [report, projects]);
-  const routerReadiness = useMemo(
-    () =>
-      attention && {
-        summary: attention.summary,
-        blocksRouter: attention.blocksRouter,
-        section: attention.target.kind === "settings" ? attention.target.section : undefined,
-      },
-    [attention],
-  );
   const projectIcon = getProjectIcon(project.id);
   const routerActivity = useMemo(
     () => (
@@ -810,7 +799,7 @@ export function Workbench({
               }
               editProject={() => edit()}
               attention={attention}
-              openSettings={() => settings("general")}
+              openSettings={() => settings(attention?.section, attention?.provider)}
               openPalette={() => setOverlay("palette")}
             />
             <div className="center pane" inert={drawerOpen || routerHidden}>
@@ -837,7 +826,7 @@ export function Workbench({
                   end={openInspector}
                   openModels={settings}
                   connectionError={error}
-                  readiness={routerReadiness}
+                  readiness={attention?.router}
                   activity={routerActivity}
                 />
               </PanelBoundary>

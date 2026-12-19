@@ -79,10 +79,16 @@ export function Dialog({
   const titleId = useId();
   useEscapeLayer(true, onClose);
   useEffect(() => {
+    const opener = document.activeElement;
     const dialog = ref.current;
     dialog?.showModal();
     dialog?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
-    return () => dialog?.close();
+    return () => {
+      dialog?.close();
+      if (document.activeElement === document.body && opener instanceof HTMLElement) {
+        opener.focus({ preventScroll: true });
+      }
+    };
   }, []);
   return (
     <dialog

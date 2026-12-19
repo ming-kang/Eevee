@@ -18,9 +18,9 @@ import { ProviderAuth } from "./auth.tsx";
 import { ProviderConfig } from "./config.tsx";
 import { ProviderModels } from "./models.tsx";
 
-export function ProvidersTab() {
+export function ProvidersTab({ initialProvider }: { initialProvider?: string }) {
   const { t } = useI18n();
-  const [selection, setSelection] = useState<string>();
+  const [selection, setSelection] = useState(initialProvider);
   const [created, setCreated] = useState<ProviderDetail>();
   const [added, setAdded] = useState(false);
   const [search, setSearch] = useState("");
@@ -29,7 +29,7 @@ export function ProvidersTab() {
   const catalog = useQuery(api.getProviderCatalog);
   const data = latest ?? initial.data;
   const providers = data?.providers ?? [];
-  const items = configuredProviders(providers, search);
+  const items = configuredProviders(providers, search, initialProvider);
   const id = selection ?? items[0]?.id;
   const reloadList = async () => setLatest(await api.listProviders());
   return (

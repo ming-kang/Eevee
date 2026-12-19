@@ -11,7 +11,6 @@ import {
   readDraftOverflow,
   reviseDraft,
   routerDraftKey,
-  submitDraft,
   withRequestId,
   writeDraft,
   writeDraftOverflow,
@@ -89,7 +88,7 @@ function openDraft(key: string) {
       persistTimer = undefined;
       if (dirty) persistNow(state.draft);
     }, PERSIST_DEBOUNCE_MS);
-    update({ draft: target });
+    update({ draft: target, error: target.requestId === state.draft.requestId ? state.error : "" });
   }
 
   let restored = !overflow;
@@ -118,18 +117,17 @@ function openDraft(key: string) {
     async send(send: (draft: Draft) => Promise<unknown>, mode: InputMode = "steer") {
       if (state.busy || !hasDraft(state.draft)) return;
       const submitted = withRequestId(state.draft, () => crypto.randomUUID(), mode);
-      if (submitted !== state.draft) persistNow(submitted);
+      const firstAttempt = submitted !== state.draft;
       update({ draft: submitted, busy: true, error: "" });
+      if (firstAttempt) persistNow(submitted);
       try {
-        await submitDraft(submitted, send, () => {
-          const cleared = leaveDraft(submitted);
-          update({ draft: cleared });
-          persistNow(cleared);
-        });
+        await send(submitted);
+        if (state.draft !== submitted) return;
+        const cleared = leaveDraft(submitted);
+        update({ draft: cleared, busy: false });
+        persistNow(cleared);
       } catch (error) {
-        update({ error: errorMessage(error) });
-      } finally {
-        update({ busy: false });
+        if (state.draft === submitted) update({ error: errorMessage(error), busy: false });
       }
     },
     discard() {

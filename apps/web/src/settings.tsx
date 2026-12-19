@@ -12,7 +12,7 @@ import {
 } from "@eevee/protocol";
 import { BarChart3, Cpu, Plug, Plus, Settings2, Sparkles, Trash2, Workflow, X } from "lucide-react";
 import { useId, useState } from "react";
-import { api, invalidateQueryCache, useAction, useQuery } from "./api.ts";
+import { api, invalidateQueryCache, useAction, useModelCatalog, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { McpTab } from "./mcp/workspace.tsx";
@@ -34,9 +34,9 @@ import { showToast } from "./toast.tsx";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 
 const roles = [
-  ["router", "Router"],
-  ["worker", "Worker"],
-  ["dreamer", "Dreamer"],
+  ["router", "Router", "Not selected"],
+  ["worker", "Worker", "Default"],
+  ["dreamer", "Dreamer", "Off"],
 ] as const;
 
 function Roles({
@@ -80,14 +80,13 @@ function Roles({
   return (
     <div className="stack">
       <div>
-        {roles.map(([role, label]) => (
+        {roles.map(([role, label, emptyLabel]) => (
           <section className="settings-inline-row" key={role} aria-label={t(label)}>
             <h4>{t(label)}</h4>
             <ModelCascader
               value={choices[role]}
-              emptyLabel={role === "dreamer" ? "Off" : undefined}
+              emptyLabel={emptyLabel}
               models={models}
-              placement="down"
               allowDefault
               disabled={action.busy}
               manage={manage}
@@ -150,7 +149,6 @@ function ProfileEditor({
               <ModelCascader
                 value={profile.model}
                 models={models}
-                placement="down"
                 emptyLabel="Not set"
                 disabled={builtinAction.busy}
                 manage={manage}
@@ -212,7 +210,6 @@ function ProfileEditor({
                     <ModelCascader
                       value={profile.model}
                       models={models}
-                      placement="down"
                       manage={manage}
                       onChange={(model) => update({ model })}
                     />
@@ -245,8 +242,6 @@ function ProfileEditor({
     </div>
   );
 }
-
-const loadModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
 
 const contextBudgetFields = [
   {
@@ -329,7 +324,7 @@ function ModelsTab({ manage }: { manage: () => void }) {
   const { t } = useI18n();
   const { data: settings, error: settingsError } = useQuery(api.getSettings);
   const { data: profiles, error: profilesError } = useQuery(api.getModelProfiles);
-  const { data: models, error: modelError } = useQuery(loadModels);
+  const { data: models, error: modelError } = useModelCatalog("available");
   return (
     <div className="settings-model-sections">
       <section>
@@ -428,11 +423,13 @@ export type SettingsSection = (typeof settingsTabs)[number][0];
 
 export function Settings({
   initialTab = "general",
+  initialProvider,
   projects,
   activeProjectId,
   close,
 }: {
   initialTab?: SettingsSection;
+  initialProvider?: string;
   projects: ProjectSummary[];
   activeProjectId?: ProjectId;
   close: () => void;
@@ -472,7 +469,7 @@ export function Settings({
         </h3>
         <PanelBoundary resetKeys={[activeProjectId, tab]}>
           {tab === "general" && <GeneralTab />}
-          {tab === "providers" && <ProvidersTab />}
+          {tab === "providers" && <ProvidersTab initialProvider={initialProvider} />}
           {tab === "models" && <ModelsTab manage={() => setTab("providers")} />}
           {tab === "skills" && <SkillsTab />}
           {tab === "mcp" && <McpTab />}

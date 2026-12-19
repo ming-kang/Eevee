@@ -169,6 +169,8 @@ const ReadinessIssueSchema = obj({
   code: str({ minLength: 1 }),
   message: str({ minLength: 1 }),
   area: ReadinessAreaSchema,
+  role: opt(oneOf(["router", "worker"])),
+  provider: opt(str({ minLength: 1 })),
 });
 export type ReadinessIssue = Static<typeof ReadinessIssueSchema>;
 

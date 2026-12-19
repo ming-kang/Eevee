@@ -1,8 +1,6 @@
 import {
   type BackgroundTaskId,
-  type ConversationViewPayload,
   isClosedTicket,
-  type ProjectId,
   type ProjectSummary,
   parseConversationView,
   type QuestionId,
@@ -25,7 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import { api, useAction } from "./api.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { pendingUserInputs, queuedRowText } from "./composer-queue.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
@@ -38,13 +36,13 @@ import {
 } from "./drafts.ts";
 import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
 import { plainText } from "./markdown-text.ts";
-import { loadAvailableModels, MessageComposer } from "./message-composer.tsx";
+import { type ComposerContext, MessageComposer } from "./message-composer.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import type { ProjectHistoryLoader, QuestionLoadState } from "./project-events.tsx";
 import type { MessageFocus, Quote, QuoteAnchor } from "./quote.ts";
+import type { ReadinessNotice } from "./readiness-core.ts";
 import { RouterTaskStrip } from "./router-tasks.tsx";
 import { showToast } from "./toast.tsx";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
@@ -98,62 +96,22 @@ function WelcomeEmptySurface({
   );
 }
 
-const RouterModelSetup = memo(function RouterModelSetup({
-  readiness,
-  openModels,
-}: {
-  readiness?: RouterReadiness;
-  openModels: (section: "models" | "providers") => void;
-}) {
-  const { t } = useI18n();
-  const { data } = useQuery(loadAvailableModels, 0, true, {
-    cacheKey: "models:available",
-    staleTimeMs: 30_000,
-  });
-  if (!data || data.models.length) return null;
-  return (
-    <button
-      type="button"
-      className="composer-hint"
-      title={readiness && t(readiness.summary)}
-      onClick={() => openModels(readiness?.section ?? "providers")}
-    >
-      <span className="attention-dot" aria-hidden="true" />
-      {t("Set up model")}
-    </button>
-  );
-});
-
 const RouterComposer = memo(function RouterComposer({
-  projectId,
-  tickets,
   queued,
   queueBusy,
   onWithdrawQueued,
-  view,
-  hidden,
-  textarea,
   stop,
   stopping,
-  readiness,
-  openModels,
-  openQuoteAnchor,
-}: {
-  projectId: ProjectId;
-  tickets: Ticket[];
+  ...context
+}: ComposerContext & {
   queued: readonly QueuedConversationInput[];
   queueBusy: boolean;
   onWithdrawQueued: (id: number) => Promise<RestoreRouterInputsResponse["restored"] | undefined>;
-  view?: ConversationViewPayload;
-  hidden: boolean;
-  textarea: React.RefObject<HTMLTextAreaElement | null>;
   stop?: () => void;
   stopping: boolean;
-  readiness?: RouterReadiness;
-  openModels: (section: "models" | "providers") => void;
-  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
+  const { projectId, textarea } = context;
   const input = useDraft(routerDraftKey(projectId));
   const { store, busy } = input;
   const [queueOpen, setQueueOpen] = useState(true);
@@ -182,40 +140,22 @@ const RouterComposer = memo(function RouterComposer({
   }
   return (
     <MessageComposer
-      projectId={projectId}
+      {...context}
       input={input}
-      textarea={textarea}
-      view={view}
-      tickets={tickets}
-      hidden={hidden}
       disabled={stopping || queueBusy}
-      blockReason={readiness?.blocksRouter ? readiness.summary : undefined}
-      openQuoteAnchor={openQuoteAnchor}
-      target={{
-        name: "router",
-        group: "Router composer",
-        label: "Message Router",
-        placeholder: "Message Router…",
-        sendLabel: "Send message",
-        send: (message) => api.sendRouterMessage(projectId, message),
-        compact: (request) => api.compactRouter(projectId, request),
-      }}
       actions={
-        <>
-          <RouterModelSetup readiness={readiness} openModels={openModels} />
-          {stop && (
-            <button
-              type="button"
-              className="icon stop-router"
-              aria-label={t("Stop Router")}
-              title={t("Stop")}
-              disabled={stopping || busy}
-              onClick={stop}
-            >
-              <Square />
-            </button>
-          )}
-        </>
+        stop && (
+          <button
+            type="button"
+            className="icon stop-router"
+            aria-label={t("Stop Router")}
+            title={t("Stop")}
+            disabled={stopping || busy}
+            onClick={stop}
+          >
+            <Square />
+          </button>
+        )
       }
     >
       {(queued.length > 0 || detached.length > 0 || editing) && (
@@ -317,12 +257,6 @@ const RouterComposer = memo(function RouterComposer({
   );
 });
 
-type RouterReadiness = {
-  summary: LocaleKey;
-  blocksRouter: boolean;
-  section?: "models" | "providers";
-};
-
 export const Router = memo(function Router({
   project,
   enabled = true,
@@ -366,8 +300,8 @@ export const Router = memo(function Router({
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   hidden: boolean;
   activity?: ReactNode;
-  readiness?: RouterReadiness;
-  openModels: (section: "models" | "providers") => void;
+  readiness?: ReadinessNotice;
+  openModels: ComposerContext["openModels"];
   connectionError?: string;
   start?: ReactNode;
   end?: ReactNode;
@@ -593,7 +527,10 @@ export const Router = memo(function Router({
           onWithdrawQueued={withdrawQueuedInput}
           hidden={hidden}
           textarea={textarea}
-          view={view}
+          agent={parsed.agent}
+          entries={view?.entries}
+          liveBusy={liveBusy}
+          compacting={parsed.live.compacting}
           stopping={busy}
           readiness={readiness}
           openModels={openModels}

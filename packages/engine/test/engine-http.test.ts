@@ -184,13 +184,24 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         await assert.rejects(sendDraft(), { code: "not_ready" });
 
         await client.patchSettings({
+          models: { router: { provider: "unauth-prov", modelId: "unauth-1" } },
+        });
+        const inherited = await client.ready();
+        assert.deepEqual(
+          inherited.issues.map((issue) => issue.role),
+          ["router"],
+        );
+
+        await client.patchSettings({
           models: {
             router: { provider: faux.provider.id, modelId: MODEL_ID },
             worker: { provider: "unauth-prov", modelId: "unauth-1" },
           },
         });
         const authReady = await client.ready();
-        assert.ok(authReady.issues.some((i) => i.area === "auth"));
+        const workerAuth = authReady.issues.find((issue) => issue.area === "auth");
+        assert.equal(workerAuth?.role, "worker");
+        assert.equal(workerAuth?.provider, "unauth-prov");
         assert.deepEqual(await client.sendRouterMessage(projectId, { text: "hello router" }), {
           ok: true,
         });
@@ -199,7 +210,18 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         await assert.rejects(sendDraft(), { code: "not_ready" });
 
         await client.patchSettings({
-          models: { worker: { provider: faux.provider.id, modelId: MODEL_ID } },
+          models: {
+            router: { provider: "unauth-prov", modelId: "unauth-1" },
+            worker: { provider: faux.provider.id, modelId: MODEL_ID },
+          },
+        });
+        const routerAuth = (await client.ready()).issues.find((issue) => issue.area === "auth");
+        assert.equal(routerAuth?.role, "router");
+        assert.equal(routerAuth?.provider, "unauth-prov");
+        await assert.rejects(client.sendRouterMessage(projectId, { text: "not ready" }), notReady);
+
+        await client.patchSettings({
+          models: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
         });
         assert.deepEqual(await client.ready(), { ready: true, issues: [] });
         assert.equal((await sendDraft()).ticket.status, "running");

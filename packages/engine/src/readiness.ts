@@ -112,6 +112,8 @@ async function checkModelSlotReady(
       code: "provider_unauthenticated",
       message: `Provider "${choice.provider}" (required by ${label} model "${choice.modelId}") is not authenticated.`,
       area: "auth",
+      role,
+      provider: choice.provider,
     };
   }
   return undefined;
@@ -192,18 +194,13 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
     }
   }
 
-  const workerChoice = slots.worker ?? slots.router;
-  const [routerIssue, maybeWorkerIssue] = await Promise.all([
+  const workerInheritsRouter = slots.worker === undefined && slots.router !== undefined;
+  const [routerIssue, workerIssue] = await Promise.all([
     checkModelSlotReady(models, slots.router, "router"),
-    checkModelSlotReady(models, workerChoice, "worker"),
+    workerInheritsRouter ? undefined : checkModelSlotReady(models, slots.worker, "worker"),
   ]);
-  if (routerIssue !== undefined) issues.push(routerIssue);
-  if (
-    (slots.worker !== undefined || slots.router === undefined || routerIssue === undefined) &&
-    maybeWorkerIssue !== undefined
-  ) {
-    issues.push(maybeWorkerIssue);
-  }
+  if (routerIssue) issues.push(routerIssue);
+  if (workerIssue) issues.push(workerIssue);
 
   for (const project of projects) {
     for (const dir of project.workspaces) {

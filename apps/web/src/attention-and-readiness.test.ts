@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ProjectActivitySummary, ProjectId } from "@eevee/protocol";
+import { type ProjectActivitySummary, ProjectId, type ReadinessIssue } from "@eevee/protocol";
 import { attentionBadge, attentionEvents, attentionTitle } from "./attention.ts";
 import { readinessAttention } from "./readiness-core.ts";
 import { projectA, projectB } from "./test-projects.ts";
@@ -65,57 +65,82 @@ test("a drop in running work is not evidence of delivery", () => {
   );
 });
 
-const projects = [{ id: projectA }];
-const issue = (code: string, area: string, message: string) => ({ code, area, message }) as never;
+const workerAuth = {
+  area: "auth",
+  role: "worker",
+  provider: "private",
+  code: "provider_unauthenticated",
+  message: "Sign in.",
+} satisfies ReadinessIssue;
+
+test("a Worker sign-in warning does not block the Router, even before a workspace warning", () => {
+  const attention = readinessAttention({
+    ready: false,
+    issues: [workerAuth, { area: "workspace", code: "workspace_missing", message: "Gone." }],
+  });
+  assert.equal(attention?.section, "providers");
+  assert.equal(attention?.extra, 1);
+  assert.equal(attention?.router, undefined);
+});
+
+test("the composer gets the Router's own sign-in even when the global warning is different", () => {
+  const attention = readinessAttention({
+    ready: false,
+    issues: [
+      { area: "engine", code: "recovery_failed", message: "Recovery failed." },
+      workerAuth,
+      { ...workerAuth, role: "router", provider: "chat" },
+    ],
+  });
+  assert.equal(attention?.summary, "The engine could not recover a project.");
+  assert.deepEqual(attention?.router, {
+    summary: "The model provider needs authentication.",
+    section: "providers",
+    provider: "chat",
+  });
+});
 
 test("readiness ignores a ready report and transient engine recovery", () => {
-  assert.equal(readinessAttention(undefined, projects), undefined);
-  assert.equal(readinessAttention({ ready: true, issues: [] }, projects), undefined);
+  assert.equal(readinessAttention(undefined), undefined);
+  assert.equal(readinessAttention({ ready: true, issues: [] }), undefined);
   assert.equal(
-    readinessAttention(
-      { ready: false, issues: [issue("recovery_pending", "engine", "Recovering.")] },
-      projects,
-    ),
+    readinessAttention({
+      ready: false,
+      issues: [{ code: "recovery_pending", area: "engine", message: "Recovering." }],
+    }),
     undefined,
   );
 });
 
-test("unconfigured Router model targets Models and blocks sending; Worker model does not block", () => {
-  const attention = readinessAttention(
-    {
-      ready: false,
-      issues: [
-        issue("recovery_pending", "engine", "Recovering."),
-        issue("router_model_unconfigured", "router_model", "No Router model."),
-        issue("worker_model_unconfigured", "worker_model", "No Worker model."),
-      ],
-    },
-    projects,
-  );
-  assert.deepEqual(attention, {
-    summary: "Choose a default Router model.",
-    detail: "No Router model.\nNo Worker model.",
-    extra: 1,
-    blocksRouter: true,
-    target: { kind: "settings", section: "models" },
+test("Settings and a blocked draft point to providers only after confirming an empty catalog", () => {
+  const issue: ReadinessIssue = {
+    area: "router_model",
+    code: "router_model_unconfigured",
+    message: "No Router model.",
+  };
+  const report = { ready: false, issues: [issue] };
+  assert.equal(readinessAttention(report)?.section, "models");
+  const attention = readinessAttention(report, []);
+  assert.equal(attention?.section, "providers");
+  assert.deepEqual(attention?.router, {
+    summary: "No models are available.",
+    section: "providers",
   });
 });
 
-test("missing provider/auth targets Providers; workspace issues target the project without blocking", () => {
-  for (const [code, area] of [["router_provider_missing", "router_model"]] as const) {
-    const attention = readinessAttention(
-      { ready: false, issues: [issue(code, area, "Provider not configured.")] },
-      projects,
-    );
-    assert.deepEqual(attention?.target, { kind: "settings", section: "providers" });
-  }
-  const workspace = readinessAttention(
-    {
+test("the Router setup action distinguishes missing models from missing providers", () => {
+  for (const [code, section] of [
+    ["router_model_unconfigured", "models"],
+    ["router_model_missing", "models"],
+    ["router_provider_missing", "providers"],
+  ] as const) {
+    const attention = readinessAttention({
       ready: false,
-      issues: [issue("workspace_missing", "workspace", `Project "${projectA}": gone`)],
-    },
-    projects,
-  );
-  assert.equal(workspace?.blocksRouter, false);
-  assert.deepEqual(workspace?.target, { kind: "project", projectId: projectA });
+      issues: [
+        { area: "workspace", code: "workspace_missing", message: "Unavailable." },
+        { area: "router_model", code, message: "Not configured." },
+      ],
+    });
+    assert.equal(attention?.router?.section, section);
+  }
 });

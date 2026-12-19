@@ -82,12 +82,19 @@ export function credentialSource(provider: Pick<ProviderDetail, "authSource" | "
     : provider.authSource;
 }
 
-export function configuredProviders(providers: ProviderSummary[], search: string) {
+export function configuredProviders(
+  providers: ProviderSummary[],
+  search: string,
+  include?: string,
+) {
   const query = search.trim().toLowerCase();
   return providers
     .filter(
       (provider) =>
-        (provider.configured || provider.hasConfigOverride || provider.kind === "custom") &&
+        (provider.configured ||
+          provider.hasConfigOverride ||
+          provider.kind === "custom" ||
+          provider.id === include) &&
         [provider.name, provider.id].some((value) => value.toLowerCase().includes(query)),
     )
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));

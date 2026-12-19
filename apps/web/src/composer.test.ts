@@ -4,7 +4,6 @@ import { TicketId } from "@eevee/protocol";
 import {
   readSendShortcut,
   resolveEnterAction,
-  type SendMoment,
   sendGate,
   writeSendShortcut,
 } from "./composer-gates.ts";
@@ -13,7 +12,6 @@ import { queuedRowText } from "./composer-queue.ts";
 import { compactInvocation, filterSlashCommands, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import {
-  type Draft,
   draftMessage,
   emptyDraft,
   hasDraft,
@@ -21,11 +19,11 @@ import {
   readDraft,
   reviseDraft,
   routerDraftKey,
-  submitDraft,
   withRequestId,
   writeDraft,
 } from "./drafts.ts";
 import { projectA, projectB } from "./test-projects.ts";
+import { clearProjectDrafts, getDraftStore } from "./use-draft.ts";
 
 function storage() {
   const values = new Map<string, string>();
@@ -96,39 +94,40 @@ test("drafts round-trip losslessly under context keys, tolerate corruption, and 
   assert.deepEqual(readDraft(s, "a"), { text: "Keep me", attachments: [photo] });
 });
 
-test("a rejected send keeps the draft, a successful send clears it, and requestId survives retries", async () => {
-  const s = storage();
-  const key = routerDraftKey(projectA);
-  const draft: Draft = { text: "  Unsaved ", attachments: [photo, paste] };
-  writeDraft(s, key, draft);
-  await assert.rejects(
-    submitDraft(
-      draft,
-      async () => {
-        throw new Error("Offline");
-      },
-      () => writeDraft(s, key, emptyDraft()),
-    ),
-    /Offline/,
-  );
-  assert.deepEqual(readDraft(s, key), draft);
-  await submitDraft(
-    draft,
-    async (v) => assert.deepEqual(v, draft),
-    () => writeDraft(s, key, emptyDraft()),
-  );
-  assert.equal(s.getItem(key), null);
-  let ids = 0;
-  const withId = withRequestId({ text: "hello", attachments: [] }, () => `req-${++ids}`);
-  writeDraft(s, key, withId);
-  const restored = readDraft(s, key);
-  assert.deepEqual(draftMessage(restored), {
-    text: "hello",
-    attachments: [],
-    requestId: "req-1",
+test("retry sends exactly the same message and timing, then resumes the previous draft", async (t) => {
+  t.after(() => clearProjectDrafts(projectA));
+  const store = getDraftStore(routerDraftKey(projectA));
+  const paused = { text: "Work in progress", attachments: [] };
+  store.swap(() => ({ text: "  Unsent ", attachments: [photo, paste], paused }));
+  const attempts: ReturnType<typeof draftMessage>[] = [];
+  await store.send(async (draft) => {
+    attempts.push(draftMessage(draft));
+    throw new Error("Lost response");
+  }, "followUp");
+  const failed = store.snapshot();
+  assert.equal(failed.error, "Lost response");
+  assert.ok(failed.draft.requestId);
+  assert.equal(failed.draft.mode, "followUp");
+  assert.deepEqual(failed.draft.attachments, [photo, paste]);
+  await store.send(async (draft) => {
+    attempts.push(draftMessage(draft));
   });
-  assert.equal(reviseDraft(restored, restored).requestId, "req-1");
-  assert.equal(reviseDraft(restored, { ...restored, text: "hello!" }).requestId, undefined);
+  assert.deepEqual(attempts, [draftMessage(failed.draft), draftMessage(failed.draft)]);
+  assert.deepEqual(store.snapshot().draft, paused);
+  assert.equal(store.snapshot().error, "");
+});
+
+test("a failed submission no longer offers a retry after editing the draft", async (t) => {
+  t.after(() => clearProjectDrafts(projectA));
+  const store = getDraftStore(routerDraftKey(projectA));
+  store.change((draft) => ({ ...draft, text: "First" }));
+  await store.send(async () => {
+    throw new Error("Offline");
+  });
+  assert.equal(store.snapshot().error, "Offline");
+  store.change((draft) => ({ ...draft, text: "Second" }));
+  assert.equal(store.snapshot().error, "");
+  assert.equal(store.snapshot().draft.requestId, undefined);
 });
 
 test("long paste thresholds, sendable drafts, and paste-to-router message", () => {
@@ -187,41 +186,38 @@ test("mention groups rank exact/prefix/substring, skip closed tickets, and inser
   );
 });
 
-const moment = (patch: Partial<SendMoment> = {}): SendMoment => ({
-  hasDraft: true,
-  hasImageAttachment: false,
-  submitting: false,
-  attaching: false,
-  compactWithAttachments: false,
-  textTooLong: false,
-  attachmentsFull: false,
-  modelSupportsImages: true,
-  ...patch,
+test("a blocked draft shows the Router issue before checking image compatibility", () => {
+  const readiness = { summary: "Choose a default Router model.", section: "models" } as const;
+  const draft = { text: "Check this", attachments: [photo] };
+  assert.equal(sendGate(emptyDraft(), { readiness }).kind, "empty");
+  assert.equal(sendGate(draft, {}).kind, "message");
+  assert.deepEqual(sendGate(draft, { readiness, model: { input: ["text"] } }), {
+    kind: "blocked",
+    ...readiness,
+  });
+  assert.deepEqual(sendGate(draft, { model: { input: ["text"] } }), {
+    kind: "blocked",
+    summary: "This model cannot read images.",
+    section: "models",
+  });
+  assert.equal(sendGate(draft, { model: { input: ["text", "image"] } }).kind, "message");
 });
 
-test("send gates: empty/submitting/too-long are silent, first active rule tips, others block", () => {
-  const blocked = sendGate(
-    moment({
-      hasDraft: false,
-      blockReason: "Choose a default Router model.",
-      compactWithAttachments: true,
-    }),
+test("attachments, compaction and long text share the same send decision", () => {
+  const draft = { text: "/compact results", attachments: [] };
+  assert.deepEqual(sendGate(draft, {}), { kind: "compact", request: { instructions: "results" } });
+  assert.equal(sendGate(draft, { attaching: true }).kind, "blocked");
+  assert.equal(sendGate({ ...draft, attachments: [photo] }, {}).kind, "blocked");
+  const long = { text: `  ${"x".repeat(30_000)}\n`, attachments: [paste, photo] };
+  assert.equal(sendGate(long, {}).kind, "message");
+  assert.deepEqual(draftMessage(long), {
+    text: `${paste.text}\n\n${long.text}`,
+    attachments: [photo],
+  });
+  assert.equal(
+    sendGate({ ...long, attachments: [paste, photo, photo, photo] }, {}).kind,
+    "blocked",
   );
-  assert.equal(blocked.gate?.code, "blocked");
-  assert.equal(blocked.gate?.tip, "Choose a default Router model.");
-  assert.equal(blocked.sendDisabled, true);
-  for (const patch of [{ submitting: true }, { textTooLong: true }]) {
-    const r = sendGate(moment(patch));
-    assert.equal(r.gate, undefined);
-    assert.equal(r.sendDisabled, false);
-  }
-  const codes: [Partial<SendMoment>, string][] = [
-    [{ hasImageAttachment: true, modelSupportsImages: false }, "model_does_not_support_images"],
-    [{ compactWithAttachments: true }, "compact_with_attachments"],
-    [{ attaching: true }, "attaching"],
-    [{ textTooLong: true, attachmentsFull: true }, "too_long_full"],
-  ];
-  for (const [patch, code] of codes) assert.equal(sendGate(moment(patch)).gate?.code, code);
 });
 
 test("enter action follows preference and touch forcing; shortcut preference persists", () => {

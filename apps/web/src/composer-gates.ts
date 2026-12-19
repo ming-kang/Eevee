@@ -1,7 +1,12 @@
-import type { LocaleKey } from "./i18n-core.ts";
+import {
+  type CompactConversationRequest,
+  MAX_MESSAGE_ATTACHMENTS,
+  type ModelInfo,
+} from "@eevee/protocol";
+import { compactInvocation } from "./composer-slash.ts";
+import { type Draft, hasDraft, LONG_MESSAGE_CHARS } from "./drafts.ts";
+import type { ReadinessNotice } from "./readiness-core.ts";
 import { readStorage, writeStorage } from "./storage.ts";
-
-export const TOO_LONG_CHARS = 30_000;
 
 export type SendShortcut = "enter" | "mod_enter";
 const SEND_SHORTCUT_KEY = "eevee:send-shortcut";
@@ -28,51 +33,45 @@ export function resolveEnterAction(input: {
   return input.shift ? "newline" : "send";
 }
 
-export type SendMoment = {
-  readonly hasDraft: boolean;
-  readonly hasImageAttachment: boolean;
-  readonly submitting: boolean;
-  readonly attaching: boolean;
-  readonly blockReason?: LocaleKey;
-  readonly compactWithAttachments: boolean;
-  readonly textTooLong: boolean;
-  readonly attachmentsFull: boolean;
-  readonly modelSupportsImages: boolean;
-};
+type SendGate =
+  | { kind: "empty" }
+  | ({ kind: "blocked" } & ReadinessNotice)
+  | { kind: "compact"; request: CompactConversationRequest }
+  | { kind: "message" };
 
-type SendGate = {
-  readonly code: string;
-  readonly tip: LocaleKey;
-};
-
-type SendGateResult = {
-  readonly gate?: SendGate;
-  readonly sendDisabled: boolean;
-  readonly editable: boolean;
-};
-
-export function sendGate(moment: SendMoment): SendGateResult {
-  const active: SendGate[] = [];
-  if (moment.blockReason) active.push({ code: "blocked", tip: moment.blockReason });
-  if (moment.compactWithAttachments)
-    active.push({
-      code: "compact_with_attachments",
-      tip: "Remove attachments before compacting.",
-    });
-  if (moment.hasImageAttachment && !moment.modelSupportsImages)
-    active.push({ code: "model_does_not_support_images", tip: "This model cannot read images." });
-  if (moment.textTooLong && moment.attachmentsFull)
-    active.push({
-      code: "too_long_full",
-      tip: "Message is too long. Remove an attachment to attach it as a file.",
-    });
-  if (moment.attaching) active.push({ code: "attaching", tip: "Adding attachments…" });
-  const first = active[0];
-  return {
-    ...(first ? { gate: first } : {}),
-    sendDisabled: !moment.hasDraft || first !== undefined,
-    editable: !moment.submitting,
-  };
+export function sendGate(
+  draft: Draft,
+  options: {
+    readiness?: ReadinessNotice;
+    model?: Pick<ModelInfo, "input">;
+    attaching?: boolean;
+  },
+): SendGate {
+  const { readiness, model, attaching } = options;
+  if (attaching) return { kind: "blocked", summary: "Adding attachments…" };
+  if (!hasDraft(draft)) return { kind: "empty" };
+  if (readiness) return { kind: "blocked", ...readiness };
+  const { text, attachments, annotations } = draft;
+  const compact = compactInvocation(text);
+  if (compact) {
+    return attachments.length || annotations?.length
+      ? { kind: "blocked", summary: "Remove attachments before compacting." }
+      : { kind: "compact", request: compact };
+  }
+  if (
+    model?.input &&
+    !model.input.includes("image") &&
+    attachments.some((item) => item.kind !== "paste" && item.mimeType?.startsWith("image/"))
+  ) {
+    return { kind: "blocked", summary: "This model cannot read images.", section: "models" };
+  }
+  if (text.length >= LONG_MESSAGE_CHARS && attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
+    return {
+      kind: "blocked",
+      summary: "Message is too long. Remove an attachment to attach it as a file.",
+    };
+  }
+  return { kind: "message" };
 }
 
 export function isStopShortcut(event: KeyboardEvent) {

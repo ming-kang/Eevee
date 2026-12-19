@@ -45,7 +45,8 @@ export type QueuedConversationInput = {
   readonly entryKind?: string;
 };
 
-type ParsedConversationAgent = {
+export type ParsedConversationAgent = {
+  readonly compaction?: Readonly<Record<string, unknown>>;
   readonly model?: ModelChoice;
   readonly modelLabel?: string;
   readonly thinkingLevel?: ThinkingLevel;
@@ -332,6 +333,7 @@ function parseAgent(raw: unknown): ParsedConversationAgent {
             }),
         ...(doc.thinkingLevel === undefined ? {} : { thinkingLevel: doc.thinkingLevel }),
         ...(doc.cwd === undefined ? {} : { cwd: doc.cwd }),
+        ...(doc.compaction === undefined ? {} : { compaction: doc.compaction }),
       };
   if (typeof raw === "object" && raw !== null) agentDocCache.set(raw, parsed);
   return parsed;

@@ -6,6 +6,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type FauxResponseFactory,
   fauxAssistantMessage,
+  fauxProvider,
   fauxToolCall,
   type Message,
 } from "@earendil-works/pi-ai";
@@ -733,6 +734,37 @@ const image = {
     "hex",
   ).toString("base64"),
 } as const;
+
+test("Router checks image support before admission, but not when replaying a receipt", async () => {
+  const faux = fauxProvider({ models: [{ id: "plain", input: ["text"] }, { id: "vision" }] });
+  const plain = { provider: faux.provider.id, modelId: "plain" };
+  const vision = { provider: faux.provider.id, modelId: "vision" };
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const { project } = await client.createProject({ workspaces: [dir] });
+      const request = { attachments: [image], requestId: "photo" };
+      await assert.rejects(
+        client.sendRouterMessage(project.id, request),
+        apiError(400, "invalid_request"),
+      );
+      await client.patchSettings({ models: { router: vision } });
+      const sent = await client.sendRouterMessage(project.id, request);
+      assert.equal(sent.deduplicated, undefined);
+      await (await engine.openProject(project.id)).root.waitForIdle(BACKGROUND_CONTEXT);
+      await client.patchSettings({ models: { router: plain } });
+      assert.deepEqual(await client.sendRouterMessage(project.id, request), {
+        ...sent,
+        deduplicated: true,
+      });
+      assert.equal(faux.state.callCount, 1);
+    },
+    {
+      faux,
+      defaultModelSlots: { router: plain },
+      responseFactory: () => fauxAssistantMessage("OK"),
+    },
+  );
+});
 
 test("Router messages share attachments, workspace mentions, templates and skills before dispatching a Worker", async () => {
   await withTempDir(async (dir) => {

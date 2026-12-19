@@ -17,6 +17,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Use short IDs within a project: `t-17` for a Ticket, `q-6` for a question, `n-81` for a Today note and `todo-3` for a to-do within a Ticket. Moving a note to another day keeps its ID. Background tasks require the exact `task-N` ID; partial IDs no longer match.
 - Settings → Providers saves new custom providers and their models together, keeping API keys in `auth.json` instead of `models.json`. Removing a custom provider also clears its saved credentials. Reverting a built-in provider's overrides keeps its login.
 - Model discovery follows Google catalog pages, skips non-chat Google models, and uses the same endpoint for discovery and import. Choose the API when a provider uses several.
+- The Router composer explains what blocks a message and opens the relevant model or provider settings. Closing settings returns to the draft and cursor. If delivery is uncertain, retry the same message without sending it twice.
 - Find messages from the conversation header and use the composer toolbar to reference files or Tickets and open slash commands. The Board shows open Ticket counts, to-do progress and actions separately from summaries, and search now matches pending questions.
 - Talk to the Router throughout a project. It creates and revises Tickets, assigns work, reviews reports and delivers results in the conversation. Internal coordination stays out of the chat, and the conversation loads earlier history until your latest visible messages appear. Expand the work summary on your own turns to see tool calls.
 - Router messages render workspace files, line ranges, Git diffs, workspace images, Tickets, deliveries, reports and preview links as native cards and inline chips. Historical file and image links stay tied to the workspace they resolved to at reply time across workspace reordering or removal.
@@ -46,12 +47,13 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, the old `/memory/*` recall endpoints and the `memory.updated` event. The Router's `memory` tool now uses `search` and `read` instead of the binary tree. Saved conversations and user-maintained project memory are unchanged.
 
 ### Fixed
+- A Worker sign-in issue no longer blocks Router messages. The Engine rejects images before queuing them for a text-only Router model.
 - Reopened projects can go idle and release resources even if a connection to the old session is still open.
 - Stopping a Ticket now honors `If-Match`. Revision conflicts return the same Ticket as a normal read, without internal storage fields.
 - A blank Today page’s `"r0"` ETag now works for the first edit, and the client preserves conflict details when the current revision is zero.
 - Stopping a background task while its log closes no longer overwrites the command’s result with “cancelled”. Queued tasks also preserve errors thrown during launch.
 - Waiting for a project’s MCP server to connect no longer blocks saving another project or exporting settings.
-- Open projects now update Router and active Worker context budgets when a model definition changes, including catalog refreshes that keep the same model ID.
+- Open projects now update Router and active Worker context budgets when a model definition changes, including catalog refreshes that keep the same model ID. The context meter respects per-model overrides that turn off automatic compaction.
 - Router messages, pauses, restores and manual compaction now respect the order in which the Engine receives them, even when a template or attachment is slow to load.
 - Deleting a Ticket no longer removes its Workers’ usage from project history or changes daily totals based on when you opened Usage.
 - Temporary failures saving Board summaries no longer interrupt live project updates. Summaries catch up automatically when storage recovers.

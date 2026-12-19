@@ -1,5 +1,6 @@
-import { useEffect, useSyncExternalStore } from "react";
-import { api, useQuery } from "./api.ts";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { api, useModelCatalog, useQuery } from "./api.ts";
+import { readinessAttention } from "./readiness-core.ts";
 
 let revision = 0;
 const listeners = new Set<() => void>();
@@ -23,5 +24,9 @@ export function useReadiness() {
     const timer = setTimeout(refreshReadiness, 1500);
     return () => clearTimeout(timer);
   }, [data]);
-  return data;
+  const needsModel = data?.issues.some(
+    ({ area }) => area === "router_model" || area === "worker_model",
+  );
+  const { data: available } = useModelCatalog(needsModel ? "available" : undefined);
+  return useMemo(() => readinessAttention(data, available?.models), [data, available]);
 }

@@ -1,3 +1,6 @@
+import type { ParsedConversationAgent } from "@eevee/protocol";
+import { asRecord } from "./transcript-tools.ts";
+
 export function contextMeterState({
   used,
   contextWindow,
@@ -8,21 +11,15 @@ export function contextMeterState({
 }: {
   used: number;
   contextWindow: number;
-  compactionPolicy: {
-    reserveTokens?: unknown;
-    enabled?: unknown;
-    modelOverrides?: Record<string, unknown>;
-  };
+  compactionPolicy?: ParsedConversationAgent["compaction"];
   provider: string;
   modelId: string;
   compacting: boolean;
 }) {
-  const override = compactionPolicy.modelOverrides?.[`${provider}/${modelId}`];
-  const overrideReserve =
-    typeof override === "object" && override !== null && "reserveTokens" in override
-      ? override.reserveTokens
-      : undefined;
-  const reserve = overrideReserve ?? compactionPolicy.reserveTokens;
+  const overrides = asRecord(compactionPolicy?.modelOverrides);
+  const override = asRecord(overrides[`${provider}/${modelId}`]);
+  const reserve = override.reserveTokens ?? compactionPolicy?.reserveTokens;
+  const enabled = override.enabled ?? compactionPolicy?.enabled;
   const limit =
     typeof reserve === "number" && reserve > 0 && reserve < contextWindow
       ? contextWindow - reserve
@@ -30,6 +27,6 @@ export function contextMeterState({
   return {
     limit,
     percent: Math.min(100, Math.round((used / limit) * 100)),
-    warm: compacting || (compactionPolicy.enabled !== false && used >= limit * 0.9),
+    warm: compacting || (enabled !== false && used >= limit * 0.9),
   };
 }

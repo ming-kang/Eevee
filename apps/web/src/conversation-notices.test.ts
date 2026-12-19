@@ -175,5 +175,15 @@ test("context meter uses effective budget, model override with clamping, and com
     compactionPolicy: { enabled: false, reserveTokens: 600_000 },
   };
   assert.equal(contextMeterState(disabled).warm, false);
+  assert.equal(
+    contextMeterState({
+      ...disabled,
+      compactionPolicy: {
+        reserveTokens: 600_000,
+        modelOverrides: { "deepseek/deepseek-v4-pro": { enabled: false } },
+      },
+    }).warm,
+    false,
+  );
   assert.equal(contextMeterState({ ...disabled, compacting: true }).warm, true);
 });

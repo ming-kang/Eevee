@@ -1,60 +1,64 @@
-import type { ProjectId, ProjectSummary, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
+import type { ModelInfo, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 
-type ReadinessTarget =
-  | { kind: "settings"; section: "providers" | "models" }
-  | { kind: "project"; projectId?: ProjectId };
-
-export type ReadinessAttention = {
+export type ReadinessNotice = {
   summary: LocaleKey;
-  detail: string;
-  extra: number;
-  blocksRouter: boolean;
-  target: ReadinessTarget;
+  section?: "providers" | "models";
+  provider?: string;
 };
 
-function summarizeIssue(issue: ReadinessIssue): LocaleKey {
+export type ReadinessAttention = ReadinessNotice & {
+  extra: number;
+  router?: ReadinessNotice;
+};
+
+function notice(issue: ReadinessIssue, available?: readonly ModelInfo[]): ReadinessNotice {
   switch (issue.area) {
     case "router_model":
-      return issue.code === "router_model_unconfigured"
-        ? "Choose a default Router model."
-        : "The Router model or provider is unavailable.";
-    case "worker_model":
-      return issue.code === "worker_model_unconfigured"
-        ? "Choose a default Worker model."
-        : "The Worker model or provider is unavailable.";
+    case "worker_model": {
+      if (available?.length === 0)
+        return { summary: "No models are available.", section: "providers" };
+      const router = issue.area === "router_model";
+      if (issue.code.endsWith("_model_unconfigured")) {
+        return {
+          summary: router ? "Choose a default Router model." : "Choose a default Worker model.",
+          section: "models",
+        };
+      }
+      return {
+        summary: router
+          ? "The Router model or provider is unavailable."
+          : "The Worker model or provider is unavailable.",
+        section: issue.code.endsWith("_provider_missing") ? "providers" : "models",
+      };
+    }
     case "auth":
-      return "The model provider needs authentication.";
+      return {
+        summary: "The model provider needs authentication.",
+        section: "providers",
+        provider: issue.provider,
+      };
     case "workspace":
-      return "A project workspace is unavailable.";
+      return { summary: "A project workspace is unavailable." };
     case "engine":
-      return "The engine could not recover a project.";
+      return { summary: "The engine could not recover a project." };
   }
 }
 
 export function readinessAttention(
-  report: ReadinessReport | undefined,
-  projects: readonly Pick<ProjectSummary, "id">[],
+  report?: ReadinessReport,
+  available?: readonly ModelInfo[],
 ): ReadinessAttention | undefined {
   if (!report || report.ready) return undefined;
   const issues = report.issues.filter(({ code }) => code !== "recovery_pending");
-  const issue = issues[0];
-  if (!issue) return undefined;
-  const target: ReadinessTarget =
-    issue.area === "workspace"
-      ? {
-          kind: "project",
-          projectId: projects.find(({ id }) => issue.message.startsWith(`Project "${id}": `))?.id,
-        }
-      : {
-          kind: "settings",
-          section: issue.code.endsWith("_model_unconfigured") ? "models" : "providers",
-        };
+  const first = issues[0];
+  if (!first) return undefined;
+  const router = issues.find(
+    ({ area, role }) => area === "router_model" || (area === "auth" && role === "router"),
+  );
   return {
-    summary: summarizeIssue(issue),
-    detail: issues.map(({ message }) => message).join("\n"),
+    ...notice(first, available),
     extra: issues.length - 1,
-    blocksRouter: issues.some(({ area }) => area === "router_model" || area === "auth"),
-    target,
+    router: router && notice(router, available),
   };
 }

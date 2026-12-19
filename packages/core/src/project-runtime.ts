@@ -337,6 +337,13 @@ export class ProjectRuntime {
       throw new ProjectError("invalid_message", "Message content must not be empty.");
     }
     await this.#deps.assertReady?.("router");
+    if (typeof content !== "string" && content.some((part) => part.type === "image")) {
+      const choice = this.#config().modelSlots?.router;
+      const model = choice && this.#deps.models().getModel(choice.provider, choice.modelId);
+      if (model && !model.input.includes("image")) {
+        throw new ProjectError("invalid_message", "This model cannot read images.");
+      }
+    }
     await this.#memory?.refreshIfIdle(context);
     return admitRouterMessage(harness, this.#requireRoot(), content, options, context);
   }

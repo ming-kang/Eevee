@@ -1,6 +1,5 @@
-import type { ConversationViewPayload } from "@eevee/protocol";
-import { memo, useCallback, useId, useMemo } from "react";
-import { api, useQuery } from "./api.ts";
+import type { ConversationViewPayload, ModelInfo, ParsedConversationAgent } from "@eevee/protocol";
+import { memo, useId, useMemo } from "react";
 import { contextMeterState } from "./context-meter.ts";
 import { useI18n } from "./i18n.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
@@ -8,35 +7,20 @@ import { formatTokens } from "./ticket-usage-core.ts";
 import { asRecord } from "./transcript.ts";
 
 type ContextUsageProps = {
-  provider?: string;
-  modelId?: string;
+  model?: ModelInfo;
   entries?: ConversationViewPayload["entries"];
   compacting: boolean;
-  compactionPolicy?: unknown;
+  compactionPolicy?: ParsedConversationAgent["compaction"];
 };
 
 export const ContextUsageMeter = memo(function ContextUsageMeter({
-  provider,
-  modelId,
+  model,
   entries,
   compacting,
   compactionPolicy,
 }: ContextUsageProps) {
   const { t } = useI18n();
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      provider ? api.listModels({ provider, signal }) : Promise.resolve({ models: [] }),
-    [provider],
-  );
-  const { data } = useQuery(load, 0, Boolean(provider), {
-    cacheKey: provider ? `models:provider:${provider}` : undefined,
-    staleTimeMs: 60_000,
-  });
-  const contextWindow = useMemo(
-    () =>
-      data?.models.find((item) => item.provider === provider && item.id === modelId)?.contextWindow,
-    [data, provider, modelId],
-  );
+  const { provider, id: modelId, contextWindow } = model ?? {};
   const used = useMemo(() => {
     if (!entries || !provider || !modelId) return undefined;
     for (let i = entries.length - 1; i >= 0; i--) {
@@ -65,17 +49,13 @@ export const ContextUsageMeter = memo(function ContextUsageMeter({
         {t("Compacting")}
       </span>
     ) : null;
-  const policy = asRecord(compactionPolicy);
   const state = contextMeterState({
     used,
     contextWindow,
     provider,
     modelId,
     compacting,
-    compactionPolicy: {
-      ...policy,
-      modelOverrides: asRecord(policy.modelOverrides),
-    },
+    compactionPolicy,
   });
   return <ContextMeterButton {...state} used={used} compacting={compacting} />;
 });

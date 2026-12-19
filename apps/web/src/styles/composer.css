@@ -90,20 +90,21 @@
   @container (max-width: 539px) {
     .composer-tools .icon > span { display: none; }
   }
-  .composer-actions > .icon, .send-gate-wrap > .icon { @apply size-8 shrink-0 rounded-full; corner-shape: round; }
+  .composer-actions > .icon { @apply size-8 shrink-0 rounded-full; corner-shape: round; }
   .composer-send.primary.icon { background: var(--ev-accent); color: var(--ev-accent-fg); }
   .composer-send.primary.icon:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--ev-accent-hover); color: var(--ev-accent-fg); }
   .composer-send.primary.icon:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }
-  .send-gate-wrap { @apply relative inline-flex shrink-0; }
-  .send-gate-tip {
-    @apply pointer-events-none absolute right-0 bottom-[calc(100%+8px)] z-20 w-max max-w-[min(20rem,80vw)] rounded-lg px-2.5 py-1.5 text-xs leading-snug;
-    background: var(--ev-tooltip-bg);
-    color: var(--ev-tooltip-fg);
-    box-shadow: var(--ev-shadow-panel);
-    animation: ev-rise var(--ev-fast) var(--ev-ease-out);
+  .composer-notice {
+    @apply mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-x-2 rounded-2xl py-1 pr-1.5 pl-3 text-[13px] leading-snug;
+    color: var(--ev-warning-fg);
+    background: color-mix(in oklab, var(--ev-warning) 10%, transparent);
   }
-  .composer-hint { @apply flex h-8 min-w-0 items-center gap-1.5 truncate rounded-lg px-2 text-xs text-subtle can-hover-or-open:text-ink; }
-  .composer-hint:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .composer-notice[role="alert"] { color: var(--ev-danger); background: var(--ev-danger-soft); }
+  .composer-notice > span { @apply min-w-0 flex-1 basis-40 wrap-anywhere py-1; }
+  .composer-notice .button { @apply ml-auto shrink-0 text-[13px] font-medium text-ink; }
+  @media (pointer: coarse) {
+    .composer-notice .button { @apply min-h-11; }
+  }
   .context-meter { @apply inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs whitespace-nowrap text-subtle tabular-nums; corner-shape: round; }
   button.context-meter { @apply bg-transparent; }
   button.context-meter:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }

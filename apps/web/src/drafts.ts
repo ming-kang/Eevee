@@ -153,11 +153,15 @@ export function isLongPaste(text: string): boolean {
   return text.length >= 2_000 || text.split(/\r\n?|\n/).length >= 40;
 }
 
+export const LONG_MESSAGE_CHARS = 30_000;
+
 export function draftMessage(draft: Draft) {
+  const long = draft.text.length >= LONG_MESSAGE_CHARS;
   const text = [
     annotationBlock(draft.annotations),
-    draft.text.trim(),
+    long ? "" : draft.text.trim(),
     ...draft.attachments.flatMap((item) => (item.kind === "paste" ? [item.text] : [])),
+    long ? draft.text : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -191,13 +195,4 @@ export function reviseDraft(previous: Draft, next: Draft): Draft {
   }
   const { requestId: _requestId, mode: _mode, ...rest } = next;
   return rest;
-}
-
-export async function submitDraft(
-  draft: Draft,
-  send: (draft: Draft) => Promise<unknown>,
-  clear: () => void,
-) {
-  await send(draft);
-  clear();
 }

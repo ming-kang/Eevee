@@ -225,6 +225,30 @@ test("parseConversationView and content helpers extract live, queued, agent, and
   assert.equal(malformed.usage, undefined);
 });
 
+test("streaming text keeps the same agent and queue while exposing the model budget", () => {
+  const agent = {
+    model: { provider: "demo", modelId: "writer" },
+    compaction: { reserveTokens: 20_000, enabled: true },
+  };
+  const inbox = { items: [{ id: 1, mode: "steer", content: "hello" }] };
+  const view = (text: string) =>
+    parseConversationView({
+      conversation: { id: 1 },
+      entries: [],
+      docs: {
+        "pi.agent": agent,
+        "pi.inbox": inbox,
+        "pi.live": { generation: { message: { role: "assistant", content: text } } },
+      },
+    });
+  const before = view("A");
+  const after = view("AB");
+  assert.equal(after.live.partialText, "AB");
+  assert.equal(after.queuedInputs, before.queuedInputs);
+  assert.equal(after.agent, before.agent);
+  assert.deepEqual(after.agent.compaction, agent.compaction);
+});
+
 test("parseSseStream handles chunk splits, CRLF/LF/CR, multi-line data, id, comments", async () => {
   const encoder = new TextEncoder();
   const streamOf = (chunks: readonly string[]) =>

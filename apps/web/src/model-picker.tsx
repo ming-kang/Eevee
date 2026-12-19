@@ -41,7 +41,6 @@ export function ModelCascader({
   models,
   value,
   onChange,
-  placement,
   allowDefault,
   emptyLabel,
   manage,
@@ -50,14 +49,13 @@ export function ModelCascader({
   models: readonly ModelInfo[];
   value: ModelChoice | null;
   onChange: (choice: ModelChoice | null) => void;
-  placement: "up" | "down";
   allowDefault?: boolean;
   emptyLabel?: LocaleKey;
   manage?: () => void;
   disabled?: boolean;
 }) {
   const { t } = useI18n();
-  const { open, setOpen, close, position, trigger, popover } = usePickerPopover(placement, 276);
+  const { open, setOpen, close, position, trigger, popover } = usePickerPopover("down", 276);
   const id = useId();
   const [query, setQuery] = useState("");
   const [submenu, setSubmenu] = useState<Submenu>();
@@ -313,7 +311,7 @@ export function ModelCascader({
     <>
       <button
         type="button"
-        className={placement === "up" ? "composer-hint picker-trigger" : "button picker-trigger"}
+        className="button picker-trigger"
         ref={trigger}
         aria-expanded={open}
         aria-controls={open ? id : undefined}

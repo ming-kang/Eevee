@@ -132,6 +132,20 @@ function getQueryKey(key: string) {
   return state;
 }
 
+const loadAvailableModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
+
+export function useModelCatalog(scope: "available" | { provider: string } | undefined) {
+  const provider = scope === "available" ? undefined : scope?.provider;
+  const loadProvider = useCallback(
+    (signal: AbortSignal) => api.listModels({ provider, signal }),
+    [provider],
+  );
+  return useQuery(provider ? loadProvider : loadAvailableModels, 0, scope !== undefined, {
+    cacheKey: provider ? `models:provider:${provider}` : "models:available",
+    staleTimeMs: 30_000,
+  });
+}
+
 export function invalidateModelCatalog() {
   invalidateQueryCache("models:");
   invalidateQueryCache("settings");

@@ -26,7 +26,6 @@ import { type ProjectActivity, updateProjectActivity } from "./project-activity.
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { cleanupProjectClientState, getProjectIcon, setProjectIcon } from "./project-client.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
-import { readinessAttention } from "./readiness-core.ts";
 import type { SettingsSection } from "./settings.tsx";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
@@ -48,14 +47,14 @@ const projectKey = "eevee:selected-project";
 type AppDialog =
   | { kind: "new" }
   | { kind: "project"; id: ProjectId }
-  | { kind: "settings"; tab: SettingsSection };
+  | { kind: "settings"; tab: SettingsSection; provider?: string };
 
 const connectProjectSummaries = (signal: AbortSignal) => api.streamProjectSummaries({ signal });
 
 export function App() {
   const { t, locale, setLocale } = useI18n();
   const { setPreference, setPreset } = useTheme();
-  const report = useReadiness();
+  const attention = useReadiness();
   const [projectsRevision, setProjectsRevision] = useState(0);
   const loaded = useQuery(api.listProjects, projectsRevision);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -132,7 +131,8 @@ export function App() {
     dialog?.kind === "project" ? projects.find(({ id }) => id === dialog.id) : undefined;
   const closeDialog = useCallback(() => setDialog(undefined), []);
   const openSettings = useCallback(
-    (tab: SettingsSection = "general") => setDialog({ kind: "settings", tab }),
+    (tab: SettingsSection = "general", provider?: string) =>
+      setDialog({ kind: "settings", tab, provider }),
     [],
   );
   const newProject = useCallback(() => setDialog({ kind: "new" }), []);
@@ -265,7 +265,7 @@ export function App() {
           edit={editProject}
           create={newProject}
           settings={openSettings}
-          report={report}
+          attention={attention}
           overlay={overlay}
           setOverlay={setOverlay}
           appearance={appearance}
@@ -284,8 +284,8 @@ export function App() {
           )}
           <SettingsButton
             className="button"
-            attention={readinessAttention(report, projects)}
-            open={() => openSettings("general")}
+            attention={attention}
+            open={() => openSettings(attention?.section, attention?.provider)}
           />
         </main>
       )}
@@ -334,6 +334,7 @@ export function App() {
             <Settings
               key={dialog.tab}
               initialTab={dialog.tab}
+              initialProvider={dialog.provider}
               projects={projects}
               activeProjectId={project?.id}
               close={closeDialog}

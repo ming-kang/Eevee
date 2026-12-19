@@ -297,7 +297,7 @@ test("provider patches compare the normalized draft with the saved configuration
   );
 });
 
-test("only configured/local providers appear, sorted by name and searchable", () => {
+test("the provider list also includes a targeted sign-in, sorted and searchable", () => {
   const item = (
     id: string,
     name: string,
@@ -325,7 +325,11 @@ test("only configured/local providers appear, sorted by name and searchable", ()
     ["c", "o", "u", "z"],
   );
   assert.deepEqual(
-    configuredProviders(providers, "zen").map(({ id }) => id),
+    configuredProviders(providers, "", "a").map(({ id }) => id),
+    ["a", "c", "o", "u", "z"],
+  );
+  assert.deepEqual(
+    configuredProviders(providers, "zen", "a").map(({ id }) => id),
     ["z"],
   );
 });
