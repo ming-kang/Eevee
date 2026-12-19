@@ -27,7 +27,7 @@ const ticketId = opt({
 const questions = arr(QuestionItemSchema, {
   minItems: 1,
   maxItems: 6,
-  description: "Question: one or more questions with optional labelled choices.",
+  description: "One or more questions, each with optional labelled options.",
 });
 const inputSchema = obj({ ticketId, questions });
 
@@ -70,8 +70,7 @@ export function createAskUserTool() {
     {
       promptSnippet: "Ask the user a structured decision question without waiting",
       promptGuidelines: [
-        "Use ask_user only for decisions the user needs to make; batch related questions, link the Ticket when relevant, and keep independent work moving.",
-        "Explain deliveries and failures in a normal reply instead of asking. Treat answers as final decisions unless circumstances change.",
+        "Batch related ask_user questions, link the Ticket when relevant, and keep working meanwhile. Explain deliveries and failures instead of asking about them. Treat answers as final decisions unless circumstances change.",
       ],
     },
   );

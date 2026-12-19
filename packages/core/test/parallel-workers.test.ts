@@ -2,8 +2,13 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { applyProjectChange, type ProjectChange, parseNoticeData, TicketId } from "@eevee/protocol";
-import { SPEC_CHANGED_NOTE } from "../src/ticket-ops.ts";
+import {
+  applyProjectChange,
+  type ProjectChange,
+  parseNoticeData,
+  SPEC_CHANGED_NOTE,
+  TicketId,
+} from "@eevee/protocol";
 import {
   fauxResponses,
   isProjectQuiet,

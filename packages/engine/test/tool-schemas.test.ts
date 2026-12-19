@@ -105,6 +105,10 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     );
     const routerTools = [...(router.tools ?? []), ...(memory.tools ?? [])];
     const workerTools = worker.tools ?? [];
+    const description = (name: string) =>
+      routerTools.find((tool) => tool.name === name)?.description ?? "";
+    assert.match(description("ticket"), /stop .*only when the user asks/);
+    assert.match(description("memory"), /read the original before relying/);
     assert.deepEqual(
       routerTools.map((tool) => tool.name),
       [

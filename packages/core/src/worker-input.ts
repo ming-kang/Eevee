@@ -1,21 +1,11 @@
 import type { ConversationHandle, InputSubmissionDraft, Tx } from "@earendil-works/pi-durable";
-import { ROUTER_MESSAGE_PREFIX, type TicketWorker } from "@eevee/protocol";
+import {
+  ASSIGNMENT_HEADING,
+  INDEPENDENT_CHECK_NOTE,
+  ROUTER_MESSAGE_PREFIX,
+  type TicketWorker,
+} from "@eevee/protocol";
 import { ROUTER_MESSAGE_ENTRY_KIND, type WorkerRunState } from "./docs.ts";
-
-export const SPEC_CHANGED_NOTE =
-  '[Ticket updated] Shared requirements or to-dos changed since you last read them. Call ticket(action="read") without a section to refresh the full brief before continuing.';
-
-export const INDEPENDENT_CHECK_NOTE =
-  "[Independent check: peers' reports, transcripts, and progress are unavailable. Workspace files are still shared.]";
-
-export const ASSIGNMENT_HEADING = "[Assignment]\n";
-
-export function specChangedNote(fromVersion?: number, toVersion?: number): string {
-  if (fromVersion === undefined || toVersion === undefined || fromVersion === toVersion) {
-    return SPEC_CHANGED_NOTE;
-  }
-  return `${SPEC_CHANGED_NOTE} (spec v${fromVersion} -> v${toVersion})`;
-}
 
 export function formatWorkerInitialContext(
   brief: string,

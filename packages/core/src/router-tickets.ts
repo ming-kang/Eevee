@@ -177,37 +177,50 @@ export async function workerTextInTx(
     .join("\n");
 }
 
+function ticketHeadline(ticket: StoredTicket): string {
+  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision}`;
+}
+
+function activityLine(ticket: StoredTicket, activeWorkers: number): string {
+  return `Active Workers: ${activeWorkers} · Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`;
+}
+
+async function reviewStateInTx(tx: Tx, ticket: StoredTicket) {
+  const doc = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const pending = doc.results
+    .filter(
+      (row) =>
+        row.dispatchNo > (ticket.closedThrough ?? 0) && row.entryRef && row.accepted === undefined,
+    )
+    .map((row) => row.workerId);
+  return { ...doc, pending };
+}
+
+async function awaitingUserLinesInTx(tx: Tx, ticketId: TicketId): Promise<string[]> {
+  const { items } = await pendingQuestionsInTx(tx);
+  return items
+    .filter((item) => item.ticketId === ticketId && item.status === "pending")
+    .map((item) => `Awaiting user: ${item.id} · ${singleLine(questionSubject(item))}`);
+}
+
 export async function routerTicketReviewSummaryInTx(
   tx: Tx,
   ticket: StoredTicket,
   workerId: WorkerId,
   action: "approve" | "reject",
 ): Promise<string> {
-  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const pending = results.filter(
-    (row) =>
-      row.dispatchNo > (ticket.closedThrough ?? 0) && row.entryRef && row.accepted === undefined,
-  );
+  const { results, pending } = await reviewStateInTx(tx, ticket);
   const activeWorkers = ticket.workers.filter(hasActiveRun).length;
-  if (
-    action === "approve" &&
-    !isClosedTicket(ticket) &&
-    activeWorkers === 0 &&
-    ticket.activeTasks === 0 &&
-    pending.length === 0
-  ) {
+  const settled = activeWorkers === 0 && ticket.activeTasks === 0 && pending.length === 0;
+  if (action === "approve" && settled && !isClosedTicket(ticket)) {
     return routerTicketViewInTx(tx, ticket);
   }
   const openTodos = ticket.todos.filter((todo) => !todo.done).length;
   const lines = [
-    `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision}`,
-    `Active Workers: ${activeWorkers} · Background tasks: ${ticket.activeTasks} running · Open to-dos: ${openTodos}/${ticket.todos.length} · Pending review: ${pending.map((row) => row.workerId).join(", ") || "none"}`,
+    ticketHeadline(ticket),
+    `${activityLine(ticket, activeWorkers)} · Open to-dos: ${openTodos}/${ticket.todos.length} · Pending review: ${pending.join(", ") || "none"}`,
+    ...(await awaitingUserLinesInTx(tx, ticket.id)),
   ];
-  const { items } = await pendingQuestionsInTx(tx);
-  for (const item of items) {
-    if (item.ticketId !== ticket.id || item.status !== "pending") continue;
-    lines.push(`Awaiting user: ${item.id} · ${singleLine(questionSubject(item))}`);
-  }
   const reviewed = results.find((row) => row.workerId === workerId);
   if (
     action === "approve" &&
@@ -222,11 +235,9 @@ export async function routerTicketReviewSummaryInTx(
 }
 
 export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
-  const { results, acceptances } = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const { acceptances, pending } = await reviewStateInTx(tx, ticket);
   const index = await reportIndexInTx(tx, ticket);
-  const lines = [
-    `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision} | profile=${ticket.profile ?? "default"}`,
-  ];
+  const lines = [`${ticketHeadline(ticket)} | profile=${ticket.profile ?? "default"}`];
   const previous = acceptances.at(ticket.acceptance ? -2 : -1);
   if (ticket.acceptance) lines.push(acceptanceText(ticket.id, "Accepted", ticket.acceptance));
   if (previous)
@@ -247,20 +258,10 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
       (worker.dispatchNo > (ticket.closedThrough ?? 0) &&
         (worker.status === "failed" || worker.status === "blocked")),
   );
-  lines.push(
-    `Active Workers: ${current.filter(hasActiveRun).length} · Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`,
-  );
+  lines.push(activityLine(ticket, current.filter(hasActiveRun).length));
   for (const worker of current) lines.push(await workerTextInTx(tx, worker, ticket.specVersion));
-  const { items } = await pendingQuestionsInTx(tx);
-  for (const item of items) {
-    if (item.ticketId !== ticket.id || item.status !== "pending") continue;
-    lines.push(`Awaiting user: ${item.id} · ${singleLine(questionSubject(item))}`);
-  }
-  const pending = results.filter(
-    (row) =>
-      row.dispatchNo > (ticket.closedThrough ?? 0) && row.entryRef && row.accepted === undefined,
-  );
-  lines.push(`Pending review: ${pending.map((row) => row.workerId).join(", ") || "none"}`);
+  lines.push(...(await awaitingUserLinesInTx(tx, ticket.id)));
+  lines.push(`Pending review: ${pending.join(", ") || "none"}`);
   if (index.results.length) lines.push("", formatReportIndex(index, ticket));
   return lines.join("\n");
 }

@@ -20,36 +20,35 @@ import { describeReportInTx, reportIndexInTx, ticketResultInTx } from "../ticket
 import { requireTicketInTx } from "../ticket-store.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-const reportWorkerId = {
+const before = opt({
   ...WorkerId.schema,
-  description: "read, approve, reject, or describe: Worker ID, e.g. w-3.",
-};
-
-const readFields = {
-  workerId: opt(reportWorkerId),
-  before: opt({
-    ...WorkerId.schema,
-    description: "list: return reports earlier than this Worker ID (exclusive).",
-  }),
-};
+  description: "list: page back to reports before this Worker ID.",
+});
 const readResults = [TicketResultsResponseSchema, TicketResultResponseSchema] as const;
 const workerParameters = obj({
   action: StringEnum(["list", "read"] as const, {
-    description: "list earlier reports on this Ticket or read one original by workerId.",
+    description: "read needs workerId.",
   }),
-  ...readFields,
+  workerId: opt({ ...WorkerId.schema, description: "read: Worker ID, e.g. w-3." }),
+  before,
 });
 const routerParameters = obj({
   action: StringEnum(["list", "read", "approve", "reject", "describe"] as const, {
-    description:
-      "list reports, read one original report, approve or reject a report, or describe without changing its verdict.",
+    description: "read needs workerId; approve, reject, and describe also need description.",
   }),
   ticketId: {
     ...TicketId.schema,
     description: "Ticket containing the report, e.g. t-1.",
   },
-  ...readFields,
-  description: opt(ReportDescriptionSchema),
+  workerId: opt({
+    ...WorkerId.schema,
+    description: "read, approve, reject, or describe: Worker ID, e.g. w-3.",
+  }),
+  before,
+  description: opt({
+    ...ReportDescriptionSchema,
+    description: "approve, reject, or describe: one-line summary of the report.",
+  }),
   expectedRevision: opt(
     int({
       minimum: 1,
@@ -124,7 +123,7 @@ export const routerReportTool = withToolPromptMeta(
   defineTool({
     name: "report",
     description:
-      "List reports on a Ticket, read a Worker's original report, or record your review. Approve or reject with a one-line description; report approval does not accept the Ticket. Use describe to update only the description.",
+      "List, read, or review Worker reports on a Ticket. approve or reject records your verdict; neither accepts the Ticket. describe changes only the description.",
     parameters: routerParameters,
     structuredOutputSchema: union([
       ...readResults,
@@ -139,7 +138,7 @@ export const workerReportTool = withToolPromptMeta(
   defineTool({
     name: "report",
     description:
-      'List earlier reports on your Ticket or read an original by workerId. Peer reports are unavailable when running with history="own".',
+      "List earlier reports on your Ticket or read one by workerId. Peers' reports are hidden in an independent check.",
     parameters: workerParameters,
     structuredOutputSchema: union(readResults),
     execute: executeReport,

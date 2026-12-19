@@ -7,10 +7,9 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/agent";
-import { clipText, ROUTER_MESSAGE_PREFIX, type TicketId } from "@eevee/protocol";
+import { clipText, routerInputText, type TicketId } from "@eevee/protocol";
 import { ROUTER_MESSAGE_ENTRY_KIND, type StoredWorker } from "./docs.ts";
 import { hasActiveRun, workerConversationId } from "./ticket-workers.ts";
-import { ASSIGNMENT_HEADING, INDEPENDENT_CHECK_NOTE } from "./worker-input.ts";
 
 export const DEFAULT_TRACE_TURNS = 6;
 export const MAX_TRACE_TURNS = 20;
@@ -102,21 +101,6 @@ function clipMultiline(text: string, limit: number): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   return clipText(normalized, limit);
-}
-
-function cleanRouterInput(raw: string): string {
-  let text = raw;
-  if (text.startsWith(ROUTER_MESSAGE_PREFIX)) {
-    text = text.slice(ROUTER_MESSAGE_PREFIX.length);
-  }
-  text = text.replace(/^<ticket title="[^"]*">\n[\s\S]*?\n<\/ticket>(?:\n+|$)/, "").trimStart();
-  if (text.startsWith(INDEPENDENT_CHECK_NOTE)) {
-    text = text.slice(INDEPENDENT_CHECK_NOTE.length).trimStart();
-  }
-  if (text.startsWith(ASSIGNMENT_HEADING)) {
-    text = text.slice(ASSIGNMENT_HEADING.length);
-  }
-  return text.trim();
 }
 
 function stringArg(args: JsonObject, key: string): string | undefined {
@@ -240,7 +224,7 @@ function buildTurns(entries: readonly EntryRecord[], active: boolean): TraceTurn
                 : undefined;
         if (!source) continue;
         const raw = contentText(message.content);
-        const cleaned = source === "Router" ? cleanRouterInput(raw) : raw.trim();
+        const cleaned = source === "Router" ? routerInputText(raw) : raw.trim();
         const fallback =
           !cleaned &&
           Array.isArray(message.content) &&
@@ -440,8 +424,8 @@ export async function workerTraceInTx(
   const actualStart = end - returned;
   const firstNo = turns[actualStart]?.index ?? 1;
   const lastNo = turns[end - 1]?.index ?? totalTurns;
-  const hasMore = actualStart > 0 || truncatedOlder;
-  const countLabel = truncatedOlder ? `${totalTurns}+` : `${totalTurns}`;
+  const hasMore = actualStart > 0;
+  const countLabel = truncatedOlder ? `the latest ${totalTurns}` : `${totalTurns}`;
   const rangeLabel =
     firstNo === lastNo
       ? `turn ${firstNo} of ${countLabel}`
@@ -456,8 +440,10 @@ export async function workerTraceInTx(
   if (hasMore) {
     sections.push(
       "",
-      `Earlier turns available: call worker(action="trace", workerId="${worker.id}", offset=${offset + returned}) to inspect older turns.`,
+      `Earlier turns: worker(action="trace", workerId="${worker.id}", offset=${offset + returned}).`,
     );
+  } else if (truncatedOlder) {
+    sections.push("", "Older turns are outside the trace window.");
   }
 
   return {

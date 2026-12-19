@@ -12,14 +12,13 @@ import {
 } from "@eevee/protocol";
 import { workerTextInTx } from "../router-tickets.ts";
 import { workerForId } from "../ticket-store.ts";
-import { MAX_TRACE_TURNS, workerTraceInTx } from "../worker-trace.ts";
+import { DEFAULT_TRACE_TURNS, MAX_TRACE_TURNS, workerTraceInTx } from "../worker-trace.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 const workerParameters = obj({
   action: StringEnum(["start", "send", "stop", "read", "trace"] as const, {
-    description:
-      "start a new Worker, read its status or progress, trace its recent execution turns (tools and errors), send guidance to a running Worker, or stop it.",
+    description: "start needs ticketId, title, and prompt; the others need workerId.",
   }),
   ticketId: opt({
     ...TicketId.schema,
@@ -30,36 +29,36 @@ const workerParameters = obj({
     str({
       minLength: 1,
       description:
-        "start: self-contained assignment, scope boundaries, and what counts as a useful result. Workers cannot see this chat or Today.",
+        "start: self-contained assignment with scope boundaries and what a useful result looks like. Workers can't see this chat or Today.",
     }),
   ),
   profile: opt(
-    str({ minLength: 1, description: "start: model profile from configured profiles." }),
+    str({ minLength: 1, description: "start: model profile ID (default: the Ticket's profile)." }),
   ),
   history: opt(
     StringEnum(WORKER_HISTORIES, {
       description:
-        'start: "ticket" (default) or "own" for an independent check without peers\' reports, transcripts, or progress. Workspace files are still shared.',
+        'start: "ticket" (default), or "own" for an independent check that hides peers\' reports, transcripts, and progress. Workspace files stay shared.',
     }),
   ),
   workerId: opt({
     ...WorkerId.schema,
-    description: "read, trace, send, or stop: Worker ID returned by start, e.g. w-42.",
+    description: "read, trace, send, or stop: Worker ID from start, e.g. w-42.",
   }),
   message: opt(
-    str({ minLength: 1, description: "send: guidance or answer for this running Worker." }),
+    str({ minLength: 1, description: "send: guidance or an answer for a running Worker." }),
   ),
   turns: opt(
     int({
       minimum: 1,
       maximum: MAX_TRACE_TURNS,
-      description: `trace: max recent turns to return (default 6, max ${MAX_TRACE_TURNS}).`,
+      description: `trace: number of recent turns (default ${DEFAULT_TRACE_TURNS}).`,
     }),
   ),
   offset: opt(
     int({
       minimum: 0,
-      description: "trace: skip this many newest turns to read earlier ones (default 0).",
+      description: "trace: newest turns to skip when paging back.",
     }),
   ),
 });
@@ -121,7 +120,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
       name: "worker",
       replay: "safe",
       description:
-        "Start a Worker on an existing Ticket, inspect its status or recent execution trace, send guidance, or stop it. Use trace to inspect what a running, failed, or finished Worker actually ran without waking it. Each Worker handles one assignment and submits one final report; start a new Worker for follow-up work.",
+        "Manage Workers on a Ticket. start assigns one piece of work; the Worker's final reply is its only report, so start a new Worker for follow-up. read shows status and progress. trace shows recent turns (inputs, tool calls, errors) without waking the Worker. send delivers guidance or an answer to a running Worker. stop ends it.",
       parameters: workerParameters,
       structuredOutputSchema: workerResult,
       execute: async (args, api, context) => {
@@ -142,7 +141,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
               context,
             );
             return toolResult(
-              `Started Worker ${sent.workerId} on ${sent.ticket.id}. Use workerId=${sent.workerId} to inspect, message or stop it.`,
+              `Started Worker ${sent.workerId} on ${sent.ticket.id}. Its report arrives as a notice; don't poll.`,
               { workerId: sent.workerId, ticketId: sent.ticket.id },
             );
           }

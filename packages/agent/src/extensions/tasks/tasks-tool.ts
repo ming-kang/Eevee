@@ -311,7 +311,8 @@ export function createTasksTool(manager: TaskManager) {
   return withToolPromptMeta(
     defineTool({
       name: TASKS_TOOL_NAME,
-      description: `Inspect or stop background shell tasks using the exact task-N ID from shell output or tasks list (prefixes or bare numbers do not match). list shows active and recent finished tasks; read returns bounded output (${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES} bytes, default ${TASK_READ_DEFAULT_BYTES}, tail mode, with sinceBytes/endByte paging or filter/contextLines); kill stops an active task.`,
+      description:
+        "Inspect or stop background shell tasks by exact task-N ID. list shows active and recent finished tasks; read returns bounded output (tail by default; page with sinceBytes/endByte or search with filter); kill stops an active task.",
       parameters: obj(
         {
           action: StringEnum(["list", "read", "kill"] as const, {
@@ -320,7 +321,7 @@ export function createTasksTool(manager: TaskManager) {
           taskId: opt({
             ...BackgroundTaskId.schema,
             description:
-              "Exact task-N ID from shell output or tasks list, e.g. task-138 (required for read and kill; prefixes and bare numbers do not match)",
+              "read or kill: exact task-N ID from shell output or tasks list, e.g. task-138. Prefixes and bare numbers don't match.",
           }),
           status: opt(
             StringEnum(["all", "active", "finished"] as const, {

@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { parseNoticeData, type WorkerId } from "@eevee/protocol";
-import { SPEC_CHANGED_NOTE } from "../src/worker-input.ts";
+import { parseNoticeData, SPEC_CHANGED_NOTE, type WorkerId } from "@eevee/protocol";
 import {
   compactTicketWorker,
   fauxResponses,
@@ -51,10 +50,7 @@ test("parallel report notice attributes outcome to the Worker and reports active
   const notice = notices[0] ?? "";
   assert.ok(notice.startsWith(`[Worker report: ${second.workerId} on ${id}]`), notice);
   assert.equal(notice.includes(`Ticket ${id} [review]`), false, notice);
-  assert.match(
-    notice,
-    new RegExp(`Ticket ${id} status: running \\(1 active Worker still running\\)`),
-  );
+  assert.match(notice, new RegExp(`1 other Worker still running on ${id}\\.`));
   release.resolve();
   await waitFor(() => isProjectQuiet(p), "quiet");
 });

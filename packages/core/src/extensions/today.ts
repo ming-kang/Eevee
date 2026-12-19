@@ -78,10 +78,11 @@ export const todayTool = withToolPromptMeta(
   defineTool({
     name: "today",
     description:
-      "Read, search, or update Today, the daily outline shared with the user. Change Today only when requested; a note is context, not permission to start work. Mention a Ticket with @t-1 to link it without starting work.",
+      "Read, search, or update Today, the daily outline shared with the user. Change it only when asked. Mention a Ticket with @t-1 to link it without starting work.",
     parameters: obj({
       action: StringEnum(["read", "search", "add", "edit", "remove"] as const, {
-        description: "read a day or subtree, search all days, add lines, edit, or remove one node.",
+        description:
+          "read a day or subtree, search all days, add lines, or edit or remove one node.",
       }),
       date,
       nodeId: opt(nodeId),
@@ -156,5 +157,5 @@ export const todayTool = withToolPromptMeta(
       }
     },
   }),
-  { promptSnippet: "Read, search, or edit Today on request" },
+  { promptSnippet: "Read, search, or edit the shared Today outline" },
 );

@@ -41,7 +41,7 @@ function reportBody(ticket: StoredTicket, result: TicketResult, batchSize: numbe
   const activeWorkers = ticket.workers.filter(hasActiveRun).length;
   const ticketState =
     activeWorkers > 0
-      ? `Ticket ${ticket.id} status: ${ticket.status} (${activeWorkers} active Worker${activeWorkers === 1 ? "" : "s"} still running).`
+      ? `${activeWorkers} other Worker${activeWorkers === 1 ? "" : "s"} still running on ${ticket.id}.`
       : "";
   const parts = [text + suffix, open, ticketState];
   if (progress !== undefined && !text.replace(/\s+/g, " ").includes(progress)) {

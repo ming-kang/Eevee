@@ -322,7 +322,7 @@ for (const native of [false, true]) {
           ),
         );
         assert.doesNotMatch(checkpoint, /Continue now/);
-        assert.match(users.at(-1) ?? "", /requirements or to-dos changed[\s\S]*Continue now$/);
+        assert.match(users.at(-1) ?? "", /Requirements or to-dos changed[\s\S]*Continue now$/);
         assert.equal(users.join("\n").split("Preserve legacy flags.").length, 2);
       }
       assert.equal((await project.tickets.results(ticketId)).results.length, 1);

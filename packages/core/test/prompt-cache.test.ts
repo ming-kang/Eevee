@@ -280,7 +280,9 @@ test("custom routerInstructions and workerInstructions append to core role guida
 
     const workerSys = (await systemEntries(workerConv))[0]?.model?.[0] as SystemMessage;
     assert.ok(workerSys.sections?.["worker-role"]?.includes("Custom Worker directive."));
-    assert.ok(workerSys.sections?.["worker-role"]?.includes("Leave the checklist to the Router."));
+    assert.ok(
+      workerSys.sections?.["worker-role"]?.includes("Report issues outside your assignment"),
+    );
     assert.equal(workerSys.sections?.instructions, undefined);
   } finally {
     await fixture.close();

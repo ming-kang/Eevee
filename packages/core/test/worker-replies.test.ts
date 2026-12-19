@@ -7,7 +7,7 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { Ticket, WorkerId } from "@eevee/protocol";
-import { SPEC_CHANGED_NOTE } from "../src/worker-input.ts";
+import { SPEC_CHANGED_NOTE } from "@eevee/protocol";
 import {
   fauxResponses,
   isProjectQuiet,

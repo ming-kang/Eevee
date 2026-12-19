@@ -3,9 +3,8 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import { parseNoticeData, type TicketId, TodoId } from "@eevee/protocol";
+import { parseNoticeData, SPEC_CHANGED_NOTE, type TicketId, TodoId } from "@eevee/protocol";
 import { routerOpening } from "../src/router-opening.ts";
-import { SPEC_CHANGED_NOTE } from "../src/worker-input.ts";
 import {
   fauxResponses,
   isProjectQuiet,

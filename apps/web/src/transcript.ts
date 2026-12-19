@@ -8,8 +8,8 @@ import {
   parseNoticeData,
   QuestionId,
   REPLY_RECOVERY_ENTRY_KIND,
-  ROUTER_MESSAGE_PREFIX,
   type RouterQuestion,
+  stripRouterInputFraming,
   type WorkerId,
 } from "@eevee/protocol";
 import { parseUserReferences, type UserReference } from "./message-references.ts";
@@ -344,10 +344,7 @@ function reduceMessagesSlice(
       finishGroup(false);
       turnStartedAt = at;
       lastActivityAt = at;
-      const guidance = text.startsWith(ROUTER_MESSAGE_PREFIX)
-        ? text.slice(ROUTER_MESSAGE_PREFIX.length)
-        : text;
-      const parsed = parseUserReferences(guidance);
+      const parsed = parseUserReferences(stripRouterInputFraming(text));
       if (parsed.text.trim() || parsed.references.length) {
         items.push({
           kind: "notice",

@@ -11,7 +11,7 @@ import { formatTicketBody, requireWorkerTicketInTx } from "../ticket-ops.ts";
 import { toolResult } from "./tool-result.ts";
 
 export const ticketSection = StringEnum(["title", "body", "todos", "progress"] as const, {
-  description: "read: one section only. Omit to refresh the full Ticket after requirements change.",
+  description: "read: one section only. Omit to read the full Ticket after it changes.",
 });
 export const sectionResults = [
   obj({ title: str() }),

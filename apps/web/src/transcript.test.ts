@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EntryModelMessagePayload } from "@eevee/protocol";
+import {
+  ASSIGNMENT_HEADING,
+  type EntryModelMessagePayload,
+  INDEPENDENT_CHECK_NOTE,
+  specChangedNote,
+} from "@eevee/protocol";
 import { projectA } from "./test-projects.ts";
 import {
   diffStats,
@@ -898,4 +903,25 @@ test("the Router opening displays the Ticket reference and only its actual instr
   assert.equal(item.from, "router");
   assert.equal(item.text, "Check buttons.");
   assert.deepEqual(item.references, [{ kind: "ticket", label: "Design" }]);
+});
+
+test("Worker transcripts hide assignment, independent-check and Ticket-update framing", () => {
+  const items = reduce([
+    e(
+      1,
+      [
+        u(
+          `[Router]\n<ticket title="Design">\nInternal brief\n</ticket>\n\n${INDEPENDENT_CHECK_NOTE}\n\n${ASSIGNMENT_HEADING}Check buttons.`,
+        ),
+      ],
+      "eevee.router-message",
+    ),
+    e(2, [u(`[Router]\n${specChangedNote(1, 2)}\n\nAlso check links.`)], "eevee.router-message"),
+  ]);
+  const notices = items.flatMap((item) => (item.kind === "notice" ? [item] : []));
+  assert.deepEqual(
+    notices.map((item) => item.text),
+    ["Check buttons.", "Also check links."],
+  );
+  assert.deepEqual(notices[0]?.references, [{ kind: "ticket", label: "Design" }]);
 });

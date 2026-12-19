@@ -56,13 +56,10 @@ import {
   workerInTx,
 } from "./ticket-store.ts";
 import { ticketContent, toTicket } from "./views.ts";
-import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
 
 type TicketHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
 };
-
-export { SPEC_CHANGED_NOTE };
 
 const escapeAttribute = (text: string) =>
   text

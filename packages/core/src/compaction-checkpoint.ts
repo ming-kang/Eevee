@@ -18,18 +18,13 @@ import {
   extractFileOps,
   runningTasksNote,
 } from "@eevee/agent";
-import { estimateTokens, parseFilePart, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
+import { estimateTokens, parseFilePart, routerInputText } from "@eevee/protocol";
 import { ROUTER_MESSAGE_ENTRY_KIND } from "./docs.ts";
 import { ROUTER_CONTINUITY_NOTE, routerOpening } from "./router-opening.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
 import { ticketForConversation } from "./ticket-store.ts";
 import { ticketContent } from "./views.ts";
-import {
-  ASSIGNMENT_HEADING,
-  formatWorkerInitialContext,
-  INDEPENDENT_CHECK_NOTE,
-  SPEC_CHANGED_NOTE,
-} from "./worker-input.ts";
+import { formatWorkerInitialContext } from "./worker-input.ts";
 
 const MAX_BLOCK_TOKENS = 4096;
 const MAX_MESSAGE_TOKENS = 1024;
@@ -46,29 +41,13 @@ function direction(entry: EntryRecord): string | undefined {
   if (!router && !UserEntry.is(entry)) return undefined;
   const message = entry.model?.[0];
   if (message?.role !== "user") return undefined;
-  let text =
+  const raw =
     typeof message.content === "string"
       ? message.content
       : message.content
           .flatMap((part) => (part.type === "text" && !parseFilePart(part.text) ? [part.text] : []))
           .join("\n");
-  if (router && text.startsWith(ROUTER_MESSAGE_PREFIX)) {
-    text = text.slice(ROUTER_MESSAGE_PREFIX.length);
-  }
-  if (text.startsWith(SPEC_CHANGED_NOTE)) {
-    text = text
-      .slice(SPEC_CHANGED_NOTE.length)
-      .replace(/^ \(spec v\d+ -> v\d+\)/, "")
-      .trimStart();
-  }
-  text = text.replace(/^<ticket title="[^"]*">\n[\s\S]*?\n<\/ticket>(?:\n+|$)/, "").trimStart();
-  if (text.startsWith(INDEPENDENT_CHECK_NOTE)) {
-    text = text.slice(INDEPENDENT_CHECK_NOTE.length).trimStart();
-  }
-  if (text.startsWith(ASSIGNMENT_HEADING)) {
-    text = text.slice(ASSIGNMENT_HEADING.length);
-  }
-  text = text.trim();
+  const text = routerInputText(raw);
   if (!text) return undefined;
   return `[${router ? "Router" : "User"}]\n${clip(text, MAX_MESSAGE_TOKENS)}`;
 }

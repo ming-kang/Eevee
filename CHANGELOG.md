@@ -42,6 +42,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - After context compaction, Workers retain their Ticket, recent instructions from the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks.
 - The Router remembers exchanges with you and Workers, including dispatches, questions, your answers and reports. The optional Dreamer organizes them by topic. Key decisions take priority over routine updates as details fade. Search shows the matching passage, and the Router can still read the original exchanges.
 - The Router refreshes history at the context limit or after a long pause with heavy tool output. At the default 400K limit, it targets 40K of history including recent messages, open Tickets, pending questions and running tasks.
+- Custom Router instructions, from the project or Settings, now add to Eevee's built-in Router guidance instead of replacing it. Remove any copied default guidance from your instructions.
+- The Router can inspect a Worker's recent turns, tool calls and errors without interrupting it, and checks why a Worker failed before replacing it.
 
 ### Removed
 - **Breaking:** Removed Inbox, its shortcut, dedicated review and failure forms, and the old Inbox API. Questions and answers stay in the Router conversation.

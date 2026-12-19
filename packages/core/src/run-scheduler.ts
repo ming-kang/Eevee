@@ -5,7 +5,7 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { type TicketId, WorkerId } from "@eevee/protocol";
+import { specChangedNote, type TicketId, WorkerId } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
 import {
   DATE_ANCHOR_ENTRY_KIND,
@@ -21,12 +21,7 @@ import { formatTicketBrief, WorkerReply, workerBriefInTx } from "./ticket-ops.ts
 import { activeTickets, recordTicketActivity, recordTicketRevision } from "./ticket-store.ts";
 import { hasActiveRun, syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
-import {
-  admitWorkerInputs,
-  formatWorkerInitialContext,
-  specChangedNote,
-  workerInput,
-} from "./worker-input.ts";
+import { admitWorkerInputs, formatWorkerInitialContext, workerInput } from "./worker-input.ts";
 import { finishWorkerRunInTx } from "./worker-report.ts";
 
 const WATCHED_KINDS = new Set([

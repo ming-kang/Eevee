@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { AssistantEntry } from "@earendil-works/pi-durable";
 import { WorkerId } from "@eevee/protocol";
 import { workerForId } from "../src/ticket-store.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import { workerTraceInTx } from "../src/worker-trace.ts";
 import {
   compactTicketWorker,
@@ -16,6 +18,7 @@ import {
   openTestProject,
   routerCreateTicket,
   routerSendTicket,
+  routerUpdateTicket,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -125,7 +128,7 @@ test("worker trace folds successful tools, preserves error snippets, strips tick
     "ticket brief should be stripped from Router input",
   );
   assert.match(older ?? "", /tool read\(does-not-exist\.txt\): error — .+/);
-  assert.ok(!older?.includes("Earlier turns available"), older);
+  assert.ok(!older?.includes("offset="), older);
 
   assert.ok(beyond?.includes("No turns at offset 10 (4 total turns)."), beyond);
 
@@ -220,6 +223,97 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
     return done.workers.find((w) => w.id === workerId)?.status === "review";
   }, "worker finished after reply");
   await waitFor(() => isProjectQuiet(f.project), "project quiet");
+});
+
+test("worker trace shows Router guidance without the Ticket update note", async (t) => {
+  let asked = false;
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.endsWith("Check the range.")) {
+        return fauxAssistantMessage([fauxToolCall("ask_router", { question: "Which range?" })], {
+          stopReason: "toolUse",
+        });
+      }
+      if (text.includes("Which range?")) {
+        asked = true;
+        return fauxAssistantMessage([fauxToolCall("end_turn", {})], { stopReason: "toolUse" });
+      }
+      return fauxAssistantMessage("Done.");
+    }),
+  });
+  t.after(() => f.close());
+  const ticket = await routerCreateTicket(f.project, { title: "Range", body: "Rows 1-10." });
+  const started = await routerSendTicket(
+    f.project,
+    ticket.id,
+    { kind: "start", title: "Checker" },
+    "Check the range.",
+  );
+  await waitFor(() => asked, "worker waiting");
+  await routerUpdateTicket(f.project, ticket.id, { body: "Rows 1-20." });
+  await routerSendTicket(
+    f.project,
+    ticket.id,
+    { kind: "send", workerId: started.workerId },
+    "Use rows 1-20.",
+  );
+  await waitFor(() => isProjectQuiet(f.project), "worker finished");
+
+  const owner = await workerForId(f.project.harness, started.workerId, BACKGROUND_CONTEXT);
+  assert.ok(owner);
+  const trace = await f.project.harness.commit(
+    (tx) => workerTraceInTx(tx, owner.ticket.id, owner.worker),
+    BACKGROUND_CONTEXT,
+  );
+  assert.match(trace.text, /- Router: Use rows 1-20\.$/m);
+  assert.doesNotMatch(trace.text, /Ticket updated/);
+});
+
+test("worker trace never offers an offset beyond its scan window", async (t) => {
+  const f = await openTestProject({
+    responses: fauxResponses(() => fauxAssistantMessage("Done.")),
+  });
+  t.after(() => f.close());
+  const ticket = await routerCreateTicket(f.project, { title: "Long run", body: "Body" });
+  const started = await routerSendTicket(
+    f.project,
+    ticket.id,
+    { kind: "start", title: "Long" },
+    "Run long.",
+  );
+  await waitFor(() => isProjectQuiet(f.project), "worker finished");
+  await f.project.harness.commit(async (tx) => {
+    for (let step = 1; step <= 2100; step++) {
+      await tx.appendEntry(AssistantEntry, workerConversationId(started.workerId), {
+        model: [fauxAssistantMessage(`step ${step}`)],
+      });
+    }
+  }, BACKGROUND_CONTEXT);
+
+  const owner = await workerForId(f.project.harness, started.workerId, BACKGROUND_CONTEXT);
+  assert.ok(owner);
+  const newest = await f.project.harness.commit(
+    (tx) => workerTraceInTx(tx, owner.ticket.id, owner.worker, { turns: 2 }),
+    BACKGROUND_CONTEXT,
+  );
+  assert.match(newest.text, /step 2100/);
+  assert.match(newest.text, /offset=2\b/);
+  assert.equal(newest.meta.hasMore, true);
+
+  const oldest = await f.project.harness.commit(
+    (tx) =>
+      workerTraceInTx(tx, owner.ticket.id, owner.worker, {
+        turns: 2,
+        offset: newest.meta.totalTurns - 2,
+      }),
+    BACKGROUND_CONTEXT,
+  );
+  assert.equal(oldest.meta.returned, 2);
+  assert.equal(oldest.meta.hasMore, false);
+  assert.doesNotMatch(oldest.text, /offset=/);
+  assert.match(oldest.text, /Older turns are outside the trace window\./);
 });
 
 test("worker trace surfaces failure details on a failed Worker and validates parameters", async (t) => {

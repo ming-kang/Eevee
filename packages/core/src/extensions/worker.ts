@@ -48,10 +48,10 @@ export function createWorkerExtension(deps: {
       name: "ticket",
       replay: "safe",
       description:
-        "Read your shared Ticket brief, post progress, or set an exceptional outcome for your final reply. Only the Router edits the checklist. Normally, finish by replying directly.",
+        "Read your Ticket, post progress, or set an exceptional outcome for your final reply. Only the Router edits the checklist.",
       parameters: obj({
         action: StringEnum(["read", "progress", "outcome"] as const, {
-          description: "read the Ticket, post progress, or set an exceptional outcome.",
+          description: "progress needs text; outcome needs value.",
         }),
         section: opt(ticketSection),
         text: opt(
@@ -62,7 +62,7 @@ export function createWorkerExtension(deps: {
         value: opt(
           StringEnum(["blocked", "done"] as const, {
             description:
-              'outcome: "blocked" if you cannot continue, or "done" to submit your report while leaving a background service running. Otherwise omit and reply normally.',
+              'outcome: "blocked" if you cannot continue (say what you need), or "done" to finish while a background service keeps running (say how to reach it). Otherwise just reply.',
           }),
         ),
       }),

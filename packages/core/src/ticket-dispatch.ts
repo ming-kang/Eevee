@@ -14,6 +14,7 @@ import {
   isClosedTicket,
   type SendTicketResponse,
   STEER_PREVIEW_CHARS,
+  specChangedNote,
   type TicketId,
   validateWithSchema,
   WorkerId,
@@ -43,7 +44,7 @@ import {
 } from "./ticket-store.ts";
 import { latestDispatch, requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { toTicket } from "./views.ts";
-import { specChangedNote, workerInput } from "./worker-input.ts";
+import { workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
 type TicketSendOptions = { readonly callId: string; readonly taskId: number };

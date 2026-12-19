@@ -20,27 +20,26 @@ import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts"
 
 const ticketId = {
   ...TicketId.schema,
-  description: "Ticket ID, e.g. t-1. Required for every action except list and create.",
+  description: "Ticket ID, e.g. t-1. Required except for list and create.",
 };
 const title = str({ minLength: 1, description: "create or edit: short Ticket title." });
 const revision = int({
   minimum: 1,
   description:
-    "Current Ticket revision from ticket read or report review. Required for accept, reopen, and replacing todos.",
+    "Current revision from ticket read or report review. Required for accept, reopen, and replacing todos.",
 });
 const delivery = {
   revision: opt(
     int({
       minimum: 1,
-      description:
-        "read: revision from an eevee:<ticket>/delivery/<revision> link to inspect that historical delivery.",
+      description: "read: delivery revision from an eevee:<ticket>/delivery/<revision> link.",
     }),
   ),
   item: opt(
     int({
       minimum: 1,
       description:
-        "read: 1-based item position from eevee:<ticket>/delivery/<revision>/item/<item> (requires revision).",
+        "read: 1-based item from an eevee:<ticket>/delivery/<revision>/item/<item> link.",
     }),
   ),
 };
@@ -49,7 +48,7 @@ const edits = {
   todos: opt(
     arr(TicketTodoInputSchema, {
       description:
-        "create or edit: initial or full replacement checklist. Replacing on edit requires expectedRevision without check/uncheck.",
+        "create or edit: the full checklist. On edit it replaces the list (needs expectedRevision, no check/uncheck); include an existing to-do's id to keep it.",
     }),
   ),
   profile: opt(
@@ -57,33 +56,34 @@ const edits = {
   ),
 };
 const checks = {
-  check: opt(arr(TodoId.schema, { description: "edit: mark these to-do IDs done, e.g. todo-1." })),
-  uncheck: opt(
-    arr(TodoId.schema, { description: "edit: mark these to-do IDs open, e.g. todo-1." }),
-  ),
+  check: opt(arr(TodoId.schema, { description: "edit: to-do IDs to mark done, e.g. todo-1." })),
+  uncheck: opt(arr(TodoId.schema, { description: "edit: to-do IDs to mark open." })),
 };
 const reportWorkers = arr(WorkerId.schema, {
   minItems: 1,
   maxItems: MAX_ACCEPTANCE_REPORTS,
   description:
-    "accept: Worker IDs whose approved reports support this Ticket's completion. Include a new delivery after reopening.",
+    "accept: Workers whose approved reports support completion. After reopening, include a new delivery.",
 });
 const evidence = {
-  artifacts: opt(ArtifactInputsSchema),
+  artifacts: opt({
+    ...ArtifactInputsSchema,
+    description:
+      "accept: optional items to open from the delivery, each a title with a workspace path (and line), an http(s) href, or a detail. A workerId must be in reportWorkers.",
+  }),
   conclusion: opt(
-    str({ maxLength: 500, description: "accept: optional brief outcome for the Board archive." }),
+    str({ maxLength: 500, description: "accept: optional one-line outcome for the Board." }),
   ),
   rechecked: opt(
     bool({
       description:
-        "accept: set true only after checking older approved evidence against current requirements.",
+        "accept: true only after checking older approved evidence against the current requirements.",
     }),
   ),
 };
 const parameters = obj({
   action: StringEnum(["list", "create", "read", "edit", "reopen", "accept", "stop"] as const, {
-    description:
-      "list, create, read (current Ticket or earlier delivery), edit, reopen a closed Ticket as draft, accept the whole Ticket, or stop all its Workers and services.",
+    description: "read with revision opens an earlier delivery.",
   }),
   ticketId: opt(ticketId),
   title: opt(title),
@@ -126,19 +126,17 @@ function describeTicketParameterError(args: Static<typeof parameters>): string {
     case "list":
       return "list takes no parameters other than action.";
     case "create":
-      return !args.title
-        ? "title is required to create a Ticket."
-        : "Invalid or mixed fields for ticket create. Supply title and optional body, todos, or profile only.";
+      return args.title
+        ? "Invalid or mixed fields for ticket create. Supply title and optional body, todos, or profile only."
+        : "title is required to create a Ticket.";
     case "read":
-      if (!args.ticketId)
-        return "read requires ticketId (e.g. t-1), with optional revision and 1-based item for an earlier delivery.";
-      if (args.item !== undefined && (!Number.isInteger(args.item) || args.item < 1))
-        return "item expected >= 1 alongside revision.";
-      return "Invalid or mixed fields for ticket read. Supply ticketId with optional revision and item (>= 1) only.";
+      return args.ticketId
+        ? "Invalid or mixed fields for ticket read. Supply ticketId with optional revision and item only."
+        : "read requires ticketId (e.g. t-1), with optional revision and item for an earlier delivery.";
     case "edit":
-      return !args.ticketId
-        ? "edit requires ticketId (e.g. t-1) and at least one field to change. Use create to start a new Ticket."
-        : "Invalid or mixed fields for ticket edit. Supply ticketId with title, body, todos, profile, check, uncheck, or expectedRevision only.";
+      return args.ticketId
+        ? "Invalid or mixed fields for ticket edit. Supply ticketId with title, body, todos, profile, check, uncheck, or expectedRevision only."
+        : "edit requires ticketId (e.g. t-1) and at least one field to change. Use create to start a new Ticket.";
     case "reopen":
       if (args.revision !== undefined && args.expectedRevision === undefined)
         return "revision selects an earlier delivery for read. Use expectedRevision (from ticket read) with ticketId to reopen.";
@@ -152,9 +150,9 @@ function describeTicketParameterError(args: Static<typeof parameters>): string {
         ? "To accept a Ticket, provide ticketId, expectedRevision (from ticket read or report review), and non-empty reportWorkers."
         : "Invalid or mixed fields for ticket accept. Supply ticketId, expectedRevision, reportWorkers, and optional artifacts, conclusion, or rechecked only.";
     case "stop":
-      return !args.ticketId
-        ? "stop requires ticketId (e.g. t-1)."
-        : "Invalid or mixed fields for ticket stop. Supply only ticketId.";
+      return args.ticketId
+        ? "Invalid or mixed fields for ticket stop. Supply only ticketId."
+        : "stop requires ticketId (e.g. t-1).";
   }
 }
 
@@ -163,13 +161,11 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
     defineTool({
       name: "ticket",
       description:
-        "Create or update a Ticket for a verifiable outcome. Create a draft before starting Workers, keep shared requirements in the body and checklist, and reopen closed Tickets before resuming work. Accept only after verifying current requirements against approved reports; stop ends all Workers and services on the Ticket.",
+        "Manage Tickets. A Ticket holds the shared requirements (body and checklist) for one verifiable outcome. Create one before starting Workers, and reopen a closed one before resuming work. accept closes it on approved reports that cover the current requirements. stop ends all its Workers and services; use it only when the user asks.",
       parameters,
       structuredOutputSchema: union([receipt, obj({ tickets: arr(receipt) })]),
       execute: async (args, api, context) => {
         try {
-          if (args.action === "create" && !args.title)
-            return toolErrorResult("title is required to create a Ticket.");
           const parsed = validateWithSchema(inputSchema, args);
           if (!parsed.ok) return toolErrorResult(describeTicketParameterError(args));
           const input = parsed.value;
@@ -280,6 +276,6 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
         }
       },
     }),
-    { promptSnippet: "Create, read, update, reopen, accept, or stop Tickets" },
+    { promptSnippet: "Create, read, edit, reopen, accept, or stop Tickets" },
   );
 }
