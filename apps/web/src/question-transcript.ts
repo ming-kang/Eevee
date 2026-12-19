@@ -12,6 +12,16 @@ type QuestionIndex = ReadonlyMap<QuestionId, RouterQuestion>;
 
 export const questionKey = (id: QuestionId) => `question:${id}`;
 
+export function questionReminders(
+  questions: readonly RouterQuestion[],
+  visible: ReadonlySet<QuestionId>,
+  total?: number,
+) {
+  const active = questions.filter((item) => item.status === "pending");
+  const pending = active.filter((item) => !visible.has(item.id));
+  return { pending, count: pending.length + Math.max(0, (total ?? active.length) - active.length) };
+}
+
 function questionText(item: RouterQuestion) {
   return item.items
     .map(({ question }, index) => [question, item.answers?.[index]].filter(Boolean).join("\n"))
@@ -139,9 +149,9 @@ export function missingQuestion(
   questions: QuestionIndex,
   seen: ReadonlySet<QuestionId>,
   id?: QuestionId,
-  canLoadEarlier = false,
+  locating = false,
 ) {
-  if (canLoadEarlier) return undefined;
+  if (locating) return undefined;
   const item = id && !seen.has(id) ? questions.get(id) : undefined;
   return item && row(item);
 }

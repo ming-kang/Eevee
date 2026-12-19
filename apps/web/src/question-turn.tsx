@@ -1,18 +1,21 @@
 import type { ProjectId, QuestionId, RouterQuestion } from "@eevee/protocol";
 import { Check, ChevronRight, Minus } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { plainText } from "./markdown-text.ts";
 import type { QuestionLoadState } from "./project-events.tsx";
 import { QuestionDecision } from "./question-decision.tsx";
 import { clearQuestionDraft } from "./question-draft.ts";
-import {
-  missingQuestion,
-  questionKey,
-  questionRows,
-  questionsNeedingDetails,
-} from "./question-transcript.ts";
+import { missingQuestion, questionRows, questionsNeedingDetails } from "./question-transcript.ts";
 import {
   type QuestionRow,
   silenceBackgroundCoordination,
@@ -23,14 +26,23 @@ import {
 import type { TranscriptTarget } from "./transcript-targets.ts";
 import { ErrorLine } from "./ui.tsx";
 
-export function useQuestionRows(
-  rows: { prefix: readonly TranscriptItem[]; tail: readonly TranscriptItem[] },
-  questions?: readonly RouterQuestion[],
-  selected?: { id: QuestionId },
-  chat = false,
-  canLoadEarlier = false,
-  ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void,
-) {
+export function useQuestionRows({
+  rows,
+  questions,
+  selected,
+  chat,
+  canLoadEarlier,
+  locating,
+  ensureQuestion,
+}: {
+  rows: { prefix: readonly TranscriptItem[]; tail: readonly TranscriptItem[] };
+  questions?: readonly RouterQuestion[];
+  selected?: QuestionId;
+  chat: boolean;
+  canLoadEarlier: boolean;
+  locating: boolean;
+  ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
+}) {
   const index = useMemo(() => new Map(questions?.map((item) => [item.id, item])), [questions]);
   const neededIds = useMemo(
     () =>
@@ -38,10 +50,10 @@ export function useQuestionRows(
         ? questionsNeedingDetails(
             rows.tail.length ? [...rows.prefix, ...rows.tail] : rows.prefix,
             index,
-            selected?.id,
+            selected,
           )
         : [],
-    [ensureQuestion, rows.prefix, rows.tail, index, selected?.id],
+    [ensureQuestion, rows.prefix, rows.tail, index, selected],
   );
   useEffect(() => {
     if (!ensureQuestion || !neededIds.length) return;
@@ -55,34 +67,26 @@ export function useQuestionRows(
     () => questionRows(rows.tail, index, prefix.seen, chat),
     [rows.tail, index, prefix.seen, chat],
   );
-  const questionFound = Boolean(selected && tail.seen.has(selected.id));
-  const questionNeedsEarlier = Boolean(
-    selected && !questionFound && canLoadEarlier && index.has(selected.id),
-  );
   const withFallback = useMemo(() => {
-    const fallback = missingQuestion(index, tail.seen, selected?.id, canLoadEarlier);
+    const fallback = missingQuestion(index, tail.seen, selected, locating);
     return fallback ? [fallback, ...prefix.rows] : prefix.rows;
-  }, [index, prefix.rows, tail.seen, selected?.id, canLoadEarlier]);
+  }, [index, prefix.rows, tail.seen, selected, locating]);
   const initialOrigin: TurnOrigin | undefined = canLoadEarlier ? "unknown" : undefined;
-  const visible = useMemo(() => {
-    if (!chat) return { prefix: withFallback, tail: tail.rows };
-    const tailOrigin = turnOriginAfter(withFallback) ?? initialOrigin;
-    return {
-      prefix: silenceBackgroundCoordination(withFallback, initialOrigin),
-      tail: silenceBackgroundCoordination(tail.rows, tailOrigin),
-    };
-  }, [chat, withFallback, tail.rows, initialOrigin]);
-  const focus = useMemo(
-    () => (selected && !questionNeedsEarlier ? { key: questionKey(selected.id) } : undefined),
-    [selected, questionNeedsEarlier],
+  const settled = useMemo(
+    () => ({
+      rows: chat ? silenceBackgroundCoordination(withFallback, initialOrigin) : withFallback,
+      origin: turnOriginAfter(withFallback) ?? initialOrigin,
+    }),
+    [chat, withFallback, initialOrigin],
   );
-  const origin = turnOriginAfter(rows.tail) ?? turnOriginAfter(rows.prefix);
+  const visibleTail = useMemo(
+    () => (chat ? silenceBackgroundCoordination(tail.rows, settled.origin) : tail.rows),
+    [chat, tail.rows, settled.origin],
+  );
   return {
-    prefix: visible.prefix,
-    tail: visible.tail,
-    focus,
-    questionNeedsEarlier,
-    background: chat && origin === "background",
+    prefix: settled.rows,
+    tail: visibleTail,
+    background: chat && (turnOriginAfter(rows.tail) ?? settled.origin) === "background",
   };
 }
 
@@ -191,6 +195,10 @@ function QuestionReplyNotice({
   );
 }
 
+export const QuestionVisibility = createContext<
+  ((id: QuestionId, visible: boolean) => void) | undefined
+>(undefined);
+
 export const QuestionTurn = memo(function QuestionTurn({
   projectId,
   row,
@@ -209,11 +217,30 @@ export const QuestionTurn = memo(function QuestionTurn({
   onRetry?: () => void;
 }) {
   const { item } = row;
+  const ref = useRef<HTMLDivElement>(null);
+  const visibility = useContext(QuestionVisibility);
+  useEffect(() => {
+    const node = ref.current;
+    const root = node?.closest(".transcript");
+    if (!node || !root || !visibility || item.status !== "pending") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry) visibility(item.id, entry.isIntersecting);
+      },
+      { root, rootMargin: "-20px 0px" },
+    );
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      visibility(item.id, false);
+    };
+  }, [item.id, item.status, visibility]);
   useEffect(() => {
     if (item.status !== "pending") clearQuestionDraft(projectId, item.id);
   }, [projectId, item.id, item.status]);
   return (
     <div
+      ref={ref}
       className="question-turn"
       data-transcript-key={row.key}
       data-flash={flashing || undefined}

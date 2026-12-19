@@ -62,6 +62,7 @@ import {
   type ProjectUsageResponse,
   type PutProjectMemoryRequest,
   type QuestionId,
+  type QuestionLocation,
   type ReadTaskResponse,
   type ResolveProjectFileQuery,
   ResolveProjectFileQuerySchema,
@@ -240,6 +241,7 @@ export type ProjectsHandle = {
   killTask(projectId: ProjectId, owner: TaskOwner, taskId: BackgroundTaskId): Promise<TaskResponse>;
 
   getQuestion(projectId: ProjectId, questionId: QuestionId): Promise<RouterQuestionResponse>;
+  locateQuestion(projectId: ProjectId, questionId: QuestionId): Promise<QuestionLocation>;
   answerQuestion(
     projectId: ProjectId,
     questionId: QuestionId,
@@ -696,6 +698,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({
         item: await handle.questions.get(questionId, BACKGROUND_CONTEXT),
       })),
+
+    locateQuestion: (projectId, questionId) =>
+      inProject(deps, projectId, (handle) =>
+        handle.questions.locate(questionId, BACKGROUND_CONTEXT),
+      ),
 
     answerQuestion: (projectId, questionId, input) =>
       inProject(deps, projectId, async (handle) => ({

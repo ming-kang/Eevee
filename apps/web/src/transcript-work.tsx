@@ -10,6 +10,7 @@ import {
   type ThoughtStep,
   type ToolStep,
   toolAction,
+  toolAnchor,
   toolDiff,
   toolInProgress,
   toolSummary,
@@ -276,6 +277,7 @@ const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; ma
     <article
       className="worked-step"
       data-transcript-key={step.key}
+      data-reading-key={toolAnchor(step)}
       data-match={reveal || undefined}
       data-running={RUNNING_STATUSES.has(step.status) || undefined}
       data-open={open || undefined}
@@ -333,11 +335,13 @@ export const WorkedGroup = memo(function WorkedGroup({
   item,
   foldKey,
   matchKey,
+  flashing,
   onExpand,
 }: {
   item: Worked;
   foldKey: string;
   matchKey?: string;
+  flashing: boolean;
   onExpand: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -380,6 +384,9 @@ export const WorkedGroup = memo(function WorkedGroup({
     <section
       ref={shineRef}
       className="worked"
+      tabIndex={-1}
+      data-reading-key={toolAnchor(item.steps.find((step) => step.kind !== "thought"))}
+      data-flash={flashing || undefined}
       data-transcript-key={item.key}
       data-match={matchKey === item.key || undefined}
     >

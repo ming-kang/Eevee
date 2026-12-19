@@ -9,6 +9,12 @@ import {
   writeStorage,
 } from "./storage.ts";
 import { projectA, projectB } from "./test-projects.ts";
+import {
+  clearProjectPositions,
+  positionKey,
+  readPosition,
+  savePosition,
+} from "./transcript-position.ts";
 import { clearProjectDrafts, getDraftStore } from "./use-draft.ts";
 import {
   clearProjectWorkedFolds,
@@ -76,6 +82,39 @@ test("removeStoragePrefix clears only keys matching the prefix", () => {
   };
   assert.equal(removeStoragePrefix("eevee:draft:worker:harbor:", storage), true);
   assert.deepEqual([...entries.keys()], ["eevee:draft:worker:other:w1"]);
+});
+
+test("reading anchors keep only a stable row and offset per project and conversation", () => {
+  const entries = new Map<string, string>();
+  const localStorage = {
+    get length() {
+      return entries.size;
+    },
+    key: (i: number) => [...entries.keys()][i] ?? null,
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => entries.set(key, value),
+    removeItem: (key: string) => entries.delete(key),
+  };
+  withWindow({ localStorage }, () => {
+    const router = positionKey(projectA, 1);
+    const worker = positionKey(projectA, 14);
+    const other = positionKey(projectB, 1);
+    for (const key of ["streaming", "gap:13:20", "-1:0", "question:not-an-id"]) {
+      localStorage.setItem(router, JSON.stringify({ key, offset: 2 }));
+      assert.equal(readPosition(router), undefined);
+    }
+    const anchor = { key: "110:2", offset: -3.5 };
+    savePosition(router, anchor);
+    savePosition(worker, { key: "41:0", offset: 12 });
+    savePosition(other, { key: "question:q-4", offset: 9 });
+    assert.deepEqual(readPosition(router), anchor);
+    savePosition(router);
+    assert.equal(readPosition(router), undefined);
+    assert.equal(readPosition(worker)?.key, "41:0");
+    clearProjectPositions(projectA);
+    assert.equal(readPosition(worker), undefined);
+    assert.equal(readPosition(other)?.key, "question:q-4");
+  });
 });
 
 test("rememberFold bounds folds by recency, including closed choices", () => {

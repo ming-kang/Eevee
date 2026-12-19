@@ -833,6 +833,9 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("GET", "/projects/:projectId/questions/:questionId", async ({ res, params }) => {
       sendJson(res, 200, await projects.getQuestion(params.projectId, params.questionId));
     }),
+    route("GET", "/projects/:projectId/questions/:questionId/location", async ({ res, params }) => {
+      sendJson(res, 200, await projects.locateQuestion(params.projectId, params.questionId));
+    }),
     route(
       "POST",
       "/projects/:projectId/questions/:questionId/answer",

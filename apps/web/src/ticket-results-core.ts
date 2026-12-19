@@ -31,7 +31,7 @@ export function reportRecordView(
   return {
     conversation: { id: conversationId },
     docs: {},
-    entries: entries.toReversed(),
+    entries: (nextCursor ? entries.slice(0, -1) : entries).toReversed(),
     before: nextCursor ? entries.at(-1)?.id : undefined,
   };
 }

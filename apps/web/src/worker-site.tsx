@@ -6,6 +6,7 @@ import {
   type TicketWorker,
   WorkerId,
 } from "@eevee/protocol";
+import type { ListEntriesOptions } from "@eevee/protocol/client";
 import { ArrowLeft, Ellipsis, Square } from "lucide-react";
 import {
   type ReactNode,
@@ -80,30 +81,21 @@ function Execution({
   const live = useConversation(connect, !inactive && !record);
   const taskList = useTaskList({ projectId, owner, enabled: !inactive && !record });
   const entries = useCallback(
-    (maxEntryId: number, signal?: AbortSignal) =>
-      api.listWorkerEntries(projectId, ticketId, workerId, {
-        maxEntryId,
-        order: "descending",
-        limit: 60,
-        signal,
-      }),
+    (options: ListEntriesOptions) => api.listWorkerEntries(projectId, ticketId, workerId, options),
     [projectId, ticketId, workerId],
   );
   const readRecord = useCallback(
     async (signal: AbortSignal) =>
-      record && reportRecordView(record, await entries(record.entryId, signal)),
+      record &&
+      reportRecordView(
+        record,
+        await entries({ maxEntryId: record.entryId, order: "descending", limit: 61, signal }),
+      ),
     [record, entries],
   );
   const saved = useQuery(readRecord, attempt, !!record);
   const view = record ? saved.data : live.view;
   const error = record ? saved.error : live.error;
-  const loadEarlier = useCallback(
-    async (before: number) => {
-      const page = await entries(before - 1);
-      return { entries: page.entries.toReversed(), more: !!page.nextCursor };
-    },
-    [entries],
-  );
   useEffect(() => {
     setTask(panel.kind === "task" ? panel : undefined);
   }, [panel]);
@@ -134,14 +126,16 @@ function Execution({
         </p>
       ) : (
         <Transcript
+          key={view?.conversation.id}
           projectId={projectId}
+          remember={!record}
           ticketId={ticketId}
           messageFocus={messageFocus}
           view={view}
           hidden={inactive}
           quote={quote}
           empty={t("No run messages yet.")}
-          loadEarlier={loadEarlier}
+          readEntries={entries}
           onOpenTask={record ? undefined : (taskId) => setTask({ taskId })}
         />
       )}
@@ -295,7 +289,7 @@ export function TicketSession(props: SessionProps) {
       {worker ? (
         <PanelBoundary resetKeys={[worker.id, record]}>
           <Execution
-            key={`${projectId}:${worker.id}:${record}`}
+            key={`${projectId}:${worker.id}:${panel.kind === "record" ? panel.entryId : "live"}`}
             projectId={projectId}
             ticket={ticket}
             panel={panel}

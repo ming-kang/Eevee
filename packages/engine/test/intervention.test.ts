@@ -339,6 +339,22 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
         const state = await client.getProjectState(projectId);
         return state.questions.some((item) => item.id === "q-1" && item.status === "pending");
       }, "question q-1 to be recorded");
+      await waitFor(async () => {
+        const { entryId } = await client.locateQuestion(projectId, questionId);
+        if (!entryId) return false;
+        const { entries } = await client.listRouterEntries(projectId, {
+          minEntryId: entryId,
+          maxEntryId: entryId,
+        });
+        return (
+          entries[0]?.model?.some((m) => m.role === "toolResult" && m.toolName === "ask_user") ??
+          false
+        );
+      }, "question to point to its committed ask_user result");
+      await assert.rejects(
+        client.locateQuestion(projectId, QuestionId.from(99)),
+        (err: unknown) => err instanceof EeveeApiError && err.status === 404,
+      );
 
       await assert.rejects(
         client.answerQuestion(projectId, questionId, { answers: ["only-one"] }),

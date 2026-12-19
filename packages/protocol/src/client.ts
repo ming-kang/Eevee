@@ -17,7 +17,7 @@ import {
   ProjectMcpStateResponseSchema,
 } from "./schemas/mcp.ts";
 
-export type { ConversationStreamEvent } from "./client/conversation-stream.ts";
+export type { ConversationStreamEvent, ListEntriesOptions } from "./client/conversation-stream.ts";
 export type { ProjectEventsStreamEvent, ProjectSummariesStreamEvent } from "./client/projects.ts";
 export type { LoginStreamEvent } from "./client/providers.ts";
 export type { TaskOwner, TaskStreamEvent } from "./client/tasks.ts";

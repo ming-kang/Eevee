@@ -40,6 +40,7 @@ import type {
   ProjectState,
   ProjectTaskItem,
   QuestionId,
+  QuestionLocation,
   RestoreRouterInputsResponse,
   RouterQuestion,
   SendRouterMessageResponse,
@@ -69,6 +70,7 @@ import type { MemoryIndex } from "./memory/records.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
 import { readProjectHistory } from "./project-history.ts";
 import { ProjectRuntime } from "./project-runtime.ts";
+import { locateQuestion } from "./question-location.ts";
 import {
   answerRouterQuestion,
   type CreateRouterQuestionInput,
@@ -246,6 +248,7 @@ type ProjectTasksHandle = {
 
 type ProjectQuestionsHandle = {
   get(id: QuestionId, context?: Context): Promise<RouterQuestion>;
+  locate(id: QuestionId, context?: Context): Promise<QuestionLocation>;
   list(context?: Context): Promise<RouterQuestion[]>;
   create(input: CreateRouterQuestionInput, context?: Context): Promise<RouterQuestion>;
   answer(
@@ -385,6 +388,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       if (!question) throw new ProjectError("question_not_found", `Unknown question ${id}`);
       return question;
     },
+    locate: (id, context = BACKGROUND_CONTEXT) => locateQuestion(harness, root, id, context),
     list: (context = BACKGROUND_CONTEXT) => readRouterQuestions(harness, context),
     create: (input, context = BACKGROUND_CONTEXT) => createRouterQuestion(harness, input, context),
     answer: (questionId, input, context = BACKGROUND_CONTEXT) =>

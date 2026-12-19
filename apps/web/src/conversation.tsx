@@ -1,7 +1,6 @@
 import {
   type BackgroundTaskId,
   type ConversationViewPayload,
-  type EntryRecordPayload,
   type ProjectId,
   parseConversationView,
   type QuestionId,
@@ -9,31 +8,37 @@ import {
   type TicketId,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
-import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Reply, Search, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowRight,
+  ChevronsUpDown,
+  ChevronUp,
+  LoaderCircle,
+  Reply,
+  X,
+} from "lucide-react";
 import {
   memo,
   type ReactNode,
   type Ref,
   useCallback,
   useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { SentAnnotations } from "./annotations.tsx";
-import { useAction, useStream } from "./api.ts";
+import { useStream } from "./api.ts";
 import {
   AttachmentPreview,
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
-import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
 import type { QuestionLoadState } from "./project-events.tsx";
+import { questionKey } from "./question-transcript.ts";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
 import {
   type MessageFocus,
@@ -50,7 +55,6 @@ import {
   latestRouterRetryKey,
   type Prose,
   readableCount,
-  reduceSettledTranscript,
   splitLiveTranscript,
   type TranscriptItem,
   userReferenceKey,
@@ -63,7 +67,16 @@ import {
   TypingDots,
   useTranscriptTps,
 } from "./transcript-awareness.tsx";
-import { buildQuotedTargets, findMatches, type TranscriptTarget } from "./transcript-targets.ts";
+import { useTranscriptFind } from "./transcript-find.tsx";
+import { entryIdFromKey, type ReadEntries, reduceWindows } from "./transcript-history.ts";
+import {
+  positionKey,
+  questionIdFromKey,
+  readPosition,
+  savePosition,
+  type TranscriptFocus,
+} from "./transcript-position.ts";
+import { buildQuotedTargets, focusRowKey, type TranscriptTarget } from "./transcript-targets.ts";
 import { useTranscriptViewport } from "./transcript-viewport.ts";
 import {
   AssistantChatMeta,
@@ -72,7 +85,8 @@ import {
   WorkedGroup,
 } from "./transcript-work.tsx";
 import { TurnRail } from "./turn-rail.tsx";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { Empty } from "./ui.tsx";
+import { useEarlierMessages, useTranscriptHistory } from "./use-transcript-history.ts";
 
 type Connection = (signal: AbortSignal) => AsyncIterable<ConversationStreamEvent>;
 export function useConversation(connect: Connection, enabled = true) {
@@ -137,11 +151,6 @@ export function useConversation(connect: Connection, enabled = true) {
   return { view, error: failed || error };
 }
 
-function entryIdFromKey(key: string): number | undefined {
-  const id = Number(key.split(":")[0]);
-  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
-}
-
 const Message = memo(function Message({
   item,
   mode,
@@ -152,7 +161,8 @@ const Message = memo(function Message({
   quoteTarget,
   onJumpQuote,
   onOpenTask,
-  quote,
+  quote: onQuote,
+  source,
   openQuoteAnchor,
   speed,
   retry,
@@ -167,12 +177,14 @@ const Message = memo(function Message({
   onJumpQuote?: (target: TranscriptTarget) => void;
   onOpenTask?: (taskId: BackgroundTaskId) => void;
   quote?: Quote;
+  source: (key: string) => MessageFocus | undefined;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
   retry?: RetryAction;
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
+  const quote = onQuote && ((text: string) => onQuote(text, source(item.key)));
   const chat = mode === "chat";
   const time = chat ? formatMessageTime(item.at) : "";
   const sender = item.from && (
@@ -356,6 +368,46 @@ const Message = memo(function Message({
   );
 });
 
+function HistoryButton({
+  gap = false,
+  pending,
+  disabled,
+  error,
+  onClick,
+}: {
+  gap?: boolean;
+  pending: boolean;
+  disabled: boolean;
+  error?: string;
+  onClick: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      className="history-button"
+      type="button"
+      disabled={disabled}
+      aria-busy={pending || undefined}
+      title={error}
+      data-error={!!error || undefined}
+      onClick={onClick}
+    >
+      {pending ? (
+        <LoaderCircle className="animate-spin" />
+      ) : gap ? (
+        <ChevronsUpDown />
+      ) : (
+        <ChevronUp />
+      )}
+      {pending
+        ? t("Loading…")
+        : error
+          ? t("Couldn’t load messages. Retry")
+          : t(gap ? "Load messages in between" : "Earlier messages")}
+    </button>
+  );
+}
+
 const extractLeadingQuote = (text: string) => splitLeadingQuote(text).quote;
 
 const TranscriptRows = memo(function TranscriptRows({
@@ -396,7 +448,8 @@ type RetryAction = { run: () => void; busy: boolean };
 export const Transcript = memo(function Transcript({
   view,
   projectId,
-  loadEarlier,
+  readEntries,
+  remember = true,
   empty,
   hidden = false,
   mode = "log",
@@ -415,7 +468,8 @@ export const Transcript = memo(function Transcript({
 }: {
   view?: ConversationViewPayload;
   projectId: ProjectId;
-  loadEarlier: (before: number) => Promise<{ entries: EntryRecordPayload[]; more: boolean }>;
+  readEntries: ReadEntries;
+  remember?: boolean;
   empty?: ReactNode;
   hidden?: boolean;
   mode?: "chat" | "log";
@@ -433,17 +487,24 @@ export const Transcript = memo(function Transcript({
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
-  const [older, setOlder] = useState<EntryRecordPayload[]>([]);
-  const [exhausted, setExhausted] = useState(false);
-  const [wanted, setWanted] = useState(1);
-  const loading = useRef(false);
-  const frame = useRef<HTMLDivElement>(null);
-  const [findOpen, setFindOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [index, setIndex] = useState(0);
-  const findInput = useRef<HTMLInputElement>(null);
-  const previousFocus = useRef<HTMLElement | null>(null);
-  const history = useAction();
+  const conversationId = view?.conversation.id;
+  const storageKey =
+    remember && conversationId ? positionKey(projectId, conversationId) : undefined;
+  const [bookmark] = useState(() => (storageKey ? readPosition(storageKey) : undefined));
+  const destination = useMemo<TranscriptFocus | undefined>(() => {
+    if (!conversationId) return;
+    if (messageFocus) return messageFocus;
+    if (questionFocus) return { key: questionKey(questionFocus.id), conversationId };
+    if (bookmark) return { ...bookmark, conversationId };
+    return;
+  }, [conversationId, messageFocus, questionFocus, bookmark]);
+  const [dismissed, dismiss] = useState<TranscriptFocus>();
+  const target = destination === dismissed ? undefined : destination;
+  const selected =
+    target && target.conversationId === conversationId && !ticketId
+      ? questionIdFromKey(target.key)
+      : undefined;
+  const history = useTranscriptHistory(projectId, view, readEntries, hidden, target);
   const live = useMemo(() => view && parseConversationView(view).live, [view]);
   const { speed, settled } = useTranscriptTps(view, live);
   const failure =
@@ -451,117 +512,79 @@ export const Transcript = memo(function Transcript({
       ? undefined
       : live?.runFailure;
   const failureDetail = failure?.detail ?? live?.retryError;
-  const viewEntries = view?.entries;
-  const entries = useMemo(() => {
-    const current = viewEntries ?? [];
-    if (!older.length) return current;
-    const seen = new Set(current.map((entry) => entry.id));
-    return [...older.filter((entry) => !seen.has(entry.id)), ...current];
-  }, [viewEntries, older]);
-  const settledTranscript = useMemo(() => reduceSettledTranscript(entries), [entries]);
+  const { windows, canLoadEarlier, request, failure: loadError, load } = history;
+  const { past, current } = useMemo(() => reduceWindows(windows), [windows]);
   const retryKey = useMemo(
-    () => (retryTurn && live ? latestRouterRetryKey(settledTranscript, live) : undefined),
-    [retryTurn, settledTranscript, live],
+    () => (retryTurn && live ? latestRouterRetryKey(current, live) : undefined),
+    [retryTurn, current, live],
   );
   const chat = mode === "chat";
-  const before = older[0]?.id ?? view?.entries[0]?.id;
-  const canLoadEarlier = !!view?.before && !!before && !exhausted;
-  const rawRows = useMemo(
-    () => splitLiveTranscript(settledTranscript, live),
-    [settledTranscript, live],
+  const rows = useMemo(() => splitLiveTranscript(current, live), [current, live]);
+  const settledRows = useMemo(
+    () => (past.length ? past.concat(rows.prefix) : rows.prefix),
+    [past, rows.prefix],
   );
-  const { prefix, tail, focus, questionNeedsEarlier, background } = useQuestionRows(
-    rawRows,
+  const { prefix, tail, background } = useQuestionRows({
+    rows: { prefix: settledRows, tail: rows.tail },
     questions,
-    questionFocus,
+    selected,
     chat,
-    canLoadEarlier && !history.error,
-    hidden ? undefined : ensureQuestion,
+    canLoadEarlier,
+    locating: !history.resolved,
+    ensureQuestion: hidden ? undefined : ensureQuestion,
+  });
+  const navigationRows = useMemo(
+    () => (tail.some((item) => item.kind === "user") ? prefix.concat(tail) : prefix),
+    [prefix, tail],
   );
-  const quoteHistory = tail.some((item) => item.kind === "user") ? prefix.concat(tail) : prefix;
   const quoteTargets = useMemo(
-    () => (mode === "chat" ? buildQuotedTargets(quoteHistory, extractLeadingQuote) : undefined),
-    [mode, quoteHistory],
+    () => (mode === "chat" ? buildQuotedTargets(navigationRows, extractLeadingQuote) : undefined),
+    [mode, navigationRows],
   );
-  const prefixMatches = useMemo(
-    () => (findOpen ? findMatches(prefix, query) : []),
-    [findOpen, prefix, query],
+  const { frame, bar, query, match } = useTranscriptFind(
+    findRef,
+    hidden,
+    canLoadEarlier || !!past.length,
+    prefix,
+    tail,
   );
-  const tailMatches = useMemo(
-    () => (findOpen ? findMatches(tail, query) : []),
-    [findOpen, tail, query],
-  );
-  const matchCount = prefixMatches.length + tailMatches.length;
-  const currentIndex = Math.min(index, Math.max(0, matchCount - 1));
-  const match = prefixMatches[currentIndex] ?? tailMatches[currentIndex - prefixMatches.length];
   const matchKey = match?.key;
-
-  function moveMatch(direction: number) {
-    if (matchCount) setIndex((currentIndex + matchCount + direction) % matchCount);
-  }
-
-  const openFind = useCallback(() => {
-    if (findInput.current) {
-      findInput.current.focus();
-      findInput.current.select();
+  const visibleItems = useMemo(() => [...prefix, ...tail], [prefix, tail]);
+  const rowKey =
+    target && target.conversationId === conversationId
+      ? focusRowKey(visibleItems, target.key)
+      : undefined;
+  const found = useMemo(
+    () =>
+      !rowKey || !target ? undefined : rowKey === target.key ? target : { ...target, key: rowKey },
+    [target, rowKey],
+  );
+  const handled = useRef<TranscriptFocus>(undefined);
+  useEffect(() => {
+    if (hidden || !target || handled.current === target || request || loadError) return;
+    if (!found && history.reveal) {
+      history.reveal();
       return;
     }
-    previousFocus.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setFindOpen(true);
-  }, []);
-  useImperativeHandle(findRef, () => openFind, [openFind]);
-
-  function closeFind() {
-    setFindOpen(false);
-    previousFocus.current?.focus({ preventScroll: true });
-  }
-  useEscapeLayer(findOpen && !hidden, closeFind);
-
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        (!event.ctrlKey && !event.metaKey) ||
-        event.altKey ||
-        event.shiftKey ||
-        event.key.toLowerCase() !== "f"
-      )
-        return;
-      const visible = [...document.querySelectorAll<HTMLElement>(".transcript-frame")].filter(
-        (element) => !element.closest("[hidden], [inert]") && element.clientHeight > 0,
-      );
-      const focused = visible.find((element) =>
-        element.parentElement?.contains(document.activeElement),
-      );
-      if ((focused ?? visible[0]) !== frame.current) return;
-      if (document.activeElement?.closest("dialog[open]")) return;
-      event.preventDefault();
-      openFind();
+    if (!found && selected && !questionStatus?.get(selected)?.error) return;
+    if (!found) {
+      if (target.offset === undefined) showToast("Quoted source is unavailable");
+      else if (storageKey) savePosition(storageKey);
     }
-    window.addEventListener("keydown", shortcut);
-    return () => window.removeEventListener("keydown", shortcut);
-  }, [openFind]);
-  useLayoutEffect(() => {
-    if (findOpen) {
-      findInput.current?.focus();
-      findInput.current?.select();
-    }
-  }, [findOpen]);
-
-  const visibleItems = useMemo(() => [...prefix, ...tail], [prefix, tail]);
-  const conversationId = view?.conversation.id;
-  const messageFound =
-    !!messageFocus &&
-    messageFocus.conversationId === conversationId &&
-    visibleItems.some((item) => item.key === messageFocus.key);
+    handled.current = target;
+  });
+  const readable = readableCount(visibleItems, chat);
+  const showEarlier = useEarlierMessages(history, hidden, readable, !!target);
   const viewport = useTranscriptViewport({
     hidden,
     chat,
     items: view ? visibleItems : undefined,
-    olderCount: older.length,
-    focus: messageFound ? messageFocus : focus,
+    latestId: view?.entries.at(-1)?.id,
+    projectId,
+    focus: found,
+    storageKey,
+    holdPosition: history.holdPosition,
+    onEarlier: canLoadEarlier && !request && !loadError ? showEarlier : undefined,
     match,
     query,
   });
@@ -578,7 +601,7 @@ export const Transcript = memo(function Transcript({
     jump,
   } = viewport;
   const reader = useReadingMemory<HTMLDivElement>(chat ? "router" : `worker:${conversationId}`, {
-    scroll: !chat,
+    scroll: false,
   });
   const transcriptRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -587,56 +610,6 @@ export const Transcript = memo(function Transcript({
     },
     [ref, reader],
   );
-  const readable = readableCount(visibleItems, chat);
-  function more() {
-    if (!before || loading.current) return;
-    loading.current = true;
-    void history.run(async () => {
-      try {
-        const result = await loadEarlier(before);
-        viewport.beforePrepend();
-        if (!result.more || !result.entries.length || result.entries[0]?.id === before)
-          setExhausted(true);
-        if (result.entries.length && result.entries[0]?.id !== before)
-          setOlder((current) => [...result.entries, ...current]);
-      } finally {
-        loading.current = false;
-      }
-    });
-  }
-  function showEarlier() {
-    setWanted(readable + 1);
-    more();
-  }
-  useEffect(() => {
-    if (hidden || !canLoadEarlier || history.busy || history.error || readable >= wanted) return;
-    more();
-  });
-  useEffect(() => {
-    if (hidden || !view || !questionNeedsEarlier || history.busy || history.error) return;
-    more();
-  });
-  const handled = useRef<MessageFocus | undefined>(undefined);
-  useEffect(() => {
-    if (hidden || !view || !messageFocus || handled.current === messageFocus || history.busy)
-      return;
-    if (!messageFound) {
-      const entry = entryIdFromKey(messageFocus.key);
-      if (
-        !history.error &&
-        view.before &&
-        before &&
-        !exhausted &&
-        messageFocus.conversationId === conversationId &&
-        (entry === undefined || entry < before)
-      ) {
-        more();
-        return;
-      }
-      showToast("Quoted source is unavailable");
-    }
-    handled.current = messageFocus;
-  });
   const source = useCallback(
     (key?: string): MessageFocus | undefined => {
       if (!conversationId || !key || key === "streaming") return;
@@ -644,10 +617,25 @@ export const Transcript = memo(function Transcript({
     },
     [conversationId, ticketId],
   );
+  const jumpTurn = useCallback((key: string) => jumpTo({ key }), [jumpTo]);
   const matchGroupKey = match?.groupKey;
   const renderRow = useCallback(
     (item: TranscriptItem, grouped: boolean, groupedNext: boolean) =>
-      item.kind === "question" ? (
+      item.kind === "gap" ? (
+        <div key={item.key} className="history-gap">
+          <HistoryButton
+            gap
+            pending={request?.kind === "gap" && request.key === item.key}
+            error={
+              loadError?.request.kind === "gap" && loadError.request.key === item.key
+                ? loadError.message
+                : undefined
+            }
+            disabled={!!request}
+            onClick={() => load(item)}
+          />
+        </div>
+      ) : item.kind === "question" ? (
         <QuestionTurn
           key={item.key}
           row={item}
@@ -662,6 +650,7 @@ export const Transcript = memo(function Transcript({
         <WorkedGroup
           key={item.key}
           item={item}
+          flashing={flashingKey === item.key}
           foldKey={JSON.stringify([projectId, conversationId, item.key])}
           matchKey={matchGroupKey === item.key ? matchKey : undefined}
           onExpand={handleWorkedExpand}
@@ -703,7 +692,8 @@ export const Transcript = memo(function Transcript({
           quoteTarget={quoteTargets?.get(item.key)}
           onJumpQuote={quoteTargets ? jumpTo : undefined}
           onOpenTask={onOpenTask}
-          quote={quote && ((text) => quote(text, source(item.key)))}
+          quote={quote}
+          source={source}
           openQuoteAnchor={openQuoteAnchor}
           speed={settled.get(item.key)}
           retry={retryKey === item.key ? retryTurn : undefined}
@@ -713,6 +703,9 @@ export const Transcript = memo(function Transcript({
       projectId,
       conversationId,
       source,
+      request,
+      loadError,
+      load,
       matchGroupKey,
       matchKey,
       jump,
@@ -758,84 +751,54 @@ export const Transcript = memo(function Transcript({
             const row =
               element?.closest<HTMLElement>(".worked") ??
               element?.closest<HTMLElement>("[data-transcript-key]");
-            return { text, source: source(row?.dataset.transcriptKey) };
+            const work = element?.closest<HTMLElement>("[data-reading-key]");
+            return { text, source: source(work?.dataset.readingKey ?? row?.dataset.transcriptKey) };
           }}
         />
       )}
-      {chat && !findOpen && (
-        <div className="floating-date-pill" aria-hidden="true">
-          {floatingDate && <span className="tabular-nums">{floatingDate}</span>}
-        </div>
-      )}
-      {findOpen && (
-        <search
-          className="transcript-find"
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && event.target === findInput.current) {
-              event.preventDefault();
-              moveMatch(event.shiftKey ? -1 : 1);
-            }
-          }}
-        >
-          <Search aria-hidden="true" />
-          <input
-            ref={findInput}
-            type="search"
-            name="conversationFind"
-            aria-label={t("Find in conversation")}
-            placeholder={t("Find in conversation")}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setIndex(0);
+      {request?.kind === "reveal" || loadError?.request.kind === "reveal" ? (
+        <div className="history-progress" role="status">
+          {loadError ? (
+            <button type="button" title={loadError.message} onClick={() => load(loadError.request)}>
+              {t("Couldn’t load the message.")} <strong>{t("Retry")}</strong>
+            </button>
+          ) : (
+            <>
+              <LoaderCircle className="animate-spin" /> {t("Locating message…")}
+            </>
+          )}
+          <button
+            type="button"
+            className="transcript-action"
+            aria-label={t(loadError ? "Dismiss" : "Cancel")}
+            onClick={() => {
+              if (storageKey && target?.offset !== undefined) savePosition(storageKey);
+              dismiss(target);
             }}
-          />
-          <span aria-live="polite">
-            {query.trim() ? `${matchCount ? currentIndex + 1 : 0} / ${matchCount}` : ""}
-          </span>
-          <button
-            className="transcript-action"
-            type="button"
-            aria-label={t("Previous match")}
-            disabled={!matchCount}
-            onClick={() => moveMatch(-1)}
-          >
-            <ChevronUp />
-          </button>
-          <button
-            className="transcript-action"
-            type="button"
-            aria-label={t("Next match")}
-            disabled={!matchCount}
-            onClick={() => moveMatch(1)}
-          >
-            <ChevronDown />
-          </button>
-          <button
-            className="transcript-action"
-            type="button"
-            aria-label={t("Close find")}
-            onClick={closeFind}
           >
             <X />
           </button>
-        </search>
+        </div>
+      ) : (
+        chat &&
+        !bar && (
+          <div className="floating-date-pill" aria-hidden="true">
+            {floatingDate && <span className="tabular-nums">{floatingDate}</span>}
+          </div>
+        )
       )}
+      {bar}
       <div className="transcript scroll" ref={transcriptRef} {...viewport.events}>
         <div className="transcript-inner" ref={inner}>
-          {canLoadEarlier ? (
-            <button
-              className="button self-center"
-              type="button"
-              disabled={history.busy}
+          {canLoadEarlier && (
+            <HistoryButton
+              pending={request?.kind === "earlier"}
+              disabled={!!request}
+              error={loadError?.request.kind === "earlier" ? loadError.message : undefined}
               onClick={showEarlier}
-            >
-              <ChevronUp /> {t("Earlier messages")}
-            </button>
-          ) : null}
-          <ErrorLine message={history.error} />
-          {!entries.length &&
+            />
+          )}
+          {!windows.length &&
             !prefix.length &&
             !tail.length &&
             !live?.busy &&
@@ -885,7 +848,7 @@ export const Transcript = memo(function Transcript({
           <ArrowDown />
         </button>
       )}
-      <TurnRail items={visibleItems} scrollRef={ref} onJump={(key) => jumpTo({ key })} />
+      <TurnRail items={navigationRows} scrollRef={ref} onJump={jumpTurn} />
     </div>
   );
 });

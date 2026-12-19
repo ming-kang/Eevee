@@ -104,9 +104,12 @@ test("the saved record starts with the exact final reply and pages backwards in 
   const last = { id: 120, conversationId: 7, kind: "message" };
   const first = { ...last, id: 96 };
   const entries = [last, first];
-  const view = reportRecordView(target, { entries, nextCursor: "more" });
+  const view = reportRecordView(target, {
+    entries: [...entries, { ...first, id: 72 }],
+    nextCursor: "more",
+  });
   assert.deepEqual(view?.entries, [first, last]);
-  assert.equal(view?.before, 96);
+  assert.equal(view?.before, 72);
   assert.equal(reportRecordView(target, { entries })?.before, undefined);
   assert.equal(reportRecordView(target, { entries: [] }), null);
   assert.equal(reportRecordView(target, { entries: [first] }), null);

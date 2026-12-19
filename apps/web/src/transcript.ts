@@ -25,6 +25,7 @@ export { asRecord, toolAction, toolDiff, toolInProgress, toolSummary };
 export type ToolStep = {
   kind?: "tool";
   key: string;
+  entryKey?: string;
   name: string;
   args?: Record<string, unknown>;
   runsCode?: boolean;
@@ -53,6 +54,11 @@ export type ThoughtStep = {
 };
 
 export type WorkedStep = ToolStep | ThoughtStep;
+
+export function toolAnchor(step?: WorkedStep) {
+  if (step && step.kind !== "thought" && step.entryKey) return `tool:${step.entryKey}:${step.key}`;
+  return;
+}
 
 export type Worked = {
   kind: "worked";
@@ -92,7 +98,8 @@ type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
 type TranscriptUserImages = { mimeType: string; index: number; data?: string; blobUrl?: string }[];
 
 export type QuestionRow = { kind: "question"; key: string; item: RouterQuestion; text: string };
-export type TranscriptItem = Worked | Prose | Compaction | DateAnchor | QuestionRow;
+export type HistoryGap = { kind: "gap"; key: string; after: number; before: number };
+export type TranscriptItem = Worked | Prose | Compaction | DateAnchor | QuestionRow | HistoryGap;
 type Live = Pick<
   ParsedConversationLive,
   "busy" | "partialText" | "partialToolCalls" | "activeTools"
@@ -261,8 +268,7 @@ function reduceMessagesSlice(
     id: string,
     name: string,
     args?: Record<string, unknown>,
-    at?: number,
-    preparing = false,
+    { at, entryKey, preparing }: { at?: number; entryKey?: string; preparing?: boolean } = {},
   ) {
     if (state.priorUsed?.has(id) || state.used.has(id)) return;
     state.used.add(id);
@@ -271,6 +277,7 @@ function reduceMessagesSlice(
     appendStep(
       {
         key: id,
+        ...(entryKey && { entryKey }),
         name,
         args,
         status: result
@@ -487,7 +494,7 @@ function reduceMessagesSlice(
           ...(tokens === undefined ? {} : { tokens }),
         });
       }
-      for (const call of calls) addCall(call.id, call.name, call.arguments, at);
+      for (const call of calls) addCall(call.id, call.name, call.arguments, { at, entryKey: key });
       if (pendingNote) {
         const note = pendingNote;
         pendingNote = undefined;
@@ -509,6 +516,7 @@ function reduceMessagesSlice(
       ) {
         appendStep({
           key: message.toolCallId ?? key,
+          entryKey: key,
           name: message.toolName ?? "Tool",
           output: cleanOutput(text),
           details: message.details,
@@ -563,7 +571,7 @@ function reduceMessagesSlice(
       );
   }
   for (const call of live?.partialToolCalls ?? [])
-    addCall(call.id, call.name, call.arguments, undefined, true);
+    addCall(call.id, call.name, call.arguments, { preparing: true });
   for (const slot of live?.activeTools ?? []) addCall(slot.callId, slot.name);
   finishGroup(
     false,
@@ -784,6 +792,7 @@ export function silenceBackgroundCoordination(
       origin = "background";
       continue;
     }
+    if (item.kind === "gap") origin = "unknown";
     if (item.kind === "user") origin = "user";
     if (item.kind === "worked") {
       if (origin === "user") {
@@ -809,7 +818,9 @@ function isConversationMessage(item: TranscriptItem) {
 }
 
 export function readableCount(items: readonly TranscriptItem[], chat: boolean) {
-  return items.filter((item) => (chat ? isConversationMessage(item) : item.kind !== "date")).length;
+  return items.filter((item) =>
+    chat ? isConversationMessage(item) : item.kind !== "date" && item.kind !== "gap",
+  ).length;
 }
 
 export function turnOriginAfter(items: readonly TranscriptItem[]): TurnOrigin | undefined {
@@ -817,6 +828,7 @@ export function turnOriginAfter(items: readonly TranscriptItem[]): TurnOrigin | 
   for (const item of items) {
     if (item.kind === "user") origin = "user";
     else if (item.kind === "notice") origin = "background";
+    else if (item.kind === "gap") origin = "unknown";
   }
   return origin;
 }

@@ -5,6 +5,7 @@ import { documentTabsKey } from "./document-tabs.ts";
 import { clearProjectTreeExpansion } from "./file-tree.ts";
 import { clearProjectQuestions } from "./question-draft.ts";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
+import { clearProjectPositions } from "./transcript-position.ts";
 import { clearProjectDrafts } from "./use-draft.ts";
 import { clearProjectWorkedFolds } from "./worked-folds.ts";
 
@@ -29,6 +30,7 @@ export function cleanupProjectClientState(id: ProjectId) {
   invalidateWorkspaceFiles(id);
   clearProjectIcon(id);
   clearProjectDrafts(id);
+  clearProjectPositions(id);
   clearProjectQuestions(id);
   clearProjectTreeExpansion(id);
   clearProjectWorkedFolds(id);

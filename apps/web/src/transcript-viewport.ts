@@ -1,3 +1,4 @@
+import type { ProjectId } from "@eevee/protocol";
 import {
   type HTMLAttributes,
   useCallback,
@@ -6,8 +7,17 @@ import {
   useRef,
   useState,
 } from "react";
+import { isRetiredProject } from "./api.ts";
 import { followCooledDown, isPinnedToBottom, isScrollUpKey } from "./conversation-scroll.ts";
 import type { TranscriptItem } from "./transcript.ts";
+import { entryIdFromKey } from "./transcript-history.ts";
+import {
+  placeAnchor,
+  type ReadingAnchor,
+  readingAnchor,
+  savePosition,
+  type TranscriptFocus,
+} from "./transcript-position.ts";
 import type { FindMatch, TranscriptTarget } from "./transcript-targets.ts";
 
 function highlightMatch(target: HTMLElement, query: string, occurrence: number) {
@@ -63,7 +73,11 @@ export function useTranscriptViewport({
   hidden,
   chat,
   items,
-  olderCount,
+  latestId,
+  projectId,
+  storageKey,
+  holdPosition,
+  onEarlier,
   focus,
   match,
   query,
@@ -71,8 +85,12 @@ export function useTranscriptViewport({
   hidden: boolean;
   chat: boolean;
   items?: readonly TranscriptItem[];
-  olderCount: number;
-  focus?: TranscriptTarget;
+  latestId?: number;
+  projectId: ProjectId;
+  storageKey?: string;
+  holdPosition: () => void;
+  onEarlier?: () => void;
+  focus?: TranscriptFocus;
   match?: FindMatch;
   query: string;
 }) {
@@ -91,24 +109,52 @@ export function useTranscriptViewport({
   const flashTimer = useRef<number>(undefined);
   const scrollIdleTimer = useRef<number>(undefined);
   const scrollRaf = useRef<number | undefined>(undefined);
-  const seenIncoming = useRef<Set<string> | undefined>(undefined);
-  const previousHeight = useRef<number>(0);
+  const newest = useRef(latestId);
   const [jump, jumpTo] = useState<TranscriptTarget>();
-  const rememberPosition = useCallback((panel: HTMLElement) => {
-    savedScroll.current = panel.scrollTop;
-    const pinned = isPinnedToBottom(panel);
-    nearEnd.current = pinned;
-    setShowJump(!pinned);
-    if (pinned) setUnreadCount(0);
-  }, []);
+  const anchor = useRef<ReadingAnchor>(undefined);
+  const dirty = useRef(false);
+  const persistTimer = useRef<number>(undefined);
+  const persist = useCallback(() => {
+    window.clearTimeout(persistTimer.current);
+    if (!dirty.current || !storageKey || isRetiredProject(projectId)) return;
+    savePosition(storageKey, anchor.current);
+    dirty.current = false;
+  }, [storageKey, projectId]);
+  useLayoutEffect(() => {
+    window.addEventListener("pagehide", persist);
+    return () => {
+      window.removeEventListener("pagehide", persist);
+      persist();
+    };
+  }, [persist]);
+  const rememberPosition = useCallback(
+    (panel: HTMLElement) => {
+      savedScroll.current = panel.scrollTop;
+      const pinned = isPinnedToBottom(panel);
+      const previous = anchor.current;
+      const next = pinned ? undefined : readingAnchor(panel);
+      if (previous?.key !== next?.key || previous?.offset !== next?.offset) {
+        anchor.current = next;
+        dirty.current = true;
+        window.clearTimeout(persistTimer.current);
+        persistTimer.current = window.setTimeout(persist, 180);
+      }
+      nearEnd.current = pinned;
+      setShowJump(!pinned);
+      if (pinned) setUnreadCount(0);
+    },
+    [persist],
+  );
   const follow = useCallback(() => {
     const panel = ref.current;
     if (!panel?.clientHeight || hidden) return;
     if (nearEnd.current && followCooledDown(lastScrollUpAt.current, performance.now())) {
       panel.scrollTop = panel.scrollHeight;
       savedScroll.current = panel.scrollTop;
-    } else if (!nearEnd.current && isPinnedToBottom(panel)) {
-      rememberPosition(panel);
+    } else if (!nearEnd.current && panel.scrollTop === savedScroll.current && anchor.current) {
+      placeAnchor(panel, anchor.current);
+      savedScroll.current = panel.scrollTop;
+      if (isPinnedToBottom(panel)) rememberPosition(panel);
     }
   }, [hidden, rememberPosition]);
 
@@ -116,20 +162,15 @@ export function useTranscriptViewport({
     const panel = ref.current;
     const content = inner.current;
     if (!panel || !content || hidden) return;
-    panel.scrollTop = nearEnd.current ? panel.scrollHeight : savedScroll.current;
+    if (nearEnd.current) panel.scrollTop = panel.scrollHeight;
+    else if (!anchor.current || !placeAnchor(panel, anchor.current))
+      panel.scrollTop = savedScroll.current;
+    savedScroll.current = panel.scrollTop;
     const observer = new ResizeObserver(follow);
     observer.observe(panel);
     observer.observe(content);
     return () => observer.disconnect();
   }, [follow, hidden]);
-  useLayoutEffect(() => {
-    const panel = ref.current;
-    if (!olderCount || !panel?.clientHeight || hidden || !previousHeight.current) return;
-    panel.scrollTop = savedScroll.current + panel.scrollHeight - previousHeight.current;
-    previousHeight.current = 0;
-    savedScroll.current = panel.scrollTop;
-  }, [olderCount, hidden]);
-
   useEffect(
     () => () => {
       window.clearTimeout(flashTimer.current);
@@ -141,22 +182,16 @@ export function useTranscriptViewport({
 
   const loaded = items !== undefined;
   useEffect(() => {
-    if (!chat || !items) return;
-    const initial = !seenIncoming.current;
-    const seen = seenIncoming.current ?? new Set<string>();
-    seenIncoming.current = seen;
-    let added = 0;
-    for (const item of items) {
-      if (item.kind === "assistant" && !item.streaming) {
-        if (seen.has(item.key)) continue;
-        seen.add(item.key);
-        if (!initial) added++;
-      }
-    }
-    if (added > 0 && !nearEnd.current) {
-      setUnreadCount((current) => current + added);
-    }
-  }, [items, chat]);
+    if (!chat || !items || !latestId) return;
+    const previous = newest.current;
+    newest.current = latestId;
+    if (!previous || latestId <= previous || nearEnd.current) return;
+    const added = items.filter(
+      (item) =>
+        item.kind === "assistant" && !item.streaming && (entryIdFromKey(item.key) ?? 0) > previous,
+    ).length;
+    if (added) setUnreadCount((count) => count + added);
+  }, [items, latestId, chat]);
 
   const handleWorkedExpand = useCallback(() => {
     nearEnd.current = false;
@@ -167,6 +202,7 @@ export function useTranscriptViewport({
     nearEnd.current = true;
     lastScrollUpAt.current = -Infinity;
     follow();
+    if (ref.current) rememberPosition(ref.current);
     setShowJump(false);
     setUnreadCount(0);
   }
@@ -190,9 +226,18 @@ export function useTranscriptViewport({
     };
   }, [matchKey, questionIndex, occurrence, query, hidden, rememberPosition]);
 
+  const placed = useRef<TranscriptFocus>(undefined);
   useLayoutEffect(() => {
-    if (focus) jumpTo(focus);
-  }, [focus]);
+    if (!focus || hidden || placed.current === focus) return;
+    placed.current = focus;
+    if (focus.offset === undefined) {
+      jumpTo(focus);
+      return;
+    }
+    const panel = ref.current;
+    if (panel && placeAnchor(panel, { key: focus.key, offset: focus.offset }))
+      rememberPosition(panel);
+  }, [focus, rememberPosition, hidden]);
   useLayoutEffect(() => {
     if (!jump || hidden || !loaded) return;
     const frame = requestAnimationFrame(() => {
@@ -219,7 +264,10 @@ export function useTranscriptViewport({
 
   const events: HTMLAttributes<HTMLDivElement> = {
     onWheel(event) {
-      if (event.deltaY < 0) markScrollUp();
+      if (event.deltaY < 0) {
+        markScrollUp();
+        if (event.currentTarget.scrollTop <= 0) onEarlier?.();
+      }
     },
     onTouchMove: markScrollUp,
     onKeyDown(event) {
@@ -231,15 +279,23 @@ export function useTranscriptViewport({
         scrollRaf.current = undefined;
         const panel = ref.current;
         if (!panel?.clientHeight || hidden) return;
+        const approachingStart =
+          panel.scrollTop < savedScroll.current &&
+          panel.scrollTop < panel.clientHeight * 0.6 &&
+          !followCooledDown(lastScrollUpAt.current, performance.now());
         rememberPosition(panel);
+        if (!nearEnd.current) holdPosition();
+        if (approachingStart) onEarlier?.();
         if (chat) {
           const top = panel.getBoundingClientRect().top;
-          const dividers = panel.querySelectorAll<HTMLElement>(".date-divider");
+          const dividers = panel.querySelectorAll<HTMLElement>(".date-divider, .history-gap");
           let activeDate: string | undefined;
           for (const divider of dividers) {
             const rect = divider.getBoundingClientRect();
             if (rect.bottom < top + 4) {
-              activeDate = divider.textContent?.trim() || undefined;
+              activeDate = divider.classList.contains("history-gap")
+                ? undefined
+                : divider.textContent?.trim() || undefined;
             } else {
               break;
             }
@@ -266,8 +322,5 @@ export function useTranscriptViewport({
     flashingKey,
     jump,
     jumpTo,
-    beforePrepend() {
-      previousHeight.current = ref.current?.scrollHeight ?? 0;
-    },
   };
 }

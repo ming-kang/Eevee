@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { TranscriptItem } from "./transcript.ts";
 import { activeTurnIndex, revealScrollTop, turnPreviews } from "./turn-rail-core.ts";
@@ -6,7 +6,7 @@ import { activeTurnIndex, revealScrollTop, turnPreviews } from "./turn-rail-core
 const READING_ANCHOR = 0.3;
 const END_SLACK_PX = 8;
 
-export function TurnRail({
+export const TurnRail = memo(function TurnRail({
   items,
   scrollRef,
   onJump,
@@ -25,12 +25,17 @@ export function TurnRail({
   useEffect(() => {
     const panel = scrollRef.current;
     if (!panel || turns.length < 2) return;
+    const targets = new Map<string, HTMLElement>();
+    for (const row of panel.querySelectorAll<HTMLElement>(".user-message[data-transcript-key]")) {
+      if (row.dataset.transcriptKey) targets.set(row.dataset.transcriptKey, row);
+    }
     let frame = 0;
     const measure = () => {
       frame = 0;
+      if (!railRef.current?.offsetWidth) return;
       const box = panel.getBoundingClientRect();
       const tops = turns.map((turn) => {
-        const target = panel.querySelector(`[data-transcript-key="${CSS.escape(turn.key)}"]`);
+        const target = targets.get(turn.key);
         return target ? target.getBoundingClientRect().top - box.top + panel.scrollTop : 0;
       });
       const atEnd = panel.scrollHeight - panel.scrollTop - panel.clientHeight < END_SLACK_PX;
@@ -45,6 +50,7 @@ export function TurnRail({
     panel.addEventListener("scroll", schedule, { passive: true });
     const observer = new ResizeObserver(schedule);
     observer.observe(panel);
+    if (panel.firstElementChild) observer.observe(panel.firstElementChild);
     return () => {
       cancelAnimationFrame(frame);
       panel.removeEventListener("scroll", schedule);
@@ -103,4 +109,4 @@ export function TurnRail({
       )}
     </div>
   );
-}
+});

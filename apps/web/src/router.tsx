@@ -9,6 +9,7 @@ import {
   type RouterQuestion,
   type TicketSummary as Ticket,
 } from "@eevee/protocol";
+import type { ListEntriesOptions } from "@eevee/protocol/client";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -41,6 +42,8 @@ import { type ComposerContext, MessageComposer } from "./message-composer.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import type { ProjectHistoryLoader, QuestionLoadState } from "./project-events.tsx";
+import { questionReminders } from "./question-transcript.ts";
+import { QuestionVisibility } from "./question-turn.tsx";
 import type { MessageFocus, Quote, QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { RouterTaskStrip } from "./router-tasks.tsx";
@@ -391,17 +394,21 @@ export const Router = memo(function Router({
     (taskId: BackgroundTaskId) => setTaskFocus({ taskId, at: Date.now() }),
     [],
   );
-  const pending = questions.filter((item) => item.status === "pending");
-  const count = pendingQuestionCount ?? pending.length;
-  const loadEarlier = useCallback(
-    async (before: number) => {
-      const result = await api.listRouterEntries(projectId, {
-        maxEntryId: before - 1,
-        order: "descending",
-        limit: 60,
-      });
-      return { entries: [...result.entries].reverse(), more: !!result.nextCursor };
-    },
+  const [visibleQuestions, setVisibleQuestions] = useState<ReadonlySet<QuestionId>>(
+    () => new Set(),
+  );
+  const markVisible = useCallback((id: QuestionId, visible: boolean) => {
+    setVisibleQuestions((previous) => {
+      if (visible === previous.has(id)) return previous;
+      const next = new Set(previous);
+      if (visible) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const { pending, count } = questionReminders(questions, visibleQuestions, pendingQuestionCount);
+  const readEntries = useCallback(
+    (options: ListEntriesOptions) => api.listRouterEntries(projectId, options),
     [projectId],
   );
   const startFromWelcome = useCallback(
@@ -462,28 +469,30 @@ export const Router = memo(function Router({
         </div>
       </header>
       <ErrorLine message={actionError || error || connectionError} />
-      <PanelBoundary resetKeys={[projectId, view?.conversation.id]}>
-        <Transcript
-          key={view?.conversation.id}
-          projectId={projectId}
-          view={view}
-          hidden={hidden}
-          mode="chat"
-          findRef={find}
-          quote={quote}
-          openQuoteAnchor={openQuoteAnchor}
-          retry={enabled && failed ? retryAction : undefined}
-          retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
-          questions={questions}
-          questionFocus={questionFocus}
-          ensureQuestion={ensureQuestion}
-          questionStatus={questionStatus}
-          messageFocus={messageFocus}
-          onOpenTask={openRouterTask}
-          empty={emptySurface}
-          loadEarlier={loadEarlier}
-        />
-      </PanelBoundary>
+      <QuestionVisibility value={markVisible}>
+        <PanelBoundary resetKeys={[projectId, view?.conversation.id]}>
+          <Transcript
+            key={view?.conversation.id}
+            projectId={projectId}
+            view={view}
+            hidden={hidden}
+            mode="chat"
+            findRef={find}
+            quote={quote}
+            openQuoteAnchor={openQuoteAnchor}
+            retry={enabled && failed ? retryAction : undefined}
+            retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
+            questions={questions}
+            questionFocus={questionFocus}
+            ensureQuestion={ensureQuestion}
+            questionStatus={questionStatus}
+            messageFocus={messageFocus}
+            onOpenTask={openRouterTask}
+            empty={emptySurface}
+            readEntries={readEntries}
+          />
+        </PanelBoundary>
+      </QuestionVisibility>
       <div className="composer-dock" data-has-messages={!!view?.entries.length || !!queued.length}>
         {count > 0 && (
           <nav

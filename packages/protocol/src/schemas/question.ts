@@ -1,4 +1,4 @@
-import { arr, bool, lit, num, obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, lit, num, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { QuestionId, RouterQuestionStatusSchema, TicketId } from "./common.ts";
 
 const QuestionOptionSchema = obj({
@@ -33,6 +33,9 @@ export const AnswerQuestionRequestSchema = obj({
   answers: arr(str({ pattern: "\\S" }), { minItems: 1 }),
 });
 export type AnswerQuestionRequest = Static<typeof AnswerQuestionRequestSchema>;
+
+export const QuestionLocationSchema = obj({ entryId: opt(int({ minimum: 1 })) });
+export type QuestionLocation = Static<typeof QuestionLocationSchema>;
 
 export const RouterQuestionResponseSchema = obj({
   item: RouterQuestionSchema,

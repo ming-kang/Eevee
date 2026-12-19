@@ -1,4 +1,4 @@
-import type { TranscriptItem } from "./transcript.ts";
+import { type TranscriptItem, toolAnchor } from "./transcript.ts";
 import {
   toolAction,
   toolDiff,
@@ -9,9 +9,19 @@ import {
 
 export type TranscriptTarget = { key: string; questionIndex?: number };
 export type FindMatch = TranscriptTarget & { groupKey?: string; occurrence: number };
+export function focusRowKey(items: readonly TranscriptItem[], key: string) {
+  return items.find(
+    (item) =>
+      item.key === key ||
+      (item.kind === "worked" &&
+        key.startsWith("tool:") &&
+        item.steps.some((step) => toolAnchor(step) === key)),
+  )?.key;
+}
+
 type Section = { text: string; target: TranscriptTarget };
 
-function sections(row: Exclude<TranscriptItem, { kind: "worked" | "date" }>): Section[] {
+function sections(row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" }>): Section[] {
   const { key } = row;
   if (row.kind === "user" && row.annotations?.length) {
     return [
@@ -45,7 +55,7 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
     }
   }
   for (const item of items) {
-    if (item.kind === "date") continue;
+    if (item.kind === "date" || item.kind === "gap") continue;
     if (item.kind !== "worked") {
       for (const part of sections(item)) collect(part.text, part.target);
     } else {
@@ -88,6 +98,10 @@ export function buildQuotedTargets(
   const targets = new Map<string, TranscriptTarget>();
   const normalized: Section[] = [];
   for (const item of items) {
+    if (item.kind === "gap") {
+      normalized.length = 0;
+      continue;
+    }
     if (
       item.kind === "worked" ||
       item.kind === "compaction" ||

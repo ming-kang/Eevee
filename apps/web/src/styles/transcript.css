@@ -16,20 +16,34 @@
   .transcript-frame { @apply relative flex min-h-0 min-w-0 flex-1 flex-col; container-type: inline-size; }
   .transcript { @apply flex-1 overscroll-contain; overflow-anchor: none; }
   .transcript-inner { @apply mx-auto flex max-w-(--ev-chat-max) flex-col gap-6 px-(--ev-gutter) py-8; }
-  .transcript-inner > .button { @apply self-center rounded-full px-3 text-xs text-muted; corner-shape: round; }
+  .history-gap { @apply my-1 flex items-center gap-3; }
+  .history-gap::before, .history-gap::after { content: ""; @apply flex-1 border-t border-dashed border-line-strong; }
+  .history-button, .history-progress {
+    @apply inline-flex min-h-8 items-center justify-center gap-1.5 self-center rounded-full px-3 text-xs text-muted;
+    corner-shape: round;
+  }
+  .history-button { @apply transition-colors can-hover-or-open:text-ink; }
+  .history-button:not(:disabled):hover { background: var(--ev-hover); }
+  .history-button[data-error], .history-progress button:not(.transcript-action) { color: var(--ev-danger); }
+  .history-progress .transcript-action { @apply -mr-2 rounded-full; }
+  .history-progress {
+    @apply absolute top-2 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap;
+    background: var(--ev-raised);
+    box-shadow: var(--ev-shadow-panel);
+  }
+  .history-progress strong { @apply font-medium underline underline-offset-2; }
+  .history-button > svg, .history-progress > svg { @apply size-3.5 shrink-0; }
+  @media (pointer: coarse) { .history-button, .history-progress { @apply min-h-11; } }
   .transcript-frame[data-mode="chat"] .transcript-inner { @apply gap-4 pt-6 pb-4; }
   .transcript-inner > :is(.message, .worked, .notice, .date-divider, .compaction-row) {
     animation: ev-row-in 250ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   @media (prefers-reduced-motion: reduce) {
     .transcript-inner > :is(.message, .worked, .notice, .date-divider, .compaction-row) {
-      animation: ev-fade-in 150ms cubic-bezier(0.23, 1, 0.32, 1);
+      animation: none;
     }
   }
   @keyframes ev-row-in {
-    from { opacity: 0; transform: translateY(8px); }
-  }
-  @keyframes ev-fade-in {
     from { opacity: 0; }
   }
   .transcript-frame:has(.router-welcome):not(:has(.transcript-find)) { @apply mt-auto flex-none shrink; }

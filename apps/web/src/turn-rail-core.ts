@@ -8,17 +8,19 @@ const ANSWER_CHARS = 280;
 
 export function turnPreviews(items: readonly TranscriptItem[]): TurnPreview[] {
   const turns: TurnPreview[] = [];
+  let current: TurnPreview | undefined;
   for (const item of items) {
+    if (item.kind === "gap") current = undefined;
     if (item.kind === "user") {
       const first = item.annotations?.[0];
       const question = plainText(item.text.trim() || first?.feedback || first?.excerpt || "").slice(
         0,
         QUESTION_CHARS,
       );
-      if (question) turns.push({ key: item.key, question, answer: "" });
+      current = question ? { key: item.key, question, answer: "" } : undefined;
+      if (current) turns.push(current);
       continue;
     }
-    const current = turns.at(-1);
     if (!current || current.answer || item.kind !== "assistant" || item.interim) continue;
     current.answer = plainText(item.text).slice(0, ANSWER_CHARS);
   }
