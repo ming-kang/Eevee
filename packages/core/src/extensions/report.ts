@@ -137,8 +137,7 @@ export const routerReportTool = withToolPromptMeta(
 export const workerReportTool = withToolPromptMeta(
   defineTool({
     name: "report",
-    description:
-      "List earlier reports on your Ticket or read one by workerId. Peers' reports are hidden in an independent check.",
+    description: "List earlier reports on your Ticket or read one by workerId.",
     parameters: workerParameters,
     structuredOutputSchema: union(readResults),
     execute: executeReport,

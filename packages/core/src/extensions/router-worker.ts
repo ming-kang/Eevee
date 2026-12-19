@@ -120,7 +120,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
       name: "worker",
       replay: "safe",
       description:
-        "Manage Workers on a Ticket. start assigns one piece of work; the Worker's final reply is its only report, so start a new Worker for follow-up. read shows status and progress. trace shows recent turns (inputs, tool calls, errors) without waking the Worker. send delivers guidance or an answer to a running Worker. stop ends it.",
+        "Manage Workers on a Ticket. start assigns one piece of work; the Worker's final reply is its only report, so start a new Worker for follow-up. read shows status and progress. trace shows recent turns (inputs, tool calls, errors) without waking the Worker. send delivers guidance or an answer to a running Worker. stop ends a Worker you no longer need.",
       parameters: workerParameters,
       structuredOutputSchema: workerResult,
       execute: async (args, api, context) => {

@@ -56,7 +56,9 @@ const edits = {
   ),
 };
 const checks = {
-  check: opt(arr(TodoId.schema, { description: "edit: to-do IDs to mark done, e.g. todo-1." })),
+  check: opt(
+    arr(TodoId.schema, { description: "edit: to-do IDs to mark done once verified, e.g. todo-1." }),
+  ),
   uncheck: opt(arr(TodoId.schema, { description: "edit: to-do IDs to mark open." })),
 };
 const reportWorkers = arr(WorkerId.schema, {

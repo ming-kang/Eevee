@@ -187,7 +187,7 @@ export const workerHistoryTool = withToolPromptMeta(
   defineTool({
     name: "history",
     description:
-      "Search or read original Worker messages, tool calls, and output, including before compaction. Omit workerId for your own run, or pass a report's workerId to read that run (hidden in an independent check).",
+      "Search or read original Worker messages, tool calls, and output, including before compaction.",
     parameters,
     execute: async (args, api, context) => {
       if (args.action === "search" ? !args.query?.trim() : args.query !== undefined)
