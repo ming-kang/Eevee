@@ -36,7 +36,7 @@ export function createAskUserTool() {
     defineTool({
       name: "ask_user",
       description:
-        "Ask the user a structured question. Returns immediately; the answer arrives as a notice.",
+        "Ask the user for a decision that changes what happens next. Returns immediately; the answer arrives later as a notice.",
       parameters: obj({ ticketId, questions }),
       structuredOutputSchema: obj({
         questionId: QuestionId.schema,
@@ -68,12 +68,10 @@ export function createAskUserTool() {
       },
     }),
     {
-      promptSnippet: "Ask the user a structured question without waiting",
+      promptSnippet: "Ask the user a structured decision question without waiting",
       promptGuidelines: [
-        "Ask only when a decision needs the user. Batch related questions and link the Ticket when relevant.",
-        "Explain deliveries and failures in a normal reply instead of asking. Ask only when the user's choice changes what happens next.",
-        "The user sees the question in this conversation. Do not repeat the options or announce delivery. Treat answers as final decisions unless circumstances change.",
-        "If a pending question is no longer needed, withdraw it with withdraw_question.",
+        "Use ask_user only for decisions the user needs to make; batch related questions, link the Ticket when relevant, and keep independent work moving.",
+        "Explain deliveries and failures in a normal reply instead of asking. Treat answers as final decisions unless circumstances change.",
       ],
     },
   );
@@ -84,7 +82,7 @@ export function createWithdrawQuestionTool() {
     defineTool({
       name: "withdraw_question",
       description:
-        "Withdraw a pending question that is no longer needed. This is not a user answer and sends no notice.",
+        "Withdraw a pending question that no longer needs an answer. Withdrawal is not a user decision and sends no notice.",
       parameters: obj({
         questionId: {
           ...QuestionId.schema,
@@ -118,9 +116,6 @@ export function createWithdrawQuestionTool() {
     }),
     {
       promptSnippet: "Withdraw a stale pending question",
-      promptGuidelines: [
-        "Withdraw a question only when it is no longer needed. Explain in a normal reply if the user needs to know.",
-      ],
     },
   );
 }

@@ -17,27 +17,37 @@ import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts"
 
 const workerParameters = obj({
   action: StringEnum(["start", "send", "stop", "read"] as const, {
-    description: "Start a new delegation, message, stop or inspect a Worker",
+    description:
+      "start a new Worker, read its status or progress, send guidance to a running Worker, or stop it.",
   }),
   ticketId: opt({
     ...TicketId.schema,
-    description: "Ticket to delegate on, e.g. t-1 (start only)",
+    description: "start: Ticket to work on, e.g. t-1.",
   }),
   title: opt(WorkerTitleSchema),
   prompt: opt(
-    str({ minLength: 1, description: "Start only: the complete assignment and first instruction" }),
+    str({
+      minLength: 1,
+      description:
+        "start: self-contained assignment, scope boundaries, and what counts as a useful result. Workers cannot see this chat or Today.",
+    }),
   ),
-  profile: opt(str({ minLength: 1, description: "Start only: model profile" })),
+  profile: opt(
+    str({ minLength: 1, description: "start: model profile from configured profiles." }),
+  ),
   history: opt(
     StringEnum(WORKER_HISTORIES, {
-      description: "Start only: Ticket history (default) or only the Worker's own history",
+      description:
+        'start: "ticket" (default) or "own" for an independent check without peers\' reports, transcripts, or progress. Workspace files are still shared.',
     }),
   ),
   workerId: opt({
     ...WorkerId.schema,
-    description: "Worker ID returned by start, e.g. w-42. Use it for read, send or stop.",
+    description: "read, send, or stop: Worker ID returned by start, e.g. w-42.",
   }),
-  message: opt(str({ minLength: 1, description: "Send only: message for this Worker" })),
+  message: opt(
+    str({ minLength: 1, description: "send: guidance or answer for this running Worker." }),
+  ),
 });
 
 const workerInput = union([
@@ -67,7 +77,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
       name: "worker",
       replay: "safe",
       description:
-        "Start one Worker per delegation, send a message to an existing Worker by id, inspect progress or failures, or stop one. A submitted report ends that delegation; start another Worker for follow-up work.",
+        "Start a Worker on an existing Ticket, inspect its progress or failure, send guidance, or stop it. Each Worker handles one assignment and submits one final report; start a new Worker for follow-up work.",
       parameters: workerParameters,
       structuredOutputSchema: workerResult,
       execute: async (args, api, context) => {
@@ -157,6 +167,6 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
         }
       },
     }),
-    { promptSnippet: "Start, message, stop or inspect a Ticket Worker" },
+    { promptSnippet: "Start, inspect, guide, or stop a Worker on a Ticket" },
   );
 }

@@ -54,14 +54,14 @@ export function createRouterExtension(deps: RouterTicketDeps) {
         defineTool({
           name: "end_turn",
           description:
-            "End this turn without a user-visible message. Call alone when background coordination needs no update or your question is already visible. Pending work continues.",
+            "End this turn without sending a message to the user. Call alone when routine coordination needs no update or an ask_user question is already visible. Pending work continues.",
           parameters: obj({}),
           execute: async () => ({
             output: [{ type: "text", text: "Turn ended silently." }],
             control: { terminate: true },
           }),
         }),
-        { promptSnippet: "End the current turn silently after internal coordination" },
+        { promptSnippet: "End this turn silently when no user reply is needed" },
       ),
     ],
     sections: [

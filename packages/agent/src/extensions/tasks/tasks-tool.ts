@@ -311,7 +311,7 @@ export function createTasksTool(manager: TaskManager) {
   return withToolPromptMeta(
     defineTool({
       name: TASKS_TOOL_NAME,
-      description: `Inspect and control background tasks by exact task-N ID. list shows active and recent finished background tasks; read returns a task's output (${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES} bytes, default ${TASK_READ_DEFAULT_BYTES}, tail mode, with sinceBytes/endByte cursors and filter/contextLines search); kill stops an active task.`,
+      description: `Inspect or stop background shell tasks using the exact task-N ID from shell output or tasks list (prefixes or bare numbers do not match). list shows active and recent finished tasks; read returns bounded output (${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES} bytes, default ${TASK_READ_DEFAULT_BYTES}, tail mode, with sinceBytes/endByte paging or filter/contextLines); kill stops an active task.`,
       parameters: obj(
         {
           action: StringEnum(["list", "read", "kill"] as const, {
@@ -319,7 +319,8 @@ export function createTasksTool(manager: TaskManager) {
           }),
           taskId: opt({
             ...BackgroundTaskId.schema,
-            description: "Exact background task ID, e.g. task-138 (required for read and kill)",
+            description:
+              "Exact task-N ID from shell output or tasks list, e.g. task-138 (required for read and kill; prefixes and bare numbers do not match)",
           }),
           status: opt(
             StringEnum(["all", "active", "finished"] as const, {
@@ -414,11 +415,9 @@ export function createTasksTool(manager: TaskManager) {
       },
     }),
     {
-      promptSnippet: "List, read, or stop background tasks by exact task-N ID",
+      promptSnippet: "List, read, or stop background tasks",
       promptGuidelines: [
         "Never poll tasks. Continue independent work or end the turn while waiting for completion notices.",
-        "Read only the output you need with sinceBytes, endByte, or filter and contextLines.",
-        "Always pass the full exact task-N ID from the shell result or tasks list; prefixes and numbers alone do not identify a task.",
       ],
     },
   );

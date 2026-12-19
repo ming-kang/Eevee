@@ -614,9 +614,7 @@ export function makeShellWrap(shell: TaskShell, deps: ShellWrapDependencies): Wr
           promptSnippet: `Execute ${shell === "bash" ? "bash" : "PowerShell"} commands, foreground or background`,
           promptGuidelines: [
             ...(inherited === undefined ? [fallbackRule] : []),
-            "Use background: true for long-running commands when you can continue other work.",
-            "Long foreground commands may move to the background. Completion is reported automatically.",
-            "Background task IDs are exact task-N identifiers; pass the full ID when reading or stopping one.",
+            "Use background: true for long-running commands when you can continue other work; long foreground commands may also move to the background and report completion automatically.",
           ],
         },
         base,

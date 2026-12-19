@@ -211,7 +211,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
         text,
       );
     hasResult("ticket", true, "title is required to create a Ticket.");
-    hasResult("ticket", true, "Invalid or mixed Ticket parameters");
+    hasResult("ticket", true, "edit requires ticketId");
     hasResult("worker", true, "Do not mix parameters.");
     hasResult("today", true, "todo can be 'todo' or 'done' when searching.");
     hasResult("today", false, `[x] Plan v2 {${noteId}}`);
@@ -407,4 +407,44 @@ test("ask_user rejects mixed requests and withdraw_question removes a stale ques
       .length,
     0,
   );
+});
+
+test("ticket tool returns actionable parameter recovery hints", async (t) => {
+  const results: Array<{ isError: boolean; text: string }> = [];
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last?.role === "user") {
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("ticket", {
+              action: "accept",
+              ticketId: "t-1",
+              revision: 2,
+              reportWorkers: ["w-1"],
+            }),
+            fauxToolCall("ticket", { action: "accept", ticketId: "t-1" }),
+            fauxToolCall("ticket", { action: "reopen", ticketId: "t-1" }),
+            fauxToolCall("ticket", { action: "list", ticketId: "t-1" }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }
+      for (const m of ctx.messages) {
+        if (m.role === "toolResult" && m.toolName === "ticket") {
+          results.push({ isError: !!m.isError, text: messageText(m) });
+        }
+      }
+      return fauxAssistantMessage("Checked.");
+    }),
+  });
+  t.after(() => f.close());
+  await f.project.router.send("Test invalid ticket calls.");
+  await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.equal(results.length, 4);
+  assert.ok(results.every((entry) => entry.isError));
+  assert.match(results[0]?.text ?? "", /revision selects an earlier delivery.*expectedRevision/);
+  assert.match(results[1]?.text ?? "", /expectedRevision.*reportWorkers/);
+  assert.match(results[2]?.text ?? "", /reopen requires ticketId and expectedRevision/);
+  assert.match(results[3]?.text ?? "", /list takes no parameters other than action/);
 });

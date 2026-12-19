@@ -55,8 +55,7 @@ function formatQuestionAnsweredNotice(item: RouterQuestion): string {
 }
 
 export function formatQuestionCreated(item: RouterQuestion): string {
-  const label = item.items.length === 1 ? "question" : "questions";
-  return `Your ${label} ${item.id}${aboutTicket(item)} is visible to the user in this conversation. Do not repeat it or announce its delivery. The answer will arrive automatically. If it is no longer needed, withdraw ${item.id} with withdraw_question.`;
+  return `Question ${item.id}${aboutTicket(item)} is visible to the user. Do not repeat it; the answer arrives automatically. Withdraw ${item.id} with withdraw_question if it becomes unnecessary.`;
 }
 
 export function questionSubject(item: RouterQuestion): string {

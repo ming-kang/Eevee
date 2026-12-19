@@ -308,9 +308,13 @@ test("Worker coding tools + tasks + PowerShell produce structural wrapped tool m
       );
     }
     const rulesText = renderRulesSection(resolved.tools, undefined, resolved.extensions) ?? "";
-    for (const token of ["/dev/null", "background: true", "$null", "sinceBytes"]) {
+    for (const token of ["/dev/null", "background: true", "$null", "Never poll tasks"]) {
       assert.ok(rulesText.includes(token), token);
     }
+    assert.equal(rulesText.includes("task-N"), false);
+    const tasksTool = resolved.tools.find((tool) => tool.name === "tasks");
+    assert.ok(tasksTool?.description.includes("sinceBytes"));
+    assert.ok(tasksTool?.description.includes("task-N"));
   } finally {
     await th.cleanup();
   }

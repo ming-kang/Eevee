@@ -18,38 +18,42 @@ import {
 import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
 
 const date = opt(
-  str({ description: "Day as YYYY-MM-DD (default: today). Search spans all days." }),
+  str({
+    description: "read, add, edit, or remove: YYYY-MM-DD (default: today). search spans all days.",
+  }),
 );
 const nodeId = {
   ...NodeId.schema,
-  description: "Read a subtree, edit or remove a line by its ID, e.g. n-1.",
+  description: "read (optional subtree), edit, or remove: node ID from read/search, e.g. n-1.",
 };
-const depth = opt(int({ minimum: 0, description: "Read: how many levels below the top to show." }));
-const query = opt(str({ description: "Search: text to find." }));
+const depth = opt(
+  int({ minimum: 0, description: "read: maximum depth below the root or nodeId." }),
+);
+const query = opt(str({ description: "search: text to find." }));
 const expectedRevision = opt(
-  int({ minimum: 0, description: "Guard a change against the page revision from read." }),
+  int({ minimum: 0, description: "add, edit, or remove: optional page revision guard from read." }),
 );
 const text = str({
   description:
-    "Add: one line or an indented outline, with '- [ ] ' for to-dos. Edit: replacement text for one line.",
+    'add: one line or indented outline (prefix "- [ ] " for to-dos). edit: replacement text for one node.',
 });
 const patch = {
   todo: opt(
     StringEnum(["todo", "done", "none"] as const, {
-      description: "Filter search by todo or done. Set the state on add or edit; none removes it.",
+      description: "search: filter by todo or done. add or edit: set todo state (none clears it).",
     }),
   ),
   parentId: opt(
     str({
       pattern: `^(?:${NodeId.source}|root)$`,
-      description: "Add or edit: parent node ID, or root for the top level.",
+      description: 'add or edit: parent node ID, or "root" for the top level.',
     }),
   ),
   after: opt(
     str({
       pattern: `^(?:${NodeId.source}|first)$`,
       description:
-        "Add or edit: sibling node ID to place after, or first for the initial position.",
+        'add or edit: sibling node ID to place after, or "first" for the initial position.',
     }),
   ),
 };
@@ -59,7 +63,7 @@ function position(value: string | undefined): NodeId | null | undefined {
   return value === "root" || value === "first" ? null : NodeId.parse(value);
 }
 const recursive = opt(
-  bool({ description: "Remove: also remove children (default lifts them up)." }),
+  bool({ description: "remove: delete child nodes too (default lifts children up)." }),
 );
 const inputSchema = union([
   obj({ action: lit("read"), date, nodeId: opt(nodeId), depth }),
@@ -73,10 +77,11 @@ const past = { add: "Added", edit: "Updated", remove: "Removed" };
 export const todayTool = withToolPromptMeta(
   defineTool({
     name: "today",
-    description: "Read, search or change Today, the daily outline shared with the user.",
+    description:
+      "Read, search, or update Today, the daily outline shared with the user. Change Today only when requested; a note is context, not permission to start work. Mention a Ticket with @t-1 to link it without starting work.",
     parameters: obj({
       action: StringEnum(["read", "search", "add", "edit", "remove"] as const, {
-        description: "Read a day or subtree, search all days, add lines, edit or remove one node.",
+        description: "read a day or subtree, search all days, add lines, edit, or remove one node.",
       }),
       date,
       nodeId: opt(nodeId),
@@ -151,5 +156,5 @@ export const todayTool = withToolPromptMeta(
       }
     },
   }),
-  { promptSnippet: "Read, search or change the shared Today outline" },
+  { promptSnippet: "Read, search, or edit Today on request" },
 );

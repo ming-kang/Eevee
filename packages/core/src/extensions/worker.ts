@@ -48,22 +48,21 @@ export function createWorkerExtension(deps: {
       name: "ticket",
       replay: "safe",
       description:
-        "Read your Ticket, share progress or set a special outcome for your final reply. Only the Router maintains the checklist.",
+        "Read your shared Ticket brief, post progress, or set an exceptional outcome for your final reply. Only the Router edits the checklist. Normally, finish by replying directly.",
       parameters: obj({
         action: StringEnum(["read", "progress", "outcome"] as const, {
-          description: "Read the brief, report progress or set a special outcome.",
+          description: "read the Ticket, post progress, or set an exceptional outcome.",
         }),
         section: opt(ticketSection),
         text: opt(
           str({
-            description:
-              "Progress: your milestone, next step or blocker. Use an empty string to clear.",
+            description: 'progress: milestone, next step, or blocker. Pass "" to clear.',
           }),
         ),
         value: opt(
           StringEnum(["blocked", "done"] as const, {
             description:
-              "Outcome: blocked if you cannot continue, done to deliver with services still running. Otherwise just reply.",
+              'outcome: "blocked" if you cannot continue, or "done" to submit your report while leaving a background service running. Otherwise omit and reply normally.',
           }),
         ),
       }),
@@ -99,14 +98,15 @@ export function createWorkerExtension(deps: {
         }
       },
     }),
-    { promptSnippet: "Read this Ticket, report progress or set a special outcome" },
+    { promptSnippet: "Read this Ticket, post progress, or set an exceptional outcome" },
   );
 
   const askRouterTool = withToolPromptMeta(
     defineTool({
       name: "ask_router",
       replay: "safe",
-      description: "Ask the Router a question and wait for the answer in this conversation.",
+      description:
+        "Ask the Router a question and wait for its answer in this conversation. Do not poll after calling.",
       parameters: obj({
         question: str({
           minLength: 1,
@@ -125,7 +125,7 @@ export function createWorkerExtension(deps: {
         }
       },
     }),
-    { promptSnippet: "Ask the Router a question and wait for its reply" },
+    { promptSnippet: "Ask the Router a question and pause until it replies" },
   );
 
   const reportTask = defineTask<{ answer: EntryId; first: EntryId }, { phase: "deliver" }, null>({
