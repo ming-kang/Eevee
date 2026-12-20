@@ -11,7 +11,7 @@ test("Markdown refs retain link order, normalized file locations, images and tic
     "> [Draft][d] and ![chart](eevee:file/fig%201.png)",
     "",
     `- [revision](${ticket}/delivery/3) and [artifact](${ticket}/delivery/3/item/2)`,
-    "- ![plot][p] and [report][r]",
+    "- ![plot][p] and [report][r] from [a discussion](eevee:m-27)",
     "",
     "[d]: eevee:file/./notes//plan.md?workspace=My%20Docs&diff#L2-5",
     "[p]: eevee:file/plot.svg",
@@ -25,6 +25,7 @@ test("Markdown refs retain link order, normalized file locations, images and tic
     { kind: "ticket", ticketId, revision: 3, item: 2 },
     { kind: "file", path: "plot.svg" },
     { kind: "worker", workerId: "w-42", view: "report" },
+    { kind: "message", entryId: 27 },
   ]);
 });
 

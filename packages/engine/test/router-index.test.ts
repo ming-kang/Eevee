@@ -250,6 +250,36 @@ test("history pages break timestamp ties in both directions and skip newer arriv
   }
 });
 
+for (const fts of [false, true]) {
+  test(`a legacy index with merged replies is invalidated once (FTS: ${fts})`, async () => {
+    await withTempDir(async (dir) => {
+      const path = join(dir, "router-index.sqlite");
+      const legacy = openRouterIndex(path);
+      legacy.replaceTail(0, [event(0, 4, 0, "first\n\nsecond", { source: "assistant" })], 4);
+      legacy.close();
+      {
+        using db = new DatabaseSync(path);
+        db.exec("PRAGMA user_version = 0");
+        if (!fts) db.exec("DROP TABLE IF EXISTS events_fts");
+      }
+      const next = openRouterIndex(path);
+      try {
+        assert.deepEqual(next.position(), { through: 0, count: 0 });
+        next.replaceTail(0, [event(0, 2, 0, "first", { source: "assistant" })], 2);
+        assert.deepEqual(next.search({ query: "second", limit: 1 }), []);
+      } finally {
+        next.close();
+      }
+      const reopened = openRouterIndex(path);
+      try {
+        assert.deepEqual(reopened.position(), { through: 2, count: 1 });
+      } finally {
+        reopened.close();
+      }
+    });
+  });
+}
+
 test("an existing Router index with a required day column can still be extended", async () => {
   await withTempDir(async (dir) => {
     const path = join(dir, "router-index.sqlite");

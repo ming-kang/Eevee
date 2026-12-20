@@ -49,6 +49,17 @@ class SqliteRouterIndex implements MemoryIndex {
       if (this.#db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'day'").get()) {
         this.#db.exec("DROP INDEX IF EXISTS idx_router_days; ALTER TABLE events DROP COLUMN day;");
       }
+      if (this.#db.prepare("PRAGMA user_version").get()?.user_version === 0) {
+        // Older indexes merged several assistant messages under the last entry ID.
+        this.#db.exec(`
+          BEGIN IMMEDIATE;
+          DROP TABLE IF EXISTS events_fts;
+          DELETE FROM events;
+          UPDATE position SET through = 0 WHERE id = 1;
+          PRAGMA user_version = 1;
+          COMMIT;
+        `);
+      }
       this.#hasFts = this.#openFts();
     } catch (error) {
       this.#db.close();

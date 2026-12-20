@@ -87,8 +87,8 @@ async function collectLocations(
         ids.add(source.ticketId);
     }
     for (const ref of extractMarkdownRefs(body, message.role)) {
-      if (ref.kind === "file" || (ref.projectId !== undefined && ref.projectId !== projectId))
-        continue;
+      if (ref.kind === "file" || ref.kind === "message") continue;
+      if (ref.projectId !== undefined && ref.projectId !== projectId) continue;
       if (ref.kind === "ticket") ids.add(ref.ticketId);
       else if (ref.kind === "worker") {
         const owner = await workerForId(harness, ref.workerId, context);

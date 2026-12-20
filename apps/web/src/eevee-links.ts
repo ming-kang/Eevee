@@ -1,4 +1,5 @@
 import {
+  type EeveeMessageRef,
   type EeveeWorkerRef,
   type EeveeFileRef as FileRef,
   type ProjectId,
@@ -16,13 +17,23 @@ import { Marked, type Token, type Tokens } from "marked";
 import type { BoardSelection } from "./board.ts";
 import { plainText } from "./markdown-text.ts";
 import { isPlaceholderImageUrl, workspaceUrl } from "./preview.ts";
+import type { MessageFocus } from "./quote.ts";
 
 export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
 
 export type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
 
 export type BoardRef = EeveeTicketRef | EeveeWorkerRef;
-export type EeveeRef = BoardRef | EeveeFileRef;
+export type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef;
+
+export function resolveRouterFocus(
+  focus: MessageFocus | EeveeMessageRef | undefined,
+  conversationId: number | undefined,
+): MessageFocus | undefined {
+  if (!focus || "key" in focus) return focus;
+  if (conversationId !== undefined)
+    return { kind: "message", conversationId, key: `${focus.entryId}:0` };
+}
 
 export async function resolveBoardRef(
   ref: BoardRef,
@@ -49,7 +60,7 @@ export type RichCardItem =
       readonly kind: "eevee";
       readonly href: string;
       readonly label: string;
-      readonly ref: EeveeRef;
+      readonly ref: BoardRef | EeveeFileRef;
     }
   | {
       readonly key: string;
@@ -268,6 +279,7 @@ function classifyStandaloneParagraph(
       counts.set(child.href, seen + 1);
       const key = `${child.href}#${seen}`;
       const ref = parseEeveeRef(child.href, routerEntryId);
+      if (ref?.kind === "message") return undefined;
       const label = plainText(child.text) || child.text.trim();
       if (ref) {
         items.push({ key, kind: "eevee", href: child.href, label: label || child.href, ref });

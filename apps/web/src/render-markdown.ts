@@ -186,6 +186,8 @@ function createMarkdown(locale: Locale, selected?: ReadonlySet<Token>) {
   renderer.link = function ({ href, tokens }) {
     const label = this.parser.parseInline(tokens);
     const ref = parseEeveeRef(href);
+    if (ref?.kind === "message")
+      return `<button type="button" class="ticket-link" data-message-link="${escapeHtml(href)}">${label}</button>`;
     if (ref?.kind === "ticket" || ref?.kind === "worker")
       return `<button type="button" class="ticket-link" data-ticket-link="${escapeHtml(href)}">${label}</button>`;
     if (ref?.kind === "file")

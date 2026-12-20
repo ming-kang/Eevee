@@ -13,7 +13,7 @@ function fit(text: string, budget: number, slice: (length: number) => string): s
   return low ? slice(low) : "";
 }
 
-function boundary(text: string, index: number): number {
+export function boundary(text: string, index: number): number {
   const code = text.charCodeAt(index);
   return code >= 0xdc00 && code <= 0xdfff ? index - 1 : index;
 }

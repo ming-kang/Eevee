@@ -1,4 +1,5 @@
 import {
+  type EeveeMessageRef,
   formatEeveeRef,
   type ProjectId,
   type ProjectState,
@@ -122,7 +123,7 @@ export function Workbench({
   appearance: Command[];
 }) {
   const { t } = useI18n();
-  const [messageFocus, setMessageFocus] = useState<MessageFocus>();
+  const [messageFocus, setMessageFocus] = useState<MessageFocus | EeveeMessageRef>();
   const [questionFocus, setQuestionFocus] = useState<{ id: QuestionId }>();
   const [documents, setDocuments] = useState(() =>
     parseDocumentTabs(readStorage(documentTabsKey(project.id))),
@@ -482,6 +483,15 @@ export function Workbench({
     async (ref: ResolveProjectFileQuery) => (await api.resolveProjectFile(project.id, ref)).file,
     [project.id],
   );
+  const openMessageRef = useCallback(
+    (ref: MessageFocus | EeveeMessageRef) => {
+      pending();
+      showRouter();
+      setQuestionFocus(undefined);
+      setMessageFocus(ref);
+    },
+    [pending, showRouter],
+  );
   const openQuoteAnchor = useCallback(
     (anchor: SourceAnchor, excerpt?: string, deliveredAt?: number) => {
       const current = pending();
@@ -502,9 +512,7 @@ export function Workbench({
             update({ today: target.request });
             return;
           case "router":
-            showRouter();
-            setQuestionFocus(undefined);
-            setMessageFocus(target.focus);
+            openMessageRef(target.focus);
             return;
           case "board":
             if (target.changed) showToast("Requirements changed since this annotation.");
@@ -534,7 +542,7 @@ export function Workbench({
       pending,
       update,
       go,
-      showRouter,
+      openMessageRef,
       applyBoardSelection,
       openDocument,
       layout.openInspector,
@@ -724,10 +732,19 @@ export function Workbench({
       workspaces: project.workspaces,
       tickets: ticketIndex,
       openBoardRef,
+      openMessageRef,
       openFileRef,
       resolveFile: resolveProjectFile,
     }),
-    [project.id, project.workspaces, ticketIndex, openBoardRef, openFileRef, resolveProjectFile],
+    [
+      project.id,
+      project.workspaces,
+      ticketIndex,
+      openBoardRef,
+      openMessageRef,
+      openFileRef,
+      resolveProjectFile,
+    ],
   );
 
   return (

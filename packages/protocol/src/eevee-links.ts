@@ -24,7 +24,12 @@ export type EeveeFileRef = {
   readonly diff?: true;
 };
 
-export type EeveeRef = EeveeTicketRef | EeveeWorkerRef | EeveeFileRef;
+export type EeveeMessageRef = {
+  readonly kind: "message";
+  readonly entryId: number;
+};
+
+export type EeveeRef = EeveeTicketRef | EeveeWorkerRef | EeveeFileRef | EeveeMessageRef;
 
 const LINE_HASH = /^L([1-9]\d*)(?:-L?([1-9]\d*))?$/;
 
@@ -63,7 +68,12 @@ function parseResource(path: string): EeveeTicketRef | EeveeWorkerRef | undefine
   }
 }
 
-export function formatEeveeRef(ref: EeveeTicketRef | EeveeWorkerRef): string {
+export function formatEeveeRef(ref: EeveeTicketRef | EeveeWorkerRef | EeveeMessageRef): string {
+  if (ref.kind === "message") {
+    if (safePositiveInt(String(ref.entryId)) !== ref.entryId)
+      throw new RangeError("Invalid Router message ID");
+    return `eevee:m-${ref.entryId}`;
+  }
   const scope = ref.projectId === undefined ? "" : `${ProjectId.parse(ref.projectId)}/`;
   const base = `eevee:${scope}`;
   if (ref.kind === "worker") {
@@ -161,6 +171,11 @@ function parseFileRef(href: string): EeveeFileRef | undefined {
 
 export function parseEeveeRef(href: string): EeveeRef | undefined {
   if (!href.startsWith("eevee:")) return undefined;
+  const message = /^eevee:m-([1-9]\d*)$/.exec(href);
+  if (message?.[1]) {
+    const entryId = safePositiveInt(message[1]);
+    return entryId === undefined ? undefined : { kind: "message", entryId };
+  }
   return href.startsWith("eevee:file/")
     ? parseFileRef(href)
     : parseResource(href.slice("eevee:".length));

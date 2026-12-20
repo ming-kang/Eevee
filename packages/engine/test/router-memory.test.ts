@@ -8,6 +8,8 @@ import {
   fauxProvider,
   fauxText,
   fauxToolCall,
+  getCurrentSystemPrompt,
+  getCurrentTools,
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
@@ -18,6 +20,7 @@ import {
   lastMessage,
   MODEL_ID,
   messageText,
+  waitFor,
   withTempDir,
   withTestEngine,
 } from "./helpers.ts";
@@ -52,7 +55,10 @@ test("Router can browse from year to day, page through excerpts and recover the 
       const date = text?.match(/\d{4}-\d\d-\d\d/)?.[0];
       if (date) return ask({ action: "browse", date, limit: 1, cursor: 0 });
     }
-    if (pages.length === 5) return ask({ action: "read", range: "0" });
+    if (pages.length === 5) {
+      const uri = pages[3]?.match(/eevee:m-\d+/)?.[0];
+      if (uri) return ask({ action: "read", range: uri, around: 1 });
+    }
     return reply("Done.");
   };
   await withTestEngine(
@@ -67,6 +73,7 @@ test("Router can browse from year to day, page through excerpts and recover the 
       assert.doesNotMatch(pages[3] ?? "", /Original ending/);
       assert.match(pages[4] ?? "", /\[1 .* assistant\] Noted\./);
       assert.ok(pages[5]?.includes(original));
+      assert.match(pages[5] ?? "", /\[1 eevee:m-\d+ .* assistant\]\nNoted\./);
       await talk(project, "List");
       assert.match(pages[6] ?? "", /user\] List\n.*user\] Browse\n.*cursor=2/);
       await talk(project, "Invalid");
@@ -83,6 +90,7 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const recalls: string[] = [];
     let attempt = 0;
+    let obsolete = "";
     const responseFactory: FauxResponseFactory = (ctx) => {
       const last = lastMessage(ctx);
       if (last?.role === "toolResult") {
@@ -90,6 +98,8 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
         return reply("Found.");
       }
       if (last && messageText(last) === "Recall") return ask({ action: "read", range: "0..1" });
+      if (last && messageText(last) === "Old link")
+        return reply([fauxToolCall("read", { path: obsolete })], { stopReason: "toolUse" });
       if (last && messageText(last) === "Search")
         return ask({ action: "search", query: "  项目伙伴  ", source: "user" });
       return reply(++attempt === 1 ? "Obsolete answer" : "Current answer");
@@ -100,6 +110,11 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
       const project = await engine.openProject(projectId);
       path = projectPaths(engine.layout, projectId).memoryIndex;
       await talk(project, `${"甲".repeat(500)}项目伙伴\nKeep this exact line.${"乙".repeat(500)}`);
+      const previous = (await project.root.entries({}, 10, undefined, context)).items.find(
+        (entry) => entry.model?.[0]?.role === "assistant",
+      );
+      assert.ok(previous);
+      obsolete = `eevee:m-${previous.id}`;
       await project.router.retry();
       await project.root.waitForIdle(context);
       await talk(project, "Recall");
@@ -113,8 +128,94 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
       await talk(await engine.openProject(projectId), "Recall");
       assert.equal(recalls.length, 3);
       assert.equal(recalls[2], recalls[0]);
+      await talk(await engine.openProject(projectId), "Old link");
+      assert.match(recalls[3] ?? "", /No such Router message/);
+      assert.doesNotMatch(recalls[3] ?? "", /Current answer|Obsolete answer/);
     }, options);
   });
+});
+
+test("a Worker cannot open a Router message by guessing or receiving its link", async () => {
+  let uri = "";
+  let workerTools: string[] = [];
+  let result: { failed: boolean; text: string } | undefined;
+  const responseFactory: FauxResponseFactory = (ctx) => {
+    if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
+    const last = lastMessage(ctx);
+    if (last?.role === "toolResult") {
+      result = { failed: last.isError, text: messageText(last) };
+      return reply("Finished.");
+    }
+    workerTools = getCurrentTools(ctx.messages).map((tool) => tool.name);
+    return reply([fauxToolCall("read", { path: uri })], { stopReason: "toolUse" });
+  };
+  await withTestEngine(
+    async ({ engine, client, dir }) => {
+      const { project } = await client.createProject({ title: "Access", workspaces: [dir] });
+      const work = await createRouterWork(engine, project.id);
+      await talk(work.handle, "Router-only text");
+      const original = (await work.handle.root.entries({}, 10, undefined, context)).items.find(
+        (entry) =>
+          entry.model?.[0]?.role === "user" && messageText(entry.model[0]) === "Router-only text",
+      );
+      assert.ok(original);
+      uri = `eevee:m-${original.id}`;
+      const ticket = await work.create({ title: "Access" });
+      await work.send(ticket.id, { kind: "start", title: "Inspect" }, uri);
+      await waitFor(() => !!result, "Worker attempted a read");
+      assert.ok(workerTools.includes("read") && !workerTools.includes("memory"));
+      assert.ok(result?.failed);
+      assert.doesNotMatch(result.text, /Router-only text/);
+      assert.equal(existsSync(projectPaths(engine.layout, project.id).memoryIndex), false);
+    },
+    { responseFactory },
+  );
+});
+
+test("retry excludes already indexed tool-turn messages without reassigning their links", async () => {
+  let oldLink = "";
+  let first = true;
+  const results: string[] = [];
+  const responseFactory: FauxResponseFactory = (ctx) => {
+    const last = lastMessage(ctx);
+    if (last?.role === "toolResult") {
+      const text = messageText(last);
+      if (first) {
+        first = false;
+        oldLink = text.match(/eevee:m-\d+/)?.[0] ?? "";
+        return reply("Old conclusion");
+      }
+      results.push(text);
+      return reply("Done.");
+    }
+    if (first)
+      return reply(
+        [
+          fauxText("Old reasoning in public"),
+          fauxToolCall("memory", { action: "search", source: "assistant" }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    if (last && messageText(last) === "Old link") return ask({ action: "read", range: oldLink });
+    if (last && messageText(last) === "Current") return ask({ action: "read", range: "1" });
+    return reply("Replacement");
+  };
+  await withTestEngine(
+    async ({ engine, client, dir }) => {
+      const id = (await client.createProject({ title: "Retry", workspaces: [dir] })).project.id;
+      const project = await engine.openProject(id);
+      await talk(project, "Consider this.");
+      assert.match(oldLink, /^eevee:m-\d+$/);
+      await project.router.retry();
+      await project.root.waitForIdle(context);
+      await talk(project, "Old link");
+      await talk(project, "Current");
+      assert.match(results[0] ?? "", /No such Router message/);
+      assert.match(results[1] ?? "", /\[1 eevee:m-\d+ .* assistant\]\nReplacement$/);
+      assert.ok(!results[1]?.includes(oldLink));
+    },
+    { responseFactory },
+  );
 });
 
 test("recall sees settled events during a tool turn without overriding Router compaction", async () => {
@@ -298,6 +399,12 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
       return reply("Found.");
     }
     const text = last && messageText(last);
+    if (text?.startsWith("Read "))
+      return reply([fauxToolCall("read", { path: text.slice(5) })], { stopReason: "toolUse" });
+    if (text?.startsWith("Nested ")) {
+      const code = `return await tools.read({path: ${JSON.stringify(text.slice(7))}, offset: 2, limit: 1});`;
+      return reply([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
+    }
     if (text === "Recall") return ask({ action: "read", range: "0..1" });
     if (text?.includes("<kept-start>")) return reply("Handoff only.");
     return reply("Original answer.");
@@ -307,10 +414,16 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
       await client.patchSettings({
         models: { dreamer: { provider: faux.provider.id, modelId: "dream" } },
       });
-      const id = (await client.createProject({ title: "History", workspaces: [dir] })).project.id;
+      const {
+        project: { id },
+      } = await client.createProject({
+        title: "History",
+        workspaces: [dir],
+        tools: { router: { codemode: true } },
+      });
       const project = await engine.openProject(id);
       const path = projectPaths(engine.layout, id).memoryIndex;
-      const request = `Original request. ${"a".repeat(12_400)} End of request.`;
+      const request = `Original request. ${"a".repeat(12_400)}\nExact second line.\nEnd of request.`;
       await talk(project, request);
       await talk(project, `Different topic. ${"b".repeat(3000)}`);
       assert.equal((await project.router.compact()).compacted, true);
@@ -321,6 +434,13 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
       assert.ok(recalled.includes(request));
       assert.match(recalled, /Original answer\./);
       assert.doesNotMatch(recalled, /Handoff only|Different topic/);
+      const [user, assistant] = recalled.match(/eevee:m-\d+/g) ?? [];
+      assert.ok(user && assistant);
+      await talk(project, `Read ${assistant}`);
+      assert.equal(recalled, "Original answer.");
+      await talk(project, `Nested ${user}`);
+      assert.match(recalled, /Exact second line\./);
+      assert.doesNotMatch(recalled, /Original request|End of request/);
     },
     { faux, responseFactory },
   );

@@ -18,7 +18,9 @@ import {
 import { estimateTokens, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, RouterDispatchEntry } from "../src/docs.ts";
 import { searchPreview } from "../src/memory/excerpt.ts";
-import { ExchangeStream } from "../src/memory/projection.ts";
+import { projectExchanges } from "../src/memory/projection.ts";
+import { messageLines, readRange } from "../src/memory/read.ts";
+import { eventHeader, type MemoryEvent } from "../src/memory/records.ts";
 
 const now = Date.parse("2026-12-14T12:00:00Z");
 const ticketId = TicketId.from(1);
@@ -38,10 +40,10 @@ const result = (
 });
 
 test("the six exchange types preserve attribution without tool noise, failed dispatches or private reasoning", () => {
-  const stream = new ExchangeStream();
+  const entries: EntryRecord[] = [];
   let id = 0;
   const send = (kind: string, message: Message, data?: EntryRecord["data"]) => {
-    stream.push({
+    entries.push({
       id: ++id as EntryId,
       conversationId: ROOT_CONVERSATION_ID,
       kind,
@@ -56,6 +58,7 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       [
         fauxThinking("irrelevant"),
         fauxText("I will check."),
+        fauxText("Both pages."),
         fauxToolCall(
           "worker",
           {
@@ -90,7 +93,7 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       { stopReason: "toolUse" },
     ),
   );
-  stream.push({
+  entries.push({
     id: ++id as EntryId,
     conversationId: ROOT_CONVERSATION_ID,
     kind: RouterDispatchEntry.kind,
@@ -141,12 +144,13 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       },
     ],
   });
-  const events = stream.take(0);
+  const events = entries.flatMap(projectExchanges);
   assert.deepEqual(
     events.map((event) => [event.source, event.text]),
     [
       ["user", "Check the layout.\nKeep the sidebar."],
-      ["assistant", "I will check.\n\nHanding it off."],
+      ["assistant", "I will check.\nBoth pages."],
+      ["assistant", "Handing it off."],
       ["dispatch", "Inspect the toolbar"],
       ["worker", "Which screen?"],
       ["question", "Small screens"],
@@ -154,16 +158,52 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       ["report", "second"],
     ],
   );
-  assert.equal(events[2]?.ticketId, ticketId);
   assert.deepEqual(
-    events.slice(2, 4).map((event) => [event.workerId, event.dispatchNo]),
+    events.slice(1, 3).map((e) => e.entryId),
+    [2, 4],
+  );
+  assert.equal(events[3]?.ticketId, ticketId);
+  assert.deepEqual(
+    events.slice(3, 5).map((event) => [event.workerId, event.dispatchNo]),
     [
       [WorkerId.from(2), 1],
       [WorkerId.from(2), 1],
     ],
   );
-  assert.equal(events[5]?.report?.answerEntryId, 40);
-  assert.equal(events[6]?.report?.status, "blocked");
+  assert.equal(events[6]?.report?.answerEntryId, 40);
+  assert.equal(events[7]?.report?.status, "blocked");
+});
+
+test("message reads are line-based and bounded, with character paging for an oversized line", () => {
+  const path = "eevee:m-27";
+  const page = messageLines("before\noriginal\nafter", { path, offset: 2, limit: 1 });
+  assert.equal(page.output[0]?.text, "original");
+  assert.equal(page.structuredOutput, "original");
+  assert.match(page.diagnostics[0]?.message ?? "", /offset=3/);
+  assert.throws(() => messageLines("line", { path, offset: 2 }), /beyond end/);
+  const long = messageLines("界".repeat(20_000), { path });
+  assert.equal(long.structuredOutput, "界".repeat(Math.floor((50 * 1024) / 3)));
+  assert.match(long.diagnostics[0]?.message ?? "", /memory read/);
+});
+
+test("character paging keeps the message address and never splits a Unicode character", () => {
+  const event: MemoryEvent = { id: 0, source: "user", entryId: 27, at: now, text: "" };
+  const header = eventHeader(event);
+  event.text = `${"a".repeat(15_999 - header.length)}🚀 end`;
+  const index = {
+    countBefore: () => 0,
+    read: () => [event],
+    position: () => ({ count: 1, through: 27 }),
+  };
+  const first = readRange(index, "eevee:m-27", 0, 0);
+  assert.ok(first.isWellFormed());
+  const continuation = /\n\[Continue with range=(eevee:m-27) offset=(\d+)\]$/.exec(first);
+  assert.ok(continuation?.[1]);
+  const second = readRange(index, continuation[1], 0, Number(continuation[2]));
+  assert.equal(first.slice(0, continuation.index) + second, header + event.text);
+  assert.throws(() => readRange(index, "eevee:m-26", 0, 0), /No such Router message/);
+  event.source = "report";
+  assert.throws(() => readRange(index, "eevee:m-27", 0, 0), /No such Router message/);
 });
 
 test("search shows the matching passage without losing the speaker, Ticket or original spelling", () => {

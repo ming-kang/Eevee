@@ -336,9 +336,16 @@ export const Markdown = memo(function Markdown({
   const onClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       if (event.target instanceof Element) {
-        const ticketButton = event.target.closest<HTMLButtonElement>("button[data-ticket-link]");
-        const selection = ticketButton && parseEeveeRef(ticketButton.dataset.ticketLink ?? "");
-        if (selection && selection.kind !== "file" && rich) {
+        const link = event.target.closest<HTMLButtonElement>(
+          "button[data-ticket-link], button[data-message-link]",
+        );
+        const selection =
+          link && parseEeveeRef(link.dataset.messageLink ?? link.dataset.ticketLink ?? "");
+        if (selection?.kind === "message" && rich) {
+          rich.openMessageRef(selection);
+          return;
+        }
+        if ((selection?.kind === "ticket" || selection?.kind === "worker") && rich) {
           rich.openBoardRef(selection);
           return;
         }

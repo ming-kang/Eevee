@@ -65,6 +65,9 @@ export function eventHeader(event: MemoryEvent): string {
   const time = new Date(at).toTimeString().slice(0, 5);
   const label = [
     id,
+    source === "user" || source === "assistant"
+      ? formatEeveeRef({ kind: "message", entryId: event.entryId })
+      : undefined,
     memoryDay(at),
     time,
     source,

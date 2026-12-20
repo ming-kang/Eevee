@@ -107,7 +107,7 @@ test("resource references round-trip without losing their project or accepting a
     ]) {
       const href = `eevee:${scope}${resource}`;
       const ref = parseEeveeRef(href);
-      assert.ok(ref && ref.kind !== "file");
+      assert.ok(ref?.kind === "ticket" || ref?.kind === "worker");
       assert.equal(ref.projectId, scope ? project : undefined);
       assert.equal(formatEeveeRef(ref), href);
     }
@@ -133,6 +133,23 @@ test("resource references round-trip without losing their project or accepting a
     () => formatEeveeRef({ kind: "ticket", ticketId: TicketId.from(1), item: 1 }),
     RangeError,
   );
+});
+
+test("Router message links use a positive project-local entry ID, never a partial address", () => {
+  const ref = { kind: "message", entryId: 27 } as const;
+  assert.equal(formatEeveeRef(ref), "eevee:m-27");
+  assert.deepEqual(parseEeveeRef("eevee:m-27"), ref);
+  for (const resource of [
+    "m-0",
+    "m-01",
+    "m-1/2",
+    "m-1x",
+    "m-1?x",
+    "m-9007199254740992",
+    `${project}/m-1`,
+  ])
+    assert.equal(parseEeveeRef(`eevee:${resource}`), undefined);
+  assert.throws(() => formatEeveeRef({ kind: "message", entryId: 1.2 }), RangeError);
 });
 
 test("a mention must end on a complete Ticket ID", () => {

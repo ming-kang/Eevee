@@ -8,12 +8,26 @@ import {
   formatFileLineBadge,
   parseEeveeRef,
   resolveBoardRef,
+  resolveRouterFocus,
   resolveWorkspaceImage,
   retainWorkspaceImages,
 } from "./eevee-links.ts";
 import { createReadingHistory } from "./navigation-core.ts";
 import { renderMarkdown } from "./render-markdown.ts";
 import { projectA, projectB } from "./test-projects.ts";
+
+test("Router message links render as conversation jumps, not Ticket cards or file links", () => {
+  const source = "[Original request](eevee:m-27)";
+  const ref = parseEeveeRef("eevee:m-27");
+  assert.ok(ref?.kind === "message");
+  assert.equal(resolveRouterFocus(ref, undefined), undefined);
+  const target = resolveRouterFocus(ref, 9);
+  assert.deepEqual(target, { kind: "message", conversationId: 9, key: "27:0" });
+  assert.equal(resolveRouterFocus(target, 9), target);
+  assert.match(renderMarkdown(source), /data-message-link="eevee:m-27">Original request/);
+  assert.doesNotMatch(renderMarkdown("[invalid](eevee:m-0)"), /data-message-link/);
+  assert.equal(extractRichBlocks(source)[0]?.kind, "markdown");
+});
 
 test("absolute links keep the original project even when both projects have t-1 and w-42", async () => {
   const ticketId = TicketId.from(1);

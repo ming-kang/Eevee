@@ -1,5 +1,6 @@
 import { contentText, type Message } from "@earendil-works/pi-ai";
 import { CompactionEntry, type EntryRecord } from "@earendil-works/pi-durable";
+import { parseEeveeRef } from "@eevee/protocol";
 import { recordedFileOps } from "../../shared/file-ops.ts";
 import { isRecord } from "../../shared/guards.ts";
 
@@ -147,7 +148,7 @@ function addFileOp(fileOps: FileOperations, toolName: string, path: unknown): vo
   if (typeof path !== "string" || path.length === 0) return;
   switch (toolName) {
     case "read":
-      fileOps.read.add(path);
+      if (parseEeveeRef(path)?.kind !== "message") fileOps.read.add(path);
       break;
     case "write":
       fileOps.written.add(path);

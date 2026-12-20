@@ -1,8 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { AssistantMessage, UserMessage } from "@earendil-works/pi-ai";
+import { contentText, type UserMessage } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
-  CompactionEntry,
   type Conversation,
   type Cursor,
   type EntryId,
@@ -73,57 +72,20 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
   });
 }
 
-function assistantText(message: AssistantMessage): string {
-  if (message.stopReason === "error" || message.stopReason === "aborted") return "";
-  return message.content
-    .flatMap((part) => (part.type === "text" && part.text.trim() ? [part.text] : []))
-    .join("\n\n");
-}
-
-export class ExchangeStream {
-  readonly #parts: Exchange[] = [];
-  readonly #events: Exchange[] = [];
-
-  get pending(): boolean {
-    return this.#parts.length > 0;
+export function projectExchanges(entry: EntryRecord): Exchange[] {
+  const message = entry.model?.[0];
+  if (RouterDispatchEntry.is(entry)) {
+    const { ticketId, workerId, dispatchNo, text, at } = entry.data;
+    return [{ entryId: entry.id, source: "dispatch", ticketId, workerId, dispatchNo, text, at }];
   }
-
-  take(start: number): MemoryEvent[] {
-    return this.#events.splice(0).map((event, i) => ({ ...event, id: start + i }));
+  if (AssistantEntry.is(entry) && message?.role === "assistant") {
+    if (message.stopReason === "error" || message.stopReason === "aborted") return [];
+    const text = contentText(message.content);
+    return text.trim()
+      ? [{ entryId: entry.id, at: message.timestamp, source: "assistant", text }]
+      : [];
   }
-
-  #flush(before = Infinity): void {
-    const parts = this.#parts.splice(0, this.#parts.filter((part) => part.entryId < before).length);
-    const last = parts.at(-1);
-    if (last) this.#events.push({ ...last, text: parts.map((part) => part.text).join("\n\n") });
-  }
-
-  push(entry: EntryRecord): void {
-    const message = entry.model?.[0];
-    if (RouterDispatchEntry.is(entry)) {
-      const { ticketId, workerId, dispatchNo, text, at } = entry.data;
-      this.#flush();
-      this.#events.push({
-        entryId: entry.id,
-        source: "dispatch",
-        ticketId,
-        workerId,
-        dispatchNo,
-        text,
-        at,
-      });
-    } else if (CompactionEntry.is(entry)) {
-      this.#flush(entry.head);
-    } else if (AssistantEntry.is(entry) && message?.role === "assistant") {
-      const text = assistantText(message);
-      if (text)
-        this.#parts.push({ entryId: entry.id, at: message.timestamp, source: "assistant", text });
-      if (message.stopReason !== "toolUse") this.#flush();
-    } else if (message?.role === "user") {
-      this.#flush();
-      this.#events.push(...incoming(entry, message));
-    }
-  }
+  return message?.role === "user" ? incoming(entry, message) : [];
 }
 
 export async function syncEvents(
@@ -131,45 +93,35 @@ export async function syncEvents(
   index: MemoryIndex,
   context: Context,
 ): Promise<void> {
-  let { count, through } = index.position();
-  const minEntryId = (through + 1) as EntryId;
-  let stream = new ExchangeStream();
+  const position = index.position();
+  let count = position.count;
+  const minEntryId = (position.through + 1) as EntryId;
   let cursor: Cursor | undefined;
-  let settled = through;
-  const ready: MemoryEvent[] = [];
-  const flush = () => {
-    if (settled === through) return;
-    index.replaceTail(count, ready, settled);
-    count += ready.length;
-    through = settled;
-    ready.length = 0;
-  };
   do {
     const page = await root.entries({ minEntryId, order: "ascending" }, 128, cursor, context);
+    let start = count;
+    let tail: Exchange[] = [];
     for (const entry of page.items) {
-      if (entry.kind === ROUTER_RETRY_ENTRY_KIND || ResetEntry.is(entry)) {
-        flush();
-        const reset = ResetEntry.is(entry);
-        const targets = new Set<number>(entry.edits?.map((edit) => edit.target));
-        const from = reset ? 0 : index.countBefore(Math.min(...targets));
-        const tail = reset
-          ? []
-          : [...index.read(from, count), ...stream.take(count)]
-              .filter((event) => event.source !== "assistant" || !targets.has(event.entryId))
-              .map((event, i) => ({ ...event, id: from + i }));
-        index.replaceTail(from, tail, entry.id);
-        count = from + tail.length;
-        through = entry.id;
-        stream = new ExchangeStream();
+      if (ResetEntry.is(entry)) {
+        start = 0;
+        tail = [];
+      } else if (entry.kind === ROUTER_RETRY_ENTRY_KIND && entry.edits?.length) {
+        const targets = new Set<number>(entry.edits.map((edit) => edit.target));
+        const from = Math.min(start, index.countBefore(Math.min(...targets)));
+        tail = [...index.read(from, start), ...tail].filter(
+          (event) => event.source !== "assistant" || !targets.has(event.entryId),
+        );
+        start = from;
       } else {
-        stream.push(entry);
-      }
-      if (!stream.pending) {
-        ready.push(...stream.take(count + ready.length));
-        settled = entry.id;
+        tail.push(...projectExchanges(entry));
       }
     }
-    flush();
+    const last = page.items.at(-1);
+    if (last) {
+      const events = tail.map((event, i) => ({ ...event, id: start + i }));
+      index.replaceTail(start, events, last.id);
+      count = start + events.length;
+    }
     cursor = page.next;
   } while (cursor !== undefined);
 }

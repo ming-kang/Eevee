@@ -1,5 +1,6 @@
 import {
   type BackgroundTaskId,
+  type EeveeMessageRef,
   isClosedTicket,
   type ProjectSummary,
   parseConversationView,
@@ -35,6 +36,7 @@ import {
   restoreInputs,
   routerDraftKey,
 } from "./drafts.ts";
+import { resolveRouterFocus } from "./eevee-links.ts";
 import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { plainText } from "./markdown-text.ts";
@@ -298,7 +300,7 @@ export const Router = memo(function Router({
   ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
   questionStatus?: ReadonlyMap<QuestionId, QuestionLoadState>;
   openQuestion: (id: QuestionId) => void;
-  messageFocus?: MessageFocus;
+  messageFocus?: MessageFocus | EeveeMessageRef;
   quote: Quote;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   hidden: boolean;
@@ -317,6 +319,10 @@ export const Router = memo(function Router({
     [projectId],
   );
   const { view, error } = useConversation(connect, enabled);
+  const focus = useMemo(
+    () => resolveRouterFocus(messageFocus, view?.conversation.id),
+    [messageFocus, view?.conversation.id],
+  );
   const { run, busy, error: actionError } = useAction();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const find = useRef<() => void>(null);
@@ -486,7 +492,7 @@ export const Router = memo(function Router({
             questionFocus={questionFocus}
             ensureQuestion={ensureQuestion}
             questionStatus={questionStatus}
-            messageFocus={messageFocus}
+            messageFocus={focus}
             onOpenTask={openRouterTask}
             empty={emptySurface}
             readEntries={readEntries}
