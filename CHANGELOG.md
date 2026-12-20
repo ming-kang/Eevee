@@ -40,8 +40,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
 - With a 400K working context, Workers start background compaction at about 380K. They keep the latest message boundary and everything added while summarizing, without a separate retention setting.
 - After context compaction, Workers retain their Ticket, recent instructions from the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks.
-- The Router remembers exchanges with you and Workers, including dispatches, questions, your answers and reports. The optional Dreamer organizes them by topic. Key decisions take priority over routine updates as details fade. Search shows the matching passage, and the Router can still read the original exchanges.
-- The Router refreshes history at the context limit or after a long pause with heavy tool output. At the default 400K limit, it targets 40K of history including recent messages, open Tickets, pending questions and running tasks.
+- The Router can search and read exchanges with you and Workers even after compaction. It no longer runs Dreamer in the background or inserts a memory timeline during compaction. Saved Dreamer settings and past usage are preserved.
+- Router compaction uses a model-generated handoff with recent directions, open Tickets, pending questions and running tasks.
 - Custom Router instructions, from the project or Settings, now add to Eevee's built-in Router guidance instead of replacing it. Remove any copied default guidance from your instructions.
 - The Router can inspect a Worker's recent turns, tool calls and errors without interrupting it, and checks why a Worker failed before replacing it. If the replacement misses the same way, the Router stops retrying and tells you.
 

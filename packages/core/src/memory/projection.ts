@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { Message, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, UserMessage } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
   CompactionEntry,
@@ -73,13 +73,8 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
   });
 }
 
-export function assistantText(message: Message): string {
-  if (
-    message.role !== "assistant" ||
-    message.stopReason === "error" ||
-    message.stopReason === "aborted"
-  )
-    return "";
+function assistantText(message: AssistantMessage): string {
+  if (message.stopReason === "error" || message.stopReason === "aborted") return "";
   return message.content
     .flatMap((part) => (part.type === "text" && part.text.trim() ? [part.text] : []))
     .join("\n\n");
@@ -134,7 +129,6 @@ export class ExchangeStream {
 export async function syncEvents(
   root: Conversation,
   index: MemoryIndex,
-  invalidate: (from: number, entry: number) => Promise<void>,
   context: Context,
 ): Promise<void> {
   let { count, through } = index.position();
@@ -163,7 +157,6 @@ export async function syncEvents(
           : [...index.read(from, count), ...stream.take(count)]
               .filter((event) => event.source !== "assistant" || !targets.has(event.entryId))
               .map((event, i) => ({ ...event, id: from + i }));
-        await invalidate(from, entry.id);
         index.replaceTail(from, tail, entry.id);
         count = from + tail.length;
         through = entry.id;

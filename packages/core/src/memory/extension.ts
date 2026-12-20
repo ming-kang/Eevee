@@ -1,21 +1,19 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import {
-  AgentDoc,
-  CompactionTask,
+  type Conversation,
   defineExtension,
   defineTool,
-  hook,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
-import { effectiveContextTokens, estimateTokens } from "@eevee/protocol";
 import { toolErrorResult } from "../extensions/tool-result.ts";
 import { ROUTER_MEMORY_EXTENSION } from "../roles.ts";
-import { ROUTER_CONTINUITY_NOTE, routerOpening } from "../router-opening.ts";
+import { searchPreview } from "./excerpt.ts";
+import { syncEvents } from "./projection.ts";
 import { eventText, MEMORY_SOURCES, type MemoryIndex, memoryDay } from "./records.ts";
-import type { RouterMemory } from "./runtime.ts";
-import { historyBudget, renderMemory, searchPreview } from "./view.ts";
+
+export type MemoryAccess = () => { root: Conversation; index: MemoryIndex };
 
 const PAGE_CHARS = 16_000;
 
@@ -28,12 +26,7 @@ function dateBoundary(value: string, nextDay = false): number {
   return date.getTime();
 }
 
-export function readRange(
-  index: MemoryIndex,
-  range: string,
-  around: number,
-  offset: number,
-): string {
+function readRange(index: MemoryIndex, range: string, around: number, offset: number): string {
   const match = /^(\d+)(?:\.\.(\d+))?$/.exec(range.trim());
   if (!match) throw new Error("Provide an event number or an inclusive range like 40..51.");
   const first = Number(match[1]);
@@ -59,12 +52,13 @@ export function readRange(
   return lines.join("\n\n");
 }
 
-function memoryTool(resolve: () => RouterMemory | undefined) {
+function memoryTool(resolve: MemoryAccess) {
+  let pending = Promise.resolve();
   return withToolPromptMeta(
     defineTool({
       name: "memory",
       description:
-        "Search past exchanges and episode summaries, or read original exchanges by event number. <memory> is a selective summary: read the original before relying on a past decision or exact wording. Live Tickets and questions show current state.",
+        "Search past exchanges or read them by event number. Search results are excerpts: read the original before relying on a past decision or exact wording. Live Tickets and questions show current state.",
       parameters: obj({
         action: StringEnum(["search", "read"] as const, {
           description: "Search text or read a numbered range",
@@ -91,28 +85,27 @@ function memoryTool(resolve: () => RouterMemory | undefined) {
         ),
       }),
       execute: async (args, api, context) => {
-        const memory = resolve();
-        if (!memory || api.conversationId !== ROOT_CONVERSATION_ID)
+        if (api.conversationId !== ROOT_CONVERSATION_ID)
           return toolErrorResult("Memory is unavailable.");
         try {
-          const { index, episodes } = await memory.snapshot(context);
+          const { root, index } = resolve();
+          const sync = () => syncEvents(root, index, context);
+          pending = pending.then(sync, sync);
+          await pending;
           if (args.action === "read") {
             const text = readRange(index, args.range ?? "", args.around ?? 0, args.offset ?? 0);
             return { output: [{ type: "text", text }] };
           }
           const query = args.query?.trim();
           if (!query) return toolErrorResult("A search query is required.");
-          const matches = index.search(
-            {
-              query,
-              source: args.source,
-              ticketId: args.ticketId,
-              from: args.from ? dateBoundary(args.from) : undefined,
-              until: args.to ? dateBoundary(args.to, true) : undefined,
-              limit: args.limit ?? 10,
-            },
-            episodes,
-          );
+          const matches = index.search({
+            query,
+            source: args.source,
+            ticketId: args.ticketId,
+            from: args.from ? dateBoundary(args.from) : undefined,
+            until: args.to ? dateBoundary(args.to, true) : undefined,
+            limit: args.limit ?? 10,
+          });
           const text = matches.map((hit) => searchPreview(hit, query)).join("\n\n");
           return { output: [{ type: "text", text: text || "No matching history." }] };
         } catch (error) {
@@ -125,42 +118,9 @@ function memoryTool(resolve: () => RouterMemory | undefined) {
   );
 }
 
-export function createMemoryExtension(
-  resolve: () => RouterMemory | undefined,
-  contextLimit: () => number,
-  onError?: (error: unknown) => void,
-) {
+export function createMemoryExtension(resolve: MemoryAccess) {
   return defineExtension({
     name: ROUTER_MEMORY_EXTENSION,
     tools: [memoryTool(resolve)],
-    hooks: [
-      hook(CompactionTask, {
-        beforeCompact: async ({ firstKept, instructions }, api, context) => {
-          const memory = resolve();
-          if (!memory || api.conversationId !== ROOT_CONVERSATION_ID || instructions?.trim())
-            return;
-          try {
-            const [{ index, episodes, count, live, partial }, opening, agent] = await Promise.all([
-              memory.history(firstKept, context),
-              routerOpening(api, context),
-              api.snapshot(AgentDoc, api.conversationId, context),
-            ]);
-            if (!count && !partial) return;
-            const ref = agent?.model;
-            const window = ref && api.models.getModel(ref.provider, ref.modelId)?.contextWindow;
-            const usable = effectiveContextTokens(window, contextLimit());
-            const tail = `${opening}\n${ROUTER_CONTINUITY_NOTE}`;
-            const budget = historyBudget(usable) - live - estimateTokens(`${tail}\n`);
-            if (budget < 32) return;
-            const view = renderMemory(index, episodes, count, budget, partial);
-            return { kind: "summary", summary: view ? `${view}\n${tail}` : tail };
-          } catch (error) {
-            context.abortSignal?.throwIfAborted();
-            onError?.(error);
-            return undefined;
-          }
-        },
-      }),
-    ],
   });
 }

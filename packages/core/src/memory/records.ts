@@ -1,4 +1,3 @@
-import { defineDoc } from "@earendil-works/pi-durable";
 import { formatEeveeRef, type TicketReportNoticeData, type WorkerId } from "@eevee/protocol";
 import { localCalendarDate } from "../date-anchor.ts";
 
@@ -25,29 +24,6 @@ export type MemoryEvent = {
   report?: Pick<TicketReportNoticeData, "status" | "workerId" | "answerEntryId">;
 };
 
-export type Episode = {
-  start: number;
-  end: number;
-  fromAt: number;
-  toAt: number;
-  title: string;
-  importance: "low" | "normal" | "high";
-  brief: string;
-  detailed: string;
-};
-
-export const EpisodesDoc = defineDoc<{
-  episodes: Episode[];
-  inspected: number;
-  inspectedThrough: number;
-}>({
-  kind: "eevee.router-episodes",
-  version: 1,
-  scope: "session",
-  initial: () => ({ episodes: [], inspected: 0, inspectedThrough: 0 }),
-  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
-});
-
 export type MemoryQuery = {
   query: string;
   source?: MemorySource;
@@ -62,17 +38,12 @@ export interface MemoryIndex {
   replaceTail(start: number, events: readonly MemoryEvent[], through: number): void;
   countBefore(entryId: number): number;
   read(start: number, end: number): MemoryEvent[];
-  search(query: MemoryQuery, episodes: readonly Episode[]): (MemoryEvent | Episode)[];
-  activeDays(limit: number): string[];
+  search(query: MemoryQuery): MemoryEvent[];
   close(): void;
 }
 
 export function memoryDay(at: number): string {
   return localCalendarDate(new Date(at)).date;
-}
-
-export function episodeRange(episode: Episode): string {
-  return `${episode.start}..${episode.end - 1}`;
 }
 
 export function eventHeader(event: MemoryEvent): string {

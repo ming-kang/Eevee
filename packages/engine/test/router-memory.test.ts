@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -7,18 +8,16 @@ import {
   fauxProvider,
   fauxText,
   fauxToolCall,
-  getSystemMessageText,
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
-import { EpisodesDoc, type ProjectHandle } from "@eevee/core";
-import { estimateTokens, type ProjectId, TicketId } from "@eevee/protocol";
+import type { ProjectHandle } from "@eevee/core";
+import { type ProjectId, TicketId } from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
 import {
   createRouterWork,
   lastMessage,
   MODEL_ID,
   messageText,
-  waitFor,
   withTempDir,
   withTestEngine,
 } from "./helpers.ts";
@@ -31,7 +30,7 @@ async function talk(project: ProjectHandle, text: string) {
 const ask = (args: Record<string, string>) =>
   reply([fauxToolCall("memory", args)], { stopReason: "toolUse" });
 
-test("Router recall works without Dreamer and excludes a regenerated answer, including after rebuilding the index", async () => {
+test("Router recall excludes a regenerated answer, including after rebuilding the index", async () => {
   await withTempDir(async (dir) => {
     let projectId: ProjectId;
     let path = "";
@@ -62,7 +61,6 @@ test("Router recall works without Dreamer and excludes a regenerated answer, inc
       assert.match(recalls[0] ?? "", /项目伙伴\nKeep this exact line.[\s\S]*Current answer/);
       assert.doesNotMatch(recalls[0] ?? "", /Obsolete answer/);
       assert.match(recalls[1] ?? "", /\[0 .* user\]\n…甲+项目伙伴\nKeep this exact line\.乙+…/);
-      assert.equal(await project.harness.snapshot(EpisodesDoc, context), undefined);
     }, options);
     await rm(path);
     await withTestEngine(async ({ engine }) => {
@@ -73,12 +71,14 @@ test("Router recall works without Dreamer and excludes a regenerated answer, inc
   });
 });
 
-test("recall sees settled events during a tool turn and refresh preserves text on both sides of the cut", async () => {
+test("recall sees settled events during a tool turn without overriding Router compaction", async () => {
   await withTempDir(async (dir) => {
     const faux = fauxProvider({ models: [{ id: MODEL_ID, contextWindow: 32_000 }] });
     let recalled = "";
     const responseFactory: FauxResponseFactory = (ctx) => {
       const last = lastMessage(ctx);
+      if (last?.role === "user" && messageText(last).includes("<kept-start>"))
+        return reply("Handoff from the Router.");
       if (last?.role === "toolResult") {
         recalled = messageText(last);
         return reply(`Current reply ${"z".repeat(2800)}`);
@@ -98,8 +98,11 @@ test("recall sees settled events during a tool turn and refresh preserves text o
         const view = await project.root.context(context);
         const head = view.head?.model?.[0];
         assert.ok(head);
-        assert.match(messageText(head), /My original request[\s\S]*Before recall/);
-        assert.doesNotMatch(messageText(head), /Current reply/);
+        assert.match(
+          messageText(head),
+          /<opening>[\s\S]*My original request[\s\S]*Handoff from the Router\./,
+        );
+        assert.doesNotMatch(messageText(head), /<memory>|Current reply/);
         assert.ok(
           view.messages.some(
             (message) =>
@@ -237,141 +240,42 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
   });
 });
 
-test("an 8K Dreamer processes two long exchanges intact, carrying over only the previous brief", async () => {
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }, { id: "dream", contextWindow: 8000 }] });
-  const question = "问".repeat(5900);
-  const answer = "答".repeat(5900);
-  const calls: { source: string; tokens: number }[] = [];
-  const responseFactory: FauxResponseFactory = (ctx, options, _, model) => {
-    if (model.id !== "dream") return reply(answer);
+test("only recall opens the index, and it can recover pre-compaction exchanges from the session", async () => {
+  const faux = fauxProvider({ models: [{ id: MODEL_ID, contextWindow: 32_000 }, { id: "dream" }] });
+  const calls: string[] = [];
+  let recalled = "";
+  const responseFactory: FauxResponseFactory = (ctx, _, _state, model) => {
+    calls.push(model.id);
     const last = lastMessage(ctx);
-    const source = last ? messageText(last) : "";
-    const system = ctx.messages.find((m) => m.role === "system");
-    const input = estimateTokens((system ? getSystemMessageText(system) : "") + source);
-    const lastEvent = calls.length;
-    calls.push({ source, tokens: input + (options?.maxTokens ?? Infinity) });
-    return reply(
-      JSON.stringify({
-        episodes: [
-          {
-            lastEvent,
-            importance: "normal",
-            title: "布局",
-            brief: "建议保留侧栏",
-            detailed: "还未决定。",
-          },
-        ],
-      }),
-    );
+    if (last?.role === "toolResult") {
+      recalled = messageText(last);
+      return reply("Found.");
+    }
+    const text = last && messageText(last);
+    if (text === "Recall") return ask({ action: "read", range: "0..1" });
+    if (text?.includes("<kept-start>")) return reply("Handoff only.");
+    return reply("Original answer.");
   };
   await withTestEngine(
     async ({ engine, client, dir }) => {
-      const id = (await client.createProject({ title: "Batches", workspaces: [dir] })).project.id;
-      const project = await engine.openProject(id);
-      await talk(project, question);
       await client.patchSettings({
         models: { dreamer: { provider: faux.provider.id, modelId: "dream" } },
       });
-      const snapshot = () => project.harness.snapshot(EpisodesDoc, context);
-      await waitFor(async () => (await snapshot())?.inspected === 2, "both exchanges inspected");
-      assert.deepEqual(
-        (await snapshot())?.episodes.map(({ start, end }) => [start, end]),
-        [
-          [0, 1],
-          [1, 2],
-        ],
-      );
-      assert.equal(calls.length, 2);
-      assert.ok(calls.every(({ tokens }) => tokens <= 8000));
-      assert.ok(calls[0]?.source.includes(question));
-      assert.ok(!calls[0]?.source.includes("答"));
-      assert.ok(calls[1]?.source.includes(answer));
-      assert.ok(!calls[1]?.source.includes("问"));
-      assert.match(calls[1]?.source ?? "", /建议保留侧栏/);
-      assert.doesNotMatch(calls[1]?.source ?? "", /还未决定/);
+      const id = (await client.createProject({ title: "History", workspaces: [dir] })).project.id;
+      const project = await engine.openProject(id);
+      const path = projectPaths(engine.layout, id).memoryIndex;
+      const request = `Original request. ${"a".repeat(12_400)} End of request.`;
+      await talk(project, request);
+      await talk(project, `Different topic. ${"b".repeat(3000)}`);
+      assert.equal((await project.router.compact()).compacted, true);
+      assert.equal(existsSync(path), false);
+      assert.deepEqual(calls, [MODEL_ID, MODEL_ID, MODEL_ID]);
+      await talk(project, "Recall");
+      assert.ok(existsSync(path));
+      assert.ok(recalled.includes(request));
+      assert.match(recalled, /Original answer\./);
+      assert.doesNotMatch(recalled, /Handoff only|Different topic/);
     },
     { faux, responseFactory },
   );
-});
-
-test("optional Dreamer publishes from original exchanges, compaction uses the view locally, and rebuilding reuses episodes", async () => {
-  await withTempDir(async (dir) => {
-    const faux = fauxProvider({
-      models: [
-        { id: MODEL_ID, contextWindow: 32_000 },
-        { id: "dream", reasoning: true },
-      ],
-    });
-    const exchange = `Keep this as a proposal.\n${"a".repeat(12_400)}`;
-    const calls: string[] = [];
-    let search = "";
-    let path = "";
-    let id: ProjectId;
-    const responseFactory: FauxResponseFactory = (ctx, _, _state, model) => {
-      const last = lastMessage(ctx);
-      const text = last ? messageText(last) : "";
-      if (model.id === "dream") {
-        calls.push(text);
-        return reply(
-          JSON.stringify({
-            episodes: [
-              {
-                lastEvent: 1,
-                importance: "high",
-                title: "Sidebar review",
-                brief: "Pending user approval",
-                detailed:
-                  "The user requested a proposal. Moving the sidebar to the left has not been approved.",
-              },
-            ],
-          }),
-        );
-      }
-      if (last?.role === "toolResult") {
-        search = text;
-        return reply("I found the proposal.");
-      }
-      if (text === "Recall") return ask({ action: "search", query: "not been approved" });
-      return reply("The left side is an option.");
-    };
-    const options = { dir, faux, responseFactory };
-    await withTestEngine(async ({ engine, client }) => {
-      id = (await client.createProject({ title: "Dream", workspaces: [dir] })).project.id;
-      const project = await engine.openProject(id);
-      path = projectPaths(engine.layout, id).memoryIndex;
-      await talk(project, exchange);
-      assert.equal(calls.length, 0);
-      await client.patchSettings({
-        models: { dreamer: { provider: faux.provider.id, modelId: "dream" } },
-      });
-      await waitFor(
-        async () => (await project.harness.snapshot(EpisodesDoc, context))?.episodes.length === 1,
-        "episode published",
-      );
-      assert.equal(calls.length, 1);
-      assert.ok(calls[0]?.includes(exchange));
-      assert.match(calls[0] ?? "", /The left side is an option/);
-      const before = await project.root.context(context);
-      assert.ok(!before.head);
-      await talk(project, `New objective. ${"b".repeat(2500)}`);
-      const callCount = faux.state.callCount;
-      assert.equal((await project.router.compact()).compacted, true);
-      assert.equal(faux.state.callCount, callCount, "the foreground model never rewrites memory");
-      const head = (await project.root.context(context)).head?.model?.[0];
-      assert.ok(head);
-      assert.match(
-        messageText(head),
-        /<memory>[\s\S]*Sidebar review[\s\S]*not been approved[\s\S]*<\/memory>\n<opening>/,
-      );
-      assert.doesNotMatch(messageText(head), /New objective|a{100}/);
-      assert.ok((await project.usageReport()).byRole.dreamer.totalTokens > 0);
-    }, options);
-    await rm(path);
-    await withTestEngine(async ({ engine }) => {
-      const project = await engine.openProject(id);
-      await talk(project, "Recall");
-      assert.match(search, /0\.\.1[\s\S]*Sidebar review[\s\S]*not been approved/);
-      assert.equal(calls.length, 1);
-    }, options);
-  });
 });

@@ -1,34 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import {
-  type Episode,
-  type MemoryEvent,
-  type MemoryIndex,
-  type MemoryQuery,
-  memoryDay,
-} from "@eevee/core";
+import type { MemoryEvent, MemoryIndex, MemoryQuery } from "@eevee/core";
 
 type EventRow = {
   readonly event_json: string;
 };
 
-function hitTime(hit: MemoryEvent | Episode): number {
-  return "at" in hit ? hit.at : hit.toAt;
-}
-
-function hitOrder(hit: MemoryEvent | Episode): number {
-  return "id" in hit ? hit.id : hit.end - 0.5;
-}
-
 function eventFromRow(row: EventRow): MemoryEvent {
   return JSON.parse(row.event_json) as MemoryEvent;
-}
-
-function normalized(value: string): string {
-  return value.toLowerCase();
-}
-
-function matchesText(values: readonly string[], query: string): boolean {
-  return values.some((value) => normalized(value).includes(query));
 }
 
 function ftsQuery(query: string): string {
@@ -49,20 +27,21 @@ class SqliteRouterIndex implements MemoryIndex {
         entry_id INTEGER NOT NULL,
         source TEXT NOT NULL,
         at INTEGER NOT NULL,
-        day TEXT NOT NULL,
         text TEXT NOT NULL,
         ticket_id TEXT,
         event_json TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_router_events_entry_id ON events(entry_id);
       CREATE INDEX IF NOT EXISTS idx_router_events_at ON events(at);
-      CREATE INDEX IF NOT EXISTS idx_router_days ON events(day);
       CREATE TABLE IF NOT EXISTS position (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         through INTEGER NOT NULL
       );
       INSERT OR IGNORE INTO position (id, through) VALUES (1, 0);
     `);
+      if (this.#db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'day'").get()) {
+        this.#db.exec("DROP INDEX IF EXISTS idx_router_days; ALTER TABLE events DROP COLUMN day;");
+      }
       this.#hasFts = this.#openFts();
     } catch (error) {
       this.#db.close();
@@ -119,23 +98,23 @@ class SqliteRouterIndex implements MemoryIndex {
         this.#db.prepare("DELETE FROM events WHERE id >= ?").run(start);
       }
       const insert = this.#db.prepare(
-        "INSERT INTO events (id, entry_id, source, at, day, text, ticket_id, event_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO events (id, entry_id, source, at, text, ticket_id, event_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );
       const insertFts = this.#hasFts
         ? this.#db.prepare("INSERT INTO events_fts (rowid, text) VALUES (?, ?)")
         : undefined;
       for (const event of events) {
+        const text = event.text.toLowerCase();
         insert.run(
           event.id,
           event.entryId,
           event.source,
           event.at,
-          memoryDay(event.at),
-          normalized(event.text),
+          text,
           event.ticketId ?? null,
           JSON.stringify(event),
         );
-        insertFts?.run(event.id, normalized(event.text));
+        insertFts?.run(event.id, text);
       }
       this.#db.prepare("UPDATE position SET through = ? WHERE id = 1").run(through);
       this.#db.exec("COMMIT");
@@ -184,9 +163,9 @@ class SqliteRouterIndex implements MemoryIndex {
     };
   }
 
-  search(query: MemoryQuery, episodes: readonly Episode[]): (MemoryEvent | Episode)[] {
+  search(query: MemoryQuery): MemoryEvent[] {
     if (query.limit <= 0) return [];
-    const needle = normalized(query.query);
+    const needle = query.query.toLowerCase();
     const filter = this.#filter(query);
     const fts = this.#hasFts && [...needle].length >= 3 && !needle.includes("\0");
     const rows = this.#db
@@ -202,27 +181,7 @@ class SqliteRouterIndex implements MemoryIndex {
         ...filter.parameters,
         query.limit,
       ) as EventRow[];
-    const hits: (MemoryEvent | Episode)[] = rows.map(eventFromRow);
-    const coversMatch = filter.sql
-      ? this.#db.prepare(
-          `SELECT 1 FROM events AS e WHERE e.id >= ? AND e.id < ? ${filter.sql} LIMIT 1`,
-        )
-      : undefined;
-    for (const episode of episodes) {
-      if (!matchesText([episode.title, episode.brief, episode.detailed], needle)) continue;
-      if (coversMatch && !coversMatch.get(episode.start, episode.end, ...filter.parameters))
-        continue;
-      hits.push(episode);
-    }
-    hits.sort((a, b) => hitTime(b) - hitTime(a) || hitOrder(b) - hitOrder(a));
-    return hits.slice(0, query.limit);
-  }
-
-  activeDays(limit: number): string[] {
-    return this.#db
-      .prepare("SELECT DISTINCT day FROM events ORDER BY day DESC LIMIT ?")
-      .all(Math.max(0, limit))
-      .map((row) => String(row.day));
+    return rows.map(eventFromRow);
   }
 
   close(): void {

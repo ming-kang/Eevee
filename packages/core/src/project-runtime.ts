@@ -13,24 +13,23 @@ import {
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createManagedExecutionEnv, TaskManager } from "@eevee/agent";
-import {
-  type CreateTicketRequest,
-  deepEqualJson,
-  type ProjectId,
-  type ProjectState,
-  type SendRouterMessageResponse,
-  type StopTicketRequest,
-  type Ticket,
-  type TicketId,
-  type UpdateTicketRequest,
-  type WorkerId,
-  type WorkerTarget,
+import type {
+  CreateTicketRequest,
+  ProjectId,
+  ProjectState,
+  SendRouterMessageResponse,
+  StopTicketRequest,
+  Ticket,
+  TicketId,
+  UpdateTicketRequest,
+  WorkerId,
+  WorkerTarget,
 } from "@eevee/protocol";
 import { RouterSubmissionsDoc, type StoredWorker, WorkQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
-import { RouterMemory } from "./memory/runtime.ts";
+import type { MemoryIndex } from "./memory/records.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
@@ -94,7 +93,7 @@ export class ProjectRuntime {
   #events: ProjectEventFeed | undefined;
   #scheduler: RunScheduler | undefined;
   #routerFeed: RouterFeed | undefined;
-  #memory: RouterMemory | undefined;
+  #memoryIndex: MemoryIndex | undefined;
   #closePromise: Promise<void> | undefined;
 
   constructor(deps: OpenProjectDeps) {
@@ -134,6 +133,7 @@ export class ProjectRuntime {
       };
       this.#unsubscribeConfig = this.#deps.config.subscribe(changed);
       this.#unsubscribeMcp = this.#deps.mcp?.subscribe(changed);
+      const { openMemoryIndex } = this.#deps;
       installProjectExtensions({
         registry: this.#registry,
         config: () => this.#config(),
@@ -146,8 +146,12 @@ export class ProjectRuntime {
         snapshot: async (id, context, at) =>
           (await this.#harness?.conversation(id, context))?.context(context, { at }),
         onCompactionUsage: this.#compactionUsage.record,
-        memory: this.#deps.openMemoryIndex ? () => this.#memory : undefined,
-        onError: this.#deps.onError,
+        memory:
+          openMemoryIndex &&
+          (() => {
+            this.#memoryIndex ??= openMemoryIndex();
+            return { root: this.#requireRoot(), index: this.#memoryIndex };
+          }),
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
 
@@ -192,19 +196,6 @@ export class ProjectRuntime {
       const config = this.#config();
       const root = await this.#reconcileRoles(config, openingWorkers);
       this.#root = root;
-      if (this.#deps.openMemoryIndex) {
-        try {
-          this.#memory = new RouterMemory({
-            root,
-            harness,
-            index: this.#deps.openMemoryIndex(),
-            context: this.#livingContext,
-            deps: this.#deps,
-          });
-        } catch (error) {
-          this.#deps.onError?.(error);
-        }
-      }
 
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
       const files = new RouterFiles(harness, () => this.#config().workspaces, this.#deps.onError);
@@ -289,9 +280,7 @@ export class ProjectRuntime {
   }
 
   async canEvict(context: Context = BACKGROUND_CONTEXT): Promise<boolean> {
-    if (this.busy || this.#configPass?.active || this.#memory?.busy) {
-      return false;
-    }
+    if (this.busy || this.#configPass?.active) return false;
     return !(await this.needsRecovery(context));
   }
 
@@ -344,7 +333,6 @@ export class ProjectRuntime {
         throw new ProjectError("invalid_message", "This model cannot read images.");
       }
     }
-    await this.#memory?.refreshIfIdle(context);
     return admitRouterMessage(harness, this.#requireRoot(), content, options, context);
   }
 
@@ -432,8 +420,6 @@ export class ProjectRuntime {
       if (generation === applied.generation && this.#configError === undefined) return;
       const next = this.#config();
       await this.#reconcileRoles(next);
-      if (!deepEqualJson(applied.config.modelSlots?.dreamer, next.modelSlots?.dreamer))
-        this.#memory?.reconfigure();
       if (applied.config.limits.maxActiveWorkers !== next.limits.maxActiveWorkers)
         this.#scheduler?.request();
       this.#applied = { config: next, generation };
@@ -495,11 +481,11 @@ export class ProjectRuntime {
     await this.#scheduler?.idle();
     this.#routerFeed?.close();
     await this.#routerFeed?.idle();
-    await this.#memory?.close();
     await this.#compactionUsage.flushAndClose();
     try {
       await this.#harness?.close(BACKGROUND_CONTEXT);
     } finally {
+      this.#memoryIndex?.close();
       this.#operations?.detach();
       this.#unbindMcp?.();
       if (this.#ownsTaskManager) await this.tasks.close().catch(() => undefined);

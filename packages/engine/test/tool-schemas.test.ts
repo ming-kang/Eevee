@@ -99,10 +99,9 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   });
 
   try {
-    const memory = createMemoryExtension(
-      () => undefined,
-      () => 0,
-    );
+    const memory = createMemoryExtension(() => {
+      throw new Error("unused");
+    });
     const routerTools = [...(router.tools ?? []), ...(memory.tools ?? [])];
     const workerTools = worker.tools ?? [];
     const description = (name: string) =>

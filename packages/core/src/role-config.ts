@@ -12,7 +12,6 @@ import type { ModelChoice } from "@eevee/agent";
 import { deepEqualJson, effectiveContextTokens } from "@eevee/protocol";
 import type { StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { historyBudget } from "./memory/view.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
 import { type RoleSelection, roleTools } from "./roles.ts";
 import { activeTickets } from "./ticket-store.ts";
@@ -188,7 +187,7 @@ export function resolveRouterCompactionSettings(options: {
   const usable = effectiveContextTokens(window, options.routerContextTokens);
   return {
     reserveTokens: window - usable,
-    keepRecentTokens: Math.floor(historyBudget(usable) / 5),
+    keepRecentTokens: Math.min(8_000, Math.floor(usable / 50)),
     backgroundTokens: 0,
   };
 }

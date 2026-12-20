@@ -109,13 +109,17 @@ test("a 32K Worker reads four files without summarizing each result, then compac
   }
 });
 
-test("Router compaction keeps one fifth of its history budget; background work is capped and can be disabled", () => {
+test("Router compaction keeps 2% of usable context up to 8K; background work can be disabled", () => {
   const models = createModels();
   const faux = fauxProvider({ models: [{ id: "wide", contextWindow: 1_000_000 }] });
   models.setProvider(faux.provider);
   const base = { models, model: { provider: faux.provider.id, modelId: "wide" } };
   const router = resolveRouterCompactionSettings({ ...base, routerContextTokens: 10_000 });
   assert.deepEqual(router, { reserveTokens: 990_000, keepRecentTokens: 200, backgroundTokens: 0 });
+  assert.equal(
+    resolveRouterCompactionSettings({ ...base, routerContextTokens: 800_000 })?.keepRecentTokens,
+    8_000,
+  );
   assert.equal(
     resolveWorkerCompactionSettings({ ...base, workerContextTokens: 400_000 })?.backgroundTokens,
     20_000,
