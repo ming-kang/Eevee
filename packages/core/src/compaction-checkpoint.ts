@@ -30,6 +30,18 @@ const MAX_BLOCK_TOKENS = 4096;
 const MAX_MESSAGE_TOKENS = 1024;
 const SCAN_PAGE_SIZE = 64;
 
+const ROUTER_HANDOFF = `## Conversation
+What the user wants, why it matters and how the discussion evolved. Keep names, dates and references that will help the Router find the original exchanges again.
+
+## Decisions & Open Questions
+Distinguish the user's decisions, corrections and rejections from the Router's proposals or inferences. Preserve reasons, conditions and unresolved disagreements. Do not turn casual remarks into standing instructions.
+
+## Current Work
+What the user is waiting for, commitments and blockers. Distinguish Worker reports from results the Router has verified or accepted.
+
+## Continuation
+Where the conversation left off, including any unanswered request. Do not invent next steps or treat a discussion as authorization to act.`;
+
 function clip(text: string, maxTokens: number): string {
   const tokens = estimateTokens(text);
   if (tokens <= maxTokens) return text;
@@ -138,6 +150,7 @@ export function createCompactionCheckpoints(snapshot: ContextSnapshot) {
     if (api.conversationId === ROOT_CONVERSATION_ID) {
       const [opening, recentDirections] = await Promise.all([routerOpening(api, context), recent]);
       return {
+        outline: ROUTER_HANDOFF,
         blocks: [`${opening}\n${ROUTER_CONTINUITY_NOTE}`, recentDirections].filter(
           (block) => block !== undefined,
         ),

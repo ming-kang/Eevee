@@ -14,12 +14,15 @@ import {
 } from "./project-fixture.ts";
 
 test("the Router resumes after compaction with the user's directions, open Tickets and pending questions", async (t) => {
+  let instruction = "";
   const fixture = await openTestProject({
     project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
-      if (last && messageText(last).includes("<kept-start>"))
+      if (last && messageText(last).includes("<kept-start>")) {
+        instruction = messageText(last);
         return reply("Investigation finished.");
+      }
       return reply("I have reviewed the existing API. ".repeat(5));
     }),
   });
@@ -35,6 +38,10 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   await project.router.send("Keep the existing API.");
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.equal((await project.router.compact()).compacted, true);
+  assert.match(instruction, /## Conversation[\s\S]*## Decisions & Open Questions/);
+  assert.match(instruction, /proposals or inferences/);
+  assert.match(instruction, /Do not invent next steps/);
+  assert.doesNotMatch(instruction, /## Verification/);
   let resumed: string[] = [];
   fixture.faux.setResponses([
     (ctx) => {

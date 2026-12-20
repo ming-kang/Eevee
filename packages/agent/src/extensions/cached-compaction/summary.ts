@@ -93,10 +93,23 @@ ${kept.text}
 Summarize only what happened BEFORE that boundary. Do not infer later results or mark planned work as completed.`;
 }
 
+const TASK_HANDOFF = `## Current State
+The assignment's scope and remaining acceptance criteria. Distinguish your work from the wider project, and actual changes from plans.
+
+## Decisions & Failed Approaches
+Key findings, what failed and why. Keep exact paths, symbols, commands or errors needed to resume without repeating work.
+
+## Verification
+Checks run and actual results. Distinguish implemented from verified, started from finished. Note missing checks.
+
+## Continuation
+Where work stopped, blockers, and what remains to finish the assignment.`;
+
 export function summaryInstruction(
   kept: KeptStart | undefined,
   customInstructions?: string,
   carried: readonly string[] = [],
+  outline = TASK_HANDOFF,
 ): string {
   const focus = customInstructions?.trim()
     ? `\n\nAdditional focus from the user:\n${customInstructions.trim()}`
@@ -105,26 +118,13 @@ export function summaryInstruction(
     carried.length > 0
       ? ` The ${carried.map((tag) => `<${tag}>`).join(", ")} blocks are added before your summary verbatim; do not restate them.`
       : "";
-  const goal = carried.includes("ticket")
-    ? "Preserve what you need to finish this delegation."
-    : "Preserve the current goal and outstanding requests.";
   return `Stop working on the current task. Do not call any tools.
 
 ${summaryScope(kept)}
 
-${goal}${blocks} File lists are supplied separately. Carry forward still-relevant constraints and corrections from earlier handoffs. Do not copy source code, file contents or routine output.
+Carry forward still-relevant constraints and corrections from earlier handoffs.${blocks} File lists are supplied separately. Do not copy source code, file contents or routine output.
 
-## Current State
-What actually changed, where work stopped, and essential paths or identifiers.
-
-## Decisions & Failed Approaches
-Why this approach was chosen. What failed and why.
-
-## Verification
-Checks run and actual results. Distinguish implemented from verified, started from finished.
-
-## Continuation
-Immediate next action, blockers and open questions. If interrupted mid-task, say exactly where to resume.
+${outline}
 
 Return only the handoff. Keep it concise and omit empty sections.${focus}`;
 }

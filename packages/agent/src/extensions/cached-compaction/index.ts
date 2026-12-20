@@ -51,7 +51,11 @@ export type CheckpointProvider = (
   compaction: Pick<Compaction, "firstKept" | "entries">,
   api: HookApi,
   context: Context,
-) => Promise<{ readonly blocks: readonly string[]; readonly fileOps?: FileOperations }>;
+) => Promise<{
+  readonly blocks: readonly string[];
+  readonly fileOps?: FileOperations;
+  readonly outline?: string;
+}>;
 
 export type ContextSnapshot = (
   id: ConversationId,
@@ -145,7 +149,7 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
         ...source,
         {
           role: "user",
-          content: summaryInstruction(kept, compaction.instructions, carried),
+          content: summaryInstruction(kept, compaction.instructions, carried, facts?.outline),
           timestamp: api.now(),
         },
       ];

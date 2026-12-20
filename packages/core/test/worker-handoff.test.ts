@@ -47,6 +47,7 @@ test("successful Code Mode writes reach both the Worker report and the handoff",
 for (const native of [false, true]) {
   test(`a truncated Worker handoff retains the Ticket and signed guidance after ${native ? "native" : "short-input"} fallback`, async (t) => {
     const attempts: string[] = [];
+    const instructions: string[] = [];
     let asked = false;
     let resumed = "";
     const fixture = await openTestProject({
@@ -55,6 +56,7 @@ for (const native of [false, true]) {
         const text = last ? messageText(last) : "";
         if (text.startsWith("Stop working on the current task.")) {
           if (resumed) return reply("Follow-up handoff.");
+          instructions.push(text);
           if (text.includes("<kept-start>")) {
             attempts.push("cached");
             return reply("Incomplete handoff", { stopReason: "length" });
@@ -111,6 +113,10 @@ for (const native of [false, true]) {
     assert.match(resumed, /<modified-files>\nnotes\.md\n<\/modified-files>/);
     assert.equal(resumed.split("Only edit documentation.").length, 2);
     assert.deepEqual(attempts, native ? ["cached", "short", "native"] : ["cached", "short"]);
+    for (const instruction of instructions) {
+      assert.match(instruction, /assignment's scope[\s\S]*## Verification/);
+      assert.doesNotMatch(instruction, /## Conversation/);
+    }
     const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 50);
     const summary = items.find((entry) => CompactionEntry.is(entry));
     assert.ok(summary);

@@ -41,7 +41,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - With a 400K working context, Workers start background compaction at about 380K. They keep the latest message boundary and everything added while summarizing, without a separate retention setting.
 - After context compaction, Workers retain their Ticket, recent instructions from the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks.
 - The Router can search and read exchanges with you and Workers even after compaction. It no longer runs Dreamer in the background or inserts a memory timeline during compaction. Saved Dreamer settings and past usage are preserved.
-- Router compaction uses a model-generated handoff with recent directions, open Tickets, pending questions and running tasks.
+- Router compaction preserves the thread of your discussion, distinguishing your decisions from proposals. The handoff includes recent directions, open Tickets, pending questions and running tasks.
 - Custom Router instructions, from the project or Settings, now add to Eevee's built-in Router guidance instead of replacing it. Remove any copied default guidance from your instructions.
 - The Router can inspect a Worker's recent turns, tool calls and errors without interrupting it, and checks why a Worker failed before replacing it. If the replacement misses the same way, the Router stops retrying and tells you.
 
