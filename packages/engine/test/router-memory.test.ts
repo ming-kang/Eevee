@@ -27,8 +27,54 @@ async function talk(project: ProjectHandle, text: string) {
   await project.root.waitForIdle(context);
 }
 
-const ask = (args: Record<string, string>) =>
+const ask = (args: Record<string, string | number>) =>
   reply([fauxToolCall("memory", args)], { stopReason: "toolUse" });
+
+test("Router can browse from year to day, page through excerpts and recover the original without keywords", async () => {
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+  const pages: string[] = [];
+  const original = `Past discussion\n${"界".repeat(400)} Original ending.`;
+  const responseFactory: FauxResponseFactory = (ctx) => {
+    const last = lastMessage(ctx);
+    const text = last && messageText(last);
+    if (last?.role !== "toolResult") {
+      if (text === "Browse") return ask({ action: "browse" });
+      if (text === "List") return ask({ action: "search", source: "user", limit: 2 });
+      if (text === "Invalid") return ask({ action: "browse", date: "2025-02-29" });
+      return reply("Noted.");
+    }
+    pages.push(text ?? "");
+    if (pages.length <= 3) {
+      const date = text?.match(/^(\d{4}(?:-\d\d){0,2}) /m)?.[1];
+      if (date) return ask({ action: "browse", date, limit: 1 });
+    }
+    if (pages.length === 4) {
+      const date = text?.match(/\d{4}-\d\d-\d\d/)?.[0];
+      if (date) return ask({ action: "browse", date, limit: 1, cursor: 0 });
+    }
+    if (pages.length === 5) return ask({ action: "read", range: "0" });
+    return reply("Done.");
+  };
+  await withTestEngine(
+    async ({ engine, client, dir }) => {
+      const id = (await client.createProject({ title: "Calendar", workspaces: [dir] })).project.id;
+      const project = await engine.openProject(id);
+      await talk(project, original);
+      await talk(project, "Browse");
+      assert.equal(pages.length, 6);
+      for (const page of pages.slice(0, 3)) assert.match(page, /3 events .*Past discussion/);
+      assert.match(pages[3] ?? "", /\[0 .* user\] Past discussion .*…\n.*cursor=0/);
+      assert.doesNotMatch(pages[3] ?? "", /Original ending/);
+      assert.match(pages[4] ?? "", /\[1 .* assistant\] Noted\./);
+      assert.ok(pages[5]?.includes(original));
+      await talk(project, "List");
+      assert.match(pages[6] ?? "", /user\] List\n.*user\] Browse\n.*cursor=2/);
+      await talk(project, "Invalid");
+      assert.match(pages[7] ?? "", /valid calendar date/);
+    },
+    { faux, responseFactory },
+  );
+});
 
 test("Router recall excludes a regenerated answer, including after rebuilding the index", async () => {
   await withTempDir(async (dir) => {

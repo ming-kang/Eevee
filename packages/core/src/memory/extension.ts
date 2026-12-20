@@ -9,22 +9,13 @@ import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { toolErrorResult } from "../extensions/tool-result.ts";
 import { ROUTER_MEMORY_EXTENSION } from "../roles.ts";
-import { searchPreview } from "./excerpt.ts";
+import { browseHistory, dateRange, listExchanges } from "./browse.ts";
 import { syncEvents } from "./projection.ts";
-import { eventText, MEMORY_SOURCES, type MemoryIndex, memoryDay } from "./records.ts";
+import { eventText, MEMORY_SOURCES, type MemoryIndex } from "./records.ts";
 
 export type MemoryAccess = () => { root: Conversation; index: MemoryIndex };
 
 const PAGE_CHARS = 16_000;
-
-function dateBoundary(value: string, nextDay = false): number {
-  const date = new Date(`${value}T00:00:00`);
-  if (!Number.isFinite(date.getTime()) || memoryDay(date.getTime()) !== value) {
-    throw new Error("Use a calendar date in YYYY-MM-DD format.");
-  }
-  if (nextDay) date.setDate(date.getDate() + 1);
-  return date.getTime();
-}
 
 function readRange(index: MemoryIndex, range: string, around: number, offset: number): string {
   const match = /^(\d+)(?:\.\.(\d+))?$/.exec(range.trim());
@@ -58,20 +49,40 @@ function memoryTool(resolve: MemoryAccess) {
     defineTool({
       name: "memory",
       description:
-        "Search past exchanges or read them by event number. Search results are excerpts: read the original before relying on a past decision or exact wording. Live Tickets and questions show current state.",
+        "Browse past exchanges by local date, search across dates, or read the original by event number. Listings are excerpts: read the original before relying on a past decision or exact wording. Live Tickets and questions show current state.",
       parameters: obj({
-        action: StringEnum(["search", "read"] as const, {
-          description: "Search text or read a numbered range",
+        action: StringEnum(["browse", "search", "read"] as const, {
+          description: "Browse the calendar, search newest first, or read original exchanges",
         }),
-        query: opt(str({ minLength: 1, description: "search: literal text to find" })),
-        source: opt(
-          StringEnum(MEMORY_SOURCES, { description: "search: filter by speaker or exchange type" }),
+        date: opt(
+          str({
+            description:
+              "browse: omit for years, YYYY for months, YYYY-MM for days, YYYY-MM-DD for exchanges oldest first",
+          }),
         ),
-        ticketId: opt(str({ description: "search: restrict to one Ticket" })),
+        query: opt(
+          str({ minLength: 1, description: "search: literal text; omit to list recent exchanges" }),
+        ),
+        source: opt(
+          StringEnum(MEMORY_SOURCES, {
+            description: "browse/search: filter by speaker or exchange type",
+          }),
+        ),
+        ticketId: opt(str({ description: "browse/search: restrict to one Ticket" })),
         from: opt(str({ description: "search: first date, YYYY-MM-DD" })),
         to: opt(str({ description: "search: last date, YYYY-MM-DD" })),
         limit: opt(
-          int({ minimum: 1, maximum: 30, description: "search: maximum results (default 10)" }),
+          int({
+            minimum: 1,
+            maximum: 30,
+            description: "day/search: maximum exchanges (default 10)",
+          }),
+        ),
+        cursor: opt(
+          int({
+            minimum: 0,
+            description: "day/search: resume with the cursor returned by the previous page",
+          }),
         ),
         range: opt(str({ description: "read: event number or inclusive range such as 40..51" })),
         around: opt(
@@ -96,25 +107,28 @@ function memoryTool(resolve: MemoryAccess) {
             const text = readRange(index, args.range ?? "", args.around ?? 0, args.offset ?? 0);
             return { output: [{ type: "text", text }] };
           }
-          const query = args.query?.trim();
-          if (!query) return toolErrorResult("A search query is required.");
-          const matches = index.search({
-            query,
+          const options = {
             source: args.source,
             ticketId: args.ticketId,
-            from: args.from ? dateBoundary(args.from) : undefined,
-            until: args.to ? dateBoundary(args.to, true) : undefined,
             limit: args.limit ?? 10,
-          });
-          const text = matches.map((hit) => searchPreview(hit, query)).join("\n\n");
-          return { output: [{ type: "text", text: text || "No matching history." }] };
+            cursor: args.cursor,
+          };
+          const text =
+            args.action === "browse"
+              ? browseHistory(index, args.date, options)
+              : listExchanges(index, {
+                  ...options,
+                  ...dateRange(args.from, args.to),
+                  query: args.query?.trim(),
+                });
+          return { output: [{ type: "text", text }] };
         } catch (error) {
           context.abortSignal?.throwIfAborted();
           return toolErrorResult(error instanceof Error ? error.message : "Could not read memory.");
         }
       },
     }),
-    { promptSnippet: "Search or read past exchanges and decisions" },
+    { promptSnippet: "Browse, search and read original exchanges, including before compaction" },
   );
 }
 

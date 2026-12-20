@@ -24,13 +24,26 @@ export type MemoryEvent = {
   report?: Pick<TicketReportNoticeData, "status" | "workerId" | "answerEntryId">;
 };
 
-export type MemoryQuery = {
-  query: string;
+export type MemoryFilter = {
   source?: MemorySource;
   ticketId?: string;
   from?: number;
   until?: number;
+};
+
+export type MemoryQuery = MemoryFilter & {
+  query?: string;
   limit: number;
+  cursor?: number;
+  oldestFirst?: boolean;
+};
+
+export type MemoryPeriod = {
+  date: string;
+  total: number;
+  users: number;
+  reports: number;
+  firstUser: string | null;
 };
 
 export interface MemoryIndex {
@@ -38,6 +51,7 @@ export interface MemoryIndex {
   replaceTail(start: number, events: readonly MemoryEvent[], through: number): void;
   countBefore(entryId: number): number;
   read(start: number, end: number): MemoryEvent[];
+  calendar(unit: "year" | "month" | "day", filter: MemoryFilter): MemoryPeriod[];
   search(query: MemoryQuery): MemoryEvent[];
   close(): void;
 }

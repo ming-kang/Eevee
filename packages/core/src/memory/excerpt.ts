@@ -33,9 +33,14 @@ function matchCenter(text: string, needle: string): number {
   return original;
 }
 
-export function searchPreview(event: MemoryEvent, query: string): string {
+export function searchPreview(event: MemoryEvent, query?: string): string {
   const header = eventHeader(event);
   const { text } = event;
+  if (!query) {
+    const end = boundary(text, Math.min(120, text.length));
+    const preview = text.slice(0, end).replace(/\s+/g, " ").trim();
+    return `${header.trimEnd()} ${preview}${end < text.length ? "…" : ""}`;
+  }
   const center = matchCenter(text, query.toLowerCase());
   const excerpt = fit(text, 200 - estimateTokens(header), (n) => {
     const left = Math.max(0, Math.min(text.length - n, Math.floor(center - n / 2)));

@@ -174,6 +174,82 @@ test("search filters events by source, Ticket references, and half-open times", 
   });
 });
 
+test("filtering by Ticket does not conflate t-1 and t-10 in calendar or search results", () => {
+  const index = openRouterIndex(":memory:");
+  const ticketId = TicketId.from(1);
+  const events = [
+    event(0, 1, 0, "See [details](eevee:t-10)."),
+    event(1, 2, 1, "See t-10 and @t-1."),
+    event(2, 3, 2, "See t-10.", { ticketId }),
+  ];
+  try {
+    index.replaceTail(0, events, 3);
+    assert.equal(index.calendar("year", { ticketId })[0]?.total, 2);
+    assert.deepEqual(index.search({ ticketId, limit: 3 }), [events[2], events[1]]);
+  } finally {
+    index.close();
+  }
+});
+
+test("the calendar groups local days without holes, even at midnight and after a retry", () => {
+  const index = openRouterIndex(":memory:");
+  try {
+    const start = new Date(2024, 1, 29).getTime();
+    const end = new Date(2024, 2, 1).getTime();
+    const ticketId = TicketId.from(2);
+    const leapDay = [
+      event(0, 1, new Date(2023, 11, 31, 23, 59).getTime(), "Earlier year"),
+      event(1, 2, start - 1, "Previous day"),
+      event(2, 3, start, "Case-sensitive 🌟", { ticketId }),
+      event(3, 4, end - 1, "Report text", { source: "report", ticketId }),
+    ];
+    index.replaceTail(0, [...leapDay, event(4, 5, end, "New month")], 5);
+    assert.deepEqual(
+      index.calendar("year", {}).map((p) => [p.date, p.total]),
+      [
+        ["2024", 4],
+        ["2023", 1],
+      ],
+    );
+    assert.deepEqual(
+      index.calendar("month", { from: start }).map((p) => p.date),
+      ["2024-03", "2024-02"],
+    );
+    assert.deepEqual(index.calendar("day", { from: start, until: end }), [
+      { date: "2024-02-29", total: 2, users: 1, reports: 1, firstUser: "Case-sensitive 🌟" },
+    ]);
+    assert.deepEqual(index.calendar("day", { ticketId, source: "report" }), [
+      { date: "2024-02-29", total: 1, users: 0, reports: 1, firstUser: null },
+    ]);
+    index.replaceTail(3, [], 6);
+    assert.deepEqual(index.calendar("year", { source: "report" }), []);
+    assert.equal(index.calendar("month", {})[0]?.date, "2024-02");
+  } finally {
+    index.close();
+  }
+});
+
+test("history pages break timestamp ties in both directions and skip newer arrivals", () => {
+  const index = openRouterIndex(":memory:");
+  const events = [
+    event(0, 1, 1, "needle A"),
+    event(1, 2, 2, "needle B"),
+    event(2, 3, 2, "needle C"),
+  ];
+  try {
+    index.replaceTail(0, events, 3);
+    assert.deepEqual(index.search({ limit: 2 }), [events[2], events[1]]);
+    index.replaceTail(3, [event(3, 4, 4, "needle D")], 4);
+    assert.deepEqual(index.search({ query: "needle", limit: 2, cursor: 2 }), [
+      events[1],
+      events[0],
+    ]);
+    assert.deepEqual(index.search({ oldestFirst: true, limit: 2, cursor: 0 }), events.slice(1));
+  } finally {
+    index.close();
+  }
+});
+
 test("an existing Router index with a required day column can still be extended", async () => {
   await withTempDir(async (dir) => {
     const path = join(dir, "router-index.sqlite");

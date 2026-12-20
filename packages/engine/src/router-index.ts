@@ -1,5 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import type { MemoryEvent, MemoryIndex, MemoryQuery } from "@eevee/core";
+import type {
+  MemoryEvent,
+  MemoryFilter,
+  MemoryIndex,
+  MemoryPeriod,
+  MemoryQuery,
+} from "@eevee/core";
+import { TicketId } from "@eevee/protocol";
 
 type EventRow = {
   readonly event_json: string;
@@ -138,7 +145,7 @@ class SqliteRouterIndex implements MemoryIndex {
     return rows.map(eventFromRow);
   }
 
-  #filter(query: MemoryQuery): { sql: string; parameters: (string | number)[] } {
+  #filter(query: MemoryFilter): { sql: string; parameters: (string | number)[] } {
     const clauses: string[] = [];
     const parameters: (string | number)[] = [];
     if (query.source !== undefined) {
@@ -146,8 +153,9 @@ class SqliteRouterIndex implements MemoryIndex {
       parameters.push(query.source);
     }
     if (query.ticketId !== undefined) {
-      clauses.push("(e.ticket_id = ? OR instr(e.text, ?) > 0)");
-      parameters.push(query.ticketId, query.ticketId);
+      const ticket = TicketId.parse(query.ticketId);
+      clauses.push("(e.ticket_id = ? OR (instr(e.text, ?) > 0 AND (' ' || e.text || ' ') GLOB ?))");
+      parameters.push(ticket, ticket, `*[^a-z0-9_-]${ticket}[^a-z0-9_-]*`);
     }
     if (query.from !== undefined) {
       clauses.push("e.at >= ?");
@@ -163,21 +171,47 @@ class SqliteRouterIndex implements MemoryIndex {
     };
   }
 
+  calendar(unit: "year" | "month" | "day", query: MemoryFilter): MemoryPeriod[] {
+    const format = { year: "%Y", month: "%Y-%m", day: "%Y-%m-%d" }[unit];
+    const filter = this.#filter(query);
+    const rows = this.#db
+      .prepare(`
+        WITH periods AS (
+          SELECT strftime(?, e.at / 1000.0, 'unixepoch', 'localtime') AS date,
+                 count(*) AS total, sum(e.source = 'user') AS users,
+                 sum(e.source = 'report') AS reports,
+                 min(e.id) FILTER (WHERE e.source = 'user') AS first_id
+          FROM events AS e WHERE 1 ${filter.sql} GROUP BY date
+        )
+        SELECT date, total, users, reports,
+               substr(json_extract(first.event_json, '$.text'), 1, 80) AS firstUser
+        FROM periods LEFT JOIN events AS first ON first.id = periods.first_id
+        ORDER BY date DESC
+      `)
+      .all(format, ...filter.parameters) as MemoryPeriod[];
+    return rows.map((row) => ({ ...row }));
+  }
+
   search(query: MemoryQuery): MemoryEvent[] {
     if (query.limit <= 0) return [];
-    const needle = query.query.toLowerCase();
+    const needle = query.query?.toLowerCase() ?? "";
     const filter = this.#filter(query);
     const fts = this.#hasFts && [...needle].length >= 3 && !needle.includes("\0");
+    const order = query.oldestFirst ? "ASC" : "DESC";
+    if (query.cursor !== undefined) {
+      filter.sql += ` AND (e.at, e.id) ${query.oldestFirst ? ">" : "<"} (SELECT at, id FROM events WHERE id = ?)`;
+      filter.parameters.push(query.cursor);
+    }
     const rows = this.#db
       .prepare(`
       SELECT e.event_json FROM events AS e
       ${fts ? "JOIN events_fts ON e.id = events_fts.rowid" : ""}
-      WHERE ${fts ? "events_fts MATCH ? AND" : ""} instr(e.text, ?) > 0 ${filter.sql}
-      ORDER BY e.at DESC, e.id DESC LIMIT ?
+      WHERE 1 ${fts ? "AND events_fts MATCH ?" : ""} ${needle ? "AND instr(e.text, ?) > 0" : ""} ${filter.sql}
+      ORDER BY e.at ${order}, e.id ${order} LIMIT ?
     `)
       .all(
         ...(fts ? [ftsQuery(needle)] : []),
-        needle,
+        ...(needle ? [needle] : []),
         ...filter.parameters,
         query.limit,
       ) as EventRow[];

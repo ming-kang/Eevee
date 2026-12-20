@@ -150,6 +150,11 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       return tool.parameters.properties;
     };
     const actions = (schema: unknown) => (isRecord(schema) ? schema.enum : undefined);
+    assert.deepEqual(actions(properties("memory", routerTools).action), [
+      "browse",
+      "search",
+      "read",
+    ]);
     const routerTicket = properties("ticket", routerTools);
     assert.deepEqual(actions(routerTicket.action), [
       "list",
