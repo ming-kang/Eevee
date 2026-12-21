@@ -47,6 +47,7 @@ import { useI18n } from "./i18n.tsx";
 import { Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
 import { RichMarkdownProvider } from "./markdown.tsx";
+import { compactRouter } from "./message-composer.tsx";
 import {
   type InspectorTab,
   type Place,
@@ -583,9 +584,7 @@ export function Workbench({
     compactConversationCommand(t, () => {
       if (action.busy || removed) return;
       showRouter();
-      void action.run(async () => {
-        await api.compactRouter(project.id);
-      });
+      void action.run(() => compactRouter(project.id));
     }),
     {
       id: "project",

@@ -3,7 +3,7 @@ import { createReadTool, type ReadToolInput } from "@earendil-works/pi-durable/t
 import { DEFAULT_MAX_BYTES, truncateHead, utf8HeadClip } from "@eevee/agent";
 import { parseEeveeRef } from "@eevee/protocol";
 import { routerMessage } from "../history/read.ts";
-import type { RouterHistoryAccess } from "../history/router.ts";
+import type { RouterHistoryAccess } from "../history/records.ts";
 
 export function wrapRouterRead(getIndex?: RouterHistoryAccess) {
   return wrapTool(createReadTool(), (files) => ({

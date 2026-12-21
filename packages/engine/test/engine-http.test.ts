@@ -645,7 +645,7 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
       const compacted = await client.compactRouter(projectId);
       assert.equal(compacted.ok, true);
       assert.equal(compacted.compacted, false);
-      assert.match(compacted.reason ?? "", /nothing|not enough/i);
+      assert.match(compacted.reason, /nothing|not enough/i);
       await client.patchSettings({ models: { router: model } });
       assert.deepEqual(
         (await client.getModelProfiles()).profiles.map((p) => [p.id, p.model]),
@@ -1157,7 +1157,7 @@ test("decodeCursor enforces strict Cursor shape and rejects invalid payloads", (
   }
 });
 
-test("HTTP maps StoreValidationError to 400 while surfacing genuine SQLite failures as 500", async () => {
+test("HTTP maps invalid project fields to 400 while surfacing genuine SQLite failures as 500", async () => {
   await withTestEngine(
     async ({ client, engine, dir }) => {
       const isInvalid = apiError(400, "invalid_request");

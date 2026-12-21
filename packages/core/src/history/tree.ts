@@ -1,8 +1,6 @@
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import {
   parseWithSchema,
-  QuestionId,
-  TicketId,
   type TreePage,
   type TreeQuery,
   TreeQuerySchema,
@@ -20,9 +18,8 @@ function treeRow(entry: TreeEntry, query?: string): TreeRow {
     source: entry.source,
     preview: centeredExcerpt(entry.text, query, 240).replace(/\s+/g, " ").trim(),
     marks: entry.marks ?? [],
-    ...("ticketId" in entry && TicketId.is(entry.ticketId) && { ticketId: entry.ticketId }),
-    ...("questionId" in entry &&
-      QuestionId.is(entry.questionId) && { questionId: entry.questionId }),
+    ...("ticketId" in entry && { ticketId: entry.ticketId }),
+    ...("questionId" in entry && { questionId: entry.questionId }),
     ...("toolCallId" in entry && { toolCallId: entry.toolCallId }),
   };
 }

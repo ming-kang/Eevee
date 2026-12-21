@@ -1,26 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { mkdirSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { map, obj, opt, type Schema, type Static } from "@earendil-works/pi-schema";
 import {
-  arr,
-  int,
-  map,
-  obj,
-  opt,
-  type Schema,
-  type Static,
-  str,
-  unsafe,
-} from "@earendil-works/pi-schema";
-import {
+  AGENT_ROLES,
   type CreateProjectRequest,
-  isValidEnvVarName,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
-  type ModelSlotsOverride,
-  type ModelSlotsPatch,
+  PROJECT_FIELDS,
   type ProjectActivitySummary,
   ProjectActivitySummarySchema,
   type ProjectDetail,
@@ -32,38 +20,15 @@ import {
   type SkillPolicyMap,
   SkillPolicyMapSchema,
   type ToolsSettings,
-  ToolsSettingsSchema,
+  type UpdateProjectRequest,
 } from "@eevee/protocol";
-import { StoreValidationError } from "./engine-error.ts";
 
-type UpdateProjectInput = {
-  readonly title?: string;
-  readonly workspaces?: readonly string[];
-  readonly sharedInstructions?: string | null;
-  readonly tools?: ToolsSettings | null;
-  readonly env?: Record<string, string> | null;
-  readonly routerInstructions?: string | null;
-  readonly merge?: boolean;
-};
-
-const ProjectWorkspacesSchema = arr(str({ minLength: 1 }), { minItems: 1 });
-const McpServersMapSchema = map(McpServerEntryInputSchema);
-
-const CURRENT_PROJECT_DOC_VERSION = 1;
-const StoredProjectDocSchema = obj(
-  {
-    v: opt(int({ minimum: 1 })),
-    title: str({ minLength: 1 }),
-    workspaces: ProjectWorkspacesSchema,
-    sharedInstructions: opt(str()),
-    tools: opt(unsafe<ToolsSettings>({ ...ToolsSettingsSchema, additionalProperties: true })),
-    env: opt(ProjectEnvSchema),
-    routerInstructions: opt(str()),
-    skillsPolicy: opt(SkillPolicyMapSchema),
-    mcpServers: opt(McpServersMapSchema),
-  },
-  { open: true },
-);
+const StoredProjectDocSchema = obj({
+  ...PROJECT_FIELDS,
+  env: opt(ProjectEnvSchema),
+  skillsPolicy: opt(SkillPolicyMapSchema),
+  mcpServers: opt(map(McpServerEntryInputSchema)),
+});
 
 type StoredProjectDoc = Static<typeof StoredProjectDocSchema>;
 
@@ -85,19 +50,7 @@ type CachedProjectEntry = {
   readonly needsRecovery: boolean;
 };
 
-const PROJECT_ROW_COLUMNS = "id, doc_json, created_at, updated_at, activity_json, needs_recovery";
-
-type KvRow = {
-  readonly value_json: string;
-};
-
-type KvCacheEntry =
-  | { readonly present: false }
-  | {
-      readonly present: true;
-      readonly raw: string;
-      readonly parsed: WeakMap<Schema, unknown>;
-    };
+type KvCacheEntry = { readonly schema: Schema; readonly value: unknown };
 
 type ProjectMcpEntry = {
   readonly id: ProjectId;
@@ -109,19 +62,11 @@ export type ProjectDeletion = {
   readonly deletingAt: number;
 };
 
-const CURRENT_SCHEMA_VERSION = 5;
 export const KV_PENDING_IMPORT = "pending_config_import";
-
-export class IncompatibleStoreError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "IncompatibleStoreError";
-  }
-}
 
 function initializeSchema(db: DatabaseSync): void {
   db.exec(`
-    CREATE TABLE projects (
+    CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY NOT NULL,
       doc_json TEXT NOT NULL,
       created_at INTEGER NOT NULL,
@@ -131,112 +76,37 @@ function initializeSchema(db: DatabaseSync): void {
       needs_recovery INTEGER NOT NULL DEFAULT 0,
       session_initialized INTEGER NOT NULL DEFAULT 0 CHECK (session_initialized IN (0, 1))
     );
-    CREATE INDEX idx_projects_created_at ON projects(created_at);
-    CREATE TABLE kv (
+    CREATE TABLE IF NOT EXISTS kv (
       key TEXT PRIMARY KEY,
-      value_json TEXT NOT NULL,
-      updated_at INTEGER NOT NULL
+      value_json TEXT NOT NULL
     );
-    PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};
   `);
-}
-
-function readUserVersion(db: DatabaseSync): number {
-  const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
-  if (version > CURRENT_SCHEMA_VERSION) {
-    throw new IncompatibleStoreError(
-      `Engine database version ${version} is newer than supported version ${CURRENT_SCHEMA_VERSION}`,
-    );
-  }
-  if (version === 0 && !db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get()) return 0;
-  if (version !== CURRENT_SCHEMA_VERSION) {
-    throw new IncompatibleStoreError(
-      `Engine database version ${version} is incompatible. Use a new EEVEE_HOME; the original database was not modified.`,
-    );
-  }
-  return version;
-}
-
-export function mergeModelSlots(
-  base: ModelSlotsOverride | undefined,
-  patch: ModelSlotsPatch | ModelSlotsOverride | null | undefined,
-): ModelSlotsOverride | undefined {
-  if (patch === null) return undefined;
-  if (patch === undefined) return base;
-  const router = patch.router === null ? undefined : (patch.router ?? base?.router);
-  const worker = patch.worker === null ? undefined : (patch.worker ?? base?.worker);
-  if (router === undefined && worker === undefined) return undefined;
-  return {
-    ...(router === undefined ? {} : { router }),
-    ...(worker === undefined ? {} : { worker }),
-  };
-}
-
-function mergeBoolRecord(
-  base: Readonly<Record<string, boolean>> | undefined,
-  patch: Readonly<Record<string, boolean>> | undefined,
-): Record<string, boolean> | undefined {
-  if (base === undefined && patch === undefined) return undefined;
-  const merged: Record<string, boolean> = { ...base };
-  if (patch !== undefined) {
-    for (const [key, value] of Object.entries(patch)) {
-      if (value !== undefined) merged[key] = value;
-    }
-  }
-  return merged;
 }
 
 export function mergeToolsSettings(
   base: ToolsSettings | undefined,
   patch: ToolsSettings | undefined,
 ): ToolsSettings | undefined {
-  if (patch === undefined) return base;
-  const router = mergeBoolRecord(base?.router, patch.router);
-  const worker = mergeBoolRecord(base?.worker, patch.worker);
-  return {
-    ...(router === undefined ? {} : { router }),
-    ...(worker === undefined ? {} : { worker }),
-  };
-}
-
-function cloneToolsSettings(tools: ToolsSettings): ToolsSettings {
-  const router = tools.router === undefined ? undefined : { ...tools.router };
-  const worker = tools.worker === undefined ? undefined : { ...tools.worker };
-  return {
-    ...(router === undefined ? {} : { router }),
-    ...(worker === undefined ? {} : { worker }),
-  };
-}
-
-function patchField<T, R>(
-  next: T | null | undefined,
-  current: R | undefined,
-  apply: (value: T) => R | undefined,
-): R | undefined {
-  if (next === null) return undefined;
-  return next === undefined ? current : apply(next);
-}
-
-function requireTitle(title: string): string {
-  const trimmed = title.trim();
-  if (trimmed.length === 0) throw new StoreValidationError("Project title cannot be empty");
-  return trimmed;
-}
-
-function normalizeProjectEnv(
-  env: Readonly<Record<string, string>> | undefined,
-): Record<string, string> | undefined {
-  if (env === undefined) return undefined;
-  const entries = Object.entries(env);
-  if (entries.length === 0) return undefined;
-  const out: Record<string, string> = {};
-  for (const [key, value] of entries) {
-    if (!isValidEnvVarName(key)) {
-      throw new StoreValidationError(`Invalid environment variable name "${key}"`);
-    }
-    out[key] = value;
+  if (!patch) return base;
+  const tools: ToolsSettings = {};
+  for (const role of AGENT_ROLES) {
+    if (base?.[role] || patch[role]) tools[role] = { ...base?.[role], ...patch[role] };
   }
-  return out;
+  return tools;
+}
+
+function applyProjectSettings(doc: StoredProjectDoc, patch: UpdateProjectRequest) {
+  const { sharedInstructions, routerInstructions, env, tools, merge } = patch;
+  if (sharedInstructions !== undefined) doc.sharedInstructions = sharedInstructions ?? undefined;
+  if (routerInstructions !== undefined)
+    doc.routerInstructions = routerInstructions?.trim() ? routerInstructions : undefined;
+  if (tools !== undefined)
+    doc.tools =
+      tools === null ? undefined : mergeToolsSettings(merge ? doc.tools : undefined, tools);
+  if (env !== undefined) {
+    const values = env && { ...(merge ? doc.env : undefined), ...env };
+    doc.env = values && Object.keys(values).length ? values : undefined;
+  }
 }
 
 function toProjectSummary(entry: CachedProjectEntry): ProjectSummary {
@@ -246,7 +116,7 @@ function toProjectSummary(entry: CachedProjectEntry): ProjectSummary {
     title: doc.title,
     workspaces: [...doc.workspaces],
     ...(doc.sharedInstructions === undefined ? {} : { sharedInstructions: doc.sharedInstructions }),
-    ...(doc.tools === undefined ? {} : { tools: cloneToolsSettings(doc.tools) }),
+    ...(doc.tools === undefined ? {} : { tools: structuredClone(doc.tools) }),
     ...(doc.routerInstructions === undefined ? {} : { routerInstructions: doc.routerInstructions }),
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
@@ -258,16 +128,6 @@ function toProjectDetail(entry: CachedProjectEntry): ProjectDetail {
     ...toProjectSummary(entry),
     ...(entry.doc.env === undefined ? {} : { env: { ...entry.doc.env } }),
   };
-}
-
-function cloneSkillsPolicy(policy: SkillPolicyMap | undefined): SkillPolicyMap | undefined {
-  return policy === undefined ? undefined : { ...policy };
-}
-
-function cloneMcpServers(
-  servers: Record<string, McpServerEntryInput> | undefined,
-): Record<string, McpServerEntryInput> | undefined {
-  return servers === undefined ? undefined : structuredClone(servers);
 }
 
 function parseJsonText(raw: string, label: string): unknown {
@@ -311,10 +171,6 @@ function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
   let doc: StoredProjectDoc;
   try {
     doc = readDoc(row.doc_json, StoredProjectDocSchema, `project "${row.id}" doc_json`);
-    if ((doc.v ?? 1) > CURRENT_PROJECT_DOC_VERSION) {
-      console.warn(`Skipping project "${row.id}": unsupported document version ${doc.v}`);
-      return undefined;
-    }
   } catch (error) {
     if (!(error instanceof SyntaxError || error instanceof SchemaValidationError)) throw error;
     console.warn(`Skipping project "${row.id}": unreadable project document`);
@@ -331,27 +187,6 @@ function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
   };
 }
 
-export function normalizeWorkspaces(workspaces: readonly string[]): string[] {
-  if (workspaces.length === 0) {
-    throw new StoreValidationError("Project requires at least one workspace");
-  }
-  const resolved: string[] = [];
-  for (const workspace of workspaces) {
-    const trimmed = workspace.trim();
-    if (trimmed.length === 0) {
-      throw new StoreValidationError("Workspace path cannot be empty");
-    }
-    const expanded =
-      trimmed === "~"
-        ? homedir()
-        : trimmed.startsWith("~/") || trimmed.startsWith("~\\")
-          ? join(homedir(), trimmed.slice(2))
-          : trimmed;
-    resolved.push(resolve(expanded));
-  }
-  return resolved;
-}
-
 type StoreChange =
   | { readonly scope: "global" }
   | { readonly scope: "project"; readonly projectId: ProjectId };
@@ -360,10 +195,9 @@ export class EngineStore {
   readonly #db: DatabaseSync;
   readonly #stmts = new Map<string, StatementSync>();
   readonly #kvCache = new Map<string, KvCacheEntry>();
-  readonly #projectCache = new Map<ProjectId, CachedProjectEntry>();
+  #projectCache: Map<ProjectId, CachedProjectEntry> | undefined;
   readonly #changeListeners = new Set<(change: StoreChange) => void>();
   readonly #pendingChanges = new Map<string, StoreChange>();
-  #projectOrderCache: readonly ProjectId[] | undefined;
   #revision = 0;
   #closed = false;
   #transactionDepth = 0;
@@ -439,19 +273,11 @@ export class EngineStore {
   }
 
   static open(dbPath: string): EngineStore {
-    if (dbPath !== ":memory:") {
-      mkdirSync(dirname(dbPath), { recursive: true });
-      const existing = statSync(dbPath, { throwIfNoEntry: false });
-      if (existing !== undefined && existing.size > 0) {
-        using reader = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
-        readUserVersion(reader);
-      }
-    }
+    if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
     const db = new DatabaseSync(dbPath, { timeout: 5000 });
     try {
       const store = new EngineStore(db);
-      const version = readUserVersion(db);
-      if (version === 0) store.transaction(() => initializeSchema(db));
+      store.transaction(() => initializeSchema(db));
       db.exec(
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;",
       );
@@ -465,58 +291,34 @@ export class EngineStore {
   #invalidateAllCaches(): void {
     this.#revision += 1;
     this.#kvCache.clear();
-    this.#projectCache.clear();
-    this.#projectOrderCache = undefined;
+    this.#projectCache = undefined;
   }
 
-  #getProjectEntry(id: ProjectId): CachedProjectEntry | undefined {
-    const cached = this.#projectCache.get(id);
-    if (cached !== undefined) return cached;
-    if (this.#projectOrderCache !== undefined) return undefined;
-    const row = this.#stmt(
-      `SELECT ${PROJECT_ROW_COLUMNS} FROM projects WHERE id = ? AND deleting_at IS NULL`,
-    ).get(id) as ProjectRow | undefined;
-    if (row === undefined) return undefined;
-    const entry = rowToProjectEntry(row);
-    if (entry !== undefined) this.#projectCache.set(id, entry);
-    return entry;
-  }
-
-  #loadAllProjectEntries(): CachedProjectEntry[] {
-    if (this.#projectOrderCache !== undefined) {
-      const entries: CachedProjectEntry[] = [];
-      for (const id of this.#projectOrderCache) {
-        const cached = this.#projectCache.get(id);
-        if (cached !== undefined) entries.push(cached);
-      }
-      return entries;
-    }
+  get #projects(): Map<ProjectId, CachedProjectEntry> {
+    if (this.#projectCache) return this.#projectCache;
     const rows = this.#stmt(
-      `SELECT ${PROJECT_ROW_COLUMNS} FROM projects WHERE deleting_at IS NULL ORDER BY created_at, rowid`,
+      `SELECT id, doc_json, created_at, updated_at, activity_json, needs_recovery
+       FROM projects WHERE deleting_at IS NULL ORDER BY rowid`,
     ).all() as ProjectRow[];
-    const entries = rows.map(rowToProjectEntry).filter((entry) => entry !== undefined);
-    this.#projectCache.clear();
-    const order: ProjectId[] = [];
-    for (const entry of entries) {
-      this.#projectCache.set(entry.id, entry);
-      order.push(entry.id);
+    const projects = new Map<ProjectId, CachedProjectEntry>();
+    for (const row of rows) {
+      const entry = rowToProjectEntry(row);
+      if (entry) projects.set(entry.id, entry);
     }
-    this.#projectOrderCache = order;
-    return entries;
+    this.#projectCache = projects;
+    return projects;
   }
 
   #mutateProject(
     id: ProjectId,
-    transform: (doc: StoredProjectDoc) => StoredProjectDoc,
+    update: (doc: StoredProjectDoc) => void,
   ): CachedProjectEntry | undefined {
     return this.transaction(() => {
-      const existing = this.#getProjectEntry(id);
+      const existing = this.#projects.get(id);
       if (existing === undefined) return undefined;
-      const nextDoc = parseWithSchema(
-        StoredProjectDocSchema,
-        transform(existing.doc),
-        `project "${id}" doc_json`,
-      );
+      const nextDoc = { ...existing.doc };
+      update(nextDoc);
+      parseWithSchema(StoredProjectDocSchema, nextDoc, `project "${id}" doc_json`);
       const updatedAt = Date.now();
       this.#stmt("UPDATE projects SET doc_json = ?, updated_at = ? WHERE id = ?").run(
         JSON.stringify(nextDoc),
@@ -528,41 +330,21 @@ export class EngineStore {
         doc: nextDoc,
         updatedAt,
       };
-      this.#projectCache.set(id, updated);
+      this.#projects.set(id, updated);
       this.#recordChange({ scope: "project", projectId: id });
       return updated;
     });
   }
 
   createProject(input: CreateProjectRequest): ProjectSummary {
-    const workspaces = normalizeWorkspaces(input.workspaces);
-    const firstWorkspace = workspaces[0];
-    if (firstWorkspace === undefined) {
-      throw new StoreValidationError("Project requires at least one workspace");
-    }
+    const workspaces = [...input.workspaces];
+    const firstWorkspace = workspaces[0] ?? "";
     const title = input.title?.trim() || basename(firstWorkspace) || firstWorkspace;
     const id = ProjectId.parse(`p-${randomUUID()}`);
     const now = Date.now();
-    const normalizedTools = input.tools === undefined ? undefined : cloneToolsSettings(input.tools);
-    const normalizedEnv = normalizeProjectEnv(input.env);
-    const routerInstructions =
-      input.routerInstructions !== undefined && input.routerInstructions.trim().length > 0
-        ? input.routerInstructions
-        : undefined;
-    const doc = parseWithSchema(
-      StoredProjectDocSchema,
-      {
-        title,
-        workspaces,
-        ...(input.sharedInstructions === undefined
-          ? {}
-          : { sharedInstructions: input.sharedInstructions }),
-        ...(normalizedTools === undefined ? {} : { tools: normalizedTools }),
-        ...(normalizedEnv === undefined ? {} : { env: normalizedEnv }),
-        ...(routerInstructions === undefined ? {} : { routerInstructions }),
-      },
-      "new project doc_json",
-    );
+    const doc: StoredProjectDoc = { title, workspaces };
+    applyProjectSettings(doc, input);
+    parseWithSchema(StoredProjectDocSchema, doc, "new project doc_json");
 
     const activity = idleProjectActivity(id);
     return this.transaction(() => {
@@ -577,27 +359,23 @@ export class EngineStore {
         activity,
         needsRecovery: false,
       };
-      this.#projectCache.set(id, entry);
-      this.#projectOrderCache = undefined;
+      this.#projectCache?.set(id, entry);
       this.#recordChange({ scope: "project", projectId: id });
       return toProjectSummary(entry);
     });
   }
 
-  listProjectIds(): ProjectId[] {
-    return this.#loadAllProjectEntries().map((entry) => entry.id);
-  }
-
   listProjectActivities(): ProjectActivitySummary[] {
-    return this.#loadAllProjectEntries().map((entry) => entry.activity);
+    return Array.from(this.#projects.values(), ({ activity }) => ({ ...activity }));
   }
 
   getProjectActivity(projectId: ProjectId): ProjectActivitySummary | undefined {
-    return this.#getProjectEntry(projectId)?.activity;
+    const entry = this.#projects.get(projectId);
+    return entry && { ...entry.activity };
   }
 
   listRecoveryProjectIds(): ProjectId[] {
-    return this.#loadAllProjectEntries()
+    return [...this.#projects.values()]
       .filter((entry) => entry.needsRecovery)
       .map((entry) => entry.id);
   }
@@ -619,13 +397,13 @@ export class EngineStore {
   }
 
   markProjectActive(projectId: ProjectId): void {
-    const existing = this.#getProjectEntry(projectId);
+    const existing = this.#projects.get(projectId);
     if (existing !== undefined) this.saveProjectActivity(existing.activity, true);
   }
 
   saveProjectActivity(activity: ProjectActivitySummary, needsRecovery: boolean): boolean {
     const id = activity.projectId;
-    const existing = this.#getProjectEntry(id);
+    const existing = this.#projects.get(id);
     if (existing === undefined) return false;
     const json = JSON.stringify(activity);
     const changed = JSON.stringify(existing.activity) !== json;
@@ -635,82 +413,42 @@ export class EngineStore {
       needsRecovery ? 1 : 0,
       id,
     );
-    this.#projectCache.set(id, { ...existing, activity, needsRecovery });
+    this.#projects.set(id, { ...existing, activity: { ...activity }, needsRecovery });
     return changed;
   }
 
   listProjectMcpEntries(): ProjectMcpEntry[] {
-    return this.#loadAllProjectEntries().map((entry) => ({
+    return Array.from(this.#projects.values(), (entry) => ({
       id: entry.id,
-      servers: cloneMcpServers(entry.doc.mcpServers),
+      servers: structuredClone(entry.doc.mcpServers),
     }));
   }
 
   listProjects(): ProjectSummary[] {
-    return this.#loadAllProjectEntries().map(toProjectSummary);
+    return Array.from(this.#projects.values(), toProjectSummary);
   }
 
   getProject(id: ProjectId): ProjectDetail | undefined {
-    const entry = this.#getProjectEntry(id);
+    const entry = this.#projects.get(id);
     return entry === undefined ? undefined : toProjectDetail(entry);
   }
 
-  updateProject(id: ProjectId, patch: UpdateProjectInput): ProjectDetail | undefined {
-    const merge = patch.merge === true;
-    const updated = this.#mutateProject(id, (existing) => {
-      const {
-        sharedInstructions: _sharedInstructions,
-        env: _env,
-        routerInstructions: _routerInstructions,
-        tools: _tools,
-        ...rest
-      } = existing;
-      const sharedInstructions = patchField(
-        patch.sharedInstructions,
-        existing.sharedInstructions,
-        (value) => value,
-      );
-      const tools = patchField(patch.tools, existing.tools, (value) =>
-        merge ? mergeToolsSettings(existing.tools, value) : value,
-      );
-      const env = patchField(patch.env, existing.env, (value) =>
-        normalizeProjectEnv(merge ? { ...existing.env, ...value } : value),
-      );
-      const routerInstructions = patchField(
-        patch.routerInstructions,
-        existing.routerInstructions,
-        (value) => (value.trim().length > 0 ? value : undefined),
-      );
-      return {
-        ...rest,
-        title: patch.title === undefined ? existing.title : requireTitle(patch.title),
-        workspaces:
-          patch.workspaces === undefined
-            ? [...existing.workspaces]
-            : normalizeWorkspaces(patch.workspaces),
-        ...(sharedInstructions === undefined ? {} : { sharedInstructions }),
-        ...(tools === undefined ? {} : { tools: cloneToolsSettings(tools) }),
-        ...(env === undefined ? {} : { env }),
-        ...(routerInstructions === undefined ? {} : { routerInstructions }),
-      };
+  updateProject(id: ProjectId, patch: UpdateProjectRequest): ProjectDetail | undefined {
+    const updated = this.#mutateProject(id, (doc) => {
+      if (patch.title !== undefined) doc.title = patch.title.trim();
+      if (patch.workspaces !== undefined) doc.workspaces = [...patch.workspaces];
+      applyProjectSettings(doc, patch);
     });
     return updated === undefined ? undefined : toProjectDetail(updated);
   }
 
-  #forgetProject(id: ProjectId): void {
-    this.#projectCache.delete(id);
-    if (this.#projectOrderCache !== undefined) {
-      this.#projectOrderCache = this.#projectOrderCache.filter((item) => item !== id);
-    }
-    this.#recordChange({ scope: "project", projectId: id });
-  }
-
   markProjectDeleting(id: ProjectId): ProjectDeletion | undefined {
     return this.transaction(() => {
-      if (!this.#getProjectEntry(id)) return undefined;
+      if (!this.#projects.has(id)) return undefined;
       const deletingAt = Date.now();
       this.#stmt("UPDATE projects SET deleting_at = ? WHERE id = ?").run(deletingAt, id);
-      this.#forgetProject(id);
+      this.#projects.delete(id);
+      this.#recordChange({ scope: "project", projectId: id });
       return { id, deletingAt };
     });
   }
@@ -732,112 +470,60 @@ export class EngineStore {
   }
 
   getProjectSkillsPolicy(projectId: ProjectId): SkillPolicyMap | undefined {
-    return cloneSkillsPolicy(this.#getProjectEntry(projectId)?.doc.skillsPolicy);
+    return structuredClone(this.#projects.get(projectId)?.doc.skillsPolicy);
   }
 
   setProjectSkillsPolicy(projectId: ProjectId, policy: SkillPolicyMap | null): boolean {
-    const nextPolicy =
-      policy === null
-        ? undefined
-        : cloneSkillsPolicy(
-            parseWithSchema(SkillPolicyMapSchema, policy, `project "${projectId}" skillsPolicy`),
-          );
     return (
-      this.#mutateProject(projectId, (existing) => {
-        const { skillsPolicy: _omit, ...rest } = existing;
-        return nextPolicy === undefined ? rest : { ...rest, skillsPolicy: nextPolicy };
+      this.#mutateProject(projectId, (doc) => {
+        doc.skillsPolicy = policy === null ? undefined : { ...policy };
       }) !== undefined
     );
   }
 
   getProjectMcpServers(projectId: ProjectId): Record<string, McpServerEntryInput> | undefined {
-    return cloneMcpServers(this.#getProjectEntry(projectId)?.doc.mcpServers);
+    return structuredClone(this.#projects.get(projectId)?.doc.mcpServers);
   }
 
   setProjectMcpServers(
     projectId: ProjectId,
     servers: Record<string, McpServerEntryInput> | null,
   ): boolean {
-    const nextServers =
-      servers === null || Object.keys(servers).length === 0
-        ? undefined
-        : cloneMcpServers(
-            parseWithSchema(McpServersMapSchema, servers, `project "${projectId}" mcpServers`),
-          );
     return (
-      this.#mutateProject(projectId, (existing) => {
-        const { mcpServers: _omit, ...rest } = existing;
-        return nextServers === undefined ? rest : { ...rest, mcpServers: nextServers };
+      this.#mutateProject(projectId, (doc) => {
+        doc.mcpServers =
+          servers && Object.keys(servers).length ? structuredClone(servers) : undefined;
       }) !== undefined
     );
   }
 
-  hasKv(key: string): boolean {
-    const cached = this.#kvCache.get(key);
-    if (cached !== undefined) return cached.present;
-    const row = this.#stmt("SELECT value_json FROM kv WHERE key = ?").get(key) as KvRow | undefined;
-    if (row === undefined) {
-      this.#kvCache.set(key, { present: false });
-      return false;
-    }
-    this.#kvCache.set(key, { present: true, raw: row.value_json, parsed: new WeakMap() });
-    return true;
-  }
-
-  #getKvParsedRef<S extends Schema>(key: string, schema: S): Static<S> | undefined {
-    const cached = this.#kvCache.get(key);
-    if (cached !== undefined) {
-      if (!cached.present) return undefined;
-      if (cached.parsed.has(schema)) {
-        return cached.parsed.get(schema) as Static<S>;
-      }
-      const parsed = readDoc(cached.raw, schema, `stored kv "${key}"`);
-      cached.parsed.set(schema, parsed);
-      return parsed;
-    }
-    const row = this.#stmt("SELECT value_json FROM kv WHERE key = ?").get(key) as KvRow | undefined;
-    if (row === undefined) {
-      this.#kvCache.set(key, { present: false });
-      return undefined;
-    }
-    const parsed = readDoc(row.value_json, schema, `stored kv "${key}"`);
-    const bySchema = new WeakMap<Schema, unknown>();
-    bySchema.set(schema, parsed);
-    this.#kvCache.set(key, { present: true, raw: row.value_json, parsed: bySchema });
-    return parsed;
-  }
-
-  getKvReadonly<S extends Schema>(key: string, schema: S): Readonly<Static<S>> | undefined {
-    return this.#getKvParsedRef(key, schema);
-  }
-
   getKvParsed<S extends Schema>(key: string, schema: S): Static<S> | undefined {
-    const ref = this.#getKvParsedRef(key, schema);
-    return ref === undefined ? undefined : structuredClone(ref);
+    let cached = this.#kvCache.get(key);
+    if (cached?.schema !== schema) {
+      const row = this.#stmt("SELECT value_json FROM kv WHERE key = ?").get(key);
+      const value = row && readDoc(row.value_json as string, schema, `stored kv "${key}"`);
+      cached = { schema, value };
+      this.#kvCache.set(key, cached);
+    }
+    return structuredClone(cached.value) as Static<S> | undefined;
   }
 
   #recordKvChange(key: string): void {
+    this.#kvCache.delete(key);
     if (key !== KV_PENDING_IMPORT) this.#recordChange({ scope: "global" });
   }
 
   setKv(key: string, value: unknown): void {
-    const now = Date.now();
-    this.#kvCache.delete(key);
     this.#stmt(
-      `INSERT INTO kv (key, value_json, updated_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET
-         value_json = excluded.value_json,
-         updated_at = excluded.updated_at`,
-    ).run(key, JSON.stringify(value), now);
+      `INSERT INTO kv (key, value_json) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`,
+    ).run(key, JSON.stringify(value));
     this.#recordKvChange(key);
   }
 
-  deleteKv(key: string): boolean {
-    this.#kvCache.delete(key);
+  deleteKv(key: string): void {
     const result = this.#stmt("DELETE FROM kv WHERE key = ?").run(key);
-    this.#recordKvChange(key);
-    return Number(result.changes) > 0;
+    if (result.changes) this.#recordKvChange(key);
   }
 
   close(): void {

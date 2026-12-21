@@ -17,7 +17,7 @@ import type { CreateTicketRequest, Ticket, TicketId, UpdateTicketRequest } from 
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
-import type { RouterHistoryAccess } from "./history/router.ts";
+import type { RouterHistoryAccess } from "./history/records.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { SerialPass } from "./serial-pass.ts";

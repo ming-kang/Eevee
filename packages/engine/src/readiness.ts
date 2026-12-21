@@ -1,12 +1,19 @@
 import { constants } from "node:fs";
 import { access, opendir, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
-import { errorCode, errorMessage } from "@eevee/agent";
+import { errorCode, errorMessage, expandHome } from "@eevee/agent";
 import { type AssertReadyFn, ProjectError } from "@eevee/core";
-import type { ModelChoice, ReadinessArea, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
+import type {
+  AgentRole,
+  ModelChoice,
+  ReadinessArea,
+  ReadinessIssue,
+  ReadinessReport,
+} from "@eevee/protocol";
 import type { EngineKnobs } from "./engine-config.ts";
-import { EngineError, toEngineError } from "./engine-error.ts";
-import { type EngineStore, normalizeWorkspaces } from "./store.ts";
+import { EngineError } from "./engine-error.ts";
+import type { EngineStore } from "./store.ts";
 
 export type EngineRecoveryState =
   | { readonly status: "ready" }
@@ -65,13 +72,12 @@ async function checkWorkspaceDir(dirPath: string): Promise<ReadinessIssue | unde
 }
 
 export async function assertWorkspacesReady(workspaces: readonly string[]): Promise<string[]> {
-  let normalized: string[];
-  try {
-    normalized = normalizeWorkspaces(workspaces);
-  } catch (error) {
-    throw toEngineError(error);
-  }
-  const checked = await Promise.all(normalized.map((dir) => checkWorkspaceDir(dir)));
+  const normalized = workspaces.map((path) => {
+    const trimmed = path.trim();
+    if (!trimmed) throw new EngineError(400, "invalid_request", "Workspace path cannot be empty");
+    return resolve(expandHome(trimmed));
+  });
+  const checked = await Promise.all(normalized.map(checkWorkspaceDir));
   const issues = checked.filter((issue): issue is ReadinessIssue => issue !== undefined);
   if (issues.length > 0) {
     throw new EngineError(412, "not_ready", issues.map((issue) => issue.message).join("; "));
@@ -82,7 +88,7 @@ export async function assertWorkspacesReady(workspaces: readonly string[]): Prom
 async function checkModelSlotReady(
   models: Models,
   choice: ModelChoice | undefined,
-  role: "router" | "worker",
+  role: AgentRole,
 ): Promise<ReadinessIssue | undefined> {
   const area: ReadinessArea = role === "router" ? "router_model" : "worker_model";
   const label = role === "router" ? "Router" : "Worker";

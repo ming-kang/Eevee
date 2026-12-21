@@ -74,58 +74,46 @@ function ProjectUsage({ projectId }: { projectId: ProjectId }) {
     (signal: AbortSignal) => api.getProjectUsage(projectId, signal),
     [projectId],
   );
-  const loadDaily = useCallback(
-    (signal: AbortSignal) => api.getProjectDailyUsage(projectId, signal),
-    [projectId],
-  );
-  const summary = useQuery(loadSummary);
-  const daily = useQuery(loadDaily);
+  const { data, error } = useQuery(loadSummary);
   const { number } = useMemo(
     () => ({
       number: new Intl.NumberFormat(locale),
     }),
     [locale],
   );
-  const totals = summary.data && summarizeUsage(summary.data.usage);
+  if (error) return <ErrorLine message={error} />;
+  if (!data) return <Empty>{t("Loading…")}</Empty>;
+  const totals = summarizeUsage(data.usage);
   return (
     <>
-      <ErrorLine message={summary.error} />
-      {!totals && !summary.error && <Empty>{t("Loading…")}</Empty>}
-      {totals && (
-        <>
-          <dl className="usage-totals">
-            <div>
-              <dt>{t("Total tokens")}</dt>
-              <dd title={number.format(totals.tokens)}>{formatTokens(totals.tokens)}</dd>
-            </div>
-            <div>
-              <dt>{t("Estimated cost")}</dt>
-              <dd>{formatUsageCost(totals.cost)}</dd>
-            </div>
-          </dl>
-          {summary.data?.byRole && (
-            <section className="settings-section">
-              <h4>{t("By role")}</h4>
-              <dl className="usage-roles">
-                {roles.map(([role, label]) => {
-                  const tokens = summary.data?.byRole?.[role]?.totalTokens ?? 0;
-                  return (
-                    <div key={role}>
-                      <dt>{t(label)}</dt>
-                      <dd title={number.format(tokens)}>
-                        {t("{count} tokens", { count: formatTokens(tokens) })}
-                      </dd>
-                      <dd>{formatUsageCost(summary.data?.byRole?.[role]?.cost ?? 0)}</dd>
-                    </div>
-                  );
-                })}
-              </dl>
-            </section>
-          )}
-        </>
-      )}
-      <ErrorLine message={daily.error} />
-      {daily.data && <DailyUsageChart daily={daily.data.daily} />}
+      <dl className="usage-totals">
+        <div>
+          <dt>{t("Total tokens")}</dt>
+          <dd title={number.format(totals.tokens)}>{formatTokens(totals.tokens)}</dd>
+        </div>
+        <div>
+          <dt>{t("Estimated cost")}</dt>
+          <dd>{formatUsageCost(totals.cost)}</dd>
+        </div>
+      </dl>
+      <section className="settings-section">
+        <h4>{t("By role")}</h4>
+        <dl className="usage-roles">
+          {roles.map(([role, label]) => {
+            const { totalTokens, cost } = data.byRole[role];
+            return (
+              <div key={role}>
+                <dt>{t(label)}</dt>
+                <dd title={number.format(totalTokens)}>
+                  {t("{count} tokens", { count: formatTokens(totalTokens) })}
+                </dd>
+                <dd>{formatUsageCost(cost)}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      </section>
+      <DailyUsageChart daily={data.daily} />
     </>
   );
 }

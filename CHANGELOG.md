@@ -6,15 +6,15 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 - **Breaking:** Project event streams now start with a snapshot and send one `change` per visible commit. Reconnect for a fresh snapshot instead of replaying with `after`. Ticket timelines are display history, not the state sync protocol.
-- **Breaking:** Use a new `EEVEE_HOME` and update clients to `/api/v2`. Earlier databases are refused without migration or deletion. If an initialized project loses its session database, the Engine reports the problem instead of starting over at `t-1`.
+- **Breaking:** Update clients to `/api/v2`. If an initialized project loses its session database, the Engine reports the problem instead of starting over at `t-1`.
 - Projects now open on demand, recover selectively on startup, and release idle runtimes automatically.
-- **Breaking:** Configuration imports reject backups that still contain the retired `workerKeepRecentRatio` setting. Remove the field before importing a v0.0.4 backup.
+- **Breaking:** Removed the `workerKeepRecentRatio` setting.
 - Configuration imports preserve the previous model file if saving settings fails. After an interruption, the Engine finishes saving the settings on startup only if `models.json` still matches the import. If an open project cannot apply saved settings, the import reports the error without undoing the save.
 - A crashed Engine no longer blocks immediate edits to model and sign-in files. Long-running updates keep their lock while the process is alive.
 - Open projects retry failed settings updates automatically. Settings → Diagnostics shows projects whose saved changes have not taken effect.
 - **Breaking:** Project snapshots return recent rows and totals instead of all history. Follow `history` cursors with `GET /projects/:projectId/history`. For rows marked `partial`, read the Ticket or question by ID to get the complete content.
 - Projects have permanent IDs independent of their titles. Recreating a project cannot reconnect an old tab or reuse its draft. Copy a link to a Ticket, delivery, Worker, report or result to open it in its original project.
-- **Breaking:** Use short IDs within a project: `t-17` for a Ticket, `q-6` for a question, `n-81` for a note and `todo-3` for a to-do within a Ticket. Moving a note to another day keeps its ID. Background tasks require the exact `task-N` ID; partial IDs no longer match.
+- **Breaking:** Use short IDs within a project: `t-17` for a Ticket, `q-6` for a question, `m-42` for a message and `todo-3` for a to-do within a Ticket. Background tasks require the exact `task-N` ID; partial IDs no longer match.
 - Settings → Providers saves new custom providers and their models together, keeping API keys in `auth.json` instead of `models.json`. Removing a custom provider also clears its saved credentials. Reverting a built-in provider's overrides keeps its login.
 - Model discovery follows Google catalog pages, skips non-chat Google models, and uses the same endpoint for discovery and import. Choose the API when a provider uses several.
 - The Router composer explains what blocks a message and opens the relevant model or provider settings. Closing settings returns to the draft and cursor. If delivery is uncertain, retry the same message without sending it twice.
@@ -36,7 +36,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** `ask_user` takes structured questions and an optional Ticket reference. Answer with `POST /projects/:projectId/questions/:questionId/answer`. The Router can withdraw obsolete questions with `withdraw_question`.
 - Resolve a file reference exactly with `GET /projects/:projectId/files/resolve`. Annotations, deliveries and report file links open that file or report it as unavailable, never a file with a similar name.
 - Filter project tasks by `ticketId` to list one Ticket’s work, including services still running after a Worker reported.
-- **Breaking:** Today and its tools and API have been removed. Existing pages are not migrated.
+- **Breaking:** `GET /projects/:projectId/usage` now returns totals, `byRole` and `daily` together. The separate `/usage/daily` endpoint has been removed.
 - Press `Alt+3` to browse the history tree. Search messages and marks, filter by date, switch between dialogue, your messages, marked messages and all activity, and jump to the original without changing the Router’s work.
 - You and the Router can each mark the same message, optionally adding an explanation and links to related messages. The Router uses `history` to find or change its marks. Reading a message still returns the original.
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
@@ -50,11 +50,15 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - The Router can inspect a Worker's recent turns, tool calls and errors without interrupting it, and checks why a Worker failed before replacing it. If the replacement misses the same way, the Router stops retrying and tells you.
 
 ### Removed
+- **Breaking:** Removed Today and its tools and API.
 - **Breaking:** Removed the Dreamer role and its model slot in Settings → Models. Settings, config imports and provider affected-role reports no longer accept or report `settings.models.dreamer`, and Usage no longer shows a Dreamer breakdown.
 - **Breaking:** Removed Inbox, its shortcut, dedicated review and failure forms, and the old Inbox API. Questions and answers stay in the Router conversation.
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- Selecting a Ticket in the composer inserts its exact ID, such as `@t-17`. Ticket and Worker references no longer attach same-named files, and file mentions preserve leading dots.
+- Manual compaction reports whether it ran or why it was skipped, both from the command palette and from `/compact`.
+- Usage reports now accept models that report image output tokens.
 - A Worker sign-in issue no longer blocks Router messages. The Engine rejects images before queuing them for a text-only Router model.
 - Reopened projects can go idle and release resources even if a connection to the old session is still open.
 - Stopping a Ticket now honors `If-Match`. Revision conflicts return the same Ticket as a normal read, without internal storage fields.

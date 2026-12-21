@@ -7,15 +7,12 @@ export function parseUserReferences(source: string) {
   function add(reference: UserReference) {
     references.set(userReferenceKey(reference), reference);
   }
-  const fileLabels = new Set<string>();
-  let text = source.replace(
+  const text = source.replace(
     /^(?:<file [^\n>]*>[\s\S]*?<\/file>|<ticket [^\n>]*>[\s\S]*?<\/ticket>)[ \t]*(?=\r?$)/gm,
     (envelope) => {
       const file = parseFilePart(envelope);
       if (file) {
         add({ kind: "file", label: file.name, detail: file.path });
-        fileLabels.add(file.name);
-        if (file.path) fileLabels.add(file.path);
         return "";
       }
       const attributes = /^<ticket ([^\n>]+)>/.exec(envelope)?.[1];
@@ -34,9 +31,6 @@ export function parseUserReferences(source: string) {
     },
   );
   if (!references.size) return { text: source, references: [] };
-  text = text.replace(/(^|[ \t])@"([^"\r\n]+)"[ \t]*/gm, (mention, space, label) =>
-    fileLabels.has(label) ? space : mention,
-  );
   return { text: text.trim(), references: [...references.values()] };
 }
 

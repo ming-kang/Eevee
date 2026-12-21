@@ -1,23 +1,18 @@
+import type { Context } from "@earendil-works/chord/context";
 import {
   type Actor,
   formatEeveeRef,
   type HistoryMark,
+  isHistoryMessage,
   type MarkRequest,
+  type QuestionId,
+  type RouterHistorySource,
+  type TicketId,
   type TicketReportNoticeData,
   type TreeQuery,
   type WorkerId,
 } from "@eevee/protocol";
 import { localCalendarDate } from "../date-anchor.ts";
-
-export const ROUTER_HISTORY_SOURCES = [
-  "user",
-  "assistant",
-  "question",
-  "dispatch",
-  "worker",
-  "report",
-] as const;
-type RouterHistorySource = (typeof ROUTER_HISTORY_SOURCES)[number];
 
 export type RouterHistoryEvent = {
   id: number;
@@ -25,10 +20,10 @@ export type RouterHistoryEvent = {
   source: RouterHistorySource;
   at: number;
   text: string;
-  ticketId?: string;
+  ticketId?: TicketId;
   workerId?: WorkerId;
   dispatchNo?: number;
-  questionId?: string;
+  questionId?: QuestionId;
   report?: Pick<TicketReportNoticeData, "status" | "workerId" | "answerEntryId">;
 };
 
@@ -49,7 +44,8 @@ export type HistoryUpdate = {
   reset: boolean;
 };
 
-export type TreeSlice = Pick<TreeQuery, "mode" | "query" | "before" | "after"> & {
+export type TreeSlice = Pick<TreeQuery, "query" | "before" | "after"> & {
+  mode: NonNullable<TreeQuery["mode"]>;
   from?: number;
   until?: number;
   limit: number;
@@ -79,6 +75,8 @@ export type RouterHistoryPeriod = {
   firstUser: string | null;
 };
 
+export type RouterHistoryAccess = (context: Context) => Promise<RouterHistoryIndex>;
+
 export interface RouterHistoryIndex {
   position(): { through: number; count: number };
   replaceTail(
@@ -104,7 +102,7 @@ export function eventHeader(event: RouterHistoryEvent): string {
   const time = new Date(at).toTimeString().slice(0, 5);
   const label = [
     id,
-    source === "user" || source === "assistant"
+    isHistoryMessage(event)
       ? formatEeveeRef({ kind: "message", entryId: event.entryId })
       : undefined,
     eventDay(at),

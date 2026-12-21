@@ -31,8 +31,7 @@ import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
 import { syncEvents } from "./history/projection.ts";
-import type { RouterHistoryIndex } from "./history/records.ts";
-import type { RouterHistoryAccess } from "./history/router.ts";
+import type { RouterHistoryAccess, RouterHistoryIndex } from "./history/records.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
@@ -60,13 +59,7 @@ import { sendTicket } from "./ticket-dispatch.ts";
 import { createTicket, updateTicket } from "./ticket-ops.ts";
 import { readStoredTicket, ticketForConversation } from "./ticket-store.ts";
 import { requireWorker, verifyWorkerBindings, workerConversationId } from "./ticket-workers.ts";
-import {
-  type DailyUsageBucket,
-  projectDailyUsage,
-  projectUsage,
-  type TicketUsageTotals,
-  ticketUsage,
-} from "./usage.ts";
+import { projectUsage, ticketUsage } from "./usage.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
 
@@ -406,12 +399,8 @@ export class ProjectRuntime {
     return projectUsage(this.#requireHarness(), this.#requireRoot().id, context);
   }
 
-  ticketUsage(context: Context): Promise<Record<string, TicketUsageTotals>> {
+  ticketUsage(context: Context) {
     return ticketUsage(this.#requireHarness(), context);
-  }
-
-  async dailyUsage(context: Context): Promise<DailyUsageBucket[]> {
-    return projectDailyUsage(this.#requireHarness(), this.#requireRoot().id, context);
   }
 
   close(): Promise<void> {

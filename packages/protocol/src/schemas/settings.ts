@@ -13,8 +13,8 @@ import {
   str,
 } from "@earendil-works/pi-schema";
 import {
-  ModelSlotsOverrideSchema,
   ModelSlotsPatchSchema,
+  ModelSlotsSchema,
   parseWithSchema,
   ToolsSettingsSchema,
 } from "./common.ts";
@@ -34,7 +34,7 @@ const settingsFields = {
   backgroundAfterMs: opt(int({ minimum: 0 })),
   routerContextTokens: opt(int({ minimum: 1 })),
   workerContextTokens: opt(int({ minimum: 1 })),
-  models: opt(ModelSlotsOverrideSchema),
+  models: opt(ModelSlotsSchema),
   tools: opt(ToolsSettingsSchema),
   routerInstructions: opt(str()),
   proxy: opt(NetworkProxySchema),

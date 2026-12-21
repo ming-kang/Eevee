@@ -161,11 +161,10 @@ export const CompactConversationRequestSchema = obj({
 });
 export type CompactConversationRequest = Static<typeof CompactConversationRequestSchema>;
 
-export const CompactConversationResponseSchema = obj({
-  ok: lit(true),
-  compacted: opt(bool()),
-  reason: opt(str()),
-});
+export const CompactConversationResponseSchema = union([
+  obj({ ok: lit(true), compacted: lit(true) }),
+  obj({ ok: lit(true), compacted: lit(false), reason: str({ minLength: 1 }) }),
+]);
 export type CompactConversationResponse = Static<typeof CompactConversationResponseSchema>;
 
 export const WithdrawRouterInputRequestSchema = obj({

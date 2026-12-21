@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { CompactionUsageDoc, DailyUsageDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { projectDailyUsage } from "../src/usage.ts";
+import { projectUsage } from "../src/usage.ts";
 import {
   compactTicketWorker,
   conversationEntries,
@@ -35,7 +35,7 @@ function entryText(entry: EntryRecord): string {
   return message === undefined ? "" : messageText(message);
 }
 
-test("worker cached-compaction usage persists in CompactionUsageDoc and project.usage()", async () => {
+test("worker cached-compaction usage persists in CompactionUsageDoc and project.usageReport()", async () => {
   const settings: HarnessSettings = {
     compaction: {
       enabled: true,
@@ -91,11 +91,11 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     assert.ok(workerConversation !== undefined);
 
     const key = `${fixture.faux.provider.id}/${MODEL_ID}`;
-    const usageBefore = await fixture.project.usage();
+    const report = await fixture.project.usageReport();
+    const usageBefore = report.usage;
     const beforeTokens = usageBefore.models[key]?.totalTokens ?? 0;
     assert.ok(beforeTokens > 0);
     const beforeCost = usageBefore.models[key]?.cost.total ?? 0;
-    const report = await fixture.project.usageReport();
     const byTicket = await fixture.project.ticketUsage();
     assert.deepEqual(Object.keys(byTicket), [started.id]);
     const ticketTotals = byTicket[started.id];
@@ -113,7 +113,8 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     assert.equal(compacted, true);
     await workerConversation.waitForIdle(BACKGROUND_CONTEXT);
 
-    const usageAfter = await fixture.project.usage();
+    const afterReport = await fixture.project.usageReport();
+    const usageAfter = afterReport.usage;
     const recorded = (
       await fixture.project.harness.snapshot(CompactionUsageDoc, BACKGROUND_CONTEXT)
     )?.models[key];
@@ -124,26 +125,26 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     assert.equal(afterTokens - beforeTokens, recorded.totalTokens);
     const afterCost = usageAfter.models[key]?.cost.total ?? 0;
     assert.equal(afterCost - beforeCost, recorded.cost.total);
-    const afterReport = await fixture.project.usageReport();
     assert.deepEqual(afterReport.byRole.compaction, {
       totalTokens: recorded.totalTokens,
       cost: recorded.cost.total,
     });
     assert.deepEqual(afterReport.byRole.worker, report.byRole.worker);
     assert.deepEqual(afterReport.byRole.router, report.byRole.router);
+    assert.deepEqual(await fixture.project.usageReport(), afterReport);
 
     fixture.faux.setResponses(fauxResponses(() => fauxAssistantMessage("idle")));
     const reopened = await fixture.restart();
     const reopenedDoc = await reopened.harness.snapshot(CompactionUsageDoc, BACKGROUND_CONTEXT);
     assert.equal(reopenedDoc?.models[key]?.totalTokens, recorded.totalTokens);
-    const reopenedUsage = await reopened.usage();
-    assert.ok((reopenedUsage.models[key]?.totalTokens ?? 0) >= afterTokens);
+    const reopenedUsage = await reopened.usageReport();
+    assert.ok((reopenedUsage.usage.models[key]?.totalTokens ?? 0) >= afterTokens);
   } finally {
     await fixture.close();
   }
 });
 
-test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen entries across multi-page logs, and is idempotent under concurrency", async () => {
+test("daily usage persists watermarks in DailyUsageDoc, scans only unseen entries across multi-page logs, and is idempotent under concurrency", async () => {
   const fixture = await openTestProject();
 
   const day1 = Date.UTC(2026, 3, 10, 12, 0, 0);
@@ -197,7 +198,7 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
       }
     }, BACKGROUND_CONTEXT);
 
-    const first = await fixture.project.dailyUsage();
+    const { daily: first } = await fixture.project.usageReport();
     assert.equal(first.length, 2);
     assert.equal(first[0]?.date, "2026-04-10");
     assert.equal(first[0]?.totalTokens, 150);
@@ -251,7 +252,7 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
       },
     });
 
-    const cached = await projectDailyUsage(
+    const { daily: cached } = await projectUsage(
       countingHarness,
       fixture.project.root.id,
       BACKGROUND_CONTEXT,
@@ -276,14 +277,11 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
       });
     }, BACKGROUND_CONTEXT);
 
-    const concurrentResults = await Promise.all([
-      fixture.project.dailyUsage(),
-      fixture.project.dailyUsage(),
-      fixture.project.dailyUsage(),
-      fixture.project.dailyUsage(),
-    ]);
+    const concurrentResults = await Promise.all(
+      Array.from({ length: 4 }, () => fixture.project.usageReport()),
+    );
 
-    for (const buckets of concurrentResults) {
+    for (const { daily: buckets } of concurrentResults) {
       assert.equal(buckets.length, 3);
       assert.equal(buckets[0]?.date, "2026-04-10");
       assert.equal(buckets[0]?.totalTokens, 150);
@@ -297,8 +295,8 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
 
     fixture.faux.setResponses(fauxResponses(() => fauxAssistantMessage("idle")));
     const reopened = await fixture.restart();
-    const afterReopen = await reopened.dailyUsage();
-    assert.deepEqual(afterReopen, concurrentResults[0]);
+    const afterReopen = await reopened.usageReport();
+    assert.deepEqual(afterReopen.daily, concurrentResults[0]?.daily);
   } finally {
     await fixture.close();
   }
@@ -350,11 +348,10 @@ test("one Ticket aggregates usage from every Worker without double counting dail
       51,
     );
     assert.equal(afterReport.byRole.worker.cost - beforeReport.byRole.worker.cost, 15);
-    const projectUsage = await p.usage();
-    assert.equal(projectUsage.models["test/worker-a"]?.totalTokens, 14);
-    assert.equal(projectUsage.models["test/worker-b"]?.totalTokens, 26);
-    assert.equal(projectUsage.tools["worker-a"]?.totalTokens, 3);
-    assert.equal(projectUsage.tools["worker-b"]?.totalTokens, 8);
+    assert.equal(afterReport.usage.models["test/worker-a"]?.totalTokens, 14);
+    assert.equal(afterReport.usage.models["test/worker-b"]?.totalTokens, 26);
+    assert.equal(afterReport.usage.tools["worker-a"]?.totalTokens, 3);
+    assert.equal(afterReport.usage.tools["worker-b"]?.totalTokens, 8);
 
     const timestamp = Date.UTC(2026, 4, 15, 12);
     await p.harness.commit(async (tx) => {
@@ -373,7 +370,7 @@ test("one Ticket aggregates usage from every Worker without double counting dail
         });
       }
     }, BACKGROUND_CONTEXT);
-    const daily = await p.dailyUsage();
+    const { daily } = await p.usageReport();
     const bucket = daily.find((item) => item.date === "2026-05-15");
     assert.deepEqual(bucket, {
       date: "2026-05-15",
@@ -385,7 +382,7 @@ test("one Ticket aggregates usage from every Worker without double counting dail
       cost: 3,
       turns: 3,
     });
-    assert.deepEqual(await p.dailyUsage(), daily);
+    assert.deepEqual((await p.usageReport()).daily, daily);
   } finally {
     await fixture.close();
   }
@@ -427,12 +424,9 @@ test("deleting a Ticket before reading usage retains each Worker's UTC day and c
     await p.router.work.update(first.id, { status: "stopped", allWorkers: true });
     assert.equal(await p.harness.snapshot(DailyUsageDoc, BACKGROUND_CONTEXT), undefined);
     await p.tickets.delete(first.id);
-    const [daily, other, report] = await Promise.all([
-      p.dailyUsage(),
-      p.dailyUsage(),
-      p.usageReport(),
-    ]);
-    assert.deepEqual(other, daily);
+    const [report, other] = await Promise.all([p.usageReport(), p.usageReport()]);
+    assert.deepEqual(other, report);
+    const { daily } = report;
     assert.deepEqual(report.byRole.worker, { totalTokens: 600, cost: 6 });
     assert.deepEqual(
       daily.map(({ date, totalTokens, cost }) => [date, totalTokens, cost]),
@@ -443,7 +437,6 @@ test("deleting a Ticket before reading usage retains each Worker's UTC day and c
     );
     assert.deepEqual(await p.ticketUsage(), {});
     const restarted = await fixture.restart();
-    assert.deepEqual(await restarted.dailyUsage(), daily);
     assert.deepEqual(await restarted.usageReport(), report);
   } finally {
     await fixture.close();

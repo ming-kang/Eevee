@@ -9,7 +9,7 @@ import {
 } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { routerMessage } from "./read.ts";
-import type { RouterHistoryAccess } from "./router.ts";
+import type { RouterHistoryAccess } from "./records.ts";
 
 export const MarkEntry = defineEntry<MarkRequest & { author: Actor }>("eevee.history-mark");
 

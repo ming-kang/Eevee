@@ -656,12 +656,12 @@ test("settled truncation/stopped/empty completions and tool duration", () => {
   );
 });
 
-test("file/ticket chips extracted, only the matching legacy file mention removed", () => {
+test("file and Ticket chips leave typed references intact, even with the same name", () => {
   const src =
     'See @"README.md" and @"Unrelated.md".\n<file name="README.md" path="docs/README.md" ' +
     'type="text/markdown" size="6">\n# Docs\n</file>\n\n<ticket id="t-1" title="Fix &quot;setup&quot;">\nBody\n</ticket>';
   const { text, references } = parseRefs(src);
-  assert.equal(text, 'See and @"Unrelated.md".');
+  assert.equal(text, 'See @"README.md" and @"Unrelated.md".');
   assert.deepEqual(references, [
     { kind: "file", label: "README.md", detail: "docs/README.md" },
     { kind: "ticket", label: 'Fix "setup"', detail: "t-1" },

@@ -69,7 +69,7 @@ async function workerUsage(client: EeveeClient, projectId: ProjectId, ticketId: 
   const totals = (await client.getProjectTicketUsage(projectId)).tickets[ticketId];
   assert.ok(totals && totals.totalTokens > 0);
   const { byRole } = await client.getProjectUsage(projectId);
-  assert.deepEqual(byRole?.worker, { totalTokens: totals.totalTokens, cost: totals.cost });
+  assert.deepEqual(byRole.worker, { totalTokens: totals.totalTokens, cost: totals.cost });
   return totals;
 }
 
@@ -349,26 +349,26 @@ test("Worker usage survives deletion and restart whether or not daily usage was 
             Object.keys(router?.models ?? {}).length > 0
           );
         }, "Router processed Worker report");
-        const before = await work.handle.usageReport();
-        assert.ok(before.byRole.worker.totalTokens > 0);
-        if (warm) await client.getProjectDailyUsage(id);
+        const before = await work.handle.harness.usage(BACKGROUND_CONTEXT);
+        const worker = (await client.getProjectTicketUsage(id)).tickets[ticket.id];
+        assert.ok(worker && worker.totalTokens > 0);
+        if (warm) await client.getProjectUsage(id);
         await client.deleteTicket(id, ticket.id);
-        projects.push({ id, before });
+        projects.push({ id, before, worker });
       }
       return projects;
     }, options);
     await withTestEngine(async ({ client }) => {
-      for (const { id, before } of saved) {
-        const [report, days] = await Promise.all([
-          client.getProjectUsage(id),
-          client.getProjectDailyUsage(id),
-        ]);
-        assert.deepEqual(report.byRole, before.byRole);
-        assert.deepEqual(report.usage, before.usage);
-        assert.deepEqual(days.daily, report.daily);
+      for (const { id, before, worker } of saved) {
+        const report = await client.getProjectUsage(id);
+        assert.deepEqual(report.byRole.worker, {
+          totalTokens: worker.totalTokens,
+          cost: worker.cost,
+        });
+        assert.deepEqual(report.usage, before);
         assert.equal(
-          days.daily.reduce((n, day) => n + day.totalTokens, 0),
-          before.byRole.worker.totalTokens + before.byRole.router.totalTokens,
+          report.daily.reduce((n, day) => n + day.totalTokens, 0),
+          worker.totalTokens + report.byRole.router.totalTokens,
         );
         assert.deepEqual((await client.getProjectTicketUsage(id)).tickets, {});
       }

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ProjectIndexDoc, TicketIndexDoc } from "../src/docs.ts";
-import { ProjectIdentityDoc } from "../src/project-session.ts";
 import { openTestProject } from "./project-fixture.ts";
 
 test("the project owner and all indexes share the initial durable commit", async (t) => {
@@ -10,7 +9,7 @@ test("the project owner and all indexes share the initial durable commit", async
   t.after(() => fixture.close());
   await fixture.restart(async (storage) => {
     const documents = await Promise.all(
-      [ProjectIdentityDoc, ProjectIndexDoc, TicketIndexDoc].map(async (token) => {
+      [ProjectIndexDoc, TicketIndexDoc].map(async (token) => {
         const record = await storage.findDocument(
           { scope: { kind: "session" }, kind: token.definition.kind },
           "current",
@@ -24,6 +23,7 @@ test("the project owner and all indexes share the initial durable commit", async
   });
   const { harness } = fixture.project;
   const project = await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT);
+  assert.equal(project?.projectId, (await fixture.project.snapshot()).projectId);
   assert.equal(project?.lastQuestion, 0);
   assert.equal((await harness.snapshot(TicketIndexDoc, BACKGROUND_CONTEXT))?.lastTicket, 0);
   assert.equal((await fixture.project.router.work.create({ title: "before" })).id, "t-1");
@@ -32,7 +32,6 @@ test("the project owner and all indexes share the initial durable commit", async
 });
 
 for (const fault of [
-  "version",
   "owner",
   "project",
   "tickets",
@@ -54,11 +53,8 @@ for (const fault of [
       await fixture.project.router.work.create({ title: "Existing" });
     await fixture.project.harness.commit(async (tx) => {
       switch (fault) {
-        case "version":
-          (await tx.doc(ProjectIdentityDoc)).version = 0;
-          break;
         case "owner":
-          await tx.retireDoc(ProjectIdentityDoc);
+          delete (await tx.doc(ProjectIndexDoc)).projectId;
           break;
         case "project":
           await tx.retireDoc(ProjectIndexDoc);
@@ -77,7 +73,7 @@ for (const fault of [
           break;
       }
     }, BACKGROUND_CONTEXT);
-    await assert.rejects(fixture.restart(), /session version|session ownership|serial counter/);
+    await assert.rejects(fixture.restart(), /session ownership|serial counter/);
     assert.equal(verified, 1);
   });
 }

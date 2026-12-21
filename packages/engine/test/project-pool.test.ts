@@ -46,6 +46,24 @@ test("deleting a project while it opens rejects the open and leaves nothing open
   });
 });
 
+test("project creation and updates persist the workspaces that passed readiness checks", async () => {
+  await withEngine(async (engine, workspace) => {
+    const input = { workspaces: [` ${workspace} `] };
+    const creating = engine.projects.create(input);
+    input.workspaces[0] = join(workspace, "not-checked");
+    const created = await creating;
+    assert.deepEqual(created.workspaces, [workspace]);
+
+    const next = join(workspace, "next");
+    await mkdir(next);
+    const patch = { workspaces: [next] };
+    const updating = engine.projects.update(created.id, patch);
+    patch.workspaces[0] = join(workspace, "not-checked");
+    await updating;
+    assert.deepEqual(engine.projects.get(created.id).workspaces, [next]);
+  });
+});
+
 test("reusing a title never revives an old URL or cursor", async () => {
   await withEngine(async (engine, workspace) => {
     const input = { title: "Naming", workspaces: [workspace] };
@@ -230,7 +248,7 @@ test("unreadable project documents are isolated from listing, recovery and readi
   const healthy = await seed.projects.create({ title: "Healthy", workspaces: [dir] });
   const corrupt = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
   const invalid = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d480");
-  const newer = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d481");
+  const unknownField = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d481");
   await seed.close();
   {
     using db = new DatabaseSync(layout.engineDb);
@@ -239,8 +257,8 @@ test("unreadable project documents are isolated from listing, recovery and readi
     );
     insert.run(corrupt, "{");
     insert.run(invalid, '{"title":42}');
-    insert.run(newer, JSON.stringify({ v: 2, title: "Newer", workspaces: [dir] }));
-    insert.run("p_old", JSON.stringify({ title: "Legacy", workspaces: [dir] }));
+    insert.run(unknownField, JSON.stringify({ title: "Extra", workspaces: [dir], extra: true }));
+    insert.run("not-a-project-id", JSON.stringify({ title: "Invalid ID", workspaces: [dir] }));
   }
   const models = createModels();
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
@@ -257,7 +275,7 @@ test("unreadable project documents are isolated from listing, recovery and readi
     await engine.recoverProjects();
     assert.deepEqual(await engine.ready(), { ready: true, issues: [] });
     assert.deepEqual(await engine.projects.listTickets(healthy.id), { tickets: [] });
-    await assert.rejects(engine.openProject(newer), isNotFound);
+    await assert.rejects(engine.openProject(unknownField), isNotFound);
   } finally {
     await engine.close();
   }

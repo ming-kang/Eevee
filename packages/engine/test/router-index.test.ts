@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { RouterHistoryEvent } from "@eevee/core";
 import { TicketId } from "@eevee/protocol";
@@ -16,23 +15,6 @@ function event(
 ): RouterHistoryEvent {
   return { id, entryId, source: "user", at, text, ...overrides };
 }
-
-test("an exchange-only index must replay from the beginning to project older activity", async () => {
-  await withTempDir(async (dir) => {
-    const path = join(dir, "router-index.sqlite");
-    const old = new DatabaseSync(path);
-    old.exec(
-      "CREATE TABLE position(id INTEGER PRIMARY KEY, through INTEGER); INSERT INTO position VALUES(1, 37)",
-    );
-    old.close();
-    const index = openRouterIndex(path);
-    try {
-      assert.deepEqual(index.position(), { through: 0, count: 0 });
-    } finally {
-      index.close();
-    }
-  });
-});
 
 test("Router index persists events, cursor, ranges and entry counts", async () => {
   await withTempDir(async (dir) => {
@@ -112,6 +94,70 @@ test("replaceTail atomically replaces retries, truncates empty tails, and append
       index.close();
     }
   });
+});
+
+test("mixed activity pages by entry without consuming exchange numbers or exposing tool calls to recall", () => {
+  const index = openRouterIndex(":memory:");
+  const prompt = event(0, 1, 10, "Original");
+  const reply = event(1, 3, 30, "Checking", { source: "assistant" });
+  const mixed = {
+    entryId: 3,
+    at: 30,
+    source: "tool" as const,
+    text: "readFile",
+    toolCallId: "call",
+  };
+  try {
+    index.replaceTail(0, [prompt, reply], 4, {
+      reset: false,
+      hidden: [],
+      marks: [{ entryId: 3, author: "user", text: "Review" }],
+      activity: [
+        { entryId: 2, at: 20, source: "task", text: "Background job" },
+        mixed,
+        { entryId: 4, at: 40, source: "compaction", text: "Compaction" },
+      ],
+    });
+    const all = { mode: "all", limit: 2 } as const;
+    assert.deepEqual(
+      index.tree(all).map((row) => row.text),
+      ["Compaction", "[readFile] Checking"],
+    );
+    assert.deepEqual(
+      index.tree({ ...all, after: 1 }).map((row) => row.entryId),
+      [2, 3],
+    );
+    assert.deepEqual(
+      index.tree({ ...all, before: 3 }).map((row) => row.entryId),
+      [2, 1],
+    );
+    assert.deepEqual(index.tree({ ...all, query: "readFile" }), [mixed]);
+    assert.equal(index.tree({ ...all, query: "Review" })[0]?.text, "Checking");
+    assert.deepEqual(
+      index.tree({ ...all, from: 12, until: 27 }).map((row) => row.entryId),
+      [2],
+    );
+    assert.deepEqual(index.search({ query: "readFile", limit: 5 }), []);
+    assert.equal(index.calendar("year", {})[0]?.total, 2);
+    assert.equal(index.countBefore(3), 1);
+    assert.equal(index.countBefore(5), 2);
+    assert.deepEqual(index.read(0, 4), [prompt, reply]);
+
+    index.replaceTail(0, [event(0, 6, 60, "After reset")], 6, {
+      reset: true,
+      hidden: [],
+      marks: [],
+      activity: [],
+    });
+    assert.deepEqual(
+      index.tree(all).map((row) => row.text),
+      ["After reset"],
+    );
+    assert.deepEqual(index.tree({ ...all, query: "readFile" }), []);
+    assert.deepEqual(index.tree({ mode: "marked", limit: 5 }), []);
+  } finally {
+    index.close();
+  }
 });
 
 test("search treats queries literally and handles CJK, short terms, and Latin case", async () => {

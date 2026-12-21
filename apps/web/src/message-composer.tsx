@@ -1,4 +1,5 @@
 import {
+  type CompactConversationRequest,
   type ConversationViewPayload,
   type InputMode,
   MAX_ATTACHMENT_BYTES,
@@ -56,6 +57,12 @@ import type { ReadinessNotice } from "./readiness-core.ts";
 import { showToast } from "./toast.tsx";
 import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
+
+export async function compactRouter(projectId: ProjectId, request?: CompactConversationRequest) {
+  const result = await api.compactRouter(projectId, request);
+  if (result.compacted) showToast("Context compacted");
+  else showToast("Compaction: {message}", result.reason);
+}
 
 function encodeFile(file: File): Promise<MessageAttachment> {
   return new Promise((resolve, reject) => {
@@ -381,13 +388,7 @@ export function MessageComposer({
     setReference(undefined);
     setSlash(undefined);
     void store.send(async (submitted) => {
-      if (gate.kind === "compact") {
-        const result = await api.compactRouter(projectId, gate.request);
-        if (result.reason) showToast("Compaction: {message}", result.reason);
-        else
-          showToast(result.compacted === false ? "Nothing to compact yet" : "Compaction started");
-        return;
-      }
+      if (gate.kind === "compact") return compactRouter(projectId, gate.request);
       return api.sendRouterMessage(projectId, draftMessage(submitted));
     }, mode);
   }

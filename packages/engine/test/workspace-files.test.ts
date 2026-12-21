@@ -26,7 +26,7 @@ import { Engine } from "../src/engine.ts";
 import { EngineError } from "../src/engine-error.ts";
 import { startEngineHttpServer } from "../src/http.ts";
 import { imageHeaderIssue } from "../src/image-header.ts";
-import { buildUserMessageContent, resolveFileMentions } from "../src/workspace-attachments.ts";
+import { buildUserMessageContent } from "../src/workspace-attachments.ts";
 import { resolveInsideWorkspace, WorkspaceFileIndex } from "../src/workspace-files.ts";
 import { writeWorkspaceFile } from "../src/workspace-preview.ts";
 import { waitFor, withTempDir, withTestEngine } from "./helpers.ts";
@@ -263,21 +263,36 @@ test("resolveInsideWorkspace rejects traversal and escaping symlinks", async () 
   });
 });
 
-test("resolveFileMentions parses file paths, quotes spaces, and ignores refs and emails", async () => {
-  await withTempDir(async (dir) => {
-    const ws = join(dir, "repo");
-    await mkdir(join(ws, "src"), { recursive: true });
-    await writeFile(join(ws, "src", "index.ts"), "console.log(1);\n", "utf8");
-    await writeFile(join(ws, "src", "my doc.md"), "# Doc\n", "utf8");
+async function mentionedPaths(ws: string, text: string) {
+  const parts = await buildUserMessageContent({ text, workspaces: [ws] });
+  assert.ok(Array.isArray(parts));
+  return parts.slice(0, -1).map((part) => part.type === "text" && parseFilePart(part.text)?.path);
+}
 
-    const mentions = await resolveFileMentions(
-      'Check @src/index.ts, @"src/my doc.md" and ask @w1 about @t2 or mail dev@example.com',
-      [ws],
-    );
-    assert.deepEqual(mentions, [
-      { workspace: 0, path: "src/index.ts" },
-      { workspace: 0, path: "src/my doc.md" },
+test("file mentions preserve leading dots and never turn outside paths into workspace files", async () => {
+  await withTempDir(async (ws) => {
+    for (const name of [".rules", "rules", "outside"]) await writeFile(join(ws, name), name);
+    assert.deepEqual(await mentionedPaths(ws, "Check @.rules and @./.rules, not @../outside"), [
+      ".rules",
     ]);
+  });
+});
+
+test("Ticket and Worker references never attach same-named files implicitly", async () => {
+  await withTempDir(async (ws) => {
+    for (const name of ["t-2", "w-1", "t-2.md"]) await writeFile(join(ws, name), "contents");
+    assert.deepEqual(await mentionedPaths(ws, "@t-2, @w-1 and @t-2.md"), ["t-2.md"]);
+    assert.deepEqual(await mentionedPaths(ws, "@file:t-2 @./w-1"), ["t-2", "w-1"]);
+  });
+});
+
+test("file mentions parse paths, quote spaces, ignore emails and stop after four unique files", async () => {
+  await withTempDir(async (ws) => {
+    await mkdir(join(ws, "src"));
+    for (const name of ["src/index.ts", "src/my doc.md", "example.com", "a", "b", "c"])
+      await writeFile(join(ws, name), name);
+    const text = 'Check @src/index.ts, @"src/my doc.md" or mail dev@example.com, @a @a @b @c';
+    assert.deepEqual(await mentionedPaths(ws, text), ["src/index.ts", "src/my doc.md", "a", "b"]);
   });
 });
 

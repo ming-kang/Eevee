@@ -1,10 +1,10 @@
 import type { ProjectConfig, ProjectConfigSource } from "@eevee/core";
 import type { McpServerEntry } from "@eevee/mcp";
 import type { ProjectDetail, ProjectId } from "@eevee/protocol";
-import { type EngineKnobs, effectiveSkillsPolicy, readEngineSettings } from "./engine-config.ts";
+import { type EngineKnobs, effectiveSkillsPolicy } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import { projectMcpEntries } from "./mcp-config.ts";
-import type { EngineStore } from "./store.ts";
+import { type EngineStore, mergeToolsSettings } from "./store.ts";
 
 export type EngineProjectSnapshot = {
   readonly config: ProjectConfig;
@@ -16,17 +16,6 @@ export type EngineProjectConfigSource = ProjectConfigSource & {
   close(): void;
 };
 
-function effectiveRouterInstructions(
-  store: EngineStore,
-  project: ProjectDetail,
-): string | undefined {
-  return (
-    project.routerInstructions?.trim() ||
-    readEngineSettings(store).routerInstructions?.trim() ||
-    undefined
-  );
-}
-
 function readProjectConfig(
   store: EngineStore,
   knobs: EngineKnobs,
@@ -36,20 +25,17 @@ function readProjectConfig(
   if (primary === undefined) {
     throw new EngineError(500, "invalid_project", `Project ${project.id} has no workspaces`);
   }
-  const { modelSlots, limits } = knobs.current();
-  const routerInstructions = effectiveRouterInstructions(store, project);
-  const toolPolicy = knobs.toolPolicy(project.id);
+  const { modelSlots, limits, tools, routerInstructions } = knobs.current();
   return {
     title: project.title,
     workspaces: [primary, ...rest],
-    ...(project.env === undefined ? {} : { env: project.env }),
-    ...(project.sharedInstructions === undefined
-      ? {}
-      : { sharedInstructions: project.sharedInstructions }),
-    ...(routerInstructions === undefined ? {} : { routerInstructions }),
+    env: project.env,
+    sharedInstructions: project.sharedInstructions,
+    routerInstructions:
+      project.routerInstructions?.trim() || routerInstructions?.trim() || undefined,
     modelSlots,
     modelProfiles: knobs.modelProfiles(),
-    ...(toolPolicy === undefined ? {} : { toolPolicy }),
+    toolPolicy: mergeToolsSettings(tools, project.tools),
     skillPolicy: effectiveSkillsPolicy(store, project.id),
     limits,
   };

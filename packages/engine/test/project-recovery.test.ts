@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
@@ -88,13 +87,6 @@ test("cold projects remain lazy; initialized sessions cannot be recreated or exc
       await rm(path);
       await (await openNodeSqliteStorage(path)).close(BACKGROUND_CONTEXT);
       await assert.rejects(engine.openProject(id), /Empty project session/);
-      {
-        using db = new DatabaseSync(path);
-        db.exec("UPDATE durable_schema SET version = 0");
-      }
-      const original = await readFile(path);
-      await assert.rejects(engine.openProject(id), /Incompatible project session/);
-      assert.deepEqual(await readFile(path), original);
       assert.equal(opens, 0);
       await copyFile(projectPaths(engine.layout, other).sessionDb, path);
       await assert.rejects(engine.openProject(id), /ownership mismatch/);

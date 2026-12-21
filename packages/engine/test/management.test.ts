@@ -15,7 +15,7 @@ import {
   getCurrentSystemPrompt,
   type Provider,
 } from "@earendil-works/pi-ai";
-import { AgentDoc } from "@earendil-works/pi-durable";
+import { AgentDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuthStorage } from "@eevee/agent/models";
 import type { ConfigBundle, NetworkProxy } from "@eevee/protocol";
@@ -257,6 +257,9 @@ test("settings, model profiles, project updates, and instructions take effect li
       };
 
       const handle = await engine.openProject(projectId);
+      const empty = await client.getProjectUsage(projectId);
+      assert.deepEqual(empty.daily, []);
+      assert.deepEqual(empty.byRole.router, { totalTokens: 0, cost: 0 });
       await sendAndWait("turn 1");
       assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws1);
       assert.ok(seenPrompts[0]?.includes("Shared directive v1"));
@@ -266,11 +269,9 @@ test("settings, model profiles, project updates, and instructions take effect li
       const usage = await client.getProjectUsage(projectId);
       const routerKey = `faux/${MODEL_ID}`;
       assert.ok((usage.usage.models[routerKey]?.totalTokens ?? 0) > 0);
-      assert.equal(usage.byRole?.router.totalTokens, usage.usage.models[routerKey]?.totalTokens);
-      assert.deepEqual(usage.byRole?.worker, { totalTokens: 0, cost: 0 });
-      const daily = await client.getProjectDailyUsage(projectId);
-      assert.deepEqual(daily.daily, usage.daily);
-      assert.equal(daily.daily[0]?.totalTokens, usage.byRole?.router.totalTokens);
+      assert.equal(usage.byRole.router.totalTokens, usage.usage.models[routerKey]?.totalTokens);
+      assert.deepEqual(usage.byRole.worker, { totalTokens: 0, cost: 0 });
+      assert.equal(usage.daily[0]?.totalTokens, usage.byRole.router.totalTokens);
 
       await client.updateProject(projectId, {
         sharedInstructions: "Shared directive v2",
@@ -469,6 +470,28 @@ test("model slot resolution overlays settings on defaults per role", async () =>
   });
 });
 
+test("project usage accepts image tokens as part of output, not extra spend", async () => {
+  await withTestEngine(async ({ engine, client, dir }) => {
+    const { id } = await engine.projects.create({ workspaces: [dir] });
+    const project = await engine.openProject(id);
+    await project.harness.commit(async (tx) => {
+      const ledger = await tx.doc(UsageDoc, project.root.id);
+      ledger.models["test/multimodal"] = {
+        input: 10,
+        output: 20,
+        imageOutput: 15,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 30,
+        cost: { input: 0, output: 1, cacheRead: 0, cacheWrite: 0, total: 1 },
+      };
+    }, BACKGROUND_CONTEXT);
+    const report = await client.getProjectUsage(id);
+    assert.equal(report.usage.models["test/multimodal"]?.imageOutput, 15);
+    assert.deepEqual(report.byRole.router, { totalTokens: 30, cost: 1 });
+  });
+});
+
 test("Worker usage is merged into project totals and attributed to its own role", async () => {
   await withTestEngine(
     async ({ client, engine, dir }) => {
@@ -478,17 +501,16 @@ test("Worker usage is merged into project totals and attributed to its own role"
       const ticket = await work.create({ title: "Usage work" });
       await work.send(ticket.id, { kind: "start", title: "Usage work" }, "Usage work");
       await waitFor(
-        async () => ((await client.getProjectUsage(projectId)).byRole?.router.totalTokens ?? 0) > 0,
+        async () => (await client.getProjectUsage(projectId)).byRole.router.totalTokens > 0,
         "Router to process the Worker report",
       );
       const ticketTotals = (await client.getProjectTicketUsage(projectId)).tickets[ticket.id];
       assert.ok(ticketTotals && ticketTotals.totalTokens > 0);
       const report = await client.getProjectUsage(projectId);
-      assert.deepEqual(report.byRole?.worker, {
+      assert.deepEqual(report.byRole.worker, {
         totalTokens: ticketTotals.totalTokens,
         cost: ticketTotals.cost,
       });
-      assert.ok(report.byRole);
       assert.deepEqual(report.byRole.compaction, { totalTokens: 0, cost: 0 });
       assert.equal(
         report.usage.models[`faux/${MODEL_ID}`]?.totalTokens,

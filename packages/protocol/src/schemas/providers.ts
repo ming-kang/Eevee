@@ -13,6 +13,7 @@ import {
   str,
   union,
 } from "@earendil-works/pi-schema";
+import { AGENT_ROLES } from "./common.ts";
 import {
   CompatFieldInfoSchema,
   ConnectionNoteSchema,
@@ -187,7 +188,7 @@ const ProviderDetailSchema = obj({
 });
 export type ProviderDetail = Static<typeof ProviderDetailSchema>;
 
-const AffectedModelRoleSchema = oneOf(["router", "worker", "profile"]);
+const AffectedModelRoleSchema = oneOf([...AGENT_ROLES, "profile"]);
 export type AffectedModelRole = Static<typeof AffectedModelRoleSchema>;
 
 const AffectedModelReferenceSchema = obj({

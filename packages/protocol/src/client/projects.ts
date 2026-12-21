@@ -15,8 +15,6 @@ import {
   type ProjectActivitySummary,
   type ProjectChange,
   ProjectChangeSchema,
-  type ProjectDailyUsageResponse,
-  ProjectDailyUsageResponseSchema,
   type ProjectFileTreeResponse,
   ProjectFileTreeResponseSchema,
   type ProjectGitStatusResponse,
@@ -276,14 +274,6 @@ export function createProjectsClient(transport: HttpTransport) {
       return transport.get(
         `/projects/${encodeURIComponent(id)}/usage/tickets`,
         ProjectTicketUsageResponseSchema,
-        signal,
-      );
-    },
-
-    getProjectDailyUsage(id: ProjectId, signal?: AbortSignal): Promise<ProjectDailyUsageResponse> {
-      return transport.get(
-        `/projects/${encodeURIComponent(id)}/usage/daily`,
-        ProjectDailyUsageResponseSchema,
         signal,
       );
     },

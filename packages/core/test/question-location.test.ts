@@ -5,7 +5,7 @@ import { ToolResultEntry } from "@earendil-works/pi-durable";
 import type { RouterQuestion } from "@eevee/protocol";
 import { openTestProject } from "./project-fixture.ts";
 
-test("only successful Router asks are indexed; late results and old projects resume at the saved cursor", async (t) => {
+test("only successful Router asks are indexed; late results resume at the saved cursor after reopen", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
   const { harness, root, questions } = f.project;

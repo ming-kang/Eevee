@@ -1,4 +1,4 @@
-import { parseEeveeRef } from "@eevee/protocol";
+import { isHistoryMessage, parseEeveeRef } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { eventText, type RouterHistoryIndex } from "./records.ts";
 import { boundary } from "./text.ts";
@@ -10,7 +10,7 @@ type History = Pick<RouterHistoryIndex, "position" | "countBefore" | "read">;
 export function routerMessage(index: History, entryId: number) {
   const at = index.countBefore(entryId);
   const [event] = index.read(at, at + 1);
-  if (event?.entryId !== entryId || (event.source !== "user" && event.source !== "assistant"))
+  if (event?.entryId !== entryId || !isHistoryMessage(event))
     throw new ProjectError("invalid_message", `No such Router message: eevee:m-${entryId}.`);
   return event;
 }

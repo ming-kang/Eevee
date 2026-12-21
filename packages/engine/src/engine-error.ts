@@ -9,13 +9,6 @@ import {
   validateWithSchema,
 } from "@eevee/protocol";
 
-export class StoreValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "StoreValidationError";
-  }
-}
-
 type EngineErrorOptions = {
   readonly retryable?: boolean;
   readonly detail?: string;
@@ -84,9 +77,6 @@ const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, cod
 };
 
 export function toEngineError(error: unknown): unknown {
-  if (error instanceof StoreValidationError) {
-    return new EngineError(400, "invalid_request", error.message);
-  }
   if (error instanceof ModelsConfigError) {
     return new EngineError(400, "invalid_request", error.message);
   }

@@ -17,7 +17,6 @@ import type {
   Page,
   Report,
   Storage,
-  UsageState,
 } from "@earendil-works/pi-durable";
 import type {
   BackgroundTaskRecord,
@@ -90,7 +89,6 @@ import { listTicketMentions } from "./ticket-mentions.ts";
 import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
 import { listTicketAcceptances, listTicketResults, readTicketResult } from "./ticket-results.ts";
 import { workerTicketId } from "./ticket-store.ts";
-import type { DailyUsageBucket, TicketUsageTotals } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
 
@@ -264,10 +262,8 @@ export type ProjectHandle = {
   readonly busy: boolean;
   needsRecovery(context?: Context): Promise<boolean>;
   canEvict(context?: Context): Promise<boolean>;
-  usage(context?: Context): Promise<UsageState>;
   usageReport(context?: Context): ReturnType<ProjectRuntime["usageReport"]>;
-  dailyUsage(context?: Context): Promise<DailyUsageBucket[]>;
-  ticketUsage(context?: Context): Promise<Record<string, TicketUsageTotals>>;
+  ticketUsage(context?: Context): ReturnType<ProjectRuntime["ticketUsage"]>;
   readonly configStatus: ProjectRuntime["configStatus"];
   configApplied(context?: Context): Promise<void>;
   close(): Promise<void>;
@@ -404,9 +400,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     },
     needsRecovery: (context = BACKGROUND_CONTEXT) => runtime.needsRecovery(context),
     canEvict: (context = BACKGROUND_CONTEXT) => runtime.canEvict(context),
-    usage: async (context = BACKGROUND_CONTEXT) => (await runtime.usageReport(context)).usage,
     usageReport: (context = BACKGROUND_CONTEXT) => runtime.usageReport(context),
-    dailyUsage: (context = BACKGROUND_CONTEXT) => runtime.dailyUsage(context),
     ticketUsage: (context = BACKGROUND_CONTEXT) => runtime.ticketUsage(context),
     get configStatus() {
       return runtime.configStatus;

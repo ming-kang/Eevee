@@ -1,8 +1,8 @@
 import type { Registry } from "@earendil-works/pi-durable";
-import type { WorkerRole } from "./roles.ts";
+import type { AgentRole } from "@eevee/protocol";
 
 export type McpToolSource = {
   bindRegistry(registry: Registry): () => void;
-  extensionNamesFor(role: WorkerRole): readonly string[];
+  extensionNamesFor(role: AgentRole): readonly string[];
   subscribe(listener: () => void): () => void;
 };

@@ -7,10 +7,11 @@ import type {
   RouterHistoryIndex,
   RouterHistoryPeriod,
   RouterHistoryQuery,
+  TreeEntry,
   TreeSlice,
 } from "@eevee/core";
 import { TicketId } from "@eevee/protocol";
-import { treeEntries, updateTree, withMarks } from "./router-tree.ts";
+import { updateMarks, withMarks } from "./router-marks.ts";
 
 type EventRow = {
   readonly event_json: string;
@@ -34,7 +35,8 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       this.#db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS events (
-        id INTEGER PRIMARY KEY,
+        row_id INTEGER PRIMARY KEY,
+        exchange_no INTEGER UNIQUE,
         entry_id INTEGER NOT NULL,
         source TEXT NOT NULL,
         at INTEGER NOT NULL,
@@ -42,20 +44,15 @@ class SqliteRouterIndex implements RouterHistoryIndex {
         ticket_id TEXT,
         event_json TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_router_events_entry_id ON events(entry_id);
-      CREATE INDEX IF NOT EXISTS idx_router_events_at ON events(at);
+      CREATE INDEX IF NOT EXISTS idx_router_events_entry_id ON events(entry_id, exchange_no);
+      CREATE INDEX IF NOT EXISTS idx_router_events_at ON events(at, exchange_no) WHERE exchange_no IS NOT NULL;
       CREATE TABLE IF NOT EXISTS marks (
         entry_id INTEGER NOT NULL,
         author TEXT NOT NULL,
         text TEXT NOT NULL,
-        mark_json TEXT NOT NULL,
+        body TEXT NOT NULL,
+        refs TEXT NOT NULL,
         PRIMARY KEY (entry_id, author)
-      );
-      CREATE TABLE IF NOT EXISTS activity (
-        entry_id INTEGER PRIMARY KEY,
-        at INTEGER NOT NULL,
-        text TEXT NOT NULL,
-        event_json TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS position (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -63,33 +60,29 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       );
       INSERT OR IGNORE INTO position (id, through) VALUES (1, 0);
     `);
-      this.#hasFts = this.#openFts();
-      if (this.#db.prepare("PRAGMA user_version").get()?.user_version === 0) {
-        if (this.position().through)
-          this.replaceTail(0, [], 0, { reset: true, marks: [], activity: [], hidden: [] });
-        this.#db.exec("PRAGMA user_version = 1");
-      }
+      this.#hasFts =
+        this.#db.prepare("SELECT sqlite_compileoption_used('ENABLE_FTS5') AS enabled").get()
+          ?.enabled === 1;
+      if (this.#hasFts)
+        this.#db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(text, content='events', content_rowid='row_id', tokenize='trigram');
+        CREATE TRIGGER IF NOT EXISTS index_event AFTER INSERT ON events BEGIN
+          INSERT INTO events_fts(rowid, text) VALUES (new.row_id, new.text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS unindex_event AFTER DELETE ON events BEGIN
+          INSERT INTO events_fts(events_fts, rowid, text) VALUES ('delete', old.row_id, old.text);
+        END;
+      `);
     } catch (error) {
       this.#db.close();
       throw error;
     }
   }
 
-  #openFts(): boolean {
-    try {
-      this.#db.exec(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(text, content='events', content_rowid='id', tokenize='trigram')",
-      );
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   position(): { through: number; count: number } {
     const row = this.#db
       .prepare(
-        "SELECT through, (SELECT coalesce(max(id) + 1, 0) FROM events) AS count FROM position WHERE id = 1",
+        "SELECT through, (SELECT coalesce(max(exchange_no) + 1, 0) FROM events) AS count FROM position WHERE id = 1",
       )
       .get() as { through: number; count: number };
     return { through: Number(row.through), count: Number(row.count) };
@@ -118,36 +111,33 @@ class SqliteRouterIndex implements RouterHistoryIndex {
     try {
       const { count } = this.position();
       if (start > count) throw new Error("Router history event tail starts beyond the index");
-      if (start < count) {
-        if (this.#hasFts) {
-          this.#db
-            .prepare(
-              "INSERT INTO events_fts(events_fts, rowid, text) SELECT 'delete', id, text FROM events WHERE id >= ?",
-            )
-            .run(start);
-        }
-        this.#db.prepare("DELETE FROM events WHERE id >= ?").run(start);
+      if (update?.reset) this.#db.exec("DELETE FROM events; DELETE FROM marks;");
+      else if (start < count)
+        this.#db.prepare("DELETE FROM events WHERE exchange_no >= ?").run(start);
+      if (update?.hidden.length) {
+        const hidden = JSON.stringify(update.hidden);
+        this.#db
+          .prepare("DELETE FROM events WHERE entry_id IN (SELECT value FROM json_each(?))")
+          .run(hidden);
+        this.#db
+          .prepare("DELETE FROM marks WHERE entry_id IN (SELECT value FROM json_each(?))")
+          .run(hidden);
       }
       const insert = this.#db.prepare(
-        "INSERT INTO events (id, entry_id, source, at, text, ticket_id, event_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO events (exchange_no, entry_id, source, at, text, ticket_id, event_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );
-      const insertFts = this.#hasFts
-        ? this.#db.prepare("INSERT INTO events_fts (rowid, text) VALUES (?, ?)")
-        : undefined;
-      for (const event of events) {
-        const text = event.text.toLowerCase();
+      for (const event of [...events, ...(update?.activity ?? [])]) {
         insert.run(
-          event.id,
+          "id" in event ? event.id : null,
           event.entryId,
           event.source,
           event.at,
-          text,
-          event.ticketId ?? null,
+          event.text.toLowerCase(),
+          "ticketId" in event ? (event.ticketId ?? null) : null,
           JSON.stringify(event),
         );
-        insertFts?.run(event.id, text);
       }
-      if (update) updateTree(this.#db, update);
+      if (update?.marks.length) updateMarks(this.#db, update.marks);
       this.#db.prepare("UPDATE position SET through = ? WHERE id = 1").run(through);
       this.#db.exec("COMMIT");
     } catch (error) {
@@ -158,37 +148,42 @@ class SqliteRouterIndex implements RouterHistoryIndex {
 
   countBefore(entryId: number): number {
     const row = this.#db
-      .prepare("SELECT id FROM events WHERE entry_id < ? ORDER BY entry_id DESC, id DESC LIMIT 1")
+      .prepare(
+        "SELECT exchange_no FROM events WHERE exchange_no IS NOT NULL AND entry_id < ? ORDER BY entry_id DESC, exchange_no DESC LIMIT 1",
+      )
       .get(entryId);
-    return row ? Number(row.id) + 1 : 0;
+    return row ? Number(row.exchange_no) + 1 : 0;
   }
 
   read(start: number, end: number): RouterHistoryEvent[] {
     const rows = this.#db
-      .prepare("SELECT event_json FROM events WHERE id >= ? AND id < ? ORDER BY id")
+      .prepare(
+        "SELECT event_json FROM events WHERE exchange_no >= ? AND exchange_no < ? ORDER BY exchange_no",
+      )
       .all(start, end) as EventRow[];
     return rows.map(eventFromRow);
   }
 
-  #filter(
-    query: RouterHistoryFilter,
-    text?: string,
-  ): { sql: string; parameters: (string | number)[] } {
+  #filter(query: RouterHistoryFilter & Partial<TreeSlice>) {
     const clauses: string[] = [];
     const parameters: (string | number)[] = [];
-    if (query.marked) clauses.push("e.entry_id IN (SELECT entry_id FROM marks)");
-    const needle = text?.toLowerCase();
+    if (query.mode !== "all") clauses.push("e.exchange_no IS NOT NULL");
+    if (query.mode === "dialogue") clauses.push("e.source IN ('user','assistant')");
+    if (query.mode === "user") clauses.push("e.source = 'user'");
+    if (query.marked || query.mode === "marked")
+      clauses.push("e.entry_id IN (SELECT entry_id FROM marks)");
+    const needle = query.query?.toLowerCase();
     if (needle) {
       const fts = this.#hasFts && [...needle].length >= 3 && !needle.includes("\0");
       if (fts) {
-        clauses.push(`e.id IN (
+        clauses.push(`e.row_id IN (
           SELECT rowid FROM events_fts WHERE events_fts MATCH ? AND instr(text, ?) > 0
-          UNION ALL SELECT id FROM events WHERE entry_id IN (SELECT entry_id FROM marks WHERE instr(text, ?) > 0)
+          UNION ALL SELECT row_id FROM events WHERE exchange_no IS NOT NULL AND entry_id IN (SELECT entry_id FROM marks WHERE instr(text, ?) > 0)
         )`);
         parameters.push(ftsQuery(needle), needle, needle);
       } else {
         clauses.push(
-          "(instr(e.text, ?) > 0 OR e.entry_id IN (SELECT entry_id FROM marks WHERE instr(text, ?) > 0))",
+          "(instr(e.text, ?) > 0 OR (e.exchange_no IS NOT NULL AND e.entry_id IN (SELECT entry_id FROM marks WHERE instr(text, ?) > 0)))",
         );
         parameters.push(needle, needle);
       }
@@ -225,43 +220,55 @@ class SqliteRouterIndex implements RouterHistoryIndex {
           SELECT strftime(?, e.at / 1000.0, 'unixepoch', 'localtime') AS date,
                  count(*) AS total, sum(e.source = 'user') AS users,
                  sum(e.source = 'report') AS reports,
-                 min(e.id) FILTER (WHERE e.source = 'user') AS first_id
+                 min(e.exchange_no) FILTER (WHERE e.source = 'user') AS first_id
           FROM events AS e WHERE 1 ${filter.sql} GROUP BY date
         )
         SELECT date, total, users, reports,
                substr(json_extract(first.event_json, '$.text'), 1, 80) AS firstUser
-        FROM periods LEFT JOIN events AS first ON first.id = periods.first_id
+        FROM periods LEFT JOIN events AS first ON first.exchange_no = periods.first_id
         ORDER BY date DESC
       `)
       .all(format, ...filter.parameters) as RouterHistoryPeriod[];
     return rows.map((row) => ({ ...row }));
   }
 
-  tree(query: TreeSlice) {
-    const filter = this.#filter(
-      {
-        from: query.from,
-        until: query.until,
-        marked: query.mode === "marked",
-        source: query.mode === "user" ? "user" : undefined,
-      },
-      query.query,
-    );
-    return treeEntries(this.#db, query, filter);
+  tree(query: TreeSlice): TreeEntry[] {
+    const { before, after, limit } = query;
+    const filter = this.#filter(query);
+    const order = after === undefined ? "DESC" : "ASC";
+    const cursor = before ?? after;
+    if (cursor !== undefined) {
+      filter.sql += ` AND e.entry_id ${after === undefined ? "<" : ">"} ?`;
+      filter.parameters.push(cursor);
+    }
+    const rows = this.#db
+      .prepare(`
+      SELECT e.event_json, min(e.exchange_no),
+             group_concat(json_extract(e.event_json, '$.text')) FILTER (WHERE e.source = 'tool') AS tools
+      FROM events e WHERE 1 ${filter.sql}
+      GROUP BY e.entry_id ORDER BY e.entry_id ${order} LIMIT ?
+    `)
+      .all(...filter.parameters, limit);
+    const entries = rows.map((row) => {
+      const event = JSON.parse(String(row.event_json)) as TreeEntry;
+      if (event.source === "assistant" && row.tools) event.text = `[${row.tools}] ${event.text}`;
+      return event;
+    });
+    return withMarks(this.#db, entries);
   }
 
   search(query: RouterHistoryQuery): HistoryHit[] {
     if (query.limit <= 0) return [];
-    const filter = this.#filter(query, query.query);
+    const filter = this.#filter(query);
     const order = query.oldestFirst ? "ASC" : "DESC";
     if (query.cursor !== undefined) {
-      filter.sql += ` AND (e.at, e.id) ${query.oldestFirst ? ">" : "<"} (SELECT at, id FROM events WHERE id = ?)`;
+      filter.sql += ` AND (e.at, e.exchange_no) ${query.oldestFirst ? ">" : "<"} (SELECT at, exchange_no FROM events WHERE exchange_no = ?)`;
       filter.parameters.push(query.cursor);
     }
     const rows = this.#db
       .prepare(`
       SELECT e.event_json FROM events AS e WHERE 1 ${filter.sql}
-      ORDER BY e.at ${order}, e.id ${order} LIMIT ?
+      ORDER BY e.at ${order}, e.exchange_no ${order} LIMIT ?
     `)
       .all(...filter.parameters, query.limit) as EventRow[];
     return withMarks(this.#db, rows.map(eventFromRow));

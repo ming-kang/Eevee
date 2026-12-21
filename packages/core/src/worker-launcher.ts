@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { AgentChange, CompactionSettings, Registry } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
+import type { AgentRole } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
 import { workerCompaction } from "./role-config.ts";
@@ -9,7 +10,7 @@ import { buildRoleAgent, roleTools } from "./roles.ts";
 import { resolveWorkerModelChoice, type WorkerModelChoice } from "./worker-profile.ts";
 
 export type AssertReadyFn = (
-  target: "router" | "worker",
+  target: AgentRole,
   options?: {
     readonly cwd?: string;
     readonly profile?: string;

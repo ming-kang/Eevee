@@ -3,9 +3,10 @@ import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   type ModelProfilesDocument,
+  type ModelSlots,
   type SkillPolicyMap,
+  type ToolsSettings,
 } from "@eevee/protocol";
-import type { ModelSlots, ToolPolicy } from "./roles.ts";
 
 export type ProjectLimits = {
   readonly maxActiveWorkers: number;
@@ -52,7 +53,7 @@ export type ProjectConfig = {
   readonly workerInstructions?: string;
   readonly modelSlots?: ModelSlots;
   readonly modelProfiles?: ModelProfilesDocument;
-  readonly toolPolicy?: ToolPolicy;
+  readonly toolPolicy?: ToolsSettings;
   readonly skillPolicy?: SkillPolicyMap;
   readonly limits: ProjectLimits;
 };

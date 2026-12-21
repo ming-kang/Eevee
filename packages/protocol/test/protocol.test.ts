@@ -28,8 +28,8 @@ import {
   MARK_TEXT_LIMIT,
   MarkRequestSchema,
   McpServerRolesPatchSchema,
-  ModelSlotsOverrideSchema,
   ModelSlotsPatchSchema,
+  ModelSlotsSchema,
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
@@ -710,8 +710,8 @@ test("config backups and PATCH schemas reject malformed fields", () => {
     },
   };
   assert.deepEqual(parseConfigBackup(modelsBackup), modelsBackup);
-  ok(ModelSlotsOverrideSchema, { router: { provider: "custom", modelId: "main" } });
-  bad(ModelSlotsOverrideSchema, { router: null });
+  ok(ModelSlotsSchema, { router: { provider: "custom", modelId: "main" } });
+  bad(ModelSlotsSchema, { router: null });
   ok(ModelSlotsPatchSchema, { router: null, worker: { provider: "custom", modelId: "fast" } });
   bad(ModelSlotsPatchSchema, { worker: "custom/fast" });
   bad(ConfigBundleSchema, { ...bundle, modelsConfig: { providers: "no" } });

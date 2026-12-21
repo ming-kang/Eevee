@@ -2,9 +2,8 @@ import { mkdir } from "node:fs/promises";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
 import { ModelRuntime } from "@eevee/agent/models";
-import type { ModelSlots } from "@eevee/core";
 import type { McpTransportFactory } from "@eevee/mcp";
-import type { ProjectDetail, ProjectId } from "@eevee/protocol";
+import type { ModelSlots, ProjectDetail, ProjectId } from "@eevee/protocol";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import {
   createSettingsHandle,

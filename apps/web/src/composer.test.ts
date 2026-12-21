@@ -60,20 +60,20 @@ test("file and ticket references reuse existing spaces at word boundaries", () =
   const started = startMention("Check now", 5);
   const trigger = referenceAt(started.text, started.cursor);
   assert.ok(trigger);
-  const file = { kind: "file", token: "" } as const;
+  const file = { kind: "file" } as const;
   assert.equal(insertMention(started.text, trigger, file).text, "Check now");
 
   const text = "Check @ now";
   const reference = referenceAt(text, 7);
   assert.ok(reference);
-  const ticket = { kind: "ticket", token: '@"Results"' } as const;
+  const ticket = { kind: "ticket", key: TicketId.from(17) } as const;
   assert.deepEqual(insertMention(text, reference, ticket), {
-    text: 'Check @"Results" now',
-    cursor: 17,
+    text: "Check @t-17 now",
+    cursor: 12,
   });
   assert.deepEqual(insertMention("Check @\nnext", reference, ticket), {
-    text: 'Check @"Results"\nnext',
-    cursor: 16,
+    text: "Check @t-17\nnext",
+    cursor: 11,
   });
 });
 
@@ -145,6 +145,23 @@ test("long paste thresholds, sendable drafts, and paste-to-router message", () =
   });
 });
 
+test("Ticket selections identify the exact Ticket even when the titles coincide", () => {
+  const [tickets] = mentionGroups(
+    "plan",
+    [2, 8].map((n) => ({
+      id: TicketId.from(n),
+      title: "Plan",
+      status: "draft" as const,
+    })),
+    [],
+  );
+  assert.deepEqual(
+    tickets.items.map((item) => insertMention("看@plan", { start: 1, end: 6 }, item).text),
+    ["看@t-2 ", "看@t-8 "],
+  );
+  assert.notEqual(tickets.items[0]?.label, tickets.items[1]?.label);
+});
+
 test("mention groups rank exact/prefix/substring, skip closed tickets, and insert cleanly", () => {
   const file = (name: string, dir: string) => ({
     workspace: 0,
@@ -170,18 +187,18 @@ test("mention groups rank exact/prefix/substring, skip closed tickets, and inser
     ["Open Tickets", "Workspace Files"],
   );
   assert.deepEqual(
-    groups[0].items.map(({ token }) => token),
-    ['@"Road"', '@"Roadmap review"'],
+    groups[0].items.map(({ label }) => label),
+    ["t-4 · Road", "t-2 · Roadmap review"],
   );
-  assert.deepEqual(insertMention("@REA", { start: 0, end: 4 }, { kind: "file", token: "" }), {
+  assert.deepEqual(insertMention("@REA", { start: 0, end: 4 }, { kind: "file" }), {
     text: "",
     cursor: 0,
   });
   assert.deepEqual(
-    insertMention("See @REA", { start: 4, end: 8 }, { kind: "ticket", token: '@"Read me"' }),
+    insertMention("See @REA", { start: 4, end: 8 }, { kind: "ticket", key: TicketId.from(2) }),
     {
-      text: 'See @"Read me" ',
-      cursor: 15,
+      text: "See @t-2 ",
+      cursor: 9,
     },
   );
 });

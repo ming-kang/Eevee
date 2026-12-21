@@ -7,7 +7,12 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
-import { DEFAULT_DISABLED_TOOLS, type ModelProfile, TOGGLEABLE_TOOLS } from "@eevee/protocol";
+import {
+  type AgentRole,
+  DEFAULT_DISABLED_TOOLS,
+  TOGGLEABLE_TOOLS,
+  type ToolsSettings,
+} from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 
 export const ROUTER_EXTENSION = "eevee.router";
@@ -17,33 +22,18 @@ const SHARED_EXTENSIONS = [
   AGENT_EXTENSIONS.codingTools,
   AGENT_EXTENSIONS.codemode,
   AGENT_EXTENSIONS.tasks,
+  AGENT_EXTENSIONS.cachedCompaction,
 ] as const;
 
-export const ROUTER_EXTENSIONS = [
-  ...SHARED_EXTENSIONS,
-  AGENT_EXTENSIONS.cachedCompaction,
-  ROUTER_EXTENSION,
-] as const;
-const WORKER_EXTENSIONS = [
-  ...SHARED_EXTENSIONS,
-  AGENT_EXTENSIONS.cachedCompaction,
-  WORKER_EXTENSION,
-] as const;
-
-export type WorkerRole = "router" | "worker";
-export type ModelSlots = Partial<Record<WorkerRole, ModelChoice>>;
-export type ModelProfileEntry = Readonly<ModelProfile>;
-export type ToolPolicy = {
-  readonly router?: Readonly<Record<string, boolean>>;
-  readonly worker?: Readonly<Record<string, boolean>>;
-};
+export const ROUTER_EXTENSIONS = [...SHARED_EXTENSIONS, ROUTER_EXTENSION] as const;
+const WORKER_EXTENSIONS = [...SHARED_EXTENSIONS, WORKER_EXTENSION] as const;
 
 const ROUTER_DISABLED_TOOLS: ReadonlySet<string> = new Set(
   TOGGLEABLE_TOOLS.filter((name) => name !== "read"),
 );
 const WORKER_DISABLED_TOOLS: ReadonlySet<string> = new Set(DEFAULT_DISABLED_TOOLS);
 
-function toolEnabled(role: WorkerRole, name: string, policy?: ToolPolicy): boolean {
+function toolEnabled(role: AgentRole, name: string, policy?: ToolsSettings): boolean {
   return (
     policy?.[role]?.[name] ??
     !(role === "router" ? ROUTER_DISABLED_TOOLS : WORKER_DISABLED_TOOLS).has(name)
@@ -52,7 +42,7 @@ function toolEnabled(role: WorkerRole, name: string, policy?: ToolPolicy): boole
 
 export type RoleSelection = {
   readonly snapshot: RegistrySnapshot;
-  readonly toolPolicy?: ToolPolicy;
+  readonly toolPolicy?: ToolsSettings;
   readonly mcp?: Pick<McpToolSource, "extensionNamesFor">;
 };
 
@@ -115,7 +105,7 @@ export function parseModelSpec(spec: string, models: Models): ModelChoice | unde
   return { provider, modelId };
 }
 
-export function resolveRoleExtensions(role: WorkerRole, selection: RoleSelection): Extension[] {
+export function resolveRoleExtensions(role: AgentRole, selection: RoleSelection): Extension[] {
   const { snapshot } = selection;
   const selected: Extension[] = [];
   const seen = new Set<string>();
@@ -142,9 +132,9 @@ export function resolveRoleExtensions(role: WorkerRole, selection: RoleSelection
 }
 
 export function resolveRoleToolFilters(
-  role: WorkerRole,
+  role: AgentRole,
   extensions: readonly Extension[],
-  policy?: ToolPolicy,
+  policy?: ToolsSettings,
 ): {
   readonly registered: ReadonlyMap<string, ToolRegistration>;
   readonly tools: { readonly remove: ToolRegistration[] } | null;
@@ -175,7 +165,7 @@ export function resolveRoleToolFilters(
   };
 }
 
-export function roleTools(role: WorkerRole, selection: RoleSelection) {
+export function roleTools(role: AgentRole, selection: RoleSelection) {
   const extensions = resolveRoleExtensions(role, selection);
   return { extensions, ...resolveRoleToolFilters(role, extensions, selection.toolPolicy) };
 }

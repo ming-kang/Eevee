@@ -3,7 +3,6 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
 import { ProjectId } from "@eevee/protocol";
 import type { ProjectDeletion } from "./store.ts";
 
@@ -79,11 +78,7 @@ export function canInitializeSession(path: string, initialized: boolean): boolea
     return true;
   }
   if (!stat.isFile() || stat.size === 0) throw new Error(`Invalid project session: ${path}`);
-  // Pi runs SQLite migrations on open, even before the Harness can inspect ownership.
   using reader = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
-  const schema = reader.prepare("SELECT version FROM durable_schema WHERE singleton = 1").get();
-  if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION)
-    throw new Error(`Incompatible project session: ${path}`);
   const metadata = reader
     .prepare("SELECT next_seq FROM durable_metadata WHERE singleton = 1")
     .get();

@@ -472,9 +472,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("GET", "/projects/:projectId/usage", async ({ res, params }) => {
       sendJson(res, 200, await projects.getUsage(params.projectId));
     }),
-    route("GET", "/projects/:projectId/usage/daily", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getDailyUsage(params.projectId));
-    }),
     route("GET", "/projects/:projectId/usage/tickets", async ({ res, params }) => {
       sendJson(res, 200, await projects.getTicketUsage(params.projectId));
     }),

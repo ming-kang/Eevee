@@ -16,7 +16,8 @@ import type {
   UpdateTicketRequest,
   WorkerTarget,
 } from "@eevee/protocol";
-import { type RouterHistoryAccess, routerHistoryTool } from "../history/router.ts";
+import type { RouterHistoryAccess } from "../history/records.ts";
+import { routerHistoryTool } from "../history/router.ts";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import {
   composeRoleInstructions,

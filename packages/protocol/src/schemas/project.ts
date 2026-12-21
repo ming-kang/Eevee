@@ -33,13 +33,17 @@ export const ProjectEnvSchema = unsafe<Record<string, string>>({
 });
 export type ProjectEnv = Static<typeof ProjectEnvSchema>;
 
-const PROJECT_SUMMARY_PROPERTIES = {
-  id: ProjectId.schema,
+export const PROJECT_FIELDS = {
   title: str({ minLength: 1 }),
-  workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
+  workspaces: arr(str({ pattern: "\\S" }), { minItems: 1 }),
   sharedInstructions: opt(str()),
   tools: opt(ToolsSettingsSchema),
   routerInstructions: opt(str()),
+};
+
+const PROJECT_SUMMARY_PROPERTIES = {
+  id: ProjectId.schema,
+  ...PROJECT_FIELDS,
   createdAt: num({ minimum: 0 }),
   updatedAt: num({ minimum: 0 }),
 };
@@ -53,12 +57,9 @@ const ProjectDetailSchema = obj({
 export type ProjectDetail = Static<typeof ProjectDetailSchema>;
 
 export const CreateProjectRequestSchema = obj({
-  title: opt(str({ minLength: 1 })),
-  workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
-  sharedInstructions: opt(str()),
-  tools: opt(ToolsSettingsSchema),
+  ...PROJECT_FIELDS,
+  title: opt(PROJECT_FIELDS.title),
   env: opt(ProjectEnvSchema),
-  routerInstructions: opt(str()),
 });
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 
@@ -72,8 +73,8 @@ export const GetProjectResponseSchema = obj({ project: ProjectDetailSchema });
 export type GetProjectResponse = Static<typeof GetProjectResponseSchema>;
 
 export const UpdateProjectRequestSchema = obj({
-  title: opt(str({ minLength: 1 })),
-  workspaces: opt(arr(str({ minLength: 1 }), { minItems: 1 })),
+  title: opt(PROJECT_FIELDS.title),
+  workspaces: opt(PROJECT_FIELDS.workspaces),
   sharedInstructions: opt(nullable(str())),
   tools: opt(nullable(ToolsSettingsSchema)),
   env: opt(nullable(ProjectEnvSchema)),
@@ -188,8 +189,8 @@ export type ProjectUsageRoles = Static<typeof ProjectUsageRolesSchema>;
 export const ProjectUsageResponseSchema = obj({
   projectId: ProjectId.schema,
   usage: UsageStateSchema,
-  byRole: opt(ProjectUsageRolesSchema),
-  daily: opt(arr(DailyUsageBucketSchema)),
+  byRole: ProjectUsageRolesSchema,
+  daily: arr(DailyUsageBucketSchema),
 });
 export type ProjectUsageResponse = Static<typeof ProjectUsageResponseSchema>;
 
@@ -208,12 +209,6 @@ export const ProjectTicketUsageResponseSchema = obj({
   tickets: map(TicketUsageSchema),
 });
 export type ProjectTicketUsageResponse = Static<typeof ProjectTicketUsageResponseSchema>;
-
-export const ProjectDailyUsageResponseSchema = obj({
-  projectId: ProjectId.schema,
-  daily: arr(DailyUsageBucketSchema),
-});
-export type ProjectDailyUsageResponse = Static<typeof ProjectDailyUsageResponseSchema>;
 
 const WorkspaceFileSchema = obj({
   workspace: int({ minimum: 0 }),

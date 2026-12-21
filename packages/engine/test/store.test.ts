@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { int, obj } from "@earendil-works/pi-schema";
-import { StoreValidationError } from "../src/engine-error.ts";
-import { EngineStore, IncompatibleStoreError } from "../src/store.ts";
+import { SchemaValidationError } from "@eevee/protocol";
+import { EngineStore } from "../src/store.ts";
 import { withTempDir } from "./helpers.ts";
 
 test("EngineStore.transaction commits nested savepoints and rolls back cleanly on error", async () => {
@@ -23,7 +22,12 @@ test("EngineStore.transaction commits nested savepoints and rolls back cleanly o
         });
       }, /boom inside tx/);
       assert.deepEqual(store.getKvParsed("k1", kvSchema), { v: 1 });
-      assert.equal(store.hasKv("k2"), false);
+      assert.equal(store.getKvParsed("k2", kvSchema), undefined);
+      const snapshot = store.getKvParsed("k1", kvSchema);
+      assert.ok(snapshot);
+      snapshot.v = 9;
+      assert.deepEqual(store.getKvParsed("k1", kvSchema), { v: 1 });
+      assert.throws(() => store.getKvParsed("k1", obj({ count: int() })), /Invalid stored kv/);
 
       store.transaction(() => {
         store.setKv("k1", { v: 3 });
@@ -87,74 +91,45 @@ test("EngineStore.subscribe reports each changed scope once, after the outermost
   });
 });
 
-test("EngineStore uses a single project identity and evolves optional project fields without DDL migrations", async () => {
+test("project settings survive independent updates, clearing fields and reopening", async () => {
   await withTempDir(async (dir) => {
-    const freshDb = join(dir, "fresh.sqlite");
-    const store1 = EngineStore.open(freshDb);
-    const created = store1.createProject({
+    const path = join(dir, "engine.sqlite");
+    const store = EngineStore.open(path);
+    const { id } = store.createProject({
       workspaces: [dir],
       title: "Fresh",
       env: { API_MODE: "local" },
-      routerInstructions: "Follow rules",
+      sharedInstructions: "For both roles",
+      routerInstructions: "Router only",
     });
-    store1.close();
-    const inspectDb = (dbPath: string) => {
-      const db = new DatabaseSync(dbPath);
-      try {
-        return {
-          userVersion: (
-            db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined
-          )?.user_version,
-          columns: (db.prepare("PRAGMA table_info(projects)").all() as { name: string }[]).map(
-            (col) => col.name,
-          ),
-        };
-      } finally {
-        db.close();
-      }
-    };
-    assert.deepEqual(inspectDb(freshDb), {
-      userVersion: 5,
-      columns: [
-        "id",
-        "doc_json",
-        "created_at",
-        "updated_at",
-        "deleting_at",
-        "activity_json",
-        "needs_recovery",
-        "session_initialized",
-      ],
-    });
-    const reopened = EngineStore.open(freshDb);
-    assert.equal(reopened.getProject(created.id)?.title, "Fresh");
-    assert.deepEqual(reopened.getProject(created.id)?.env, { API_MODE: "local" });
-    assert.equal(reopened.getProject(created.id)?.routerInstructions, "Follow rules");
-    reopened.close();
-
-    const minimalDb = join(dir, "minimal.sqlite");
-    EngineStore.open(minimalDb).close();
-    const rawDb = new DatabaseSync(minimalDb);
-    rawDb
-      .prepare(
-        "INSERT INTO projects (id, doc_json, created_at, updated_at, activity_json) VALUES (?, ?, 1, 1, '{}')",
-      )
-      .run(created.id, JSON.stringify({ title: "Minimal One", workspaces: [dir] }));
-    rawDb.close();
-    const minimal = EngineStore.open(minimalDb);
     try {
-      assert.equal(minimal.getProject(created.id)?.env, undefined);
-      assert.equal(minimal.setProjectSkillsPolicy(created.id, { foo: "disabled" }), true);
-      assert.equal(minimal.setProjectMcpServers(created.id, { srv: { command: "cmd" } }), true);
-      const updated = minimal.updateProject(created.id, {
+      store.setProjectSkillsPolicy(id, { foo: "disabled" });
+      store.setProjectMcpServers(id, { srv: { command: "cmd" } });
+      store.updateProject(id, {
+        tools: { router: { ls: true } },
         env: { NODE_ENV: "test" },
-        routerInstructions: "Keep it simple",
+        merge: true,
       });
-      assert.deepEqual(updated?.env, { NODE_ENV: "test" });
-      assert.deepEqual(minimal.getProjectSkillsPolicy(created.id), { foo: "disabled" });
-      assert.deepEqual(minimal.getProjectMcpServers(created.id), { srv: { command: "cmd" } });
+      store.updateProject(id, {
+        tools: { worker: { grep: false } },
+        routerInstructions: null,
+        merge: true,
+      });
     } finally {
-      minimal.close();
+      store.close();
+    }
+    const reopened = EngineStore.open(path);
+    try {
+      const project = reopened.getProject(id);
+      assert.equal(project?.title, "Fresh");
+      assert.deepEqual(project?.env, { API_MODE: "local", NODE_ENV: "test" });
+      assert.equal(project?.sharedInstructions, "For both roles");
+      assert.equal(project?.routerInstructions, undefined);
+      assert.deepEqual(project?.tools, { router: { ls: true }, worker: { grep: false } });
+      assert.deepEqual(reopened.getProjectSkillsPolicy(id), { foo: "disabled" });
+      assert.deepEqual(reopened.getProjectMcpServers(id), { srv: { command: "cmd" } });
+    } finally {
+      reopened.close();
     }
   });
 });
@@ -163,14 +138,18 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
   await withTempDir(async (dir) => {
     const store = EngineStore.open(join(dir, "engine.db"));
     try {
-      assert.throws(() => store.createProject({ workspaces: [] }), StoreValidationError);
-      assert.throws(() => store.createProject({ workspaces: ["  "] }), StoreValidationError);
+      assert.throws(() => store.createProject({ workspaces: [] }), SchemaValidationError);
+      assert.throws(() => store.createProject({ workspaces: ["  "] }), SchemaValidationError);
+      assert.throws(
+        () => store.createProject({ workspaces: [dir], env: { "bad-key": "1" } }),
+        SchemaValidationError,
+      );
       const p1 = store.createProject({
         workspaces: [dir],
         title: "Alpha",
         tools: { router: { ls: false } },
       });
-      assert.throws(() => store.updateProject(p1.id, { title: "   " }), StoreValidationError);
+      assert.throws(() => store.updateProject(p1.id, { title: "   " }), SchemaValidationError);
 
       const fetched = store.getProject(p1.id);
       assert.ok(fetched);
@@ -190,7 +169,8 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
       assert.equal(store.getProject(p1.id)?.title, "Alpha");
 
       const p2 = store.createProject({ workspaces: [dir], title: "Beta" });
-      assert.deepEqual(store.listProjectIds(), [p1.id, p2.id]);
+      const ids = () => store.listProjects().map((project) => project.id);
+      assert.deepEqual(ids(), [p1.id, p2.id]);
       const mcpInput = { srv: { command: "srv-cmd", args: ["--flag"] } };
       assert.equal(store.setProjectMcpServers(p2.id, mcpInput), true);
       mcpInput.srv.args.push("--mutated");
@@ -222,77 +202,16 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
         (store.getProjectMcpServers(p2.id)?.srv as { args?: string[] } | undefined)?.args,
         ["--flag"],
       );
-      assert.deepEqual(store.listProjectIds(), [p1.id, p2.id]);
+      assert.deepEqual(ids(), [p1.id, p2.id]);
 
       const deletion = store.markProjectDeleting(p2.id);
       assert.ok(deletion);
       assert.equal(store.finishProjectDeletion(deletion), true);
       assert.equal(store.getProject(p2.id), undefined);
-      assert.deepEqual(store.listProjectIds(), [p1.id]);
+      assert.deepEqual(ids(), [p1.id]);
     } finally {
       store.close();
     }
-  });
-});
-
-const JSON_V1 = `
-  CREATE TABLE projects (
-    id TEXT PRIMARY KEY, doc_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-  );
-`;
-
-function createV1(file: string, layout: string, init: (db: DatabaseSync) => void): void {
-  using db = new DatabaseSync(file);
-  db.exec(`
-    ${layout}
-    CREATE TABLE kv (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
-    PRAGMA user_version = 1;
-  `);
-  init(db);
-}
-
-test("incompatible stores remain untouched when opened with the new project layout", async () => {
-  await withTempDir(async (dir) => {
-    const file = join(dir, "engine.sqlite");
-    createV1(file, JSON_V1, (db) => db.exec("PRAGMA user_version = 2"));
-    const original = await readFile(file);
-    assert.throws(() => EngineStore.open(file), IncompatibleStoreError);
-    assert.deepEqual(await readFile(file), original);
-  });
-});
-
-for (const version of [0, 4]) {
-  test(`legacy project database v${version} is refused without rewriting it`, async () => {
-    await withTempDir(async (dir) => {
-      const file = join(dir, "engine.sqlite");
-      createV1(file, JSON_V1, (db) =>
-        db.exec(`
-        ALTER TABLE projects ADD COLUMN deleting_at INTEGER;
-        ALTER TABLE projects ADD COLUMN activity_json TEXT NOT NULL;
-        ALTER TABLE projects ADD COLUMN needs_recovery INTEGER NOT NULL DEFAULT 0;
-        INSERT INTO projects VALUES ('p_old', '{}', 1, 1, NULL, '{}', 0);
-        PRAGMA user_version = ${version};
-      `),
-      );
-      const original = await readFile(file);
-      assert.throws(() => EngineStore.open(file), IncompatibleStoreError);
-      assert.deepEqual(await readFile(file), original);
-      assert.deepEqual(await readdir(dir), ["engine.sqlite"]);
-    });
-  });
-}
-
-test("future SQLite versions are refused without changing database bytes or creating sidecars", async () => {
-  await withTempDir(async (dir) => {
-    const file = join(dir, "engine.sqlite");
-    createV1(file, JSON_V1, (db) => db.exec("PRAGMA user_version = 99"));
-    const original = await readFile(file);
-    assert.throws(() => EngineStore.open(file), {
-      name: "IncompatibleStoreError",
-      message: /version 99 is newer/,
-    });
-    assert.deepEqual(await readFile(file), original);
-    assert.deepEqual(await readdir(dir), ["engine.sqlite"]);
   });
 });
 
@@ -315,8 +234,17 @@ test("project activity persists outside config changes and marks unreadable rows
       pendingQuestionCount: 1,
       failedCount: 0,
     };
-    assert.equal(store.saveProjectActivity(busy, false), true);
+    const input = { ...busy };
+    assert.equal(store.saveProjectActivity(input, false), true);
+    input.runningTicketCount = 8;
+    assert.deepEqual(store.getProjectActivity(first.id), busy);
     assert.equal(store.saveProjectActivity(busy, false), false);
+    const activity = store.getProjectActivity(first.id);
+    const [listed] = store.listProjectActivities();
+    assert.ok(activity && listed);
+    activity.runningTicketCount = 19;
+    listed.pendingQuestionCount = 13;
+    assert.deepEqual(store.getProjectActivity(first.id), busy);
     assert.deepEqual(store.listRecoveryProjectIds(), [second.id]);
     assert.deepEqual(changes, []);
     store.close();

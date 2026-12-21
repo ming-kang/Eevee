@@ -1,5 +1,6 @@
 import {
   type HistoryMark,
+  isHistoryMessage,
   MARK_REFERENCE_LIMIT,
   type TreePage,
   type TreeQuery,
@@ -14,13 +15,9 @@ export function editMark(target: TreeRow): MarkDraft {
   return { target, text: current?.text ?? "", references: current?.references ?? [] };
 }
 
-export function canMark(row: TreeRow) {
-  return row.source === "user" || row.source === "assistant";
-}
-
 export function canLink(draft: MarkDraft, row: TreeRow) {
   return (
-    canMark(row) &&
+    isHistoryMessage(row) &&
     draft.target.entryId !== row.entryId &&
     (draft.references.length < MARK_REFERENCE_LIMIT || draft.references.includes(row.entryId))
   );

@@ -24,6 +24,9 @@ export * from "../ids.ts";
 export const PROTOCOL_VERSION = 2;
 export const API_PREFIX = `/api/v${PROTOCOL_VERSION}` as const;
 
+export const AGENT_ROLES = ["router", "worker"] as const;
+export type AgentRole = (typeof AGENT_ROLES)[number];
+
 export const ActorSchema = oneOf(["user", "router"]);
 export type Actor = Static<typeof ActorSchema>;
 
@@ -92,11 +95,11 @@ export const ModelChoiceSchema = obj({
 });
 export type ModelChoice = Static<typeof ModelChoiceSchema>;
 
-export const ModelSlotsOverrideSchema = obj({
+export const ModelSlotsSchema = obj({
   router: opt(ModelChoiceSchema),
   worker: opt(ModelChoiceSchema),
 });
-export type ModelSlotsOverride = Static<typeof ModelSlotsOverrideSchema>;
+export type ModelSlots = Static<typeof ModelSlotsSchema>;
 
 export const ModelSlotsPatchSchema = obj({
   router: opt(nullable(ModelChoiceSchema)),
@@ -120,6 +123,7 @@ const UsageMetricsSchema = obj({
   cacheWrite: num({ minimum: 0 }),
   cacheWrite1h: opt(num({ minimum: 0 })),
   reasoning: opt(num({ minimum: 0 })),
+  imageOutput: opt(num({ minimum: 0 })),
   totalTokens: num({ minimum: 0 }),
   cost: UsageCostSchema,
 });
@@ -167,7 +171,7 @@ const ReadinessIssueSchema = obj({
   code: str({ minLength: 1 }),
   message: str({ minLength: 1 }),
   area: ReadinessAreaSchema,
-  role: opt(oneOf(["router", "worker"])),
+  role: opt(oneOf(AGENT_ROLES)),
   provider: opt(str({ minLength: 1 })),
 });
 export type ReadinessIssue = Static<typeof ReadinessIssueSchema>;

@@ -1,7 +1,8 @@
 import type { Models } from "@earendil-works/pi-ai";
 import type { ModelChoice } from "@eevee/agent";
+import type { ModelProfile } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
-import { type ModelProfileEntry, parseModelSpec } from "./roles.ts";
+import { parseModelSpec } from "./roles.ts";
 
 type ResolvedModelProfile = {
   readonly profileId: string;
@@ -9,7 +10,7 @@ type ResolvedModelProfile = {
 };
 
 function resolveProfileChoice(
-  profiles: readonly ModelProfileEntry[],
+  profiles: readonly ModelProfile[],
   rawProfile: string,
   models: Models,
 ): ResolvedModelProfile {
@@ -55,7 +56,7 @@ export type WorkerModelChoice = {
 };
 
 export function resolveWorkerModelChoice(options: {
-  readonly profiles: readonly ModelProfileEntry[];
+  readonly profiles: readonly ModelProfile[];
   readonly models: Models;
   readonly profile?: string;
   readonly model?: ModelChoice;

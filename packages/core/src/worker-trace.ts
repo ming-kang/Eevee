@@ -73,19 +73,19 @@ type TraceTurn = {
   readonly tools: TraceTool[];
 };
 
-export type WorkerTraceOptions = {
+type WorkerTraceOptions = {
   readonly turns?: number;
   readonly offset?: number;
 };
 
-export type WorkerTraceMeta = {
+type WorkerTraceMeta = {
   readonly totalTurns: number;
   readonly offset: number;
   readonly returned: number;
   readonly hasMore: boolean;
 };
 
-export type WorkerTraceResult = {
+type WorkerTraceResult = {
   readonly text: string;
   readonly meta: WorkerTraceMeta;
 };

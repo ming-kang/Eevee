@@ -1,25 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { defineDoc, type Harness, type Storage } from "@earendil-works/pi-durable";
+import type { Harness, Storage } from "@earendil-works/pi-durable";
 import { ProjectId, QuestionId, TicketId } from "@eevee/protocol";
 import { lastSerialCounter, ProjectIndexDoc, RouterQuestionDoc, TicketIndexDoc } from "./docs.ts";
-
-const SESSION_VERSION = 1;
-
-export const ProjectIdentityDoc = defineDoc<{ projectId?: ProjectId; version: number }>({
-  kind: "eevee.project-identity",
-  version: 1,
-  scope: "session",
-  initial: () => ({ version: SESSION_VERSION }),
-  checkpointWhen: () => true,
-});
-
-function checkOwner(
-  owner: { readonly projectId?: unknown; readonly version?: unknown } | undefined,
-  projectId: ProjectId,
-): void {
-  if (owner?.version !== SESSION_VERSION) throw new Error("Incompatible project session version");
-  if (owner.projectId !== projectId) throw new Error("Project session ownership mismatch");
-}
 
 // Harness.open can persist recovery transitions for running tasks before resume.
 export async function inspectProjectSession(
@@ -31,13 +13,14 @@ export async function inspectProjectSession(
   const context = BACKGROUND_CONTEXT;
   const scope = { kind: "session" } as const;
   const record = await storage.findDocument(
-    { scope, kind: ProjectIdentityDoc.definition.kind },
+    { scope, kind: ProjectIndexDoc.definition.kind },
     "current",
     context,
   );
   if (record) {
-    const owner = await storage.document(record.id, "current", context);
-    checkOwner(owner?.value, projectId);
+    const project = await storage.document(record.id, "current", context);
+    if (project?.value.projectId !== projectId)
+      throw new Error("Project session ownership mismatch");
     return "existing";
   }
   if (allowCreation) {
@@ -60,15 +43,16 @@ export async function verifyProjectSession(
   const context = BACKGROUND_CONTEXT;
   if (state === "new") {
     await harness.commit(async (tx) => {
-      (await tx.doc(ProjectIdentityDoc)).projectId = projectId;
-      await tx.doc(ProjectIndexDoc);
+      (await tx.doc(ProjectIndexDoc)).projectId = projectId;
       await tx.doc(TicketIndexDoc);
     }, context);
   }
-  checkOwner(await harness.snapshot(ProjectIdentityDoc, context), projectId);
-  const project = await harness.snapshot(ProjectIndexDoc, context);
-  const tickets = await harness.snapshot(TicketIndexDoc, context);
-  if (!project || !tickets) throw new Error("Missing project serial counters");
+  const [project, tickets] = await Promise.all([
+    harness.snapshot(ProjectIndexDoc, context),
+    harness.snapshot(TicketIndexDoc, context),
+  ]);
+  if (project?.projectId !== projectId) throw new Error("Project session ownership mismatch");
+  if (!tickets) throw new Error("Missing Ticket serial counter");
   const lastTicket = lastSerialCounter(tickets.lastTicket, "Ticket");
   const newest = tickets.ids.at(-1);
   if (newest && TicketId.number(newest) > lastTicket)

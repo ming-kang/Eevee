@@ -130,38 +130,43 @@ export async function syncEvents(
   let cursor: Cursor | undefined;
   do {
     const page = await root.entries({ minEntryId, order: "ascending" }, 128, cursor, context);
-    let start = count;
-    let tail: Exchange[] = [];
-    const update: HistoryUpdate = { activity: [], marks: [], reset: false, hidden: [] };
-    for (const entry of page.items) {
-      if (ResetEntry.is(entry)) {
-        start = 0;
-        tail = [];
-        update.reset = true;
-        update.activity = [];
-        update.marks = [];
-      } else if (MarkEntry.is(entry)) {
-        update.marks.push(entry.data);
-      } else if (entry.kind === ROUTER_RETRY_ENTRY_KIND && entry.edits?.length) {
-        const targets = new Set<number>(entry.edits.map((edit) => edit.target));
-        update.hidden.push(...targets);
-        const from = Math.min(start, index.countBefore(Math.min(...targets)));
-        tail = [...index.read(from, start), ...tail].filter(
-          (event) => event.source !== "assistant" || !targets.has(event.entryId),
-        );
-        start = from;
-      } else {
-        tail.push(...projectExchanges(entry));
-        const activity = activityFor(entry);
-        if (activity) update.activity.push(activity);
+    const last = page.items.at(-1);
+    if (!last) break;
+    const reset = page.items.findLastIndex((entry) => ResetEntry.is(entry));
+    const entries = page.items.slice(reset + 1);
+    const hidden = new Set<number>();
+    for (const entry of entries) {
+      if (entry.kind === ROUTER_RETRY_ENTRY_KIND)
+        for (const edit of entry.edits ?? []) hidden.add(edit.target);
+    }
+
+    let start = reset < 0 ? count : 0;
+    const tail: Exchange[] = [];
+    if (start && hidden.size) {
+      start = index.countBefore(Math.min(...hidden));
+      for (const event of index.read(start, count)) {
+        if (!hidden.has(event.entryId)) tail.push(event);
       }
     }
-    const last = page.items.at(-1);
-    if (last) {
-      const events = tail.map((event, i) => ({ ...event, id: start + i }));
-      index.replaceTail(start, events, last.id, update);
-      count = start + events.length;
+    const update: HistoryUpdate = {
+      reset: reset >= 0,
+      hidden: [...hidden],
+      activity: [],
+      marks: [],
+    };
+    for (const entry of entries) {
+      if (hidden.has(entry.id)) continue;
+      if (MarkEntry.is(entry)) {
+        if (!hidden.has(entry.data.entryId)) update.marks.push(entry.data);
+        continue;
+      }
+      tail.push(...projectExchanges(entry));
+      const activity = activityFor(entry);
+      if (activity) update.activity.push(activity);
     }
+    const events = tail.map((event, i) => ({ ...event, id: start + i }));
+    index.replaceTail(start, events, last.id, update);
+    count = start + events.length;
     cursor = page.next;
   } while (cursor !== undefined);
 }

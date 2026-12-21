@@ -4,9 +4,10 @@ import { clampThinkingLevel, type Models } from "@earendil-works/pi-ai";
 import { obj, str } from "@earendil-works/pi-schema";
 import { isEnoent } from "@eevee/agent";
 import { type ModelRuntime, ModelsConfigError, parseModelsConfig } from "@eevee/agent/models";
-import { type ModelSlots, type ProjectLimits, resolveProjectLimits } from "@eevee/core";
+import { type ProjectLimits, resolveProjectLimits } from "@eevee/core";
 import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
+  AGENT_ROLES,
   type ConfigBundle,
   ConfigBundleSchema,
   DEFAULT_MODEL_PROFILE_PRESETS,
@@ -16,6 +17,7 @@ import {
   EngineSettingsSchema,
   type ModelProfilesDocument,
   ModelProfilesDocumentSchema,
+  type ModelSlots,
   type ModelsConfigInput,
   type ProjectId,
   parseConfigBackup,
@@ -43,12 +45,7 @@ import {
 } from "./mcp-config.ts";
 import { normalizeNetworkProxy } from "./network-proxy.ts";
 import type { KeyedSerialQueue } from "./serial-queue.ts";
-import {
-  type EngineStore,
-  KV_PENDING_IMPORT,
-  mergeModelSlots,
-  mergeToolsSettings,
-} from "./store.ts";
+import { type EngineStore, KV_PENDING_IMPORT, mergeToolsSettings } from "./store.ts";
 
 export const KV_SETTINGS = "settings";
 const KV_MODEL_PROFILES = "model_profiles";
@@ -81,56 +78,43 @@ export function effectiveSkillsPolicy(store: EngineStore, projectId: ProjectId):
   return { ...globalPolicy, ...projectPolicy };
 }
 
-function mergeEngineSettings(
-  current: EngineSettings,
-  validated: EngineSettingsPatch,
-): EngineSettings {
-  const mergedModels = mergeModelSlots(current.models, validated.models);
-  const mergedTools =
-    validated.tools === null
-      ? undefined
-      : validated.tools !== undefined
-        ? validated.merge === false
-          ? validated.tools
-          : mergeToolsSettings(current.tools, validated.tools)
-        : current.tools;
-  const nextInstructions =
-    validated.routerInstructions === null
-      ? undefined
-      : validated.routerInstructions !== undefined
-        ? validated.routerInstructions.trim().length > 0
-          ? validated.routerInstructions
-          : undefined
-        : current.routerInstructions;
-  const proxy =
-    validated.proxy === null
-      ? undefined
-      : validated.proxy !== undefined
-        ? normalizeNetworkProxy(validated.proxy)
-        : current.proxy;
-  const maxActiveWorkers = validated.maxActiveWorkers ?? current.maxActiveWorkers;
-  const routerContextTokens =
-    validated.routerContextTokens === null
-      ? undefined
-      : (validated.routerContextTokens ?? current.routerContextTokens);
-  const workerContextTokens =
-    validated.workerContextTokens === null
-      ? undefined
-      : (validated.workerContextTokens ?? current.workerContextTokens);
-  return {
-    ...(maxActiveWorkers === undefined ? {} : { maxActiveWorkers }),
-    ...(validated.backgroundAfterMs !== undefined
-      ? { backgroundAfterMs: validated.backgroundAfterMs }
-      : current.backgroundAfterMs !== undefined
-        ? { backgroundAfterMs: current.backgroundAfterMs }
-        : {}),
-    ...(routerContextTokens === undefined ? {} : { routerContextTokens }),
-    ...(workerContextTokens === undefined ? {} : { workerContextTokens }),
-    ...(mergedModels !== undefined ? { models: mergedModels } : {}),
-    ...(mergedTools !== undefined ? { tools: mergedTools } : {}),
-    ...(nextInstructions !== undefined ? { routerInstructions: nextInstructions } : {}),
-    ...(proxy === undefined ? {} : { proxy }),
-  };
+function mergeModelSlots(
+  base: ModelSlots | undefined,
+  patch: EngineSettingsPatch["models"],
+): ModelSlots | undefined {
+  if (patch === null) return undefined;
+  if (patch === undefined) return base;
+  const slots = { ...base };
+  for (const role of AGENT_ROLES) {
+    const model = patch[role];
+    if (model === null) delete slots[role];
+    else if (model !== undefined) slots[role] = model;
+  }
+  return slots.router || slots.worker ? slots : undefined;
+}
+
+function mergeEngineSettings(current: EngineSettings, patch: EngineSettingsPatch): EngineSettings {
+  const next = { ...current };
+  if (patch.maxActiveWorkers !== undefined) next.maxActiveWorkers = patch.maxActiveWorkers;
+  if (patch.backgroundAfterMs !== undefined) next.backgroundAfterMs = patch.backgroundAfterMs;
+  for (const key of ["routerContextTokens", "workerContextTokens"] as const) {
+    if (patch[key] === null) delete next[key];
+    else if (patch[key] !== undefined) next[key] = patch[key];
+  }
+  const models = mergeModelSlots(current.models, patch.models);
+  if (models) next.models = models;
+  else delete next.models;
+  if (patch.tools === null) delete next.tools;
+  else if (patch.tools)
+    next.tools =
+      patch.merge === false ? patch.tools : mergeToolsSettings(current.tools, patch.tools);
+  if (patch.routerInstructions !== undefined) {
+    if (patch.routerInstructions?.trim()) next.routerInstructions = patch.routerInstructions;
+    else delete next.routerInstructions;
+  }
+  if (patch.proxy === null) delete next.proxy;
+  else if (patch.proxy) next.proxy = normalizeNetworkProxy(patch.proxy);
+  return next;
 }
 
 function normalizeEngineSettings(settings: EngineSettings): EngineSettings {
@@ -163,25 +147,14 @@ function putEngineSettings(store: EngineStore, next: EngineSettings): EngineSett
 type EngineKnobsSnapshot = {
   readonly modelSlots: ModelSlots;
   readonly limits: ProjectLimits;
+  readonly tools?: ToolsSettings;
+  readonly routerInstructions?: string;
 };
 
 export type EngineKnobs = {
   current(): EngineKnobsSnapshot;
   modelProfiles(): ModelProfilesDocument;
-  toolPolicy(projectId: ProjectId): ToolsSettings | undefined;
 };
-
-function resolveModelSlots(
-  settingsModels: ModelSlots | undefined,
-  defaults: ModelSlots | undefined,
-): ModelSlots {
-  const router = settingsModels?.router ?? defaults?.router;
-  const worker = settingsModels?.worker ?? defaults?.worker;
-  return {
-    ...(router === undefined ? {} : { router }),
-    ...(worker === undefined ? {} : { worker }),
-  };
-}
 
 export function engineKnobs(
   store: EngineStore,
@@ -193,10 +166,12 @@ export function engineKnobs(
   const current = () => {
     const rev = store.revision;
     if (cachedSnapshot !== undefined && cachedRev === rev) return cachedSnapshot;
-    const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
+    const settings = readEngineSettings(store);
     cachedSnapshot = {
-      modelSlots: resolveModelSlots(settings.models, defaults.defaultModelSlots),
+      modelSlots: mergeModelSlots(defaults.defaultModelSlots, settings.models) ?? {},
       limits: resolveProjectLimits(defaults, settings),
+      tools: settings.tools,
+      routerInstructions: settings.routerInstructions,
     };
     cachedRev = rev;
     return cachedSnapshot;
@@ -204,7 +179,8 @@ export function engineKnobs(
   return {
     current,
     modelProfiles: () => {
-      if (store.hasKv(KV_MODEL_PROFILES)) return readModelProfiles(store);
+      const profiles = store.getKvParsed(KV_MODEL_PROFILES, ModelProfilesDocumentSchema);
+      if (profiles) return profiles;
       const slots = current().modelSlots;
       const choice = slots.worker ?? slots.router;
       const model = choice && models().getModel(choice.provider, choice.modelId);
@@ -226,10 +202,6 @@ export function engineKnobs(
           },
         })),
       };
-    },
-    toolPolicy: (projectId) => {
-      const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
-      return mergeToolsSettings(settings.tools, store.getProject(projectId)?.tools);
     },
   };
 }
@@ -319,7 +291,7 @@ function commitImport(store: EngineStore, config: ConfigBundle): void {
     else store.setKv(KV_SKILLS_POLICY, config.skillsPolicy);
     store.setKv(KV_MCP_SERVERS, config.mcpServers);
     pruneOrphanProjectMcpOverrides(store, config.mcpServers);
-    if (store.hasKv(KV_PENDING_IMPORT)) store.deleteKv(KV_PENDING_IMPORT);
+    store.deleteKv(KV_PENDING_IMPORT);
   });
 }
 
@@ -375,7 +347,7 @@ async function importEngineConfig(
           },
         );
       } catch (error) {
-        if (store.hasKv(KV_PENDING_IMPORT)) store.deleteKv(KV_PENDING_IMPORT);
+        store.deleteKv(KV_PENDING_IMPORT);
         if (error instanceof ModelsConfigError)
           throw new EngineError(400, "invalid_models_config", error.message);
         throw error;

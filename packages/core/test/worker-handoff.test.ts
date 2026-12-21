@@ -168,7 +168,10 @@ for (const native of [false, true]) {
     );
     await waitFor(() => asked, "waiting for review");
     const cachedTokens = async () =>
-      Object.values((await project.usage()).models).reduce((n, model) => n + model.cacheRead, 0);
+      Object.values((await project.usageReport()).usage.models).reduce(
+        (n, model) => n + model.cacheRead,
+        0,
+      );
     const before = await cachedTokens();
     assert.equal(await compactTicketWorker(project, workerId), true);
     assert.ok((await cachedTokens()) > before, "count the truncated cache hit even after fallback");

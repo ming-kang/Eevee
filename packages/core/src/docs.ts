@@ -10,8 +10,10 @@ import {
   type TaskId,
 } from "@earendil-works/pi-durable";
 import {
+  type DailyUsageBucket,
   type InputMode,
   MAX_SERIAL,
+  type ProjectId,
   QuestionId,
   type QuestionItem,
   type RouterQuestion,
@@ -44,6 +46,7 @@ export const RouterDispatchEntry = defineEntry<{
 }>("eevee.router-dispatch");
 
 export type ProjectIndexState = {
+  projectId?: ProjectId;
   pendingQuestionIds: QuestionId[];
   lastQuestion: number;
   nextTicketQueueSeq?: number;
@@ -229,15 +232,7 @@ export const CompactionUsageDoc = defineDoc<CompactionUsageState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
-export type DailyUsageBucketStats = {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  totalTokens: number;
-  cost: number;
-  turns: number;
-};
+export type DailyUsageBucketStats = Omit<DailyUsageBucket, "date">;
 
 export type DailyUsageState = {
   buckets: Record<string, DailyUsageBucketStats>;
@@ -279,10 +274,6 @@ export function cloneRouterQuestion(item: Readonly<RouterQuestion>): RouterQuest
   };
 }
 
-export function readProjectIndex(reader: DocumentReader, context: Context) {
-  return reader.snapshot(ProjectIndexDoc, context);
-}
-
 export async function readRouterQuestion(
   reader: DocumentReader,
   questionId: QuestionId,
@@ -297,7 +288,7 @@ export async function readRouterQuestions(
   context: Context,
   scope: "all" | "pending" = "all",
 ): Promise<RouterQuestion[]> {
-  const index = await readProjectIndex(reader, context);
+  const index = await reader.snapshot(ProjectIndexDoc, context);
   if (!index) return [];
   let order: readonly QuestionId[];
   if (scope === "pending") {

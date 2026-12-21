@@ -100,17 +100,19 @@ test("deleting a project aborts in-flight workspace requests and prevents queued
   assert.equal(fetch.mock.callCount(), 3);
 });
 
-test("manual compaction accepts both the current response and optional outcome fields", async (t) => {
-  const payloads = [{ ok: true }, { ok: true, compacted: false, reason: "No context yet" }];
+test("manual compaction distinguishes a completed summary from a skipped request", async (t) => {
   const paths: string[] = [];
   t.mock.method(globalThis, "fetch", (input: string) => {
     paths.push(input);
-    return Promise.resolve(Response.json(payloads.shift()));
+    return Promise.resolve(
+      Response.json(
+        paths.length === 1
+          ? { ok: true, compacted: true }
+          : { ok: true, compacted: false, reason: "No context yet" },
+      ),
+    );
   });
-  const legacy = await api.compactRouter(projectA);
-  assert.equal(legacy.ok, true);
-  assert.equal(legacy.compacted, undefined);
-  assert.equal(legacy.reason, undefined);
+  assert.deepEqual(await api.compactRouter(projectA), { ok: true, compacted: true });
   assert.deepEqual(await api.compactRouter(projectA, { instructions: "focus" }), {
     ok: true,
     compacted: false,

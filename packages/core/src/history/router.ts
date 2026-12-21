@@ -1,16 +1,13 @@
-import type { Context } from "@earendil-works/chord/context";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
-import { MARK_REFERENCE_LIMIT, MARK_TEXT_LIMIT } from "@eevee/protocol";
+import { MARK_REFERENCE_LIMIT, MARK_TEXT_LIMIT, ROUTER_HISTORY_SOURCES } from "@eevee/protocol";
 import { toolErrorResult } from "../extensions/tool-result.ts";
 import { browseHistory, dateRange, listExchanges } from "./browse.ts";
 import { messageId, setMark } from "./marks.ts";
 import { readRange } from "./read.ts";
-import { ROUTER_HISTORY_SOURCES, type RouterHistoryIndex } from "./records.ts";
-
-export type RouterHistoryAccess = (context: Context) => Promise<RouterHistoryIndex>;
+import type { RouterHistoryAccess } from "./records.ts";
 
 export function routerHistoryTool(getIndex: RouterHistoryAccess) {
   return withToolPromptMeta(

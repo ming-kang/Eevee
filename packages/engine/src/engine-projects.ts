@@ -42,7 +42,6 @@ import {
   type ListTicketsResponse,
   type MarkRequest,
   type OkResponse,
-  type ProjectDailyUsageResponse,
   type ProjectDetail,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
@@ -159,7 +158,6 @@ export type ProjectsHandle = {
     workerId: WorkerId,
   ): Promise<TicketResultResponse>;
   getUsage(projectId: ProjectId): Promise<ProjectUsageResponse>;
-  getDailyUsage(projectId: ProjectId): Promise<ProjectDailyUsageResponse>;
   getTicketUsage(projectId: ProjectId): Promise<ProjectTicketUsageResponse>;
   listFiles(projectId: ProjectId, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
   listFileTree(
@@ -370,11 +368,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
   return {
     create: guardAsync(assertOpen, async (input) => {
-      await assertWorkspacesReady(input.workspaces);
+      const ready = { ...input, workspaces: await assertWorkspacesReady(input.workspaces) };
       let created: ProjectSummary;
       try {
         created = deps.store.transaction(() => {
-          const project = deps.store.createProject(input);
+          const project = deps.store.createProject(ready);
           prepareProjectDirectory(deps.layout, project.id, "create");
           return project;
         });
@@ -391,13 +389,14 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     update: guardAsync(assertOpen, async (projectId, patch) => {
       deps.requireProject(projectId);
-      if (patch.workspaces !== undefined) {
-        await assertWorkspacesReady(patch.workspaces);
-      }
+      const ready = {
+        ...patch,
+        workspaces: patch.workspaces && (await assertWorkspacesReady(patch.workspaces)),
+      };
       return commitConfig(deps, projectId, () => {
         let updated: ProjectDetail | undefined;
         try {
-          updated = deps.store.updateProject(projectId, patch);
+          updated = deps.store.updateProject(projectId, ready);
         } catch (error) {
           throw toEngineError(error);
         }
@@ -452,28 +451,15 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     }),
 
     getUsage: (projectId) =>
-      inProject(deps, projectId, async (handle) => {
-        const [report, daily] = await Promise.all([
-          handle.usageReport(BACKGROUND_CONTEXT),
-          handle.dailyUsage(BACKGROUND_CONTEXT),
-        ]);
-        return {
-          projectId,
-          ...report,
-          ...(daily.length > 0 ? { daily } : {}),
-        };
-      }),
+      inProject(deps, projectId, async (handle) => ({
+        projectId,
+        ...(await handle.usageReport()),
+      })),
 
     getTicketUsage: (projectId) =>
       inProject(deps, projectId, async (handle) => ({
         projectId,
         tickets: await handle.ticketUsage(BACKGROUND_CONTEXT),
-      })),
-
-    getDailyUsage: (projectId) =>
-      inProject(deps, projectId, async (handle) => ({
-        projectId,
-        daily: await handle.dailyUsage(BACKGROUND_CONTEXT),
       })),
 
     listFiles: guardAsync(assertOpen, async (projectId, params = {}) => {

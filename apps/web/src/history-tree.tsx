@@ -1,5 +1,6 @@
 import {
   type EeveeMessageRef,
+  isHistoryMessage,
   MARK_TEXT_LIMIT,
   type ProjectId,
   type TicketId,
@@ -11,7 +12,6 @@ import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "re
 import { api, useAction, useQuery } from "./api.ts";
 import {
   canLink,
-  canMark,
   editMark,
   type MarkDraft,
   pageQuery,
@@ -315,7 +315,7 @@ function HistoryRow({
   }, [active]);
   const { entryId, source, marks } = row;
   const mine = marks.some((mark) => mark.author === "user");
-  const link = draft && canMark(row) && draft.target.entryId !== entryId;
+  const link = draft && isHistoryMessage(row) && draft.target.entryId !== entryId;
   const linked = draft?.references.includes(entryId);
   const label = t(mine ? "Edit mark" : "Mark message");
   return (
@@ -343,7 +343,7 @@ function HistoryRow({
           </span>
           <span className="tree-preview">{row.preview}</span>
         </button>
-        {!draft && canMark(row) && (
+        {!draft && isHistoryMessage(row) && (
           <button
             type="button"
             className="icon"

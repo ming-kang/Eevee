@@ -4,7 +4,7 @@ import { estimateTokens, parseEeveeRef } from "@eevee/protocol";
 import { recordedFileOps } from "../../shared/file-ops.ts";
 import { isRecord } from "../../shared/guards.ts";
 
-export type FileOperations = {
+type FileOperations = {
   readonly read: Set<string>;
   readonly written: Set<string>;
   readonly edited: Set<string>;

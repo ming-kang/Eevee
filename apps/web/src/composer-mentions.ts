@@ -22,24 +22,20 @@ export function startMention(text: string, cursor: number) {
 type TicketMatch = Pick<Ticket, "id" | "title" | "status">;
 
 export type Suggestion =
-  | { kind: "ticket"; key: string; label: string; token: string }
-  | { kind: "file"; key: string; label: string; token: string; file: WorkspaceFile };
+  | { kind: "ticket"; key: Ticket["id"]; label: string }
+  | { kind: "file"; key: string; label: string; file: WorkspaceFile };
 
 export function insertMention(
   text: string,
   reference: { start: number; end: number },
-  item: Pick<Suggestion, "kind" | "token">,
+  item: { kind: "ticket"; key: Ticket["id"] } | { kind: "file" },
 ) {
   const before = text.slice(0, reference.start);
   const after = text.slice(reference.end);
   if (item.kind === "file") return { text: before + after, cursor: before.length };
-  const prefix = before + item.token;
+  const prefix = `${before}@${item.key}`;
   const suffix = /^\s/u.test(after) ? after : ` ${after}`;
   return { text: prefix + suffix, cursor: prefix.length + (suffix.startsWith(" ") ? 1 : 0) };
-}
-
-function mentionToken(title: string) {
-  return `@"${title.replace(/["\r\n]+/g, " ").trim()}"`;
 }
 
 export function mentionGroups(
@@ -74,8 +70,7 @@ export function mentionGroups(
         ({ id, title }): Suggestion => ({
           kind: "ticket",
           key: id,
-          label: title,
-          token: mentionToken(title),
+          label: `${id} · ${title}`,
         }),
       ),
     },
@@ -87,7 +82,6 @@ export function mentionGroups(
           kind: "file",
           key: `${file.workspace}:${file.path}`,
           label: file.label,
-          token: "",
           file,
         }),
       ),
