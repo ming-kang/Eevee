@@ -10,9 +10,11 @@ import {
   fauxAssistantMessage as reply,
   type ToolCall,
 } from "@earendil-works/pi-ai";
+import { AssistantEntry } from "@earendil-works/pi-durable";
 import { type TicketId, WorkerId } from "@eevee/protocol";
 import type { ProjectHandle } from "../src/index.ts";
 import { TicketResultsDoc } from "../src/ticket-results.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   compactTicketWorker,
   fauxResponses,
@@ -218,7 +220,7 @@ test("long tool output can be read in order without splitting Unicode characters
   assert.equal((page + tail).match(/🧪/gu)?.length, 9500);
 });
 
-test("a Worker can page through its own records before it submits its report", async (t) => {
+test("a Worker finds sparse matches beyond the first batch while read still pages by range", async (t) => {
   const search = { action: "search", query: "instruction 36." };
   const pages: string[] = [];
   const f = await openTestProject({
@@ -226,23 +228,26 @@ test("a Worker can page through its own records before it submits its report", a
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       if (last?.role === "user" && messageText(last).endsWith("Instruction 36.")) {
-        return reply([call("history", search)], { stopReason: "toolUse" });
+        return reply(
+          [
+            call("history", { action: "search", query: "Instruction " }),
+            call("history", search),
+            call("history", { action: "read" }),
+          ],
+          {
+            stopReason: "toolUse",
+          },
+        );
       }
       if (last?.role === "toolResult") {
-        pages.push(messageText(last));
+        for (const message of ctx.messages.slice(pages.length ? -1 : -3)) {
+          if (message.role === "toolResult") pages.push(messageText(message));
+        }
         const continuation = /from=(\d+) to=(\d+)/.exec(messageText(last));
         if (continuation) {
           const range = { from: Number(continuation[1]), to: Number(continuation[2]) };
-          return reply(
-            [
-              call("history", { ...search, ...range }),
-              call("history", { action: "read", ...range }),
-            ],
-            { stopReason: "toolUse" },
-          );
+          return reply([call("history", { action: "read", ...range })], { stopReason: "toolUse" });
         }
-        const prior = ctx.messages.at(-2);
-        if (prior?.role === "toolResult") pages.push(messageText(prior));
       }
       return reply("Finished.");
     }),
@@ -259,12 +264,54 @@ test("a Worker can page through its own records before it submits its report", a
   }
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 1 } }));
   await waitFor(() => isProjectQuiet(p), "history pages");
-  assert.equal(pages.length, 3);
-  assert.match(pages[0] ?? "", /No matches on this page/);
-  for (const page of pages.slice(1)) {
+  assert.equal(pages.length, 4);
+  assert.equal(pages[0]?.match(/Instruction \d+\./g)?.length, 10);
+  assert.match(pages[0] ?? "", /Continue with/);
+  assert.match(pages[2] ?? "", /First instruction[\s\S]*Continue with/);
+  for (const page of [pages[1] ?? "", pages[3] ?? ""]) {
     assert.match(page, /Instruction 36\./);
     assert.doesNotMatch(page, /First instruction|Continue with|Finished\./);
   }
+});
+
+test("report search bounds misses and resumes at the next entry after a hit", async (t) => {
+  const { responses, inspect } = inspector();
+  const f = await openTestProject({ responses, config: { limits: { maxActiveWorkers: 0 } } });
+  t.after(() => f.close());
+  const p = f.project;
+  const { id, workerId } = await startTicket(p, { title: "Sparse", prompt: "Start." });
+  const cid = workerConversationId(workerId);
+  const { first, last, hit, tail } = await p.harness.commit(async (tx) => {
+    const filler = () => tx.appendEntry(cid, { kind: "test.unrelated" });
+    const first = await filler();
+    for (let n = 1; n < 511; n++) await filler();
+    const last = await filler();
+    const hit = await tx.appendEntry(AssistantEntry, cid, {
+      model: [reply([fauxThinking("private [x]"), fauxText("First [X]")])],
+    });
+    const tail = await tx.appendEntry(AssistantEntry, cid, { model: [reply("Second [x]")] });
+    return { first, last, hit, tail };
+  }, BACKGROUND_CONTEXT);
+  f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 1 } }));
+  await waitFor(() => isProjectQuiet(p), "sparse report");
+  const args = { action: "search", workerId, query: "[x]", limit: 1, to: tail.id };
+  const search = async (from: number) => {
+    const {
+      results: [result],
+    } = await inspect(p, id, "ticket", call("history", { ...args, from }));
+    assert.ok(result && !result.error, result?.text);
+    return result.text;
+  };
+  const miss = await search(first.id);
+  assert.match(miss, /No matches in .*scanned/i);
+  assert.ok(miss.includes(`from=${last.id + 1} to=${tail.id}`));
+  const page = await search(last.id + 1);
+  assert.ok(page.includes(`#${hit.id} Worker: First [X]`));
+  assert.doesNotMatch(page, /private|Second/);
+  assert.ok(page.includes(`from=${hit.id + 1} to=${tail.id}`));
+  const end = await search(hit.id + 1);
+  assert.match(end, /Second \[x\]/);
+  assert.doesNotMatch(end, /First|Continue with/);
 });
 
 test("history rejects invalid ranges and stale or mismatched report references", async (t) => {
@@ -276,6 +323,18 @@ test("history rejects invalid ranges and stale or mismatched report references",
   const { id } = first;
   const second = await startTicket(p, { title: "Second", prompt: "Unrelated source" });
   await waitFor(() => isProjectQuiet(p), "both reports");
+  const invalid = await inspect(
+    p,
+    id,
+    "ticket",
+    call("history", { action: "search", query: "source", workerId: second.workerId }),
+    call("history", { action: "search", query: "source", limit: 0 }),
+    call("history", { action: "search", query: "source", limit: 31 }),
+    call("history", { action: "search", query: "source", offset: 0, from: 1 }),
+    call("history", { action: "read", limit: 1 }),
+  );
+  assert.ok(invalid.results.every((r) => r.error));
+  assert.doesNotMatch(JSON.stringify(invalid.results), /Unrelated source/);
   const other = await p.tickets.result(second.id, second.workerId);
   assert.ok(other.entryRef);
   for (const entryId of [other.entryRef.entryId, Number.MAX_SAFE_INTEGER]) {

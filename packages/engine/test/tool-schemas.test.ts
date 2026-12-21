@@ -228,6 +228,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       "action",
       "workerId",
       "query",
+      "limit",
       "from",
       "to",
       "offset",
