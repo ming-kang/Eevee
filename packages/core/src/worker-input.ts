@@ -14,12 +14,17 @@ export function formatWorkerInitialContext(
   return history === "own" ? `${brief}\n\n${INDEPENDENT_CHECK_NOTE}` : brief;
 }
 
-export function workerInput(text: string, context?: string) {
+export function workerInput(text: string, context?: string, initial = false) {
+  const prefix =
+    ROUTER_MESSAGE_PREFIX + (context ? `${context}\n\n` : "") + (initial ? ASSIGNMENT_HEADING : "");
   return {
     type: "input",
     whenBusy: "steer",
-    content: ROUTER_MESSAGE_PREFIX + (context ? `${context}\n\n` : "") + text,
-    entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } },
+    content: prefix + text,
+    entry: {
+      kind: ROUTER_MESSAGE_ENTRY_KIND,
+      data: { from: "router", ...(initial && { assignmentStart: prefix.length }) },
+    },
   } satisfies InputSubmissionDraft;
 }
 
@@ -33,10 +38,7 @@ export async function admitWorkerInputs(
   if (state.execution.kind !== "queued") throw new Error("Worker is not queued.");
   const [first, ...rest] = state.execution.inputs;
   if (!first) throw new Error("Cannot admit an empty Ticket queue.");
-  await conversation.admit(
-    tx,
-    workerInput(initial ? `${ASSIGNMENT_HEADING}${first}` : first, context),
-  );
+  await conversation.admit(tx, workerInput(first, context, initial));
   // Durable admits once per commit; append the rest to the same opening turn.
   for (const text of rest) {
     const { entry, content } = workerInput(text);

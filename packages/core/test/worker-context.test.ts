@@ -316,13 +316,24 @@ for (const native of [false, true]) {
       await routerSendTicket(project, ticketId, target, "Continue now");
       await waitFor(() => isProjectQuiet(project), "continued after lossy summary");
       assert.equal(requests.length, 2);
+      const { items } = await project.tickets.entries(
+        ticketId,
+        worker.id,
+        { order: "ascending" },
+        50,
+      );
+      const [initial, old, recent] = items.filter((entry) => entry.kind === "eevee.router-message");
+      assert.ok(initial && old && recent);
       for (const users of requests) {
         const checkpoint = users.find((s) => s.includes("Summary without details."));
         assert.ok(checkpoint);
         assert.match(checkpoint, native ? /Current API requirement\./ : /Old draft text\./);
+        assert.ok(checkpoint.includes(`<assignment>\n[Router #${initial.id}]`));
+        assert.match(checkpoint, /Check Windows paths\.\n<\/assignment>/);
+        assert.equal(users.join("\n").split("Check Windows paths.").length, 2);
         assert.ok(
           checkpoint.includes(
-            "<directions>\n[Router]\nCheck Windows paths.\n\n[Router]\nOld direction.\n\n[Router]\nPreserve legacy flags.\n</directions>",
+            `<directions>\n[Router #${old.id}]\nOld direction.\n\n[Router #${recent.id}]\nPreserve legacy flags.\n</directions>`,
           ),
         );
         assert.doesNotMatch(checkpoint, /Continue now/);
@@ -379,5 +390,74 @@ test("finished Workers keep their original budget until compaction", async () =>
     });
   } finally {
     await f.close();
+  }
+});
+
+test("the original Assignment survives eviction by later Router directions", async (t) => {
+  let questions = 0;
+  const fixture = await openTestProject({
+    project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.startsWith("Stop working on the current task.")) return reply("Work paused.");
+      if (text.endsWith("More guidance?")) questions++;
+      if (text.endsWith("Finish now.")) return reply("Finished.");
+      if (getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) {
+        return reply([call("ask_router", { question: "More guidance?" })], {
+          stopReason: "toolUse",
+        });
+      }
+      return reply("Noted.");
+    }),
+  });
+  t.after(() => fixture.close());
+  const { project } = fixture;
+  const { id, workerId } = await startTicket(project, {
+    title: "Independent audit",
+    history: "own",
+    prompt: `Original grant: inspect only. ${"📚".repeat(5000)} End of grant.`,
+  });
+  for (let i = 1; i <= 5; i++) {
+    await waitFor(() => questions === i, `question ${i}`);
+    await project.root.waitForIdle(BACKGROUND_CONTEXT);
+    await routerSendTicket(
+      project,
+      id,
+      { kind: "send", workerId },
+      `${i === 5 ? "[Assignment]\n" : ""}Direction ${i}: ${"x".repeat(3500)}`,
+    );
+  }
+  await waitFor(() => questions === 6, "last question");
+  await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.equal(await compactTicketWorker(project, workerId), true);
+  await routerSendTicket(project, id, { kind: "send", workerId }, "Finish now.");
+  await waitFor(() => isProjectQuiet(project), "Worker report");
+  const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 100);
+  const sources = items.filter((entry) => entry.kind === "eevee.router-message");
+  const summary =
+    items
+      .find((entry) => CompactionEntry.is(entry))
+      ?.model?.map(messageText)
+      .join("") ?? "";
+  assert.match(summary, /Work paused\./);
+  assert.equal(summary.split("[Independent check:").length, 2);
+  assert.equal(summary.split("Original grant:").length, 2);
+  const assignment = summary.match(/<assignment>\n([\s\S]*?)\n<\/assignment>/)?.[1];
+  assert.ok(assignment);
+  assert.ok(assignment.includes(`[Router #${sources[0]?.id}]`));
+  assert.ok(
+    assignment.includes(`history(action="read", from=${sources[0]?.id}, to=${sources[0]?.id})`),
+  );
+  assert.match(assignment, /latest Router guidance takes precedence/);
+  assert.doesNotMatch(assignment, /Independent check|<ticket|End of grant|Direction/);
+  assert.ok(assignment.isWellFormed());
+  assert.match(assignment, /📚 …$/);
+  assert.equal(sources.length, 7);
+  assert.match(summary, /Earlier messages are omitted\./);
+  assert.doesNotMatch(summary, /Direction 1:/);
+  assert.doesNotMatch(summary, /Finish now/);
+  for (const [i, source] of sources.slice(0, 6).entries()) {
+    if (i >= 2) assert.ok(summary.includes(`[Router #${source.id}]\nDirection ${i}:`));
   }
 });

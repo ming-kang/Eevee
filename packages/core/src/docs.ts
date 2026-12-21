@@ -29,7 +29,11 @@ export type { QuestionId, QuestionItem, RouterQuestion } from "@eevee/protocol";
 
 export const NOTICE_ENTRY_KIND = "eevee.notice";
 export const DATE_ANCHOR_ENTRY_KIND = "eevee.date-anchor";
-export const ROUTER_MESSAGE_ENTRY_KIND = "eevee.router-message";
+export const RouterMessageEntry = defineEntry<{
+  from: "router";
+  assignmentStart?: number;
+}>("eevee.router-message");
+export const ROUTER_MESSAGE_ENTRY_KIND = RouterMessageEntry.kind;
 export const ROUTER_RETRY_ENTRY_KIND = "eevee.router-retry";
 export const RouterDispatchEntry = defineEntry<{
   callId: string;

@@ -17,7 +17,7 @@ import {
 } from "./docs.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
-import { formatTicketBrief, WorkerReply, workerBriefInTx } from "./ticket-ops.ts";
+import { WorkerReply, workerBriefInTx } from "./ticket-ops.ts";
 import { activeTickets, recordTicketActivity, recordTicketRevision } from "./ticket-store.ts";
 import { hasActiveRun, syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
@@ -246,7 +246,7 @@ export class RunScheduler extends DocumentPass {
       const initial = state.specVersionRead === undefined;
       const promptContext = initial
         ? formatWorkerInitialContext(
-            formatTicketBrief(await workerBriefInTx(tx, ticket, worker)),
+            (await workerBriefInTx(tx, ticket, worker)).text,
             worker.history,
           )
         : state.specVersionRead !== ticket.specVersion

@@ -253,7 +253,7 @@ test("Worker opening prompt separates Ticket from Assignment, marks independent 
   await waitFor(() => isProjectQuiet(p), "own finished");
   const summaryText = continuedMessages.find((msg) => msg.includes("Initial check paused")) ?? "";
   assert.match(summaryText, /Independent check:[\s\S]*Workspace files are still shared/);
-  assert.match(summaryText, /<directions>\n\[Router\]\nOwn check\.\n<\/directions>/);
+  assert.match(summaryText, /<assignment>\n\[Router #\d+\][^<]*Own check\.\n<\/assignment>/);
   assert.match(specNotice, /\(spec v1 -> v2\)/);
   assert.match(specNotice, /without a section/);
 });

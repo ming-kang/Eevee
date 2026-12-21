@@ -177,7 +177,11 @@ for (const native of [false, true]) {
     assert.match(resumed, /<ticket title="Small screen">\nKeep the list visible\./);
     assert.doesNotMatch(resumed, /Counterfeit/);
     assert.equal(resumed.split("<ticket ").length, 2);
-    assert.match(resumed, /<directions>\n\[Router\]\nOnly edit documentation\.\n<\/directions>/);
+    assert.match(
+      resumed,
+      /<assignment>\n\[Router #\d+\][^<]*Only edit documentation\.\n<\/assignment>/,
+    );
+    assert.doesNotMatch(resumed, /<directions>/);
     assert.match(resumed, /Changes need review\./);
     assert.doesNotMatch(resumed, /Incomplete handoff/);
     assert.match(resumed, /<modified-files>\nnotes\.md\n<\/modified-files>/);
@@ -196,6 +200,7 @@ for (const native of [false, true]) {
     const next = history.items.find((entry) => CompactionEntry.is(entry));
     const handoff = next?.model?.map(messageText).join("") ?? "";
     assert.match(handoff, /Follow-up handoff\./);
+    assert.equal(handoff.split("Only edit documentation.").length, 2);
     assert.doesNotMatch(handoff, /<modified-files>|notes\.md/);
   });
 }

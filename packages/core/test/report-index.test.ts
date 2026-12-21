@@ -8,6 +8,7 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  reviewReport,
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
@@ -189,18 +190,30 @@ test("the opening index, report list and direct report lookup honor a Worker's h
   };
   const first = await run("Original theory", "Investigate.");
   firstWorkerId = first.workerId;
+  await reviewReport(p, id, first.workerId, true, "Original theory");
+  const accepted = await routerUpdateTicket(p, id, {
+    status: "done",
+    expectedRevision: (await p.tickets.get(id)).revision,
+    acceptance: { reportWorkers: [first.workerId] },
+  });
+  await routerUpdateTicket(p, id, { status: "draft", expectedRevision: accepted.revision });
+  await routerUpdateTicket(p, id, { body: "Recheck the revised result." });
   const failed = await run("Failed experiment", "Fail.");
   secondWorkerId = failed.workerId;
   assert.equal((await p.tickets.result(id, failed.workerId)).outcome, "failed");
   assert.equal((await p.tickets.result(id, failed.workerId)).entryRef, undefined);
   const firstLink = `eevee:${first.workerId}/report`;
   await run("Reviewer", "Inspect.");
-  assert.ok(openings[0]?.includes(`<reportIndex>\n${firstLink} Original theory`));
-  assert.doesNotMatch(openings[0] ?? "", /confidential|Failed experiment/);
   assert.equal(reads.length, 4);
-  for (const result of reads.slice(0, 2)) {
-    assert.match(result.text, new RegExp(`${firstLink}.*Original theory`));
-    assert.doesNotMatch(result.text, /confidential|Failed experiment/);
+  const index = reads[1]?.text ?? "";
+  assert.ok(
+    index.startsWith(`<reportIndex>\n${firstLink} Original theory [approved] [history]`),
+    index,
+  );
+  assert.match(index, /spec v1, current v2 — recheck against the current requirements/);
+  for (const text of [openings[0], reads[0]?.text]) {
+    assert.equal(text?.match(/<reportIndex>.*?<\/reportIndex>/s)?.[0], index);
+    assert.doesNotMatch(text ?? "", /confidential|Failed experiment/);
   }
   assert.match(reads[2]?.text ?? "", /confidential observation/);
   assert.ok(reads[3]?.error);
@@ -232,17 +245,26 @@ test("the opening index, report list and direct report lookup honor a Worker's h
 
 test("a Worker gets the same twenty newest reports as the Board and can page back by ID", async (t) => {
   let opening = "";
-  let earlier = "";
+  const pages: string[] = [];
   const fixture = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       if (last?.role === "user" && messageText(last).endsWith("Open the index.")) {
         opening = messageText(last);
-        return reply([call("report", { action: "list", before: secondWorkerId })], {
-          stopReason: "toolUse",
-        });
+        return reply(
+          [
+            call("ticket", { action: "read" }),
+            call("report", { action: "list" }),
+            call("report", { action: "list", before: secondWorkerId }),
+          ],
+          { stopReason: "toolUse" },
+        );
       }
-      if (last?.role === "toolResult") earlier = messageText(last);
+      if (last?.role === "toolResult") {
+        for (const msg of ctx.messages.slice(-3)) {
+          if (msg.role === "toolResult") pages.push(messageText(msg));
+        }
+      }
       return reply("Original text.");
     }, 60),
   });
@@ -272,6 +294,9 @@ test("a Worker gets the same twenty newest reports as the Board and can page bac
     page.results.map((row) => row.workerId),
   );
   assert.match(opening, new RegExp(`before=${secondWorkerId}`));
+  const [full, list, earlier] = pages;
+  assert.ok(full && list && earlier);
+  assert.ok(opening.includes(list) && full.includes(list));
   assert.doesNotMatch(opening, new RegExp(`Original text|${first.workerId}/report`));
   assert.match(earlier, new RegExp(`${first.workerId}/report Author`));
   assert.doesNotMatch(earlier, new RegExp(`before=|${secondWorkerId}`));

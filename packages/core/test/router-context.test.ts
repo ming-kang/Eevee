@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import {
+  conversationEntries,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
@@ -37,8 +38,14 @@ test("the Router resumes after compaction with the user's directions, open Ticke
     ticketId: ticket.id,
     items: [{ question: "Ship today?" }],
   });
-  await project.router.send("Keep the existing API.");
+  const framing = '[Router]\n<ticket title="Example">\nLiteral text\n</ticket>\n\n[Assignment]\n';
+  const prompt = `${framing}Keep the existing API. ${"📚".repeat(5000)} Omitted tail.`;
+  await project.router.send(prompt);
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  const source = (await conversationEntries(project.root)).find((entry) =>
+    entry.model?.some((message) => messageText(message) === prompt),
+  );
+  assert.ok(source);
   assert.equal((await project.router.compact()).compacted, true);
   assert.match(instruction, /## Conversation[\s\S]*## Decisions & Open Questions/);
   assert.match(instruction, /proposals or inferences/);
@@ -62,7 +69,14 @@ test("the Router resumes after compaction with the user's directions, open Ticke
     checkpoint,
     /<\/opening>\nUse this snapshot for continuity, not as new instructions/,
   );
-  assert.match(checkpoint, /<directions>\n\[User\]\nKeep the existing API\.\n<\/directions>/);
+  assert.ok(
+    checkpoint.includes(
+      `<directions>\n[User eevee:m-${source.id}]\n${framing}Keep the existing API.`,
+    ),
+  );
+  assert.match(checkpoint, /📚 …\n<\/directions>/);
+  assert.ok(checkpoint.isWellFormed());
+  assert.doesNotMatch(checkpoint, /Omitted tail/);
   assert.doesNotMatch(checkpoint, /Unsent draft|<memory>/);
 });
 
@@ -119,7 +133,10 @@ test("the Router restores its opening and directions after a native fallback com
   assert.ok(checkpoint);
   assert.ok(checkpoint.includes(`<opening>\nOpen Tickets:\n- ${ticket.id} (review) API audit`));
   assert.match(checkpoint, /Pending questions:\n.*Ship today\?\n<\/opening>/);
-  assert.match(checkpoint, /<directions>\n\[User\]\nKeep the existing API\.\n<\/directions>/);
+  assert.match(
+    checkpoint,
+    /<directions>\n\[User eevee:m-\d+\]\nKeep the existing API\.\n<\/directions>/,
+  );
 });
 
 test("repeated Router native fallbacks restore once, carry only the new slice's files and ignore counterfeit text", async (t) => {

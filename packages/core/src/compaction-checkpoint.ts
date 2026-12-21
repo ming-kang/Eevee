@@ -9,8 +9,8 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { type CheckpointProvider, runningTasksNote } from "@eevee/agent";
-import { estimateTokens, parseFilePart, routerInputText } from "@eevee/protocol";
-import { ROUTER_MESSAGE_ENTRY_KIND } from "./docs.ts";
+import { estimateTokens, formatEeveeRef, parseFilePart, routerInputText } from "@eevee/protocol";
+import { RouterMessageEntry } from "./docs.ts";
 import { ROUTER_CONTINUITY_NOTE, routerOpening } from "./router-opening.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
 import { ticketForConversation } from "./ticket-store.ts";
@@ -33,35 +33,45 @@ What the user is waiting for, commitments and blockers. Distinguish Worker repor
 ## Continuation
 Where the conversation left off, including any unanswered request. Do not invent next steps or treat a discussion as authorization to act.`;
 
-function clip(text: string, maxTokens: number): string {
-  const tokens = estimateTokens(text);
-  if (tokens <= maxTokens) return text;
-  return `${text.slice(0, Math.floor((text.length * maxTokens) / tokens)).trimEnd()} …`;
+function clip(text: string): string {
+  if (estimateTokens(text) <= MAX_MESSAGE_TOKENS) return text;
+  let low = 0;
+  let high = text.length;
+  while (low + 1 < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (estimateTokens(text.slice(0, mid)) < MAX_MESSAGE_TOKENS) low = mid;
+    else high = mid;
+  }
+  const prefix = text.slice(0, low);
+  return `${(prefix.isWellFormed() ? prefix : prefix.slice(0, -1)).trimEnd()} …`;
 }
 
-function direction(entry: EntryRecord): string | undefined {
-  const router = entry.kind === ROUTER_MESSAGE_ENTRY_KIND;
-  if (!router && !UserEntry.is(entry)) return undefined;
+function inputText(entry: EntryRecord): string | undefined {
   const message = entry.model?.[0];
   if (message?.role !== "user") return undefined;
-  const raw =
-    typeof message.content === "string"
-      ? message.content
-      : message.content
-          .flatMap((part) => (part.type === "text" && !parseFilePart(part.text) ? [part.text] : []))
-          .join("\n");
-  const text = routerInputText(raw);
-  if (!text) return undefined;
-  return `[${router ? "Router" : "User"}]\n${clip(text, MAX_MESSAGE_TOKENS)}`;
+  return typeof message.content === "string"
+    ? message.content
+    : message.content
+        .flatMap((part) => (part.type === "text" && !parseFilePart(part.text) ? [part.text] : []))
+        .join("\n");
 }
 
-async function directions(
-  api: HookApi,
-  firstKept: EntryId,
-  context: Context,
-): Promise<string | undefined> {
+function originalAssignment(entry: EntryRecord, start: number): string | undefined {
+  const original = inputText(entry)?.slice(start).trim();
+  if (!original) return undefined;
+  return `<assignment>
+[Router #${entry.id}] Historical grant; latest Router guidance takes precedence.
+Original: history(action="read", from=${entry.id}, to=${entry.id})
+${clip(original)}
+</assignment>`;
+}
+
+async function directions(api: HookApi, firstKept: EntryId, context: Context) {
+  const root = api.conversationId === ROOT_CONVERSATION_ID;
+  let assignment: string | undefined;
   const kept: string[] = [];
-  let budget = MAX_BLOCK_TOKENS;
+  const omission = "Earlier messages are omitted.";
+  let budget = MAX_BLOCK_TOKENS - estimateTokens(`<directions>\n${omission}\n</directions>`);
   let omitted = false;
   let cursor: Cursor | undefined;
   scan: do {
@@ -74,21 +84,32 @@ async function directions(
     for (const entry of page.items) {
       if (ResetEntry.is(entry)) break scan;
       if (entry.id === firstKept) continue;
-      const text = direction(entry);
-      if (text === undefined) continue;
-      const tokens = estimateTokens(text);
+      const router = RouterMessageEntry.is(entry);
+      if (router && entry.data?.assignmentStart !== undefined) {
+        assignment = originalAssignment(entry, entry.data.assignmentStart);
+        break scan;
+      }
+      if (omitted || (!router && !UserEntry.is(entry))) continue;
+      const raw = inputText(entry);
+      if (!raw) continue;
+      const body = router ? routerInputText(raw) : raw.trim();
+      if (!body) continue;
+      const source = root ? formatEeveeRef({ kind: "message", entryId: entry.id }) : `#${entry.id}`;
+      const text = `[${router ? "Router" : "User"} ${source}]\n${clip(body)}`;
+      const tokens = estimateTokens(`${text}\n\n`);
       if (tokens > budget) {
         omitted = true;
-        break scan;
+        if (root) break scan;
+        continue;
       }
       budget -= tokens;
       kept.unshift(text);
     }
     cursor = page.next;
   } while (cursor !== undefined);
-  if (kept.length === 0) return undefined;
-  const note = omitted ? ["Earlier messages are omitted."] : [];
-  return ["<directions>", ...note, kept.join("\n\n"), "</directions>"].join("\n");
+  if (kept.length === 0) return [assignment];
+  const note = omitted ? [omission] : [];
+  return [assignment, ["<directions>", ...note, kept.join("\n\n"), "</directions>"].join("\n")];
 }
 
 async function ticket(api: HookApi, context: Context): Promise<string | undefined> {
@@ -117,7 +138,7 @@ export const compactionCheckpoint: CheckpointProvider = async ({ firstKept }, ap
     const [opening, recentDirections] = await Promise.all([routerOpening(api, context), recent]);
     return {
       outline: ROUTER_HANDOFF,
-      blocks: [`${opening}\n${ROUTER_CONTINUITY_NOTE}`, recentDirections].filter(
+      blocks: [`${opening}\n${ROUTER_CONTINUITY_NOTE}`, ...recentDirections].filter(
         (block) => block !== undefined,
       ),
     };
@@ -127,5 +148,5 @@ export const compactionCheckpoint: CheckpointProvider = async ({ firstKept }, ap
     recent,
     backgroundTasks(api, context),
   ]);
-  return { blocks: [brief, messages, tasks].filter((block) => block !== undefined) };
+  return { blocks: [brief, ...messages, tasks].filter((block) => block !== undefined) };
 };

@@ -68,14 +68,12 @@ const escapeAttribute = (text: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
-export async function workerBriefInTx(
-  tx: Tx,
-  ticket: StoredTicket,
-  worker: StoredWorker,
-): Promise<TicketContent> {
+export async function workerBriefInTx(tx: Tx, ticket: StoredTicket, worker: StoredWorker) {
+  const reportIndex = await reportIndexInTx(tx, ticket, worker);
+  const content = ticketContent(ticket, worker);
   return {
-    ...ticketContent(ticket, worker),
-    reportIndex: await reportIndexInTx(tx, ticket, worker),
+    ticket: { ...content, reportIndex },
+    text: formatTicketBrief(content, formatReportIndex(reportIndex, ticket)),
   };
 }
 
@@ -167,16 +165,16 @@ export function reportReviewLabel(accepted?: boolean): string {
 
 export function formatReportIndex(
   { results, more }: TicketResultsResponse,
-  ticket?: Pick<Ticket, "specVersion" | "closedThrough" | "status">,
+  ticket: Pick<Ticket, "specVersion" | "closedThrough" | "status">,
 ): string {
   const last = results.at(-1);
   if (!last) return "";
-  const priorWork = ticket && !isClosedTicket(ticket) ? (ticket.closedThrough ?? 0) : 0;
+  const priorWork = !isClosedTicket(ticket) ? (ticket.closedThrough ?? 0) : 0;
   const lines = results.map((row) => {
     const label = row.description ?? row.workerTitle ?? `Worker ${row.workerId}`;
     const status = row.outcome === "blocked" ? " [blocked]" : "";
     const spec =
-      ticket && row.specVersion !== undefined && ticket.specVersion !== row.specVersion
+      row.specVersion !== undefined && ticket.specVersion !== row.specVersion
         ? ` · ${reportSpecLabel(row.specVersion, ticket.specVersion)}`
         : "";
     const history = row.dispatchNo <= priorWork ? " [history]" : "";
@@ -187,7 +185,7 @@ export function formatReportIndex(
   return ["<reportIndex>", ...lines, "</reportIndex>"].join("\n");
 }
 
-export function formatTicketBody({ body, todos, progress, reportIndex }: TicketContent): string {
+export function formatTicketBody({ body, todos, progress }: TicketContent): string {
   const parts = [body.trim()];
   if (todos.length > 0) {
     parts.push(
@@ -198,14 +196,13 @@ export function formatTicketBody({ body, todos, progress, reportIndex }: TicketC
     );
   }
   if (progress) parts.push(`Progress: ${progress}`);
-  if (reportIndex) parts.push(formatReportIndex(reportIndex));
   return parts.filter(Boolean).join("\n\n");
 }
 
-export function formatTicketBrief(ticket: TicketContent): string {
+export function formatTicketBrief(ticket: TicketContent, reportIndex = ""): string {
   return [
     `<ticket title="${escapeAttribute(ticket.title)}">`,
-    formatTicketBody(ticket),
+    [formatTicketBody(ticket), reportIndex].filter(Boolean).join("\n\n"),
     "</ticket>",
   ]
     .filter(Boolean)
@@ -317,7 +314,7 @@ export async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
   return owner;
 }
 
-export function workerReadTicket(api: ToolExecutionApi, context: Context): Promise<TicketContent> {
+export function workerReadTicket(api: ToolExecutionApi, context: Context) {
   return api.commit(async (tx) => {
     const { ticket, worker } = await requireWorkerTicketInTx(tx, api.conversationId);
     const run = await tx.doc(WorkerRunDoc, api.conversationId);

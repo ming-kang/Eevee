@@ -23,7 +23,6 @@ import {
   WORKER_PREAMBLE,
 } from "../roles.ts";
 import {
-  formatTicketBrief,
   WorkerReply,
   type WorkerTicketUpdate,
   workerReadTicket,
@@ -73,8 +72,8 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
             if (text !== undefined || value !== undefined)
               return toolErrorResult("Read with an optional section only.");
             if (section !== undefined) return await readTicketSection(section, api, context);
-            const ticket = await workerReadTicket(api, context);
-            return toolResult(formatTicketBrief(ticket), { ticket });
+            const brief = await workerReadTicket(api, context);
+            return toolResult(brief.text, { ticket: brief.ticket });
           }
           if (section !== undefined) return toolErrorResult("Choose a section only when reading.");
           let change: WorkerTicketUpdate;
