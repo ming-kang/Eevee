@@ -140,7 +140,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "references",
       "model-profiles",
       "shared-instructions",
-      "today",
       "mcp_servers",
     ]);
     assert.match(
@@ -149,8 +148,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     );
     assert.match(routerBaseline.sections?.references ?? "", /eevee:file\//);
     assert.equal(routerBaseline.sections?.references?.includes("?workspace="), false);
-    assert.ok(routerBaseline.sections?.tools?.includes("- today:"));
-    assert.equal(routerBaseline.sections?.tools?.includes("- note:"), false);
+    assert.ok(routerBaseline.sections?.tools?.includes("- notes:"));
+    assert.equal(routerBaseline.sections?.tools?.includes("- today:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- worker:"));
     assert.match(routerBaseline.sections?.["model-profiles"] ?? "", /`profile`.*`worker start`/);

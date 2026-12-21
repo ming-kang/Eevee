@@ -1,4 +1,4 @@
-import type { Ticket, TodayPage } from "@eevee/protocol";
+import type { Ticket } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 
 export type Revision = { readonly revision: number; readonly updatedAt: number };
@@ -11,7 +11,7 @@ export function assertExpectedRevision(
   label: string,
   currentRevision: number,
   expectedRevision: number | undefined,
-  snapshot: () => Ticket | TodayPage,
+  snapshot: () => Ticket | { revision: number },
 ): void {
   if (expectedRevision === undefined || expectedRevision === currentRevision) return;
   throw new ProjectError(

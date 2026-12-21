@@ -1,5 +1,5 @@
-import type { ProjectId, TodaySummary, WorkspaceFile } from "@eevee/protocol";
-import { CalendarDays, File, FileText, Search } from "lucide-react";
+import type { NoteId, ProjectId, WorkspaceFile } from "@eevee/protocol";
+import { File, FileText, NotebookPen, Search } from "lucide-react";
 import {
   type KeyboardEvent,
   useCallback,
@@ -10,7 +10,12 @@ import {
   useState,
 } from "react";
 import { api, useQuery } from "./api.ts";
-import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
+import {
+  filterCommands,
+  filterQuickOpen,
+  type QuickOpenCandidate,
+  type QuickOpenNote,
+} from "./command-palette.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { type Command, shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
@@ -124,25 +129,19 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
   );
 }
 
-type QuickOpenEntry = QuickOpenCandidate &
-  (
-    | { kind: "file"; id: string; file: WorkspaceFile; detail?: string }
-    | { kind: "today"; id: string; date: string }
-  );
+type QuickOpenFile = QuickOpenCandidate & { id: string; file: WorkspaceFile; detail?: string };
 
 export function QuickOpen({
   projectId,
-  today,
   openFiles = [],
   openFile,
-  openToday,
+  openNote,
   close,
 }: {
   projectId: ProjectId;
-  today: readonly TodaySummary[];
   openFiles?: readonly WorkspaceFile[];
   openFile: (file: WorkspaceFile) => void;
-  openToday: (date: string) => void;
+  openNote: (id: NoteId) => void;
   close: () => void;
 }) {
   const { t } = useI18n();
@@ -178,20 +177,25 @@ export function QuickOpen({
     },
     [projectId, settledQuery],
   );
-  const { data: files, error } = useQuery(loadFiles, 0, true, {
+  const settled = query.trim() === settledQuery;
+  const fileSearch = useQuery(loadFiles, 0, settled, {
     cacheKey: `quick-open:${projectId}:${settledQuery}`,
     staleTimeMs: 10_000,
   });
+  const loadNotes = useCallback(
+    (signal: AbortSignal) => api.searchNotes(projectId, { query: settledQuery, signal }),
+    [projectId, settledQuery],
+  );
+  const searchNotes = settled && !!settledQuery;
+  const noteSearch = useQuery(loadNotes, 0, searchNotes);
+  const files = settled ? fileSearch.data : undefined;
+  const matches = searchNotes ? noteSearch.data?.matches : undefined;
+  const error = settled && (fileSearch.error || (searchNotes && noteSearch.error));
+  const loading = !files || (searchNotes && !matches);
 
-  const items = useMemo<QuickOpenEntry[]>(() => {
-    const todayEntries: QuickOpenEntry[] = today.map((page) => ({
-      kind: "today",
-      id: `today:${page.date}`,
-      name: page.date,
-      date: page.date,
-    }));
+  const items = useMemo(() => {
     const seen = new Set<string>();
-    const fileEntries: QuickOpenEntry[] = [];
+    const fileEntries: QuickOpenFile[] = [];
     for (const file of [...openFiles, ...(files ?? [])]) {
       const id = `file:${file.workspace}:${file.path}`;
       if (seen.has(id)) continue;
@@ -205,8 +209,8 @@ export function QuickOpen({
         file,
       });
     }
-    return filterQuickOpen([...fileEntries, ...todayEntries], query);
-  }, [files, openFiles, today, query]);
+    return filterQuickOpen(fileEntries, query, matches);
+  }, [files, openFiles, matches, query]);
 
   const selected = items.length ? Math.min(index, items.length - 1) : -1;
 
@@ -217,10 +221,10 @@ export function QuickOpen({
     activeRow.current?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
-  function choose(item: QuickOpenEntry | undefined) {
+  function choose(item: QuickOpenFile | QuickOpenNote | undefined) {
     if (!item) return;
     close();
-    if (item.kind === "today") openToday(item.date);
+    if (item.kind === "note") openNote(item.id);
     else openFile(item.file);
   }
 
@@ -252,8 +256,8 @@ export function QuickOpen({
           aria-expanded="true"
           aria-controls={listId}
           aria-activedescendant={selected >= 0 ? `${listId}-${selected}` : undefined}
-          aria-label={t("Quick open file or Today page")}
-          placeholder={t("Search files and Today pages…")}
+          aria-label={t("Quick open file or note")}
+          placeholder={t("Search files and notes…")}
           autoComplete="off"
           value={query}
           onChange={(event) => {
@@ -266,9 +270,7 @@ export function QuickOpen({
       <div className="palette-results" role="listbox" id={listId} aria-label={t("Quick open")}>
         {error && <p className="empty">{error}</p>}
         {!error && !items.length && (
-          <p className="empty">
-            {files === undefined ? t("Loading…") : t("No matching files or Today pages.")}
-          </p>
+          <p className="empty">{loading ? t("Loading…") : t("No matching files or notes.")}</p>
         )}
         {items.map((item, row) => (
           <button
@@ -283,8 +285,8 @@ export function QuickOpen({
             onMouseMove={() => setIndex(row)}
             onClick={() => choose(item)}
           >
-            {item.kind === "today" ? (
-              <CalendarDays aria-hidden="true" />
+            {item.kind === "note" ? (
+              <NotebookPen aria-hidden="true" />
             ) : previewKind(item.file.mimeType) === "download" ? (
               <File aria-hidden="true" />
             ) : (
@@ -296,7 +298,7 @@ export function QuickOpen({
                 {item.detail}
               </span>
             )}
-            <span className="palette-badge">{item.kind === "today" ? t("Today") : t("File")}</span>
+            <span className="palette-badge">{item.kind === "note" ? t("Notes") : t("File")}</span>
           </button>
         ))}
       </div>
@@ -313,9 +315,9 @@ const shortcutGroups: ReadonlyArray<{
     title: "Navigate",
     rows: [
       ["Mod+Shift+P / Mod+K", "Open command palette"],
-      ["Mod+P", "Quick open file or Today page"],
+      ["Mod+P", "Quick open file or note"],
       ["Alt+1", "Open Router"],
-      ["Alt+3", "Open Today"],
+      ["Alt+3", "Open Notes"],
       ["Mod+,", "Open settings"],
       ["Mod+Shift+,", "Open project settings"],
       ["?", "Keyboard shortcuts"],

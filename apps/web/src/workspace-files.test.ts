@@ -122,14 +122,13 @@ test("closing tabs falls back to next/previous/Files; pruning and parsing normal
   for (const raw of [null, "{", "[]"]) assert.deepEqual(parseDocumentTabs(raw), empty);
 });
 
-test("restoring a workbench drops legacy Today tabs without disturbing file tabs", () => {
-  const note = { kind: "today", date: "2026-12-11" };
-  const tabs = [note, file, file, null, { kind: "today", date: "bad" }];
+test("restoring a workbench drops duplicate and invalid tabs without disturbing file tabs", () => {
+  const tabs = [file, file, null, { kind: "unknown" }];
   assert.deepEqual(parseDocumentTabs(JSON.stringify({ tabs, active: documentTabId(file) })), {
     tabs: [file],
     active: documentTabId(file),
   });
-  assert.deepEqual(parseDocumentTabs(JSON.stringify({ tabs, active: "today:2026-12-11" })), {
+  assert.deepEqual(parseDocumentTabs(JSON.stringify({ tabs, active: "missing" })), {
     tabs: [file],
     active: null,
   });

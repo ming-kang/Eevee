@@ -294,7 +294,7 @@ const emptyState: ProjectState = {
     totalQuestions: 0,
     failedTickets: 0,
   },
-  today: [],
+  notesRevision: 0,
   tickets: [],
   questions: [],
 };
@@ -318,18 +318,19 @@ test("commit patches replace authoritative summaries without interpreting timeli
     tickets: [row],
     removedTicketIds: [],
     questions: [],
-    today: [],
     timelines: [row.id],
     results: [],
     routerTasks: false,
   };
-  const next = applyProjectChange(emptyState, change);
+  const next = applyProjectChange(emptyState, { ...change, notesRevision: 1 });
+  assert.equal(next.notesRevision, 1);
   assert.deepEqual(next.tickets, [row]);
   const replacement = summarizeTicket(ticket({ activeTasks: 0, workers: [] }));
   const update = { ...change, previousSeq: 1, seq: 2, tickets: [replacement] };
   assert.throws(() => applyProjectChange(emptyState, update));
   assert.throws(() => applyProjectChange(next, change));
   const updated = applyProjectChange(next, update);
+  assert.equal(updated.notesRevision, 1);
   assert.deepEqual(updated.tickets, [replacement]);
   assert.equal(next.tickets[0]?.activeTasks, 4);
   const deleted = applyProjectChange(updated, {

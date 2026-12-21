@@ -1,4 +1,4 @@
-import { MAX_SERIAL, type QuoteAnchor, WorkerId } from "@eevee/protocol";
+import { MAX_SERIAL, NoteId, type QuoteAnchor, WorkerId } from "@eevee/protocol";
 
 export {
   type Annotation,
@@ -33,15 +33,13 @@ export function quoteAnchorLabel(anchor: QuoteAnchor) {
   if (anchor.kind === "delivery")
     return `${anchor.ticketId} · #${anchor.revision}${anchor.item ? ` · ${anchor.item}` : ""}`;
   if (anchor.kind === "report") return `${anchor.ticketId} · ${anchor.workerId}/report`;
-  if (anchor.kind === "today") return `Today · ${anchor.date}`;
+  if (anchor.kind === "note") return anchor.id;
   if (anchor.kind === "message") {
     if (!anchor.ticketId) return `Router · ${anchor.key}`;
     const worker =
       anchor.conversationId <= MAX_SERIAL ? WorkerId.from(anchor.conversationId) : anchor.ticketId;
     return `${worker} · ${anchor.key}`;
   }
-  if (anchor.kind === "note")
-    return `@note-${anchor.id.replace(/^note-/, "")}${anchor.title ? ` · ${anchor.title}` : ""}`;
   const revision = anchor.revision ? ` (${anchor.revision})` : "";
   if (anchor.start === undefined) return anchor.path + revision;
   const end = anchor.end !== undefined && anchor.end > anchor.start ? `-${anchor.end}` : "";
@@ -49,7 +47,6 @@ export function quoteAnchorLabel(anchor: QuoteAnchor) {
 }
 
 const ANCHOR_LINE = /^`([^`\n]+)`$/;
-const NOTE_ANCHOR = /^@note-(\S+?)(?:\s+·\s+(.*))?$/;
 const FILE_ANCHOR = /^(\S(?:.*\S)?)(?::(\d+)(?:-(\d+))?)$/;
 const FILE_LIKE = /[\\/]|\.[\p{L}\p{N}]+$/u;
 
@@ -60,11 +57,8 @@ export function parseQuoteAnchor(quote: string): { anchor?: QuoteAnchor; excerpt
   const excerpt = newline < 0 ? "" : normalized.slice(newline + 1).trim();
   const label = ANCHOR_LINE.exec(first)?.[1]?.trim();
   if (!label) return { excerpt: quote };
-  const note = NOTE_ANCHOR.exec(label);
-  if (note?.[1]) {
-    const title = note[2]?.trim();
-    return { anchor: { kind: "note", id: note[1], ...(title ? { title } : {}) }, excerpt };
-  }
+  if (NoteId.is(label)) return { anchor: { kind: "note", id: label }, excerpt };
+  if (/^eevee:/i.test(label)) return { excerpt: quote };
   const historical = label.endsWith(" (HEAD)");
   const source = historical ? label.slice(0, -" (HEAD)".length) : label;
   const ranged = FILE_ANCHOR.exec(source);

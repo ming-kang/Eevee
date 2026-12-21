@@ -22,6 +22,8 @@ import {
   TicketId,
 } from "@eevee/protocol";
 import {
+  NotesIndexDoc,
+  type NotesIndexState,
   ProjectIndexDoc,
   type ProjectIndexState,
   RouterQuestionDoc,
@@ -29,8 +31,6 @@ import {
   TicketDoc,
   TicketIndexDoc,
   type TicketIndexState,
-  TodayDoc,
-  type TodayPageState,
   WorkQueueDoc,
 } from "./docs.ts";
 import { EventsDoc } from "./events.ts";
@@ -43,7 +43,6 @@ import {
 } from "./project-history.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import { TicketResultsDoc } from "./ticket-results.ts";
-import { summarizeTodayPage } from "./today-ops.ts";
 import { readRouterSummary, routerSummary } from "./views.ts";
 
 export type ProjectEventListener = {
@@ -80,7 +79,6 @@ export class ProjectEventFeed {
   readonly #options: FeedOptions;
   #state: ProjectState;
   #ticketIds: readonly TicketId[];
-  #dayCount: number;
   #pendingReplyAt = 0;
 
   private constructor(
@@ -90,8 +88,7 @@ export class ProjectEventFeed {
     options: FeedOptions,
   ) {
     this.#ticketIds = rows.ids;
-    this.#dayCount = rows.dayCount;
-    this.#state = boundProjectView(initial, this.#ticketIds, this.#dayCount);
+    this.#state = boundProjectView(initial, this.#ticketIds);
     this.#options = options;
     const context = options.context ?? BACKGROUND_CONTEXT;
     this.#replyPass = durablePass(async () => {
@@ -115,7 +112,14 @@ export class ProjectEventFeed {
     ]);
     return new ProjectEventFeed(
       harness,
-      { projectId, seq: 0, router, counts: rows.counts, ...rows.page },
+      {
+        projectId,
+        seq: 0,
+        router,
+        counts: rows.counts,
+        notesRevision: rows.notesRevision,
+        ...rows.page,
+      },
       rows,
       options,
     );
@@ -153,7 +157,6 @@ export class ProjectEventFeed {
       tickets: [],
       removedTicketIds: [],
       questions: [],
-      today: [],
       timelines: [],
       results: [],
       routerTasks: false,
@@ -191,7 +194,6 @@ export class ProjectEventFeed {
         counts.failedTickets = board.failedCount;
       } else if (kind === ProjectIndexDoc.definition.kind) {
         const index = change.value as ProjectIndexState;
-        this.#dayCount = index.todayDays.length;
         counts.pendingQuestions = index.pendingQuestionIds.length;
         if (Number.isSafeInteger(index.lastQuestion) && index.lastQuestion >= 0)
           counts.totalQuestions = index.lastQuestion;
@@ -199,8 +201,8 @@ export class ProjectEventFeed {
         counts.runningTickets = (change.value as { ticketIds: TicketId[] }).ticketIds.length;
       } else if (kind === RouterQuestionDoc.definition.kind) {
         patch.questions.push(questionRow(change.value as RouterQuestion));
-      } else if (kind === TodayDoc.definition.kind && key) {
-        patch.today.push(summarizeTodayPage({ date: key, ...(change.value as TodayPageState) }));
+      } else if (kind === NotesIndexDoc.definition.kind) {
+        patch.notesRevision = (change.value as NotesIndexState).revision;
       } else if (kind === TicketResultsDoc.definition.kind && key && TicketId.is(key)) {
         patch.results.push(key);
       } else if (kind === EventsDoc.definition.kind && key) {
@@ -232,7 +234,7 @@ export class ProjectEventFeed {
       !patch.routerTasks &&
       !patch.tickets.length &&
       !patch.removedTicketIds.length &&
-      !patch.today.length &&
+      patch.notesRevision === undefined &&
       !patch.questions.length &&
       !patch.timelines.length &&
       !patch.results.length
@@ -240,11 +242,8 @@ export class ProjectEventFeed {
       return;
     const updated = applyProjectChange(this.#state, patch);
     const state =
-      patch.tickets.length ||
-      patch.removedTicketIds.length ||
-      patch.questions.length ||
-      patch.today.length
-        ? boundProjectView(updated, this.#ticketIds, this.#dayCount)
+      patch.tickets.length || patch.removedTicketIds.length || patch.questions.length
+        ? boundProjectView(updated, this.#ticketIds)
         : updated;
     this.#state = state;
     for (const listener of this.#listeners) {

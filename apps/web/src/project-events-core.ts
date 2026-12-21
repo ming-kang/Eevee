@@ -250,10 +250,8 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       return t("Router finished");
     case "router.notified":
       return t("Router notified");
-    case "today.changed":
-      return t("Today {date} updated", { date: event.data.date });
     case "ticket.mentioned":
-      return t("Mentioned in Today {date}", { date: event.data.date });
+      return t("Mentioned in note {id}", { id: event.data.noteId });
   }
 }
 
@@ -421,11 +419,9 @@ export function mergeProjectHistoryPage(
     (t) => t.id,
   );
   const questions = appendMissing(state.questions, page.questions, (q) => q.id);
-  const today = appendMissing(state.today, page.today, (d) => d.date);
-  if (today !== state.today) today.sort((a, b) => b.date.localeCompare(a.date));
   return {
     ...current,
-    state: { ...state, tickets, questions, today, ...(Object.keys(history).length && { history }) },
+    state: { ...state, tickets, questions, ...(Object.keys(history).length && { history }) },
   };
 }
 

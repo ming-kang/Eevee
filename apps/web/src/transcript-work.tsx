@@ -1,4 +1,13 @@
-import { Check, ChevronRight, Copy, OctagonAlert, Reply, RotateCcw, Wrench } from "lucide-react";
+import {
+  Check,
+  ChevronRight,
+  Copy,
+  NotebookPen,
+  OctagonAlert,
+  Reply,
+  RotateCcw,
+  Wrench,
+} from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -54,11 +63,13 @@ function formatAssistantMeta(
 export const MessageActions = memo(function MessageActions({
   text,
   quote,
+  collect,
   retry,
   time,
 }: {
   text: string;
   quote?: (text: string) => void;
+  collect?: (text: string) => void;
   retry?: { run: () => void; busy: boolean };
   time?: string;
 }) {
@@ -86,6 +97,17 @@ export const MessageActions = memo(function MessageActions({
           onClick={() => void copy(text)}
         >
           {feedback === "Copied" ? <Check /> : <Copy />}
+        </button>
+      )}
+      {collect && text.trim() && (
+        <button
+          className="footer-icon-action"
+          type="button"
+          title={t("Add to Notes")}
+          aria-label={t("Add to Notes")}
+          onClick={() => collect(text)}
+        >
+          <NotebookPen />
         </button>
       )}
       {retry && (

@@ -100,10 +100,6 @@ export function applyProjectChange(state: ProjectState, change: ProjectChange): 
     router: change.router ?? state.router,
     tickets: mergeRows(state.tickets, change.tickets, (t) => t.id, change.removedTicketIds),
     questions: mergeRows(state.questions, change.questions, (q) => q.id),
-    today: change.today.length
-      ? mergeRows(state.today, change.today, (page) => page.date).sort((a, b) =>
-          b.date.localeCompare(a.date),
-        )
-      : state.today,
+    notesRevision: change.notesRevision ?? state.notesRevision,
   };
 }

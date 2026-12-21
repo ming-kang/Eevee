@@ -1,4 +1,5 @@
 import { createScopedMcpClient, type ScopedMcpClient } from "./client/mcp.ts";
+import { createNotesClient } from "./client/notes.ts";
 import { createProjectsClient } from "./client/projects.ts";
 import { createProvidersClient } from "./client/providers.ts";
 import { createQuestionClient } from "./client/question.ts";
@@ -7,7 +8,6 @@ import { createSettingsClient } from "./client/settings.ts";
 import { createScopedSkillsClient } from "./client/skills.ts";
 import { createTasksClient } from "./client/tasks.ts";
 import { createTicketsClient } from "./client/tickets.ts";
-import { createTodayClient } from "./client/today.ts";
 import { type EeveeClientOptions, HttpTransport } from "./client/transport.ts";
 import type { ProjectId } from "./ids.ts";
 import {
@@ -43,7 +43,7 @@ export function createEeveeClient(options: EeveeClientOptions) {
     ...createSettingsClient(transport),
     ...createProjectsClient(transport),
     ...createRouterClient(transport),
-    ...createTodayClient(transport),
+    ...createNotesClient(transport),
     ...createTicketsClient(transport),
     ...createTasksClient(transport),
     ...createQuestionClient(transport),

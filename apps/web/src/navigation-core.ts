@@ -1,6 +1,6 @@
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
-import type { TodayRequest } from "./today-view.tsx";
+import type { NotesRequest } from "./notes-view.tsx";
 
 type Surface = "sidebar" | "center" | "inspector";
 export type InspectorTab = "document" | "board";
@@ -11,7 +11,7 @@ export type Place = {
   readonly surface: Surface;
   readonly tab: InspectorTab;
   readonly fileFocus?: FileFocus;
-  readonly today?: TodayRequest | null;
+  readonly notes?: NotesRequest | null;
 };
 
 export type ReadingEntry<Frame> = {

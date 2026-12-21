@@ -1,3 +1,6 @@
+import type { NoteId, NotePreview } from "@eevee/protocol";
+import { noteTitle } from "./note-tree.ts";
+
 type SearchableCommand = {
   label: string;
   group: string;
@@ -5,7 +8,7 @@ type SearchableCommand = {
 };
 
 export type QuickOpenCandidate = {
-  kind: "file" | "today";
+  kind: "file";
   name: string;
   path?: string;
 };
@@ -50,12 +53,23 @@ function tokenRank(name: string, path: string, word: string): number | undefined
   return undefined;
 }
 
+export type QuickOpenNote = { kind: "note"; id: NoteId; name: string };
+
 export function filterQuickOpen<T extends QuickOpenCandidate>(
-  items: readonly T[],
+  files: readonly T[],
   query: string,
-): T[] {
+  matches: readonly NotePreview[] = [],
+): (T | QuickOpenNote)[] {
+  if (!query.trim()) return [...files];
+  const notes = matches.map<QuickOpenNote>(({ id, preview }) => {
+    const firstLine = noteTitle(preview);
+    return { kind: "note", id, name: firstLine ? `${id} · ${firstLine}` : id };
+  });
+  return [...filterFiles(files, query), ...notes];
+}
+
+function filterFiles<T extends QuickOpenCandidate>(items: readonly T[], query: string): T[] {
   const words = query.toLowerCase().trim().replaceAll("\\", "/").split(/\s+/).filter(Boolean);
-  if (!words.length) return [...items];
 
   const ranked: Array<{ item: T; score: number; key: string }> = [];
   for (const item of items) {

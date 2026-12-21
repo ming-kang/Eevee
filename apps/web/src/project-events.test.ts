@@ -87,7 +87,7 @@ const base: ProjectState = {
     totalQuestions: 0,
     failedTickets: 0,
   },
-  today: [],
+  notesRevision: 0,
   tickets: [baseTicket],
   questions: [],
 };
@@ -101,7 +101,6 @@ const emptyChange = (
   seq,
   tickets: [],
   removedTicketIds: [],
-  today: [],
   questions: [],
   timelines: [],
   results: [],
@@ -191,6 +190,11 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
   });
 });
 
+test("ticket mention events identify the note without a date", () => {
+  const mention = event(1, { type: "ticket.mentioned", ticketId: TICKET, data: { noteId: "n-7" } });
+  assert.equal(describeEvent(mention, en), "Mentioned in note n-7");
+});
+
 test("ticket mentions refresh on Router summary updates and snapshots only on the newest page", () => {
   for (const signal of [
     { type: "change", change: emptyChange(4, 5, { router: { activity: "running" } }) },
@@ -212,7 +216,7 @@ test("non-Router project changes do not invalidate ticket mentions", () => {
     emptyChange(4, 5, { timelines: [TICKET], results: [TICKET] }),
     emptyChange(4, 5, { routerTasks: true }),
     emptyChange(4, 5, {
-      today: [{ date: "2026-01-01", revision: 2, nodeCount: 1, openTodos: 0, updatedAt: 5 }],
+      notesRevision: 2,
     }),
   ]) {
     assert.equal(ticketMentionsStale({ type: "change", change }), false);
@@ -772,22 +776,22 @@ test("project history merging never overwrites live patches, never resurrects de
   const initialSnapshot: ProjectState = {
     ...base,
     seq: 10,
-    today: [{ date: "2026-04-10", revision: 3, nodeCount: 2, openTodos: 1, updatedAt: 100 }],
-    history: { tickets: 200, questions: 300, today: "2026-04-10" },
+    notesRevision: 3,
+    history: { tickets: 200, questions: 300 },
   };
   let model = foldProjectHistoryFrame(EMPTY_PROJECT_HISTORY_STATE, {
     type: "snapshot",
     seq: 10,
     state: initialSnapshot,
   }).current;
-  assert.deepEqual(model.state?.history, { tickets: 200, questions: 300, today: "2026-04-10" });
+  assert.deepEqual(model.state?.history, { tickets: 200, questions: 300 });
 
   model = foldProjectHistoryFrame(model, {
     type: "change",
     change: emptyChange(10, 11, {
       tickets: [{ ...baseTicket, title: "Live updated login", revision: 5 }],
       removedTicketIds: [deletedId],
-      today: [{ date: "2026-04-09", revision: 4, nodeCount: 5, openTodos: 2, updatedAt: 200 }],
+      notesRevision: 4,
     }),
   }).current;
 
@@ -798,7 +802,6 @@ test("project history merging never overwrites live patches, never resurrects de
       oldTicket,
     ],
     questions: [],
-    today: [],
     history: { tickets: 150 },
   };
   model = mergeProjectHistoryPage(model, { tickets: 200 }, ticketPage);
@@ -809,7 +812,7 @@ test("project history merging never overwrites live patches, never resurrects de
       [OTHER_TICKET, "Old ticket v1"],
     ],
   );
-  assert.deepEqual(model.state?.history, { tickets: 150, questions: 300, today: "2026-04-10" });
+  assert.deepEqual(model.state?.history, { tickets: 150, questions: 300 });
 
   model = foldProjectHistoryFrame(model, {
     type: "change",
@@ -825,31 +828,12 @@ test("project history merging never overwrites live patches, never resurrects de
   const stalledPage: ProjectHistoryPage = {
     tickets: [],
     questions: [],
-    today: [],
     history: { tickets: 150 },
   };
   model = mergeProjectHistoryPage(model, { tickets: 150 }, stalledPage);
   assert.equal(model.state?.history?.tickets, undefined);
-  assert.equal(model.state?.history?.today, "2026-04-10");
-
-  const todayPage: ProjectHistoryPage = {
-    tickets: [],
-    questions: [],
-    today: [
-      { date: "2026-04-09", revision: 1, nodeCount: 1, openTodos: 0, updatedAt: 50 },
-      { date: "2026-04-08", revision: 2, nodeCount: 3, openTodos: 1, updatedAt: 40 },
-    ],
-  };
-  model = mergeProjectHistoryPage(model, { today: "2026-04-10" }, todayPage);
-  assert.deepEqual(
-    model.state?.today.map((day) => [day.date, day.revision]),
-    [
-      ["2026-04-10", 3],
-      ["2026-04-09", 4],
-      ["2026-04-08", 2],
-    ],
-  );
-  assert.equal(model.state?.history?.today, undefined);
+  assert.equal(model.state?.history?.questions, 300);
+  assert.equal(model.state?.notesRevision, 4);
 
   assert.equal(mergeFetchedTicket(model, deletedTicket), model);
 

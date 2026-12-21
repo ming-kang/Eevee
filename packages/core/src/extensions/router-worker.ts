@@ -29,7 +29,7 @@ const workerParameters = obj({
     str({
       minLength: 1,
       description:
-        "start: self-contained assignment with scope boundaries and what a useful result looks like. Workers can't see this chat or Today.",
+        "start: self-contained assignment with scope boundaries and what a useful result looks like. Workers can't see this chat or Notes.",
     }),
   ),
   profile: opt(

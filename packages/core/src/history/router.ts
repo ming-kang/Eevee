@@ -1,28 +1,16 @@
 import type { Context } from "@earendil-works/chord/context";
 import { StringEnum } from "@earendil-works/pi-ai";
-import {
-  type Conversation,
-  defineExtension,
-  defineTool,
-  ROOT_CONVERSATION_ID,
-  type ToolRegistration,
-  wrapTool,
-} from "@earendil-works/pi-durable";
-import { createReadTool } from "@earendil-works/pi-durable/tools";
+import { defineTool, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
-import { parseEeveeRef } from "@eevee/protocol";
 import { toolErrorResult } from "../extensions/tool-result.ts";
-import { ROUTER_HISTORY_EXTENSION } from "../roles.ts";
 import { browseHistory, dateRange, listExchanges } from "./browse.ts";
-import { syncEvents } from "./projection.ts";
-import { messageLines, readRange, routerMessage } from "./read.ts";
+import { readRange } from "./read.ts";
 import { ROUTER_HISTORY_SOURCES, type RouterHistoryIndex } from "./records.ts";
 
-export type RouterHistoryAccess = () => { root: Conversation; index: RouterHistoryIndex };
-type GetIndex = (context: Context) => Promise<RouterHistoryIndex>;
+export type RouterHistoryAccess = (context: Context) => Promise<RouterHistoryIndex>;
 
-function routerHistoryTool(getIndex: GetIndex) {
+export function routerHistoryTool(getIndex: RouterHistoryAccess) {
   return withToolPromptMeta(
     defineTool({
       name: "history",
@@ -109,34 +97,4 @@ function routerHistoryTool(getIndex: GetIndex) {
     }),
     { promptSnippet: "Browse, search and read original exchanges, including before compaction" },
   );
-}
-
-export function createRouterHistoryExtension(resolve: RouterHistoryAccess) {
-  let pending = Promise.resolve();
-  const getIndex: GetIndex = async (context) => {
-    const { root, index } = resolve();
-    const sync = () => syncEvents(root, index, context);
-    pending = pending.then(sync, sync);
-    await pending;
-    return index;
-  };
-
-  return defineExtension<ToolRegistration>({
-    name: ROUTER_HISTORY_EXTENSION,
-    tools: [routerHistoryTool(getIndex)],
-    wraps: [
-      wrapTool(createReadTool(), (files) => ({
-        ...files,
-        description: `${files.description} For a past message, use its URI from history as the path (e.g. eevee:m-42).`,
-        async execute(args, api, context) {
-          const ref = parseEeveeRef(args.path);
-          if (ref?.kind !== "message") return files.execute(args, api, context);
-          if (api.conversationId !== ROOT_CONVERSATION_ID)
-            throw new Error("History is unavailable.");
-          const message = routerMessage(await getIndex(context), ref.entryId);
-          return messageLines(message.text, args);
-        },
-      })),
-    ],
-  });
 }

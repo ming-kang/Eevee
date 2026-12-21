@@ -133,9 +133,11 @@ Return only the handoff. Keep it concise and omit empty sections.${focus}`;
 function addFileOp(fileOps: FileOperations, toolName: string, path: unknown): void {
   if (typeof path !== "string" || path.length === 0) return;
   switch (toolName) {
-    case "read":
-      if (parseEeveeRef(path)?.kind !== "message") fileOps.read.add(path);
+    case "read": {
+      const ref = parseEeveeRef(path);
+      if (ref?.kind !== "message" && ref?.kind !== "note") fileOps.read.add(path);
       break;
+    }
     case "write":
       fileOps.written.add(path);
       break;

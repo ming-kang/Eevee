@@ -1,0 +1,155 @@
+@layer components {
+  dialog.note-view {
+    @apply overflow-hidden;
+    width: min(50rem, 100vw - 3rem);
+    height: 82dvh;
+    background: var(--ev-raised);
+    box-shadow: var(--ev-shadow-prominent), 0 24px 80px rgb(0 0 0 / 0.1);
+  }
+  .note-view[open] { @apply flex flex-col outline-none; }
+  .note-view::backdrop { background: color-mix(in srgb, var(--ev-backdrop) 80%, transparent); }
+  .note-toolbar { @apply flex shrink-0 items-center gap-1 px-4 py-3; }
+  .note-toolbar h1 { @apply mr-auto flex items-center gap-2 pl-2 text-sm font-medium text-muted; }
+  .note-toolbar h1 svg { @apply text-subtle; }
+  .note-toolbar .icon svg, .note-calendar svg { @apply size-[17px]; }
+  .note-calendar { @apply relative grid size-8 shrink-0 place-items-center rounded-lg text-muted transition-colors; }
+  .note-calendar:hover, .note-calendar:focus-within { @apply text-ink; background: var(--ev-hover); }
+  .note-calendar:has(:focus-visible) { @apply outline-2 outline-accent; }
+  .note-calendar input[type="date"] { @apply absolute inset-0 size-full cursor-pointer p-0 opacity-0; }
+  .note-calendar input::-webkit-calendar-picker-indicator { @apply absolute inset-0 m-0 size-full cursor-pointer p-0; }
+  .note-close { @apply ml-1; }
+  .note-return, .note-more, .note-focus button {
+    @apply inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-muted transition-colors;
+  }
+  :is(.note-return, .note-more, .note-focus button):hover { @apply text-ink; background: var(--ev-hover); }
+  .note-return { @apply text-xs; }
+  .note-toolbar [aria-pressed="true"], .note-filter [aria-pressed="true"] {
+    color: var(--ev-accent);
+    background: var(--ev-accent-soft);
+  }
+  .note-filter, .note-collect { @apply flex items-center gap-2; }
+  .note-filter { @apply mb-3; }
+  .note-filter input { @apply min-w-0 flex-1; }
+  .note-filter .button, .note-collect .button { @apply shrink-0; }
+  .note-collect { @apply flex-wrap border-t border-line px-5 py-3; }
+  .note-results { @apply mt-3 mb-4 flex flex-col gap-1; }
+  .note-results h3 { @apply mt-3 border-t border-line pt-4 pb-2 text-xs font-medium text-muted; }
+  .note-results .row { @apply flex min-w-0 justify-between gap-3; }
+  .note-results small { @apply text-subtle; }
+  .note-move-date input { @apply min-w-0 flex-1 text-sm; }
+  .note-row[data-focused] { @apply mb-4; }
+  .note-row[data-focused] > .note-bullet { @apply hidden; }
+  .note-row[data-focused] .markdown { @apply pt-0; }
+  .note-linked .markdown { @apply text-left; }
+  .note-linked .markdown > :first-child { margin-top: 0; }
+  .note-linked .markdown > :last-child { margin-bottom: 0; }
+  .note-keys.picker-popover { @apply gap-1.5 overflow-auto px-4 py-3 text-[13px] text-muted; }
+  .note-keys > div { @apply flex items-center justify-between gap-2; }
+  .note-keys kbd { @apply font-sans text-xs text-subtle; }
+  .note-stream { @apply flex-1 overscroll-contain; scroll-padding-block: 1.5rem; }
+  .note-paper { @apply mx-auto flex min-h-full w-full max-w-[45rem] flex-col px-4 pt-4; }
+  .note-space { @apply min-h-16 grow cursor-text; }
+  .note-section[data-primary="false"] { @apply mt-6 border-t border-line pt-6; }
+  .note-heading { @apply mb-2 flex items-center justify-between gap-2; }
+  .note-heading h2 { @apply text-lg leading-8 font-medium tracking-tight; }
+  .note-section[data-primary="true"] .note-heading { @apply mb-4; }
+  .note-section[data-primary="true"] h2 { @apply text-[26px] leading-9 tracking-tight; }
+  .note-heading button { @apply flex flex-wrap items-baseline gap-x-3 rounded-lg text-left; }
+  .note-heading h2 button:hover { @apply text-accent; }
+  .note-heading span + time { @apply text-sm font-normal tracking-normal text-subtle; }
+  .note-focus { @apply -ml-2 mb-4 flex flex-wrap items-center gap-0.5; }
+  .note-focus button { @apply max-w-52 text-xs; }
+  .note-error { @apply mb-2 flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm text-muted; background: var(--ev-danger-soft); }
+  .note-more { @apply mx-auto mt-6 flex w-fit; }
+  .note-outline { @apply -mx-2; }
+  .note-row {
+    @apply relative flex min-w-0 items-start rounded-lg;
+    --line-height: max(1.5rem, 1.55em);
+    --row-height: calc(var(--line-height) + 0.5rem);
+    color: var(--ev-fg);
+    font-size: calc(var(--ev-ui-size) + 1px);
+    line-height: var(--line-height);
+    font-family: var(--ev-font-prose);
+  }
+  .note-fold, .note-bullet { @apply flex shrink-0 items-center justify-center rounded-md; height: var(--row-height); }
+  .note-fold { @apply absolute right-full z-1 w-4 text-subtle transition-opacity; }
+  .note-fold svg { @apply size-3.5 transition-transform; }
+  .note-fold[aria-expanded="true"] svg { @apply rotate-90; }
+  .note-bullet { @apply w-6 text-subtle; }
+  .note-row[data-nested]::before {
+    @apply absolute inset-y-0 -left-3;
+    content: "";
+    width: var(--ev-hairline);
+    background: var(--ev-border);
+  }
+  .note-bullet::before { @apply size-[5px] rounded-full bg-current; content: ""; corner-shape: round; }
+  .note-row[data-folded="true"] > .note-bullet::before { box-shadow: 0 0 0 3px var(--ev-selected); }
+  .note-bullet:disabled { @apply cursor-default; }
+  .note-bullet:not(:disabled):hover, .note-row:focus-within .note-bullet { @apply text-accent; }
+  .note-bullet:not(:disabled):hover::before { box-shadow: 0 0 0 4px var(--ev-accent-soft); }
+  .note-row input[type="checkbox"] { @apply mr-1.5 ml-0.5; margin-top: calc((var(--row-height) - 1rem) / 2); }
+  .note-content { @apply min-w-0 flex-1; }
+  textarea.note-text {
+    @apply block w-full resize-none rounded-md border-0 bg-transparent px-1 py-1 shadow-none;
+    min-height: var(--row-height);
+    field-sizing: content;
+    font: inherit;
+    color: inherit;
+    caret-color: var(--ev-accent);
+  }
+  textarea.note-text:focus-visible { @apply shadow-none; }
+  textarea.note-text::placeholder { color: var(--ev-subtle); }
+  .note-row[data-done="true"] :is(.note-text:not(:focus), .note-fragment) {
+    @apply text-subtle line-through;
+    text-decoration-color: var(--ev-caption);
+  }
+  .note-tail .note-bullet::before { @apply border border-current bg-transparent; }
+  .note-row:focus-within:not(.note-tail) { background: color-mix(in oklab, var(--ev-hover) 70%, transparent); }
+  .note-actions, .note-linked > .icon {
+    @apply shrink-0 items-center font-sans transition-opacity;
+    min-height: var(--row-height);
+  }
+  .note-actions { @apply flex pr-0.5; }
+  .note-row .icon { @apply size-7 text-subtle; }
+  .note-row .icon > svg { @apply size-[15px]; }
+  .note-menu.picker-popover { @apply overflow-auto; }
+  .note-menu .picker-row { @apply gap-2; }
+  .note-content .picker-row[aria-selected="true"] { background: var(--ev-selected); }
+  .note-menu .note-remove { color: var(--ev-danger); }
+  .note-conflict { @apply flex flex-wrap items-center gap-2 px-1 pb-2 font-sans text-xs; color: var(--ev-warning-fg); }
+  .note-conflict button { @apply rounded px-1 py-0.5 text-ink hover:bg-fill; }
+  .note-linked { @apply flex min-w-0 items-start gap-1; }
+  .note-linked > div { @apply min-w-0 flex-1 px-1 py-1; }
+  .note-fragment { @apply max-w-full cursor-text text-left wrap-anywhere whitespace-pre-wrap; }
+  .note-mention {
+    @apply inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 align-top font-sans text-sm transition-colors;
+    min-height: var(--line-height);
+    background: var(--ev-hover);
+  }
+  .note-mention svg { @apply size-3.5 text-muted; }
+  .note-mention:hover { background: var(--ev-selected); }
+  @media (hover: hover) {
+    .note-row:not(:hover, :focus-within) :is(.note-actions, .note-fold, .note-linked > .icon),
+    .note-tail:not(:hover, :focus-within):not(:only-child) .note-bullet { @apply opacity-0; }
+  }
+  @media (max-width: 880px) {
+    dialog.note-view { @apply h-dvh max-h-dvh w-screen max-w-none rounded-none shadow-none; }
+    .note-toolbar { @apply px-2; padding-top: max(0.75rem, env(safe-area-inset-top)); }
+    .note-paper { @apply px-7 pt-2; }
+    .note-row { font-size: max(16px, var(--ev-ui-size)); }
+    .note-fold { @apply w-5; }
+    .note-toolbar .note-help { @apply hidden; }
+  }
+  @media (max-width: 540px) {
+    .note-toolbar h1 { @apply hidden; }
+    .note-close { @apply ml-auto; }
+    .note-collect > div:first-child { flex-basis: 100%; }
+  }
+  @media (hover: none) {
+    .note-row .icon { @apply size-8; }
+    .note-row:not(:focus-within) .note-actions > :not(:last-child) { @apply hidden; }
+    .note-row:not(:focus-within) .note-actions > .icon:last-child { @apply opacity-60; }
+    .note-row:not(:focus-within) .note-linked > .icon { @apply opacity-60; }
+    .note-tail:not(:focus-within):not(:only-child) { @apply opacity-0; }
+  }
+}

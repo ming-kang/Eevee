@@ -2,8 +2,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, type Harness, type Storage } from "@earendil-works/pi-durable";
 import { ProjectId, QuestionId, TicketId } from "@eevee/protocol";
 import {
-  lastNodeSerial,
+  lastNoteSerial,
   lastSerialCounter,
+  NotesIndexDoc,
   ProjectIndexDoc,
   RouterQuestionDoc,
   TicketIndexDoc,
@@ -69,13 +70,15 @@ export async function verifyProjectSession(
       (await tx.doc(ProjectIdentityDoc)).projectId = projectId;
       await tx.doc(ProjectIndexDoc);
       await tx.doc(TicketIndexDoc);
+      await tx.doc(NotesIndexDoc);
     }, context);
   }
   checkOwner(await harness.snapshot(ProjectIdentityDoc, context), projectId);
   const project = await harness.snapshot(ProjectIndexDoc, context);
   const tickets = await harness.snapshot(TicketIndexDoc, context);
-  if (!project || !tickets) throw new Error("Missing project serial counters");
-  lastNodeSerial(project);
+  const notes = await harness.snapshot(NotesIndexDoc, context);
+  if (!project || !tickets || !notes) throw new Error("Missing project serial counters");
+  lastNoteSerial(project, notes);
   const lastTicket = lastSerialCounter(tickets.lastTicket, "Ticket");
   const newest = tickets.ids.at(-1);
   if (newest && TicketId.number(newest) > lastTicket)

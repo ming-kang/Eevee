@@ -46,11 +46,11 @@ test("summarizeWork groups by activity counting distinct files, and distinguishe
   );
   assert.equal(
     summarizeWork([
-      step("t1", "today", { action: "read" }),
-      step("t2", "today", { action: "search", query: "plan" }),
-      step("t3", "today", { action: "edit", text: "Plan" }),
+      step("t1", "notes", { action: "list" }),
+      step("t2", "notes", { action: "search", query: "plan" }),
+      step("t3", "notes", { action: "edit", id: "n-1", text: "Plan" }),
     ]),
-    "Checked Today, updated Today",
+    "Checked notes, updated notes",
   );
   assert.equal(
     failedSteps([step("a", "bash", {}, "failed"), { kind: "thought", key: "t", text: "Retry" }]),

@@ -1,7 +1,7 @@
 import {
-  CalendarDays,
   Command as CommandIcon,
   MessageSquare,
+  NotebookPen,
   PanelLeftClose,
   Settings as SettingsIcon,
   SlidersHorizontal,
@@ -10,8 +10,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import { ThemeToggle } from "./appearance.tsx";
 import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
+import { localTodayDate } from "./note-tree.ts";
 import type { ReadinessAttention } from "./readiness-core.ts";
-import { localTodayDate } from "./today-tree.ts";
 import { ErrorLine } from "./ui.tsx";
 
 export function WorkbenchSidebar({
@@ -20,8 +20,7 @@ export function WorkbenchSidebar({
   collapse,
   routerCurrent,
   showRouter,
-  openToday,
-  openTodos,
+  openNotes,
   removed,
   error,
   editProject,
@@ -34,8 +33,7 @@ export function WorkbenchSidebar({
   collapse?: () => void;
   routerCurrent: boolean;
   showRouter: () => void;
-  openToday: () => void;
-  openTodos: number;
+  openNotes: () => void;
   removed: boolean;
   error?: string;
   editProject: () => void;
@@ -78,12 +76,11 @@ export function WorkbenchSidebar({
             type="button"
             aria-haspopup="dialog"
             aria-keyshortcuts="Alt+3"
-            title={`${t("Open Today")} · ${shortcutLabel("Alt+3")}`}
+            title={`${t("Open Notes")} · ${shortcutLabel("Alt+3")}`}
             disabled={removed}
-            onClick={openToday}
+            onClick={openNotes}
           >
-            <CalendarDays /> {t("Today")}
-            {openTodos > 0 && <span className="badge">{openTodos}</span>}
+            <NotebookPen /> {t("Notes")}
           </button>
         </nav>
         <ErrorLine message={error} />

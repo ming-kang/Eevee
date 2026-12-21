@@ -71,7 +71,10 @@ export type Worked = {
   durationMs?: number;
 };
 
+export type CollectMessage = (message: { entryId: number; text: string }) => void;
+
 export type Prose = {
+  noteEntryId?: number;
   kind: "user" | "assistant" | "notice" | "error";
   key: string;
   text: string;
@@ -160,6 +163,7 @@ function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]
 }
 
 type FlatMessage = {
+  noteEntryId?: number;
   message: EntryRecordPayload["model"] extends (infer M)[] | undefined ? M : never;
   key: string;
   kind: string;
@@ -424,6 +428,7 @@ function reduceMessagesSlice(
           kind: "user",
           key,
           text: user.text,
+          ...(entry.noteEntryId && { noteEntryId: entry.noteEntryId }),
           ...(annotations.length ? { annotations } : {}),
           ...(user.references.length ? { references: user.references } : {}),
           ...(at !== undefined ? { at } : {}),
@@ -487,6 +492,7 @@ function reduceMessagesSlice(
           kind: "assistant",
           key,
           text,
+          ...(entry.noteEntryId && text.trim() && { noteEntryId: entry.noteEntryId }),
           model,
           durationMs,
           ...(completion ? { completion } : {}),
@@ -646,6 +652,17 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
       messages.push({
         message,
         key: `${entry.id}:${index}`,
+        noteEntryId:
+          list.length === 1 &&
+          Number.isSafeInteger(entry.id) &&
+          entry.id > 0 &&
+          ((entry.kind === "pi.user" && message.role === "user") ||
+            (entry.kind === "pi.assistant" &&
+              message.role === "assistant" &&
+              !message.errorMessage &&
+              (!message.stopReason || message.stopReason === "stop")))
+            ? entry.id
+            : undefined,
         kind: entry.kind,
         notice,
         compaction,

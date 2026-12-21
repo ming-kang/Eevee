@@ -42,7 +42,6 @@ type ProjectFeed = {
   readonly subscribe: Subscribe;
   readonly ticketsHistory: ProjectHistoryLoader;
   readonly questionsHistory: ProjectHistoryLoader;
-  readonly todayHistory: ProjectHistoryLoader;
   readonly ensureTicket: (ticketId: TicketId) => Promise<TicketSummary | undefined>;
   readonly ensureQuestion: (
     questionId: QuestionId,
@@ -290,7 +289,6 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
     subscribe,
     ticketsHistory: historyLoader("tickets"),
     questionsHistory: historyLoader("questions"),
-    todayHistory: historyLoader("today"),
     ensureTicket,
     ensureQuestion,
     questionStatus,

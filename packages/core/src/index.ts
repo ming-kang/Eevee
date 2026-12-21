@@ -10,7 +10,6 @@ export type {
   RouterHistoryPeriod,
   RouterHistoryQuery,
 } from "./history/records.ts";
-export { createRouterHistoryExtension } from "./history/router.ts";
 export { logOperation } from "./operational-log.ts";
 export {
   type OutputReadOptions,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { BackgroundTaskId, NodeId } from "@eevee/protocol";
+import { BackgroundTaskId, NoteId } from "@eevee/protocol";
 import {
   TicketDoc,
   TicketIndexDoc,
@@ -169,7 +169,7 @@ test("a task trimmed during its own commit still updates the project view atomic
         Array.from({ length: 1000 }, (_, i) => ({
           type: "ticket.mentioned" as const,
           ticketId: id,
-          data: { date: "2026-12-01", nodeId: NodeId.from(i + 1) },
+          data: { noteId: NoteId.from(i + 1) },
         })),
       ),
     context,
@@ -197,6 +197,6 @@ test("a task trimmed during its own commit still updates the project view atomic
   assert.ok(timeline && !timeline.events.some((e) => e.type === "task.started"));
   assert.deepEqual(observed, [1]);
   assert.equal((await project.snapshot()).seq, before.seq + 1);
-  await project.today.edit("2026-12-01", { text: "Later" });
+  await project.notes.edit({ in: "2026-12-01", text: "Later" });
   assert.equal((await project.snapshot()).tickets[0]?.activeTasks, 1);
 });

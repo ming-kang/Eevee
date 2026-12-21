@@ -20,7 +20,7 @@ import { ProjectError } from "./errors.ts";
 
 type EventsState = { events: EeveeEvent[]; trimmedBefore?: number };
 
-const EventSeqDoc = defineDoc<{ next: number; todayStreams?: string[] }>({
+const EventSeqDoc = defineDoc<{ next: number }>({
   kind: "eevee.event-seq",
   version: 1,
   scope: "session",
@@ -37,10 +37,7 @@ export const EventsDoc = defineDocFamily<EventsState, null>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
-const TODAY_STREAM_DAYS = 14;
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-const STREAM_LIMITS = { ticket: 1000, router: 500, today: 200, project: 500 } as const;
+const STREAM_LIMITS = { ticket: 1000, router: 500, project: 500 } as const;
 
 const TRIM_FIRST: ReadonlySet<EeveeEventType> = new Set([
   "progress.set",
@@ -58,7 +55,6 @@ const STATE_CARRYING: ReadonlySet<EeveeEventType> = new Set([
   "ticket.edited",
   "question.created",
   "question.resolved",
-  "today.changed",
   "router.notified",
 ]);
 
@@ -76,7 +72,6 @@ export type EventDraft = EventBody<EeveeEventType> & {
 
 function eventStream(event: EeveeEvent): string {
   if (event.ticketId !== undefined) return `ticket:${event.ticketId}`;
-  if (event.type === "today.changed") return `today:${event.data.date}`;
   if (event.type.startsWith("router.") || event.type.startsWith("task.")) return "router";
   return "project";
 }
@@ -115,29 +110,6 @@ function trimStream(state: EventsState, limit: number): void {
   }
 }
 
-function dateValue(date: string): number {
-  return Date.parse(`${date}T00:00:00Z`);
-}
-
-async function retireOldTodayStreams(
-  tx: Tx,
-  seq: { todayStreams?: string[] },
-  date: string,
-): Promise<void> {
-  const dates = seq.todayStreams ?? [];
-  if (!dates.includes(date)) dates.push(date);
-  const newest = Math.max(...dates.map(dateValue));
-  const kept: string[] = [];
-  for (const item of dates) {
-    if (newest - dateValue(item) >= TODAY_STREAM_DAYS * DAY_MS) {
-      await tx.retireDoc(EventsDoc, `today:${item}`);
-    } else {
-      kept.push(item);
-    }
-  }
-  seq.todayStreams = kept.sort();
-}
-
 export async function appendEvents(
   tx: Tx,
   drafts: readonly EventDraft[],
@@ -162,7 +134,6 @@ export async function appendEvents(
       ...(truncated && { truncated }),
     } as EeveeEvent;
     const stream = eventStream(event);
-    if (event.type === "today.changed") await retireOldTodayStreams(tx, seqDoc, event.data.date);
     const doc = await tx.doc(EventsDoc, stream, null);
     doc.events.push(event);
     trimStream(doc, streamLimit(stream));

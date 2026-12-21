@@ -1,6 +1,8 @@
 import {
   type EeveeMessageRef,
+  type EeveeNoteRef,
   formatEeveeRef,
+  type NoteId,
   type ProjectId,
   type ProjectState,
   type ProjectSummary,
@@ -8,7 +10,7 @@ import {
   type ResolveProjectFileQuery,
   type WorkspaceFile,
 } from "@eevee/protocol";
-import { CalendarDays, PanelLeftOpen, PanelRightOpen } from "lucide-react";
+import { NotebookPen, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import {
   type CSSProperties,
   lazy,
@@ -71,11 +73,11 @@ import type { SettingsSection } from "./settings.tsx";
 import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { showToast } from "./toast.tsx";
-import { localTodayDate } from "./today-tree.ts";
+import type { CollectMessage } from "./transcript.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 import { useTodayDate, WorkbenchSidebar } from "./workbench-sidebar.tsx";
 
-const TodayView = lazy(() => import("./today-view.tsx"));
+const NotesView = lazy(() => import("./notes-view.tsx"));
 const BoardDetail = lazy(() =>
   import("./board-detail.tsx").then((m) => ({ default: m.BoardDetail })),
 );
@@ -86,7 +88,6 @@ const QuickOpen = lazy(() =>
   import("./global-commands.tsx").then((m) => ({ default: m.QuickOpen })),
 );
 
-const EMPTY_TODAY: ProjectState["today"] = [];
 const EMPTY_QUESTIONS: ProjectState["questions"] = [];
 const EMPTY_TICKETS: ProjectState["tickets"] = [];
 
@@ -141,10 +142,15 @@ export function Workbench({
     inspectorClosed: layout.inspectorClosed,
   }));
   const { update, go, latest, pending } = nav;
-  const { selection, expanded, surface, tab, fileFocus, today: todayRequest } = nav.place;
+  const { selection, expanded, surface, tab, fileFocus, notes: notesRequest } = nav.place;
   useReturnFocus(nav.scope);
-  const openToday = useCallback((date?: string) => update({ today: { date } }), [update]);
-  const closeToday = useCallback(() => update({ today: null }), [update]);
+  const openNote = useCallback((id?: NoteId) => update({ notes: { id } }), [update]);
+  const openNoteRef = useCallback((ref: EeveeNoteRef) => openNote(ref.noteId), [openNote]);
+  const collect = useCallback<CollectMessage>(
+    (message) => update({ notes: { message } }),
+    [update],
+  );
+  const closeNotes = useCallback(() => update({ notes: null }), [update]);
   const clearFileFocus = useCallback(() => update({ fileFocus: undefined }), [update]);
   const panel = selection?.panel;
   const shell = useRef<HTMLElement>(null);
@@ -159,15 +165,12 @@ export function Workbench({
     removed,
     error,
     ticketsHistory,
-    todayHistory,
     ensureTicket,
     ensureQuestion,
     questionStatus,
     isTicketDeleted,
   } = feed;
-  const today = state?.today ?? EMPTY_TODAY;
   const todayDate = useTodayDate();
-  const openTodos = today.find((page) => page.date === todayDate)?.openTodos ?? 0;
   const loaded = state !== undefined;
   useEffect(() => {
     if (!loaded) return;
@@ -272,7 +275,7 @@ export function Workbench({
 
   const showRouter = useCallback(() => {
     const place = latest();
-    const router = { expanded: false, surface: "center", today: null } as const;
+    const router = { expanded: false, surface: "center", notes: null } as const;
     if (place.expanded || place.selection?.panel)
       go({ ...router, selection: undefined, fileFocus: undefined }, "reset");
     else update(router);
@@ -330,7 +333,7 @@ export function Workbench({
           !!place.selection &&
           tickets.some(({ id }) => id === place.selection?.id));
       const changes = {
-        today: null,
+        notes: null,
         fileFocus: undefined,
         selection: next,
         expanded: !!next && wide,
@@ -451,7 +454,7 @@ export function Workbench({
           showRouter();
         } else if (event.code === "Digit3" && !removed) {
           event.preventDefault();
-          update({ today: { date: localTodayDate(), capture: true } });
+          update({ notes: { capture: true } });
         }
       }
     }
@@ -508,8 +511,8 @@ export function Workbench({
           case "unavailable":
             showToast("Quoted source is unavailable", quoteAnchorText(anchor));
             return;
-          case "today":
-            update({ today: target.request });
+          case "note":
+            update({ notes: { id: target.id, excerpt: target.excerpt } });
             return;
           case "router":
             openMessageRef(target.focus);
@@ -524,6 +527,7 @@ export function Workbench({
               return;
             }
             go({
+              notes: null,
               fileFocus: target.focus,
               expanded: false,
               selection: undefined,
@@ -561,9 +565,9 @@ export function Workbench({
     {
       id: "quick-open",
       group: t("Navigate"),
-      label: t("Quick open file or Today page"),
+      label: t("Quick open file or note"),
       keys: "Mod+P",
-      keywords: "quick open file today go to",
+      keywords: "quick open file note go to",
       run: () => setOverlay("quick-open"),
     },
     ...(
@@ -588,12 +592,12 @@ export function Workbench({
       });
     }),
     {
-      id: "today",
+      id: "notes",
       group: t("Navigate"),
-      label: t("Today"),
+      label: t("Notes"),
       keywords: "open today notes 今日 笔记",
       keys: "Alt+3",
-      run: () => openToday(),
+      run: () => openNote(),
     },
     {
       id: "project",
@@ -733,6 +737,7 @@ export function Workbench({
       tickets: ticketIndex,
       openBoardRef,
       openMessageRef,
+      openNoteRef,
       openFileRef,
       resolveFile: resolveProjectFile,
     }),
@@ -742,6 +747,7 @@ export function Workbench({
       ticketIndex,
       openBoardRef,
       openMessageRef,
+      openNoteRef,
       openFileRef,
       resolveProjectFile,
     ],
@@ -766,12 +772,12 @@ export function Workbench({
             <button
               className="icon"
               type="button"
-              aria-label={t("Open Today")}
+              aria-label={t("Open Notes")}
               aria-haspopup="dialog"
               disabled={removed}
-              onClick={() => openToday()}
+              onClick={() => openNote()}
             >
-              <CalendarDays />
+              <NotebookPen />
             </button>
           </nav>
           <main
@@ -803,8 +809,7 @@ export function Workbench({
               }
               routerCurrent={!routerHidden}
               showRouter={showRouter}
-              openToday={() => openToday()}
-              openTodos={openTodos}
+              openNotes={() => openNote()}
               removed={removed}
               error={
                 action.error ||
@@ -837,6 +842,7 @@ export function Workbench({
                   messageFocus={messageFocus}
                   openQuestion={openQuestion}
                   quote={quote}
+                  collect={collect}
                   openQuoteAnchor={openQuoteAnchor}
                   hidden={routerHidden}
                   start={openNav}
@@ -937,17 +943,17 @@ export function Workbench({
             )}
           </main>
           {prompt}
-          {todayRequest !== undefined && !removed && (
+          {notesRequest !== undefined && !removed && (
             <Suspense fallback={null}>
-              <TodayView
+              <NotesView
                 projectId={project.id}
                 today={todayDate}
-                pages={today}
-                todayHistory={todayHistory}
+                revision={state?.notesRevision ?? 0}
                 tickets={tickets}
-                request={todayRequest}
-                close={closeToday}
+                request={notesRequest}
+                close={closeNotes}
                 openTicket={openBoardItem}
+                openMessage={openMessageRef}
                 quote={quote}
               />
             </Suspense>
@@ -961,10 +967,9 @@ export function Workbench({
             <Suspense fallback={null}>
               <QuickOpen
                 projectId={project.id}
-                today={today}
                 openFiles={openFiles}
                 openFile={openFile}
-                openToday={openToday}
+                openNote={openNote}
                 close={() => setOverlay(undefined)}
               />
             </Suspense>

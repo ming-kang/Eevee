@@ -1,5 +1,11 @@
 import type { Context } from "@earendil-works/chord/context";
-import { defineExtension, defineTool, section, wrapSection } from "@earendil-works/pi-durable";
+import {
+  defineExtension,
+  defineTool,
+  section,
+  type ToolRegistration,
+  wrapSection,
+} from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import type {
@@ -10,6 +16,7 @@ import type {
   UpdateTicketRequest,
   WorkerTarget,
 } from "@eevee/protocol";
+import { type RouterHistoryAccess, routerHistoryTool } from "../history/router.ts";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import {
   composeRoleInstructions,
@@ -18,12 +25,12 @@ import {
   ROUTER_EXTENSION,
   ROUTER_PREAMBLE,
 } from "../roles.ts";
-import { routerTodayLine } from "../today-ops.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
+import { notesTool } from "./notes.ts";
 import { routerReportTool } from "./report.ts";
+import { wrapRouterRead } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
 import { createRouterWorkerTool } from "./router-worker.ts";
-import { todayTool } from "./today.ts";
 
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
@@ -39,15 +46,15 @@ export type RouterTicketDeps = {
   ) => Promise<SendTicketResponse>;
 };
 
-export function createRouterExtension(deps: RouterTicketDeps) {
+export function createRouterExtension(deps: RouterTicketDeps, getIndex?: RouterHistoryAccess) {
   const { config } = deps;
-  return defineExtension({
+  return defineExtension<ToolRegistration>({
     name: ROUTER_EXTENSION,
     tools: [
       createRouterTicketTool(deps),
       createRouterWorkerTool(deps),
       routerReportTool,
-      todayTool,
+      notesTool,
       createAskUserTool(),
       createWithdrawQuestionTool(),
       withToolPromptMeta(
@@ -63,6 +70,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
         }),
         { promptSnippet: "End this turn silently when no user reply is needed" },
       ),
+      ...(getIndex ? [routerHistoryTool(getIndex)] : []),
     ],
     sections: [
       section("project", () => {
@@ -77,8 +85,10 @@ export function createRouterExtension(deps: RouterTicketDeps) {
       section("references", () => formatRouterReferences(config().workspaces.length)),
       section("model-profiles", () => formatModelProfiles(config().modelProfiles)),
       section("shared-instructions", () => config().sharedInstructions?.trim() || undefined),
-      section("today", (input, context) => routerTodayLine(input.read, context)),
     ],
-    wraps: [wrapSection("preamble", (base) => ({ ...base, render: () => ROUTER_PREAMBLE }))],
+    wraps: [
+      wrapRouterRead(getIndex),
+      wrapSection("preamble", (base) => ({ ...base, render: () => ROUTER_PREAMBLE })),
+    ],
   });
 }

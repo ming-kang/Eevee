@@ -13,7 +13,7 @@ import { EngineError } from "../src/engine-error.ts";
 import { SSE_MAX_FRAME_BYTES } from "../src/http-sse.ts";
 import { apiError, createRouterWork, TEST_PROJECT_ID, withTestEngine } from "./helpers.ts";
 
-test("bounded project snapshot paginates all older tickets and today pages via getProjectHistory", async () => {
+test("bounded project snapshot paginates all older tickets via getProjectHistory", async () => {
   await withTestEngine(async ({ client, engine, dir }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "History" })).project
       .id;
@@ -23,11 +23,6 @@ test("bounded project snapshot paginates all older tickets and today pages via g
     for (let i = 1; i <= 70; i += 1) {
       const ticket = await work.create({ title: `Ticket ${i}` });
       createdIds.push(ticket.id);
-    }
-
-    const dates = ["2026-04-01", "2026-04-02", "2026-04-03"];
-    for (const date of dates) {
-      await client.editTodayPage(projectId, date, { text: `Notes for ${date}` });
     }
 
     const state = await client.getProjectState(projectId);
@@ -56,12 +51,6 @@ test("bounded project snapshot paginates all older tickets and today pages via g
     for (const id of createdIds) {
       assert.ok(seenTicketIds.has(id), `missing ticket ${id} after history pagination`);
     }
-
-    const olderToday = await client.getProjectHistory(projectId, { today: "2026-04-03" });
-    assert.deepEqual(
-      olderToday.today.map((page) => page.date),
-      ["2026-04-02", "2026-04-01"],
-    );
   });
 });
 
@@ -135,11 +124,6 @@ test("project history rejects empty requests, unknown or duplicate keys, and inv
       "?questions=0",
       "?questions=-2",
       "?questions=9007199254740992",
-      "?today=",
-      "?today=not-a-date",
-      "?today=2026-00-10",
-      "?today=2026-02-29",
-      "?today=2026-04-31",
     ];
 
     for (const query of invalidQueries) {
@@ -154,9 +138,6 @@ test("project history rejects empty requests, unknown or duplicate keys, and inv
       (err: unknown) =>
         err instanceof EngineError && err.status === 400 && err.code === "invalid_query",
     );
-    const validLeap = await client.getProjectHistory(projectId, { today: "2024-02-29" });
-    assert.deepEqual(validLeap.today, []);
-
     await assert.rejects(
       client.getProjectHistory(TEST_PROJECT_ID, { tickets: 1 }),
       apiError(404, "project_not_found"),

@@ -26,12 +26,13 @@ import {
   type DeleteProjectResponse,
   type DeleteRequest,
   type DeleteTicketResponse,
-  type EditTodayRequest,
+  type EditNoteRequest,
+  type EditNoteResponse,
   EntriesQuerySchema,
   type EntryModelMessagePayload,
   type EntryRecordPayload,
   type GetProjectResponse,
-  isTodayDate,
+  isNoteDate,
   type ListEntriesResponse,
   type ListProjectFilesResponse,
   type ListProjectTasksQuery,
@@ -42,7 +43,11 @@ import {
   ListTasksQuerySchema,
   type ListTasksResponse,
   type ListTicketsResponse,
-  type ListTodayResponse,
+  type NoteBacklinks,
+  type NoteDates,
+  NoteId,
+  type NoteOutline,
+  type NoteResponse,
   type OkResponse,
   type ProjectDailyUsageResponse,
   type ProjectDetail,
@@ -68,8 +73,9 @@ import {
   type RestoreRouterInputsResponse,
   type RouterQuestionResponse,
   type ScanOrder,
-  SearchTodayQuerySchema,
-  type SearchTodayResponse,
+  type SearchNotesQuery,
+  SearchNotesQuerySchema,
+  type SearchNotesResponse,
   type SendMessageRequest,
   type SendRouterMessageResponse,
   type StopTicketRequest,
@@ -86,7 +92,6 @@ import {
   type TicketResultResponse,
   type TicketResultsQuery,
   type TicketResultsResponse,
-  type TodayPageResponse,
   type UpdateProjectRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
   type WorkerId,
@@ -187,17 +192,12 @@ export type ProjectsHandle = {
   ): Promise<CompactConversationResponse>;
   listRouterEntries(projectId: ProjectId, params?: ListEntriesParams): Promise<ListEntriesResponse>;
 
-  listToday(projectId: ProjectId): Promise<ListTodayResponse>;
-  getToday(projectId: ProjectId, date: string): Promise<TodayPageResponse>;
-  editToday(
-    projectId: ProjectId,
-    date: string,
-    input: EditTodayRequest,
-  ): Promise<TodayPageResponse>;
-  searchToday(
-    projectId: ProjectId,
-    params: { readonly query?: string; readonly todo?: string },
-  ): Promise<SearchTodayResponse>;
+  listNoteDates(projectId: ProjectId): Promise<NoteDates>;
+  getNotes(projectId: ProjectId, root: string | null): Promise<NoteOutline>;
+  getNote(projectId: ProjectId, id: NoteId): Promise<NoteResponse>;
+  getNoteBacklinks(projectId: ProjectId, id: NoteId): Promise<NoteBacklinks>;
+  editNote(projectId: ProjectId, input: EditNoteRequest): Promise<EditNoteResponse>;
+  searchNotes(projectId: ProjectId, params?: SearchNotesQuery): Promise<SearchNotesResponse>;
   listTickets(projectId: ProjectId): Promise<ListTicketsResponse>;
   getTicket(projectId: ProjectId, ticketId: TicketId): Promise<TicketResponse>;
   stopTicket(
@@ -297,15 +297,8 @@ function prepareEntriesQuery(
 
 function validateProjectHistoryCursors(cursors: ProjectHistoryCursors): ProjectHistoryCursors {
   const validated = parseQueryParams(ProjectHistoryCursorsSchema, cursors);
-  if (
-    validated.today === undefined &&
-    validated.tickets === undefined &&
-    validated.questions === undefined
-  ) {
+  if (validated.tickets === undefined && validated.questions === undefined) {
     throw new EngineError(400, "invalid_query", "History requires at least one cursor");
-  }
-  if (validated.today !== undefined && !isTodayDate(validated.today)) {
-    throw new EngineError(400, "invalid_query", "Expected a valid YYYY-MM-DD date");
   }
   return validated;
 }
@@ -601,22 +594,28 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       );
     }),
 
-    listToday: (projectId) =>
-      inProject(deps, projectId, async (handle) => ({ pages: await handle.today.list() })),
-    getToday: (projectId, date) =>
-      inProject(deps, projectId, async (handle) => ({ page: await handle.today.get(date) })),
-    editToday: (projectId, date, input) =>
-      inProject(deps, projectId, async (handle) => ({
-        page: await handle.today.edit(date, input),
-      })),
-    searchToday: guardAsync(assertOpen, async (projectId, params) => {
-      const validated = parseQueryParams(SearchTodayQuerySchema, params);
-      return inProject(deps, projectId, async (handle) => ({
-        matches: await handle.today.search({
-          ...(validated.query === undefined ? {} : { query: validated.query }),
-          ...(validated.todo === undefined ? {} : { todo: validated.todo }),
-        }),
-      }));
+    listNoteDates: (projectId) => inProject(deps, projectId, (handle) => handle.notes.dates()),
+    getNotes: guardAsync(assertOpen, async (projectId, root) => {
+      if (root !== null && !isNoteDate(root)) {
+        throw new EngineError(400, "invalid_query", "Expected a valid YYYY-MM-DD date");
+      }
+      return inProject(deps, projectId, (handle) => handle.notes.outline(root));
+    }),
+    getNote: (projectId, id) => inProject(deps, projectId, (handle) => handle.notes.get(id)),
+    getNoteBacklinks: (projectId, id) =>
+      inProject(deps, projectId, (handle) => handle.notes.backlinks(id)),
+    editNote: guardAsync(assertOpen, async (projectId, input) => {
+      if (input.in != null && !NoteId.is(input.in) && !isNoteDate(input.in)) {
+        throw new EngineError(400, "invalid_request", "Expected a valid date or note ID");
+      }
+      if (input.expectedRevision !== undefined && !Number.isSafeInteger(input.expectedRevision)) {
+        throw new EngineError(400, "invalid_request", "Expected a safe integer revision");
+      }
+      return inProject(deps, projectId, (handle) => handle.notes.edit(input));
+    }),
+    searchNotes: guardAsync(assertOpen, async (projectId, params = {}) => {
+      const validated = parseQueryParams(SearchNotesQuerySchema, params);
+      return inProject(deps, projectId, (handle) => handle.notes.search(validated));
     }),
     listTickets: (projectId) =>
       inProject(deps, projectId, async (handle) => ({ tickets: await handle.tickets.list() })),

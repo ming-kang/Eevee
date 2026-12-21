@@ -17,7 +17,7 @@ async function publish(fixture: ProjectFixture) {
   const tool = fauxAssistantMessage(
     [
       fauxText("![fig](eevee:file/docs/fig.png) [named](eevee:file/fig.png?workspace=DOCS)"),
-      fauxToolCall("today", { action: "read" }),
+      fauxToolCall("notes", { action: "list" }),
     ],
     { stopReason: "toolUse" },
   );

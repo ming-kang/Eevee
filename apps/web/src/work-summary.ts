@@ -35,10 +35,10 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
     case "ls":
     case "tool_search":
       return { label: "Searched files" };
-    case "today":
-      if (action === "add") return { label: "Added to Today" };
-      if (action === "remove") return { label: "Removed from Today" };
-      return { label: action === "edit" ? "Updated Today" : "Checked Today" };
+    case "notes":
+      if (action === "add") return { label: "Added note" };
+      if (action === "remove") return { label: "Removed note" };
+      return { label: action === "edit" ? "Updated notes" : "Checked notes" };
     case "ticket":
       switch (action) {
         case "create":

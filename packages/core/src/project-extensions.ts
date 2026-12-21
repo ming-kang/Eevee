@@ -17,7 +17,7 @@ import type { CreateTicketRequest, Ticket, TicketId, UpdateTicketRequest } from 
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
-import { createRouterHistoryExtension, type RouterHistoryAccess } from "./history/router.ts";
+import type { RouterHistoryAccess } from "./history/router.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { SerialPass } from "./serial-pass.ts";
@@ -108,18 +108,20 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       backgroundAfterMs: () => config().limits.backgroundAfterMs,
       env: () => config().env,
     }),
-    ...(options.routerHistory ? [createRouterHistoryExtension(options.routerHistory)] : []),
     createCachedCompactionExtension({
       onUsage: options.onCompactionUsage,
       checkpoint: options.checkpoint,
       snapshot: options.snapshot,
     }),
-    createRouterExtension({
-      config,
-      create: options.createTicket,
-      update: options.updateTicket,
-      send: options.sendTicket,
-    }),
+    createRouterExtension(
+      {
+        config,
+        create: options.createTicket,
+        update: options.updateTicket,
+        send: options.sendTicket,
+      },
+      options.routerHistory,
+    ),
     createWorkerExtension({ config }),
     ...(options.extensions ?? []),
   ];

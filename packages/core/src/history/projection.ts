@@ -88,6 +88,39 @@ export function projectExchanges(entry: EntryRecord): Exchange[] {
   return message?.role === "user" ? incoming(entry, message) : [];
 }
 
+export async function* findExchanges(
+  root: Conversation,
+  index: RouterHistoryIndex | undefined,
+  query: string,
+  context: Context,
+) {
+  if (index) {
+    let cursor: number | undefined;
+    for (;;) {
+      const page = index.search({ query, limit: 64, cursor });
+      yield* page;
+      if (page.length < 64) return;
+      cursor = page.at(-1)?.id;
+    }
+  }
+
+  const hidden = new Set<number>();
+  let cursor: Cursor | undefined;
+  do {
+    const page = await root.entries({ order: "descending" }, 128, cursor, context);
+    for (const entry of page.items) {
+      if (ResetEntry.is(entry)) return;
+      if (entry.kind === ROUTER_RETRY_ENTRY_KIND)
+        for (const edit of entry.edits ?? []) hidden.add(edit.target);
+      if (hidden.has(entry.id)) continue;
+      for (const event of projectExchanges(entry)) {
+        if (event.text.includes(query)) yield event;
+      }
+    }
+    cursor = page.next;
+  } while (cursor !== undefined);
+}
+
 export async function syncEvents(
   root: Conversation,
   index: RouterHistoryIndex,

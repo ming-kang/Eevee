@@ -16,7 +16,7 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-test("Router today and ticket tools validate parameters and execute end-to-end", async () => {
+test("Router notes and ticket tools validate parameters and execute end-to-end", async () => {
   let step = 0;
   let createdTicketId = TicketId.from(1);
   let noteId = "";
@@ -34,9 +34,9 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
         const created = /^Created draft (t-\d+) \|/.exec(text)?.[1];
         if (created !== undefined) createdTicketId = TicketId.parse(created);
       }
-      if (message.toolName === "today") {
-        noteId = /^Added (n-\d+)/.exec(text)?.[1] ?? noteId;
-        const added = /^Added n-\d+ on \S+ \(revision (\d+)\)/.exec(text)?.[1];
+      if (message.toolName === "notes") {
+        noteId = /^Added eevee:(n-\d+)/.exec(text)?.[1] ?? noteId;
+        const added = /^Added eevee:n-\d+ \(revision (\d+)\)/.exec(text)?.[1];
         if (added !== undefined) revision = Number(added);
       }
     }
@@ -88,8 +88,8 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       case 0:
         return fauxAssistantMessage(
           [
-            fauxToolCall("today", { action: "read" }),
-            fauxToolCall("today", { action: "add", text: "- [ ] Plan v1" }),
+            fauxToolCall("notes", { action: "list" }),
+            fauxToolCall("notes", { action: "add", text: "Plan v1", todo: "todo" }),
             fauxToolCall("ticket", { action: "create" }),
             fauxToolCall("ticket", {
               action: "create",
@@ -103,9 +103,9 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       case 1:
         return fauxAssistantMessage(
           [
-            fauxToolCall("today", {
+            fauxToolCall("notes", {
               action: "edit",
-              nodeId: noteId,
+              id: noteId,
               text: "Plan v2",
               todo: "done",
               expectedRevision: revision,
@@ -139,8 +139,8 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       case 3:
         return fauxAssistantMessage(
           [
-            fauxToolCall("today", { action: "search", query: "plan" }),
-            fauxToolCall("today", { action: "search", todo: "none" }),
+            fauxToolCall("notes", { action: "search", query: "plan" }),
+            fauxToolCall("notes", { action: "search", todo: "none" }),
             fauxToolCall("ticket", { action: "list" }),
             fauxToolCall("ticket", { action: "read", ticketId: TicketId.from(999) }),
             fauxToolCall("ticket", { action: "read", ticketId: createdTicketId }),
@@ -181,11 +181,11 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
         })),
     );
 
-    const today = await project.today.get();
-    assert.equal(today.nodes.length, 1);
-    assert.equal(today.nodes[0]?.id, noteId);
-    assert.equal(today.nodes[0]?.text, "Plan v2");
-    assert.equal(today.nodes[0]?.todo, "done");
+    const { notes } = await project.notes.outline(null);
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0]?.id, noteId);
+    assert.equal(notes[0]?.text, "Plan v2");
+    assert.equal(notes[0]?.todo, "done");
 
     const tickets = await project.tickets.list();
     assert.equal(tickets.length, 1);
@@ -213,8 +213,8 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     hasResult("ticket", true, "title is required to create a Ticket.");
     hasResult("ticket", true, "edit requires ticketId");
     hasResult("worker", true, "send requires only workerId and message.");
-    hasResult("today", true, "todo can be 'todo' or 'done' when searching.");
-    hasResult("today", false, `[x] Plan v2 {${noteId}}`);
+    hasResult("notes", true, "todo can be 'todo' or 'done' when searching.");
+    hasResult("notes", false, `eevee:${noteId} [x] Plan v2`);
     assert.ok(
       toolResults.some(
         (entry) =>
@@ -241,57 +241,86 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
   }
 });
 
-test("Today adds outlines and only edits or removes identified nodes", async (t) => {
-  const results: boolean[] = [];
+test("Notes keeps Markdown intact, lists previews and edits only identified notes", async (t) => {
   let next: Parameters<typeof fauxToolCall>[1] = {};
+  const results: { error: boolean; text: string }[] = [];
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       if (last?.role === "user")
-        return fauxAssistantMessage([fauxToolCall("today", next)], { stopReason: "toolUse" });
-      if (last?.role === "toolResult") results.push(!!last.isError);
+        return fauxAssistantMessage([fauxToolCall("notes", next)], { stopReason: "toolUse" });
+      if (last?.role === "toolResult")
+        results.push({ error: !!last.isError, text: messageText(last) });
       return fauxAssistantMessage("Noted.");
-    }),
+    }, 80),
   });
   t.after(() => f.close());
   const p = f.project;
   const act = async (args: typeof next, error = false) => {
     next = args;
-    await p.router.send("Update my outline.");
+    await p.router.send("Use Notes.");
     await p.root.waitForIdle(BACKGROUND_CONTEXT);
-    assert.equal(results.pop(), error, JSON.stringify(args));
-    return p.today.get();
+    const actual = results.pop();
+    assert.ok(actual);
+    assert.equal(actual.error, error, `${JSON.stringify(args)}: ${actual.text}`);
+    return actual.text;
   };
-  const page = await act({ action: "add", text: "Plan\n  - [ ] Ship\n  - [ ] Verify" });
-  const [plan, ship, verify] = page.nodes;
-  assert.ok(plan && ship && verify);
-  assert.equal(ship.parentId, plan.id);
-  assert.equal(verify.todo, "todo");
+  const markdown = "Plan\n  - [ ] Ship\n  - [ ] Verify";
+  assert.doesNotMatch(await act({ action: "add", in: "root", text: markdown }), /Plan/);
+  const { notes } = await p.notes.outline(null);
+  const [plan] = notes;
+  assert.ok(plan);
+  assert.equal(notes.length, 1);
+  assert.equal(plan.in, null);
+  assert.equal(plan.text, markdown);
+  assert.equal(plan.todo, undefined);
+  await act({ action: "add", in: plan.id, text: "First child" });
+  await act({ action: "add", in: plan.id, text: "Second child", todo: "todo" });
+  const page = await p.notes.outline(null);
+  const [, ship, verify] = page.notes;
+  assert.ok(ship && verify);
+  const direct = await act({ action: "list" });
+  assert.match(direct, /Plan - \[ \] Ship - \[ \] Verify \(2 children\)/);
+  assert.doesNotMatch(direct, /First child/);
+  assert.ok((await act({ action: "list", depth: 1 })).includes(`  - eevee:${ship.id} First child`));
+  const second = await act({ action: "list", in: plan.id, cursor: 1 });
+  assert.match(second, /\[ \] Second child/);
+  assert.doesNotMatch(second, /First child/);
   const invalid: (typeof next)[] = [
+    { action: "list", depth: 6 },
+    { action: "list", query: "Plan" },
+    { action: "search", in: "root" },
+    { action: "search", cursor: -1 },
     { action: "edit", text: "Ambiguous" },
-    { action: "edit", nodeId: plan.id },
-    { action: "edit", nodeId: plan.id, after: "n-01" },
-    { action: "add", nodeId: plan.id, text: "Overwrite" },
+    { action: "edit", id: plan.id },
+    { action: "edit", id: plan.id, after: "n-01" },
+    { action: "add", id: plan.id, text: "Overwrite" },
     { action: "remove" },
-    { action: "remove", nodeId: ship.id, text: "Something else" },
-    { action: "remove", nodeId: plan.id, expectedRevision: 0 },
+    { action: "remove", id: ship.id, text: "Something else" },
+    { action: "remove", id: plan.id, expectedRevision: 0 },
   ];
-  for (const args of invalid) assert.deepEqual(await act(args, true), page);
-  const reordered = await act({ action: "edit", nodeId: verify.id, after: "first", todo: "done" });
-  assert.equal(reordered.nodes[1]?.id, verify.id);
-  assert.equal(reordered.nodes[1]?.todo, "done");
-  const lifted = await act({
-    action: "remove",
-    nodeId: plan.id,
-    expectedRevision: reordered.revision,
-  });
+  for (const args of invalid) await act(args, true);
+  assert.deepEqual(await p.notes.outline(null), page);
+  await act({ action: "edit", id: verify.id, after: "first", todo: "none" });
+  const reordered = await p.notes.outline(null);
+  assert.equal(reordered.notes[1]?.id, verify.id);
+  assert.equal(reordered.notes[1]?.todo, undefined);
+  await act({ action: "remove", id: plan.id, expectedRevision: reordered.revision });
   assert.deepEqual(
-    lifted.nodes.map((n) => n.parentId),
-    [undefined, undefined],
+    (await p.notes.outline(null)).notes.map((n) => n.in),
+    [null, null],
   );
-  await act({ action: "edit", nodeId: ship.id, parentId: verify.id });
-  const removed = await act({ action: "remove", nodeId: verify.id, recursive: true });
-  assert.deepEqual(removed.nodes, []);
+  await act({ action: "edit", id: ship.id, in: verify.id });
+  const day = "2026-06-30";
+  await act({ action: "edit", id: verify.id, in: day });
+  assert.deepEqual((await p.notes.outline(null)).notes, []);
+  const all = await act({ action: "list" });
+  assert.match(all, /Second child \(in 2026-06-30, 1 child\)/);
+  assert.doesNotMatch(all, /First child/);
+  assert.doesNotMatch(await act({ action: "list", in: "root" }), /Second child/);
+  assert.match(await act({ action: "list", in: day }), /Second child \(1 child\)/);
+  await act({ action: "remove", id: verify.id, recursive: true });
+  assert.deepEqual((await p.notes.outline(day)).notes, []);
 });
 
 test("ask_user requires structured questions and labelled options", () => {

@@ -62,6 +62,38 @@ const stepsOf = (item?: TranscriptItem): ToolStep[] =>
 const u0 = u("Check the release", { timestamp: 1000 });
 const reply = a("Release is ready. Release notes follow.", { timestamp: 5500 });
 
+test("Notes targets only complete, single-message durable Router exchanges", () => {
+  const text = "  **answer**\n\n- detail\n";
+  const thought = { type: "thinking", thinking: "private" };
+  const rows = reduce(
+    [
+      e(19, [u0], "pi.user"),
+      e(37, [a([thought, { type: "text", text }], { stopReason: "stop" })], "pi.assistant"),
+      e(42, [u0, u("second")], "pi.user"),
+      e(43, [u0], "eevee.notice"),
+      e(44, [u0], "synthetic"),
+      e(45, [a([thought])], "pi.assistant"),
+      e(46, [a("partial", { stopReason: "aborted" })], "pi.assistant"),
+      e(47, [a("failed", { stopReason: "error" })], "pi.assistant"),
+      e(48, [a([{ type: "text", text: "working" }, c("read", "read")])], "pi.assistant"),
+    ],
+    live({ partialText: "streaming" }),
+  );
+  assert.ok(rows.some((row) => row.key === "42:1"));
+  assert.ok(rows.some((row) => row.key === "streaming"));
+  assert.deepEqual(
+    rows.flatMap((row) =>
+      "noteEntryId" in row && row.noteEntryId !== undefined
+        ? [{ key: row.key, entryId: row.noteEntryId, text: row.text }]
+        : [],
+    ),
+    [
+      { key: "19:0", entryId: 19, text: "Check the release" },
+      { key: "37:0", entryId: 37, text },
+    ],
+  );
+});
+
 test("report notices stay plain durable text outside chat; chat silencing hides them", () => {
   const body =
     "Same answer.\n\n---\n\nTicket t-12345678 [review] (run 7):\n\nExample.\n\nEdited (edit/write): not metadata";
@@ -333,7 +365,7 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ],
     ["find", { pattern: "*.ts", path: "src" }, "Found files", "*.ts · src"],
     ["ls", {}, "Listed directory", "."],
-    ["today", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
+    ["notes", { action: "search", query: "deploy" }, "Searched notes", "deploy"],
     ["tasks", { action: "kill", taskId: "task-1" }, "Killed task", "task-1"],
     [
       "mcp__docs__read_page",
@@ -359,11 +391,11 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     assert.equal(toolAction(name, { status: "done" }), done);
   }
   assert.equal(
-    toolAction("today", { args: { action: "edit" }, status: "running" }),
-    "Editing Today",
+    toolAction("notes", { args: { action: "edit" }, status: "running" }),
+    "Editing note",
   );
-  assert.equal(toolAction("today", { args: { action: "read" }, status: "done" }), "Read Today");
-  assert.equal(toolAction("today", { status: "running" }), "Manage Today");
+  assert.equal(toolAction("notes", { args: { action: "list" }, status: "done" }), "Listed notes");
+  assert.equal(toolAction("notes", { status: "running" }), "Manage notes");
   assert.equal(
     toolAction("read", { args: { path: "src/deep/file.ts" }, status: "running" }),
     "Reading file.ts",
@@ -430,24 +462,21 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
       "t-1 · w-1 · Edge result",
     ],
     ["ask_router", { question: "Which build?" }, "Asked Router", "Which build?"],
+    ["notes", { action: "list", in: "root", depth: 2 }, "Listed notes", "in root · depth 2"],
     [
-      "today",
-      { action: "add", date: "2026-03-01", text: "Plan release" },
-      "Added to Today",
-      "2026-03-01 · Plan release",
+      "notes",
+      { action: "add", in: "2026-03-01", after: "first", todo: "todo", text: "Plan release" },
+      "Added note",
+      "in 2026-03-01 · first · todo · Plan release",
     ],
     [
-      "today",
-      { action: "edit", date: "2026-03-01", nodeId: "n-1", text: "Ship release" },
-      "Edited Today",
-      "2026-03-01 · n-1 · Ship release",
+      "notes",
+      { action: "edit", id: "n-1", in: "n-2", after: "n-3", text: "Ship\nrelease" },
+      "Edited note",
+      "n-1 · in n-2 · after n-3 · Ship release",
     ],
-    [
-      "today",
-      { action: "remove", date: "2026-03-01", nodeId: "n-1" },
-      "Removed from Today",
-      "2026-03-01 · n-1",
-    ],
+    ["notes", { action: "edit", id: "n-1", todo: "none" }, "Edited note", "n-1 · clear todo"],
+    ["notes", { action: "remove", id: "n-1" }, "Removed note", "n-1"],
     [
       "ask_user",
       {
@@ -485,8 +514,8 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
     ["report", { action: "reject" }, "Rejecting report"],
     ["report", { action: "describe" }, "Updating report description"],
     ["ask_router", {}, "Asking Router"],
-    ["today", { action: "add" }, "Adding to Today"],
-    ["today", { action: "remove" }, "Removing from Today"],
+    ["notes", { action: "add" }, "Adding note"],
+    ["notes", { action: "remove" }, "Removing note"],
     ["ask_user", { kind: "question" }, "Asking you"],
   ] as const;
   for (const [name, args, label] of progressive) {
@@ -577,14 +606,14 @@ test("work summaries distinguish model operations and count distinct subjects", 
   assert.equal(
     summarizeWork(
       [
-        step("a", "today", { action: "add", text: "One" }),
-        step("b", "today", { action: "remove", nodeId: "n-1" }),
+        step("a", "notes", { action: "add", text: "One" }),
+        step("b", "notes", { action: "remove", id: "n-1" }),
         step("c", "ask_router", { question: "Proceed?" }),
         step("d", "ask_user", { kind: "question", questions: [{ question: "Review this" }] }),
       ],
       4,
     ),
-    "Added to Today, removed from Today, asked Router, asked you",
+    "Added note, removed note, asked Router, asked you",
   );
 });
 

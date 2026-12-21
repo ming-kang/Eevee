@@ -9,17 +9,20 @@ import {
 } from "../src/client.ts";
 import {
   AnswerQuestionRequestSchema,
+  API_PREFIX,
   buildTaskLineMatcher,
   ConfigBundleSchema,
   DeltaOpSchema,
   deepEqualJson,
   describeProviderConnectionNote,
+  EeveeEventSchema,
   EntriesQuerySchema,
   effectiveContextTokens,
   estimateTokens,
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
+  isAnnotation,
   isMcpOverrideEntry,
   isSecretReference,
   isSensitiveHeaderName,
@@ -29,6 +32,7 @@ import {
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
+  NoteId,
   PatchMcpServerRequestSchema,
   PatchSkillsPolicyRequestSchema,
   PROTOCOL_VERSION,
@@ -307,7 +311,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
       totalQuestions: 0,
       failedTickets: 0,
     },
-    today: [],
+    notesRevision: 1,
     tickets: [],
     questions: [],
   };
@@ -316,7 +320,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     seq: 5,
     tickets: [],
     removedTicketIds: [],
-    today: [],
+    notesRevision: 2,
     questions: [],
     timelines: [],
     results: [],
@@ -767,4 +771,80 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
   assert.deepEqual(await client.exportConfig({ includeSecrets: true }, ac2.signal), bundle);
   assert.equal(calls.at(-1)?.signal, ac2.signal);
   assert.deepEqual(await client.deleteProvider("custom"), { ok: true, affectedRoles });
+});
+
+test("note anchors and ticket mentions identify only a note", () => {
+  const id = NoteId.from(27);
+  const source = { kind: "note", id };
+  const valid = (source: unknown) => isAnnotation({ source, excerpt: "quoted" });
+  assert.ok(valid(source));
+  for (const extra of [
+    { id: "n-0" },
+    { id: "t-1" },
+    { title: "title" },
+    { date: "2025-01-01" },
+    { kind: "today", nodeId: id, date: "2025-01-01" },
+  ]) {
+    assert.equal(valid({ ...source, ...extra }), false);
+  }
+  const event = {
+    type: "ticket.mentioned",
+    seq: 1,
+    v: 1,
+    at: 0,
+    ticketId: TicketId.from(1),
+    data: { noteId: id },
+  };
+  ok(EeveeEventSchema, event);
+  bad(EeveeEventSchema, { ...event, data: { noteId: id, date: "2025-01-01" } });
+  bad(EeveeEventSchema, { ...event, data: { noteId: "n-01" } });
+});
+
+test("notes client distinguishes root and day outlines and sends a multiline edit intact", async () => {
+  const id = NoteId.from(27);
+  const date = "2026-02-18";
+  const note = { id, in: null, text: "# Title\n- list item" };
+  const { signal } = new AbortController();
+  const base = `http://localhost${API_PREFIX}/projects/${demo}/notes`;
+  const client = createEeveeClient({
+    baseUrl: "http://localhost",
+    fetch: async (input, init) => {
+      assert.equal(init?.signal, signal);
+      if (init?.method === "PATCH") {
+        assert.equal(String(input), base);
+        assert.deepEqual(JSON.parse(String(init.body)), { ...note, after: null });
+        return Response.json({ id, revision: 2 });
+      }
+      assert.equal(init?.method, "GET");
+      switch (String(input)) {
+        case `${base}/dates`:
+          return Response.json({ dates: [date], revision: 1 });
+        case base:
+          return Response.json({ root: null, notes: [note], revision: 1 });
+        case `${base}?date=${date}`:
+          return Response.json({ root: date, notes: [], revision: 1 });
+        case `${base}/${id}`:
+          return Response.json({ root: null, note, revision: 1 });
+        case `${base}/${id}/backlinks`:
+          return Response.json({ notes: [], messages: [] });
+        case `${base}/search?query=a%26b&todo=done&cursor=0`:
+          return Response.json({ matches: [], revision: 1, next: 2 });
+        default:
+          throw new Error(String(input));
+      }
+    },
+  });
+  assert.deepEqual((await client.listNoteDates(demo, signal)).dates, [date]);
+  assert.deepEqual((await client.getNotes(demo, null, signal)).notes, [note]);
+  assert.equal((await client.getNotes(demo, date, signal)).root, date);
+  assert.deepEqual((await client.getNote(demo, id, signal)).note, note);
+  assert.deepEqual(await client.getNoteBacklinks(demo, id, signal), { notes: [], messages: [] });
+  assert.equal(
+    (await client.searchNotes(demo, { query: "a&b", todo: "done", cursor: 0, signal })).next,
+    2,
+  );
+  assert.deepEqual(await client.editNote(demo, { ...note, after: null }, signal), {
+    id,
+    revision: 2,
+  });
 });

@@ -31,7 +31,7 @@ const ROUTER_RULES: Record<string, RegExp> = {
   "annotation quotes alone change nothing": /a quote alone changes nothing/g,
   "context is not permission": /not permission to start work/g,
   "silence is not consent": /Silence is not consent/g,
-  "Workers can't see the chat": /can't see this chat or Today/g,
+  "Workers can't see the chat": /can't see this chat or Notes/g,
   "self-contained assignment": /self-contained assignment/g,
   "overlapping edits stay sequential": /overlapping edits sequential/g,
   "requirement changes redirect Workers": /redirect affected Workers/g,
@@ -56,7 +56,7 @@ const ROUTER_RULES: Record<string, RegExp> = {
   "ask_user is for decisions": /decision that changes what happens next/g,
   "answers are final decisions": /final decisions/g,
   "end_turn sends nothing": /without sending a message to the user/g,
-  "Today changes need a request": /Change it only when asked/g,
+  "Notes changes need a request": /Change Notes only when asked/g,
 };
 
 const WORKER_RULES: Record<string, RegExp> = {

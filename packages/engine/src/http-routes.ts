@@ -10,7 +10,7 @@ import {
   CreateProjectRequestSchema,
   CreateProviderRequestSchema,
   DeleteRequestSchema,
-  EditTodayRequestSchema,
+  EditNoteRequestSchema,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
   ImportProviderModelsRequestSchema,
@@ -56,11 +56,13 @@ import {
   parseListProjectTasksQuery,
   parseListTasksQuery,
   parseModelsQuery,
+  parseNotesRoot,
   parseProjectFilesQuery,
   parseProjectFileTreeQuery,
   parseProjectHistoryQuery,
   parseReadTaskQuery,
   parseResolveProjectFileQuery,
+  parseSearchNotesQuery,
   parseStreamTaskQuery,
   parseTicketAcceptancesQuery,
   parseTicketEventsQuery,
@@ -77,6 +79,7 @@ import {
   readUtf8Body,
   route,
   sendJson,
+  validateQueryKeys,
 } from "./http-io.ts";
 import type { SseStreamHandlers } from "./http-sse.ts";
 import { ENGINE_VERSION } from "./runtime.ts";
@@ -657,30 +660,35 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
   ];
 
-  const todayRoutes: readonly Route[] = [
-    route("GET", "/projects/:projectId/today", async ({ res, params }) => {
-      sendJson(res, 200, await projects.listToday(params.projectId));
+  const notes = prefixedRoutes("/projects/:projectId/notes");
+  const noteRoutes: readonly Route[] = [
+    notes("GET", "/dates", async ({ res, url, params }) => {
+      validateQueryKeys(url);
+      const result = await projects.listNoteDates(params.projectId);
+      sendJson(res, 200, result, revisionHeaders(result.revision));
     }),
-    route("GET", "/projects/:projectId/today-search", async ({ res, url, params }) => {
-      const query = url.searchParams.get("query");
-      const todo = url.searchParams.get("todo");
-      sendJson(
-        res,
-        200,
-        await projects.searchToday(params.projectId, {
-          ...(query === null ? {} : { query }),
-          ...(todo === null ? {} : { todo }),
-        }),
-      );
+    notes("GET", "", async ({ res, url, params }) => {
+      const result = await projects.getNotes(params.projectId, parseNotesRoot(url));
+      sendJson(res, 200, result, revisionHeaders(result.revision));
     }),
-    route("GET", "/projects/:projectId/today/:date", async ({ res, params }) => {
-      const result = await projects.getToday(params.projectId, params.date);
-      sendJson(res, 200, result, revisionHeaders(result.page.revision));
+    notes("GET", "/search", async ({ res, url, params }) => {
+      const result = await projects.searchNotes(params.projectId, parseSearchNotesQuery(url));
+      sendJson(res, 200, result, revisionHeaders(result.revision));
     }),
-    route("PATCH", "/projects/:projectId/today/:date", async ({ req, res, params }) => {
-      const input = await readRevisionBody(req, EditTodayRequestSchema, "EditTodayRequest");
-      const result = await projects.editToday(params.projectId, params.date, input);
-      sendJson(res, 200, result, revisionHeaders(result.page.revision));
+    notes("GET", "/:noteId", async ({ res, url, params }) => {
+      validateQueryKeys(url);
+      const result = await projects.getNote(params.projectId, params.noteId);
+      sendJson(res, 200, result, revisionHeaders(result.revision));
+    }),
+    notes("GET", "/:noteId/backlinks", async ({ res, url, params }) => {
+      validateQueryKeys(url);
+      sendJson(res, 200, await projects.getNoteBacklinks(params.projectId, params.noteId));
+    }),
+    notes("PATCH", "", async ({ req, res, url, params }) => {
+      validateQueryKeys(url);
+      const input = await readRevisionBody(req, EditNoteRequestSchema, "EditNoteRequest");
+      const result = await projects.editNote(params.projectId, input);
+      sendJson(res, 200, result, revisionHeaders(result.revision));
     }),
   ];
 
@@ -851,7 +859,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ...settingsRoutes,
     ...projectRoutes,
     ...routerRoutes,
-    ...todayRoutes,
+    ...noteRoutes,
     ...ticketRoutes,
     ...workerRoutes,
     ...questionRoutes,

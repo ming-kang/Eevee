@@ -30,7 +30,9 @@ import { RouterSubmissionsDoc, type StoredWorker, WorkQueueDoc } from "./docs.ts
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
+import { syncEvents } from "./history/projection.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
+import type { RouterHistoryAccess } from "./history/router.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
@@ -71,6 +73,7 @@ import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
 export class ProjectRuntime {
   readonly tasks: TaskManager;
   readonly projectId: ProjectId;
+  readonly historyIndex?: RouterHistoryAccess;
   readonly #deps: OpenProjectDeps;
   readonly #living = new AbortController();
   readonly #livingContext: Context;
@@ -100,6 +103,18 @@ export class ProjectRuntime {
   constructor(deps: OpenProjectDeps) {
     this.#deps = deps;
     this.projectId = deps.projectId;
+    const open = deps.openRouterIndex;
+    if (open) {
+      let synced = Promise.resolve();
+      this.historyIndex = async (context) => {
+        this.#routerIndex ??= open();
+        const index = this.#routerIndex;
+        const sync = () => syncEvents(this.#requireRoot(), index, context);
+        synced = synced.then(sync, sync);
+        await synced;
+        return index;
+      };
+    }
     this.#livingContext = withAbortSignal(this.#living.signal, BACKGROUND_CONTEXT);
     this.#registry = createRegistry();
     this.#launcher = new WorkerLauncher({
@@ -134,7 +149,6 @@ export class ProjectRuntime {
       };
       this.#unsubscribeConfig = this.#deps.config.subscribe(changed);
       this.#unsubscribeMcp = this.#deps.mcp?.subscribe(changed);
-      const { openRouterIndex } = this.#deps;
       installProjectExtensions({
         registry: this.#registry,
         config: () => this.#config(),
@@ -148,12 +162,7 @@ export class ProjectRuntime {
         snapshot: async (id, context, at) =>
           (await this.#harness?.conversation(id, context))?.context(context, { at }),
         onCompactionUsage: this.#compactionUsage.record,
-        routerHistory:
-          openRouterIndex &&
-          (() => {
-            this.#routerIndex ??= openRouterIndex();
-            return { root: this.#requireRoot(), index: this.#routerIndex };
-          }),
+        routerHistory: this.historyIndex,
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
 

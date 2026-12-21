@@ -50,6 +50,7 @@ import type { MessageFocus, Quote, QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { RouterTaskStrip } from "./router-tasks.tsx";
 import { showToast } from "./toast.tsx";
+import type { CollectMessage } from "./transcript.ts";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
 import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, useDraft } from "./use-draft.ts";
@@ -278,6 +279,7 @@ export const Router = memo(function Router({
   openQuestion,
   messageFocus,
   quote,
+  collect,
   openQuoteAnchor,
   hidden,
   activity,
@@ -302,6 +304,7 @@ export const Router = memo(function Router({
   openQuestion: (id: QuestionId) => void;
   messageFocus?: MessageFocus | EeveeMessageRef;
   quote: Quote;
+  collect?: CollectMessage;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   hidden: boolean;
   activity?: ReactNode;
@@ -485,6 +488,7 @@ export const Router = memo(function Router({
             mode="chat"
             findRef={find}
             quote={quote}
+            collect={enabled ? collect : undefined}
             openQuoteAnchor={openQuoteAnchor}
             retry={enabled && failed ? retryAction : undefined}
             retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}

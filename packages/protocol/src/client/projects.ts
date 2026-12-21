@@ -146,7 +146,6 @@ export function createProjectsClient(transport: HttpTransport) {
       const query = buildQuery({
         tickets: cursors.tickets,
         questions: cursors.questions,
-        today: cursors.today,
       });
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/history${query}`,

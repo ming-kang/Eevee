@@ -14,15 +14,14 @@ import {
 } from "@eevee/protocol";
 import {
   lastSerialCounter,
+  NotesIndexDoc,
   ProjectIndexDoc,
   RouterQuestionDoc,
   type StoredTicket,
   TicketIndexDoc,
-  TodayDoc,
   WorkQueueDoc,
 } from "./docs.ts";
 import { readTicketsById } from "./ticket-store.ts";
-import { summarizeTodayPage } from "./today-ops.ts";
 
 const PAGE_SIZE = 32;
 const MAX_ROW_BYTES = 16 * 1024;
@@ -72,22 +71,14 @@ async function loadRows(
   context: Context,
   ticketIds: readonly TicketId[],
   questionIds: readonly QuestionId[],
-  dates: readonly string[],
 ): Promise<ProjectHistoryPage> {
-  const [tickets, questions, today] = await Promise.all([
+  const [tickets, questions] = await Promise.all([
     readTicketsById(reader, ticketIds, context),
     Promise.all(questionIds.map((id) => reader.snapshot(RouterQuestionDoc, id, context))),
-    Promise.all(
-      dates.map(async (date) => {
-        const page = await reader.snapshot(TodayDoc, date, context);
-        return page && summarizeTodayPage({ date, ...page });
-      }),
-    ),
   ]);
   return {
     tickets: tickets.map(ticketRow),
     questions: questions.flatMap((item) => (item ? [questionRow(item)] : [])),
-    today: today.filter((page) => page !== undefined),
   };
 }
 
@@ -112,7 +103,7 @@ export async function readProjectHistory(
 ): Promise<ProjectHistoryPage> {
   const [board, project] = await Promise.all([
     cursors.tickets ? reader.snapshot(TicketIndexDoc, context) : undefined,
-    cursors.today || cursors.questions ? reader.snapshot(ProjectIndexDoc, context) : undefined,
+    cursors.questions ? reader.snapshot(ProjectIndexDoc, context) : undefined,
   ]);
   const ids = board?.ids ?? [];
   const end = Math.min(ids.length, cursors.tickets ?? 0);
@@ -120,21 +111,15 @@ export async function readProjectHistory(
     project ? lastSerialCounter(project.lastQuestion, "Question") : 0,
     cursors.questions ?? 0,
   );
-  const dates = project?.todayDays ?? [];
-  const before = cursors.today;
-  const start = before ? dates.findIndex(({ date }) => date < before) : -1;
-  const days = start === -1 ? [] : dates.slice(start, start + PAGE_SIZE).map(({ date }) => date);
   const page = await loadRows(
     reader,
     context,
     ids.slice(Math.max(0, end - PAGE_SIZE), end),
     questionIds(questions),
-    days,
   );
   const history: ProjectHistoryCursors = {};
   if (end > PAGE_SIZE) history.tickets = end - PAGE_SIZE;
   if (questions > PAGE_SIZE) history.questions = questions - PAGE_SIZE;
-  if (days.length && start + days.length < dates.length) history.today = days.at(-1);
   if (Object.keys(history).length) page.history = history;
   return page;
 }
@@ -144,13 +129,13 @@ export function recentTicketIds(ids: readonly TicketId[]) {
 }
 
 export async function loadProjectRows(reader: DocumentReader, context: Context) {
-  const [board, project, work] = await Promise.all([
+  const [board, project, work, notes] = await Promise.all([
     reader.snapshot(TicketIndexDoc, context),
     reader.snapshot(ProjectIndexDoc, context),
     reader.snapshot(WorkQueueDoc, context),
+    reader.snapshot(NotesIndexDoc, context),
   ]);
   const ids = board?.ids ?? [];
-  const dates = project?.todayDays ?? [];
   const pending = project?.pendingQuestionIds ?? [];
   const counts: ProjectCounts = {
     totalTickets: ids.length,
@@ -164,16 +149,11 @@ export async function loadProjectRows(reader: DocumentReader, context: Context) 
     context,
     recentWithActive(ids.slice(-PAGE_SIZE), work?.ticketIds ?? []),
     recentWithActive(questionIds(counts.totalQuestions), pending),
-    dates.slice(0, PAGE_SIZE).map(({ date }) => date),
   );
-  return { page, counts, ids: recentTicketIds(ids), dayCount: dates.length };
+  return { page, counts, ids: recentTicketIds(ids), notesRevision: notes?.revision ?? 0 };
 }
 
-export function boundProjectView(
-  state: ProjectState,
-  ids: readonly TicketId[],
-  dayCount: number,
-): ProjectState {
+export function boundProjectView(state: ProjectState, ids: readonly TicketId[]): ProjectState {
   const history: ProjectHistoryCursors = {};
   const { counts } = state;
   const recent = new Set(ids);
@@ -195,14 +175,11 @@ export function boundProjectView(
     .filter((q) => QuestionId.number(q.id) <= floor && q.status === "pending")
     .slice(-PAGE_SIZE);
   if (floor > 0) history.questions = floor;
-  const today = state.today.slice(0, PAGE_SIZE);
-  if (dayCount > today.length) history.today = today.at(-1)?.date;
   const { history: _previous, ...rest } = state;
   return {
     ...rest,
     tickets: [...earlier, ...tickets],
     questions: [...pending, ...currentQuestions],
-    today,
     ...(Object.keys(history).length && { history }),
   };
 }

@@ -18,7 +18,7 @@ import {
   BackgroundTaskStatusSchema,
   EntryRefSchema,
   ModelChoiceSchema,
-  NodeId,
+  NoteId,
   QuestionId,
   RunFailureSummarySchema,
   RunOutcomeSchema,
@@ -34,7 +34,6 @@ import {
   TicketStatusSchema,
   TicketTodoSchema,
 } from "./ticket.ts";
-import { TodayDateSchema } from "./today.ts";
 
 export const EVENT_PAYLOAD_LIMIT_BYTES = 4096;
 export const STEER_PREVIEW_CHARS = 200;
@@ -42,7 +41,6 @@ export const PROGRESS_CHARS = 500;
 export const REPORT_PREVIEW_CHARS = 280;
 export const TASK_COMMAND_CHARS = 200;
 export const TICKET_PREVIEW_CHARS = 200;
-export const TODAY_NODE_IDS_LIMIT = 20;
 
 const TicketEditedFieldSchema = oneOf(["title", "body", "todos", "profile"]);
 export type TicketEditedField = Static<typeof TicketEditedFieldSchema>;
@@ -149,18 +147,8 @@ const RouterRunEndedEventSchema = event("router.run.ended", {
 const RouterNotifiedEventSchema = event("router.notified", {
   noticeIds: arr(int({ minimum: 1 })),
 });
-const TodayChangedEventSchema = event("today.changed", {
-  date: TodayDateSchema,
-  revision: int({ minimum: 0 }),
-  nodeIds: arr(NodeId.schema),
-  actor: ActorSchema,
-  nodeCount: int({ minimum: 0 }),
-  openTodos: int({ minimum: 0 }),
-  updatedAt: num(),
-});
 const TicketMentionedEventSchema = event("ticket.mentioned", {
-  date: TodayDateSchema,
-  nodeId: NodeId.schema,
+  noteId: NoteId.schema,
 });
 
 export const EeveeEventSchema = union([
@@ -184,7 +172,6 @@ export const EeveeEventSchema = union([
   RouterRunStartedEventSchema,
   RouterRunEndedEventSchema,
   RouterNotifiedEventSchema,
-  TodayChangedEventSchema,
   TicketMentionedEventSchema,
 ]);
 export type EeveeEvent = Static<typeof EeveeEventSchema>;
@@ -212,7 +199,6 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "router.run.started": 1,
   "router.run.ended": 1,
   "router.notified": 1,
-  "today.changed": 1,
   "ticket.mentioned": 1,
 };
 

@@ -20,7 +20,7 @@ function makeState(
       totalQuestions: 0,
       failedTickets: 0,
     },
-    today: [],
+    notesRevision: 0,
     tickets: [],
     questions: [],
   };
@@ -37,7 +37,6 @@ function makeChange(
     router: { activity },
     tickets: [],
     removedTicketIds: [],
-    today: [],
     questions: [],
     timelines: [],
     results: [],

@@ -50,6 +50,7 @@ import {
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
 import {
+  type CollectMessage,
   formatMessageTime,
   isGroupedMessage,
   latestRouterRetryKey,
@@ -162,6 +163,7 @@ const Message = memo(function Message({
   onJumpQuote,
   onOpenTask,
   quote: onQuote,
+  collect,
   source,
   openQuoteAnchor,
   speed,
@@ -177,6 +179,7 @@ const Message = memo(function Message({
   onJumpQuote?: (target: TranscriptTarget) => void;
   onOpenTask?: (taskId: BackgroundTaskId) => void;
   quote?: Quote;
+  collect?: CollectMessage;
   source: (key: string) => MessageFocus | undefined;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
@@ -185,6 +188,9 @@ const Message = memo(function Message({
   const { t } = useI18n();
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
   const quote = onQuote && ((text: string) => onQuote(text, source(item.key)));
+  const { noteEntryId } = item;
+  const addToNotes =
+    collect && noteEntryId ? (text: string) => collect({ entryId: noteEntryId, text }) : undefined;
   const chat = mode === "chat";
   const time = chat ? formatMessageTime(item.at) : "";
   const sender = item.from && (
@@ -227,7 +233,13 @@ const Message = memo(function Message({
           return (
             <>
               {chat && (copyText.trim() || retry || time) && (
-                <MessageActions text={copyText} quote={quote} retry={retry} time={time} />
+                <MessageActions
+                  text={copyText}
+                  quote={quote}
+                  collect={addToNotes}
+                  retry={retry}
+                  time={time}
+                />
               )}
               {!!item.images?.length && (
                 <div className="message-images">
@@ -343,7 +355,13 @@ const Message = memo(function Message({
       )}
       {showActions && (
         <footer className="message-meta">
-          <MessageActions text={item.text} quote={quote} retry={retry} time={time} />
+          <MessageActions
+            text={item.text}
+            quote={quote}
+            collect={addToNotes}
+            retry={retry}
+            time={time}
+          />
           {showMeta && (
             <AssistantChatMeta
               model={item.model}
@@ -463,6 +481,7 @@ export const Transcript = memo(function Transcript({
   onOpenTask,
   retry,
   retryTurn,
+  collect,
   quote,
   openQuoteAnchor,
 }: {
@@ -484,6 +503,7 @@ export const Transcript = memo(function Transcript({
   retry?: RetryAction;
   retryTurn?: RetryAction;
   quote?: Quote;
+  collect?: CollectMessage;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
@@ -693,6 +713,7 @@ export const Transcript = memo(function Transcript({
           onJumpQuote={quoteTargets ? jumpTo : undefined}
           onOpenTask={onOpenTask}
           quote={quote}
+          collect={chat && !ticketId ? collect : undefined}
           source={source}
           openQuoteAnchor={openQuoteAnchor}
           speed={settled.get(item.key)}
@@ -719,6 +740,8 @@ export const Transcript = memo(function Transcript({
       quoteTargets,
       jumpTo,
       onOpenTask,
+      collect,
+      ticketId,
       quote,
       openQuoteAnchor,
       settled,

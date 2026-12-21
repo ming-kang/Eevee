@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { MAX_SERIAL, NodeId, QuestionId, TicketId, TodoId } from "@eevee/protocol";
+import { MAX_SERIAL, NoteId, QuestionId, TicketId, TodoId } from "@eevee/protocol";
 import { nextSerialCounter, ProjectIndexDoc, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
 import { ProjectError } from "../src/errors.ts";
 import { EventsDoc, readTicketEvents } from "../src/events.ts";
@@ -40,7 +40,7 @@ async function expectRejectedCounters(
   }
 }
 
-test("concurrent Ticket, Question and Today creation allocates unique contiguous serials", async (t) => {
+test("concurrent Ticket, Question and Note creation allocates unique contiguous serials", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
   const { project } = f;
@@ -77,26 +77,16 @@ test("concurrent Ticket, Question and Today creation allocates unique contiguous
   );
   assert.equal((await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT))?.lastQuestion, 24);
 
-  await Promise.all(
-    Array.from({ length: 12 }, (_, i) =>
-      project.today.edit("2026-12-15", { text: `- Root ${i}\n  - Leaf ${i}` }),
+  const notes = await Promise.all(
+    Array.from({ length: 24 }, (_, i) =>
+      project.notes.edit({ in: i % 2 ? null : "2026-12-15", text: `Note ${i}` }),
     ),
   );
-  const today = await project.today.get("2026-12-15");
-  assert.equal(today.nodes.length, 24);
   assert.deepEqual(
-    today.nodes.map((node) => NodeId.number(node.id)),
+    notes.map(({ id }) => NoteId.number(id)).sort((a, b) => a - b),
     Array.from({ length: 24 }, (_, i) => i + 1),
   );
-  for (let i = 0; i < today.nodes.length; i += 2) {
-    const root = today.nodes[i];
-    const leaf = today.nodes[i + 1];
-    assert.ok(root && leaf);
-    assert.equal(root.parentId, undefined);
-    assert.equal(leaf.parentId, root.id);
-    assert.equal(NodeId.number(leaf.id), NodeId.number(root.id) + 1);
-  }
-  assert.equal((await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT))?.lastNode, 24);
+  assert.equal((await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT))?.lastNote, 24);
 });
 
 test("deleting the newest Ticket and clearing questions or notes never reuse serials across restart", async (t) => {
@@ -109,14 +99,9 @@ test("deleting the newest Ticket and clearing questions or notes never reuse ser
   });
   const answered = await f.project.questions.create({ items: [{ question: "Keep?" }] });
   const withdrawn = await f.project.questions.create({ items: [{ question: "Withdraw?" }] });
-  const day = await f.project.today.edit("2026-12-15", { text: "- Keep\n- Remove" });
-  const [keepNode, removeNode] = day.nodes;
-  assert.ok(keepNode && removeNode);
-  await f.project.today.edit("2026-12-15", {
-    nodeId: removeNode.id,
-    remove: true,
-    recursive: true,
-  });
+  const keep = await f.project.notes.edit({ in: "2026-12-15", text: "Keep" });
+  const child = await f.project.notes.edit({ in: keep.id, text: "Remove" });
+  await f.project.notes.edit({ id: child.id, remove: true });
   await f.project.questions.answer(answered.id, { answers: ["Yes"] });
   await withdrawRouterQuestion(f.project.harness, withdrawn.id, BACKGROUND_CONTEXT);
   await f.project.tickets.delete(doomed.id);
@@ -126,10 +111,12 @@ test("deleting the newest Ticket and clearing questions or notes never reuse ser
   assert.equal(afterDelete.id, TicketId.from(3));
   const nextQuestion = await project.questions.create({ items: [{ question: "Next?" }] });
   assert.equal(nextQuestion.id, QuestionId.from(3));
-  const nextDay = await project.today.edit("2026-12-16", { text: "Next note" });
-  assert.equal(nextDay.nodes[0]?.id, NodeId.from(3));
+  const nextDay = await project.notes.edit({ in: "2026-12-16", text: "Next note" });
+  assert.equal(nextDay.id, NoteId.from(3));
   assert.equal((await project.tickets.get(first.id)).title, "Keep");
-  assert.deepEqual((await project.today.get("2026-12-15")).nodes, [keepNode]);
+  assert.deepEqual((await project.notes.outline("2026-12-15")).notes, [
+    { id: keep.id, in: "2026-12-15", text: "Keep" },
+  ]);
   await assert.rejects(project.tickets.get(doomed.id), { code: "ticket_not_found" });
   await assert.rejects(project.tickets.events(doomed.id), { code: "ticket_not_found" });
   assert.equal((await project.questions.get(withdrawn.id)).status, "withdrawn");
@@ -191,7 +178,7 @@ test("missing, corrupted, exhausted and colliding counters reject writes without
     todos: [{ text: "Existing todo" }],
   });
   await project.questions.create({ items: [{ question: "Existing?" }] });
-  await project.today.edit("2026-12-15", { text: "Existing note" });
+  await project.notes.edit({ in: "2026-12-15", text: "Existing note" });
 
   const badJsonValues = [undefined, null, -1, 1.5, "1", true, MAX_SERIAL];
   await expectRejectedCounters(
@@ -251,21 +238,21 @@ test("missing, corrupted, exhausted and colliding counters reject writes without
     (value) =>
       harness.commit(async (tx) => {
         const index = await tx.doc(ProjectIndexDoc);
-        if (value === undefined) Reflect.deleteProperty(index, "lastNode");
-        else Reflect.set(index, "lastNode", value);
+        if (value === undefined) Reflect.deleteProperty(index, "lastNote");
+        else Reflect.set(index, "lastNote", value);
       }, BACKGROUND_CONTEXT),
-    () => project.today.edit("2026-12-16", { text: "Rejected cross-day note" }),
-    async () => (await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT))?.lastNode,
+    () => project.notes.edit({ in: "2026-12-16", text: "Rejected cross-day note" }),
+    async () => (await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT))?.lastNote,
   );
-  assert.deepEqual((await project.today.get("2026-12-16")).nodes, []);
+  assert.deepEqual((await project.notes.outline("2026-12-16")).notes, []);
   assert.deepEqual(
-    (await project.today.get("2026-12-15")).nodes.map((node) => node.id),
-    [NodeId.from(1)],
+    (await project.notes.outline("2026-12-15")).notes.map((note) => note.id),
+    [NoteId.from(1)],
   );
 
   await harness.commit(async (tx) => {
     const index = await tx.doc(ProjectIndexDoc);
-    index.lastNode = 1;
+    index.lastNote = 1;
   }, BACKGROUND_CONTEXT);
   const setLastTodo = (value: unknown) =>
     harness.commit(async (tx) => {
@@ -308,10 +295,9 @@ test("rolled-back transactions do not burn candidate serials", async (t) => {
     }),
     { code: "ticket_not_found" },
   );
-  await assert.rejects(
-    project.today.edit("2026-12-15", { text: "Orphan", parentId: NodeId.from(99) }),
-    { code: "today_node_not_found" },
-  );
+  await assert.rejects(project.notes.edit({ text: "Orphan", in: NoteId.from(99) }), {
+    code: "note_not_found",
+  });
 
   const ticket = await routerCreateTicket(project, {
     title: "Valid",
@@ -321,8 +307,8 @@ test("rolled-back transactions do not burn candidate serials", async (t) => {
   assert.equal(ticket.todos[0]?.id, TodoId.from(1));
   const question = await project.questions.create({ items: [{ question: "Valid?" }] });
   assert.equal(question.id, QuestionId.from(1));
-  const page = await project.today.edit("2026-12-15", { text: "Valid note" });
-  assert.equal(page.nodes[0]?.id, NodeId.from(1));
+  const page = await project.notes.edit({ in: "2026-12-15", text: "Valid note" });
+  assert.equal(page.id, NoteId.from(1));
 
   await assert.rejects(
     routerUpdateTicket(project, ticket.id, {

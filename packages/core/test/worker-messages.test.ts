@@ -258,7 +258,7 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
       if (text === "chat") {
         busy = true;
         await chat.promise;
-        return reply([call("today", { action: "read" })], { stopReason: "toolUse" });
+        return reply([call("notes", { action: "list" })], { stopReason: "toolUse" });
       }
       if (text.endsWith("Ask while working.")) {
         return reply([call("ask_router", { question: "Keep the old API?" })], {

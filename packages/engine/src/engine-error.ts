@@ -67,7 +67,7 @@ export class EngineError extends Error {
 const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, code: string]> = {
   not_ready: [412, "not_ready"],
   invalid_action: [409, "invalid_action"],
-  today_node_not_found: [404, "today_node_not_found"],
+  note_not_found: [404, "note_not_found"],
   ticket_not_found: [404, "ticket_not_found"],
   ticket_busy: [409, "ticket_busy"],
   not_ticket_worker: [409, "not_ticket_worker"],

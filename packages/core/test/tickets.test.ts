@@ -544,9 +544,9 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
   }
 });
 
-test("Today lines mention existing Tickets without creating or starting them", async () => {
+test("Notes mention existing local Tickets without creating or starting them", async () => {
   const fixture = await openTestProject({
-    prefix: "eevee-today-mention-",
+    prefix: "eevee-note-mention-",
 
     config: { title: "Mention" },
   });
@@ -562,21 +562,11 @@ test("Today lines mention existing Tickets without creating or starting them", a
     unsubscribe = project.subscribeEvents({ change: (change) => seen.push(change) });
     const before = await project.snapshot(BACKGROUND_CONTEXT);
     const beforeEventCount = (await project.tickets.events(ticket.id)).events.length;
-    const added = await project.today.edit(undefined, { text: `Release @${ticket.id}` });
-    const lineId = added.nodes[0]?.id;
-    assert.ok(lineId);
-    const withChild = await project.today.edit(undefined, {
-      parentId: lineId,
-      text: "Collect merged PRs",
-      todo: "done",
-    });
-    assert.deepEqual(
-      withChild.nodes.map((node) => [node.text, node.todo, node.parentId]),
-      [
-        [`Release @${ticket.id}`, undefined, undefined],
-        ["Collect merged PRs", "done", lineId],
-      ],
-    );
+    const ignored = "[ @t-1 ](eevee:p-12345678-1234-4234-8234-123456789abc/t-1) \n\n```\n@t-1\n```";
+    await project.notes.edit({ text: ignored });
+    const { id } = await project.notes.edit({ text: `Release @${ticket.id} @${ticket.id} @t-999` });
+    await project.notes.edit({ id, text: `Updated @${ticket.id}` });
+    const moved = await project.notes.edit({ id, in: "2026-12-16" });
     await project.settled();
     const after = await project.snapshot(BACKGROUND_CONTEXT);
     await waitFor(
@@ -590,14 +580,17 @@ test("Today lines mention existing Tickets without creating or starting them", a
       expectedSeq = change.seq;
     }
     assert.equal(expectedSeq, after.seq);
-    assert.ok(changes.some((change) => change.today.length > 0));
+    assert.equal(after.notesRevision, moved.revision);
     assert.ok(changes.some((change) => change.timelines.includes(ticket.id)));
     assert.ok(changes.every((change) => change.tickets.length === 0));
     const folded = changes.reduce(applyProjectChange, before);
     assert.deepEqual(folded, after);
     const ticketEvents = (await project.tickets.events(ticket.id)).events.slice(beforeEventCount);
     const types = ticketEvents.map((event) => event.type);
-    assert.ok(types.includes("ticket.mentioned"));
+    assert.deepEqual(
+      ticketEvents.flatMap((event) => (event.type === "ticket.mentioned" ? [event.data] : [])),
+      [{ noteId: id }],
+    );
     for (const type of ["ticket.created", "ticket.status", "run.started"] as const) {
       assert.ok(!types.includes(type), type);
     }
@@ -704,38 +697,6 @@ test("formatOpenTodos counts open work and caps the named to-dos", () => {
     formatOpenTodos([todo(1), todo(2), todo(3), todo(4), todo(5)]),
     "Open to-dos (5/5): todo-1 task 1; todo-2 task 2; todo-3 task 3; +2 more",
   );
-});
-
-test("today edit applies the supplied to-do state to top-level added lines only", async () => {
-  const fixture = await openTestProject({
-    prefix: "eevee-today-todo-",
-
-    config: { title: "To-do edit" },
-  });
-  const project = fixture.project;
-  try {
-    const page = await project.today.edit(undefined, {
-      text: "  one\r\n    nested\r\n  - [x] kept\r\n  - plain bullet\r\n  - [ ] explicit",
-      todo: "todo",
-    });
-    assert.deepEqual(
-      page.nodes.map((node) => [node.text, node.todo]),
-      [
-        ["one", "todo"],
-        ["nested", undefined],
-        ["kept", "done"],
-        ["plain bullet", "todo"],
-        ["explicit", "todo"],
-      ],
-    );
-    assert.equal(page.nodes[1]?.parentId, page.nodes[0]?.id);
-    const text = "Keep the line break\n- inside this note";
-    const withBreak = await project.today.edit(undefined, { text, singleNode: true });
-    assert.equal(withBreak.nodes.length, page.nodes.length + 1);
-    assert.equal(withBreak.nodes.at(-1)?.text, text);
-  } finally {
-    await fixture.close();
-  }
 });
 
 test("the Owner handle only stops, deletes and reads Tickets; Router work owns the rest", async (t) => {

@@ -14,6 +14,7 @@ import {
   ListProjectTasksQuerySchema,
   ListTasksQuerySchema,
   ModelsQuerySchema,
+  NoteId,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
   type ProjectFileTreeQuery,
@@ -26,6 +27,7 @@ import {
   ReadTaskQuerySchema,
   type ResolveProjectFileQuery,
   ResolveProjectFileQuerySchema,
+  SearchNotesQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
   type TicketAcceptancesQuery,
@@ -37,7 +39,6 @@ import {
   TicketMentionsQuerySchema,
   type TicketResultsQuery,
   TicketResultsQuerySchema,
-  TodayDateSchema,
   WindowQuerySchema,
   WorkerId,
 } from "@eevee/protocol";
@@ -351,13 +352,31 @@ export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {
   });
 }
 
-export function parseProjectHistoryQuery(url: URL): ProjectHistoryCursors {
-  const fields = { tickets: queryInt, questions: queryInt, today: queryString };
+export function validateQueryKeys(
+  url: URL,
+  fields: Readonly<Record<string, QueryCoercer>> = {},
+): void {
   for (const key of url.searchParams.keys()) {
     if (!Object.hasOwn(fields, key) || url.searchParams.getAll(key).length > 1) {
-      throw new EngineError(400, "invalid_query", `Unknown or duplicate history parameter ${key}`);
+      throw new EngineError(400, "invalid_query", `Unknown or duplicate query parameter ${key}`);
     }
   }
+}
+
+export function parseNotesRoot(url: URL): string | null {
+  validateQueryKeys(url, { date: queryString });
+  return url.searchParams.get("date");
+}
+
+export function parseSearchNotesQuery(url: URL) {
+  const fields = { query: queryString, todo: queryString, cursor: queryInt };
+  validateQueryKeys(url, fields);
+  return parseQueryWithSchema(url, SearchNotesQuerySchema, fields);
+}
+
+export function parseProjectHistoryQuery(url: URL): ProjectHistoryCursors {
+  const fields = { tickets: queryInt, questions: queryInt };
+  validateQueryKeys(url, fields);
   return parseQueryWithSchema(url, ProjectHistoryCursorsSchema, fields);
 }
 
@@ -423,7 +442,7 @@ type PathParams = {
   readonly projectId: ProjectId;
   readonly workspace: string;
   readonly filePath: string;
-  readonly date: string;
+  readonly noteId: NoteId;
   readonly ticketId: TicketId;
   readonly workerId: WorkerId;
   readonly questionId: QuestionId;
@@ -439,7 +458,7 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   projectId: (raw) => parseWithSchema(ProjectId.schema, raw, "projectId"),
   workspace: (raw) => raw,
   filePath: (raw) => raw,
-  date: (raw) => parseWithSchema(TodayDateSchema, raw, "date"),
+  noteId: (raw) => parseWithSchema(NoteId.schema, raw, "noteId"),
   ticketId: (raw) => parseWithSchema(TicketId.schema, raw, "ticketId"),
   workerId: (raw) => parseWithSchema(WorkerId.schema, raw, "workerId"),
   questionId: (raw) => parseWithSchema(QuestionId.schema, raw, "questionId"),

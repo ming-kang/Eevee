@@ -51,12 +51,12 @@ export function diffStats(source: string): { added: number; removed: number } {
 type ToolActionLabel = LocaleKey | { doing: LocaleKey; done: LocaleKey };
 
 const manageActions = {
-  today: {
-    read: { doing: "Reading Today", done: "Read Today" },
-    search: { doing: "Searching Today", done: "Searched Today" },
-    add: { doing: "Adding to Today", done: "Added to Today" },
-    edit: { doing: "Editing Today", done: "Edited Today" },
-    remove: { doing: "Removing from Today", done: "Removed from Today" },
+  notes: {
+    list: { doing: "Listing notes", done: "Listed notes" },
+    search: { doing: "Searching notes", done: "Searched notes" },
+    add: { doing: "Adding note", done: "Added note" },
+    edit: { doing: "Editing note", done: "Edited note" },
+    remove: { doing: "Removing note", done: "Removed note" },
   },
   ticket: {
     list: { doing: "Listing tickets", done: "Listed tickets" },
@@ -129,11 +129,14 @@ export function toolSummary(step: ToolStep): string {
       return join(text("pattern"), text("path"));
     case "ls":
       return join(text("path") ?? ".");
-    case "today":
+    case "notes":
       return join(
-        actionOperand("today"),
-        text("date"),
-        text("nodeId"),
+        actionOperand("notes"),
+        text("id"),
+        text("in") && `in ${args.in}`,
+        args.after === "first" ? "first" : text("after") && `after ${args.after}`,
+        typeof args.depth === "number" ? `depth ${args.depth}` : undefined,
+        args.todo === "none" ? "clear todo" : text("todo"),
         text("query") ?? text("text"),
       );
     case "ticket":
@@ -209,7 +212,7 @@ const toolActions = {
   grep: { doing: "Searching file contents", done: "Searched file contents" },
   find: { doing: "Finding files", done: "Found files" },
   ls: { doing: "Listing directory", done: "Listed directory" },
-  today: "Manage Today",
+  notes: "Manage notes",
   ticket: "Manage tickets",
   worker: "Manage Workers",
   report: "Manage reports",

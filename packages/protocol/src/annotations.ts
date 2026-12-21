@@ -1,4 +1,4 @@
-import { NodeId, TicketId, TodoId, WorkerId } from "./ids.ts";
+import { NoteId, TicketId, TodoId, WorkerId } from "./ids.ts";
 
 export type QuoteAnchor =
   | {
@@ -10,8 +10,7 @@ export type QuoteAnchor =
       revision?: "HEAD";
       diff?: true;
     }
-  | { kind: "note"; id: string; title?: string }
-  | { kind: "today"; date: string; nodeId: NodeId }
+  | { kind: "note"; id: NoteId }
   | { kind: "ticket"; ticketId: TicketId; title: string; specVersion: number; todoId?: TodoId }
   | { kind: "delivery"; ticketId: TicketId; revision: number; item?: number }
   | { kind: "report"; ticketId: TicketId; workerId: WorkerId }
@@ -47,8 +46,6 @@ function validSource(value: unknown): value is QuoteAnchor {
         positive(a.conversationId) &&
         typeof a.key === "string"
       );
-    case "today":
-      return typeof a.date === "string" && /^\d{4}-\d\d-\d\d$/.test(a.date) && NodeId.is(a.nodeId);
     case "file":
       return (
         typeof a.path === "string" &&
@@ -59,7 +56,7 @@ function validSource(value: unknown): value is QuoteAnchor {
         (a.diff === undefined || a.diff === true)
       );
     case "note":
-      return typeof a.id === "string" && (a.title === undefined || typeof a.title === "string");
+      return NoteId.is(a.id) && Object.keys(a).every((key) => key === "kind" || key === "id");
     default:
       return false;
   }

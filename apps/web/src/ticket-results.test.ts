@@ -230,7 +230,7 @@ test("ticket result views refresh only on snapshots and changes affecting their 
       totalQuestions: 0,
       failedTickets: 0,
     },
-    today: [],
+    notesRevision: 0,
     tickets: [],
     questions: [],
   };
@@ -239,7 +239,6 @@ test("ticket result views refresh only on snapshots and changes affecting their 
     seq: 5,
     tickets: [],
     removedTicketIds: [],
-    today: [],
     questions: [],
     timelines: [],
     results: [],

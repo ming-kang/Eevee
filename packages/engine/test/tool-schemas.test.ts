@@ -10,7 +10,6 @@ import {
 } from "@eevee/agent";
 import {
   createRouterExtension,
-  createRouterHistoryExtension,
   createWorkerExtension,
   DEFAULT_PROJECT_LIMITS,
   type ProjectConfig,
@@ -69,18 +68,23 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     modelProfiles: { profiles: [] },
     skillPolicy: {},
   });
-  const router = createRouterExtension({
-    config,
-    create: async () => {
+  const router = createRouterExtension(
+    {
+      config,
+      create: async () => {
+        throw new Error("unused");
+      },
+      update: async () => {
+        throw new Error("unused");
+      },
+      send: async () => {
+        throw new Error("unused");
+      },
+    },
+    () => {
       throw new Error("unused");
     },
-    update: async () => {
-      throw new Error("unused");
-    },
-    send: async () => {
-      throw new Error("unused");
-    },
-  });
+  );
   const worker = createWorkerExtension({ config });
   const coding = createCodingToolsExtension({ powerShell: true, searchTools: true });
   const tasks = createTasksExtension();
@@ -99,10 +103,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   });
 
   try {
-    const history = createRouterHistoryExtension(() => {
-      throw new Error("unused");
-    });
-    const routerTools = [...(router.tools ?? []), ...(history.tools ?? [])];
+    const routerTools = router.tools ?? [];
     const workerTools = worker.tools ?? [];
     const description = (name: string) =>
       routerTools.find((tool) => tool.name === name)?.description ?? "";
@@ -114,7 +115,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
         "ticket",
         "worker",
         "report",
-        "today",
+        "notes",
         "ask_user",
         "withdraw_question",
         "end_turn",
@@ -213,9 +214,9 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       "reject",
       "describe",
     ]);
-    const today = properties("today", routerTools);
-    assert.deepEqual(actions(today.action), ["read", "search", "add", "edit", "remove"]);
-    assert.ok(!("remove" in today));
+    const notes = properties("notes", routerTools);
+    assert.deepEqual(actions(notes.action), ["list", "search", "add", "edit", "remove"]);
+    assert.ok(!("remove" in notes));
     const ask = properties("ask_user", routerTools);
     assert.deepEqual(Object.keys(ask), ["ticketId", "questions"]);
     assert.deepEqual(Object.keys(properties("withdraw_question", routerTools)), ["questionId"]);

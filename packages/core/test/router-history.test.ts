@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   fauxAssistantMessage,
   fauxText,
   fauxThinking,
   fauxToolCall,
+  getCurrentTools,
   type Message,
 } from "@earendil-works/pi-ai";
 import {
@@ -17,10 +19,13 @@ import {
 } from "@earendil-works/pi-durable";
 import { estimateTokens, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, RouterDispatchEntry } from "../src/docs.ts";
+import { resourceLines } from "../src/extensions/router-read.ts";
 import { searchPreview } from "../src/history/excerpt.ts";
 import { projectExchanges } from "../src/history/projection.ts";
-import { messageLines, readRange } from "../src/history/read.ts";
+import { readRange } from "../src/history/read.ts";
 import { eventHeader, type RouterHistoryEvent } from "../src/history/records.ts";
+
+import { fauxResponses, lastNonSystem, messageText, openTestProject } from "./project-fixture.ts";
 
 const now = Date.parse("2026-12-14T12:00:00Z");
 const ticketId = TicketId.from(1);
@@ -174,14 +179,43 @@ test("the six exchange types preserve attribution without tool noise, failed dis
   assert.equal(events[7]?.report?.status, "blocked");
 });
 
+test("Router read resolves note links without a history index or history tool", async (t) => {
+  let tools: string[] = [];
+  const results: string[] = [];
+  const fixture = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last?.role === "user") {
+        tools = getCurrentTools(ctx.messages).map((tool) => tool.name);
+        return fauxAssistantMessage(
+          [fauxToolCall("read", { path: messageText(last), offset: 2, limit: 1 })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (last?.role === "toolResult") results.push(messageText(last));
+      return fauxAssistantMessage("Done.");
+    }),
+  });
+  t.after(() => fixture.close());
+  const { project } = fixture;
+  const { id } = await project.notes.edit({ text: "First\nOriginal line" });
+  for (const path of [`eevee:${id}`, "eevee:m-1"]) {
+    await project.router.send(path);
+    await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  }
+  assert.ok(tools.includes("read") && !tools.includes("history"));
+  assert.equal(results[0], "Original line");
+  assert.match(results[1] ?? "", /History is unavailable/);
+});
+
 test("message reads are line-based and bounded, with character paging for an oversized line", () => {
   const path = "eevee:m-27";
-  const page = messageLines("before\noriginal\nafter", { path, offset: 2, limit: 1 });
+  const page = resourceLines("before\noriginal\nafter", { path, offset: 2, limit: 1 }, "message");
   assert.equal(page.output[0]?.text, "original");
   assert.equal(page.structuredOutput, "original");
   assert.match(page.diagnostics[0]?.message ?? "", /offset=3/);
-  assert.throws(() => messageLines("line", { path, offset: 2 }), /beyond end/);
-  const long = messageLines("界".repeat(20_000), { path });
+  assert.throws(() => resourceLines("line", { path, offset: 2 }, "message"), /beyond end/);
+  const long = resourceLines("界".repeat(20_000), { path }, "message");
   assert.equal(long.structuredOutput, "界".repeat(Math.floor((50 * 1024) / 3)));
   assert.match(long.diagnostics[0]?.message ?? "", /history read/);
 });

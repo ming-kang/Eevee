@@ -12,6 +12,8 @@ import {
 import {
   type InputMode,
   MAX_SERIAL,
+  type NoteId,
+  type NoteTodo,
   QuestionId,
   type QuestionItem,
   type RouterQuestion,
@@ -20,7 +22,6 @@ import {
   type TicketStatus,
   type TicketTodo,
   type TicketWorker,
-  type TodayNode,
   type WorkerId,
 } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
@@ -47,11 +48,9 @@ export const RouterDispatchEntry = defineEntry<{
 export type ProjectIndexState = {
   pendingQuestionIds: QuestionId[];
   lastQuestion: number;
-  lastNode: number;
+  lastNote: number;
   nextTicketQueueSeq?: number;
   routerInputDate?: string;
-  todayDays: { date: string; allocated: number }[];
-  routerTodayRead?: { date: string; revision: number };
   lastRouterReplyAt?: number;
 };
 
@@ -105,18 +104,6 @@ export function nextSerialCounter(value: unknown, label: string): number {
   return last + 1;
 }
 
-export function lastNodeSerial(index: Readonly<ProjectIndexState>): number {
-  const last = lastSerialCounter(index.lastNode, "Today node");
-  const allocated = index.todayDays.reduce((sum, day) => sum + day.allocated, 0);
-  if (last !== allocated) {
-    throw new ProjectError(
-      "invalid_action",
-      "Today node serial counter disagrees with allocation history.",
-    );
-  }
-  return last;
-}
-
 export type RouterSubmissionReceipt = MessageReceipt & {
   submissionId: number;
   mode: InputMode;
@@ -137,7 +124,7 @@ export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   kind: "eevee.project-index",
   version: 1,
   scope: "session",
-  initial: () => ({ pendingQuestionIds: [], lastQuestion: 0, lastNode: 0, todayDays: [] }),
+  initial: () => ({ pendingQuestionIds: [], lastQuestion: 0, lastNote: 0 }),
   checkpointWhen: () => true,
 });
 
@@ -221,18 +208,38 @@ export const WorkerRunDoc = defineDoc<WorkerRunState>({
   checkpointWhen: () => true,
 });
 
-export type TodayPageState = {
-  nodes: TodayNode[];
+export type NotesIndexState = {
   revision: number;
-  updatedAt: number;
+  children: Record<string, NoteId[]>;
+  removed: number;
 };
 
-export const TodayDoc = defineDocFamily<TodayPageState, null>({
-  kind: "eevee.today",
+export const NotesIndexDoc = defineDoc<NotesIndexState>({
+  kind: "eevee.notes-index",
+  version: 1,
+  scope: "session",
+  initial: () => ({ revision: 0, children: {}, removed: 0 }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
+});
+
+export function lastNoteSerial(
+  project: Readonly<ProjectIndexState>,
+  notes: Readonly<NotesIndexState>,
+) {
+  const last = lastSerialCounter(project.lastNote, "Note");
+  if (
+    last !== Object.values(notes.children).reduce((count, ids) => count + ids.length, notes.removed)
+  )
+    throw new ProjectError("invalid_action", "Note serial counter disagrees with allocations.");
+  return last;
+}
+
+export const NoteDoc = defineDocFamily<{ text: string; todo?: NoteTodo }, null>({
+  kind: "eevee.note",
   version: 1,
   scope: "session",
   family: true,
-  initial: () => ({ nodes: [], revision: 0, updatedAt: 0 }),
+  initial: () => ({ text: "" }),
   checkpointWhen: () => true,
 });
 

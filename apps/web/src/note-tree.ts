@@ -1,11 +1,30 @@
-import { type TicketId, type TodayTodoState, ticketMentions } from "@eevee/protocol";
-import type { EditableNode, NodeKey } from "./today-editor.ts";
+import { formatEeveeRef, type NoteTodo, type TicketId, ticketMentions } from "@eevee/protocol";
+import { plainText } from "./markdown-text.ts";
+import type { EditableNode, NodeKey } from "./note-editor.ts";
 
-type TodayRow = {
+type NoteRow = {
   readonly node: EditableNode;
   readonly depth: number;
   readonly childCount: number;
 };
+
+export function noteTitle(markdown: string) {
+  const first =
+    markdown
+      .trimStart()
+      .slice(0, 512)
+      .split(/[\r\n]/, 1)[0] ?? "";
+  const label = plainText(first) || first.trim();
+  const chars = [...label];
+  return chars.length > 72 ? `${chars.slice(0, 72).join("")}…` : label;
+}
+
+export function messageNote(message: { entryId: number; text: string }, mode: "link" | "copy") {
+  if (mode === "copy") return message.text;
+  const href = formatEeveeRef({ kind: "message", entryId: message.entryId });
+  const label = noteTitle(message.text).replace(/[\\[\]<>]/g, "\\$&");
+  return `[${label || `m-${message.entryId}`}](${href})`;
+}
 
 export function localTodayDate(now: Date = new Date()): string {
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -25,25 +44,25 @@ export function formatDay(
   }).format(new Date(`${date}T00:00`));
 }
 
-export function todayRows(nodes: readonly EditableNode[]): TodayRow[] {
+function rowsBelow(nodes: readonly EditableNode[], parentId?: NodeKey, expand = false): NoteRow[] {
   const children = new Map<NodeKey | undefined, EditableNode[]>();
   for (const node of nodes) {
     const list = children.get(node.parentId) ?? [];
     list.push(node);
     children.set(node.parentId, list);
   }
-  const rows: TodayRow[] = [];
+  const rows: NoteRow[] = [];
   const visit = (node: EditableNode, depth: number) => {
     const below = children.get(node.id) ?? [];
     rows.push({ node, depth, childCount: below.length });
-    if (node.folded) return;
+    if (!expand && node.folded) return;
     for (const child of below) visit(child, depth + 1);
   };
-  for (const node of children.get(undefined) ?? []) visit(node, 0);
+  for (const node of children.get(parentId) ?? []) visit(node, 0);
   return rows;
 }
 
-export function linkedTodayParts<T extends { readonly id: TicketId }>(
+export function linkedNoteParts<T extends { readonly id: TicketId }>(
   text: string,
   tickets: readonly T[],
 ) {
@@ -61,7 +80,7 @@ export function linkedTodayParts<T extends { readonly id: TicketId }>(
   return parts;
 }
 
-export function todayTextConflict(
+export function noteTextConflict(
   base: string,
   draft: string,
   incoming: string,
@@ -71,20 +90,29 @@ export function todayTextConflict(
   return "conflict";
 }
 
-export function todaySubtreeRows(nodes: readonly EditableNode[], rootId: NodeKey): TodayRow[] {
-  const rows = todayRows(
-    nodes.map((node) => (node.id === rootId ? { ...node, folded: false } : node)),
-  );
-  const start = rows.findIndex((row) => row.node.id === rootId);
-  if (start < 0) return [];
-  const base = rows[start]?.depth ?? 0;
-  const end = rows.findIndex((row, index) => index > start && row.depth <= base);
-  return rows
-    .slice(start + 1, end < 0 ? undefined : end)
-    .map((row) => ({ ...row, depth: row.depth - base - 1 }));
+export function noteRows(nodes: readonly EditableNode[]): NoteRow[] {
+  return rowsBelow(nodes);
 }
 
-export function todayPath(nodes: readonly EditableNode[], nodeId: NodeKey): EditableNode[] {
+export function noteSubtreeRows(nodes: readonly EditableNode[], rootId: NodeKey): NoteRow[] {
+  return rowsBelow(nodes, rootId);
+}
+
+export function noteExcerpt(nodes: readonly EditableNode[], id: NodeKey): string {
+  const root = nodes.find((node) => node.id === id);
+  if (!root) return "";
+  const rows = rowsBelow(nodes, id, true);
+  if (!rows.length) return root.text;
+  return [
+    root.text,
+    ...rows.map(({ node, depth }) => {
+      const indent = "  ".repeat(depth);
+      return `${indent}- ${node.text.replaceAll("\n", `\n${indent}  `)}`;
+    }),
+  ].join("\n");
+}
+
+export function notePath(nodes: readonly EditableNode[], nodeId: NodeKey): EditableNode[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const path: EditableNode[] = [];
   for (let node = byId.get(nodeId); node && path.length <= nodes.length; ) {
@@ -94,12 +122,12 @@ export function todayPath(nodes: readonly EditableNode[], nodeId: NodeKey): Edit
   return path;
 }
 
-type TodayPlacement = { readonly parentId: NodeKey | null; readonly after: NodeKey | null };
+type NotePlacement = { readonly parentId: NodeKey | null; readonly after: NodeKey | null };
 
 export function indentPlacement(
   nodes: readonly EditableNode[],
   nodeId: NodeKey,
-): TodayPlacement | undefined {
+): NotePlacement | undefined {
   const node = nodes.find((item) => item.id === nodeId);
   if (!node) return undefined;
   const siblings = nodes.filter((item) => item.parentId === node.parentId);
@@ -112,7 +140,7 @@ export function indentPlacement(
 export function outdentPlacement(
   nodes: readonly EditableNode[],
   nodeId: NodeKey,
-): TodayPlacement | undefined {
+): NotePlacement | undefined {
   const node = nodes.find((item) => item.id === nodeId);
   const parent =
     node?.parentId === undefined ? undefined : nodes.find((item) => item.id === node.parentId);
@@ -143,16 +171,6 @@ export function nextLine(
   };
 }
 
-export function nextTodayTodo(todo: EditableNode["todo"]): TodayTodoState | null {
+export function nextNoteTodo(todo: EditableNode["todo"]): NoteTodo | null {
   return todo === undefined ? "todo" : todo === "todo" ? "done" : null;
-}
-
-export function earlierTodayDates(
-  pages: readonly { readonly date: string; readonly nodeCount: number }[],
-  date: string,
-): string[] {
-  return pages
-    .filter((page) => page.date < date && page.nodeCount > 0)
-    .map((page) => page.date)
-    .sort((a, b) => b.localeCompare(a));
 }

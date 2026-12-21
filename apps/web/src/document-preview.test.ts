@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { utils, write } from "@e965/xlsx";
+import { NoteId } from "@eevee/protocol";
 import type { SpanScrollRequest } from "@pierre/diffs";
 import {
   diffQuotePath,
@@ -186,13 +187,13 @@ test("quotes split leading quotes and parse file/note anchors", () => {
     body: "My reply",
   });
   assert.deepEqual(splitLeadingQuote("> quote only"), { body: "> quote only" });
-  assert.equal(quoteAnchorLabel({ kind: "note", id: "n-1" }), "@note-n-1");
+  assert.equal(quoteAnchorLabel({ kind: "note", id: NoteId.from(1) }), "n-1");
   assert.deepEqual(parseQuoteAnchor("`paper/method.tex:42-48`\nWe train."), {
     anchor: { kind: "file", path: "paper/method.tex", start: 42, end: 48 },
     excerpt: "We train.",
   });
-  assert.deepEqual(parseQuoteAnchor("`@note-3 · Lab notes`\nlr = 3e-4"), {
-    anchor: { kind: "note", id: "3", title: "Lab notes" },
+  assert.deepEqual(parseQuoteAnchor("`n-3`\nlr = 3e-4"), {
+    anchor: { kind: "note", id: NoteId.from(3) },
     excerpt: "lr = 3e-4",
   });
   for (const q of ["Plain quoted reply", "`npm run check` failed", "`file.ts:9-3`\nbackwards"])

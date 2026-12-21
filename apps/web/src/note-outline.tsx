@@ -1,53 +1,54 @@
-import type { NodeId, ProjectId, TicketId, TicketSummary } from "@eevee/protocol";
+import type { NoteId, ProjectId, TicketId, TicketSummary } from "@eevee/protocol";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import {
   memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { api, errorMessage, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
-import type { Quote } from "./quote.ts";
-import { showToast } from "./toast.tsx";
-import type { EditableNode, TodayNotebook } from "./today-editor.ts";
-import { TodayLine } from "./today-line.tsx";
+import type { EditableNode, Notebook } from "./note-editor.ts";
+import { NoteLine } from "./note-line.tsx";
 import {
   formatDay,
   indentPlacement,
   nextLine,
+  noteExcerpt,
+  notePath,
+  noteRows,
+  noteSubtreeRows,
+  noteTitle,
   outdentPlacement,
-  todayPath,
-  todayRows,
-  todaySubtreeRows,
-} from "./today-tree.ts";
+} from "./note-tree.ts";
+import type { Quote } from "./quote.ts";
+import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
-export type TodayFocus = { date: string; nodeId: NodeId };
-
-type DayProps = {
-  notebook: TodayNotebook;
+type OutlineProps = {
+  notebook: Notebook;
   projectId: ProjectId;
-  date: string;
+  root: string | null;
   today: string;
   revision: number;
   open: boolean;
   capture?: boolean;
-  focusId?: NodeId;
+  focusId?: NoteId;
   excerpt?: string;
-  zoom: (focus?: TodayFocus) => void;
+  zoom: (id?: NoteId) => void;
   tickets: readonly TicketSummary[];
   openTicket: (id: TicketId) => void;
   quote: Quote;
 };
 
-export const TodayDay = memo(function TodayDay({
+export const NoteOutlineView = memo(function NoteOutlineView({
   notebook,
   projectId,
-  date,
+  root,
   today,
   revision,
   open,
@@ -58,57 +59,57 @@ export const TodayDay = memo(function TodayDay({
   tickets,
   openTicket,
   quote,
-}: DayProps) {
+}: OutlineProps) {
   const { t, locale } = useI18n();
   const list = useRef<HTMLUListElement>(null);
   const nextFocus = useRef<{ id: string; at: number } | null>(null);
-  const [editor] = useState(() => notebook.open(date));
+  const editor = useMemo(() => notebook.open(root), [notebook, root]);
   const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
   const load = useCallback(
-    (signal: AbortSignal) => api.getTodayPage(projectId, date, signal),
-    [projectId, date],
+    (signal: AbortSignal) => api.getNotes(projectId, root, signal),
+    [projectId, root],
   );
   const [retry, setRetry] = useState(0);
-  const query = useQuery(load, revision + retry, open && state.revision < revision);
+  const query = useQuery(
+    load,
+    revision + retry,
+    open && !state.saving && state.revision < revision,
+  );
   useEffect(() => {
     if (!open) return;
     return () => {
       if (!editor.getSnapshot().dirty) return;
       void editor.flush().then(() => {
-        if (editor.getSnapshot().dirty) showToast("Unsaved changes in Today: {message}", date);
+        if (editor.getSnapshot().dirty)
+          showToast("Unsaved changes in Notes: {message}", root ?? t("All notes"));
       });
     };
-  }, [open, editor, date]);
+  }, [open, editor, root, t]);
   useEffect(() => {
-    if (query.data) editor.receive(query.data.page);
+    if (query.data) editor.receive(query.data);
   }, [editor, query.data]);
   const loaded = state.revision >= 0;
   const { nodes, nextId } = state;
-  const path = focusId ? todayPath(nodes, editor.keyOf(focusId)) : [];
+  const path = focusId ? notePath(nodes, editor.keyOf(focusId)) : [];
   const focused = path.at(-1);
-  useEffect(() => {
-    if (loaded && focusId && !focused) {
-      showToast("Quoted source is unavailable", date);
-      zoom();
-    }
-  }, [focusId, focused, loaded, zoom, date]);
   const verified = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (excerpt && focused && verified.current !== excerpt) {
       verified.current = excerpt;
-      if (!focused.text.includes(excerpt)) showToast("Source changed since this annotation.");
+      if (!focused.text.includes(excerpt) && !noteExcerpt(nodes, focused.id).includes(excerpt))
+        showToast("Source changed since this annotation.");
     }
-  }, [focused, excerpt]);
+  }, [focused, excerpt, nodes]);
   useEffect(() => {
-    if (capture && loaded)
-      list.current?.querySelector<HTMLTextAreaElement>(".today-tail textarea")?.focus();
-  }, [capture, loaded]);
+    if (open && capture && loaded)
+      list.current?.querySelector<HTMLTextAreaElement>(".note-tail textarea")?.focus();
+  }, [open, capture, loaded]);
   useLayoutEffect(() => {
     const target = nextFocus.current;
     if (!target) return;
     nextFocus.current = null;
     const input = list.current?.querySelector<HTMLTextAreaElement>(
-      `textarea[name="today-${target.id}"]`,
+      `textarea[name="note-${target.id}"]`,
     );
     if (!input) return;
     input.focus({ preventScroll: true });
@@ -117,7 +118,7 @@ export const TodayDay = memo(function TodayDay({
   });
   if (!loaded)
     return query.error ? (
-      <div className="today-error" role="alert">
+      <div className="note-error" role="alert">
         {query.error}
         <button type="button" className="button" onClick={() => setRetry((count) => count + 1)}>
           {t("Retry")}
@@ -127,69 +128,79 @@ export const TodayDay = memo(function TodayDay({
       <Empty>{t("Loading…")}</Empty>
     );
 
-  const rows = focused ? todaySubtreeRows(nodes, focused.id) : todayRows(nodes);
+  if (focusId && !focused) return <Empty>{query.error ?? t("Quoted source is unavailable")}</Empty>;
+  const rows = focused ? noteSubtreeRows(nodes, focused.id) : noteRows(nodes);
   const tail: EditableNode = { id: nextId, text: "", parentId: focused?.id };
   const outline = [...nodes, tail];
   const last = rows.at(-1)?.node;
   if (!last || last.text || editor.isSaved(last.id))
     rows.push({ node: tail, depth: 0, childCount: 0 });
+  if (focused)
+    rows.unshift({
+      node: focused,
+      depth: 0,
+      childCount: nodes.filter((node) => node.parentId === focused.id).length,
+    });
 
   function split(node: EditableNode, start: number, end: number) {
     const line = nextLine(nodes, node, start, end);
     if (!line) return;
-    if (line.before !== node.text) editor.change(node.id, { text: line.before });
     nextFocus.current = { id: nextId, at: 0 };
-    editor.change(nextId, line.insert);
+    editor.split(node, line);
     void editor.flush();
   }
 
   return (
     <>
       {focused && (
-        <nav className="today-focus" aria-label={t("Focused line")}>
+        <nav className="note-focus" aria-label={t("Focused note")}>
           <button type="button" onClick={() => zoom()}>
-            <ArrowLeft /> {formatDay(date, locale, { today })}
+            <ArrowLeft /> {root ? formatDay(root, locale, { today }) : t("All notes")}
           </button>
           {path.slice(0, -1).map((node) => (
-            <button
-              type="button"
-              key={node.id}
-              onClick={() => zoom({ date, nodeId: editor.idOf(node.id) })}
-            >
+            <button type="button" key={node.id} onClick={() => zoom(editor.idOf(node.id))}>
               <ChevronRight />
-              <span className="truncate">{node.text}</span>
+              <span className="truncate">{noteTitle(node.text)}</span>
             </button>
           ))}
-          <h2>{focused.text}</h2>
         </nav>
       )}
       <ErrorLine message={query.error} />
       {state.error !== undefined && (
-        <div className="today-error" role="alert">
+        <div className="note-error" role="alert">
           {errorMessage(state.error)}
           <button className="button" type="button" onClick={() => void editor.flush()}>
             {t("Retry")}
           </button>
         </div>
       )}
-      <ul className="today-outline" ref={list}>
+      <ul className="note-outline" ref={list}>
         {rows.map(({ node, depth, childCount }, index) => (
-          <TodayLine
+          <NoteLine
             key={node.id}
             node={node}
             depth={depth}
             childrenCount={childCount}
             tail={node === tail}
-            empty={rows.length === 1}
+            empty={rows.length === (focused ? 2 : 1)}
+            focused={node === focused}
             editor={editor}
             tickets={tickets}
             openTicket={openTicket}
-            moveTo={date < today ? today : undefined}
-            quote={() => quote(node.text, { kind: "today", date, nodeId: editor.idOf(node.id) })}
-            zoom={() => zoom({ date, nodeId: editor.idOf(node.id) })}
-            indent={() => indentPlacement(outline, node.id)}
+            root={root}
+            today={today}
+            quote={(subtree) =>
+              quote(subtree ? noteExcerpt(nodes, node.id) : node.text, {
+                kind: "note",
+                id: editor.idOf(node.id),
+              })
+            }
+            zoom={() => zoom(editor.idOf(node.id))}
+            indent={() => (node === focused ? undefined : indentPlacement(outline, node.id))}
             outdent={() =>
-              node.parentId !== focused?.id ? outdentPlacement(outline, node.id) : undefined
+              node !== focused && node.parentId !== focused?.id
+                ? outdentPlacement(outline, node.id)
+                : undefined
             }
             split={(start, end) => split(node, start, end)}
             backspace={() => {

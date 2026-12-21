@@ -31,9 +31,15 @@ import type {
   BackgroundTaskId,
   CompactConversationResponse,
   DeleteRequest,
-  EditTodayRequest,
+  EditNoteRequest,
+  EditNoteResponse,
   ListProjectTasksQuery,
   ListTasksQuery,
+  NoteBacklinks,
+  NoteDates,
+  NoteId,
+  NoteOutline,
+  NoteResponse,
   ProjectHistoryCursors,
   ProjectHistoryPage,
   ProjectId,
@@ -43,6 +49,8 @@ import type {
   QuestionLocation,
   RestoreRouterInputsResponse,
   RouterQuestion,
+  SearchNotesQuery,
+  SearchNotesResponse,
   SendRouterMessageResponse,
   StopTicketRequest,
   Ticket,
@@ -55,10 +63,6 @@ import type {
   TicketResult,
   TicketResultsQuery,
   TicketResultsResponse,
-  TodayPage,
-  TodaySearchMatch,
-  TodaySummary,
-  TodayTodoState,
   WorkerId,
 } from "@eevee/protocol";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
@@ -67,6 +71,8 @@ import type { ProjectEventListener } from "./event-feed.ts";
 import { readTicketEvents } from "./events.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
 import type { McpToolSource } from "./mcp-source.ts";
+import { noteBacklinks } from "./note-backlinks.ts";
+import { editNote, getNote, noteDates, noteOutline, searchNotes } from "./notes.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
 import { readProjectHistory } from "./project-history.ts";
 import { ProjectRuntime } from "./project-runtime.ts";
@@ -90,7 +96,6 @@ import { listTicketMentions } from "./ticket-mentions.ts";
 import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
 import { listTicketAcceptances, listTicketResults, readTicketResult } from "./ticket-results.ts";
 import { workerTicketId } from "./ticket-store.ts";
-import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./today-ops.ts";
 import type { DailyUsageBucket, TicketUsageTotals } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
@@ -156,14 +161,13 @@ type ProjectRouterHandle = {
   ): Promise<Observation<ConversationView>>;
 };
 
-type ProjectTodayHandle = {
-  list(context?: Context): Promise<TodaySummary[]>;
-  get(date?: string, context?: Context): Promise<TodayPage>;
-  edit(date: string | undefined, input: EditTodayRequest, context?: Context): Promise<TodayPage>;
-  search(
-    input: { readonly query?: string; readonly todo?: TodayTodoState },
-    context?: Context,
-  ): Promise<TodaySearchMatch[]>;
+type ProjectNotesHandle = {
+  dates(context?: Context): Promise<NoteDates>;
+  outline(root: string | null, context?: Context): Promise<NoteOutline>;
+  get(id: NoteId, context?: Context): Promise<NoteResponse>;
+  edit(input: EditNoteRequest, context?: Context): Promise<EditNoteResponse>;
+  search(input: SearchNotesQuery, context?: Context): Promise<SearchNotesResponse>;
+  backlinks(id: NoteId, context?: Context): Promise<NoteBacklinks>;
 };
 
 type ProjectTicketsHandle = {
@@ -263,7 +267,7 @@ export type ProjectHandle = {
   readonly root: Conversation;
   readonly tasks: TaskManager;
   readonly router: ProjectRouterHandle;
-  readonly today: ProjectTodayHandle;
+  readonly notes: ProjectNotesHandle;
   readonly tickets: ProjectTicketsHandle;
   readonly backgroundTasks: ProjectTasksHandle;
   readonly questions: ProjectQuestionsHandle;
@@ -326,12 +330,14 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       harness.observeConversation(root.id, observer, context, window),
   };
 
-  const today: ProjectTodayHandle = {
-    list: (context = BACKGROUND_CONTEXT) => listTodaySummaries(harness, context),
-    get: (date, context = BACKGROUND_CONTEXT) => readTodayPage(harness, date, context),
-    edit: async (date, input, context = BACKGROUND_CONTEXT) =>
-      (await editToday(harness, date, input, context)).page,
-    search: (input, context = BACKGROUND_CONTEXT) => searchToday(harness, input, context),
+  const notes: ProjectNotesHandle = {
+    dates: (context = BACKGROUND_CONTEXT) => noteDates(harness, context),
+    outline: (root, context = BACKGROUND_CONTEXT) => noteOutline(harness, root, context),
+    get: (id, context = BACKGROUND_CONTEXT) => getNote(harness, id, context),
+    edit: (input, context = BACKGROUND_CONTEXT) => editNote(harness, input, context),
+    search: (input, context = BACKGROUND_CONTEXT) => searchNotes(harness, input, context),
+    backlinks: (id, context = BACKGROUND_CONTEXT) =>
+      noteBacklinks(harness, root, id, context, runtime.historyIndex),
   };
 
   const tickets: ProjectTicketsHandle = {
@@ -400,7 +406,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     root,
     tasks: runtime.tasks,
     router,
-    today,
+    notes,
     tickets,
     backgroundTasks,
     questions,
