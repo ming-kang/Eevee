@@ -388,7 +388,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
 });
 
 test("only recall opens the index, and it can recover pre-compaction exchanges from the session", async () => {
-  const faux = fauxProvider({ models: [{ id: MODEL_ID, contextWindow: 32_000 }, { id: "dream" }] });
+  const faux = fauxProvider({ models: [{ id: MODEL_ID, contextWindow: 32_000 }] });
   const calls: string[] = [];
   let recalled = "";
   const responseFactory: FauxResponseFactory = (ctx, _, _state, model) => {
@@ -411,9 +411,6 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
   };
   await withTestEngine(
     async ({ engine, client, dir }) => {
-      await client.patchSettings({
-        models: { dreamer: { provider: faux.provider.id, modelId: "dream" } },
-      });
       const {
         project: { id },
       } = await client.createProject({

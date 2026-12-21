@@ -165,12 +165,10 @@ export function mergeModelSlots(
   if (patch === undefined) return base;
   const router = patch.router === null ? undefined : (patch.router ?? base?.router);
   const worker = patch.worker === null ? undefined : (patch.worker ?? base?.worker);
-  const dreamer = patch.dreamer === null ? undefined : (patch.dreamer ?? base?.dreamer);
-  if (router === undefined && worker === undefined && dreamer === undefined) return undefined;
+  if (router === undefined && worker === undefined) return undefined;
   return {
     ...(router === undefined ? {} : { router }),
     ...(worker === undefined ? {} : { worker }),
-    ...(dreamer === undefined ? {} : { dreamer }),
   };
 }
 

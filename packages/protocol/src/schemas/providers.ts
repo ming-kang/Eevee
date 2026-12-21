@@ -187,7 +187,7 @@ const ProviderDetailSchema = obj({
 });
 export type ProviderDetail = Static<typeof ProviderDetailSchema>;
 
-const AffectedModelRoleSchema = oneOf(["router", "worker", "dreamer", "profile"]);
+const AffectedModelRoleSchema = oneOf(["router", "worker", "profile"]);
 export type AffectedModelRole = Static<typeof AffectedModelRoleSchema>;
 
 const AffectedModelReferenceSchema = obj({

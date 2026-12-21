@@ -24,6 +24,8 @@ import {
   isSecretReference,
   isSensitiveHeaderName,
   McpServerRolesPatchSchema,
+  ModelSlotsOverrideSchema,
+  ModelSlotsPatchSchema,
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
@@ -695,11 +697,20 @@ test("config backups and PATCH schemas reject malformed fields", () => {
     modelProfiles: { profiles: [] },
     mcpServers: {},
   };
-  const dreamerBackup = {
+  const modelsBackup = {
     ...bundle,
-    settings: { models: { dreamer: { provider: "custom", modelId: "dream" } } },
+    settings: {
+      models: {
+        router: { provider: "custom", modelId: "main" },
+        worker: { provider: "custom", modelId: "fast" },
+      },
+    },
   };
-  assert.deepEqual(parseConfigBackup(dreamerBackup), dreamerBackup);
+  assert.deepEqual(parseConfigBackup(modelsBackup), modelsBackup);
+  ok(ModelSlotsOverrideSchema, { router: { provider: "custom", modelId: "main" } });
+  bad(ModelSlotsOverrideSchema, { router: null });
+  ok(ModelSlotsPatchSchema, { router: null, worker: { provider: "custom", modelId: "fast" } });
+  bad(ModelSlotsPatchSchema, { worker: "custom/fast" });
   bad(ConfigBundleSchema, { ...bundle, modelsConfig: { providers: "no" } });
   bad(ConfigBundleSchema, { ...bundle, modelsConfig: { providers: { bad: { oauth: "x" } } } });
   bad(ConfigBundleSchema, {

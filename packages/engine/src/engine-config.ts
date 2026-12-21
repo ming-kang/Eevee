@@ -177,11 +177,9 @@ function resolveModelSlots(
 ): ModelSlots {
   const router = settingsModels?.router ?? defaults?.router;
   const worker = settingsModels?.worker ?? defaults?.worker;
-  const dreamer = settingsModels?.dreamer ?? defaults?.dreamer;
   return {
     ...(router === undefined ? {} : { router }),
     ...(worker === undefined ? {} : { worker }),
-    ...(dreamer === undefined ? {} : { dreamer }),
   };
 }
 

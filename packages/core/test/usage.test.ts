@@ -102,6 +102,8 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     assert.ok(ticketTotals !== undefined && ticketTotals.totalTokens > 0);
     assert.equal(ticketTotals.totalTokens, report.byRole.worker.totalTokens);
     assert.equal(ticketTotals.cost, report.byRole.worker.cost);
+    assert.ok(report.byRole.router.totalTokens > 0);
+    assert.deepEqual(report.byRole.compaction, { totalTokens: 0, cost: 0 });
     assert.equal(
       ticketTotals.input + ticketTotals.output + ticketTotals.cacheRead + ticketTotals.cacheWrite,
       ticketTotals.totalTokens,
@@ -122,6 +124,13 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     assert.equal(afterTokens - beforeTokens, recorded.totalTokens);
     const afterCost = usageAfter.models[key]?.cost.total ?? 0;
     assert.equal(afterCost - beforeCost, recorded.cost.total);
+    const afterReport = await fixture.project.usageReport();
+    assert.deepEqual(afterReport.byRole.compaction, {
+      totalTokens: recorded.totalTokens,
+      cost: recorded.cost.total,
+    });
+    assert.deepEqual(afterReport.byRole.worker, report.byRole.worker);
+    assert.deepEqual(afterReport.byRole.router, report.byRole.router);
 
     fixture.faux.setResponses(fauxResponses(() => fauxAssistantMessage("idle")));
     const reopened = await fixture.restart();

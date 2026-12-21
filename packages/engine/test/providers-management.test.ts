@@ -346,8 +346,7 @@ test("provider and model update/delete report affectedRoles across settings slot
   await client.putSettings({
     models: {
       router: { provider: "role-provider", modelId: "m-main" },
-      worker: { provider: "role-provider", modelId: "m-main" },
-      dreamer: { provider: "role-provider", modelId: "m-side" },
+      worker: { provider: "role-provider", modelId: "m-side" },
     },
   });
   await client.putModelProfiles({
@@ -372,12 +371,10 @@ test("provider and model update/delete report affectedRoles across settings slot
   });
   assert.deepEqual(rolesOf(mainUpdated), [
     { role: "router", target: "settings.models.router", modelId: "m-main" },
-    { role: "worker", target: "settings.models.worker", modelId: "m-main" },
   ]);
   const providerRoles = [
     { role: "router", target: "settings.models.router", modelId: "m-main" },
-    { role: "worker", target: "settings.models.worker", modelId: "m-main" },
-    { role: "dreamer", target: "settings.models.dreamer", modelId: "m-side" },
+    { role: "worker", target: "settings.models.worker", modelId: "m-side" },
     { role: "profile", target: "profile:fast", modelId: "m-side" },
   ];
   const providerUpdated = await client.updateProvider("role-provider", {
@@ -386,14 +383,14 @@ test("provider and model update/delete report affectedRoles across settings slot
   assert.deepEqual(rolesOf(providerUpdated), providerRoles);
   const sideDeleted = await client.deleteProviderModel("role-provider", "m-side");
   assert.deepEqual(rolesOf(sideDeleted), [
-    { role: "dreamer", target: "settings.models.dreamer", modelId: "m-side" },
+    { role: "worker", target: "settings.models.worker", modelId: "m-side" },
     { role: "profile", target: "profile:fast", modelId: "m-side" },
   ]);
   assert.ok(sideDeleted.affectedRoles?.every((r) => r.message.includes("no longer available")));
 
   const providerDeleted = await client.deleteProvider("role-provider");
   assert.deepEqual(rolesOf(providerDeleted), providerRoles);
-  await client.patchSettings({ models: { router: null, worker: null, dreamer: null } });
+  await client.patchSettings({ models: { router: null, worker: null } });
   await client.putModelProfiles({ profiles: [] });
 });
 

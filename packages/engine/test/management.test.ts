@@ -18,7 +18,6 @@ import {
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuthStorage } from "@eevee/agent/models";
-import { DreamerUsageDoc } from "@eevee/core";
 import type { ConfigBundle, NetworkProxy } from "@eevee/protocol";
 import { API_PREFIX, type ProjectId } from "@eevee/protocol";
 import type { LoginStreamEvent } from "@eevee/protocol/client";
@@ -403,63 +402,83 @@ test("project deletion closes open handle, removes its storage directory, and le
   });
 });
 
-test("clearing the Dreamer model keeps the other model slots", async () => {
-  await withTestEngine(async ({ client, engine }) => {
+test("clearing one model slot keeps the other and clearing both removes models", async () => {
+  await withTestEngine(async ({ client }) => {
     const router = { provider: "faux", modelId: MODEL_ID };
     const worker = { provider: "faux", modelId: "other" };
-    const dreamer = { provider: "faux", modelId: "dream" };
-    engine.store.setKv(KV_SETTINGS, { models: { router, worker, dreamer } });
-    assert.deepEqual((await client.patchSettings({ models: { dreamer: null } })).models, {
+    await client.patchSettings({ models: { router, worker } });
+    assert.deepEqual((await client.patchSettings({ models: { worker: null } })).models, {
+      router,
+    });
+    assert.deepEqual((await client.patchSettings({ models: { worker } })).models, {
       router,
       worker,
     });
+    assert.deepEqual((await client.patchSettings({ models: { router: null } })).models, {
+      worker,
+    });
+    assert.equal((await client.patchSettings({ models: { worker: null } })).models, undefined);
   });
 });
 
-test("Dreamer model resolution requires a setting instead of inheriting main model defaults", async () => {
+test("model slot resolution overlays settings on defaults per role", async () => {
   await withTempDir(async (dir) => {
     const store = EngineStore.open(join(dir, "engine.db"));
     try {
-      const router = { provider: "faux", modelId: MODEL_ID };
-      const worker = { provider: "faux", modelId: "worker" };
+      const defaultRouter = { provider: "faux", modelId: MODEL_ID };
+      const defaultWorker = { provider: "faux", modelId: "default-worker" };
       const models = createModels();
-      const knobs = engineKnobs(store, { defaultModelSlots: { router, worker } }, () => models);
+      const knobs = engineKnobs(
+        store,
+        { defaultModelSlots: { router: defaultRouter, worker: defaultWorker } },
+        () => models,
+      );
+      assert.deepEqual(knobs.current().modelSlots, {
+        router: defaultRouter,
+        worker: defaultWorker,
+      });
+      const router = { provider: "faux", modelId: "custom-router" };
+      store.setKv(KV_SETTINGS, { models: { router } });
+      assert.deepEqual(knobs.current().modelSlots, { router, worker: defaultWorker });
+      const worker = { provider: "faux", modelId: "custom-worker" };
+      store.setKv(KV_SETTINGS, { models: { router, worker } });
       assert.deepEqual(knobs.current().modelSlots, { router, worker });
-      const dreamer = { provider: "faux", modelId: "dream" };
-      store.setKv(KV_SETTINGS, { models: { dreamer } });
-      assert.deepEqual(knobs.current().modelSlots, { router, worker, dreamer });
+      store.setKv(KV_SETTINGS, { models: { worker } });
+      assert.deepEqual(knobs.current().modelSlots, { router: defaultRouter, worker });
     } finally {
       store.close();
     }
   });
 });
 
-test("Dreamer usage is merged into project totals and attributed to its own role", async () => {
-  await withTestEngine(async ({ client, engine, dir }) => {
-    const projectId = (await client.createProject({ title: "Dreamer usage", workspaces: [dir] }))
-      .project.id;
-    const handle = await engine.openProject(projectId);
-    const usage = {
-      ...fauxAssistantMessage("dream").usage,
-      input: 7,
-      output: 5,
-      cacheRead: 3,
-      cacheWrite: 2,
-      totalTokens: 17,
-      cost: { input: 0.05, output: 0.04, cacheRead: 0.02, cacheWrite: 0.01, total: 0.12 },
-    };
-    await handle.harness.commit(async (tx) => {
-      const doc = await tx.doc(DreamerUsageDoc);
-      doc.models["faux/dream"] = usage;
-    }, BACKGROUND_CONTEXT);
-    const report = await client.getProjectUsage(projectId);
-    assert.equal(report.usage.models["faux/dream"]?.totalTokens, 17);
-    assert.equal(report.usage.models["faux/dream"]?.cost.total, 0.12);
-    assert.deepEqual(report.byRole?.dreamer, { totalTokens: 17, cost: 0.12 });
-    assert.deepEqual(report.byRole?.router, { totalTokens: 0, cost: 0 });
-    assert.deepEqual(report.byRole?.worker, { totalTokens: 0, cost: 0 });
-    assert.deepEqual(report.byRole?.compaction, { totalTokens: 0, cost: 0 });
-  });
+test("Worker usage is merged into project totals and attributed to its own role", async () => {
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const projectId = (await client.createProject({ title: "Worker usage", workspaces: [dir] }))
+        .project.id;
+      const work = await createRouterWork(engine, projectId);
+      const ticket = await work.create({ title: "Usage work" });
+      await work.send(ticket.id, { kind: "start", title: "Usage work" }, "Usage work");
+      await waitFor(
+        async () => ((await client.getProjectUsage(projectId)).byRole?.router.totalTokens ?? 0) > 0,
+        "Router to process the Worker report",
+      );
+      const ticketTotals = (await client.getProjectTicketUsage(projectId)).tickets[ticket.id];
+      assert.ok(ticketTotals && ticketTotals.totalTokens > 0);
+      const report = await client.getProjectUsage(projectId);
+      assert.deepEqual(report.byRole?.worker, {
+        totalTokens: ticketTotals.totalTokens,
+        cost: ticketTotals.cost,
+      });
+      assert.ok(report.byRole);
+      assert.deepEqual(report.byRole.compaction, { totalTokens: 0, cost: 0 });
+      assert.equal(
+        report.usage.models[`faux/${MODEL_ID}`]?.totalTokens,
+        ticketTotals.totalTokens + report.byRole.router.totalTokens,
+      );
+    },
+    { responseFactory: () => fauxAssistantMessage("done") },
+  );
 });
 
 test("config export omits auth.json secrets and round-trips into a fresh home", async () => {

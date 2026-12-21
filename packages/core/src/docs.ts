@@ -255,18 +255,6 @@ export const CompactionUsageDoc = defineDoc<CompactionUsageState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
-type DreamerUsageState = {
-  models: Record<string, JsonRepresentation<Usage>>;
-};
-
-export const DreamerUsageDoc = defineDoc<DreamerUsageState>({
-  kind: "eevee.dreamer-usage",
-  version: 1,
-  scope: "session",
-  initial: () => ({ models: {} }),
-  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
-});
-
 export type DailyUsageBucketStats = {
   input: number;
   output: number;

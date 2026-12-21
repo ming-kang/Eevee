@@ -40,13 +40,14 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
 - With a 400K working context, Workers start background compaction at about 380K. They keep the latest message boundary and everything added while summarizing, without a separate retention setting.
 - After context compaction, Workers retain their Ticket, recent instructions from the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks.
-- The Router can browse exchanges by year, month and day, filter by speaker or Ticket, and search and read originals even after compaction. It no longer runs Dreamer in the background or inserts a memory timeline during compaction. Saved Dreamer settings and past usage are preserved.
+- The Router can browse exchanges by year, month and day, filter by speaker or Ticket, and search and read originals even after compaction. Compaction no longer inserts a memory timeline.
 - The Router can read individual past messages and cite them with links such as `[original request](eevee:m-27)`. In the Web app these links jump to the message in the current project's conversation.
 - Router compaction preserves the thread of your discussion, distinguishing your decisions from proposals. The handoff includes recent directions, open Tickets, pending questions and running tasks.
 - Custom Router instructions, from the project or Settings, now add to Eevee's built-in Router guidance instead of replacing it. Remove any copied default guidance from your instructions.
 - The Router can inspect a Worker's recent turns, tool calls and errors without interrupting it, and checks why a Worker failed before replacing it. If the replacement misses the same way, the Router stops retrying and tells you.
 
 ### Removed
+- **Breaking:** Removed the Dreamer role and its model slot in Settings → Models. Settings, config imports and provider affected-role reports no longer accept or report `settings.models.dreamer`, and Usage no longer shows a Dreamer breakdown.
 - **Breaking:** Removed Inbox, its shortcut, dedicated review and failure forms, and the old Inbox API. Questions and answers stay in the Router conversation.
 - **Breaking:** Removed the Memory page, the old `/memory/*` recall endpoints and the `memory.updated` event. The Router's `memory` tool now uses `browse`, `search` and `read` instead of the binary tree. Saved conversations and user-maintained project memory are unchanged.
 

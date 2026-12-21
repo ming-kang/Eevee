@@ -249,8 +249,8 @@ test("roles config validation and degraded refresh transitions", async () => {
     /roles\.router must be a boolean/,
   );
   assert.match(
-    String(validateMcpServerEntry("bad3", { command: "x", roles: { dreamer: true } })),
-    /unknown key "dreamer"/,
+    String(validateMcpServerEntry("bad3", { command: "x", roles: { reviewer: true } })),
+    /unknown key "reviewer"/,
   );
 
   const srv = new FakeMcpServer([fakeTool("act", "Act")]);

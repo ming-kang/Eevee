@@ -36,7 +36,6 @@ import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 const roles = [
   ["router", "Router", "Not selected"],
   ["worker", "Worker", "Default"],
-  ["dreamer", "Dreamer", "Off"],
 ] as const;
 
 function Roles({
@@ -53,7 +52,6 @@ function Roles({
   const [choices, setChoices] = useState({
     router: settings.models?.router ?? null,
     worker: settings.models?.worker ?? null,
-    dreamer: settings.models?.dreamer ?? null,
   });
 
   function updateRole(role: (typeof roles)[number][0], model: ModelChoice | null) {
@@ -65,7 +63,6 @@ function Roles({
         setChoices({
           router: saved.models?.router ?? null,
           worker: saved.models?.worker ?? null,
-          dreamer: saved.models?.dreamer ?? null,
         });
         invalidateQueryCache("settings");
         refreshReadiness();

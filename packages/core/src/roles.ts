@@ -32,10 +32,9 @@ const WORKER_EXTENSIONS = [
   WORKER_EXTENSION,
 ] as const;
 
-type ModelSlot = "router" | "worker" | "dreamer";
-export type ModelSlots = Partial<Record<ModelSlot, ModelChoice>>;
-export type ModelProfileEntry = Readonly<ModelProfile>;
 export type WorkerRole = "router" | "worker";
+export type ModelSlots = Partial<Record<WorkerRole, ModelChoice>>;
+export type ModelProfileEntry = Readonly<ModelProfile>;
 export type ToolPolicy = {
   readonly router?: Readonly<Record<string, boolean>>;
   readonly worker?: Readonly<Record<string, boolean>>;

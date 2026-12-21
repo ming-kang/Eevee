@@ -1,9 +1,4 @@
-export {
-  DreamerUsageDoc,
-  type QuestionId,
-  type QuestionItem,
-  type RouterQuestion,
-} from "./docs.ts";
+export type { QuestionId, QuestionItem, RouterQuestion } from "./docs.ts";
 export { ProjectError, type ProjectErrorCode } from "./errors.ts";
 export type { ProjectEventListener } from "./event-feed.ts";
 export { createRouterExtension } from "./extensions/router.ts";
