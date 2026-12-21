@@ -23,8 +23,6 @@ import {
   ProjectGitStatusResponseSchema,
   type ProjectHistoryPage,
   ProjectHistoryPageSchema,
-  type ProjectMemoryResponse,
-  ProjectMemoryResponseSchema,
   ProjectSnapshotFrameSchema,
   type ProjectState,
   ProjectStateRemovedEventSchema,
@@ -36,7 +34,6 @@ import {
   ProjectTicketUsageResponseSchema,
   type ProjectUsageResponse,
   ProjectUsageResponseSchema,
-  type PutProjectMemoryRequest,
   type ResolveProjectFileResponse,
   ResolveProjectFileResponseSchema,
   type UpdateProjectRequest,
@@ -262,27 +259,6 @@ export function createProjectsClient(transport: HttpTransport) {
           }
           return undefined;
         },
-      );
-    },
-
-    getProjectMemory(id: ProjectId, signal?: AbortSignal): Promise<ProjectMemoryResponse> {
-      return transport.get(
-        `/projects/${encodeURIComponent(id)}/memory`,
-        ProjectMemoryResponseSchema,
-        signal,
-      );
-    },
-
-    putProjectMemory(
-      id: ProjectId,
-      input: PutProjectMemoryRequest,
-      signal?: AbortSignal,
-    ): Promise<ProjectMemoryResponse> {
-      return transport.put(
-        `/projects/${encodeURIComponent(id)}/memory`,
-        ProjectMemoryResponseSchema,
-        input,
-        signal,
       );
     },
 

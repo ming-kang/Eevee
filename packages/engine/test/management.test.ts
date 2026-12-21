@@ -225,7 +225,7 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
   });
 });
 
-test("settings, model profiles, project update, and memory take effect live on the next LLM request", async () => {
+test("settings, model profiles, project updates, and instructions take effect live on the next LLM request", async () => {
   await withTempDir(async (dir) => {
     const ws1 = join(dir, "ws1");
     const ws2 = join(dir, "ws2");
@@ -244,7 +244,11 @@ test("settings, model profiles, project update, and memory take effect live on t
     const { client, engine } = sharedCtx;
     {
       const projectId = (
-        await client.createProject({ workspaces: [ws1], title: "Alpha", memory: "Memory v1" })
+        await client.createProject({
+          workspaces: [ws1],
+          title: "Alpha",
+          sharedInstructions: "Shared directive v1",
+        })
       ).project.id;
       const sendAndWait = async (text: string) => {
         const handle = await engine.openProject(projectId);
@@ -255,7 +259,7 @@ test("settings, model profiles, project update, and memory take effect live on t
       const handle = await engine.openProject(projectId);
       await sendAndWait("turn 1");
       assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws1);
-      assert.ok(seenPrompts[0]?.includes("Memory v1"));
+      assert.ok(seenPrompts[0]?.includes("Shared directive v1"));
       assert.ok(seenPrompts[0]?.includes("Project: Alpha"));
       assert.ok(seenPrompts[0]?.includes("WS1_ONLY_CONTEXT_MARKER"));
 
@@ -268,8 +272,10 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.deepEqual(daily.daily, usage.daily);
       assert.equal(daily.daily[0]?.totalTokens, usage.byRole?.router.totalTokens);
 
-      const memUpdate = await client.putProjectMemory(projectId, { memory: "Memory v2 strict" });
-      assert.equal(memUpdate.memory, "Memory v2 strict");
+      await client.updateProject(projectId, {
+        sharedInstructions: "Shared directive v2",
+        routerInstructions: "Project Router directive",
+      });
 
       await client.putModelProfiles({
         profiles: [
@@ -287,15 +293,20 @@ test("settings, model profiles, project update, and memory take effect live on t
         workspaces: [ws2],
       });
       assert.equal(updatedProj.project.title, "Beta");
+      assert.equal(updatedProj.project.sharedInstructions, "Shared directive v2");
+      assert.equal(updatedProj.project.routerInstructions, "Project Router directive");
       assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws2);
 
       await client.patchSettings({
         backgroundAfterMs: 5,
+        routerInstructions: "Global Router directive",
         models: { router: { provider: "faux", modelId: "faux-2" } },
       });
 
       await sendAndWait("turn 2");
-      assert.ok(seenPrompts[1]?.includes("Memory v2 strict"));
+      assert.ok(seenPrompts[1]?.includes("Shared directive v2"));
+      assert.ok(seenPrompts[1]?.includes("Project Router directive"));
+      assert.equal(seenPrompts[1]?.includes("Global Router directive"), false);
       assert.ok(seenPrompts[1]?.includes("Project: Beta"));
       assert.ok(seenPrompts[1]?.includes("- fast-worker: Quick edits"));
       assert.ok(seenPrompts[1]?.includes("Prefer fast-worker for simple tasks."));
@@ -303,10 +314,17 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.equal(seenPrompts[1]?.includes("WS1_ONLY_CONTEXT_MARKER"), false);
       assert.equal(seenModels[1], "faux-2");
 
-      const cleared = await client.putProjectMemory(projectId, { memory: null });
-      assert.equal(cleared.memory, null);
+      const cleared = await client.updateProject(projectId, {
+        sharedInstructions: null,
+        routerInstructions: null,
+      });
+      assert.equal(cleared.project.sharedInstructions, undefined);
+      assert.equal(cleared.project.routerInstructions, undefined);
       await sendAndWait("turn 3");
-      assert.equal(seenPrompts[2]?.includes("Memory v2 strict"), false);
+      assert.equal(seenPrompts[2]?.includes("Shared directive v2"), false);
+      assert.equal(seenPrompts[2]?.includes("Project Router directive"), false);
+      assert.ok(seenPrompts[2]?.includes("Global Router directive"));
+      await client.patchSettings({ routerInstructions: null });
     }
   });
 });

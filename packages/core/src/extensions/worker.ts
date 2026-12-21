@@ -195,7 +195,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
       section("worker-role", () =>
         composeRoleInstructions(DEFAULT_WORKER_INSTRUCTIONS, deps.config().workerInstructions),
       ),
-      section("project-memory", () => deps.config().memory?.trim() || undefined),
+      section("shared-instructions", () => deps.config().sharedInstructions?.trim() || undefined),
     ],
     wraps: [wrapSection("preamble", (base) => ({ ...base, render: () => WORKER_PREAMBLE }))],
     tasks: [reportTask],

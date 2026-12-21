@@ -16,9 +16,12 @@ export type EngineProjectConfigSource = ProjectConfigSource & {
   close(): void;
 };
 
-function routerInstructions(store: EngineStore, project: ProjectDetail): string | undefined {
+function effectiveRouterInstructions(
+  store: EngineStore,
+  project: ProjectDetail,
+): string | undefined {
   return (
-    project.instructions?.trim() ||
+    project.routerInstructions?.trim() ||
     readEngineSettings(store).routerInstructions?.trim() ||
     undefined
   );
@@ -34,14 +37,16 @@ function readProjectConfig(
     throw new EngineError(500, "invalid_project", `Project ${project.id} has no workspaces`);
   }
   const { modelSlots, limits } = knobs.current();
-  const instructions = routerInstructions(store, project);
+  const routerInstructions = effectiveRouterInstructions(store, project);
   const toolPolicy = knobs.toolPolicy(project.id);
   return {
     title: project.title,
     workspaces: [primary, ...rest],
     ...(project.env === undefined ? {} : { env: project.env }),
-    ...(project.memory === undefined ? {} : { memory: project.memory }),
-    ...(instructions === undefined ? {} : { routerInstructions: instructions }),
+    ...(project.sharedInstructions === undefined
+      ? {}
+      : { sharedInstructions: project.sharedInstructions }),
+    ...(routerInstructions === undefined ? {} : { routerInstructions }),
     modelSlots,
     modelProfiles: knobs.modelProfiles(),
     ...(toolPolicy === undefined ? {} : { toolPolicy }),

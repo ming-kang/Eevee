@@ -76,7 +76,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
       ),
       section("references", () => formatRouterReferences(config().workspaces.length)),
       section("model-profiles", () => formatModelProfiles(config().modelProfiles)),
-      section("project-memory", () => config().memory?.trim() || undefined),
+      section("shared-instructions", () => config().sharedInstructions?.trim() || undefined),
       section("today", (input, context) => routerTodayLine(input.read, context)),
     ],
     wraps: [wrapSection("preamble", (base) => ({ ...base, render: () => ROUTER_PREAMBLE }))],

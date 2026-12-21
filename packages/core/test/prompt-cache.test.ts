@@ -52,7 +52,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     },
     config: {
       title: "Prompt Cache Project",
-      memory: "Initial memory fact.",
+      sharedInstructions: "Initial shared directive.",
       modelProfiles: {
         profiles: [
           { id: "fast", description: "Fast", model: { provider: "faux", modelId: "faux-1" } },
@@ -139,11 +139,14 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "router-role",
       "references",
       "model-profiles",
-      "project-memory",
+      "shared-instructions",
       "today",
       "mcp_servers",
     ]);
-    assert.equal(routerBaseline.sections?.instructions, undefined);
+    assert.match(
+      routerBaseline.sections?.["shared-instructions"] ?? "",
+      /Initial shared directive\./,
+    );
     assert.match(routerBaseline.sections?.references ?? "", /eevee:file\//);
     assert.equal(routerBaseline.sections?.references?.includes("?workspace="), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- today:"));
@@ -181,7 +184,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "codemode",
       "project",
       "worker-role",
-      "project-memory",
+      "shared-instructions",
       "mcp_servers",
     ]);
     assert.ok(workerBaseline.sections?.tools?.includes("- history:"));
@@ -189,7 +192,10 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.ok(workerBaseline.sections?.codemode?.includes("find"));
     assert.ok(workerBaseline.sections?.codemode?.includes("grep"));
     assert.equal(workerBaseline.sections?.codemode?.includes("models."), false);
-    assert.equal(workerBaseline.sections?.instructions, undefined);
+    assert.equal(
+      workerBaseline.sections?.["shared-instructions"],
+      routerBaseline.sections?.["shared-instructions"],
+    );
     assert.ok(workerBaseline.sections?.rules?.includes("Never poll tasks"));
     assert.equal(workerBaseline.sections?.rules?.includes("task-N"), false);
     assert.ok(workerBaseline.sections?.model?.includes(faux.provider.id));
@@ -202,14 +208,20 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     );
 
     const routerSysCountBefore = (await systemEntries(project.root)).length;
-    fixture.config.update((current) => ({ ...current, memory: "Updated memory fact." }));
+    fixture.config.update((current) => ({
+      ...current,
+      sharedInstructions: "Updated shared directive.",
+    }));
 
     await project.router.send("router-turn-2");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
     const routerSysAfter = await systemEntries(project.root);
     assert.equal(routerSysAfter.length, routerSysCountBefore + 1);
-    const routerMemDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
-    assert.deepEqual(Object.keys(routerMemDelta.sections ?? {}), ["project-memory"]);
+    const routerSharedDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
+    assert.deepEqual(routerSharedDelta.sections, {
+      "shared-instructions":
+        "<shared-instructions>\nUpdated shared directive.\n</shared-instructions>",
+    });
 
     const second = await routerSendTicket(
       project,
@@ -227,10 +239,9 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "new Worker prompt",
     );
     const secondWorkerSys = (await systemEntries(secondWorkerConv))[0]?.model?.[0] as SystemMessage;
-    assert.match(secondWorkerSys.sections?.["project-memory"] ?? "", /Updated memory fact\./);
     assert.equal(
-      secondWorkerSys.sections?.["project-memory"]?.includes("Initial memory fact."),
-      false,
+      secondWorkerSys.sections?.["shared-instructions"],
+      routerSharedDelta.sections?.["shared-instructions"],
     );
   } finally {
     await fixture.close();
@@ -283,7 +294,10 @@ test("custom routerInstructions and workerInstructions append to core role guida
     assert.ok(
       workerSys.sections?.["worker-role"]?.includes("Report issues outside your assignment"),
     );
-    assert.equal(workerSys.sections?.instructions, undefined);
+    assert.doesNotMatch(
+      Object.values(workerSys.sections ?? {}).join("\n"),
+      /Custom Router directive/,
+    );
   } finally {
     await fixture.close();
   }

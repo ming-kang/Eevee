@@ -569,7 +569,7 @@ export const zhCN = {
   "Project name": "项目名称",
   "Workspace directories": "工作区目录",
   "Absolute path": "绝对路径",
-  "Project memory": "项目记忆",
+  "Shared project instructions": "项目共享指令（适用于 Router 和 Worker）",
   "Environment variables": "环境变量",
   Name: "名称",
   "Add variable": "添加变量",

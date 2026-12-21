@@ -95,7 +95,7 @@ test("EngineStore uses a single project identity and evolves optional project fi
       workspaces: [dir],
       title: "Fresh",
       env: { API_MODE: "local" },
-      instructions: "Follow rules",
+      routerInstructions: "Follow rules",
     });
     store1.close();
     const inspectDb = (dbPath: string) => {
@@ -129,7 +129,7 @@ test("EngineStore uses a single project identity and evolves optional project fi
     const reopened = EngineStore.open(freshDb);
     assert.equal(reopened.getProject(created.id)?.title, "Fresh");
     assert.deepEqual(reopened.getProject(created.id)?.env, { API_MODE: "local" });
-    assert.equal(reopened.getProject(created.id)?.instructions, "Follow rules");
+    assert.equal(reopened.getProject(created.id)?.routerInstructions, "Follow rules");
     reopened.close();
 
     const minimalDb = join(dir, "minimal.sqlite");
@@ -148,7 +148,7 @@ test("EngineStore uses a single project identity and evolves optional project fi
       assert.equal(minimal.setProjectMcpServers(created.id, { srv: { command: "cmd" } }), true);
       const updated = minimal.updateProject(created.id, {
         env: { NODE_ENV: "test" },
-        instructions: "Keep it simple",
+        routerInstructions: "Keep it simple",
       });
       assert.deepEqual(updated?.env, { NODE_ENV: "test" });
       assert.deepEqual(minimal.getProjectSkillsPolicy(created.id), { foo: "disabled" });

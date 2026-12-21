@@ -38,9 +38,9 @@ const PROJECT_SUMMARY_PROPERTIES = {
   id: ProjectId.schema,
   title: str({ minLength: 1 }),
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
-  memory: opt(str()),
+  sharedInstructions: opt(str()),
   tools: opt(ToolsSettingsSchema),
-  instructions: opt(str()),
+  routerInstructions: opt(str()),
   createdAt: num({ minimum: 0 }),
   updatedAt: num({ minimum: 0 }),
 };
@@ -56,10 +56,10 @@ export type ProjectDetail = Static<typeof ProjectDetailSchema>;
 export const CreateProjectRequestSchema = obj({
   title: opt(str({ minLength: 1 })),
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
-  memory: opt(str()),
+  sharedInstructions: opt(str()),
   tools: opt(ToolsSettingsSchema),
   env: opt(ProjectEnvSchema),
-  instructions: opt(str()),
+  routerInstructions: opt(str()),
 });
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 
@@ -75,10 +75,10 @@ export type GetProjectResponse = Static<typeof GetProjectResponseSchema>;
 export const UpdateProjectRequestSchema = obj({
   title: opt(str({ minLength: 1 })),
   workspaces: opt(arr(str({ minLength: 1 }), { minItems: 1 })),
-  memory: opt(nullable(str())),
+  sharedInstructions: opt(nullable(str())),
   tools: opt(nullable(ToolsSettingsSchema)),
   env: opt(nullable(ProjectEnvSchema)),
-  instructions: opt(nullable(str())),
+  routerInstructions: opt(nullable(str())),
   merge: opt(bool()),
 });
 export type UpdateProjectRequest = Static<typeof UpdateProjectRequestSchema>;
@@ -167,15 +167,6 @@ export const ProjectSummaryUpdateEventSchema = obj({
 export const ProjectSummaryRemovedEventSchema = obj({
   projectId: ProjectId.schema,
 });
-
-export const ProjectMemoryResponseSchema = obj({
-  projectId: ProjectId.schema,
-  memory: nullable(str()),
-});
-export type ProjectMemoryResponse = Static<typeof ProjectMemoryResponseSchema>;
-
-export const PutProjectMemoryRequestSchema = obj({ memory: nullable(str()) });
-export type PutProjectMemoryRequest = Static<typeof PutProjectMemoryRequestSchema>;
 
 const DailyUsageBucketSchema = obj({
   date: str({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),

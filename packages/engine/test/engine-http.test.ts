@@ -291,11 +291,14 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and Router 
         await client.createProject({
           workspaces: [ws1],
           title: "My App",
-          memory: "Prefer concise output",
+          sharedInstructions: "Prefer concise output",
         })
       ).project.id;
       assert.equal((await client.listProjects()).projects.length, 1);
-      assert.equal((await client.getProject(projectId)).project.memory, "Prefer concise output");
+      assert.equal(
+        (await client.getProject(projectId)).project.sharedInstructions,
+        "Prefer concise output",
+      );
 
       const stateAbort = new AbortController();
       const convAbort = new AbortController();
@@ -909,7 +912,7 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       );
       const updatedProject = await client.updateProject(projectId, {
         env: { EEVEE_TEST_ENV: "project-env-value-not-for-summaries" },
-        instructions: "Project-specific Router rule",
+        routerInstructions: "Project-specific Router rule",
       });
       assert.deepEqual(updatedProject.project.env, {
         EEVEE_TEST_ENV: "project-env-value-not-for-summaries",
@@ -931,10 +934,10 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       );
       const clearedProject = await client.updateProject(projectId, {
         env: null,
-        instructions: null,
+        routerInstructions: null,
       });
       assert.equal(clearedProject.project.env, undefined);
-      assert.equal(clearedProject.project.instructions, undefined);
+      assert.equal(clearedProject.project.routerInstructions, undefined);
 
       const diagAfter = await client.getDiagnostics();
       assert.equal(diagAfter.projects.find((p) => p.id === projectId)?.pendingQuestions, 0);

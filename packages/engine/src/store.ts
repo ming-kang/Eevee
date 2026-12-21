@@ -39,10 +39,10 @@ import { StoreValidationError } from "./engine-error.ts";
 type UpdateProjectInput = {
   readonly title?: string;
   readonly workspaces?: readonly string[];
-  readonly memory?: string | null;
+  readonly sharedInstructions?: string | null;
   readonly tools?: ToolsSettings | null;
   readonly env?: Record<string, string> | null;
-  readonly instructions?: string | null;
+  readonly routerInstructions?: string | null;
   readonly merge?: boolean;
 };
 
@@ -55,10 +55,10 @@ const StoredProjectDocSchema = obj(
     v: opt(int({ minimum: 1 })),
     title: str({ minLength: 1 }),
     workspaces: ProjectWorkspacesSchema,
-    memory: opt(str()),
+    sharedInstructions: opt(str()),
     tools: opt(unsafe<ToolsSettings>({ ...ToolsSettingsSchema, additionalProperties: true })),
     env: opt(ProjectEnvSchema),
-    instructions: opt(str()),
+    routerInstructions: opt(str()),
     skillsPolicy: opt(SkillPolicyMapSchema),
     mcpServers: opt(McpServersMapSchema),
   },
@@ -245,9 +245,9 @@ function toProjectSummary(entry: CachedProjectEntry): ProjectSummary {
     id: entry.id,
     title: doc.title,
     workspaces: [...doc.workspaces],
-    ...(doc.memory === undefined ? {} : { memory: doc.memory }),
+    ...(doc.sharedInstructions === undefined ? {} : { sharedInstructions: doc.sharedInstructions }),
     ...(doc.tools === undefined ? {} : { tools: cloneToolsSettings(doc.tools) }),
-    ...(doc.instructions === undefined ? {} : { instructions: doc.instructions }),
+    ...(doc.routerInstructions === undefined ? {} : { routerInstructions: doc.routerInstructions }),
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
   };
@@ -545,19 +545,21 @@ export class EngineStore {
     const now = Date.now();
     const normalizedTools = input.tools === undefined ? undefined : cloneToolsSettings(input.tools);
     const normalizedEnv = normalizeProjectEnv(input.env);
-    const instructions =
-      input.instructions !== undefined && input.instructions.trim().length > 0
-        ? input.instructions
+    const routerInstructions =
+      input.routerInstructions !== undefined && input.routerInstructions.trim().length > 0
+        ? input.routerInstructions
         : undefined;
     const doc = parseWithSchema(
       StoredProjectDocSchema,
       {
         title,
         workspaces,
-        ...(input.memory === undefined ? {} : { memory: input.memory }),
+        ...(input.sharedInstructions === undefined
+          ? {}
+          : { sharedInstructions: input.sharedInstructions }),
         ...(normalizedTools === undefined ? {} : { tools: normalizedTools }),
         ...(normalizedEnv === undefined ? {} : { env: normalizedEnv }),
-        ...(instructions === undefined ? {} : { instructions }),
+        ...(routerInstructions === undefined ? {} : { routerInstructions }),
       },
       "new project doc_json",
     );
@@ -657,21 +659,27 @@ export class EngineStore {
     const merge = patch.merge === true;
     const updated = this.#mutateProject(id, (existing) => {
       const {
-        memory: _memory,
+        sharedInstructions: _sharedInstructions,
         env: _env,
-        instructions: _instructions,
+        routerInstructions: _routerInstructions,
         tools: _tools,
         ...rest
       } = existing;
-      const memory = patchField(patch.memory, existing.memory, (value) => value);
+      const sharedInstructions = patchField(
+        patch.sharedInstructions,
+        existing.sharedInstructions,
+        (value) => value,
+      );
       const tools = patchField(patch.tools, existing.tools, (value) =>
         merge ? mergeToolsSettings(existing.tools, value) : value,
       );
       const env = patchField(patch.env, existing.env, (value) =>
         normalizeProjectEnv(merge ? { ...existing.env, ...value } : value),
       );
-      const instructions = patchField(patch.instructions, existing.instructions, (value) =>
-        value.trim().length > 0 ? value : undefined,
+      const routerInstructions = patchField(
+        patch.routerInstructions,
+        existing.routerInstructions,
+        (value) => (value.trim().length > 0 ? value : undefined),
       );
       return {
         ...rest,
@@ -680,10 +688,10 @@ export class EngineStore {
           patch.workspaces === undefined
             ? [...existing.workspaces]
             : normalizeWorkspaces(patch.workspaces),
-        ...(memory === undefined ? {} : { memory }),
+        ...(sharedInstructions === undefined ? {} : { sharedInstructions }),
         ...(tools === undefined ? {} : { tools: cloneToolsSettings(tools) }),
         ...(env === undefined ? {} : { env }),
-        ...(instructions === undefined ? {} : { instructions }),
+        ...(routerInstructions === undefined ? {} : { routerInstructions }),
       };
     });
     return updated === undefined ? undefined : toProjectDetail(updated);

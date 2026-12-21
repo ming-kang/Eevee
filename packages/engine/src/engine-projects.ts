@@ -55,12 +55,10 @@ import {
   ProjectHistoryCursorsSchema,
   type ProjectHistoryPage,
   type ProjectId,
-  type ProjectMemoryResponse,
   type ProjectState,
   type ProjectSummary,
   type ProjectTicketUsageResponse,
   type ProjectUsageResponse,
-  type PutProjectMemoryRequest,
   type QuestionId,
   type QuestionLocation,
   type ReadTaskResponse,
@@ -111,7 +109,6 @@ import {
   parseQueryParams,
   toEngineError,
 } from "./engine-error.ts";
-import { getProjectMemory, putProjectMemory } from "./engine-memory.ts";
 import { expandMessageSkills } from "./engine-skills.ts";
 import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
 import { assertWorkspacesReady } from "./readiness.ts";
@@ -163,8 +160,6 @@ export type ProjectsHandle = {
     ticketId: TicketId,
     workerId: WorkerId,
   ): Promise<TicketResultResponse>;
-  getMemory(projectId: ProjectId): ProjectMemoryResponse;
-  putMemory(projectId: ProjectId, input: PutProjectMemoryRequest): ProjectMemoryResponse;
   getUsage(projectId: ProjectId): Promise<ProjectUsageResponse>;
   getDailyUsage(projectId: ProjectId): Promise<ProjectDailyUsageResponse>;
   getTicketUsage(projectId: ProjectId): Promise<ProjectTicketUsageResponse>;
@@ -473,11 +468,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       const validated = validateProjectHistoryCursors(cursors);
       return inProject(deps, projectId, (handle) => handle.history(validated, BACKGROUND_CONTEXT));
     }),
-
-    getMemory: guardSync(assertOpen, (projectId) => getProjectMemory(deps, projectId)),
-    putMemory: guardSync(assertOpen, (projectId, input) =>
-      putProjectMemory(deps, projectId, input),
-    ),
 
     getUsage: (projectId) =>
       inProject(deps, projectId, async (handle) => {

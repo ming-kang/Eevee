@@ -47,7 +47,7 @@ export type ProjectConfig = {
   readonly title: string;
   readonly workspaces: readonly [string, ...string[]];
   readonly env?: Readonly<Record<string, string>>;
-  readonly memory?: string;
+  readonly sharedInstructions?: string;
   readonly routerInstructions?: string;
   readonly workerInstructions?: string;
   readonly modelSlots?: ModelSlots;

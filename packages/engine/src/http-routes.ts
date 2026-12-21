@@ -27,7 +27,6 @@ import {
   type ProjectMcpStateResponse,
   PutGlobalMcpConfigRequestSchema,
   PutMcpConfigRequestSchema,
-  PutProjectMemoryRequestSchema,
   PutSkillsPolicyRequestSchema,
   parseConfigBackup,
   ReconnectMcpRequestSchema,
@@ -467,13 +466,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route("GET", "/projects/:projectId/events", async ({ req, res, params }) => {
       await streams.handleProjectEventsStream(req, res, params.projectId);
-    }),
-    route("GET", "/projects/:projectId/memory", ({ res, params }) => {
-      sendJson(res, 200, projects.getMemory(params.projectId));
-    }),
-    route("PUT", "/projects/:projectId/memory", async ({ req, res, params }) => {
-      const input = await readBody(req, PutProjectMemoryRequestSchema, "PutProjectMemoryRequest");
-      sendJson(res, 200, projects.putMemory(params.projectId, input));
     }),
     route("GET", "/projects/:projectId/usage", async ({ res, params }) => {
       sendJson(res, 200, await projects.getUsage(params.projectId));

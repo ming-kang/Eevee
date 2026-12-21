@@ -28,7 +28,7 @@ export function ProjectEditor({
 }) {
   const { t } = useI18n();
   const [title, setTitle] = useState(project?.title ?? "");
-  const [memory, setMemory] = useState(project?.memory ?? "");
+  const [sharedInstructions, setSharedInstructions] = useState(project?.sharedInstructions ?? "");
   const [selected, setSelected] = useState(icon ?? "eevee");
   const [picking, setPicking] = useState(false);
   const character = characters.find(({ id }) => id === selected) ?? characters[0];
@@ -92,12 +92,16 @@ export function ProjectEditor({
               const result = project
                 ? await api.updateProject(project.id, {
                     ...fields,
-                    memory: memory || null,
+                    sharedInstructions: sharedInstructions || null,
                     ...(env === undefined || deepEqualJson(env, loadedEnv)
                       ? {}
                       : { env: hasEnv ? env : null }),
                   })
-                : await api.createProject({ ...fields, memory, ...(hasEnv ? { env } : {}) });
+                : await api.createProject({
+                    ...fields,
+                    sharedInstructions,
+                    ...(hasEnv ? { env } : {}),
+                  });
               saved(result.project, selected);
             });
           }}
@@ -253,12 +257,12 @@ export function ProjectEditor({
               )}
             </fieldset>
             <label>
-              {t("Project memory")}
+              {t("Shared project instructions")}
               <textarea
-                name="projectMemory"
+                name="sharedInstructions"
                 rows={6}
-                value={memory}
-                onChange={(event) => setMemory(event.target.value)}
+                value={sharedInstructions}
+                onChange={(event) => setSharedInstructions(event.target.value)}
               />
             </label>
             <ErrorLine message={action.error} />
