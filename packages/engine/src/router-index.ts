@@ -1,10 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import type {
-  MemoryEvent,
-  MemoryFilter,
-  MemoryIndex,
-  MemoryPeriod,
-  MemoryQuery,
+  RouterHistoryEvent,
+  RouterHistoryFilter,
+  RouterHistoryIndex,
+  RouterHistoryPeriod,
+  RouterHistoryQuery,
 } from "@eevee/core";
 import { TicketId } from "@eevee/protocol";
 
@@ -12,15 +12,15 @@ type EventRow = {
   readonly event_json: string;
 };
 
-function eventFromRow(row: EventRow): MemoryEvent {
-  return JSON.parse(row.event_json) as MemoryEvent;
+function eventFromRow(row: EventRow): RouterHistoryEvent {
+  return JSON.parse(row.event_json) as RouterHistoryEvent;
 }
 
 function ftsQuery(query: string): string {
   return `"${query.replaceAll('"', '""')}"`;
 }
 
-class SqliteRouterIndex implements MemoryIndex {
+class SqliteRouterIndex implements RouterHistoryIndex {
   readonly #db: DatabaseSync;
   readonly #hasFts: boolean;
 
@@ -46,20 +46,6 @@ class SqliteRouterIndex implements MemoryIndex {
       );
       INSERT OR IGNORE INTO position (id, through) VALUES (1, 0);
     `);
-      if (this.#db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'day'").get()) {
-        this.#db.exec("DROP INDEX IF EXISTS idx_router_days; ALTER TABLE events DROP COLUMN day;");
-      }
-      if (this.#db.prepare("PRAGMA user_version").get()?.user_version === 0) {
-        // Older indexes merged several assistant messages under the last entry ID.
-        this.#db.exec(`
-          BEGIN IMMEDIATE;
-          DROP TABLE IF EXISTS events_fts;
-          DELETE FROM events;
-          UPDATE position SET through = 0 WHERE id = 1;
-          PRAGMA user_version = 1;
-          COMMIT;
-        `);
-      }
       this.#hasFts = this.#openFts();
     } catch (error) {
       this.#db.close();
@@ -87,24 +73,24 @@ class SqliteRouterIndex implements MemoryIndex {
     return { through: Number(row.through), count: Number(row.count) };
   }
 
-  replaceTail(start: number, events: readonly MemoryEvent[], through: number): void {
+  replaceTail(start: number, events: readonly RouterHistoryEvent[], through: number): void {
     if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(through)) {
-      throw new Error("Invalid Router memory index position");
+      throw new Error("Invalid Router history index position");
     }
     for (let index = 0; index < events.length; index += 1) {
       const event = events[index];
       if (event?.id !== start + index) {
-        throw new Error("Router memory events must have contiguous zero-based ids");
+        throw new Error("Router history events must have contiguous zero-based ids");
       }
       if (index > 0 && (events[index - 1]?.entryId ?? 0) > event.entryId) {
-        throw new Error("Router memory events must be sorted by entry id");
+        throw new Error("Router history events must be sorted by entry id");
       }
     }
 
     this.#db.exec("BEGIN IMMEDIATE");
     try {
       const { count } = this.position();
-      if (start > count) throw new Error("Router memory event tail starts beyond the index");
+      if (start > count) throw new Error("Router history event tail starts beyond the index");
       if (start < count) {
         if (this.#hasFts) {
           this.#db
@@ -149,14 +135,14 @@ class SqliteRouterIndex implements MemoryIndex {
     return row ? Number(row.id) + 1 : 0;
   }
 
-  read(start: number, end: number): MemoryEvent[] {
+  read(start: number, end: number): RouterHistoryEvent[] {
     const rows = this.#db
       .prepare("SELECT event_json FROM events WHERE id >= ? AND id < ? ORDER BY id")
       .all(start, end) as EventRow[];
     return rows.map(eventFromRow);
   }
 
-  #filter(query: MemoryFilter): { sql: string; parameters: (string | number)[] } {
+  #filter(query: RouterHistoryFilter): { sql: string; parameters: (string | number)[] } {
     const clauses: string[] = [];
     const parameters: (string | number)[] = [];
     if (query.source !== undefined) {
@@ -182,7 +168,7 @@ class SqliteRouterIndex implements MemoryIndex {
     };
   }
 
-  calendar(unit: "year" | "month" | "day", query: MemoryFilter): MemoryPeriod[] {
+  calendar(unit: "year" | "month" | "day", query: RouterHistoryFilter): RouterHistoryPeriod[] {
     const format = { year: "%Y", month: "%Y-%m", day: "%Y-%m-%d" }[unit];
     const filter = this.#filter(query);
     const rows = this.#db
@@ -199,11 +185,11 @@ class SqliteRouterIndex implements MemoryIndex {
         FROM periods LEFT JOIN events AS first ON first.id = periods.first_id
         ORDER BY date DESC
       `)
-      .all(format, ...filter.parameters) as MemoryPeriod[];
+      .all(format, ...filter.parameters) as RouterHistoryPeriod[];
     return rows.map((row) => ({ ...row }));
   }
 
-  search(query: MemoryQuery): MemoryEvent[] {
+  search(query: RouterHistoryQuery): RouterHistoryEvent[] {
     if (query.limit <= 0) return [];
     const needle = query.query?.toLowerCase() ?? "";
     const filter = this.#filter(query);
@@ -234,6 +220,6 @@ class SqliteRouterIndex implements MemoryIndex {
   }
 }
 
-export function openRouterIndex(path: string): MemoryIndex {
+export function openRouterIndex(path: string): RouterHistoryIndex {
   return new SqliteRouterIndex(path);
 }

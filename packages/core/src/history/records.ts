@@ -1,7 +1,7 @@
 import { formatEeveeRef, type TicketReportNoticeData, type WorkerId } from "@eevee/protocol";
 import { localCalendarDate } from "../date-anchor.ts";
 
-export const MEMORY_SOURCES = [
+export const ROUTER_HISTORY_SOURCES = [
   "user",
   "assistant",
   "question",
@@ -9,12 +9,12 @@ export const MEMORY_SOURCES = [
   "worker",
   "report",
 ] as const;
-type MemorySource = (typeof MEMORY_SOURCES)[number];
+type RouterHistorySource = (typeof ROUTER_HISTORY_SOURCES)[number];
 
-export type MemoryEvent = {
+export type RouterHistoryEvent = {
   id: number;
   entryId: number;
-  source: MemorySource;
+  source: RouterHistorySource;
   at: number;
   text: string;
   ticketId?: string;
@@ -24,21 +24,21 @@ export type MemoryEvent = {
   report?: Pick<TicketReportNoticeData, "status" | "workerId" | "answerEntryId">;
 };
 
-export type MemoryFilter = {
-  source?: MemorySource;
+export type RouterHistoryFilter = {
+  source?: RouterHistorySource;
   ticketId?: string;
   from?: number;
   until?: number;
 };
 
-export type MemoryQuery = MemoryFilter & {
+export type RouterHistoryQuery = RouterHistoryFilter & {
   query?: string;
   limit: number;
   cursor?: number;
   oldestFirst?: boolean;
 };
 
-export type MemoryPeriod = {
+export type RouterHistoryPeriod = {
   date: string;
   total: number;
   users: number;
@@ -46,21 +46,21 @@ export type MemoryPeriod = {
   firstUser: string | null;
 };
 
-export interface MemoryIndex {
+export interface RouterHistoryIndex {
   position(): { through: number; count: number };
-  replaceTail(start: number, events: readonly MemoryEvent[], through: number): void;
+  replaceTail(start: number, events: readonly RouterHistoryEvent[], through: number): void;
   countBefore(entryId: number): number;
-  read(start: number, end: number): MemoryEvent[];
-  calendar(unit: "year" | "month" | "day", filter: MemoryFilter): MemoryPeriod[];
-  search(query: MemoryQuery): MemoryEvent[];
+  read(start: number, end: number): RouterHistoryEvent[];
+  calendar(unit: "year" | "month" | "day", filter: RouterHistoryFilter): RouterHistoryPeriod[];
+  search(query: RouterHistoryQuery): RouterHistoryEvent[];
   close(): void;
 }
 
-export function memoryDay(at: number): string {
+export function eventDay(at: number): string {
   return localCalendarDate(new Date(at)).date;
 }
 
-export function eventHeader(event: MemoryEvent): string {
+export function eventHeader(event: RouterHistoryEvent): string {
   const { id, source, at, ticketId } = event;
   const time = new Date(at).toTimeString().slice(0, 5);
   const label = [
@@ -68,7 +68,7 @@ export function eventHeader(event: MemoryEvent): string {
     source === "user" || source === "assistant"
       ? formatEeveeRef({ kind: "message", entryId: event.entryId })
       : undefined,
-    memoryDay(at),
+    eventDay(at),
     time,
     source,
     ticketId,
@@ -81,6 +81,6 @@ export function eventHeader(event: MemoryEvent): string {
   return `[${label.join(" ")}]\n`;
 }
 
-export function eventText(event: MemoryEvent): string {
+export function eventText(event: RouterHistoryEvent): string {
   return eventHeader(event) + event.text;
 }

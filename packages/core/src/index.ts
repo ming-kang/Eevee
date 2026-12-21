@@ -3,14 +3,14 @@ export { ProjectError, type ProjectErrorCode } from "./errors.ts";
 export type { ProjectEventListener } from "./event-feed.ts";
 export { createRouterExtension } from "./extensions/router.ts";
 export { createWorkerExtension } from "./extensions/worker.ts";
-export { createMemoryExtension } from "./memory/extension.ts";
 export type {
-  MemoryEvent,
-  MemoryFilter,
-  MemoryIndex,
-  MemoryPeriod,
-  MemoryQuery,
-} from "./memory/records.ts";
+  RouterHistoryEvent,
+  RouterHistoryFilter,
+  RouterHistoryIndex,
+  RouterHistoryPeriod,
+  RouterHistoryQuery,
+} from "./history/records.ts";
+export { createRouterHistoryExtension } from "./history/router.ts";
 export { logOperation } from "./operational-log.ts";
 export {
   type OutputReadOptions,

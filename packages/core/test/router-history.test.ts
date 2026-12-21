@@ -17,10 +17,10 @@ import {
 } from "@earendil-works/pi-durable";
 import { estimateTokens, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, RouterDispatchEntry } from "../src/docs.ts";
-import { searchPreview } from "../src/memory/excerpt.ts";
-import { projectExchanges } from "../src/memory/projection.ts";
-import { messageLines, readRange } from "../src/memory/read.ts";
-import { eventHeader, type MemoryEvent } from "../src/memory/records.ts";
+import { searchPreview } from "../src/history/excerpt.ts";
+import { projectExchanges } from "../src/history/projection.ts";
+import { messageLines, readRange } from "../src/history/read.ts";
+import { eventHeader, type RouterHistoryEvent } from "../src/history/records.ts";
 
 const now = Date.parse("2026-12-14T12:00:00Z");
 const ticketId = TicketId.from(1);
@@ -183,11 +183,11 @@ test("message reads are line-based and bounded, with character paging for an ove
   assert.throws(() => messageLines("line", { path, offset: 2 }), /beyond end/);
   const long = messageLines("界".repeat(20_000), { path });
   assert.equal(long.structuredOutput, "界".repeat(Math.floor((50 * 1024) / 3)));
-  assert.match(long.diagnostics[0]?.message ?? "", /memory read/);
+  assert.match(long.diagnostics[0]?.message ?? "", /history read/);
 });
 
 test("character paging keeps the message address and never splits a Unicode character", () => {
-  const event: MemoryEvent = { id: 0, source: "user", entryId: 27, at: now, text: "" };
+  const event: RouterHistoryEvent = { id: 0, source: "user", entryId: 27, at: now, text: "" };
   const header = eventHeader(event);
   event.text = `${"a".repeat(15_999 - header.length)}🚀 end`;
   const index = {

@@ -5,7 +5,7 @@ import {
   ROUTER_MESSAGE_PREFIX,
   type TicketWorker,
 } from "@eevee/protocol";
-import { ROUTER_MESSAGE_ENTRY_KIND, type WorkerRunState } from "./docs.ts";
+import { RouterMessageEntry, type WorkerRunState } from "./docs.ts";
 
 export function formatWorkerInitialContext(
   brief: string,
@@ -22,7 +22,7 @@ export function workerInput(text: string, context?: string, initial = false) {
     whenBusy: "steer",
     content: prefix + text,
     entry: {
-      kind: ROUTER_MESSAGE_ENTRY_KIND,
+      kind: RouterMessageEntry.kind,
       data: { from: "router", ...(initial && { assignmentStart: prefix.length }) },
     },
   } satisfies InputSubmissionDraft;

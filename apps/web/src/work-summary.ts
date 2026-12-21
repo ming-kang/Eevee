@@ -81,10 +81,8 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
       return action === "kill"
         ? counted("Stopped 1 task", "Stopped {count} tasks", text(args, "taskId"))
         : { label: "Checked tasks" };
-    case "memory":
-      return { label: "Checked memory" };
     case "history":
-      return { label: "Checked Worker history" };
+      return { label: "Checked history" };
     case "ask_user":
       return { label: "Asked you" };
     case "codemode":

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import {
@@ -31,7 +32,7 @@ async function talk(project: ProjectHandle, text: string) {
 }
 
 const ask = (args: Record<string, string | number>) =>
-  reply([fauxToolCall("memory", args)], { stopReason: "toolUse" });
+  reply([fauxToolCall("history", args)], { stopReason: "toolUse" });
 
 test("Router can browse from year to day, page through excerpts and recover the original without keywords", async () => {
   const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
@@ -108,7 +109,7 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
     await withTestEngine(async ({ engine, client }) => {
       projectId = (await client.createProject({ title: "History", workspaces: [dir] })).project.id;
       const project = await engine.openProject(projectId);
-      path = projectPaths(engine.layout, projectId).memoryIndex;
+      path = projectPaths(engine.layout, projectId).routerIndex;
       await talk(project, `${"甲".repeat(500)}项目伙伴\nKeep this exact line.${"乙".repeat(500)}`);
       const previous = (await project.root.entries({}, 10, undefined, context)).items.find(
         (entry) => entry.model?.[0]?.role === "assistant",
@@ -135,19 +136,22 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
   });
 });
 
-test("a Worker cannot open a Router message by guessing or receiving its link", async () => {
+test("Worker history and file reads cannot access Router history, even with a message link", async () => {
   let uri = "";
   let workerTools: string[] = [];
-  let result: { failed: boolean; text: string } | undefined;
+  const results: { failed: boolean; text: string }[] = [];
   const responseFactory: FauxResponseFactory = (ctx) => {
     if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
     const last = lastMessage(ctx);
     if (last?.role === "toolResult") {
-      result = { failed: last.isError, text: messageText(last) };
+      results.push({ failed: last.isError, text: messageText(last) });
+      if (results.length === 1) return ask({ action: "read" });
+      if (results.length === 2)
+        return reply([fauxToolCall("read", { path: uri })], { stopReason: "toolUse" });
       return reply("Finished.");
     }
     workerTools = getCurrentTools(ctx.messages).map((tool) => tool.name);
-    return reply([fauxToolCall("read", { path: uri })], { stopReason: "toolUse" });
+    return ask({ action: "search", query: "Router-only text" });
   };
   await withTestEngine(
     async ({ engine, client, dir }) => {
@@ -162,11 +166,19 @@ test("a Worker cannot open a Router message by guessing or receiving its link", 
       uri = `eevee:m-${original.id}`;
       const ticket = await work.create({ title: "Access" });
       await work.send(ticket.id, { kind: "start", title: "Inspect" }, uri);
-      await waitFor(() => !!result, "Worker attempted a read");
-      assert.ok(workerTools.includes("read") && !workerTools.includes("memory"));
-      assert.ok(result?.failed);
-      assert.doesNotMatch(result.text, /Router-only text/);
-      assert.equal(existsSync(projectPaths(engine.layout, project.id).memoryIndex), false);
+      await waitFor(
+        () => results.length === 3,
+        "Worker searched and read history and tried the link",
+      );
+      assert.ok(workerTools.includes("read") && workerTools.includes("history"));
+      assert.deepEqual(
+        results.map((result) => result.failed),
+        [false, false, true],
+      );
+      assert.match(results[0]?.text ?? "", /No matches/);
+      assert.ok(results[1]?.text.includes(uri));
+      for (const result of results) assert.doesNotMatch(result.text, /Router-only text/);
+      assert.equal(existsSync(projectPaths(engine.layout, project.id).routerIndex), false);
     },
     { responseFactory },
   );
@@ -192,7 +204,7 @@ test("retry excludes already indexed tool-turn messages without reassigning thei
       return reply(
         [
           fauxText("Old reasoning in public"),
-          fauxToolCall("memory", { action: "search", source: "assistant" }),
+          fauxToolCall("history", { action: "search", source: "assistant" }),
         ],
         { stopReason: "toolUse" },
       );
@@ -231,7 +243,7 @@ test("recall sees settled events during a tool turn without overriding Router co
         return reply(`Current reply ${"z".repeat(2800)}`);
       }
       return reply(
-        [fauxText("Before recall"), fauxToolCall("memory", { action: "read", range: "0" })],
+        [fauxText("Before recall"), fauxToolCall("history", { action: "read", range: "0" })],
         { stopReason: "toolUse" },
       );
     };
@@ -249,7 +261,7 @@ test("recall sees settled events during a tool turn without overriding Router co
           messageText(head),
           /<opening>[\s\S]*My original request[\s\S]*Handoff from the Router\./,
         );
-        assert.doesNotMatch(messageText(head), /<memory>|Current reply/);
+        assert.doesNotMatch(messageText(head), /<history>|Current reply/);
         assert.ok(
           view.messages.some(
             (message) =>
@@ -278,7 +290,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       const last = lastMessage(ctx);
       const text = last ? messageText(last) : "";
       if (last?.role === "toolResult") {
-        if (last.toolName === "memory") {
+        if (last.toolName === "history") {
           recalls.push(text);
           return reply("Recalled.");
         }
@@ -340,7 +352,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       const project = await engine.openProject(projectId);
       const work = await createRouterWork(engine, projectId);
       ticketId = (await work.create({ title: "Long messages" })).id;
-      path = projectPaths(engine.layout, projectId).memoryIndex;
+      path = projectPaths(engine.layout, projectId).routerIndex;
 
       await talk(project, "Fail a send");
       await talk(project, "Dispatch directly");
@@ -401,6 +413,11 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
     const text = last && messageText(last);
     if (text?.startsWith("Read "))
       return reply([fauxToolCall("read", { path: text.slice(5) })], { stopReason: "toolUse" });
+    if (text === "Search through Code Mode") {
+      const code =
+        'return await tools.history({action: "search", query: "Exact second line", source: "user"});';
+      return reply([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
+    }
     if (text?.startsWith("Nested ")) {
       const code = `return await tools.read({path: ${JSON.stringify(text.slice(7))}, offset: 2, limit: 1});`;
       return reply([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
@@ -419,13 +436,17 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
         tools: { router: { codemode: true } },
       });
       const project = await engine.openProject(id);
-      const path = projectPaths(engine.layout, id).memoryIndex;
+      const path = projectPaths(engine.layout, id).routerIndex;
       const request = `Original request. ${"a".repeat(12_400)}\nExact second line.\nEnd of request.`;
       await talk(project, request);
       await talk(project, `Different topic. ${"b".repeat(3000)}`);
       assert.equal((await project.router.compact()).compacted, true);
       assert.equal(existsSync(path), false);
       assert.deepEqual(calls, [MODEL_ID, MODEL_ID, MODEL_ID]);
+      await writeFile(join(dir, "notes.txt"), "Workspace notes");
+      await talk(project, "Read notes.txt");
+      assert.equal(recalled, "Workspace notes");
+      assert.equal(existsSync(path), false);
       await talk(project, "Recall");
       assert.ok(existsSync(path));
       assert.ok(recalled.includes(request));
@@ -433,6 +454,9 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
       assert.doesNotMatch(recalled, /Handoff only|Different topic/);
       const [user, assistant] = recalled.match(/eevee:m-\d+/g) ?? [];
       assert.ok(user && assistant);
+      await talk(project, "Search through Code Mode");
+      assert.ok(recalled.includes(user));
+      assert.match(recalled, /Exact second line/);
       await talk(project, `Read ${assistant}`);
       assert.equal(recalled, "Original answer.");
       await talk(project, `Nested ${user}`);

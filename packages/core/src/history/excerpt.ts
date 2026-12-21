@@ -1,5 +1,6 @@
 import { estimateTokens } from "@eevee/protocol";
-import { eventHeader, type MemoryEvent } from "./records.ts";
+import { eventHeader, type RouterHistoryEvent } from "./records.ts";
+import { boundary, excerpt } from "./text.ts";
 
 function fit(text: string, budget: number, slice: (length: number) => string): string {
   let low = 0;
@@ -11,11 +12,6 @@ function fit(text: string, budget: number, slice: (length: number) => string): s
     else high = mid - 1;
   }
   return low ? slice(low) : "";
-}
-
-export function boundary(text: string, index: number): number {
-  const code = text.charCodeAt(index);
-  return code >= 0xdc00 && code <= 0xdfff ? index - 1 : index;
 }
 
 function matchCenter(text: string, needle: string): number {
@@ -33,7 +29,7 @@ function matchCenter(text: string, needle: string): number {
   return original;
 }
 
-export function searchPreview(event: MemoryEvent, query?: string): string {
+export function searchPreview(event: RouterHistoryEvent, query?: string): string {
   const header = eventHeader(event);
   const { text } = event;
   if (!query) {
@@ -42,11 +38,9 @@ export function searchPreview(event: MemoryEvent, query?: string): string {
     return `${header.trimEnd()} ${preview}${end < text.length ? "…" : ""}`;
   }
   const center = matchCenter(text, query.toLowerCase());
-  const excerpt = fit(text, 200 - estimateTokens(header), (n) => {
+  const preview = fit(text, 200 - estimateTokens(header), (n) => {
     const left = Math.max(0, Math.min(text.length - n, Math.floor(center - n / 2)));
-    const start = boundary(text, left);
-    const end = boundary(text, left + n);
-    return (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
+    return excerpt(text, left, left + n);
   });
-  return header + excerpt;
+  return header + preview;
 }

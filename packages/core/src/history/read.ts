@@ -2,12 +2,12 @@ import type { ToolDiagnostic } from "@earendil-works/pi-durable";
 import type { ReadToolInput } from "@earendil-works/pi-durable/tools";
 import { DEFAULT_MAX_BYTES, truncateHead, utf8HeadClip } from "@eevee/agent";
 import { parseEeveeRef } from "@eevee/protocol";
-import { boundary } from "./excerpt.ts";
-import { eventText, type MemoryIndex } from "./records.ts";
+import { eventText, type RouterHistoryIndex } from "./records.ts";
+import { boundary } from "./text.ts";
 
 const PAGE_CHARS = 16_000;
 
-type History = Pick<MemoryIndex, "position" | "countBefore" | "read">;
+type History = Pick<RouterHistoryIndex, "position" | "countBefore" | "read">;
 
 export function routerMessage(index: History, entryId: number) {
   const at = index.countBefore(entryId);
@@ -66,7 +66,7 @@ export function messageLines(text: string, { path, offset = 1, limit }: ReadTool
     diagnostics.push({
       severity: "warn",
       code: "truncated",
-      message: `Line too long. Use memory read with range=${path} for character pagination.`,
+      message: `Line too long. Use history read with range=${path} for character pagination.`,
     });
   } else if (start + selected.length < lines.length || page.truncated) {
     diagnostics.push({

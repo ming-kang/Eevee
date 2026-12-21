@@ -83,12 +83,9 @@ const manageActions = {
     describe: { doing: "Updating report description", done: "Updated report description" },
   },
   history: {
-    search: { doing: "Searching Worker history", done: "Searched Worker history" },
-    read: { doing: "Reading Worker history", done: "Read Worker history" },
-  },
-  memory: {
-    search: { doing: "Searching memory", done: "Searched memory" },
-    read: { doing: "Reading memory", done: "Read memory" },
+    browse: { doing: "Browsing history", done: "Browsed history" },
+    search: { doing: "Searching history", done: "Searched history" },
+    read: { doing: "Reading history", done: "Read history" },
   },
   tasks: {
     list: { doing: "Listing tasks", done: "Listed tasks" },
@@ -165,10 +162,21 @@ export function toolSummary(step: ToolStep): string {
       const question = typeof firstQuestion === "string" ? firstQuestion : undefined;
       return join(text("ticketId"), question);
     }
-    case "history":
-      return join(actionOperand("history"), text("workerId"), text("query"));
-    case "memory":
-      return join(actionOperand("memory"), text("query") ?? text("range"), text("ticketId"));
+    case "history": {
+      if (args.action === "browse") return join(text("date"), text("ticketId"), text("source"));
+      const bound = (key: "from" | "to") => {
+        if (typeof args[key] === "number") return args[key];
+        return args.action === "search" ? text(key) : undefined;
+      };
+      const from = bound("from");
+      const to = bound("to");
+      const span =
+        from !== undefined || to !== undefined ? `${from ?? ""}..${to ?? ""}` : undefined;
+      if (args.action === "read") return join(text("workerId"), text("range") ?? span);
+      if (args.action === "search")
+        return join(text("workerId"), text("query"), text("ticketId"), text("source"), span);
+      return join(actionOperand("history"));
+    }
     case "tasks":
       return join(actionOperand("tasks"), text("taskId") ?? text("status"), text("filter"));
     case "tool_search":
@@ -207,8 +215,7 @@ const toolActions = {
   report: "Manage reports",
   ask_router: { doing: "Asking Router", done: "Asked Router" },
   tasks: "Manage background tasks",
-  memory: "Recall memory",
-  history: "Check Worker history",
+  history: "Check history",
   tool_search: { doing: "Searching tools", done: "Searched tools" },
   codemode: { doing: "Inspecting tools", done: "Inspected tools" },
 } satisfies Record<string, ToolActionLabel>;

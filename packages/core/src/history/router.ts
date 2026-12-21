@@ -13,19 +13,19 @@ import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { parseEeveeRef } from "@eevee/protocol";
 import { toolErrorResult } from "../extensions/tool-result.ts";
-import { ROUTER_MEMORY_EXTENSION } from "../roles.ts";
+import { ROUTER_HISTORY_EXTENSION } from "../roles.ts";
 import { browseHistory, dateRange, listExchanges } from "./browse.ts";
 import { syncEvents } from "./projection.ts";
 import { messageLines, readRange, routerMessage } from "./read.ts";
-import { MEMORY_SOURCES, type MemoryIndex } from "./records.ts";
+import { ROUTER_HISTORY_SOURCES, type RouterHistoryIndex } from "./records.ts";
 
-export type MemoryAccess = () => { root: Conversation; index: MemoryIndex };
-type GetIndex = (context: Context) => Promise<MemoryIndex>;
+export type RouterHistoryAccess = () => { root: Conversation; index: RouterHistoryIndex };
+type GetIndex = (context: Context) => Promise<RouterHistoryIndex>;
 
-function memoryTool(getIndex: GetIndex) {
+function routerHistoryTool(getIndex: GetIndex) {
   return withToolPromptMeta(
     defineTool({
-      name: "memory",
+      name: "history",
       description:
         "Browse by local date or search past exchanges. Listings are excerpts: read the original before relying on a past decision or exact wording. Cite messages as [source](eevee:m-42) using the URI from results; event numbers can change after a retry. Live Tickets and questions show current state.",
       parameters: obj({
@@ -42,7 +42,7 @@ function memoryTool(getIndex: GetIndex) {
           str({ minLength: 1, description: "search: literal text; omit to list recent exchanges" }),
         ),
         source: opt(
-          StringEnum(MEMORY_SOURCES, {
+          StringEnum(ROUTER_HISTORY_SOURCES, {
             description: "browse/search: filter by speaker or exchange type",
           }),
         ),
@@ -77,7 +77,7 @@ function memoryTool(getIndex: GetIndex) {
       }),
       execute: async (args, api, context) => {
         if (api.conversationId !== ROOT_CONVERSATION_ID)
-          return toolErrorResult("Memory is unavailable.");
+          return toolErrorResult("History is unavailable.");
         try {
           const index = await getIndex(context);
           if (args.action === "read") {
@@ -101,7 +101,9 @@ function memoryTool(getIndex: GetIndex) {
           return { output: [{ type: "text", text }] };
         } catch (error) {
           context.abortSignal?.throwIfAborted();
-          return toolErrorResult(error instanceof Error ? error.message : "Could not read memory.");
+          return toolErrorResult(
+            error instanceof Error ? error.message : "Could not read history.",
+          );
         }
       },
     }),
@@ -109,7 +111,7 @@ function memoryTool(getIndex: GetIndex) {
   );
 }
 
-export function createMemoryExtension(resolve: MemoryAccess) {
+export function createRouterHistoryExtension(resolve: RouterHistoryAccess) {
   let pending = Promise.resolve();
   const getIndex: GetIndex = async (context) => {
     const { root, index } = resolve();
@@ -120,17 +122,17 @@ export function createMemoryExtension(resolve: MemoryAccess) {
   };
 
   return defineExtension<ToolRegistration>({
-    name: ROUTER_MEMORY_EXTENSION,
-    tools: [memoryTool(getIndex)],
+    name: ROUTER_HISTORY_EXTENSION,
+    tools: [routerHistoryTool(getIndex)],
     wraps: [
       wrapTool(createReadTool(), (files) => ({
         ...files,
-        description: `${files.description} For a past message, use its URI from memory as the path (e.g. eevee:m-42).`,
+        description: `${files.description} For a past message, use its URI from history as the path (e.g. eevee:m-42).`,
         async execute(args, api, context) {
           const ref = parseEeveeRef(args.path);
           if (ref?.kind !== "message") return files.execute(args, api, context);
           if (api.conversationId !== ROOT_CONVERSATION_ID)
-            throw new Error("Memory is unavailable.");
+            throw new Error("History is unavailable.");
           const message = routerMessage(await getIndex(context), ref.entryId);
           return messageLines(message.text, args);
         },

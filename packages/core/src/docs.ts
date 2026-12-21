@@ -33,7 +33,6 @@ export const RouterMessageEntry = defineEntry<{
   from: "router";
   assignmentStart?: number;
 }>("eevee.router-message");
-export const ROUTER_MESSAGE_ENTRY_KIND = RouterMessageEntry.kind;
 export const ROUTER_RETRY_ENTRY_KIND = "eevee.router-retry";
 export const RouterDispatchEntry = defineEntry<{
   callId: string;

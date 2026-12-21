@@ -15,6 +15,7 @@ import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { TicketContentSchema, TodoId, WorkerId } from "@eevee/protocol";
 import { WorkerRunDoc } from "../docs.ts";
+import { workerHistoryTool } from "../history/worker.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import {
   composeRoleInstructions,
@@ -35,7 +36,6 @@ import { finishWorkerRunInTx } from "../worker-report.ts";
 import { workerReportTool } from "./report.ts";
 import { readTicketSection, sectionResults, ticketSection } from "./ticket-sections.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
-import { workerHistoryTool } from "./worker-history.ts";
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
   const ticketTool = withToolPromptMeta(

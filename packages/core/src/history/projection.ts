@@ -11,9 +11,9 @@ import {
 } from "@earendil-works/pi-durable";
 import { parseFilePart, parseNoticeData } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND, RouterDispatchEntry } from "../docs.ts";
-import type { MemoryEvent, MemoryIndex } from "./records.ts";
+import type { RouterHistoryEvent, RouterHistoryIndex } from "./records.ts";
 
-type Exchange = Omit<MemoryEvent, "id">;
+type Exchange = Omit<RouterHistoryEvent, "id">;
 
 function userText(content: UserMessage["content"]): string {
   if (typeof content === "string") return content;
@@ -90,7 +90,7 @@ export function projectExchanges(entry: EntryRecord): Exchange[] {
 
 export async function syncEvents(
   root: Conversation,
-  index: MemoryIndex,
+  index: RouterHistoryIndex,
   context: Context,
 ): Promise<void> {
   const position = index.position();

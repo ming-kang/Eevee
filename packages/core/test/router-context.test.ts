@@ -77,7 +77,7 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   assert.match(checkpoint, /📚 …\n<\/directions>/);
   assert.ok(checkpoint.isWellFormed());
   assert.doesNotMatch(checkpoint, /Omitted tail/);
-  assert.doesNotMatch(checkpoint, /Unsent draft|<memory>/);
+  assert.doesNotMatch(checkpoint, /Unsent draft|<history>/);
 });
 
 test("the Router restores its opening and directions after a native fallback compaction", async (t) => {

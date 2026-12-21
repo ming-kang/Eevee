@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/agent";
 import { clipText, routerInputText, type TicketId } from "@eevee/protocol";
-import { ROUTER_MESSAGE_ENTRY_KIND, type StoredWorker } from "./docs.ts";
+import { RouterMessageEntry, type StoredWorker } from "./docs.ts";
 import { hasActiveRun, workerConversationId } from "./ticket-workers.ts";
 
 export const DEFAULT_TRACE_TURNS = 6;
@@ -214,14 +214,13 @@ function buildTurns(entries: readonly EntryRecord[], active: boolean): TraceTurn
     if (CompactionEntry.is(entry)) continue;
     for (const message of entry.model ?? []) {
       if (message.role === "user") {
-        const source =
-          entry.kind === ROUTER_MESSAGE_ENTRY_KIND
-            ? "Router"
-            : entry.kind === TASK_NOTIFICATION_ENTRY_KIND
-              ? "Task"
-              : UserEntry.is(entry)
-                ? "User"
-                : undefined;
+        const source = RouterMessageEntry.is(entry)
+          ? "Router"
+          : entry.kind === TASK_NOTIFICATION_ENTRY_KIND
+            ? "Task"
+            : UserEntry.is(entry)
+              ? "User"
+              : undefined;
         if (!source) continue;
         const raw = contentText(message.content);
         const cleaned = source === "Router" ? routerInputText(raw) : raw.trim();

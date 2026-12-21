@@ -9,8 +9,8 @@ import {
   createTasksExtension,
 } from "@eevee/agent";
 import {
-  createMemoryExtension,
   createRouterExtension,
+  createRouterHistoryExtension,
   createWorkerExtension,
   DEFAULT_PROJECT_LIMITS,
   type ProjectConfig,
@@ -99,15 +99,15 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   });
 
   try {
-    const memory = createMemoryExtension(() => {
+    const history = createRouterHistoryExtension(() => {
       throw new Error("unused");
     });
-    const routerTools = [...(router.tools ?? []), ...(memory.tools ?? [])];
+    const routerTools = [...(router.tools ?? []), ...(history.tools ?? [])];
     const workerTools = worker.tools ?? [];
     const description = (name: string) =>
       routerTools.find((tool) => tool.name === name)?.description ?? "";
     assert.match(description("ticket"), /stop .*only when the user asks/);
-    assert.match(description("memory"), /read the original before relying/);
+    assert.match(description("history"), /read the original before relying/);
     assert.deepEqual(
       routerTools.map((tool) => tool.name),
       [
@@ -118,7 +118,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
         "ask_user",
         "withdraw_question",
         "end_turn",
-        "memory",
+        "history",
       ],
     );
     assert.deepEqual(
@@ -150,11 +150,12 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       return tool.parameters.properties;
     };
     const actions = (schema: unknown) => (isRecord(schema) ? schema.enum : undefined);
-    assert.deepEqual(actions(properties("memory", routerTools).action), [
+    assert.deepEqual(actions(properties("history", routerTools).action), [
       "browse",
       "search",
       "read",
     ]);
+    assert.deepEqual(actions(properties("history", workerTools).action), ["search", "read"]);
     const routerTicket = properties("ticket", routerTools);
     assert.deepEqual(actions(routerTicket.action), [
       "list",

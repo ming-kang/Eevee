@@ -65,8 +65,8 @@ import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { ProjectEventListener } from "./event-feed.ts";
 import { readTicketEvents } from "./events.ts";
+import type { RouterHistoryIndex } from "./history/records.ts";
 import type { McpToolSource } from "./mcp-source.ts";
-import type { MemoryIndex } from "./memory/records.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
 import { readProjectHistory } from "./project-history.ts";
 import { ProjectRuntime } from "./project-runtime.ts";
@@ -115,7 +115,7 @@ export type OpenProjectDeps = {
   readonly taskLogPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
   readonly assertReady?: AssertReadyFn;
   readonly contextDirs?: ProjectContextDirs;
-  readonly openMemoryIndex?: () => MemoryIndex;
+  readonly openRouterIndex?: () => RouterHistoryIndex;
   readonly settings?: HarnessSettings;
   readonly extensions?: readonly Extension[];
   readonly onReport?: (report: Report) => void;

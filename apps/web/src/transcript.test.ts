@@ -263,6 +263,65 @@ test("retry only on latest completed/truncated/stopped reply or a stopped user-o
   assert.equal(retryKey(tail, { busy: true, runFailure: { reason: "aborted" } }), undefined);
 });
 
+test("compaction shows the body of native and cached summaries without their envelopes", () => {
+  const body = "## Progress\n\nRelease checked.";
+  for (const summary of [body, `<handoff source="eevee">\n${body}\n</handoff>`]) {
+    const content = `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${summary}\n</summary>`;
+    const [item] = reduce([e(1, [u(content)], "pi.compaction")]);
+    assert.ok(item?.kind === "compaction");
+    assert.equal(item.text, body);
+  }
+});
+
+test("Router and Worker history share localized actions and a single work summary", () => {
+  const cases = [
+    [
+      { action: "browse", date: "2026-03", ticketId: "t-1", query: "ignored" },
+      "Browsed history",
+      "正在浏览历史记录",
+      "2026-03 · t-1",
+    ],
+    [
+      { action: "search", query: "sidebar", ticketId: "t-1", from: "2026-03-01" },
+      "Searched history",
+      "正在搜索历史记录",
+      "sidebar · t-1 · 2026-03-01..",
+    ],
+    [
+      { action: "read", range: "12..17", ticketId: "ignored" },
+      "Read history",
+      "正在读取历史记录",
+      "12..17",
+    ],
+    [
+      { action: "search", workerId: "w-1", query: "test", to: 18 },
+      "Searched history",
+      "正在搜索历史记录",
+      "w-1 · test · ..18",
+    ],
+    [
+      { action: "read", workerId: "w-1", from: 12, to: 17, offset: 5 },
+      "Read history",
+      "正在读取历史记录",
+      "w-1 · 12..17",
+    ],
+  ] as const;
+  const steps = cases.map(([args, label, running, detail], index) => {
+    const step: ToolStep = {
+      key: String(index),
+      name: "history",
+      args,
+      output: "",
+      status: "done",
+    };
+    assert.deepEqual(stepHeading(step), { label, detail, mono: false });
+    assert.equal(toolAction("history", { args, status: "running" }, "zh-CN"), running);
+    return step;
+  });
+  assert.equal(summarizeWork(steps), "Checked history");
+  assert.equal(summarizeWork(steps, 3, "zh-CN"), "已查看历史记录");
+});
+
 test("semantic tool summaries and progressive labels, representative per verb", () => {
   const cases = [
     ["write", { path: "a.md", content: "private body" }, "Created a.md", "a.md"],
@@ -274,9 +333,6 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ],
     ["find", { pattern: "*.ts", path: "src" }, "Found files", "*.ts · src"],
     ["ls", {}, "Listed directory", "."],
-    ["today", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
-    ["memory", { action: "search", query: "sidebar" }, "Searched memory", "sidebar"],
-    ["memory", { action: "read", range: "12..17" }, "Read memory", "12..17"],
     ["today", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
     ["tasks", { action: "kill", taskId: "task-1" }, "Killed task", "task-1"],
     [
@@ -335,12 +391,6 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
       { action: "accept", ticketId: "t-1", reportWorkers: ["w-1", "w-2"], expectedRevision: 5 },
       "Accepted ticket",
       "t-1 · w-1, w-2",
-    ],
-    [
-      "history",
-      { action: "search", workerId: "w-1", query: "test" },
-      "Searched Worker history",
-      "w-1 · test",
     ],
     ["ticket", { action: "stop", ticketId: "t-1" }, "Stopped ticket", "t-1"],
     ["ticket", { action: "progress", text: "Checking Edge" }, "Reported progress", "Checking Edge"],

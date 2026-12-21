@@ -409,7 +409,7 @@ export class ProjectPool {
         },
         config,
         models: this.#deps.models,
-        openMemoryIndex: () => openRouterIndex(paths.memoryIndex),
+        openRouterIndex: () => openRouterIndex(paths.routerIndex),
         assertReady: this.#assertReady,
         mcp: mcpBinding.view,
         contextDirs: {

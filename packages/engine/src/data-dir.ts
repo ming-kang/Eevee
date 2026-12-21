@@ -32,7 +32,7 @@ export type DataDirLayout = {
 type ProjectPaths = {
   readonly dir: string;
   readonly sessionDb: string;
-  readonly memoryIndex: string;
+  readonly routerIndex: string;
   readonly logsDir: string;
 };
 
@@ -67,7 +67,7 @@ export function projectPaths(layout: DataDirLayout, projectId: string): ProjectP
   return {
     dir,
     sessionDb: join(dir, PROJECT_DB_FILE),
-    memoryIndex: join(dir, "router-index.sqlite"),
+    routerIndex: join(dir, "router-index.sqlite"),
     logsDir: join(dir, "logs"),
   };
 }

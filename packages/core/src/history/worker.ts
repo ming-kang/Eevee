@@ -10,10 +10,11 @@ import {
 import { int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { WorkerId } from "@eevee/protocol";
-import { ROUTER_MESSAGE_ENTRY_KIND } from "../docs.ts";
+import { RouterMessageEntry } from "../docs.ts";
+import { projectToolError, toolErrorResult } from "../extensions/tool-result.ts";
 import { requireWorkerTicketInTx } from "../ticket-ops.ts";
 import { reportTranscriptInTx } from "../ticket-results.ts";
-import { projectToolError, toolErrorResult } from "./tool-result.ts";
+import { boundary, excerpt } from "./text.ts";
 
 const BATCH_SIZE = 32;
 const SEARCH_SCAN_LIMIT = 512;
@@ -91,12 +92,11 @@ async function historyPage(
 function original(entry: EntryRecord) {
   const message = entry.model?.[0];
   if (message?.role === "user") {
-    const source =
-      entry.kind === ROUTER_MESSAGE_ENTRY_KIND
-        ? "Router"
-        : UserEntry.is(entry)
-          ? "User"
-          : undefined;
+    const source = RouterMessageEntry.is(entry)
+      ? "Router"
+      : UserEntry.is(entry)
+        ? "User"
+        : undefined;
     if (source) return { source, text: contentText(message.content) };
   }
   if (message?.role === "assistant") {
@@ -119,11 +119,6 @@ function original(entry: EntryRecord) {
   return undefined;
 }
 
-function boundary(text: string, at: number): number {
-  const code = text.charCodeAt(at);
-  return code >= 0xdc00 && code <= 0xdfff ? at - 1 : at;
-}
-
 async function search(
   page: HistoryPage,
   query: string,
@@ -139,10 +134,12 @@ async function search(
       const { text, source } = part;
       const match = pattern.exec(text);
       if (!match) continue;
-      const start = boundary(text, Math.max(0, match.index - 60));
-      const end = boundary(text, match.index + match[0].length + 100);
-      const excerpt = `${start ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
-      hits.push(`#${entry.id} ${source}: ${excerpt}`);
+      const preview = excerpt(
+        text,
+        Math.max(0, match.index - 60),
+        match.index + match[0].length + 100,
+      );
+      hits.push(`#${entry.id} ${source}: ${preview}`);
       if (hits.length === limit) {
         const next = entry === page.entries.at(-1) ? page.next : entry.id + 1;
         return { hits, next };

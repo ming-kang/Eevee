@@ -29,7 +29,7 @@ import { RouterSubmissionsDoc, type StoredWorker, WorkQueueDoc } from "./docs.ts
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
-import type { MemoryIndex } from "./memory/records.ts";
+import type { RouterHistoryIndex } from "./history/records.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
@@ -93,7 +93,7 @@ export class ProjectRuntime {
   #events: ProjectEventFeed | undefined;
   #scheduler: RunScheduler | undefined;
   #routerFeed: RouterFeed | undefined;
-  #memoryIndex: MemoryIndex | undefined;
+  #routerIndex: RouterHistoryIndex | undefined;
   #closePromise: Promise<void> | undefined;
 
   constructor(deps: OpenProjectDeps) {
@@ -133,7 +133,7 @@ export class ProjectRuntime {
       };
       this.#unsubscribeConfig = this.#deps.config.subscribe(changed);
       this.#unsubscribeMcp = this.#deps.mcp?.subscribe(changed);
-      const { openMemoryIndex } = this.#deps;
+      const { openRouterIndex } = this.#deps;
       installProjectExtensions({
         registry: this.#registry,
         config: () => this.#config(),
@@ -146,11 +146,11 @@ export class ProjectRuntime {
         snapshot: async (id, context, at) =>
           (await this.#harness?.conversation(id, context))?.context(context, { at }),
         onCompactionUsage: this.#compactionUsage.record,
-        memory:
-          openMemoryIndex &&
+        routerHistory:
+          openRouterIndex &&
           (() => {
-            this.#memoryIndex ??= openMemoryIndex();
-            return { root: this.#requireRoot(), index: this.#memoryIndex };
+            this.#routerIndex ??= openRouterIndex();
+            return { root: this.#requireRoot(), index: this.#routerIndex };
           }),
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
@@ -485,7 +485,7 @@ export class ProjectRuntime {
     try {
       await this.#harness?.close(BACKGROUND_CONTEXT);
     } finally {
-      this.#memoryIndex?.close();
+      this.#routerIndex?.close();
       this.#operations?.detach();
       this.#unbindMcp?.();
       if (this.#ownsTaskManager) await this.tasks.close().catch(() => undefined);
