@@ -37,3 +37,11 @@ flowchart LR
 | `@eevee/engine` | `packages/engine` | 本机单进程 Engine（SQLite、HTTP/SSE、文件预览与静态托管） |
 | `@eevee/cli` | `apps/cli` | 本机启动器 |
 | `@eevee/web` | `apps/web` | React + Tailwind 三栏工作台 |
+
+## 上下文与历史的边界
+
+原文以 `pi-durable` 的会话记录为准。压缩不需要打开历史索引，检索也不需要解析交接文本。
+
+- **压缩**：Agent 包负责压缩、缓存复用和回退。Core 提供角色所需的事实和交接重点。交接里的 Ticket、提问和运行中任务只是当时的快照。
+- **检索**：Core 按角色定义 `history` 的可见范围。Router 关注项目对话，Engine 首次查询时才打开 `router-index.sqlite`，可从会话记录重建。Worker 关注执行细节，直接分批读取获准的原始记录，每批重新校验权限。
+- **引用**：Protocol 定义项目内的资源标识。消息链接指向原始条目，不指向检索结果的排序位置。Web 和 Router 用同一个标识定位原文。
