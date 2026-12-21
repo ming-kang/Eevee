@@ -939,7 +939,7 @@ test("Router retries failed and aborted turns and regenerates completed turns wi
               live.generation.message.content.length > 0
             );
           }, "a streamed partial to abort");
-          await client.pauseRouter(projectId);
+          assert.deepEqual(await client.stopRouter(projectId), { restored: [] });
         }
         await project.root.waitForIdle(BACKGROUND_CONTEXT);
         const before = (await client.listRouterEntries(projectId)).entries;
@@ -990,28 +990,22 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
       : fauxAssistantMessage("Done");
   };
   await withTestEngine(
-    async ({ client, engine, dir }) => {
+    async ({ client, engine, dir, url }) => {
       const ws = join(dir, "workspace");
       await mkdir(ws);
-      const server = await startEngineHttpServer(engine, {
-        webDistDir: false,
-        directoryPicker: {
-          pick: async () => {
-            throw new Error(failure);
-          },
-        },
-      });
+      const originalReady = engine.ready.bind(engine);
+      engine.ready = async () => {
+        throw new Error(failure);
+      };
       try {
-        const response = await fetch(
-          `${server.url}${API_PREFIX}/fs/pick-directory?secret=${secret}`,
-          {
-            method: "POST",
-            headers: { Authorization: auth },
-          },
-        );
+        const response = await fetch(`${url}${API_PREFIX}/ready?secret=${secret}`, {
+          method: "GET",
+          headers: { Authorization: auth },
+        });
         assert.equal(response.status, 500);
+        await response.text();
       } finally {
-        await server.close();
+        engine.ready = originalReady;
       }
       const projectId = (
         await client.createProject({
@@ -1066,7 +1060,7 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
   }
   const http = entries.find((entry) => entry.event === "http.error");
   assert.equal(http?.status, 500);
-  assert.equal(http?.route, "/fs/pick-directory");
+  assert.equal(http?.route, "/ready");
 });
 
 test("RouteTrie enforces static-before-param precedence regardless of registration order and preserves 405 Allow headers", () => {

@@ -20,7 +20,6 @@ import { settledTps } from "./tps.ts";
 import { asRecord } from "./transcript-tools.ts";
 
 export type ToolStep = {
-  kind?: "tool";
   key: string;
   entryKey?: string;
   name: string;
@@ -43,17 +42,23 @@ export type ToolStep = {
 };
 
 export type ThoughtStep = {
-  kind: "thought";
   key: string;
-  thinking?: string;
-  text?: string;
+  thinking: string;
   at?: number;
 };
 
 export type WorkedStep = ToolStep | ThoughtStep;
 
+export function isThoughtStep(step: WorkedStep): step is ThoughtStep {
+  return "thinking" in step;
+}
+
+export function isToolStep(step: WorkedStep): step is ToolStep {
+  return !isThoughtStep(step);
+}
+
 export function toolAnchor(step?: WorkedStep) {
-  if (step && step.kind !== "thought" && step.entryKey) return `tool:${step.entryKey}:${step.key}`;
+  if (step && isToolStep(step) && step.entryKey) return `tool:${step.entryKey}:${step.key}`;
   return;
 }
 
@@ -169,7 +174,6 @@ type LoopState = {
   results: Map<string, EntryModelMessagePayload>;
   pairedResults: Set<string>;
   used: Set<string>;
-  priorUsed?: ReadonlySet<string>;
   turnStartedAt?: number;
   lastActivityAt?: number;
 };
@@ -246,8 +250,7 @@ function reduceMessagesSlice(
       running ||
       !hasReply ||
       group.steps.some(
-        (step) =>
-          step.kind !== "thought" && (step.status === "failed" || step.status === "waiting"),
+        (step) => isToolStep(step) && (step.status === "failed" || step.status === "waiting"),
       );
     if (group.startedAt !== undefined && workEndedAt !== undefined) {
       group.durationMs = Math.max(0, workEndedAt - group.startedAt);
@@ -264,7 +267,7 @@ function reduceMessagesSlice(
     args?: Record<string, unknown>,
     { at, entryKey, preparing }: { at?: number; entryKey?: string; preparing?: boolean } = {},
   ) {
-    if (state.priorUsed?.has(id) || state.used.has(id)) return;
+    if (state.used.has(id)) return;
     state.used.add(id);
     const result = state.results.get(id);
     const slot = active?.get(id);
@@ -451,7 +454,6 @@ function reduceMessagesSlice(
           turnStartedAt = at ?? turnStartedAt;
         } else if (thinking)
           pendingNote = {
-            kind: "thought",
             key: `thought:${key}`,
             thinking,
             ...(at !== undefined ? { at } : {}),
@@ -705,7 +707,7 @@ export function reduceSettledTranscript(
   for (const item of prefixItems) {
     if (item.kind !== "worked") continue;
     for (const step of item.steps) {
-      if (step.kind === "thought") continue;
+      if (isThoughtStep(step)) continue;
       if (step.status === "unpaired") prefixUnpairedCallIds.add(step.key);
       if (step.name === "codemode") prefixCodemodeIds.add(step.key);
     }
@@ -788,8 +790,7 @@ export function splitLiveTranscript(
     {
       results: settled.results,
       pairedResults: settled.pairedResults,
-      used: new Set(),
-      priorUsed: settled.prefixUsed,
+      used: new Set(settled.prefixUsed),
       turnStartedAt: settled.tailTurnStartedAt,
       lastActivityAt: settled.tailLastActivityAt,
     },
@@ -827,9 +828,9 @@ export function silenceBackgroundCoordination(
           (step) =>
             (reveal !== undefined && toolAnchor(step) === reveal) ||
             (origin === "user" &&
-              (step.kind === "thought" || step.name !== "end_turn" || step.status === "failed")),
+              (isThoughtStep(step) || step.name !== "end_turn" || step.status === "failed")),
         );
-        if (steps.some((step) => step.kind !== "thought"))
+        if (steps.some((step) => isToolStep(step)))
           result.push({ ...item, steps, autoOpen: false, liveThinking: undefined });
       }
       if (item.liveThinking) result.push(streamingThought(item.liveThinking, item.live));

@@ -6,18 +6,7 @@ import {
   type WorkspaceFile,
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
-import {
-  Check,
-  ChevronRight,
-  Copy,
-  Download,
-  Eye,
-  File,
-  Folder,
-  Pencil,
-  RefreshCw,
-  X,
-} from "lucide-react";
+import { ChevronRight, Download, Eye, File, Folder, Pencil, RefreshCw, X } from "lucide-react";
 import {
   Component,
   type Dispatch,
@@ -67,7 +56,7 @@ import type { Quote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { TablePreview } from "./table-preview.tsx";
 import { showToast } from "./toast.tsx";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { CopyButton, Empty, ErrorLine } from "./ui.tsx";
 
 const CodeEditor = lazy(() => import("./code-editor.tsx"));
 const Spreadsheet = lazy(() => import("./spreadsheet.tsx"));
@@ -236,7 +225,6 @@ const FilePreview = memo(function FilePreview({
   const [loadedMedia, setLoadedMedia] = useState(-1);
   const [failedMedia, setFailedMedia] = useState(-1);
   const imageError = failedMedia === revision;
-  const [copied, setCopied] = useState(false);
   const [conflict, setConflict] = useState(false);
   const seenVisit = useRef(visit);
   const editing = useRef(draft);
@@ -267,17 +255,11 @@ const FilePreview = memo(function FilePreview({
     dirty &&
     draft.content.length * 3 > MAX_PREVIEW_BYTES &&
     utf8Encoder.encode(draft.content).length > MAX_PREVIEW_BYTES;
-  const copy = useAction();
   useEffect(() => {
     onDirty(id, dirty);
     return () => onDirty(id, false);
   }, [dirty, id, onDirty]);
   useDirtyWarning(dirty);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(timer);
-  }, [copied]);
   const tooLarge = textKind && !revision && file.size > MAX_PREVIEW_BYTES;
   const mediaUrl = htmlPreview ? `${serveUrl}?refresh=${revision}` : `${url}&refresh=${revision}`;
   const loadSpreadsheet = useCallback(
@@ -458,22 +440,7 @@ const FilePreview = memo(function FilePreview({
             {t("Save")}
           </button>
         )}
-        <button
-          type="button"
-          className="icon"
-          aria-label={copied ? t("Path copied") : t("Copy path")}
-          title={copied ? t("Path copied") : t("Copy path")}
-          disabled={copy.busy}
-          onClick={() =>
-            void copy.run(async () => {
-              await navigator.clipboard.writeText(fullPath);
-              setCopied(true);
-              showToast("Path copied");
-            })
-          }
-        >
-          {copied ? <Check /> : <Copy />}
-        </button>
+        <CopyButton label="Copy path" successToast="Path copied" getText={() => fullPath} />
         <a
           className="icon"
           href={url}
@@ -553,7 +520,6 @@ const FilePreview = memo(function FilePreview({
         <>
           <ErrorLine
             message={
-              copy.error ||
               write.error ||
               result.error ||
               (oversizedDraft ? t("File is too large to save.") : undefined) ||

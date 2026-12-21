@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatEeveeRef, TicketId, WorkerId } from "@eevee/protocol";
+import { formatEeveeRef, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import {
   directWorkspaceImage,
   eeveeFileToQuoteAnchor,
@@ -15,6 +15,7 @@ import {
 import { createReadingHistory } from "./navigation-core.ts";
 import { renderMarkdown } from "./render-markdown.ts";
 import { projectA, projectB } from "./test-projects.ts";
+import { questionIdFromKey } from "./transcript-position.ts";
 
 test("Router message links render as conversation jumps, not Ticket cards or file links", () => {
   const source = "[Original request](eevee:m-27)";
@@ -27,6 +28,17 @@ test("Router message links render as conversation jumps, not Ticket cards or fil
   assert.match(renderMarkdown(source), /data-message-link="eevee:m-27">Original request/);
   assert.doesNotMatch(renderMarkdown("[invalid](eevee:m-0)"), /data-message-link/);
   assert.equal(extractRichBlocks(source)[0]?.kind, "markdown");
+});
+
+test("question focus resolves to the question row of the loaded conversation", () => {
+  const id = QuestionId.from(4);
+  const question = { kind: "question", id } as const;
+  assert.equal(resolveRouterFocus(question, undefined), undefined);
+  const target = resolveRouterFocus(question, 9);
+  assert.deepEqual(target, { kind: "message", conversationId: 9, key: "question:q-4" });
+  assert.ok(target);
+  assert.equal(questionIdFromKey(target.key), id);
+  assert.equal(resolveRouterFocus(target, 9), target);
 });
 
 test("absolute links keep the original project even when both projects have t-1 and w-42", async () => {

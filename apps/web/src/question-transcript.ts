@@ -1,5 +1,7 @@
 import { QuestionId, type RouterQuestion } from "@eevee/protocol";
 import {
+  isThoughtStep,
+  isToolStep,
   type QuestionRow,
   streamingThought,
   type TranscriptItem,
@@ -34,7 +36,7 @@ function row(item: RouterQuestion): QuestionRow {
 }
 
 function askedQuestionId(step: WorkedStep): QuestionId | undefined {
-  if (step.kind === "thought" || step.name !== "ask_user" || step.status !== "done") return;
+  if (isThoughtStep(step) || step.name !== "ask_user" || step.status !== "done") return;
   const details = asRecord(step.details);
   if (details.kind !== "ask_user") return;
   const id = asRecord(details.item).id;
@@ -85,12 +87,10 @@ function workSlice(row: Worked, start: number, end: number): TranscriptItem[] {
   }
   if (!start && end === row.steps.length) return [row];
   const steps = row.steps.slice(start, end);
-  const tool = steps.find((step) => step.kind !== "thought");
+  const tool = steps.find(isToolStep);
   if (!tool) {
     return steps.flatMap((step) =>
-      step.kind === "thought"
-        ? [{ ...step, kind: "assistant" as const, text: step.text ?? "" }]
-        : [],
+      isThoughtStep(step) ? [{ ...step, kind: "assistant" as const, text: "" }] : [],
     );
   }
   const live = row.live && end === row.steps.length;

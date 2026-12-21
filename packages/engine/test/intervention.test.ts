@@ -138,6 +138,7 @@ test("router, ticket, question, and task routes enforce representative 405 Allow
 
       for (const [method, path, allow] of [
         ["POST", `/projects/${projectId}/router/entries`, "GET"],
+        ["GET", `/projects/${projectId}/router/stop`, "POST"],
         ["PUT", `/projects/${projectId}/tickets`, "GET"],
         ["POST", `/projects/${projectId}/tickets/t-1/workers/w-1/tasks/task-1`, "GET"],
         ["GET", `/projects/${projectId}/tickets/t-1/workers/w-1/tasks/task-1/kill`, "POST"],

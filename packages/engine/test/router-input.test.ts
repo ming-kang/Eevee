@@ -85,7 +85,7 @@ test("Router admits slow inputs in order, independently per project, and replays
   }, options);
 });
 
-test("pause, restore and manual compaction cannot overtake an earlier input", async () => {
+test("stop and manual compaction cannot overtake an earlier input", async () => {
   await withTestEngine(async ({ engine, dir }) => {
     const { projects } = engine;
     const { id } = await projects.create({ workspaces: [dir] });
@@ -105,22 +105,16 @@ test("pause, restore and manual compaction cannot overtake an earlier input", as
     };
     const sent = projects.sendRouterMessage(id, { text: "First", requestId: "first" });
     await gate.entered;
-    const pauseRouter = router.pause;
-    router.pause = (...args) => {
-      order.push("pause");
-      return pauseRouter(...args);
-    };
     const restoreInputs = router.restoreInputs;
     router.restoreInputs = (...args) => {
       order.push("restore");
       return restoreInputs(...args);
     };
-    const pause = projects.pauseRouter(id);
-    const restore = projects.restoreRouterInputs(id);
+    const stop = projects.stopRouter(id);
     const compaction = projects.compactRouter(id);
     gate.release();
-    await Promise.all([sent, pause, restore, compaction]);
-    assert.deepEqual(order, ["send", "pause", "restore", "compact"]);
+    await Promise.all([sent, stop, compaction]);
+    assert.deepEqual(order, ["send", "restore", "compact"]);
   }, options);
 });
 
@@ -139,7 +133,7 @@ test("manual compaction holds a lease but releases the input queue after admissi
     const result = projects.compactRouter(id);
     await waiting.promise;
     try {
-      await projects.pauseRouter(id);
+      await projects.stopRouter(id);
     } finally {
       finish.resolve();
     }

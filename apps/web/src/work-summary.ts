@@ -1,5 +1,5 @@
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
-import type { ToolStep, WorkedStep } from "./transcript.ts";
+import { isThoughtStep, isToolStep, type ToolStep, type WorkedStep } from "./transcript.ts";
 import { toolAction, toolInProgress, toolSummary } from "./transcript-tools.ts";
 
 type Activity = { label: LocaleKey; single?: LocaleKey; subject?: string };
@@ -92,7 +92,7 @@ export function summarizeWork(
 ): string {
   const groups = new Map<LocaleKey, { single?: LocaleKey; subjects: Set<string> }>();
   for (const step of steps) {
-    if (step.kind === "thought") continue;
+    if (isThoughtStep(step)) continue;
     const { label, single, subject } = stepActivity(step);
     const group = groups.get(label) ?? { single, subjects: new Set<string>() };
     group.subjects.add(subject ?? step.key);
@@ -109,7 +109,7 @@ export function summarizeWork(
 }
 
 export function failedSteps(steps: readonly WorkedStep[]): number {
-  return steps.filter((step) => step.kind !== "thought" && step.status === "failed").length;
+  return steps.filter((step) => isToolStep(step) && step.status === "failed").length;
 }
 
 export function stepHeading(

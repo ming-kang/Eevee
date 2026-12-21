@@ -4,7 +4,6 @@ import {
   int,
   lit,
   map,
-  nullable,
   num,
   obj,
   oneOf,
@@ -44,11 +43,6 @@ export const McpServerRolesInputSchema = obj({
   worker: opt(bool()),
 });
 export type McpServerRolesInput = Static<typeof McpServerRolesInputSchema>;
-
-export const McpServerRolesPatchSchema = obj({
-  router: opt(nullable(bool())),
-  worker: opt(nullable(bool())),
-});
 
 const McpServerToolSummarySchema = obj({
   name: str(),
@@ -156,23 +150,6 @@ export const UpsertMcpServerRequestSchema = obj({
   config: McpServerEntryInputSchema,
 });
 export type UpsertMcpServerRequest = Static<typeof UpsertMcpServerRequestSchema>;
-
-export const PatchMcpServerRequestSchema = obj({
-  description: opt(nullable(str())),
-  enabled: opt(bool()),
-  timeout: opt(nullable(num({ exclusiveMinimum: 0 }))),
-  exposure: opt(nullable(McpExposureSchema)),
-  toolExposure: opt(nullable(map(nullable(McpExposureSchema)))),
-  roles: opt(nullable(McpServerRolesPatchSchema)),
-  type: opt(oneOf(["stdio", "http", "streamable-http"])),
-  command: opt(nullable(str({ minLength: 1 }))),
-  args: opt(nullable(arr(str()))),
-  env: opt(nullable(map(nullable(str())))),
-  cwd: opt(nullable(str())),
-  url: opt(nullable(str({ minLength: 1 }))),
-  headers: opt(nullable(map(nullable(str())))),
-});
-export type PatchMcpServerRequest = Static<typeof PatchMcpServerRequestSchema>;
 
 export const ReconnectMcpRequestSchema = obj({ server: opt(str({ minLength: 1 })) });
 export type ReconnectMcpRequest = Static<typeof ReconnectMcpRequestSchema>;

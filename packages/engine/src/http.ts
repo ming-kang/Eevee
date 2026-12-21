@@ -2,7 +2,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { errorMessage } from "@eevee/agent";
 import { logOperation } from "@eevee/core";
 import { API_PREFIX } from "@eevee/protocol";
-import { createDirectoryPicker, type DirectoryPicker } from "./directory-picker.ts";
 import type { Engine } from "./engine.ts";
 import { EngineError, toEngineError } from "./engine-error.ts";
 import { parsePathParams, RouteTrie, sendApiError, sendMethodNotAllowed } from "./http-io.ts";
@@ -18,7 +17,6 @@ type EngineHttpServerOptions = {
   readonly host?: string;
   readonly port?: number;
   readonly webDistDir?: string | false;
-  readonly directoryPicker?: DirectoryPicker;
 };
 
 export type EngineHttpServer = {
@@ -59,7 +57,6 @@ export async function startEngineHttpServer(
   let closing = false;
   let boundPort = requestedPort;
 
-  const directoryPicker = options.directoryPicker ?? createDirectoryPicker();
   const resolvedWebDist =
     options.webDistDir === false ? undefined : (options.webDistDir ?? resolveDefaultWebDistDir());
   const staticHandler: StaticAssetHandler | undefined =
@@ -74,7 +71,7 @@ export async function startEngineHttpServer(
     },
   });
 
-  const routeTrie = new RouteTrie(createEngineRoutes(engine, { streams, directoryPicker }));
+  const routeTrie = new RouteTrie(createEngineRoutes(engine, { streams }));
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let route: string | undefined;

@@ -1,6 +1,5 @@
 import {
   type BackgroundTaskId,
-  type EeveeMessageRef,
   isClosedTicket,
   type ProjectSummary,
   parseConversationView,
@@ -36,7 +35,7 @@ import {
   restoreInputs,
   routerDraftKey,
 } from "./drafts.ts";
-import { resolveRouterFocus } from "./eevee-links.ts";
+import { type RouterFocus, resolveRouterFocus } from "./eevee-links.ts";
 import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { plainText } from "./markdown-text.ts";
@@ -46,7 +45,7 @@ import { ProjectAvatar } from "./project-avatar.tsx";
 import type { ProjectHistoryLoader, QuestionLoadState } from "./project-events.tsx";
 import { questionReminders } from "./question-transcript.ts";
 import { QuestionVisibility } from "./question-turn.tsx";
-import type { MessageFocus, Quote, QuoteAnchor } from "./quote.ts";
+import type { Quote, QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { RouterTaskStrip } from "./router-tasks.tsx";
 import { showToast } from "./toast.tsx";
@@ -270,13 +269,12 @@ export const Router = memo(function Router({
   running,
   failed,
   questions,
-  questionFocus,
+  focus,
   pendingQuestionCount,
   questionsHistory,
   ensureQuestion,
   questionStatus,
   openQuestion,
-  messageFocus,
   quote,
   markMessage,
   openQuoteAnchor,
@@ -295,13 +293,12 @@ export const Router = memo(function Router({
   running: boolean;
   failed: boolean;
   questions: readonly RouterQuestion[];
-  questionFocus?: { id: QuestionId };
+  focus?: RouterFocus;
   pendingQuestionCount?: number;
   questionsHistory?: ProjectHistoryLoader;
   ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
   questionStatus?: ReadonlyMap<QuestionId, QuestionLoadState>;
   openQuestion: (id: QuestionId) => void;
-  messageFocus?: MessageFocus | EeveeMessageRef;
   quote: Quote;
   markMessage: (entryId: number) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
@@ -321,9 +318,9 @@ export const Router = memo(function Router({
     [projectId],
   );
   const { view, error } = useConversation(connect, enabled);
-  const focus = useMemo(
-    () => resolveRouterFocus(messageFocus, view?.conversation.id),
-    [messageFocus, view?.conversation.id],
+  const messageFocus = useMemo(
+    () => resolveRouterFocus(focus, view?.conversation.id),
+    [focus, view?.conversation.id],
   );
   const { run, busy, error: actionError } = useAction();
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -492,10 +489,9 @@ export const Router = memo(function Router({
             retry={enabled && failed ? retryAction : undefined}
             retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
             questions={questions}
-            questionFocus={questionFocus}
             ensureQuestion={ensureQuestion}
             questionStatus={questionStatus}
-            messageFocus={focus}
+            messageFocus={messageFocus}
             onOpenTask={openRouterTask}
             empty={emptySurface}
             readEntries={readEntries}

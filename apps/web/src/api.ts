@@ -148,7 +148,6 @@ export function useModelCatalog(scope: "available" | { provider: string } | unde
 
 export function invalidateModelCatalog() {
   invalidateQueryCache("models:");
-  invalidateQueryCache("settings");
 }
 
 export function invalidateWorkspaceFiles(projectId: ProjectId) {

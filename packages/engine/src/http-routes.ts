@@ -18,9 +18,6 @@ import {
   MarkRequestSchema,
   type McpStateResponse,
   ModelProfilesDocumentSchema,
-  PatchMcpServerRequestSchema,
-  PatchSkillsPolicyRequestSchema,
-  PickDirectoryRequestSchema,
   PROTOCOL_VERSION,
   ProbeProviderRequestSchema,
   type ProjectId,
@@ -44,7 +41,6 @@ import {
   WithdrawRouterInputRequestSchema,
 } from "@eevee/protocol";
 import { createDirectory, listDirectories } from "./directory-list.ts";
-import type { DirectoryPicker } from "./directory-picker.ts";
 import type { Engine, ScopedMcpHandle } from "./engine.ts";
 import { EngineError } from "./engine-error.ts";
 import {
@@ -146,10 +142,6 @@ function createScopedMcpRoutes<
       const input = await readBody(req, schemas.upsertServer, schemas.upsertServerLabel);
       sendJson(res, 200, await mcp(params).upsertServer(params.serverName, input));
     }),
-    mcpRoute("PATCH", "/servers/:serverName", async ({ req, res, params }) => {
-      const input = await readBody(req, PatchMcpServerRequestSchema, "PatchMcpServerRequest");
-      sendJson(res, 200, await mcp(params).patchServer(params.serverName, input));
-    }),
     mcpRoute("DELETE", "/servers/:serverName", async ({ res, params }) => {
       sendJson(res, 200, await mcp(params).deleteServer(params.serverName));
     }),
@@ -199,7 +191,6 @@ function taskOwner(params: PathParamsFor<(typeof TASK_PREFIXES)[number]>): TaskO
 
 type EngineRoutesOptions = {
   readonly streams: SseStreamHandlers;
-  readonly directoryPicker: DirectoryPicker;
 };
 
 export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions): readonly Route[] {
@@ -217,16 +208,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route("GET", "/ready", async ({ res }) => {
       sendJson(res, 200, await engine.ready());
-    }),
-    route("POST", "/fs/pick-directory", async ({ req, res }) => {
-      await withDisconnectSignal(req, async (signal) => {
-        const input = await readOptionalBody(
-          req,
-          PickDirectoryRequestSchema,
-          "PickDirectoryRequest",
-        );
-        sendJson(res, 200, await options.directoryPicker.pick(input, signal));
-      });
     }),
     route("GET", "/fs/directories", async ({ res, url }) => {
       const query = parseListDirectoriesQuery(url);
@@ -395,10 +376,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("PUT", "/skills/policy", async ({ req, res }) => {
       const input = await readBody(req, PutSkillsPolicyRequestSchema, "PutSkillsPolicyRequest");
       sendJson(res, 200, await skills.putPolicy(input));
-    }),
-    route("PATCH", "/skills/policy", async ({ req, res }) => {
-      const input = await readBody(req, PatchSkillsPolicyRequestSchema, "PatchSkillsPolicyRequest");
-      sendJson(res, 200, await skills.patchPolicy(input));
     }),
   ];
 
@@ -569,10 +546,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const input = await readBody(req, PutSkillsPolicyRequestSchema, "PutSkillsPolicyRequest");
       sendJson(res, 200, await skills.putPolicy(input, params.projectId));
     }),
-    route("PATCH", "/projects/:projectId/skills/policy", async ({ req, res, params }) => {
-      const input = await readBody(req, PatchSkillsPolicyRequestSchema, "PatchSkillsPolicyRequest");
-      sendJson(res, 200, await skills.patchPolicy(input, params.projectId));
-    }),
     ...createScopedMcpRoutes(
       "/projects/:projectId/mcp",
       {
@@ -604,14 +577,8 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const result = await projects.sendRouterMessage(params.projectId, input);
       sendJson(res, result.deduplicated ? 200 : 202, result);
     }),
-    route("POST", "/projects/:projectId/router/pause", async ({ res, params, url }) => {
-      sendJson(
-        res,
-        200,
-        await (url.searchParams.get("restore") === "true"
-          ? projects.restoreRouterInputs(params.projectId)
-          : projects.pauseRouter(params.projectId)),
-      );
+    route("POST", "/projects/:projectId/router/stop", async ({ res, params }) => {
+      sendJson(res, 200, await projects.stopRouter(params.projectId));
     }),
     route("POST", "/projects/:projectId/router/queue/withdraw", async ({ req, res, params }) => {
       const { id } = await readBody(
@@ -619,7 +586,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         WithdrawRouterInputRequestSchema,
         "WithdrawRouterInputRequest",
       );
-      sendJson(res, 200, await projects.restoreRouterInputs(params.projectId, id));
+      sendJson(res, 200, await projects.withdrawRouterInput(params.projectId, id));
     }),
     route("POST", "/projects/:projectId/router/retry", async ({ res, params }) => {
       sendJson(res, 202, await projects.retryRouter(params.projectId));

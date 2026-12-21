@@ -13,14 +13,8 @@ import {
 } from "@earendil-works/pi-ai";
 import type { TransportSpec } from "@eevee/mcp";
 import type { ProjectId } from "@eevee/protocol";
-import {
-  McpStateResponseSchema,
-  type PatchMcpServerRequest,
-  ProjectMcpStateResponseSchema,
-  REDACTED_SECRET,
-  SkillsListResponseSchema,
-} from "@eevee/protocol";
-import { EeveeApiError, HttpTransport } from "@eevee/protocol/client";
+import { REDACTED_SECRET } from "@eevee/protocol";
+import { EeveeApiError } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { readEngineSettings } from "../src/engine-config.ts";
 import { getMcpServersRecord, KV_MCP_SERVERS } from "../src/mcp-config.ts";
@@ -727,16 +721,16 @@ test("global MCP mutations serialize with overlapping project MCP mutations", as
       const deleteGlobalPromise = engine.mcp().deleteServer("g1");
       await Promise.race([deleteEntered.promise, deleteGlobalPromise]);
 
-      const patchRemovedOverridePromise = engine
+      const upsertRemovedOverridePromise = engine
         .mcp(project.id)
-        .patchServer("g1", { enabled: true });
+        .upsertServer("g1", { config: { enabled: true } });
       const upsertProjectServerPromise = engine.mcp(project.id).upsertServer("projnew", {
         config: { command: "new-cmd", exposure: "direct" },
       });
       deleteGate.resolve();
 
       await deleteGlobalPromise;
-      await assert.rejects(patchRemovedOverridePromise, /invalid_mcp_config|command|url/i);
+      await assert.rejects(upsertRemovedOverridePromise, /invalid_mcp_config|command|url/i);
       const afterUpsert = await upsertProjectServerPromise;
       assert.deepEqual(afterUpsert.projectServers, {
         projonly: { command: "proj-cmd", exposure: "direct" },
@@ -748,7 +742,7 @@ test("global MCP mutations serialize with overlapping project MCP mutations", as
   });
 });
 
-test("MCP state redacts secrets by default, restores redacted writes, and PATCH preserves untouched secrets", async () => {
+test("MCP state redacts secrets by default, restores redacted writes, and PUT/upsert preserves untouched secrets", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "ws");
     await mkdir(join(ws, ".agents", "skills", "alpha"), { recursive: true });
@@ -767,18 +761,9 @@ test("MCP state redacts secrets by default, restores redacted writes, and PATCH 
     for (const name of ["localstdio", "remotehttp", "stdio1", "http1"])
       serverRegistry.set(name, fakeMcp);
     const sharedCtx = await sharedEngine();
-    const { client, engine, url } = sharedCtx;
+    const { client, engine } = sharedCtx;
     const home = sharedCtx.home;
     {
-      const transport = new HttpTransport({ baseUrl: url });
-      const patchMcp = (name: string, input: PatchMcpServerRequest, project?: string) =>
-        project === undefined
-          ? transport.patch(`/mcp/servers/${name}`, McpStateResponseSchema, input)
-          : transport.patch(
-              `/projects/${project}/mcp/servers/${name}`,
-              ProjectMcpStateResponseSchema,
-              input,
-            );
       const projectId = (await client.createProject({ workspaces: [ws], title: "RedactMcp" }))
         .project.id;
 
@@ -889,21 +874,30 @@ test("MCP state redacts secrets by default, restores redacted writes, and PATCH 
           },
         },
       });
-      const patchedStdio = await transport.patch("/mcp/servers/stdio1", McpStateResponseSchema, {
-        description: null,
-        env: { SECRET_A: REDACTED_SECRET, NEW_C: "val-c" },
-        toolExposure: { oldTool: null, ping: "direct" },
-        roles: { worker: null },
+      const upsertedStdio = await client.mcp().upsertServer("stdio1", {
+        config: {
+          command: "stdio-bin",
+          description: "Updated stdio",
+          env: { SECRET_A: REDACTED_SECRET, KEEP_B: "val-b", NEW_C: "val-c" },
+          toolExposure: { ping: "direct" },
+          roles: { router: true },
+        },
       });
-      assert.equal(patchedStdio.servers.stdio1?.description, undefined);
-      assert.equal(JSON.stringify(patchedStdio).includes("val-a"), false);
+      assert.equal(upsertedStdio.servers.stdio1?.description, "Updated stdio");
+      assert.equal(JSON.stringify(upsertedStdio).includes("val-a"), false);
       const rawStdio = getMcpServersRecord(engine.store).stdio1;
       assert.ok(rawStdio && "env" in rawStdio);
       assert.deepEqual(rawStdio.env, { SECRET_A: "val-a", KEEP_B: "val-b", NEW_C: "val-c" });
       assert.deepEqual(rawStdio.toolExposure, { ping: "direct" });
       assert.deepEqual(rawStdio.roles, { router: true });
 
-      await patchMcp("http1", { headers: { "X-Added": "yes", authorization: REDACTED_SECRET } });
+      await client.mcp().upsertServer("http1", {
+        config: {
+          type: "http",
+          url: "http://127.0.0.1:9199/mcp",
+          headers: { "X-Keep": "keep", "X-Added": "yes", authorization: REDACTED_SECRET },
+        },
+      });
       const rawHttp = getMcpServersRecord(engine.store).http1;
       assert.ok(rawHttp && "url" in rawHttp);
       assert.deepEqual(rawHttp.headers, {
@@ -912,21 +906,25 @@ test("MCP state redacts secrets by default, restores redacted writes, and PATCH 
         authorization: "Bearer top-secret",
       });
 
-      await patchMcp("http1", { enabled: false }, projectId);
+      await client.mcp(projectId).upsertServer("http1", { config: { enabled: false } });
       assert.deepEqual(engine.store.getProjectMcpServers(projectId)?.http1, { enabled: false });
-      await patchMcp(
-        "http1",
-        {
+      await client.mcp(projectId).upsertServer("http1", {
+        config: {
           type: "http",
           url: "http://127.0.0.1:9199/mcp",
           headers: { Authorization: REDACTED_SECRET, "X-Proj": "p1" },
         },
-        projectId,
-      );
+      });
       const projHttp = engine.store.getProjectMcpServers(projectId)?.http1;
       assert.ok(projHttp && "headers" in projHttp);
       assert.equal(projHttp.headers?.Authorization, "Bearer top-secret");
-      await patchMcp("http1", { headers: { "X-Proj": null, "X-Second": "p2" } }, projectId);
+      await client.mcp(projectId).upsertServer("http1", {
+        config: {
+          type: "http",
+          url: "http://127.0.0.1:9199/mcp",
+          headers: { Authorization: REDACTED_SECRET, "X-Second": "p2" },
+        },
+      });
       const projHttp2 = engine.store.getProjectMcpServers(projectId)?.http1;
       assert.ok(projHttp2 && "headers" in projHttp2);
       assert.deepEqual(projHttp2.headers, {
@@ -943,17 +941,18 @@ test("MCP state redacts secrets by default, restores redacted writes, and PATCH 
         join(home, "logs", "mcp.log"),
       );
 
-      const patchedSkills = await transport.patch("/skills/policy", SkillsListResponseSchema, {
-        entries: { alpha: "disabled", beta: "user" },
+      const updatedSkills = await client.skills().putPolicy({
+        policy: { alpha: "disabled", beta: "user" },
       });
-      assert.deepEqual(patchedSkills.globalPolicy, { alpha: "disabled", beta: "user" });
-      const clearedSkills = await transport.patch(
-        `/projects/${projectId}/skills/policy`,
-        SkillsListResponseSchema,
-        { entries: { alpha: "model", beta: "disabled" } },
+      assert.deepEqual(updatedSkills.globalPolicy, { alpha: "disabled", beta: "user" });
+      const updatedProjectSkills = await client.skills(projectId).putPolicy({
+        policy: { alpha: "model", beta: "disabled" },
+      });
+      assert.deepEqual(updatedProjectSkills.projectPolicy, { alpha: "model", beta: "disabled" });
+      assert.equal(
+        updatedProjectSkills.skills.find((s) => s.name === "beta")?.effectiveMode,
+        "disabled",
       );
-      assert.deepEqual(clearedSkills.projectPolicy, { alpha: "model", beta: "disabled" });
-      assert.equal(clearedSkills.skills.find((s) => s.name === "beta")?.effectiveMode, "disabled");
     }
   });
 });

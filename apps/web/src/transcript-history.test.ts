@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { EntryRecordPayload } from "@eevee/protocol";
 import {
+  isToolStep,
   reduceTranscript,
   silenceBackgroundCoordination,
   toolAnchor,
@@ -188,7 +189,7 @@ test("a gap cuts off tool pairing, origin, reply previews and unaddressed text q
   const work = past[1];
   assert.ok(work?.kind === "worked");
   const step = work.steps[0];
-  assert.ok(step && step.kind !== "thought");
+  assert.ok(step && isToolStep(step));
   assert.equal(step.status, "unpaired");
   assert.equal(turnOriginAfter(past), "unknown");
   const rows = [...past, ...current.finalItems];

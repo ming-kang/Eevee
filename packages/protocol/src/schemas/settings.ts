@@ -69,18 +69,6 @@ export function parseConfigBackup(value: unknown): ConfigBundle {
   return parseWithSchema(ConfigBundleSchema, value, "ConfigBundle");
 }
 
-export const PickDirectoryRequestSchema = obj({
-  initialPath: opt(str({ minLength: 1 })),
-  title: opt(str({ minLength: 1 })),
-});
-export type PickDirectoryRequest = Static<typeof PickDirectoryRequestSchema>;
-
-export const PickDirectoryResponseSchema = obj({
-  path: nullable(str({ minLength: 1 })),
-  cancelled: bool(),
-});
-export type PickDirectoryResponse = Static<typeof PickDirectoryResponseSchema>;
-
 export const DirectoryEntrySchema = obj({
   name: str({ minLength: 1 }),
   path: str({ minLength: 1 }),

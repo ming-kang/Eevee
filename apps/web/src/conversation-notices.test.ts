@@ -24,7 +24,7 @@ const step = (
 test("summarizeWork groups by activity counting distinct files, and distinguishes ticket actions", () => {
   const steps: WorkedStep[] = [
     step("a", "bash", { command: "ls" }),
-    { kind: "thought", key: "t", text: "Sources next." },
+    { key: "t", thinking: "Sources next." },
     step("b", "read", { path: "README.md" }),
     step("c", "read", { path: "src/config.js" }),
     step("d", "read", { path: "README.md", offset: 40 }),
@@ -43,10 +43,7 @@ test("summarizeWork groups by activity counting distinct files, and distinguishe
     ]),
     "Created 1 ticket, accepted 1 ticket, messaged 1 Worker",
   );
-  assert.equal(
-    failedSteps([step("a", "bash", {}, "failed"), { kind: "thought", key: "t", text: "Retry" }]),
-    1,
-  );
+  assert.equal(failedSteps([step("a", "bash", {}, "failed"), { key: "t", thinking: "Retry" }]), 1);
 });
 
 test("stepHeading keeps the operand in the verb and adds only what it leaves out", () => {

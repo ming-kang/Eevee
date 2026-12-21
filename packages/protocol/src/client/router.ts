@@ -53,18 +53,9 @@ export function createRouterClient(transport: HttpTransport) {
       );
     },
 
-    pauseRouter(projectId: ProjectId, signal?: AbortSignal): Promise<OkResponse> {
-      return transport.post(
-        `/projects/${encodeURIComponent(projectId)}/router/pause`,
-        OkResponseSchema,
-        undefined,
-        signal,
-      );
-    },
-
     stopRouter(projectId: ProjectId, signal?: AbortSignal): Promise<RestoreRouterInputsResponse> {
       return transport.post(
-        `/projects/${encodeURIComponent(projectId)}/router/pause?restore=true`,
+        `/projects/${encodeURIComponent(projectId)}/router/stop`,
         RestoreRouterInputsResponseSchema,
         undefined,
         signal,

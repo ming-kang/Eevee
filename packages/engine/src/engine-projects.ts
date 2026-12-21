@@ -174,8 +174,8 @@ export type ProjectsHandle = {
     input: SendMessageRequest,
   ): Promise<SendRouterMessageResponse>;
   listPromptTemplates(projectId: ProjectId): Promise<ListPromptTemplatesResponse>;
-  pauseRouter(projectId: ProjectId): Promise<OkResponse>;
-  restoreRouterInputs(projectId: ProjectId, id?: number): Promise<RestoreRouterInputsResponse>;
+  stopRouter(projectId: ProjectId): Promise<RestoreRouterInputsResponse>;
+  withdrawRouterInput(projectId: ProjectId, id: number): Promise<RestoreRouterInputsResponse>;
   retryRouter(projectId: ProjectId): Promise<OkResponse>;
   compactRouter(
     projectId: ProjectId,
@@ -357,6 +357,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   const { assertOpen } = deps;
   const inputQueue = new KeyedSerialQueue();
   const blobStores = new Map<ProjectId, ProjectBlobStore>();
+  const restoreQueuedInputs = (projectId: ProjectId, id?: number) =>
+    inputQueue.enqueue(projectId, () =>
+      inProject(deps, projectId, (handle) => handle.router.restoreInputs(id, BACKGROUND_CONTEXT)),
+    );
   const blobsFor = (projectId: ProjectId): ProjectBlobStore => {
     deps.requireProject(projectId);
     const cached = blobStores.get(projectId);
@@ -523,17 +527,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       };
     }),
 
-    pauseRouter: async (projectId) => {
-      await inputQueue.enqueue(projectId, () =>
-        inProject(deps, projectId, (handle) => handle.router.pause(BACKGROUND_CONTEXT)),
-      );
-      return { ok: true };
-    },
+    stopRouter: (projectId) => restoreQueuedInputs(projectId),
 
-    restoreRouterInputs: (projectId, id) =>
-      inputQueue.enqueue(projectId, () =>
-        inProject(deps, projectId, (handle) => handle.router.restoreInputs(id, BACKGROUND_CONTEXT)),
-      ),
+    withdrawRouterInput: (projectId, id) => restoreQueuedInputs(projectId, id),
 
     retryRouter: async (projectId) => {
       await inputQueue.enqueue(projectId, () =>

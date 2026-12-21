@@ -19,7 +19,6 @@ export {
 export { createCodemodeExtension } from "./extensions/codemode/index.ts";
 export { createCodingToolsExtension } from "./extensions/coding-tools/index.ts";
 export { AGENT_EXTENSIONS } from "./extensions/index.ts";
-export { createShellPathsExtension } from "./extensions/shell-paths/index.ts";
 export {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,

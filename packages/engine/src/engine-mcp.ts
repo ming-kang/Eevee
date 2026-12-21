@@ -1,4 +1,3 @@
-import { isRecord } from "@eevee/agent";
 import {
   type McpServerSnapshot,
   normalizeMcpServerMap,
@@ -14,16 +13,11 @@ import {
   type McpServerEntryInput,
   type McpServerSnapshotPayload,
   type McpStateResponse,
-  mergeRedactedHeaders,
-  mergeRedactedRecord,
   type OkResponse,
-  type PatchMcpServerRequest,
-  PatchMcpServerRequestSchema,
   type ProjectId,
   type ProjectMcpStateResponse,
   type PutGlobalMcpConfigRequest,
   type PutMcpConfigRequest,
-  parseWithSchema,
   type ReconnectMcpRequest,
   type ReconnectMcpResponse,
   type StartLoginResponse,
@@ -66,7 +60,6 @@ export type ScopedMcpHandle<
   getState(): TState;
   putConfig(input: TPutInput): Promise<TState>;
   upsertServer(serverName: string, input: TUpsertInput): Promise<TState>;
-  patchServer(serverName: string, input: PatchMcpServerRequest): Promise<TState>;
   deleteServer(serverName: string): Promise<TState>;
   reconnect(input?: ReconnectMcpRequest): Promise<ReconnectMcpResponse>;
   getLogs(serverName: string): McpLogsResponse;
@@ -98,114 +91,6 @@ export type EngineMcpAccessor = {
   (projectId: ProjectId): ProjectMcpHandle;
   (projectId?: ProjectId): GlobalMcpHandle | ProjectMcpHandle;
 };
-
-const NULLABLE_SCALAR_FIELDS = [
-  "description",
-  "timeout",
-  "exposure",
-  "command",
-  "cwd",
-  "url",
-] as const;
-
-function applyRecordPatch<T>(
-  target: Record<string, unknown>,
-  field: "toolExposure" | "roles" | "env" | "headers",
-  patch: Readonly<Record<string, T | null | undefined>> | null | undefined,
-  resolve?: (updates: Readonly<Record<string, T>>) => Readonly<Record<string, T>> | undefined,
-): void {
-  if (patch === undefined) return;
-  if (patch === null) {
-    delete target[field];
-    return;
-  }
-  const existing = target[field];
-  const merged = isRecord(existing) ? { ...existing } : {};
-  const remove = (key: string) => {
-    if (field !== "headers") {
-      delete merged[key];
-      return;
-    }
-    const lower = key.toLowerCase();
-    for (const name of Object.keys(merged)) if (name.toLowerCase() === lower) delete merged[name];
-  };
-  const updates: Record<string, T> = {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === null) remove(key);
-    else if (value !== undefined) updates[key] = value;
-  }
-  const resolved = resolve ? resolve(updates) : updates;
-  for (const key of Object.keys(updates)) {
-    if (field === "headers" || resolved?.[key] === undefined) remove(key);
-    if (resolved?.[key] !== undefined) merged[key] = resolved[key];
-  }
-  if (Object.keys(merged).length === 0) delete target[field];
-  else target[field] = merged;
-}
-
-function inheritedSecretSource(
-  current: McpServerEntryInput | undefined,
-  fallback: McpServerEntryInput | undefined,
-  field: "env" | "headers",
-): Record<string, string> | undefined {
-  if (field === "env") {
-    if (current !== undefined && "env" in current) return current.env;
-    return fallback !== undefined && "env" in fallback ? fallback.env : undefined;
-  }
-  if (current !== undefined && "headers" in current) return current.headers;
-  return fallback !== undefined && "headers" in fallback ? fallback.headers : undefined;
-}
-
-function applyMcpServerPatch(
-  current: McpServerEntryInput | undefined,
-  patch: PatchMcpServerRequest,
-  fallback?: McpServerEntryInput,
-): Record<string, unknown> {
-  const next: Record<string, unknown> = current === undefined ? {} : structuredClone(current);
-
-  if (patch.type !== undefined) {
-    next.type = patch.type;
-    if (patch.type === "stdio") {
-      if (patch.url === undefined) delete next.url;
-      if (patch.headers === undefined) delete next.headers;
-    } else {
-      if (patch.command === undefined) delete next.command;
-      if (patch.args === undefined) delete next.args;
-      if (patch.env === undefined) delete next.env;
-      if (patch.cwd === undefined) delete next.cwd;
-    }
-  }
-
-  for (const field of NULLABLE_SCALAR_FIELDS) {
-    const value = patch[field];
-    if (value === null) {
-      delete next[field];
-    } else if (value !== undefined) {
-      next[field] = value;
-    }
-  }
-
-  if (patch.enabled !== undefined) {
-    next.enabled = patch.enabled;
-  }
-
-  if (patch.args === null) {
-    delete next.args;
-  } else if (patch.args !== undefined) {
-    next.args = [...patch.args];
-  }
-
-  applyRecordPatch(next, "toolExposure", patch.toolExposure);
-  applyRecordPatch(next, "roles", patch.roles);
-  applyRecordPatch(next, "env", patch.env, (updates) =>
-    mergeRedactedRecord(updates, inheritedSecretSource(current, fallback, "env")),
-  );
-  applyRecordPatch(next, "headers", patch.headers, (updates) =>
-    mergeRedactedHeaders(updates, inheritedSecretSource(current, fallback, "headers")),
-  );
-
-  return next;
-}
 
 function toSnapshotPayload(
   snap: McpServerSnapshot,
@@ -334,26 +219,6 @@ function upsertMcpServer(
       Object.hasOwn(current, name) ? current[name] : undefined,
     );
     const validated = validateMcpServerEntry(name, restored);
-    if (typeof validated === "string") {
-      throw new EngineError(400, "invalid_mcp_config", validated);
-    }
-    return replaceMcpServers(deps, { ...current, [name]: { ...validated } });
-  });
-}
-
-function patchMcpServer(
-  deps: EngineMcpDeps,
-  name: string,
-  input: PatchMcpServerRequest,
-): Promise<McpStateResponse> {
-  const patch = parseWithSchema(PatchMcpServerRequestSchema, input, "PatchMcpServerRequest");
-  return commitGlobalMcp(deps, () => {
-    const current = getMcpServersRecord(deps.store);
-    const patched = applyMcpServerPatch(
-      Object.hasOwn(current, name) ? current[name] : undefined,
-      patch,
-    );
-    const validated = validateMcpServerEntry(name, patched);
     if (typeof validated === "string") {
       throw new EngineError(400, "invalid_mcp_config", validated);
     }
@@ -547,9 +412,6 @@ function buildGlobalMcpHandle(deps: EngineMcpDeps): GlobalMcpHandle {
     upsertServer: guardAsync(assertOpen, (serverName, input) =>
       upsertMcpServer(deps, serverName, input),
     ),
-    patchServer: guardAsync(assertOpen, (serverName, input) =>
-      patchMcpServer(deps, serverName, input),
-    ),
     deleteServer: guardAsync(assertOpen, (serverName) => deleteMcpServer(deps, serverName)),
   };
 }
@@ -569,19 +431,6 @@ function buildProjectMcpHandle(deps: EngineMcpDeps, projectId: ProjectId): Proje
         restoreMcpServerMap({ ...current, [serverName]: input.config }, current, globalServers),
       ),
     ),
-    patchServer: guardAsync(assertOpen, (serverName, input) => {
-      const patch = parseWithSchema(PatchMcpServerRequestSchema, input, "PatchMcpServerRequest");
-      return mutateProjectMcpServers(deps, projectId, (current, globalServers) => {
-        const existing = Object.hasOwn(current, serverName) ? current[serverName] : undefined;
-        const fallback = Object.hasOwn(globalServers, serverName)
-          ? globalServers[serverName]
-          : undefined;
-        return {
-          ...current,
-          [serverName]: applyMcpServerPatch(existing, patch, fallback),
-        };
-      });
-    }),
     deleteServer: guardAsync(assertOpen, (serverName) =>
       mutateProjectMcpServers(deps, projectId, (current) => {
         if (!Object.hasOwn(current, serverName)) {

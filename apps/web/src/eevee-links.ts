@@ -4,6 +4,7 @@ import {
   type EeveeFileRef as FileRef,
   type ProjectId,
   parseEeveeRef as parseRef,
+  type QuestionId,
   type QuoteAnchor,
   type ResolveProjectFileQuery,
   resolveWorkspaceIndex,
@@ -17,6 +18,7 @@ import { Marked, type Token, type Tokens } from "marked";
 import type { BoardSelection } from "./board.ts";
 import { plainText } from "./markdown-text.ts";
 import { isPlaceholderImageUrl, workspaceUrl } from "./preview.ts";
+import { questionKey } from "./question-transcript.ts";
 import type { MessageFocus } from "./quote.ts";
 
 export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
@@ -26,13 +28,20 @@ type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
 export type BoardRef = EeveeTicketRef | EeveeWorkerRef;
 type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef;
 
+export type RouterFocus =
+  | MessageFocus
+  | EeveeMessageRef
+  | { readonly kind: "question"; readonly id: QuestionId };
+
 export function resolveRouterFocus(
-  focus: MessageFocus | EeveeMessageRef | undefined,
+  focus: RouterFocus | undefined,
   conversationId: number | undefined,
 ): MessageFocus | undefined {
   if (!focus || "key" in focus) return focus;
-  if (conversationId !== undefined)
-    return { kind: "message", conversationId, key: `${focus.entryId}:0` };
+  if (conversationId === undefined) return;
+  if (focus.kind === "question")
+    return { kind: "message", conversationId, key: questionKey(focus.id) };
+  return { kind: "message", conversationId, key: `${focus.entryId}:0` };
 }
 
 export async function resolveBoardRef(

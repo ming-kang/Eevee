@@ -35,6 +35,7 @@ import {
   type BoardRef,
   type EeveeFileRef,
   eeveeFileToQuoteAnchor,
+  type RouterFocus,
   resolveBoardRef,
 } from "./eevee-links.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
@@ -127,9 +128,7 @@ export function Workbench({
   const openTree = useCallback(() => setTree({}), []);
   const markMessage = useCallback((editEntryId: number) => setTree({ editEntryId }), []);
   const closeTree = useCallback(() => setTree(undefined), []);
-  const [routerFocus, setRouterFocus] = useState<
-    { kind: "message"; ref: MessageFocus | EeveeMessageRef } | { kind: "question"; id: QuestionId }
-  >();
+  const [routerFocus, setRouterFocus] = useState<RouterFocus>();
   const [documents, setDocuments] = useState(() =>
     parseDocumentTabs(readStorage(documentTabsKey(project.id))),
   );
@@ -293,12 +292,18 @@ export function Workbench({
     [add, visitDraft],
   );
 
-  const openQuestion = useCallback(
-    (id: QuestionId) => {
+  const openRouterFocus = useCallback(
+    (focus: RouterFocus) => {
+      pending();
       showRouter();
-      setRouterFocus({ kind: "question", id });
+      setRouterFocus(focus);
     },
-    [showRouter],
+    [pending, showRouter],
+  );
+
+  const openQuestion = useCallback(
+    (id: QuestionId) => openRouterFocus({ kind: "question", id }),
+    [openRouterFocus],
   );
 
   const showInspector = useCallback(
@@ -479,12 +484,8 @@ export function Workbench({
     [project.id],
   );
   const openMessageRef = useCallback(
-    (ref: MessageFocus | EeveeMessageRef) => {
-      pending();
-      showRouter();
-      setRouterFocus({ kind: "message", ref });
-    },
-    [pending, showRouter],
+    (ref: MessageFocus | EeveeMessageRef) => openRouterFocus(ref),
+    [openRouterFocus],
   );
   const openQuoteAnchor = useCallback(
     (anchor: SourceAnchor, excerpt?: string, deliveredAt?: number) => {
@@ -815,12 +816,11 @@ export function Workbench({
                   running={state?.router.activity === "running"}
                   failed={state?.router.activity === "failed"}
                   questions={questions}
-                  questionFocus={routerFocus?.kind === "question" ? routerFocus : undefined}
+                  focus={routerFocus}
                   pendingQuestionCount={state?.counts.pendingQuestions}
                   questionsHistory={feed.questionsHistory}
                   ensureQuestion={ensureQuestion}
                   questionStatus={questionStatus}
-                  messageFocus={routerFocus?.kind === "message" ? routerFocus.ref : undefined}
                   openQuestion={openQuestion}
                   quote={quote}
                   markMessage={markMessage}

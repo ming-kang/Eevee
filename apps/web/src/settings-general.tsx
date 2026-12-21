@@ -6,7 +6,7 @@ import {
 } from "@eevee/protocol";
 import { ChevronRight, Download, RefreshCw, Upload } from "lucide-react";
 import { useRef, useState } from "react";
-import { api, invalidateModelCatalog, invalidateQueryCache, useAction, useQuery } from "./api.ts";
+import { api, invalidateModelCatalog, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import { notificationsEnabled, setNotificationsEnabled } from "./attention.ts";
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
@@ -105,7 +105,6 @@ function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
         await api.patchSettings({
           proxy: url === "" ? null : { url, noProxy: values.noProxy },
         });
-        invalidateQueryCache("settings");
         setSaved(values);
       }}
     >
@@ -251,7 +250,6 @@ function ConfigBackup() {
                 void action.run(async () => {
                   await api.importConfig(pending.bundle).finally(() => {
                     invalidateModelCatalog();
-                    invalidateQueryCache("model-profiles");
                     refreshReadiness();
                   });
                   setPending(undefined);

@@ -9,7 +9,6 @@ import {
   createCachedCompactionExtension,
   createCodemodeExtension,
   createCodingToolsExtension,
-  createShellPathsExtension,
   createTasksExtension,
   type TaskManager,
 } from "@eevee/agent";
@@ -102,7 +101,6 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     }),
     createCodingToolsExtension({ powerShell: true, searchTools: true }),
     createCodemodeExtension(),
-    createShellPathsExtension(),
     createTasksExtension({
       manager: options.taskManager,
       backgroundAfterMs: () => config().limits.backgroundAfterMs,

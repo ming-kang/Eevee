@@ -12,7 +12,7 @@ import {
 } from "@eevee/protocol";
 import { BarChart3, Cpu, Plug, Plus, Settings2, Sparkles, Trash2, Workflow, X } from "lucide-react";
 import { useId, useState } from "react";
-import { api, invalidateQueryCache, useAction, useModelCatalog, useQuery } from "./api.ts";
+import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { McpTab } from "./mcp/workspace.tsx";
@@ -64,7 +64,6 @@ function Roles({
           router: saved.models?.router ?? null,
           worker: saved.models?.worker ?? null,
         });
-        invalidateQueryCache("settings");
         refreshReadiness();
         showToast("Settings saved");
       } catch (error) {
@@ -122,7 +121,6 @@ function ProfileEditor({
     void builtinAction.run(async () => {
       try {
         const saved = await api.putModelProfiles(next);
-        invalidateQueryCache("model-profiles");
         setPersisted(saved);
         refreshReadiness();
         showToast("Settings saved");
@@ -176,7 +174,6 @@ function ProfileEditor({
               const validated = validateCustomProfiles(custom, t);
               const next = replaceCustomModelProfiles(persisted, validated);
               const saved = await api.putModelProfiles(next);
-              invalidateQueryCache("model-profiles");
               setPersisted(saved);
             }}
           >
@@ -292,7 +289,6 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
               .map(({ field }) => [field, parseTokens(values[field])]),
           );
           await api.patchSettings(patch);
-          invalidateQueryCache("settings");
           setSaved(values);
         }}
       >

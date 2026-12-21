@@ -27,14 +27,11 @@ import {
   MARK_REFERENCE_LIMIT,
   MARK_TEXT_LIMIT,
   MarkRequestSchema,
-  McpServerRolesPatchSchema,
   ModelSlotsPatchSchema,
   ModelSlotsSchema,
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
-  PatchMcpServerRequestSchema,
-  PatchSkillsPolicyRequestSchema,
   PROTOCOL_VERSION,
   PROVIDER_BASE_URL_ERRORS,
   ProjectId,
@@ -720,12 +717,6 @@ test("config backups and PATCH schemas reject malformed fields", () => {
     ...bundle,
     modelsConfig: { providers: { bad: { models: [{ id: "" }] } } },
   });
-  ok(McpServerRolesPatchSchema, { router: true, worker: null });
-  bad(McpServerRolesPatchSchema, { router: "yes" });
-  ok(PatchMcpServerRequestSchema, { url: "https://mcp.example.com", timeout: null });
-  for (const v of [{ enabled: null }, { timeout: 0 }, { command: "" }, { type: "sse" }])
-    bad(PatchMcpServerRequestSchema, v);
-  bad(PatchSkillsPolicyRequestSchema, { entries: { commit: "invalid" } });
 });
 
 test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles", async () => {

@@ -133,7 +133,6 @@ type ProjectRouterHandle = {
     ref: WorkspaceFileRef,
     context?: Context,
   ): Promise<WorkspacePath | undefined>;
-  pause(context?: Context): Promise<void>;
   restoreInputs(id?: number, context?: Context): Promise<RestoreRouterInputsResponse>;
   retry(context?: Context): Promise<void>;
   startCompaction(
@@ -308,7 +307,6 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       runtime.sendRouterMessage(input, context, options),
     fileTarget: (entryId, ref, context = BACKGROUND_CONTEXT) =>
       runtime.routerFileTarget(entryId, ref, context),
-    pause: (context = BACKGROUND_CONTEXT) => root.abort(context),
     restoreInputs: (id, context = BACKGROUND_CONTEXT) =>
       restoreRouterInputs(harness, root, id, context),
     retry: (context = BACKGROUND_CONTEXT) => retryRouter(harness, root, context),

@@ -11,6 +11,8 @@ import { projectA } from "./test-projects.ts";
 import {
   formatMessageTime,
   isGroupedMessage,
+  isThoughtStep,
+  isToolStep,
   readableCount,
   reduceTranscript as reduce,
   latestRouterRetryKey as retryKey,
@@ -56,7 +58,7 @@ const live = (p: Partial<Live> = {}): Live => ({
   ...p,
 });
 const stepsOf = (item?: TranscriptItem): ToolStep[] =>
-  item?.kind === "worked" ? item.steps.filter((s): s is ToolStep => s.kind !== "thought") : [];
+  item?.kind === "worked" ? item.steps.filter(isToolStep) : [];
 const u0 = u("Check the release", { timestamp: 1000 });
 const reply = a("Release is ready. Release notes follow.", { timestamp: 5500 });
 
@@ -854,10 +856,11 @@ test("mid-turn and streaming narration stay in flow between work groups", () => 
   const [, first, narration, second, final] = items;
   assert.ok(first?.kind === "worked" && second?.kind === "worked");
   assert.deepEqual(
-    first.steps.map((s) => s.kind ?? "tool"),
+    first.steps.map((s) => (isThoughtStep(s) ? "thought" : "tool")),
     ["thought", "tool"],
   );
-  assert.ok(first.steps[0]?.kind === "thought" && first.steps[0].thinking === "Check the files");
+  const [firstStep] = first.steps;
+  assert.ok(firstStep && isThoughtStep(firstStep) && firstStep.thinking === "Check the files");
   assert.equal(first.durationMs, 500);
   assert.equal(first.autoOpen, false);
   assert.deepEqual(narration, {

@@ -10,10 +10,11 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
-import { Markdown } from "./markdown.tsx";
 import { formatRunError } from "./run-feedback.ts";
 import {
   formatMessageTime,
+  isThoughtStep,
+  isToolStep,
   type ThoughtStep,
   type ToolStep,
   toolAnchor,
@@ -350,8 +351,7 @@ const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; ma
 const ThoughtNote = memo(function ThoughtNote({ step }: { step: ThoughtStep }) {
   return (
     <div className="worked-thought" data-transcript-key={step.key}>
-      {step.thinking && <Thoughts text={step.thinking} />}
-      {step.text && <Markdown source={step.text} />}
+      <Thoughts text={step.thinking} />
     </div>
   );
 });
@@ -384,7 +384,7 @@ export const WorkedGroup = memo(function WorkedGroup({
   const failed = failedSteps(item.steps);
   const diff = { added: 0, removed: 0 };
   for (const step of item.steps) {
-    if (step.kind === "thought" || step.name !== "edit") continue;
+    if (isThoughtStep(step) || step.name !== "edit") continue;
     const stats = diffStats(toolDiff(step));
     diff.added += stats.added;
     diff.removed += stats.removed;
@@ -392,7 +392,7 @@ export const WorkedGroup = memo(function WorkedGroup({
   const liveStep = item.live
     ? item.steps.findLast(
         (step): step is ToolStep =>
-          step.kind !== "thought" && step.status !== "done" && step.status !== "failed",
+          isToolStep(step) && step.status !== "done" && step.status !== "failed",
       )
     : undefined;
   const liveAction = liveStep
@@ -410,7 +410,7 @@ export const WorkedGroup = memo(function WorkedGroup({
       ref={shineRef}
       className="worked"
       tabIndex={-1}
-      data-reading-key={toolAnchor(item.steps.find((step) => step.kind !== "thought"))}
+      data-reading-key={toolAnchor(item.steps.find(isToolStep))}
       data-flash={flashing || undefined}
       data-transcript-key={item.key}
       data-match={matchKey === item.key || undefined}
@@ -489,7 +489,7 @@ export const WorkedGroup = memo(function WorkedGroup({
             }}
           >
             {item.steps.map((step) =>
-              step.kind === "thought" ? (
+              isThoughtStep(step) ? (
                 <ThoughtNote key={step.key} step={step} />
               ) : (
                 <ToolView key={step.key} step={step} matchKey={matchKey} />

@@ -1,4 +1,4 @@
-import { type TranscriptItem, toolAnchor } from "./transcript.ts";
+import { isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
 import {
   toolAction,
   toolDiff,
@@ -61,8 +61,8 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
       for (const part of sections(item)) collect(part.text, part.target);
     } else {
       for (const step of item.steps) {
-        if (step.kind === "thought") {
-          collect([step.text ?? "", step.thinking ?? ""].join("\n"), { key: step.key }, item.key);
+        if (isThoughtStep(step)) {
+          collect(step.thinking, { key: step.key }, item.key);
           continue;
         }
         for (const part of [step, ...(step.children ?? [])]) {

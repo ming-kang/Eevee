@@ -39,7 +39,6 @@ import { Markdown } from "./markdown.tsx";
 import { userReferenceKey } from "./message-references.ts";
 import { useReadingMemory } from "./navigation.ts";
 import type { QuestionLoadState } from "./project-events.tsx";
-import { questionKey } from "./question-transcript.ts";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
 import {
   type MessageFocus,
@@ -464,7 +463,6 @@ export const Transcript = memo(function Transcript({
   mode = "log",
   findRef,
   questions,
-  questionFocus,
   ensureQuestion,
   questionStatus,
   messageFocus,
@@ -485,7 +483,6 @@ export const Transcript = memo(function Transcript({
   mode?: "chat" | "log";
   findRef?: Ref<() => void>;
   questions?: readonly RouterQuestion[];
-  questionFocus?: { id: QuestionId };
   ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
   questionStatus?: ReadonlyMap<QuestionId, QuestionLoadState>;
   messageFocus?: MessageFocus;
@@ -505,10 +502,9 @@ export const Transcript = memo(function Transcript({
   const destination = useMemo<TranscriptFocus | undefined>(() => {
     if (!conversationId) return;
     if (messageFocus) return messageFocus;
-    if (questionFocus) return { key: questionKey(questionFocus.id), conversationId };
     if (bookmark) return { ...bookmark, conversationId };
     return;
-  }, [conversationId, messageFocus, questionFocus, bookmark]);
+  }, [conversationId, messageFocus, bookmark]);
   const [dismissed, dismiss] = useState<TranscriptFocus>();
   const target = destination === dismissed ? undefined : destination;
   const selected =
