@@ -6,11 +6,11 @@
 @import "./styles/tokens.css";
 @import "./styles/settings.css";
 @import "./styles/global-commands.css";
+@import "./styles/history-tree.css";
 @import "./styles/pickers.css";
 @import "./styles/workbench.css";
 @import "./styles/transcript.css";
 @import "./styles/composer.css";
-@import "./styles/notes.css";
 @import "./styles/question-decision.css";
 @import "./styles/board-list.css";
 @import "./styles/ticket-tasks.css";

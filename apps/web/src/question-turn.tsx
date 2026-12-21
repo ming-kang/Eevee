@@ -30,6 +30,7 @@ export function useQuestionRows({
   rows,
   questions,
   selected,
+  reveal,
   chat,
   canLoadEarlier,
   locating,
@@ -38,6 +39,7 @@ export function useQuestionRows({
   rows: { prefix: readonly TranscriptItem[]; tail: readonly TranscriptItem[] };
   questions?: readonly RouterQuestion[];
   selected?: QuestionId;
+  reveal?: string;
   chat: boolean;
   canLoadEarlier: boolean;
   locating: boolean;
@@ -74,14 +76,16 @@ export function useQuestionRows({
   const initialOrigin: TurnOrigin | undefined = canLoadEarlier ? "unknown" : undefined;
   const settled = useMemo(
     () => ({
-      rows: chat ? silenceBackgroundCoordination(withFallback, initialOrigin) : withFallback,
+      rows: chat
+        ? silenceBackgroundCoordination(withFallback, initialOrigin, reveal)
+        : withFallback,
       origin: turnOriginAfter(withFallback) ?? initialOrigin,
     }),
-    [chat, withFallback, initialOrigin],
+    [chat, withFallback, initialOrigin, reveal],
   );
   const visibleTail = useMemo(
-    () => (chat ? silenceBackgroundCoordination(tail.rows, settled.origin) : tail.rows),
-    [chat, tail.rows, settled.origin],
+    () => (chat ? silenceBackgroundCoordination(tail.rows, settled.origin, reveal) : tail.rows),
+    [chat, tail.rows, settled.origin, reveal],
   );
   return {
     prefix: settled.rows,

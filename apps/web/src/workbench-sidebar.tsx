@@ -1,16 +1,15 @@
 import {
   Command as CommandIcon,
+  ListTree,
   MessageSquare,
-  NotebookPen,
   PanelLeftClose,
   Settings as SettingsIcon,
   SlidersHorizontal,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { ThemeToggle } from "./appearance.tsx";
 import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import { localTodayDate } from "./note-tree.ts";
 import type { ReadinessAttention } from "./readiness-core.ts";
 import { ErrorLine } from "./ui.tsx";
 
@@ -20,8 +19,7 @@ export function WorkbenchSidebar({
   collapse,
   routerCurrent,
   showRouter,
-  openNotes,
-  removed,
+  openTree,
   error,
   editProject,
   attention,
@@ -33,8 +31,7 @@ export function WorkbenchSidebar({
   collapse?: () => void;
   routerCurrent: boolean;
   showRouter: () => void;
-  openNotes: () => void;
-  removed: boolean;
+  openTree?: () => void;
   error?: string;
   editProject: () => void;
   attention?: ReadinessAttention;
@@ -76,11 +73,11 @@ export function WorkbenchSidebar({
             type="button"
             aria-haspopup="dialog"
             aria-keyshortcuts="Alt+3"
-            title={`${t("Open Notes")} · ${shortcutLabel("Alt+3")}`}
-            disabled={removed}
-            onClick={openNotes}
+            title={`${t("Open history tree")} · ${shortcutLabel("Alt+3")}`}
+            disabled={!openTree}
+            onClick={openTree}
           >
-            <NotebookPen /> {t("Notes")}
+            <ListTree /> {t("Tree")}
           </button>
         </nav>
         <ErrorLine message={error} />
@@ -105,22 +102,6 @@ export function WorkbenchSidebar({
       </div>
     </aside>
   );
-}
-
-export function useTodayDate() {
-  const [date, setDate] = useState(localTodayDate);
-  useEffect(() => {
-    const update = () => setDate(localTodayDate());
-    const next = new Date(`${date}T00:00`);
-    next.setHours(24, 0, 0, 0);
-    const timer = window.setTimeout(update, next.getTime() - Date.now());
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", update);
-    };
-  }, [date]);
-  return date;
 }
 
 export function SettingsButton({

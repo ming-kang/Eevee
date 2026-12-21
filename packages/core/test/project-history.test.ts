@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type ProjectChange, QuestionId } from "@eevee/protocol";
-import { readLatestSeq } from "../src/events.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { deriveProjectActivitySummary } from "../src/views.ts";
 import { openTestProject, routerCreateTicket, startTicket } from "./project-fixture.ts";
@@ -51,37 +50,6 @@ test("only recent and active rows are retained across commits and cold starts", 
   assert.equal(after.counts?.totalTickets, 39);
   assert.equal(after.history?.tickets, 39);
   assert.equal((await history({ tickets: after.history?.tickets })).tickets.length, 32);
-});
-
-test("note edits publish only the revision and cold starts recover it without paging notes", async (t) => {
-  const f = await openTestProject();
-  t.after(() => f.close());
-  const p = f.project;
-  const initial = await p.snapshot();
-  assert.equal(initial.notesRevision, 0);
-  const eventSeq = await readLatestSeq(p.harness, BACKGROUND_CONTEXT);
-  const changes: ProjectChange[] = [];
-  p.subscribeEvents({ change: (patch) => changes.push(patch) });
-  const day = "2026-12-01";
-  const { revision } = await p.notes.edit({ in: day, text: "large note".repeat(5000) });
-  assert.ok(revision > 0);
-  assert.deepEqual(
-    changes.map((patch) => patch.notesRevision),
-    [revision],
-  );
-  assert.ok(Buffer.byteLength(JSON.stringify(changes)) < 1024);
-  assert.equal(await readLatestSeq(p.harness, BACKGROUND_CONTEXT), eventSeq);
-  assert.deepEqual(await p.snapshot(), {
-    ...initial,
-    seq: initial.seq + 1,
-    notesRevision: revision,
-  });
-  const reopened = await f.restart();
-  const restored = await reopened.snapshot();
-  assert.equal(restored.notesRevision, revision);
-  assert.ok(Buffer.byteLength(JSON.stringify(restored)) < 4096);
-  assert.deepEqual(await reopened.history({}), { tickets: [], questions: [] });
-  assert.deepEqual(await reopened.notes.dates(), { dates: [day], revision });
 });
 
 test("large Ticket and question rows stay small on both snapshot and change paths without truncating detail", async (t) => {

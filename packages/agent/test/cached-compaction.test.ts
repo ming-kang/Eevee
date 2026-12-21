@@ -225,7 +225,6 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
           { type: "toolCall", id: "c3", name: "write", arguments: { path: "written.ts" } },
           { type: "toolCall", id: "c5", name: "edit", arguments: { path: "failed.ts" } },
           { type: "toolCall", id: "c6", name: "read", arguments: { path: "eevee:m-27" } },
-          { type: "toolCall", id: "c7", name: "read", arguments: { path: "eevee:n-6" } },
         ],
         "toolUse",
       ),

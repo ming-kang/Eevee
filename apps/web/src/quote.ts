@@ -1,4 +1,4 @@
-import { MAX_SERIAL, NoteId, type QuoteAnchor, WorkerId } from "@eevee/protocol";
+import { MAX_SERIAL, type QuoteAnchor, WorkerId } from "@eevee/protocol";
 
 export {
   type Annotation,
@@ -33,7 +33,6 @@ export function quoteAnchorLabel(anchor: QuoteAnchor) {
   if (anchor.kind === "delivery")
     return `${anchor.ticketId} · #${anchor.revision}${anchor.item ? ` · ${anchor.item}` : ""}`;
   if (anchor.kind === "report") return `${anchor.ticketId} · ${anchor.workerId}/report`;
-  if (anchor.kind === "note") return anchor.id;
   if (anchor.kind === "message") {
     if (!anchor.ticketId) return `Router · ${anchor.key}`;
     const worker =
@@ -57,7 +56,6 @@ export function parseQuoteAnchor(quote: string): { anchor?: QuoteAnchor; excerpt
   const excerpt = newline < 0 ? "" : normalized.slice(newline + 1).trim();
   const label = ANCHOR_LINE.exec(first)?.[1]?.trim();
   if (!label) return { excerpt: quote };
-  if (NoteId.is(label)) return { anchor: { kind: "note", id: label }, excerpt };
   if (/^eevee:/i.test(label)) return { excerpt: quote };
   const historical = label.endsWith(" (HEAD)");
   const source = historical ? label.slice(0, -" (HEAD)".length) : label;

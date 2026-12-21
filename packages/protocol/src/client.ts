@@ -1,5 +1,4 @@
 import { createScopedMcpClient, type ScopedMcpClient } from "./client/mcp.ts";
-import { createNotesClient } from "./client/notes.ts";
 import { createProjectsClient } from "./client/projects.ts";
 import { createProvidersClient } from "./client/providers.ts";
 import { createQuestionClient } from "./client/question.ts";
@@ -43,7 +42,6 @@ export function createEeveeClient(options: EeveeClientOptions) {
     ...createSettingsClient(transport),
     ...createProjectsClient(transport),
     ...createRouterClient(transport),
-    ...createNotesClient(transport),
     ...createTicketsClient(transport),
     ...createTasksClient(transport),
     ...createQuestionClient(transport),

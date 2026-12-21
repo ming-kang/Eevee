@@ -22,8 +22,6 @@ import {
   TicketId,
 } from "@eevee/protocol";
 import {
-  NotesIndexDoc,
-  type NotesIndexState,
   ProjectIndexDoc,
   type ProjectIndexState,
   RouterQuestionDoc,
@@ -117,7 +115,6 @@ export class ProjectEventFeed {
         seq: 0,
         router,
         counts: rows.counts,
-        notesRevision: rows.notesRevision,
         ...rows.page,
       },
       rows,
@@ -201,8 +198,6 @@ export class ProjectEventFeed {
         counts.runningTickets = (change.value as { ticketIds: TicketId[] }).ticketIds.length;
       } else if (kind === RouterQuestionDoc.definition.kind) {
         patch.questions.push(questionRow(change.value as RouterQuestion));
-      } else if (kind === NotesIndexDoc.definition.kind) {
-        patch.notesRevision = (change.value as NotesIndexState).revision;
       } else if (kind === TicketResultsDoc.definition.kind && key && TicketId.is(key)) {
         patch.results.push(key);
       } else if (kind === EventsDoc.definition.kind && key) {
@@ -234,7 +229,6 @@ export class ProjectEventFeed {
       !patch.routerTasks &&
       !patch.tickets.length &&
       !patch.removedTicketIds.length &&
-      patch.notesRevision === undefined &&
       !patch.questions.length &&
       !patch.timelines.length &&
       !patch.results.length

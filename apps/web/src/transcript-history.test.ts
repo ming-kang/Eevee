@@ -34,6 +34,35 @@ const windowOf = (before: number | undefined, ...ids: number[]): HistoryWindow =
 const ids = (windows: readonly HistoryWindow[]) =>
   windows.map(({ entries }) => entries.map((row) => row.id));
 
+test("only the current response can be marked after a retry, even across loaded windows", () => {
+  const answer = (id: number) => ({ ...entry(id, "assistant"), kind: "pi.assistant" });
+  const { past, current } = reduceWindows([
+    { entries: [answer(2)] },
+    {
+      before: 6,
+      entries: [
+        answer(7),
+        {
+          id: 8,
+          conversationId: 1,
+          kind: "eevee.router-retry",
+          edits: [
+            { target: 2, action: "omit" },
+            { target: 7, action: "replace" },
+          ],
+        },
+        answer(9),
+      ],
+    },
+  ]);
+  assert.deepEqual(
+    [...past, ...current.finalItems].flatMap((row) =>
+      row.kind === "assistant" ? [row.markEntryId] : [],
+    ),
+    [undefined, undefined, 9],
+  );
+});
+
 function fixture(n: number) {
   const all = Array.from({ length: n }, (_, i) => entry(10 * (i + 1)));
   const calls: Parameters<ReadEntries>[0][] = [];

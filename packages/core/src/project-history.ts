@@ -14,7 +14,6 @@ import {
 } from "@eevee/protocol";
 import {
   lastSerialCounter,
-  NotesIndexDoc,
   ProjectIndexDoc,
   RouterQuestionDoc,
   type StoredTicket,
@@ -129,11 +128,10 @@ export function recentTicketIds(ids: readonly TicketId[]) {
 }
 
 export async function loadProjectRows(reader: DocumentReader, context: Context) {
-  const [board, project, work, notes] = await Promise.all([
+  const [board, project, work] = await Promise.all([
     reader.snapshot(TicketIndexDoc, context),
     reader.snapshot(ProjectIndexDoc, context),
     reader.snapshot(WorkQueueDoc, context),
-    reader.snapshot(NotesIndexDoc, context),
   ]);
   const ids = board?.ids ?? [];
   const pending = project?.pendingQuestionIds ?? [];
@@ -150,7 +148,7 @@ export async function loadProjectRows(reader: DocumentReader, context: Context) 
     recentWithActive(ids.slice(-PAGE_SIZE), work?.ticketIds ?? []),
     recentWithActive(questionIds(counts.totalQuestions), pending),
   );
-  return { page, counts, ids: recentTicketIds(ids), notesRevision: notes?.revision ?? 0 };
+  return { page, counts, ids: recentTicketIds(ids) };
 }
 
 export function boundProjectView(state: ProjectState, ids: readonly TicketId[]): ProjectState {

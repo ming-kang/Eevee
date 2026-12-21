@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NoteId } from "@eevee/protocol";
 import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
 import { createEscapeStack } from "./escape-stack.ts";
 import {
@@ -68,11 +67,11 @@ test("command palette preserves order on blank, groups once, and matches fuzzy/g
   const scattered = [
     { group: "Navigate", label: "Router" },
     { group: "Router", label: "Compact conversation" },
-    { group: "Navigate", label: "Notes" },
+    { group: "Navigate", label: "Documents" },
   ];
   assert.deepEqual(
     filterCommands(scattered, "").map((i) => i.label),
-    ["Router", "Notes", "Compact conversation"],
+    ["Router", "Documents", "Compact conversation"],
   );
   assert.deepEqual(filterCommands(commands, "  tHeMe slatE "), [commands[3]]);
   assert.deepEqual(filterCommands(commands, "nav dcmnts"), [commands[1]]);
@@ -81,10 +80,10 @@ test("command palette preserves order on blank, groups once, and matches fuzzy/g
 });
 
 const quickOpenItems: QuickOpenCandidate[] = [
-  { kind: "file", name: "documents.tsx", path: "apps/web/src/documents.tsx" },
-  { kind: "file", name: "app.tsx", path: "apps/web/src/app.tsx" },
-  { kind: "file", name: "http-routes.ts", path: "packages/engine/src/http-routes.ts" },
-  { kind: "file", name: "workspace-files.ts", path: "packages/engine/src/workspace-files.ts" },
+  { name: "documents.tsx", path: "apps/web/src/documents.tsx" },
+  { name: "app.tsx", path: "apps/web/src/app.tsx" },
+  { name: "http-routes.ts", path: "packages/engine/src/http-routes.ts" },
+  { name: "workspace-files.ts", path: "packages/engine/src/workspace-files.ts" },
 ];
 
 test("quick open ranks an exact name match before path matches", () => {
@@ -94,15 +93,8 @@ test("quick open ranks an exact name match before path matches", () => {
   );
 });
 
-test("quick open keeps nested note hits when only the full body matches", () => {
-  const id = NoteId.from(24);
-  const matches = [
-    { id, in: NoteId.from(9), preview: " \n  Lab notes  \r\nDetails", childCount: 0 },
-  ];
-  assert.deepEqual(filterQuickOpen(quickOpenItems, "unseen paragraph", matches), [
-    { kind: "note", id, name: "n-24 · Lab notes" },
-  ]);
-  assert.deepEqual(filterQuickOpen(quickOpenItems, "  ", matches), quickOpenItems);
+test("quick open preserves file order for empty queries", () => {
+  assert.deepEqual(filterQuickOpen(quickOpenItems, "  "), quickOpenItems);
 });
 
 test("Escape dispatches only to the topmost layer and cleans up removed layers", (t) => {

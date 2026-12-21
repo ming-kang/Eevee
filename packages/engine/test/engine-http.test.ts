@@ -20,8 +20,6 @@ import {
   applyProjectChange,
   HealthResponseSchema,
   ListProjectsResponseSchema,
-  type NoteId,
-  type ProjectId,
   type ProjectState,
   parseWithSchema,
   TicketId,
@@ -357,7 +355,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and Router 
   );
 });
 
-test("Notes persist across restarts, workspace previews and write-back stay within their binding, and workspace serve resolves relative assets", async () => {
+test("Workspace previews and write-back stay within their binding, and workspace serve resolves relative assets", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const main = join(dir, "main");
@@ -369,46 +367,11 @@ test("Notes persist across restarts, workspace previews and write-back stay with
     await writeFile(join(dir, "outside.md"), "# private fixture");
     if (process.platform !== "win32")
       await symlink(join(dir, "outside.md"), join(extra, "linked.md"));
-    const date = "2026-12-11";
-    let projectId: ProjectId;
-    let noteId: NoteId;
     await withTestEngine(
       async ({ client, url }) => {
-        projectId = (await client.createProject({ workspaces: [main, extra], title: "Drafts" }))
-          .project.id;
-        const empty = await client.getNotes(projectId, date);
-        assert.deepEqual(empty, { root: date, notes: [], revision: 0 });
-        const text = "- [ ] Outline v1\n  - [x] Part two";
-        const added = await client.editNote(projectId, {
-          in: date,
-          text,
-          expectedRevision: empty.revision,
-        });
-        noteId = added.id;
-        assert.deepEqual((await client.getNotes(projectId, date)).notes, [
-          { id: noteId, in: date, text },
-        ]);
-        const updated = await client.editNote(projectId, {
-          id: noteId,
-          text: "Outline v2",
-          todo: "todo",
-          expectedRevision: added.revision,
-        });
-        assert.ok(updated.revision > added.revision);
-        assert.equal(updated.id, noteId);
-        await assert.rejects(
-          client.editNote(projectId, {
-            id: noteId,
-            text: "stale",
-            expectedRevision: added.revision,
-          }),
-          apiError(409, "conflict"),
-        );
-        assert.deepEqual(await client.listNoteDates(projectId), {
-          dates: [date],
-          revision: updated.revision,
-        });
-
+        const projectId = (
+          await client.createProject({ workspaces: [main, extra], title: "Drafts" })
+        ).project.id;
         const raw = (path: string) =>
           fetch(
             `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=1&relPath=${encodeURIComponent(path)}`,
@@ -510,24 +473,6 @@ test("Notes persist across restarts, workspace previews and write-back stay with
         assert.equal((await fetch(`${serve}report`)).status, 400);
         if (process.platform !== "win32")
           assert.equal((await fetch(`${serve}report/escape.js`)).status, 400);
-      },
-      { dir, dataDir: home, faux: false },
-    );
-
-    await withTestEngine(
-      async ({ client }) => {
-        const { note, root } = await client.getNote(projectId, noteId);
-        assert.equal(root, date);
-        assert.deepEqual(note, { id: noteId, in: date, text: "Outline v2", todo: "todo" });
-        const search = await client.searchNotes(projectId, { query: "outline", todo: "todo" });
-        assert.deepEqual(
-          search.matches.map((item) => item.id),
-          [noteId],
-        );
-        await client.editNote(projectId, { id: noteId, remove: true });
-        await assert.rejects(client.getNote(projectId, noteId), apiError(404, "note_not_found"));
-        assert.deepEqual((await client.getNotes(projectId, date)).notes, []);
-        assert.deepEqual((await client.searchNotes(projectId, { query: "outline" })).matches, []);
       },
       { dir, dataDir: home, faux: false },
     );
@@ -1235,50 +1180,4 @@ test("HTTP maps StoreValidationError to 400 while surfacing genuine SQLite failu
     },
     { faux: false, userHomeDir: null },
   );
-});
-
-test("notes move as subtrees, retain backlinks and publish their revision on the project stream", async () => {
-  await withTestEngine(async ({ client, dir }) => {
-    const {
-      project: { id },
-    } = await client.createProject({ workspaces: [dir] });
-    const stream = client.streamProjectEvents(id, { signal: AbortSignal.timeout(10000) });
-    try {
-      const first = (await stream.next()).value;
-      assert.ok(first?.type === "snapshot");
-      assert.equal(first.state.notesRevision, 0);
-      const parent = await client.editNote(id, { in: null, text: "Parent" });
-      const frame = (await stream.next()).value;
-      assert.ok(frame?.type === "change");
-      assert.equal(frame.change.notesRevision, parent.revision);
-      const child = await client.editNote(id, { in: parent.id, text: "Child" });
-      const link = await client.editNote(id, {
-        in: null,
-        after: null,
-        text: `[Child](eevee:${child.id})`,
-      });
-      assert.deepEqual(
-        (await client.getNotes(id, null)).notes.map((note) => note.id),
-        [link.id, parent.id, child.id],
-      );
-      const day = "2024-02-29";
-      const moved = await client.editNote(id, { id: parent.id, in: day });
-      assert.equal((await client.getProjectState(id)).notesRevision, moved.revision);
-      assert.equal((await client.getNote(id, child.id)).root, day);
-      assert.deepEqual(
-        (await client.getNotes(id, day)).notes.map((note) => note.in),
-        [day, parent.id],
-      );
-      assert.deepEqual(
-        (await client.getNoteBacklinks(id, child.id)).notes.map((note) => note.id),
-        [link.id],
-      );
-      await client.editNote(id, { id: link.id, text: "No link" });
-      assert.deepEqual(await client.getNoteBacklinks(id, child.id), { notes: [], messages: [] });
-      await client.editNote(id, { id: parent.id, remove: true, recursive: true });
-      await assert.rejects(client.getNote(id, child.id), apiError(404, "note_not_found"));
-    } finally {
-      await stream.return(undefined);
-    }
-  });
 });

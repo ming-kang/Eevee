@@ -35,10 +35,6 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
     case "ls":
     case "tool_search":
       return { label: "Searched files" };
-    case "notes":
-      if (action === "add") return { label: "Added note" };
-      if (action === "remove") return { label: "Removed note" };
-      return { label: action === "edit" ? "Updated notes" : "Checked notes" };
     case "ticket":
       switch (action) {
         case "create":
@@ -82,6 +78,8 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
         ? counted("Stopped 1 task", "Stopped {count} tasks", text(args, "taskId"))
         : { label: "Checked tasks" };
     case "history":
+      if (action === "mark") return { label: "Marked message" };
+      if (action === "unmark") return { label: "Removed message mark" };
       return { label: "Checked history" };
     case "ask_user":
       return { label: "Asked you" };

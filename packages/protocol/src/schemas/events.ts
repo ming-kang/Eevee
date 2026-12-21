@@ -18,7 +18,6 @@ import {
   BackgroundTaskStatusSchema,
   EntryRefSchema,
   ModelChoiceSchema,
-  NoteId,
   QuestionId,
   RunFailureSummarySchema,
   RunOutcomeSchema,
@@ -147,9 +146,6 @@ const RouterRunEndedEventSchema = event("router.run.ended", {
 const RouterNotifiedEventSchema = event("router.notified", {
   noticeIds: arr(int({ minimum: 1 })),
 });
-const TicketMentionedEventSchema = event("ticket.mentioned", {
-  noteId: NoteId.schema,
-});
 
 export const EeveeEventSchema = union([
   TicketCreatedEventSchema,
@@ -172,7 +168,6 @@ export const EeveeEventSchema = union([
   RouterRunStartedEventSchema,
   RouterRunEndedEventSchema,
   RouterNotifiedEventSchema,
-  TicketMentionedEventSchema,
 ]);
 export type EeveeEvent = Static<typeof EeveeEventSchema>;
 export type EeveeEventType = EeveeEvent["type"];
@@ -199,7 +194,6 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "router.run.started": 1,
   "router.run.ended": 1,
   "router.notified": 1,
-  "ticket.mentioned": 1,
 };
 
 const LastDispatchSchema = obj({

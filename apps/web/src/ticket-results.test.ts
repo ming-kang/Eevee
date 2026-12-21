@@ -230,7 +230,6 @@ test("ticket result views refresh only on snapshots and changes affecting their 
       totalQuestions: 0,
       failedTickets: 0,
     },
-    notesRevision: 0,
     tickets: [],
     questions: [],
   };

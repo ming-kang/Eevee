@@ -26,13 +26,10 @@ import {
   type DeleteProjectResponse,
   type DeleteRequest,
   type DeleteTicketResponse,
-  type EditNoteRequest,
-  type EditNoteResponse,
   EntriesQuerySchema,
   type EntryModelMessagePayload,
   type EntryRecordPayload,
   type GetProjectResponse,
-  isNoteDate,
   type ListEntriesResponse,
   type ListProjectFilesResponse,
   type ListProjectTasksQuery,
@@ -43,11 +40,7 @@ import {
   ListTasksQuerySchema,
   type ListTasksResponse,
   type ListTicketsResponse,
-  type NoteBacklinks,
-  type NoteDates,
-  NoteId,
-  type NoteOutline,
-  type NoteResponse,
+  type MarkRequest,
   type OkResponse,
   type ProjectDailyUsageResponse,
   type ProjectDetail,
@@ -73,9 +66,6 @@ import {
   type RestoreRouterInputsResponse,
   type RouterQuestionResponse,
   type ScanOrder,
-  type SearchNotesQuery,
-  SearchNotesQuerySchema,
-  type SearchNotesResponse,
   type SendMessageRequest,
   type SendRouterMessageResponse,
   type StopTicketRequest,
@@ -92,6 +82,9 @@ import {
   type TicketResultResponse,
   type TicketResultsQuery,
   type TicketResultsResponse,
+  type TreePage,
+  type TreeQuery,
+  TreeQuerySchema,
   type UpdateProjectRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
   type WorkerId,
@@ -190,14 +183,10 @@ export type ProjectsHandle = {
     projectId: ProjectId,
     input?: CompactConversationRequest,
   ): Promise<CompactConversationResponse>;
+  getRouterTree(projectId: ProjectId, query?: TreeQuery): Promise<TreePage>;
+  markRouterMessage(projectId: ProjectId, input: MarkRequest): Promise<OkResponse>;
   listRouterEntries(projectId: ProjectId, params?: ListEntriesParams): Promise<ListEntriesResponse>;
 
-  listNoteDates(projectId: ProjectId): Promise<NoteDates>;
-  getNotes(projectId: ProjectId, root: string | null): Promise<NoteOutline>;
-  getNote(projectId: ProjectId, id: NoteId): Promise<NoteResponse>;
-  getNoteBacklinks(projectId: ProjectId, id: NoteId): Promise<NoteBacklinks>;
-  editNote(projectId: ProjectId, input: EditNoteRequest): Promise<EditNoteResponse>;
-  searchNotes(projectId: ProjectId, params?: SearchNotesQuery): Promise<SearchNotesResponse>;
   listTickets(projectId: ProjectId): Promise<ListTicketsResponse>;
   getTicket(projectId: ProjectId, ticketId: TicketId): Promise<TicketResponse>;
   stopTicket(
@@ -581,6 +570,16 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       }
     },
 
+    getRouterTree: guardAsync(assertOpen, async (projectId, query = {}) => {
+      const validated = parseQueryParams(TreeQuerySchema, query);
+      return inProject(deps, projectId, (handle) => handle.router.tree(validated));
+    }),
+
+    markRouterMessage: async (projectId, input) => {
+      await inProject(deps, projectId, (handle) => handle.router.mark(input));
+      return { ok: true };
+    },
+
     listRouterEntries: guardAsync(assertOpen, async (projectId, params = {}) => {
       const scope = entriesScope(projectId, "router");
       const { query, limit, cursor } = prepareEntriesQuery(params, scope);
@@ -594,29 +593,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       );
     }),
 
-    listNoteDates: (projectId) => inProject(deps, projectId, (handle) => handle.notes.dates()),
-    getNotes: guardAsync(assertOpen, async (projectId, root) => {
-      if (root !== null && !isNoteDate(root)) {
-        throw new EngineError(400, "invalid_query", "Expected a valid YYYY-MM-DD date");
-      }
-      return inProject(deps, projectId, (handle) => handle.notes.outline(root));
-    }),
-    getNote: (projectId, id) => inProject(deps, projectId, (handle) => handle.notes.get(id)),
-    getNoteBacklinks: (projectId, id) =>
-      inProject(deps, projectId, (handle) => handle.notes.backlinks(id)),
-    editNote: guardAsync(assertOpen, async (projectId, input) => {
-      if (input.in != null && !NoteId.is(input.in) && !isNoteDate(input.in)) {
-        throw new EngineError(400, "invalid_request", "Expected a valid date or note ID");
-      }
-      if (input.expectedRevision !== undefined && !Number.isSafeInteger(input.expectedRevision)) {
-        throw new EngineError(400, "invalid_request", "Expected a safe integer revision");
-      }
-      return inProject(deps, projectId, (handle) => handle.notes.edit(input));
-    }),
-    searchNotes: guardAsync(assertOpen, async (projectId, params = {}) => {
-      const validated = parseQueryParams(SearchNotesQuerySchema, params);
-      return inProject(deps, projectId, (handle) => handle.notes.search(validated));
-    }),
     listTickets: (projectId) =>
       inProject(deps, projectId, async (handle) => ({ tickets: await handle.tickets.list() })),
     getTicket: (projectId, id) =>

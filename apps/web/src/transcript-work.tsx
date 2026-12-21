@@ -1,8 +1,8 @@
 import {
+  Bookmark,
   Check,
   ChevronRight,
   Copy,
-  NotebookPen,
   OctagonAlert,
   Reply,
   RotateCcw,
@@ -63,13 +63,13 @@ function formatAssistantMeta(
 export const MessageActions = memo(function MessageActions({
   text,
   quote,
-  collect,
+  mark,
   retry,
   time,
 }: {
   text: string;
   quote?: (text: string) => void;
-  collect?: (text: string) => void;
+  mark?: () => void;
   retry?: { run: () => void; busy: boolean };
   time?: string;
 }) {
@@ -99,15 +99,16 @@ export const MessageActions = memo(function MessageActions({
           {feedback === "Copied" ? <Check /> : <Copy />}
         </button>
       )}
-      {collect && text.trim() && (
+      {mark && (
         <button
           className="footer-icon-action"
           type="button"
-          title={t("Add to Notes")}
-          aria-label={t("Add to Notes")}
-          onClick={() => collect(text)}
+          title={t("Mark message")}
+          aria-label={t("Mark message")}
+          aria-haspopup="dialog"
+          onClick={mark}
         >
-          <NotebookPen />
+          <Bookmark />
         </button>
       )}
       {retry && (

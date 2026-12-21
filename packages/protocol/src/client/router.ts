@@ -14,13 +14,19 @@ import {
   SendRouterMessageResponseSchema,
 } from "../schemas/conversation.ts";
 import {
+  type MarkRequest,
+  type TreePage,
+  TreePageSchema,
+  type TreeQuery,
+} from "../schemas/tree.ts";
+import {
   type ConversationStreamEvent,
   type ListEntriesOptions,
   listConversationEntries,
   type StreamConversationOptions,
   streamConversationView,
 } from "./conversation-stream.ts";
-import type { HttpTransport } from "./transport.ts";
+import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export function createRouterClient(transport: HttpTransport) {
   return {
@@ -95,6 +101,31 @@ export function createRouterClient(transport: HttpTransport) {
       return transport.post(
         `/projects/${encodeURIComponent(projectId)}/router/compact`,
         CompactConversationResponseSchema,
+        input,
+        signal,
+      );
+    },
+
+    getRouterTree(
+      projectId: ProjectId,
+      query: TreeQuery = {},
+      signal?: AbortSignal,
+    ): Promise<TreePage> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/router/tree${buildQuery(query)}`,
+        TreePageSchema,
+        signal,
+      );
+    },
+
+    markRouterMessage(
+      projectId: ProjectId,
+      input: MarkRequest,
+      signal?: AbortSignal,
+    ): Promise<OkResponse> {
+      return transport.patch(
+        `/projects/${encodeURIComponent(projectId)}/router/mark`,
+        OkResponseSchema,
         input,
         signal,
       );

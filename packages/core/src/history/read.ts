@@ -1,4 +1,5 @@
 import { parseEeveeRef } from "@eevee/protocol";
+import { ProjectError } from "../errors.ts";
 import { eventText, type RouterHistoryIndex } from "./records.ts";
 import { boundary } from "./text.ts";
 
@@ -10,7 +11,7 @@ export function routerMessage(index: History, entryId: number) {
   const at = index.countBefore(entryId);
   const [event] = index.read(at, at + 1);
   if (event?.entryId !== entryId || (event.source !== "user" && event.source !== "assistant"))
-    throw new Error("No such Router message.");
+    throw new ProjectError("invalid_message", `No such Router message: eevee:m-${entryId}.`);
   return event;
 }
 

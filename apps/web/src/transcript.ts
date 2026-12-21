@@ -71,10 +71,8 @@ export type Worked = {
   durationMs?: number;
 };
 
-export type CollectMessage = (message: { entryId: number; text: string }) => void;
-
 export type Prose = {
-  noteEntryId?: number;
+  markEntryId?: number;
   kind: "user" | "assistant" | "notice" | "error";
   key: string;
   text: string;
@@ -100,7 +98,13 @@ type Compaction = { kind: "compaction"; key: string; text: string; delta?: numbe
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
 type TranscriptUserImages = { mimeType: string; index: number; data?: string; blobUrl?: string }[];
 
-export type QuestionRow = { kind: "question"; key: string; item: RouterQuestion; text: string };
+export type QuestionRow = {
+  kind: "question";
+  key: string;
+  item: RouterQuestion;
+  text: string;
+  toolAnchor?: string;
+};
 export type HistoryGap = { kind: "gap"; key: string; after: number; before: number };
 export type TranscriptItem = Worked | Prose | Compaction | DateAnchor | QuestionRow | HistoryGap;
 type Live = Pick<
@@ -163,7 +167,7 @@ function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]
 }
 
 type FlatMessage = {
-  noteEntryId?: number;
+  markEntryId?: number;
   message: EntryRecordPayload["model"] extends (infer M)[] | undefined ? M : never;
   key: string;
   kind: string;
@@ -428,7 +432,7 @@ function reduceMessagesSlice(
           kind: "user",
           key,
           text: user.text,
-          ...(entry.noteEntryId && { noteEntryId: entry.noteEntryId }),
+          ...(entry.markEntryId && { markEntryId: entry.markEntryId }),
           ...(annotations.length ? { annotations } : {}),
           ...(user.references.length ? { references: user.references } : {}),
           ...(at !== undefined ? { at } : {}),
@@ -492,7 +496,7 @@ function reduceMessagesSlice(
           kind: "assistant",
           key,
           text,
-          ...(entry.noteEntryId && text.trim() && { noteEntryId: entry.noteEntryId }),
+          ...(entry.markEntryId && text.trim() && { markEntryId: entry.markEntryId }),
           model,
           durationMs,
           ...(completion ? { completion } : {}),
@@ -636,7 +640,24 @@ export function latestRouterRetryKey(
   return settled.finalItems.findLast(({ kind }) => kind === "user")?.key;
 }
 
-export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]): SettledTranscript {
+export function retriedEntries(pages: readonly { entries: readonly EntryRecordPayload[] }[]) {
+  const hidden = new Set<number>();
+  for (const { entries } of pages) {
+    for (const entry of entries) {
+      if (entry.kind !== "eevee.router-retry") continue;
+      for (const edit of entry.edits ?? []) {
+        const { target } = asRecord(edit);
+        if (typeof target === "number") hidden.add(target);
+      }
+    }
+  }
+  return hidden;
+}
+
+export function reduceSettledTranscript(
+  entries: readonly EntryRecordPayload[],
+  retried = retriedEntries([{ entries }]),
+): SettledTranscript {
   const messages: FlatMessage[] = [];
   const results = new Map<string, FlatMessage["message"]>();
   const pairedResults = new Set<string>();
@@ -652,15 +673,16 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
       messages.push({
         message,
         key: `${entry.id}:${index}`,
-        noteEntryId:
+        markEntryId:
           list.length === 1 &&
           Number.isSafeInteger(entry.id) &&
           entry.id > 0 &&
+          !retried.has(entry.id) &&
+          !message.isError &&
+          !message.errorMessage &&
+          (!message.stopReason || message.stopReason === "stop") &&
           ((entry.kind === "pi.user" && message.role === "user") ||
-            (entry.kind === "pi.assistant" &&
-              message.role === "assistant" &&
-              !message.errorMessage &&
-              (!message.stopReason || message.stopReason === "stop")))
+            (entry.kind === "pi.assistant" && message.role === "assistant"))
             ? entry.id
             : undefined,
         kind: entry.kind,
@@ -803,20 +825,25 @@ export type TurnOrigin = "user" | "background" | "unknown";
 export function silenceBackgroundCoordination(
   items: readonly TranscriptItem[],
   initial?: TurnOrigin,
+  reveal?: string,
 ): readonly TranscriptItem[] {
   let origin: TurnOrigin = initial ?? "user";
   const result: TranscriptItem[] = [];
   for (const item of items) {
     if (item.kind === "notice") {
+      if (reveal === item.key) result.push(item);
       origin = "background";
       continue;
     }
     if (item.kind === "gap") origin = "unknown";
     if (item.kind === "user") origin = "user";
     if (item.kind === "worked") {
-      if (origin === "user") {
+      if (origin === "user" || reveal?.startsWith("tool:")) {
         const steps = item.steps.filter(
-          (step) => step.kind === "thought" || step.name !== "end_turn" || step.status === "failed",
+          (step) =>
+            (reveal !== undefined && toolAnchor(step) === reveal) ||
+            (origin === "user" &&
+              (step.kind === "thought" || step.name !== "end_turn" || step.status === "failed")),
         );
         if (steps.some((step) => step.kind !== "thought"))
           result.push({ ...item, steps, autoOpen: false, liveThinking: undefined });

@@ -4,11 +4,15 @@ export type { ProjectEventListener } from "./event-feed.ts";
 export { createRouterExtension } from "./extensions/router.ts";
 export { createWorkerExtension } from "./extensions/worker.ts";
 export type {
+  HistoryHit,
+  HistoryUpdate,
   RouterHistoryEvent,
   RouterHistoryFilter,
   RouterHistoryIndex,
   RouterHistoryPeriod,
   RouterHistoryQuery,
+  TreeEntry,
+  TreeSlice,
 } from "./history/records.ts";
 export { logOperation } from "./operational-log.ts";
 export {

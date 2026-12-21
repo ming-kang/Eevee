@@ -1,0 +1,47 @@
+@layer components {
+  dialog.history-tree { @apply w-[min(48rem,96vw)] overflow-hidden; height: min(48rem, 90dvh); }
+  .history-tree[open], .history-tree > .dialog-body { @apply flex min-h-0 flex-col; }
+  .history-tree > .dialog-body { @apply flex-1 p-0; }
+  .tree-controls { @apply flex flex-wrap items-center gap-2 px-4; }
+  .tree-controls .segments { @apply min-w-[min(100%,19rem)]; grid-auto-columns: auto; }
+  .tree-controls input[type="date"] { @apply h-9 w-auto text-xs; }
+  .tree-results { @apply flex-1 overscroll-contain px-3 pb-4 text-[13px]; }
+  .tree-results section + section { @apply mt-2; }
+  .tree-branch, .tree-page { @apply flex w-full items-center gap-1 rounded-md py-1.5 text-xs font-medium text-muted hover:bg-fill hover:text-ink; }
+  .tree-branch > svg { @apply size-3.5; }
+  .tree-branch[aria-expanded="true"] > svg { @apply rotate-90; }
+  .tree-page { @apply justify-center py-2 text-accent; }
+  .tree-day, .tree-day ul { @apply ml-1.5 border-l border-line pl-2; }
+  .tree-entry { @apply relative rounded-lg; }
+  .tree-entry::before { @apply absolute top-4 -left-2 w-2 border-t border-line; content: ""; }
+  .tree-entry:is(:hover, :focus-within) { background: var(--ev-hover); }
+  .tree-entry[data-active="true"] { background: var(--ev-selected); }
+  .tree-line { @apply flex items-start; }
+  @media (hover: hover) {
+    .tree-entry:not(:hover, :focus-within, [data-active="true"]) .icon:has(svg[fill="none"]) { opacity: 0; }
+  }
+  .tree-main { @apply flex min-h-8 min-w-0 flex-1 items-baseline gap-2 rounded-md px-2 py-1.5 text-left; }
+  .tree-main[aria-pressed="true"] { @apply text-accent; }
+  .tree-check { @apply shrink-0 text-accent; }
+  .tree-time { @apply text-xs text-subtle tabular-nums; }
+  .tree-source { @apply shrink-0 text-xs font-medium text-muted; }
+  .tree-preview { @apply line-clamp-2 min-w-0 wrap-anywhere; }
+  .tree-entry[data-active="true"] .tree-preview { @apply line-clamp-none; }
+  .tree-mark { @apply flex items-baseline gap-1.5 px-2 pb-1.5 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap; }
+  .tree-mark > svg { @apply size-3 shrink-0 self-start mt-1 text-accent; }
+  .tree-mark strong { @apply font-medium text-accent; }
+  .tree-mark button, .mark-links button { @apply ml-1 inline-flex items-center gap-0.5 rounded-md bg-fill px-1.5 text-xs text-accent can-hover-or-open:underline; }
+  .mark-editor { @apply grid max-h-[50%] shrink-0 gap-2 overflow-auto border-t border-line px-4 py-3 text-xs text-muted; }
+  .mark-editor textarea { @apply max-h-40 min-h-14 resize-y text-sm; }
+  .mark-editor strong { @apply font-medium text-ink; }
+  .mark-links { @apply flex flex-wrap items-center gap-y-1; }
+  .mark-links svg { @apply size-3; }
+  @media (max-width: 540px) {
+    .tree-controls .segments { @apply basis-full; }
+    .tree-controls .tab { @apply px-1 text-xs; }
+    .tree-day, .tree-day ul { @apply pl-1; }
+    .tree-main { @apply flex-wrap gap-x-2 gap-y-0; }
+    .tree-preview { @apply basis-full; }
+    .tree-entry::before { @apply -left-1 w-1; }
+  }
+}

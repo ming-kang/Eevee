@@ -337,17 +337,10 @@ export const Markdown = memo(function Markdown({
     (event: MouseEvent<HTMLDivElement>) => {
       if (event.target instanceof Element) {
         const link = event.target.closest<HTMLButtonElement>(
-          "button[data-ticket-link], button[data-message-link], button[data-note-link]",
+          "button[data-ticket-link], button[data-message-link]",
         );
         const selection =
-          link &&
-          parseEeveeRef(
-            link.dataset.noteLink ?? link.dataset.messageLink ?? link.dataset.ticketLink ?? "",
-          );
-        if (selection?.kind === "note" && rich) {
-          rich.openNoteRef(selection);
-          return;
-        }
+          link && parseEeveeRef(link.dataset.messageLink ?? link.dataset.ticketLink ?? "");
         if (selection?.kind === "message" && rich) {
           rich.openMessageRef(selection);
           return;

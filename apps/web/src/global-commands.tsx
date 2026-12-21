@@ -1,5 +1,5 @@
-import type { NoteId, ProjectId, WorkspaceFile } from "@eevee/protocol";
-import { File, FileText, NotebookPen, Search } from "lucide-react";
+import type { ProjectId, WorkspaceFile } from "@eevee/protocol";
+import { File, FileText, Search } from "lucide-react";
 import {
   type KeyboardEvent,
   useCallback,
@@ -10,12 +10,7 @@ import {
   useState,
 } from "react";
 import { api, useQuery } from "./api.ts";
-import {
-  filterCommands,
-  filterQuickOpen,
-  type QuickOpenCandidate,
-  type QuickOpenNote,
-} from "./command-palette.ts";
+import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { type Command, shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
@@ -135,13 +130,11 @@ export function QuickOpen({
   projectId,
   openFiles = [],
   openFile,
-  openNote,
   close,
 }: {
   projectId: ProjectId;
   openFiles?: readonly WorkspaceFile[];
   openFile: (file: WorkspaceFile) => void;
-  openNote: (id: NoteId) => void;
   close: () => void;
 }) {
   const { t } = useI18n();
@@ -182,16 +175,9 @@ export function QuickOpen({
     cacheKey: `quick-open:${projectId}:${settledQuery}`,
     staleTimeMs: 10_000,
   });
-  const loadNotes = useCallback(
-    (signal: AbortSignal) => api.searchNotes(projectId, { query: settledQuery, signal }),
-    [projectId, settledQuery],
-  );
-  const searchNotes = settled && !!settledQuery;
-  const noteSearch = useQuery(loadNotes, 0, searchNotes);
   const files = settled ? fileSearch.data : undefined;
-  const matches = searchNotes ? noteSearch.data?.matches : undefined;
-  const error = settled && (fileSearch.error || (searchNotes && noteSearch.error));
-  const loading = !files || (searchNotes && !matches);
+  const error = settled && fileSearch.error;
+  const loading = !files;
 
   const items = useMemo(() => {
     const seen = new Set<string>();
@@ -201,7 +187,6 @@ export function QuickOpen({
       if (seen.has(id)) continue;
       seen.add(id);
       fileEntries.push({
-        kind: "file",
         id,
         name: file.name,
         path: file.label,
@@ -209,8 +194,8 @@ export function QuickOpen({
         file,
       });
     }
-    return filterQuickOpen(fileEntries, query, matches);
-  }, [files, openFiles, matches, query]);
+    return filterQuickOpen(fileEntries, query);
+  }, [files, openFiles, query]);
 
   const selected = items.length ? Math.min(index, items.length - 1) : -1;
 
@@ -221,11 +206,10 @@ export function QuickOpen({
     activeRow.current?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
-  function choose(item: QuickOpenFile | QuickOpenNote | undefined) {
+  function choose(item: QuickOpenFile | undefined) {
     if (!item) return;
     close();
-    if (item.kind === "note") openNote(item.id);
-    else openFile(item.file);
+    openFile(item.file);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
@@ -256,8 +240,8 @@ export function QuickOpen({
           aria-expanded="true"
           aria-controls={listId}
           aria-activedescendant={selected >= 0 ? `${listId}-${selected}` : undefined}
-          aria-label={t("Quick open file or note")}
-          placeholder={t("Search files and notes…")}
+          aria-label={t("Quick open file")}
+          placeholder={t("Search files…")}
           autoComplete="off"
           value={query}
           onChange={(event) => {
@@ -270,7 +254,7 @@ export function QuickOpen({
       <div className="palette-results" role="listbox" id={listId} aria-label={t("Quick open")}>
         {error && <p className="empty">{error}</p>}
         {!error && !items.length && (
-          <p className="empty">{loading ? t("Loading…") : t("No matching files or notes.")}</p>
+          <p className="empty">{loading ? t("Loading…") : t("No matching files.")}</p>
         )}
         {items.map((item, row) => (
           <button
@@ -285,20 +269,17 @@ export function QuickOpen({
             onMouseMove={() => setIndex(row)}
             onClick={() => choose(item)}
           >
-            {item.kind === "note" ? (
-              <NotebookPen aria-hidden="true" />
-            ) : previewKind(item.file.mimeType) === "download" ? (
+            {previewKind(item.file.mimeType) === "download" ? (
               <File aria-hidden="true" />
             ) : (
               <FileText aria-hidden="true" />
             )}
             <span className="truncate">{item.name}</span>
-            {item.kind === "file" && item.detail && (
+            {item.detail && (
               <span className="palette-path truncate" title={item.path}>
                 {item.detail}
               </span>
             )}
-            <span className="palette-badge">{item.kind === "note" ? t("Notes") : t("File")}</span>
           </button>
         ))}
       </div>
@@ -315,9 +296,9 @@ const shortcutGroups: ReadonlyArray<{
     title: "Navigate",
     rows: [
       ["Mod+Shift+P / Mod+K", "Open command palette"],
-      ["Mod+P", "Quick open file or note"],
+      ["Mod+P", "Quick open file"],
       ["Alt+1", "Open Router"],
-      ["Alt+3", "Open Notes"],
+      ["Alt+3", "Open history tree"],
       ["Mod+,", "Open settings"],
       ["Mod+Shift+,", "Open project settings"],
       ["?", "Keyboard shortcuts"],

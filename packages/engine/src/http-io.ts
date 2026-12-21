@@ -14,7 +14,6 @@ import {
   ListProjectTasksQuerySchema,
   ListTasksQuerySchema,
   ModelsQuerySchema,
-  NoteId,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
   type ProjectFileTreeQuery,
@@ -27,7 +26,6 @@ import {
   ReadTaskQuerySchema,
   type ResolveProjectFileQuery,
   ResolveProjectFileQuerySchema,
-  SearchNotesQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
   type TicketAcceptancesQuery,
@@ -39,6 +37,8 @@ import {
   TicketMentionsQuerySchema,
   type TicketResultsQuery,
   TicketResultsQuerySchema,
+  type TreeQuery,
+  TreeQuerySchema,
   WindowQuerySchema,
   WorkerId,
 } from "@eevee/protocol";
@@ -184,7 +184,7 @@ export async function readRevisionBody<S extends Schema>(
   const body = await read(req);
   const header = req.headers["if-match"]?.trim();
   if (header !== undefined && header !== "*" && isRecord(body)) {
-    const match = /^(?:W\/)?"r(0|[1-9][0-9]{0,15})"$/.exec(header);
+    const match = /^(?:W\/)?"r([1-9][0-9]{0,15})"$/.exec(header);
     const revision = Number(match?.[1]);
     if (!Number.isSafeInteger(revision))
       throw new EngineError(400, "invalid_request", 'If-Match must be an ETag like "r3"');
@@ -352,10 +352,7 @@ export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {
   });
 }
 
-export function validateQueryKeys(
-  url: URL,
-  fields: Readonly<Record<string, QueryCoercer>> = {},
-): void {
+export function validateQueryKeys(url: URL, fields: Readonly<Record<string, QueryCoercer>>): void {
   for (const key of url.searchParams.keys()) {
     if (!Object.hasOwn(fields, key) || url.searchParams.getAll(key).length > 1) {
       throw new EngineError(400, "invalid_query", `Unknown or duplicate query parameter ${key}`);
@@ -363,15 +360,18 @@ export function validateQueryKeys(
   }
 }
 
-export function parseNotesRoot(url: URL): string | null {
-  validateQueryKeys(url, { date: queryString });
-  return url.searchParams.get("date");
-}
-
-export function parseSearchNotesQuery(url: URL) {
-  const fields = { query: queryString, todo: queryString, cursor: queryInt };
+export function parseTreeQuery(url: URL): TreeQuery {
+  const fields = {
+    mode: queryString,
+    query: queryString,
+    date: queryString,
+    before: queryInt,
+    after: queryInt,
+    around: queryInt,
+    limit: queryInt,
+  };
   validateQueryKeys(url, fields);
-  return parseQueryWithSchema(url, SearchNotesQuerySchema, fields);
+  return parseQueryWithSchema(url, TreeQuerySchema, fields);
 }
 
 export function parseProjectHistoryQuery(url: URL): ProjectHistoryCursors {
@@ -442,7 +442,6 @@ type PathParams = {
   readonly projectId: ProjectId;
   readonly workspace: string;
   readonly filePath: string;
-  readonly noteId: NoteId;
   readonly ticketId: TicketId;
   readonly workerId: WorkerId;
   readonly questionId: QuestionId;
@@ -458,7 +457,6 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   projectId: (raw) => parseWithSchema(ProjectId.schema, raw, "projectId"),
   workspace: (raw) => raw,
   filePath: (raw) => raw,
-  noteId: (raw) => parseWithSchema(NoteId.schema, raw, "noteId"),
   ticketId: (raw) => parseWithSchema(TicketId.schema, raw, "ticketId"),
   workerId: (raw) => parseWithSchema(WorkerId.schema, raw, "workerId"),
   questionId: (raw) => parseWithSchema(QuestionId.schema, raw, "questionId"),

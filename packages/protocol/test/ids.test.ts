@@ -5,7 +5,6 @@ import {
   BackgroundTaskId,
   formatEeveeRef,
   MAX_SERIAL,
-  NoteId,
   ProjectId,
   parseEeveeRef,
   QuestionId,
@@ -51,7 +50,7 @@ test("project IDs require a canonical lowercase v4 UUID with the correct variant
 });
 
 test("serial codecs and wire schemas accept exactly one representation of each number", () => {
-  const types = [TicketId, QuestionId, NoteId, TodoId, WorkerId, BackgroundTaskId];
+  const types = [TicketId, QuestionId, TodoId, WorkerId, BackgroundTaskId];
   for (const id of types) {
     const validator = compile(id.schema);
     const prefix = id.from(1).slice(0, -1);
@@ -158,13 +157,4 @@ test("a mention must end on a complete Ticket ID", () => {
     [...ticketMentions(text)].map((m) => m.ticketId),
     ["t-17", "t-2"],
   );
-});
-
-test("note links address one canonical project-local note", () => {
-  const ref = { kind: "note", noteId: NoteId.from(27) } as const;
-  assert.equal(formatEeveeRef(ref), "eevee:n-27");
-  assert.deepEqual(parseEeveeRef("eevee:n-27"), ref);
-  for (const resource of ["n-0", "n-01", "n-1/2", "n-1x", "n-1?x", "n-1#L1", `${project}/n-1`])
-    assert.equal(parseEeveeRef(`eevee:${resource}`), undefined);
-  assert.throws(() => formatEeveeRef({ kind: "note", noteId: "n-0" as NoteId }), TypeError);
 });

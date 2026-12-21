@@ -1,16 +1,15 @@
 import {
   type EeveeMessageRef,
-  type EeveeNoteRef,
   formatEeveeRef,
-  type NoteId,
   type ProjectId,
   type ProjectState,
   type ProjectSummary,
   type QuestionId,
   type ResolveProjectFileQuery,
+  type TicketId,
   type WorkspaceFile,
 } from "@eevee/protocol";
-import { NotebookPen, PanelLeftOpen, PanelRightOpen } from "lucide-react";
+import { ListTree, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import {
   type CSSProperties,
   lazy,
@@ -73,11 +72,10 @@ import type { SettingsSection } from "./settings.tsx";
 import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { showToast } from "./toast.tsx";
-import type { CollectMessage } from "./transcript.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
-import { useTodayDate, WorkbenchSidebar } from "./workbench-sidebar.tsx";
+import { WorkbenchSidebar } from "./workbench-sidebar.tsx";
 
-const NotesView = lazy(() => import("./notes-view.tsx"));
+const HistoryTree = lazy(() => import("./history-tree.tsx"));
 const BoardDetail = lazy(() =>
   import("./board-detail.tsx").then((m) => ({ default: m.BoardDetail })),
 );
@@ -124,6 +122,10 @@ export function Workbench({
   appearance: Command[];
 }) {
   const { t } = useI18n();
+  const [tree, setTree] = useState<{ editEntryId?: number }>();
+  const openTree = useCallback(() => setTree({}), []);
+  const markMessage = useCallback((editEntryId: number) => setTree({ editEntryId }), []);
+  const closeTree = useCallback(() => setTree(undefined), []);
   const [messageFocus, setMessageFocus] = useState<MessageFocus | EeveeMessageRef>();
   const [questionFocus, setQuestionFocus] = useState<{ id: QuestionId }>();
   const [documents, setDocuments] = useState(() =>
@@ -142,15 +144,8 @@ export function Workbench({
     inspectorClosed: layout.inspectorClosed,
   }));
   const { update, go, latest, pending } = nav;
-  const { selection, expanded, surface, tab, fileFocus, notes: notesRequest } = nav.place;
+  const { selection, expanded, surface, tab, fileFocus } = nav.place;
   useReturnFocus(nav.scope);
-  const openNote = useCallback((id?: NoteId) => update({ notes: { id } }), [update]);
-  const openNoteRef = useCallback((ref: EeveeNoteRef) => openNote(ref.noteId), [openNote]);
-  const collect = useCallback<CollectMessage>(
-    (message) => update({ notes: { message } }),
-    [update],
-  );
-  const closeNotes = useCallback(() => update({ notes: null }), [update]);
   const clearFileFocus = useCallback(() => update({ fileFocus: undefined }), [update]);
   const panel = selection?.panel;
   const shell = useRef<HTMLElement>(null);
@@ -170,7 +165,6 @@ export function Workbench({
     questionStatus,
     isTicketDeleted,
   } = feed;
-  const todayDate = useTodayDate();
   const loaded = state !== undefined;
   useEffect(() => {
     if (!loaded) return;
@@ -275,7 +269,7 @@ export function Workbench({
 
   const showRouter = useCallback(() => {
     const place = latest();
-    const router = { expanded: false, surface: "center", notes: null } as const;
+    const router = { expanded: false, surface: "center" } as const;
     if (place.expanded || place.selection?.panel)
       go({ ...router, selection: undefined, fileFocus: undefined }, "reset");
     else update(router);
@@ -333,7 +327,6 @@ export function Workbench({
           !!place.selection &&
           tickets.some(({ id }) => id === place.selection?.id));
       const changes = {
-        notes: null,
         fileFocus: undefined,
         selection: next,
         expanded: !!next && wide,
@@ -454,13 +447,13 @@ export function Workbench({
           showRouter();
         } else if (event.code === "Digit3" && !removed) {
           event.preventDefault();
-          update({ notes: { capture: true } });
+          openTree();
         }
       }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [togglePane, showInspector, showRouter, visitDraft, removed, update]);
+  }, [togglePane, showInspector, showRouter, visitDraft, removed, openTree]);
 
   const openDocument = useCallback(
     (file: WorkspaceFile) => {
@@ -511,9 +504,6 @@ export function Workbench({
           case "unavailable":
             showToast("Quoted source is unavailable", quoteAnchorText(anchor));
             return;
-          case "note":
-            update({ notes: { id: target.id, excerpt: target.excerpt } });
-            return;
           case "router":
             openMessageRef(target.focus);
             return;
@@ -527,7 +517,6 @@ export function Workbench({
               return;
             }
             go({
-              notes: null,
               fileFocus: target.focus,
               expanded: false,
               selection: undefined,
@@ -544,7 +533,6 @@ export function Workbench({
       tickets,
       ensureTicket,
       pending,
-      update,
       go,
       openMessageRef,
       applyBoardSelection,
@@ -565,9 +553,9 @@ export function Workbench({
     {
       id: "quick-open",
       group: t("Navigate"),
-      label: t("Quick open file or note"),
+      label: t("Quick open file"),
       keys: "Mod+P",
-      keywords: "quick open file note go to",
+      keywords: "quick open file go to",
       run: () => setOverlay("quick-open"),
     },
     ...(
@@ -584,6 +572,14 @@ export function Workbench({
       keywords: key,
       run,
     })),
+    {
+      id: "history-tree",
+      group: t("Navigate"),
+      label: t("Open history tree"),
+      keys: "Alt+3",
+      keywords: "history tree mark bookmark 历史树 标记",
+      run: openTree,
+    },
     compactConversationCommand(t, () => {
       if (action.busy || removed) return;
       showRouter();
@@ -591,14 +587,6 @@ export function Workbench({
         await api.compactRouter(project.id);
       });
     }),
-    {
-      id: "notes",
-      group: t("Navigate"),
-      label: t("Notes"),
-      keywords: "open today notes 今日 笔记",
-      keys: "Alt+3",
-      run: () => openNote(),
-    },
     {
       id: "project",
       group: t("Create"),
@@ -737,7 +725,6 @@ export function Workbench({
       tickets: ticketIndex,
       openBoardRef,
       openMessageRef,
-      openNoteRef,
       openFileRef,
       resolveFile: resolveProjectFile,
     }),
@@ -747,7 +734,6 @@ export function Workbench({
       ticketIndex,
       openBoardRef,
       openMessageRef,
-      openNoteRef,
       openFileRef,
       resolveProjectFile,
     ],
@@ -770,14 +756,14 @@ export function Workbench({
               </button>
             ))}
             <button
-              className="icon"
               type="button"
-              aria-label={t("Open Notes")}
+              className="icon"
+              aria-label={t("Open history tree")}
               aria-haspopup="dialog"
               disabled={removed}
-              onClick={() => openNote()}
+              onClick={openTree}
             >
-              <NotebookPen />
+              <ListTree />
             </button>
           </nav>
           <main
@@ -809,8 +795,7 @@ export function Workbench({
               }
               routerCurrent={!routerHidden}
               showRouter={showRouter}
-              openNotes={() => openNote()}
-              removed={removed}
+              openTree={removed ? undefined : openTree}
               error={
                 action.error ||
                 (removed
@@ -842,7 +827,7 @@ export function Workbench({
                   messageFocus={messageFocus}
                   openQuestion={openQuestion}
                   quote={quote}
-                  collect={collect}
+                  markMessage={markMessage}
                   openQuoteAnchor={openQuoteAnchor}
                   hidden={routerHidden}
                   start={openNav}
@@ -943,18 +928,14 @@ export function Workbench({
             )}
           </main>
           {prompt}
-          {notesRequest !== undefined && !removed && (
+          {tree && !removed && (
             <Suspense fallback={null}>
-              <NotesView
+              <HistoryTree
                 projectId={project.id}
-                today={todayDate}
-                revision={state?.notesRevision ?? 0}
-                tickets={tickets}
-                request={notesRequest}
-                close={closeNotes}
-                openTicket={openBoardItem}
+                editEntryId={tree.editEntryId}
+                close={closeTree}
                 openMessage={openMessageRef}
-                quote={quote}
+                openTicket={(id: TicketId) => applyBoardSelection({ kind: "ticket", id })}
               />
             </Suspense>
           )}
@@ -969,7 +950,6 @@ export function Workbench({
                 projectId={project.id}
                 openFiles={openFiles}
                 openFile={openFile}
-                openNote={openNote}
                 close={() => setOverlay(undefined)}
               />
             </Suspense>

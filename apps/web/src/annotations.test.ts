@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { NoteId, TicketId, WorkerId } from "@eevee/protocol";
+import { TicketId, WorkerId } from "@eevee/protocol";
 import {
   appendAnnotation,
   draftMessage,
@@ -15,8 +15,7 @@ import {
   withRequestId,
   writeDraft,
 } from "./drafts.ts";
-import { type Annotation, parseQuoteAnchor, quoteAnchorLabel, splitAnnotations } from "./quote.ts";
-import { resolveSource } from "./source-resolver.ts";
+import { type Annotation, splitAnnotations } from "./quote.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const paper: Annotation = {
@@ -112,7 +111,7 @@ test("withdraw, cancel and reload keep the two drafts and their attachments sepa
 test("unrecognized or malformed quoted blocks remain readable as plain text", () => {
   for (const raw of [
     "<annotations>\n{}\n</annotations>",
-    '<annotations>\n{"source":{"kind":"note","id":"n-0"},"excerpt":"x"}\n</annotations>',
+    '<annotations>\n{"source":{"kind":"unknown","id":"x"},"excerpt":"x"}\n</annotations>',
     '<annotations>\n{"source":{"kind":"report","ticketId":"t-1","workerId":"t-1"},"excerpt":"x"}\n</annotations>',
     '<annotations>\n{"source":{"kind":"report","ticketId":"t-1","run":1},"excerpt":"x"}\n</annotations>',
     '<annotations>\n{"source":{"kind":"delivery","ticketId":"t-1","revision":23,"item":0},"excerpt":"x"}\n</annotations>',
@@ -121,25 +120,4 @@ test("unrecognized or malformed quoted blocks remain readable as plain text", ()
   ]) {
     assert.deepEqual(splitAnnotations(raw), { annotations: [], body: raw });
   }
-});
-
-test("note annotations retain the exact note and excerpt without file or board lookup", async () => {
-  const source = { kind: "note", id: NoteId.from(42) } as const;
-  const excerpt = "Line one\nLine two";
-  const draft = appendAnnotation(emptyDraft(), { source, excerpt });
-  assert.deepEqual(splitAnnotations(draftMessage(draft).text).annotations, [{ source, excerpt }]);
-  assert.equal(quoteAnchorLabel(source), "n-42");
-  assert.deepEqual(parseQuoteAnchor(`\`n-42\`\n${excerpt}`), { anchor: source, excerpt });
-  const unsupported = "`eevee:n-42/extra`\nnot a file";
-  assert.deepEqual(parseQuoteAnchor(unsupported), { excerpt: unsupported });
-  const unexpected = () => assert.fail("unexpected lookup");
-  assert.deepEqual(
-    await resolveSource(source, {
-      tickets: [],
-      resolveWorker: unexpected,
-      resolveFile: unexpected,
-      excerpt,
-    }),
-    { ...source, excerpt },
-  );
 });

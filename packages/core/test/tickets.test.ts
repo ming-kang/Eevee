@@ -18,6 +18,7 @@ import {
 import { localCalendarDate } from "../src/date-anchor.ts";
 import { DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { admitNotice, ticketReportNotice } from "../src/notice.ts";
+import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { formatEditedPaths, formatOpenTodos } from "../src/worker-report.ts";
@@ -544,12 +545,8 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
   }
 });
 
-test("Notes mention existing local Tickets without creating or starting them", async () => {
-  const fixture = await openTestProject({
-    prefix: "eevee-note-mention-",
-
-    config: { title: "Mention" },
-  });
+test("Linked questions update the timeline and project feed without starting or editing the Ticket", async () => {
+  const fixture = await openTestProject();
   const project = fixture.project;
   const seen: ProjectChange[] = [];
   let unsubscribe = () => {};
@@ -562,11 +559,11 @@ test("Notes mention existing local Tickets without creating or starting them", a
     unsubscribe = project.subscribeEvents({ change: (change) => seen.push(change) });
     const before = await project.snapshot(BACKGROUND_CONTEXT);
     const beforeEventCount = (await project.tickets.events(ticket.id)).events.length;
-    const ignored = "[ @t-1 ](eevee:p-12345678-1234-4234-8234-123456789abc/t-1) \n\n```\n@t-1\n```";
-    await project.notes.edit({ text: ignored });
-    const { id } = await project.notes.edit({ text: `Release @${ticket.id} @${ticket.id} @t-999` });
-    await project.notes.edit({ id, text: `Updated @${ticket.id}` });
-    const moved = await project.notes.edit({ id, in: "2026-12-16" });
+    const question = await project.questions.create({
+      ticketId: ticket.id,
+      items: [{ question: "Include drafts?" }],
+    });
+    await withdrawRouterQuestion(project.harness, question.id);
     await project.settled();
     const after = await project.snapshot(BACKGROUND_CONTEXT);
     await waitFor(
@@ -580,20 +577,15 @@ test("Notes mention existing local Tickets without creating or starting them", a
       expectedSeq = change.seq;
     }
     assert.equal(expectedSeq, after.seq);
-    assert.equal(after.notesRevision, moved.revision);
     assert.ok(changes.some((change) => change.timelines.includes(ticket.id)));
     assert.ok(changes.every((change) => change.tickets.length === 0));
     const folded = changes.reduce(applyProjectChange, before);
     assert.deepEqual(folded, after);
     const ticketEvents = (await project.tickets.events(ticket.id)).events.slice(beforeEventCount);
-    const types = ticketEvents.map((event) => event.type);
     assert.deepEqual(
-      ticketEvents.flatMap((event) => (event.type === "ticket.mentioned" ? [event.data] : [])),
-      [{ noteId: id }],
+      ticketEvents.map((event) => event.type),
+      ["question.created", "question.resolved"],
     );
-    for (const type of ["ticket.created", "ticket.status", "run.started"] as const) {
-      assert.ok(!types.includes(type), type);
-    }
     const unchanged = await project.tickets.get(ticket.id);
     assert.equal(unchanged.status, "draft");
     assert.deepEqual(unchanged.workers, []);

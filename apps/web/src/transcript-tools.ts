@@ -51,13 +51,6 @@ export function diffStats(source: string): { added: number; removed: number } {
 type ToolActionLabel = LocaleKey | { doing: LocaleKey; done: LocaleKey };
 
 const manageActions = {
-  notes: {
-    list: { doing: "Listing notes", done: "Listed notes" },
-    search: { doing: "Searching notes", done: "Searched notes" },
-    add: { doing: "Adding note", done: "Added note" },
-    edit: { doing: "Editing note", done: "Edited note" },
-    remove: { doing: "Removing note", done: "Removed note" },
-  },
   ticket: {
     list: { doing: "Listing tickets", done: "Listed tickets" },
     create: { doing: "Creating ticket", done: "Created ticket" },
@@ -86,6 +79,8 @@ const manageActions = {
     browse: { doing: "Browsing history", done: "Browsed history" },
     search: { doing: "Searching history", done: "Searched history" },
     read: { doing: "Reading history", done: "Read history" },
+    mark: { doing: "Marking message", done: "Marked message" },
+    unmark: { doing: "Removing message mark", done: "Removed message mark" },
   },
   tasks: {
     list: { doing: "Listing tasks", done: "Listed tasks" },
@@ -129,16 +124,6 @@ export function toolSummary(step: ToolStep): string {
       return join(text("pattern"), text("path"));
     case "ls":
       return join(text("path") ?? ".");
-    case "notes":
-      return join(
-        actionOperand("notes"),
-        text("id"),
-        text("in") && `in ${args.in}`,
-        args.after === "first" ? "first" : text("after") && `after ${args.after}`,
-        typeof args.depth === "number" ? `depth ${args.depth}` : undefined,
-        args.todo === "none" ? "clear todo" : text("todo"),
-        text("query") ?? text("text"),
-      );
     case "ticket":
       return join(
         actionOperand("ticket"),
@@ -212,7 +197,6 @@ const toolActions = {
   grep: { doing: "Searching file contents", done: "Searched file contents" },
   find: { doing: "Finding files", done: "Found files" },
   ls: { doing: "Listing directory", done: "Listed directory" },
-  notes: "Manage notes",
   ticket: "Manage tickets",
   worker: "Manage Workers",
   report: "Manage reports",

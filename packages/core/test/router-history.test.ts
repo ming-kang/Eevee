@@ -179,7 +179,7 @@ test("the six exchange types preserve attribution without tool noise, failed dis
   assert.equal(events[7]?.report?.status, "blocked");
 });
 
-test("Router read resolves note links without a history index or history tool", async (t) => {
+test("Router read reports unavailable message history when the index is disabled", async (t) => {
   let tools: string[] = [];
   const results: string[] = [];
   const fixture = await openTestProject({
@@ -198,24 +198,20 @@ test("Router read resolves note links without a history index or history tool", 
   });
   t.after(() => fixture.close());
   const { project } = fixture;
-  const { id } = await project.notes.edit({ text: "First\nOriginal line" });
-  for (const path of [`eevee:${id}`, "eevee:m-1"]) {
-    await project.router.send(path);
-    await project.root.waitForIdle(BACKGROUND_CONTEXT);
-  }
+  await project.router.send("eevee:m-1");
+  await project.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.ok(tools.includes("read") && !tools.includes("history"));
-  assert.equal(results[0], "Original line");
-  assert.match(results[1] ?? "", /History is unavailable/);
+  assert.match(results[0] ?? "", /History is unavailable/);
 });
 
 test("message reads are line-based and bounded, with character paging for an oversized line", () => {
   const path = "eevee:m-27";
-  const page = resourceLines("before\noriginal\nafter", { path, offset: 2, limit: 1 }, "message");
+  const page = resourceLines("before\noriginal\nafter", { path, offset: 2, limit: 1 });
   assert.equal(page.output[0]?.text, "original");
   assert.equal(page.structuredOutput, "original");
   assert.match(page.diagnostics[0]?.message ?? "", /offset=3/);
-  assert.throws(() => resourceLines("line", { path, offset: 2 }, "message"), /beyond end/);
-  const long = resourceLines("界".repeat(20_000), { path }, "message");
+  assert.throws(() => resourceLines("line", { path, offset: 2 }), /beyond end/);
+  const long = resourceLines("界".repeat(20_000), { path });
   assert.equal(long.structuredOutput, "界".repeat(Math.floor((50 * 1024) / 3)));
   assert.match(long.diagnostics[0]?.message ?? "", /history read/);
 });

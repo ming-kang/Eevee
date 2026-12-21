@@ -62,7 +62,7 @@ const stepsOf = (item?: TranscriptItem): ToolStep[] =>
 const u0 = u("Check the release", { timestamp: 1000 });
 const reply = a("Release is ready. Release notes follow.", { timestamp: 5500 });
 
-test("Notes targets only complete, single-message durable Router exchanges", () => {
+test("Durable message keys and text survive multiple messages per entry and a streaming tail", () => {
   const text = "  **answer**\n\n- detail\n";
   const thought = { type: "thinking", thinking: "private" };
   const rows = reduce(
@@ -70,26 +70,53 @@ test("Notes targets only complete, single-message durable Router exchanges", () 
       e(19, [u0], "pi.user"),
       e(37, [a([thought, { type: "text", text }], { stopReason: "stop" })], "pi.assistant"),
       e(42, [u0, u("second")], "pi.user"),
-      e(43, [u0], "eevee.notice"),
-      e(44, [u0], "synthetic"),
-      e(45, [a([thought])], "pi.assistant"),
-      e(46, [a("partial", { stopReason: "aborted" })], "pi.assistant"),
-      e(47, [a("failed", { stopReason: "error" })], "pi.assistant"),
-      e(48, [a([{ type: "text", text: "working" }, c("read", "read")])], "pi.assistant"),
     ],
     live({ partialText: "streaming" }),
   );
-  assert.ok(rows.some((row) => row.key === "42:1"));
-  assert.ok(rows.some((row) => row.key === "streaming"));
   assert.deepEqual(
     rows.flatMap((row) =>
-      "noteEntryId" in row && row.noteEntryId !== undefined
-        ? [{ key: row.key, entryId: row.noteEntryId, text: row.text }]
+      row.kind === "user" || (row.kind === "assistant" && !row.streaming)
+        ? [[row.key, row.text]]
         : [],
     ),
     [
-      { key: "19:0", entryId: 19, text: "Check the release" },
-      { key: "37:0", entryId: 37, text },
+      ["19:0", "Check the release"],
+      ["37:0", text],
+      ["42:0", "Check the release"],
+      ["42:1", "second"],
+    ],
+  );
+  assert.ok(rows.some((row) => row.key === "streaming"));
+});
+
+test("only settled, linkable exchanges carry an original entry ID for marking", () => {
+  const rows = reduce(
+    [
+      e(19, [u0], "pi.user"),
+      e(37, [a("Done", { stopReason: "stop" })], "pi.assistant"),
+      e(38, [u([{ type: "image", mimeType: "image/png", data: "AAAA" }])], "pi.user"),
+      e(42, [u0, u("second")], "pi.user"),
+      e(43, [u0], "eevee.notice"),
+      e(44, [u0], "synthetic"),
+      e(45, [a([{ type: "thinking", thinking: "private" }])], "pi.assistant"),
+      e(46, [a("partial", { stopReason: "aborted" })], "pi.assistant"),
+      e(47, [a("failed", { stopReason: "error" })], "pi.assistant"),
+      e(48, [a([{ type: "text", text: "working" }, c("read", "read")])], "pi.assistant"),
+      e(49, [a("failed", { errorMessage: "Offline" })], "pi.assistant"),
+      e(50, [a("synthetic")], "synthetic"),
+      e(51, [a("wrong role")], "pi.user"),
+      e(52, [a("failed", { isError: true })], "pi.assistant"),
+    ],
+    live({ partialText: "streaming" }),
+  );
+  assert.deepEqual(
+    rows.flatMap((row) =>
+      "markEntryId" in row && row.markEntryId !== undefined ? [[row.key, row.markEntryId]] : [],
+    ),
+    [
+      ["19:0", 19],
+      ["37:0", 37],
+      ["38:0", 38],
     ],
   );
 });
@@ -354,6 +381,27 @@ test("Router and Worker history share localized actions and a single work summar
   assert.equal(summarizeWork(steps, 3, "zh-CN"), "已查看历史记录");
 });
 
+test("history mark changes are distinct from history reads in tool headings and work summaries", () => {
+  const steps = ["mark", "unmark"].map(
+    (action): ToolStep => ({
+      key: action,
+      name: "history",
+      args: { action },
+      output: "",
+      status: "done",
+    }),
+  );
+  assert.deepEqual(
+    steps.map((step) => stepHeading(step).label),
+    ["Marked message", "Removed message mark"],
+  );
+  assert.deepEqual(
+    steps.map((step) => toolAction(step.name, { ...step, status: "running" }, "zh-CN")),
+    ["正在标记消息", "正在移除消息标记"],
+  );
+  assert.equal(summarizeWork(steps), "Marked message, removed message mark");
+});
+
 test("semantic tool summaries and progressive labels, representative per verb", () => {
   const cases = [
     ["write", { path: "a.md", content: "private body" }, "Created a.md", "a.md"],
@@ -365,7 +413,6 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ],
     ["find", { pattern: "*.ts", path: "src" }, "Found files", "*.ts · src"],
     ["ls", {}, "Listed directory", "."],
-    ["notes", { action: "search", query: "deploy" }, "Searched notes", "deploy"],
     ["tasks", { action: "kill", taskId: "task-1" }, "Killed task", "task-1"],
     [
       "mcp__docs__read_page",
@@ -390,12 +437,6 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     assert.equal(toolAction(name, { status: "running" }), doing);
     assert.equal(toolAction(name, { status: "done" }), done);
   }
-  assert.equal(
-    toolAction("notes", { args: { action: "edit" }, status: "running" }),
-    "Editing note",
-  );
-  assert.equal(toolAction("notes", { args: { action: "list" }, status: "done" }), "Listed notes");
-  assert.equal(toolAction("notes", { status: "running" }), "Manage notes");
   assert.equal(
     toolAction("read", { args: { path: "src/deep/file.ts" }, status: "running" }),
     "Reading file.ts",
@@ -462,21 +503,6 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
       "t-1 · w-1 · Edge result",
     ],
     ["ask_router", { question: "Which build?" }, "Asked Router", "Which build?"],
-    ["notes", { action: "list", in: "root", depth: 2 }, "Listed notes", "in root · depth 2"],
-    [
-      "notes",
-      { action: "add", in: "2026-03-01", after: "first", todo: "todo", text: "Plan release" },
-      "Added note",
-      "in 2026-03-01 · first · todo · Plan release",
-    ],
-    [
-      "notes",
-      { action: "edit", id: "n-1", in: "n-2", after: "n-3", text: "Ship\nrelease" },
-      "Edited note",
-      "n-1 · in n-2 · after n-3 · Ship release",
-    ],
-    ["notes", { action: "edit", id: "n-1", todo: "none" }, "Edited note", "n-1 · clear todo"],
-    ["notes", { action: "remove", id: "n-1" }, "Removed note", "n-1"],
     [
       "ask_user",
       {
@@ -514,8 +540,6 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
     ["report", { action: "reject" }, "Rejecting report"],
     ["report", { action: "describe" }, "Updating report description"],
     ["ask_router", {}, "Asking Router"],
-    ["notes", { action: "add" }, "Adding note"],
-    ["notes", { action: "remove" }, "Removing note"],
     ["ask_user", { kind: "question" }, "Asking you"],
   ] as const;
   for (const [name, args, label] of progressive) {
@@ -606,14 +630,14 @@ test("work summaries distinguish model operations and count distinct subjects", 
   assert.equal(
     summarizeWork(
       [
-        step("a", "notes", { action: "add", text: "One" }),
-        step("b", "notes", { action: "remove", id: "n-1" }),
+        step("a", "history", { action: "search", query: "review" }),
+        step("b", "tasks", { action: "list" }),
         step("c", "ask_router", { question: "Proceed?" }),
         step("d", "ask_user", { kind: "question", questions: [{ question: "Review this" }] }),
       ],
       4,
     ),
-    "Added note, removed note, asked Router, asked you",
+    "Checked history, checked tasks, asked Router, asked you",
   );
 });
 

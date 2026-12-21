@@ -1,6 +1,5 @@
 import {
   MAX_SERIAL,
-  type NoteId,
   type ResolveProjectFileQuery,
   type TicketId,
   type TicketSummary,
@@ -14,7 +13,6 @@ import type { MessageFocus, QuoteAnchor } from "./quote.ts";
 type SourceTarget =
   | { readonly kind: "board"; readonly selection: BoardSelection; readonly changed?: true }
   | { readonly kind: "router"; readonly focus: MessageFocus }
-  | { readonly kind: "note"; readonly id: NoteId; readonly excerpt?: string }
   | { readonly kind: "file"; readonly file: WorkspaceFile; readonly focus: FileFocus }
   | { readonly kind: "unavailable" };
 
@@ -51,8 +49,6 @@ export async function resolveSource(
     return { kind: "board", selection: { kind: "ticket", id, ...selection } };
   };
   switch (anchor.kind) {
-    case "note":
-      return { kind: "note", id: anchor.id, excerpt: context.excerpt };
     case "ticket": {
       const current = await findTicket(anchor.ticketId);
       if (!current) return { kind: "unavailable" };

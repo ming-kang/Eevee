@@ -4,6 +4,7 @@ import {
   type QuestionRow,
   streamingThought,
   type TranscriptItem,
+  toolAnchor,
   type Worked,
   type WorkedStep,
 } from "./transcript.ts";
@@ -116,10 +117,10 @@ export function questionRows(
     return { rows, seen: previous };
   const seen = new Set(previous);
   const result: TranscriptItem[] = [];
-  function add(item: RouterQuestion) {
+  function add(item: RouterQuestion, step?: WorkedStep) {
     if (seen.has(item.id)) return;
     seen.add(item.id);
-    result.push(row(item));
+    result.push(step ? { ...row(item), toolAnchor: toolAnchor(step) } : row(item));
   }
   for (const item of rows) {
     if (item.kind === "notice" && item.questionId) {
@@ -137,7 +138,7 @@ export function questionRows(
       const question = askedQuestion(step, questions);
       if (!question) continue;
       result.push(...workSlice(item, start, at));
-      add(question);
+      add(question, step);
       start = at + 1;
     }
     result.push(...workSlice(item, start, item.steps.length));

@@ -31,15 +31,9 @@ import type {
   BackgroundTaskId,
   CompactConversationResponse,
   DeleteRequest,
-  EditNoteRequest,
-  EditNoteResponse,
   ListProjectTasksQuery,
   ListTasksQuery,
-  NoteBacklinks,
-  NoteDates,
-  NoteId,
-  NoteOutline,
-  NoteResponse,
+  MarkRequest,
   ProjectHistoryCursors,
   ProjectHistoryPage,
   ProjectId,
@@ -49,8 +43,6 @@ import type {
   QuestionLocation,
   RestoreRouterInputsResponse,
   RouterQuestion,
-  SearchNotesQuery,
-  SearchNotesResponse,
   SendRouterMessageResponse,
   StopTicketRequest,
   Ticket,
@@ -63,16 +55,18 @@ import type {
   TicketResult,
   TicketResultsQuery,
   TicketResultsResponse,
+  TreePage,
+  TreeQuery,
   WorkerId,
 } from "@eevee/protocol";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { ProjectEventListener } from "./event-feed.ts";
 import { readTicketEvents } from "./events.ts";
+import { setMark } from "./history/marks.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
+import { readTree } from "./history/tree.ts";
 import type { McpToolSource } from "./mcp-source.ts";
-import { noteBacklinks } from "./note-backlinks.ts";
-import { editNote, getNote, noteDates, noteOutline, searchNotes } from "./notes.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
 import { readProjectHistory } from "./project-history.ts";
 import { ProjectRuntime } from "./project-runtime.ts";
@@ -129,6 +123,8 @@ export type OpenProjectDeps = {
 
 type ProjectRouterHandle = {
   readonly work: ProjectRuntime["work"];
+  tree(query?: TreeQuery, context?: Context): Promise<TreePage>;
+  mark(input: MarkRequest, context?: Context): Promise<void>;
   send(
     input: RouterInput,
     context?: Context,
@@ -159,15 +155,6 @@ type ProjectRouterHandle = {
     context?: Context,
     window?: ConversationWindow,
   ): Promise<Observation<ConversationView>>;
-};
-
-type ProjectNotesHandle = {
-  dates(context?: Context): Promise<NoteDates>;
-  outline(root: string | null, context?: Context): Promise<NoteOutline>;
-  get(id: NoteId, context?: Context): Promise<NoteResponse>;
-  edit(input: EditNoteRequest, context?: Context): Promise<EditNoteResponse>;
-  search(input: SearchNotesQuery, context?: Context): Promise<SearchNotesResponse>;
-  backlinks(id: NoteId, context?: Context): Promise<NoteBacklinks>;
 };
 
 type ProjectTicketsHandle = {
@@ -267,7 +254,6 @@ export type ProjectHandle = {
   readonly root: Conversation;
   readonly tasks: TaskManager;
   readonly router: ProjectRouterHandle;
-  readonly notes: ProjectNotesHandle;
   readonly tickets: ProjectTicketsHandle;
   readonly backgroundTasks: ProjectTasksHandle;
   readonly questions: ProjectQuestionsHandle;
@@ -311,8 +297,17 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     };
   }
 
+  function historyAccess() {
+    if (!runtime.historyIndex) throw new ProjectError("not_ready", "History is unavailable.");
+    return runtime.historyIndex;
+  }
+
   const router: ProjectRouterHandle = {
     work: runtime.work,
+    tree: async (query = {}, context = BACKGROUND_CONTEXT) =>
+      readTree(await historyAccess()(context), query),
+    mark: async (input, context = BACKGROUND_CONTEXT) =>
+      setMark(harness, historyAccess(), "user", input, context),
     send: (input, context = BACKGROUND_CONTEXT, options) =>
       runtime.sendRouterMessage(input, context, options),
     fileTarget: (entryId, ref, context = BACKGROUND_CONTEXT) =>
@@ -328,16 +323,6 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     watch: (context = BACKGROUND_CONTEXT, window) => root.watch(context, window),
     observe: (observer, context = BACKGROUND_CONTEXT, window) =>
       harness.observeConversation(root.id, observer, context, window),
-  };
-
-  const notes: ProjectNotesHandle = {
-    dates: (context = BACKGROUND_CONTEXT) => noteDates(harness, context),
-    outline: (root, context = BACKGROUND_CONTEXT) => noteOutline(harness, root, context),
-    get: (id, context = BACKGROUND_CONTEXT) => getNote(harness, id, context),
-    edit: (input, context = BACKGROUND_CONTEXT) => editNote(harness, input, context),
-    search: (input, context = BACKGROUND_CONTEXT) => searchNotes(harness, input, context),
-    backlinks: (id, context = BACKGROUND_CONTEXT) =>
-      noteBacklinks(harness, root, id, context, runtime.historyIndex),
   };
 
   const tickets: ProjectTicketsHandle = {
@@ -406,7 +391,6 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     root,
     tasks: runtime.tasks,
     router,
-    notes,
     tickets,
     backgroundTasks,
     questions,

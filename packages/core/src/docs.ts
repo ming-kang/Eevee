@@ -12,8 +12,6 @@ import {
 import {
   type InputMode,
   MAX_SERIAL,
-  type NoteId,
-  type NoteTodo,
   QuestionId,
   type QuestionItem,
   type RouterQuestion,
@@ -48,7 +46,6 @@ export const RouterDispatchEntry = defineEntry<{
 export type ProjectIndexState = {
   pendingQuestionIds: QuestionId[];
   lastQuestion: number;
-  lastNote: number;
   nextTicketQueueSeq?: number;
   routerInputDate?: string;
   lastRouterReplyAt?: number;
@@ -124,7 +121,7 @@ export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   kind: "eevee.project-index",
   version: 1,
   scope: "session",
-  initial: () => ({ pendingQuestionIds: [], lastQuestion: 0, lastNote: 0 }),
+  initial: () => ({ pendingQuestionIds: [], lastQuestion: 0 }),
   checkpointWhen: () => true,
 });
 
@@ -205,41 +202,6 @@ export const WorkerRunDoc = defineDoc<WorkerRunState>({
   history: "latest",
   fork: "initial",
   initial: () => ({ execution: { kind: "running" } }),
-  checkpointWhen: () => true,
-});
-
-export type NotesIndexState = {
-  revision: number;
-  children: Record<string, NoteId[]>;
-  removed: number;
-};
-
-export const NotesIndexDoc = defineDoc<NotesIndexState>({
-  kind: "eevee.notes-index",
-  version: 1,
-  scope: "session",
-  initial: () => ({ revision: 0, children: {}, removed: 0 }),
-  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
-});
-
-export function lastNoteSerial(
-  project: Readonly<ProjectIndexState>,
-  notes: Readonly<NotesIndexState>,
-) {
-  const last = lastSerialCounter(project.lastNote, "Note");
-  if (
-    last !== Object.values(notes.children).reduce((count, ids) => count + ids.length, notes.removed)
-  )
-    throw new ProjectError("invalid_action", "Note serial counter disagrees with allocations.");
-  return last;
-}
-
-export const NoteDoc = defineDocFamily<{ text: string; todo?: NoteTodo }, null>({
-  kind: "eevee.note",
-  version: 1,
-  scope: "session",
-  family: true,
-  initial: () => ({ text: "" }),
   checkpointWhen: () => true,
 });
 

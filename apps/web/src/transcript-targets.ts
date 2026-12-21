@@ -13,6 +13,7 @@ export function focusRowKey(items: readonly TranscriptItem[], key: string) {
   return items.find(
     (item) =>
       item.key === key ||
+      (item.kind === "question" && item.toolAnchor === key) ||
       (item.kind === "worked" &&
         key.startsWith("tool:") &&
         item.steps.some((step) => toolAnchor(step) === key)),

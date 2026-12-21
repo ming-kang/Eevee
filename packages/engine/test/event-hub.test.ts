@@ -20,7 +20,6 @@ function makeState(
       totalQuestions: 0,
       failedTickets: 0,
     },
-    notesRevision: 0,
     tickets: [],
     questions: [],
   };

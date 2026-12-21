@@ -111,16 +111,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     assert.match(description("history"), /read the original before relying/);
     assert.deepEqual(
       routerTools.map((tool) => tool.name),
-      [
-        "ticket",
-        "worker",
-        "report",
-        "notes",
-        "ask_user",
-        "withdraw_question",
-        "end_turn",
-        "history",
-      ],
+      ["ticket", "worker", "report", "ask_user", "withdraw_question", "end_turn", "history"],
     );
     assert.deepEqual(
       workerTools.map((tool) => tool.name),
@@ -155,6 +146,8 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       "browse",
       "search",
       "read",
+      "mark",
+      "unmark",
     ]);
     assert.deepEqual(actions(properties("history", workerTools).action), ["search", "read"]);
     const routerTicket = properties("ticket", routerTools);
@@ -214,9 +207,6 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       "reject",
       "describe",
     ]);
-    const notes = properties("notes", routerTools);
-    assert.deepEqual(actions(notes.action), ["list", "search", "add", "edit", "remove"]);
-    assert.ok(!("remove" in notes));
     const ask = properties("ask_user", routerTools);
     assert.deepEqual(Object.keys(ask), ["ticketId", "questions"]);
     assert.deepEqual(Object.keys(properties("withdraw_question", routerTools)), ["questionId"]);

@@ -14,7 +14,7 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
-import { annotationBlock, type NoteId, type ProjectId, TicketId } from "@eevee/protocol";
+import { type ProjectId, TicketId } from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
 import {
   createRouterWork,
@@ -218,8 +218,14 @@ test("retry excludes already indexed tool-turn messages without reassigning thei
       const project = await engine.openProject(id);
       await talk(project, "Consider this.");
       assert.match(oldLink, /^eevee:m-\d+$/);
+      const tools = () => client.getRouterTree(id, { mode: "all", query: "history" });
+      assert.equal((await tools()).rows.length, 1);
+      const all = (await client.getRouterTree(id, { mode: "all" })).rows;
+      assert.equal(all.length, 3);
+      assert.match(all[1]?.preview ?? "", /history.*Old reasoning in public/);
       await project.router.retry();
       await project.root.waitForIdle(context);
+      assert.equal((await tools()).rows.length, 0);
       await talk(project, "Old link");
       await talk(project, "Current");
       assert.match(results[0] ?? "", /No such Router message/);
@@ -253,7 +259,18 @@ test("recall sees settled events during a tool turn without overriding Router co
         const project = await engine.openProject(id);
         await talk(project, "My original request");
         assert.match(recalled, /My original request/);
+        const user = (await client.getRouterTree(id, { mode: "user" })).rows[0];
+        assert.ok(user);
+        await client.markRouterMessage(id, { entryId: user.entryId, text: "Only on the original" });
         assert.equal((await project.router.compact()).compacted, true);
+        assert.equal(
+          (await client.getRouterTree(id, { mode: "marked" })).rows[0]?.entryId,
+          user.entryId,
+        );
+        assert.equal(
+          (await client.getRouterTree(id, { mode: "all" })).rows[0]?.source,
+          "compaction",
+        );
         const view = await project.root.context(context);
         const head = view.head?.model?.[0];
         assert.ok(head);
@@ -261,7 +278,7 @@ test("recall sees settled events during a tool turn without overriding Router co
           messageText(head),
           /<opening>[\s\S]*My original request[\s\S]*Handoff from the Router\./,
         );
-        assert.doesNotMatch(messageText(head), /<history>|Current reply/);
+        assert.doesNotMatch(messageText(head), /<history>|Current reply|Only on the original/);
         assert.ok(
           view.messages.some(
             (message) =>
@@ -465,133 +482,4 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
     },
     { faux, responseFactory },
   );
-});
-
-test("Router Code Mode can create and list notes and read their lines without opening history", async () => {
-  const markdown = `# Router only\n${"中".repeat(350)}\n- [ ] Exact second item\nEnd of note`;
-  const results: string[] = [];
-  const responseFactory: FauxResponseFactory = (ctx) => {
-    const last = lastMessage(ctx);
-    if (last?.role === "toolResult") {
-      results.push(messageText(last));
-      return reply("Done.");
-    }
-    const request = last && messageText(last);
-    if (request?.startsWith("Read "))
-      return reply([fauxToolCall("read", { path: request.slice(5) })], { stopReason: "toolUse" });
-    const code = request?.startsWith("Line ")
-      ? `return await tools.read({path: ${JSON.stringify(request.slice(5))}, offset: 3, limit: 1});`
-      : `await tools.notes({action: "add", text: ${JSON.stringify(markdown)}}); return await tools.notes({action: "list"});`;
-    return reply([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
-  };
-  await withTestEngine(
-    async ({ engine, client, dir }) => {
-      const {
-        project: { id },
-      } = await client.createProject({ workspaces: [dir], tools: { router: { codemode: true } } });
-      const project = await engine.openProject(id);
-      await talk(project, "Create and list");
-      assert.match(results[0] ?? "", /Router only/);
-      assert.doesNotMatch(results[0] ?? "", /End of note/);
-      const { notes } = await client.getNotes(id, null);
-      assert.equal(notes.length, 1);
-      const uri = `eevee:${notes[0]?.id}`;
-      await talk(project, `Read ${uri}`);
-      assert.equal(results[1], markdown);
-      await talk(project, `Line ${uri}`);
-      assert.match(results[2] ?? "", /Exact second item/);
-      assert.doesNotMatch(results[2] ?? "", /Router only|中|End of note/);
-      assert.equal(existsSync(projectPaths(engine.layout, id).routerIndex), false);
-    },
-    { responseFactory },
-  );
-});
-
-test("Workers cannot read note URIs or invoke the Router notes tool", async () => {
-  let uri = "";
-  const results: { failed: boolean; text: string }[] = [];
-  let tools: string[] = [];
-  const responseFactory: FauxResponseFactory = (ctx) => {
-    if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
-    const last = lastMessage(ctx);
-    if (last?.role === "toolResult") {
-      results.push({ failed: last.isError, text: messageText(last) });
-      if (results.length === 1)
-        return reply([fauxToolCall("notes", { action: "list" })], { stopReason: "toolUse" });
-      return reply("Done.");
-    }
-    tools = getCurrentTools(ctx.messages).map((tool) => tool.name);
-    return reply([fauxToolCall("read", { path: uri })], { stopReason: "toolUse" });
-  };
-  await withTestEngine(
-    async ({ engine, client, dir }) => {
-      const { project } = await client.createProject({ workspaces: [dir] });
-      const note = await client.editNote(project.id, { text: "Unpublished research" });
-      uri = `eevee:${note.id}`;
-      const work = await createRouterWork(engine, project.id);
-      const ticket = await work.create({ title: "Access" });
-      await work.send(ticket.id, { kind: "start", title: "Inspect" }, uri);
-      await waitFor(() => results.length === 2, "Worker attempted a note read and list");
-      assert.ok(tools.includes("read") && !tools.includes("notes"));
-      for (const result of results) {
-        assert.equal(result.failed, true);
-        assert.doesNotMatch(result.text, /Unpublished research/);
-      }
-    },
-    { responseFactory },
-  );
-});
-
-test("indexed note backlinks retain user quotes but replace regenerated Markdown links across rebuilds", async () => {
-  await withTempDir(async (dir) => {
-    let id: ProjectId;
-    let noteId: NoteId;
-    let path = "";
-    let attempt = 0;
-    const responseFactory: FauxResponseFactory = () =>
-      reply(
-        ++attempt === 1
-          ? `Obsolete [reference](eevee:${noteId})`
-          : `Replacement [reference](eevee:${noteId})`,
-      );
-    const options = { dir, faux: fauxProvider({ models: [{ id: MODEL_ID }] }), responseFactory };
-    const current = await withTestEngine(async ({ engine, client }) => {
-      id = (await client.createProject({ workspaces: [dir] })).project.id;
-      const project = await engine.openProject(id);
-      path = projectPaths(engine.layout, id).routerIndex;
-      noteId = (await client.editNote(id, { text: "Original passage" })).id;
-      const quote = annotationBlock([
-        {
-          source: { kind: "note", id: noteId },
-          excerpt: "Original passage",
-          feedback: "Explain this passage",
-        },
-      ]);
-      await talk(project, `${quote}\n\nPlease clarify.`);
-      const links = async () => (await client.getNoteBacklinks(id, noteId)).messages;
-      const first = await links();
-      assert.ok(existsSync(path));
-      assert.deepEqual(
-        first.map((item) => [item.source, item.preview]),
-        [
-          ["assistant", `Obsolete [reference](eevee:${noteId})`],
-          ["user", "Explain this passage"],
-        ],
-      );
-      await project.router.retry();
-      await project.root.waitForIdle(context);
-      const next = await links();
-      assert.equal(next.length, 2);
-      assert.deepEqual(next[1], first[1]);
-      assert.equal(next[0]?.source, "assistant");
-      assert.match(next[0]?.preview ?? "", /^Replacement/);
-      assert.notEqual(next[0]?.entryId, first[0]?.entryId);
-      return next;
-    }, options);
-    await rm(path);
-    await withTestEngine(async ({ client }) => {
-      assert.deepEqual((await client.getNoteBacklinks(id, noteId)).messages, current);
-      assert.ok(existsSync(path));
-    }, options);
-  });
 });

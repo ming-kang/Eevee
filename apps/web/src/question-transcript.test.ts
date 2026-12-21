@@ -14,7 +14,7 @@ import {
   silenceBackgroundCoordination,
   splitLiveTranscript,
 } from "./transcript.ts";
-import { buildQuotedTargets, findMatches } from "./transcript-targets.ts";
+import { buildQuotedTargets, findMatches, focusRowKey } from "./transcript-targets.ts";
 
 const question: RouterQuestion = {
   id: QuestionId.from(1),
@@ -90,6 +90,7 @@ test("a successful ask stays with its message, using current question state rath
   assert.ok(row?.kind === "question");
   assert.equal(row.item, answered);
   assert.equal(row.key, pending.rows[1]?.key);
+  assert.equal(focusRowKey(resolved.rows, "tool:1:0:q"), row.key);
   assert.equal(findMatches(resolved.rows, "Keep docs?").length, 1);
   assert.equal(raw[1]?.kind, "worked");
 });

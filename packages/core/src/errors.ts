@@ -1,7 +1,6 @@
 export type ProjectErrorCode =
   | "not_ready"
   | "invalid_action"
-  | "note_not_found"
   | "ticket_not_found"
   | "ticket_busy"
   | "not_ticket_worker"

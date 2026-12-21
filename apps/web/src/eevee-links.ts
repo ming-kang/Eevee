@@ -1,6 +1,5 @@
 import {
   type EeveeMessageRef,
-  type EeveeNoteRef,
   type EeveeWorkerRef,
   type EeveeFileRef as FileRef,
   type ProjectId,
@@ -25,7 +24,7 @@ export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
 export type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
 
 export type BoardRef = EeveeTicketRef | EeveeWorkerRef;
-export type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef | EeveeNoteRef;
+export type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef;
 
 export function resolveRouterFocus(
   focus: MessageFocus | EeveeMessageRef | undefined,
@@ -280,7 +279,7 @@ function classifyStandaloneParagraph(
       counts.set(child.href, seen + 1);
       const key = `${child.href}#${seen}`;
       const ref = parseEeveeRef(child.href, routerEntryId);
-      if (ref?.kind === "message" || ref?.kind === "note") return undefined;
+      if (ref?.kind === "message") return undefined;
       const label = plainText(child.text) || child.text.trim();
       if (ref) {
         items.push({ key, kind: "eevee", href: child.href, label: label || child.href, ref });

@@ -10,12 +10,12 @@ import {
   CreateProjectRequestSchema,
   CreateProviderRequestSchema,
   DeleteRequestSchema,
-  EditNoteRequestSchema,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
   ImportProviderModelsRequestSchema,
   LoginInputRequestSchema,
   MAX_PREVIEW_BYTES,
+  MarkRequestSchema,
   type McpStateResponse,
   ModelProfilesDocumentSchema,
   PatchMcpServerRequestSchema,
@@ -56,18 +56,17 @@ import {
   parseListProjectTasksQuery,
   parseListTasksQuery,
   parseModelsQuery,
-  parseNotesRoot,
   parseProjectFilesQuery,
   parseProjectFileTreeQuery,
   parseProjectHistoryQuery,
   parseReadTaskQuery,
   parseResolveProjectFileQuery,
-  parseSearchNotesQuery,
   parseStreamTaskQuery,
   parseTicketAcceptancesQuery,
   parseTicketEventsQuery,
   parseTicketMentionsQuery,
   parseTicketResultsQuery,
+  parseTreeQuery,
   parseWindowParams,
   prefixedRoutes,
   type Route,
@@ -650,6 +649,14 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         sendJson(res, 202, await projects.compactRouter(params.projectId, input));
       }),
     ),
+    route("GET", "/projects/:projectId/router/tree", async ({ res, url, params }) => {
+      sendJson(res, 200, await projects.getRouterTree(params.projectId, parseTreeQuery(url)));
+    }),
+    route("PATCH", "/projects/:projectId/router/mark", async ({ req, res, url, params }) => {
+      validateQueryKeys(url, {});
+      const input = await readBody(req, MarkRequestSchema, "MarkRequest");
+      sendJson(res, 200, await projects.markRouterMessage(params.projectId, input));
+    }),
     route("GET", "/projects/:projectId/router/entries", async ({ res, url, params }) => {
       const query = parseEntriesQuery(url);
       sendJson(res, 200, await projects.listRouterEntries(params.projectId, query));
@@ -657,38 +664,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("GET", "/projects/:projectId/router/stream", async ({ req, res, url, params }) => {
       const window = parseWindowParams(url, req);
       await streams.handleRouterStream(req, res, params.projectId, window);
-    }),
-  ];
-
-  const notes = prefixedRoutes("/projects/:projectId/notes");
-  const noteRoutes: readonly Route[] = [
-    notes("GET", "/dates", async ({ res, url, params }) => {
-      validateQueryKeys(url);
-      const result = await projects.listNoteDates(params.projectId);
-      sendJson(res, 200, result, revisionHeaders(result.revision));
-    }),
-    notes("GET", "", async ({ res, url, params }) => {
-      const result = await projects.getNotes(params.projectId, parseNotesRoot(url));
-      sendJson(res, 200, result, revisionHeaders(result.revision));
-    }),
-    notes("GET", "/search", async ({ res, url, params }) => {
-      const result = await projects.searchNotes(params.projectId, parseSearchNotesQuery(url));
-      sendJson(res, 200, result, revisionHeaders(result.revision));
-    }),
-    notes("GET", "/:noteId", async ({ res, url, params }) => {
-      validateQueryKeys(url);
-      const result = await projects.getNote(params.projectId, params.noteId);
-      sendJson(res, 200, result, revisionHeaders(result.revision));
-    }),
-    notes("GET", "/:noteId/backlinks", async ({ res, url, params }) => {
-      validateQueryKeys(url);
-      sendJson(res, 200, await projects.getNoteBacklinks(params.projectId, params.noteId));
-    }),
-    notes("PATCH", "", async ({ req, res, url, params }) => {
-      validateQueryKeys(url);
-      const input = await readRevisionBody(req, EditNoteRequestSchema, "EditNoteRequest");
-      const result = await projects.editNote(params.projectId, input);
-      sendJson(res, 200, result, revisionHeaders(result.revision));
     }),
   ];
 
@@ -859,7 +834,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ...settingsRoutes,
     ...projectRoutes,
     ...routerRoutes,
-    ...noteRoutes,
     ...ticketRoutes,
     ...workerRoutes,
     ...questionRoutes,

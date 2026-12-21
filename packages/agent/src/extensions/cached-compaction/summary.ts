@@ -135,7 +135,7 @@ function addFileOp(fileOps: FileOperations, toolName: string, path: unknown): vo
   switch (toolName) {
     case "read": {
       const ref = parseEeveeRef(path);
-      if (ref?.kind !== "message" && ref?.kind !== "note") fileOps.read.add(path);
+      if (ref?.kind !== "message") fileOps.read.add(path);
       break;
     }
     case "write":

@@ -22,7 +22,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Find messages from the conversation header and use the composer toolbar to reference files or Tickets and open slash commands. The Board shows open Ticket counts, to-do progress and actions separately from summaries, and search now matches pending questions.
 - Talk to the Router throughout a project. It creates and revises Tickets, assigns work, reviews reports and delivers results in the conversation. Internal coordination stays out of the chat, and the conversation loads earlier history until your latest visible messages appear. Expand the work summary on your own turns to see tool calls.
 - Router messages render workspace files, line ranges, Git diffs, workspace images, Tickets, deliveries, reports and preview links as native cards and inline chips. Historical file and image links stay tied to the workspace they resolved to at reply time across workspace reordering or removal.
-- Quote passages from documents, diffs, Notes, Tickets, reports and conversation history. Add feedback without leaving the page, then edit and send the annotations together from the project’s Router draft.
+- Quote passages from documents, diffs, Tickets, reports and conversation history. Add feedback without leaving the page, then edit and send the annotations together from the project’s Router draft.
 - Answer questions where the Router asked them. Choose an option, write your own answer or come back later. Pending questions link back to the same place, with your choices and current step saved. Withdrawn questions are not recorded as decisions.
 - The Board groups ongoing, recent and earlier work with search and each Ticket’s related conversations. See which Workers are queued, executing or waiting for the Router, inspect individual runs, and stop a Worker, an entire Ticket or a background service.
 - Each Worker takes one assignment. Several Workers can contribute to the same Ticket. The Router reviews each report separately and accepts the whole Ticket against approved evidence. Reopening requires new evidence before the next acceptance.
@@ -36,9 +36,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** `ask_user` takes structured questions and an optional Ticket reference. Answer with `POST /projects/:projectId/questions/:questionId/answer`. The Router can withdraw obsolete questions with `withdraw_question`.
 - Resolve a file reference exactly with `GET /projects/:projectId/files/resolve`. Annotations, deliveries and report file links open that file or report it as unavailable, never a file with a similar name.
 - Filter project tasks by `ticketId` to list one Ticket’s work, including services still running after a Worker reported.
-- **Breaking:** The `notes` tool and `/projects/:projectId/notes` API replace Today. Use `read` with `eevee:n-81` for a single note. Project updates carry `notesRevision` instead of daily pages. Existing Today data is not migrated.
-- Press `Alt+3` to write in Today, or open All notes for undated notes and other days. Move a note and its children without breaking their links. Pasting Markdown lists or code keeps them in a single note.
-- Discuss a note or its subtree from the outline. Open it later to revisit linked notes and discussions. Save a Router message as a link or an independent copy.
+- **Breaking:** Today and its tools and API have been removed. Existing pages are not migrated.
+- Press `Alt+3` to browse the history tree. Search messages and marks, filter by date, switch between dialogue, your messages, marked messages and all activity, and jump to the original without changing the Router’s work.
+- You and the Router can each mark the same message, optionally adding an explanation and links to related messages. The Router uses `history` to find or change its marks. Reading a message still returns the original.
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
 - With a 400K working context, Workers start background compaction at about 380K. They keep the latest message boundary and everything added while summarizing, without a separate retention setting.
 - Workers see the same history and outdated requirement warnings in their opening report index, full Ticket and report list.
@@ -58,7 +58,6 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - A Worker sign-in issue no longer blocks Router messages. The Engine rejects images before queuing them for a text-only Router model.
 - Reopened projects can go idle and release resources even if a connection to the old session is still open.
 - Stopping a Ticket now honors `If-Match`. Revision conflicts return the same Ticket as a normal read, without internal storage fields.
-- The initial Notes revision works for the first edit, and the client preserves conflict details when the current revision is zero.
 - Stopping a background task while its log closes no longer overwrites the command’s result with “cancelled”. Queued tasks also preserve errors thrown during launch.
 - Waiting for a project’s MCP server to connect no longer blocks saving another project or exporting settings.
 - Open projects now update Router and active Worker context budgets when a model definition changes, including catalog refreshes that keep the same model ID. The context meter respects per-model overrides that turn off automatic compaction.

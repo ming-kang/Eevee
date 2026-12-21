@@ -1,4 +1,4 @@
-import { BookOpen, FileText, Quote as QuoteIcon } from "lucide-react";
+import { FileText, Quote as QuoteIcon } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { composedSelectionRange } from "./document-quote.ts";
@@ -105,10 +105,9 @@ export function QuoteAnchorLabel({
 }) {
   const { t } = useI18n();
   const label = quoteAnchorLabel(anchor);
-  const Icon = anchor.kind === "note" ? BookOpen : FileText;
   const content = (
     <>
-      <Icon aria-hidden="true" />
+      <FileText aria-hidden="true" />
       <span>{label}</span>
     </>
   );

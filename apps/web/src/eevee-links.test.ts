@@ -394,23 +394,19 @@ test("retainWorkspaceImages prevents loading flicker across streaming settle and
   assert.equal(keptFresh.get(fig), freshFig);
 });
 
-test("Note links stay project-local jumps and never resolve as files", () => {
-  const href = "eevee:n-27";
-  const source = `[Research](${href})`;
-  assert.deepEqual(parseEeveeRef(href, 19), { kind: "note", noteId: "n-27" });
-  assert.equal(extractRichBlocks(source)[0]?.kind, "markdown");
-  assert.match(renderMarkdown(source), /data-note-link="eevee:n-27">Research/);
+test("Invalid links stay inert and non-file images never resolve as files", () => {
+  const href = "eevee:m-27";
   for (const invalid of [
-    "eevee:n-0",
-    "eevee:n-01",
+    "eevee:m-0",
+    "eevee:m-01",
     `${href}/extra`,
-    `eevee:${projectA}/n-27`,
+    `eevee:${projectA}/m-27`,
     "eevee:unknown",
   ]) {
     assert.equal(parseEeveeRef(invalid), undefined);
     assert.doesNotMatch(renderMarkdown(`[invalid](${invalid})`), /<button|<a /);
   }
-  const images = `![note](${href}) ![unsupported](eevee:unknown)`;
+  const images = `![message](${href}) ![unsupported](eevee:unknown)`;
   const unexpected = () => assert.fail("unexpected image resolution");
   assert.equal(extractRichBlocks(images, unexpected)[0]?.kind, "markdown");
   assert.doesNotMatch(renderMarkdown(images, "en", unexpected), /<img/);

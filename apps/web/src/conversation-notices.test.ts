@@ -45,14 +45,6 @@ test("summarizeWork groups by activity counting distinct files, and distinguishe
     "Created 1 ticket, accepted 1 ticket, messaged 1 Worker",
   );
   assert.equal(
-    summarizeWork([
-      step("t1", "notes", { action: "list" }),
-      step("t2", "notes", { action: "search", query: "plan" }),
-      step("t3", "notes", { action: "edit", id: "n-1", text: "Plan" }),
-    ]),
-    "Checked notes, updated notes",
-  );
-  assert.equal(
     failedSteps([step("a", "bash", {}, "failed"), { kind: "thought", key: "t", text: "Retry" }]),
     1,
   );

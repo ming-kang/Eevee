@@ -87,7 +87,6 @@ const base: ProjectState = {
     totalQuestions: 0,
     failedTickets: 0,
   },
-  notesRevision: 0,
   tickets: [baseTicket],
   questions: [],
 };
@@ -190,11 +189,6 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
   });
 });
 
-test("ticket mention events identify the note without a date", () => {
-  const mention = event(1, { type: "ticket.mentioned", ticketId: TICKET, data: { noteId: "n-7" } });
-  assert.equal(describeEvent(mention, en), "Mentioned in note n-7");
-});
-
 test("ticket mentions refresh on Router summary updates and snapshots only on the newest page", () => {
   for (const signal of [
     { type: "change", change: emptyChange(4, 5, { router: { activity: "running" } }) },
@@ -215,9 +209,6 @@ test("non-Router project changes do not invalidate ticket mentions", () => {
     emptyChange(4, 5, { removedTicketIds: [TICKET] }),
     emptyChange(4, 5, { timelines: [TICKET], results: [TICKET] }),
     emptyChange(4, 5, { routerTasks: true }),
-    emptyChange(4, 5, {
-      notesRevision: 2,
-    }),
   ]) {
     assert.equal(ticketMentionsStale({ type: "change", change }), false);
   }
@@ -776,7 +767,6 @@ test("project history merging never overwrites live patches, never resurrects de
   const initialSnapshot: ProjectState = {
     ...base,
     seq: 10,
-    notesRevision: 3,
     history: { tickets: 200, questions: 300 },
   };
   let model = foldProjectHistoryFrame(EMPTY_PROJECT_HISTORY_STATE, {
@@ -791,7 +781,6 @@ test("project history merging never overwrites live patches, never resurrects de
     change: emptyChange(10, 11, {
       tickets: [{ ...baseTicket, title: "Live updated login", revision: 5 }],
       removedTicketIds: [deletedId],
-      notesRevision: 4,
     }),
   }).current;
 
@@ -833,7 +822,6 @@ test("project history merging never overwrites live patches, never resurrects de
   model = mergeProjectHistoryPage(model, { tickets: 150 }, stalledPage);
   assert.equal(model.state?.history?.tickets, undefined);
   assert.equal(model.state?.history?.questions, 300);
-  assert.equal(model.state?.notesRevision, 4);
 
   assert.equal(mergeFetchedTicket(model, deletedTicket), model);
 

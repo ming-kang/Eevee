@@ -250,8 +250,6 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       return t("Router finished");
     case "router.notified":
       return t("Router notified");
-    case "ticket.mentioned":
-      return t("Mentioned in note {id}", { id: event.data.noteId });
   }
 }
 

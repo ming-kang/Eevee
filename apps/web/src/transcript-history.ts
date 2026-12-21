@@ -1,6 +1,11 @@
 import type { EntryRecordPayload, ListEntriesResponse } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
-import { type HistoryGap, reduceSettledTranscript, type TranscriptItem } from "./transcript.ts";
+import {
+  type HistoryGap,
+  reduceSettledTranscript,
+  retriedEntries,
+  type TranscriptItem,
+} from "./transcript.ts";
 
 const PAGE = 60;
 const CONTEXT = PAGE / 2;
@@ -99,18 +104,19 @@ export async function readGap(read: ReadEntries, gap: HistoryGap, signal: AbortS
 }
 
 export function reduceWindows(windows: readonly HistoryWindow[]) {
+  const retried = retriedEntries(windows);
   const past: TranscriptItem[] = [];
   for (let i = 0; i < windows.length - 1; i++) {
     const page = windows[i];
     const before = windows[i + 1]?.before;
     if (!page || !before) continue;
     const after = last(page);
-    past.push(...reduceSettledTranscript(page.entries).finalItems, {
+    past.push(...reduceSettledTranscript(page.entries, retried).finalItems, {
       kind: "gap",
       key: `gap:${after}:${before}`,
       after,
       before,
     });
   }
-  return { past, current: reduceSettledTranscript(windows.at(-1)?.entries ?? []) };
+  return { past, current: reduceSettledTranscript(windows.at(-1)?.entries ?? [], retried) };
 }

@@ -1,4 +1,12 @@
-import { formatEeveeRef, type TicketReportNoticeData, type WorkerId } from "@eevee/protocol";
+import {
+  type Actor,
+  formatEeveeRef,
+  type HistoryMark,
+  type MarkRequest,
+  type TicketReportNoticeData,
+  type TreeQuery,
+  type WorkerId,
+} from "@eevee/protocol";
 import { localCalendarDate } from "../date-anchor.ts";
 
 export const ROUTER_HISTORY_SOURCES = [
@@ -24,7 +32,32 @@ export type RouterHistoryEvent = {
   report?: Pick<TicketReportNoticeData, "status" | "workerId" | "answerEntryId">;
 };
 
+export type HistoryHit = RouterHistoryEvent & { marks?: HistoryMark[] };
+
+export type HistoryActivity = {
+  entryId: number;
+  at: number;
+  source: "tool" | "task" | "compaction";
+  text: string;
+  toolCallId?: string;
+};
+
+export type HistoryUpdate = {
+  marks: (MarkRequest & { author: Actor })[];
+  activity: HistoryActivity[];
+  hidden: number[];
+  reset: boolean;
+};
+
+export type TreeSlice = Pick<TreeQuery, "mode" | "query" | "before" | "after"> & {
+  from?: number;
+  until?: number;
+  limit: number;
+};
+export type TreeEntry = (RouterHistoryEvent | HistoryActivity) & { marks?: HistoryMark[] };
+
 export type RouterHistoryFilter = {
+  marked?: boolean;
   source?: RouterHistorySource;
   ticketId?: string;
   from?: number;
@@ -48,11 +81,17 @@ export type RouterHistoryPeriod = {
 
 export interface RouterHistoryIndex {
   position(): { through: number; count: number };
-  replaceTail(start: number, events: readonly RouterHistoryEvent[], through: number): void;
+  replaceTail(
+    start: number,
+    events: readonly RouterHistoryEvent[],
+    through: number,
+    update?: HistoryUpdate,
+  ): void;
   countBefore(entryId: number): number;
   read(start: number, end: number): RouterHistoryEvent[];
   calendar(unit: "year" | "month" | "day", filter: RouterHistoryFilter): RouterHistoryPeriod[];
-  search(query: RouterHistoryQuery): RouterHistoryEvent[];
+  search(query: RouterHistoryQuery): HistoryHit[];
+  tree(query: TreeSlice): TreeEntry[];
   close(): void;
 }
 

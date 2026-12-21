@@ -1,3 +1,4 @@
+import { ProjectError } from "../errors.ts";
 import { searchPreview } from "./excerpt.ts";
 import {
   eventDay,
@@ -9,7 +10,7 @@ import {
 function midnight(day: string): Date {
   const date = new Date(`${day}T00:00:00`);
   if (!Number.isFinite(date.getTime()) || eventDay(date.getTime()) !== day)
-    throw new Error("Use a valid calendar date in YYYY-MM-DD format.");
+    throw new ProjectError("invalid_message", "Use a valid calendar date in YYYY-MM-DD format.");
   return date;
 }
 
@@ -21,12 +22,27 @@ export function dateRange(from?: string, to?: string): RouterHistoryFilter {
   return { from: start, until };
 }
 
+export function periodRange(date?: string): RouterHistoryFilter {
+  if (!date) return {};
+  if (date.length === 10) return dateRange(date, date);
+  const start = midnight(date.length === 4 ? `${date}-01-01` : `${date}-01`);
+  const from = start.getTime();
+  start.setMonth(start.getMonth() + (date.length === 4 ? 12 : 1));
+  return { from, until: start.setHours(0, 0, 0, 0) };
+}
+
 export function listExchanges(index: RouterHistoryIndex, query: RouterHistoryQuery): string {
   const rows = index.search({ ...query, limit: query.limit + 1 });
-  const page = rows.slice(0, query.limit);
-  const lines = page.map((event) => searchPreview(event, query.query));
-  const last = page.at(-1);
-  if (last && rows.length > page.length)
+  const lines: string[] = [];
+  let length = 0;
+  for (const event of rows.slice(0, query.limit)) {
+    const preview = searchPreview(event, query.query);
+    if (length + preview.length > 16_000 && lines.length) break;
+    lines.push(preview);
+    length += preview.length;
+  }
+  const last = rows[lines.length - 1];
+  if (last && rows.length > lines.length)
     lines.push(`[Continue with the same filters and cursor=${last.id}]`);
   return lines.join(query.query ? "\n\n" : "\n") || "No matching history.";
 }
@@ -42,13 +58,12 @@ export function browseHistory(
     return listExchanges(index, { ...query, ...dateRange(date, date), oldestFirst: true });
 
   const unit = date === undefined ? "year" : date.length === 4 ? "month" : "day";
-  const filter: RouterHistoryFilter = { source: query.source, ticketId: query.ticketId };
-  if (date) {
-    const start = midnight(date.length === 4 ? `${date}-01-01` : `${date}-01`);
-    filter.from = start.getTime();
-    start.setMonth(start.getMonth() + (date.length === 4 ? 12 : 1));
-    filter.until = start.setHours(0, 0, 0, 0);
-  }
+  const filter: RouterHistoryFilter = {
+    source: query.source,
+    ticketId: query.ticketId,
+    marked: query.marked,
+    ...periodRange(date),
+  };
   const periods = index.calendar(unit, filter);
   if (!periods.length) return "No matching history.";
   const lines = periods.map(({ date, total, users, reports, firstUser }) => {

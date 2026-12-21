@@ -1,5 +1,5 @@
 import { estimateTokens } from "@eevee/protocol";
-import { eventHeader, type RouterHistoryEvent } from "./records.ts";
+import { eventHeader, type HistoryHit, type RouterHistoryEvent } from "./records.ts";
 import { boundary, excerpt } from "./text.ts";
 
 function fit(text: string, budget: number, slice: (length: number) => string): string {
@@ -16,7 +16,9 @@ function fit(text: string, budget: number, slice: (length: number) => string): s
 
 function matchCenter(text: string, needle: string): number {
   const lower = text.toLowerCase();
-  const center = lower.indexOf(needle) + needle.length / 2;
+  const index = lower.indexOf(needle);
+  if (index < 0) return 0;
+  const center = index + needle.length / 2;
   if (lower.length === text.length) return center;
   // Lowercasing can expand a character, e.g. İ → i + combining dot.
   let offset = 0;
@@ -29,7 +31,26 @@ function matchCenter(text: string, needle: string): number {
   return original;
 }
 
-export function searchPreview(event: RouterHistoryEvent, query?: string): string {
+function around(text: string, center: number, length: number) {
+  const left = Math.max(0, Math.min(text.length - length, Math.floor(center - length / 2)));
+  return excerpt(text, left, left + length);
+}
+
+export function centeredExcerpt(text: string, query: string | undefined, length: number) {
+  return around(text, query ? matchCenter(text, query.toLowerCase()) : 0, length);
+}
+
+export function searchPreview(event: HistoryHit, query?: string) {
+  const preview = messagePreview(event, query);
+  if (!event.marks?.length) return preview;
+  const marks = event.marks.map(({ author, text, references }) => {
+    const links = references.map((id) => `eevee:m-${id}`).join(" ");
+    return [`[Mark by ${author}]`, text, links].filter(Boolean).join(" ");
+  });
+  return [preview, ...marks].join("\n");
+}
+
+function messagePreview(event: RouterHistoryEvent, query?: string): string {
   const header = eventHeader(event);
   const { text } = event;
   if (!query) {
@@ -38,9 +59,6 @@ export function searchPreview(event: RouterHistoryEvent, query?: string): string
     return `${header.trimEnd()} ${preview}${end < text.length ? "…" : ""}`;
   }
   const center = matchCenter(text, query.toLowerCase());
-  const preview = fit(text, 200 - estimateTokens(header), (n) => {
-    const left = Math.max(0, Math.min(text.length - n, Math.floor(center - n / 2)));
-    return excerpt(text, left, left + n);
-  });
+  const preview = fit(text, 200 - estimateTokens(header), (n) => around(text, center, n));
   return header + preview;
 }

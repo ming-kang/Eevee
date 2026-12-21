@@ -1,14 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, type Harness, type Storage } from "@earendil-works/pi-durable";
 import { ProjectId, QuestionId, TicketId } from "@eevee/protocol";
-import {
-  lastNoteSerial,
-  lastSerialCounter,
-  NotesIndexDoc,
-  ProjectIndexDoc,
-  RouterQuestionDoc,
-  TicketIndexDoc,
-} from "./docs.ts";
+import { lastSerialCounter, ProjectIndexDoc, RouterQuestionDoc, TicketIndexDoc } from "./docs.ts";
 
 const SESSION_VERSION = 1;
 
@@ -70,15 +63,12 @@ export async function verifyProjectSession(
       (await tx.doc(ProjectIdentityDoc)).projectId = projectId;
       await tx.doc(ProjectIndexDoc);
       await tx.doc(TicketIndexDoc);
-      await tx.doc(NotesIndexDoc);
     }, context);
   }
   checkOwner(await harness.snapshot(ProjectIdentityDoc, context), projectId);
   const project = await harness.snapshot(ProjectIndexDoc, context);
   const tickets = await harness.snapshot(TicketIndexDoc, context);
-  const notes = await harness.snapshot(NotesIndexDoc, context);
-  if (!project || !tickets || !notes) throw new Error("Missing project serial counters");
-  lastNoteSerial(project, notes);
+  if (!project || !tickets) throw new Error("Missing project serial counters");
   const lastTicket = lastSerialCounter(tickets.lastTicket, "Ticket");
   const newest = tickets.ids.at(-1);
   if (newest && TicketId.number(newest) > lastTicket)

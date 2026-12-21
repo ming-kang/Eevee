@@ -2,6 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { contentText, type UserMessage } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
+  CompactionEntry,
   type Conversation,
   type Cursor,
   type EntryId,
@@ -9,9 +10,16 @@ import {
   ResetEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
+import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/agent";
 import { parseFilePart, parseNoticeData } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND, RouterDispatchEntry } from "../docs.ts";
-import type { RouterHistoryEvent, RouterHistoryIndex } from "./records.ts";
+import { MarkEntry } from "./marks.ts";
+import type {
+  HistoryActivity,
+  HistoryUpdate,
+  RouterHistoryEvent,
+  RouterHistoryIndex,
+} from "./records.ts";
 
 type Exchange = Omit<RouterHistoryEvent, "id">;
 
@@ -88,37 +96,27 @@ export function projectExchanges(entry: EntryRecord): Exchange[] {
   return message?.role === "user" ? incoming(entry, message) : [];
 }
 
-export async function* findExchanges(
-  root: Conversation,
-  index: RouterHistoryIndex | undefined,
-  query: string,
-  context: Context,
-) {
-  if (index) {
-    let cursor: number | undefined;
-    for (;;) {
-      const page = index.search({ query, limit: 64, cursor });
-      yield* page;
-      if (page.length < 64) return;
-      cursor = page.at(-1)?.id;
-    }
-  }
-
-  const hidden = new Set<number>();
-  let cursor: Cursor | undefined;
-  do {
-    const page = await root.entries({ order: "descending" }, 128, cursor, context);
-    for (const entry of page.items) {
-      if (ResetEntry.is(entry)) return;
-      if (entry.kind === ROUTER_RETRY_ENTRY_KIND)
-        for (const edit of entry.edits ?? []) hidden.add(edit.target);
-      if (hidden.has(entry.id)) continue;
-      for (const event of projectExchanges(entry)) {
-        if (event.text.includes(query)) yield event;
-      }
-    }
-    cursor = page.next;
-  } while (cursor !== undefined);
+function activityFor(entry: EntryRecord): HistoryActivity | undefined {
+  const message = entry.model?.[0];
+  if (!message) return;
+  const base = { entryId: entry.id, at: message.timestamp };
+  if (CompactionEntry.is(entry)) return { ...base, source: "compaction", text: "Compaction" };
+  if (entry.kind === TASK_NOTIFICATION_ENTRY_KIND && message.role === "user")
+    return { ...base, source: "task", text: userText(message.content) };
+  if (
+    message.role !== "assistant" ||
+    message.stopReason === "error" ||
+    message.stopReason === "aborted"
+  )
+    return;
+  const calls = message.content.filter((part) => part.type === "toolCall");
+  if (!calls[0]) return;
+  return {
+    ...base,
+    source: "tool",
+    text: calls.map((call) => call.name).join(", "),
+    toolCallId: calls[0].id,
+  };
 }
 
 export async function syncEvents(
@@ -134,12 +132,19 @@ export async function syncEvents(
     const page = await root.entries({ minEntryId, order: "ascending" }, 128, cursor, context);
     let start = count;
     let tail: Exchange[] = [];
+    const update: HistoryUpdate = { activity: [], marks: [], reset: false, hidden: [] };
     for (const entry of page.items) {
       if (ResetEntry.is(entry)) {
         start = 0;
         tail = [];
+        update.reset = true;
+        update.activity = [];
+        update.marks = [];
+      } else if (MarkEntry.is(entry)) {
+        update.marks.push(entry.data);
       } else if (entry.kind === ROUTER_RETRY_ENTRY_KIND && entry.edits?.length) {
         const targets = new Set<number>(entry.edits.map((edit) => edit.target));
+        update.hidden.push(...targets);
         const from = Math.min(start, index.countBefore(Math.min(...targets)));
         tail = [...index.read(from, start), ...tail].filter(
           (event) => event.source !== "assistant" || !targets.has(event.entryId),
@@ -147,12 +152,14 @@ export async function syncEvents(
         start = from;
       } else {
         tail.push(...projectExchanges(entry));
+        const activity = activityFor(entry);
+        if (activity) update.activity.push(activity);
       }
     }
     const last = page.items.at(-1);
     if (last) {
       const events = tail.map((event, i) => ({ ...event, id: start + i }));
-      index.replaceTail(start, events, last.id);
+      index.replaceTail(start, events, last.id, update);
       count = start + events.length;
     }
     cursor = page.next;

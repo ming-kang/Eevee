@@ -1,6 +1,5 @@
 import type {
   EeveeMessageRef,
-  EeveeNoteRef,
   ProjectId,
   ResolveProjectFileQuery,
   TicketSummary,
@@ -44,7 +43,6 @@ export type RichMarkdownEnv = {
   readonly tickets: ReadonlyMap<string, TicketSummary>;
   readonly openBoardRef: (ref: BoardRef) => void;
   readonly openMessageRef: (ref: EeveeMessageRef) => void;
-  readonly openNoteRef: (ref: EeveeNoteRef) => void;
   readonly openFileRef: (ref: EeveeFileRef) => void;
   readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<WorkspaceFile>;
 };

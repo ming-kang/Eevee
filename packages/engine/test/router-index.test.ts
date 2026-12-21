@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { RouterHistoryEvent } from "@eevee/core";
 import { TicketId } from "@eevee/protocol";
@@ -15,6 +16,23 @@ function event(
 ): RouterHistoryEvent {
   return { id, entryId, source: "user", at, text, ...overrides };
 }
+
+test("an exchange-only index must replay from the beginning to project older activity", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "router-index.sqlite");
+    const old = new DatabaseSync(path);
+    old.exec(
+      "CREATE TABLE position(id INTEGER PRIMARY KEY, through INTEGER); INSERT INTO position VALUES(1, 37)",
+    );
+    old.close();
+    const index = openRouterIndex(path);
+    try {
+      assert.deepEqual(index.position(), { through: 0, count: 0 });
+    } finally {
+      index.close();
+    }
+  });
+});
 
 test("Router index persists events, cursor, ranges and entry counts", async () => {
   await withTempDir(async (dir) => {

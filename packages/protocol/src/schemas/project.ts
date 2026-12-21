@@ -114,7 +114,6 @@ export const ProjectStateSchema = obj({
   projectId: ProjectId.schema,
   seq: int({ minimum: 0 }),
   router: RouterSummarySchema,
-  notesRevision: int({ minimum: 0 }),
   counts: ProjectCountsSchema,
   ...projectRows,
 });
@@ -132,7 +131,6 @@ export const ProjectChangeSchema = obj({
   tickets: arr(TicketSummarySchema),
   removedTicketIds: arr(TicketId.schema),
   questions: arr(RouterQuestionSchema),
-  notesRevision: opt(int({ minimum: 0 })),
   timelines: arr(TicketId.schema),
   results: arr(TicketId.schema),
   routerTasks: bool(),

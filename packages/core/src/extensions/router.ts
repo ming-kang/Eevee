@@ -26,7 +26,6 @@ import {
   ROUTER_PREAMBLE,
 } from "../roles.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
-import { notesTool } from "./notes.ts";
 import { routerReportTool } from "./report.ts";
 import { wrapRouterRead } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
@@ -54,7 +53,6 @@ export function createRouterExtension(deps: RouterTicketDeps, getIndex?: RouterH
       createRouterTicketTool(deps),
       createRouterWorkerTool(deps),
       routerReportTool,
-      notesTool,
       createAskUserTool(),
       createWithdrawQuestionTool(),
       withToolPromptMeta(

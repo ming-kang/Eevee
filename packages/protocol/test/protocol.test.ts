@@ -15,24 +15,24 @@ import {
   DeltaOpSchema,
   deepEqualJson,
   describeProviderConnectionNote,
-  EeveeEventSchema,
   EntriesQuerySchema,
   effectiveContextTokens,
   estimateTokens,
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
-  isAnnotation,
   isMcpOverrideEntry,
   isSecretReference,
   isSensitiveHeaderName,
+  MARK_REFERENCE_LIMIT,
+  MARK_TEXT_LIMIT,
+  MarkRequestSchema,
   McpServerRolesPatchSchema,
   ModelSlotsOverrideSchema,
   ModelSlotsPatchSchema,
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
-  NoteId,
   PatchMcpServerRequestSchema,
   PatchSkillsPolicyRequestSchema,
   PROTOCOL_VERSION,
@@ -55,6 +55,7 @@ import {
   resolveRedactedSecret,
   SchemaValidationError,
   TicketId,
+  TreeQuerySchema,
   validateProviderBaseUrl,
   validateProviderBaseUrlCode,
   validateTaskReadOptions,
@@ -311,7 +312,6 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
       totalQuestions: 0,
       failedTickets: 0,
     },
-    notesRevision: 1,
     tickets: [],
     questions: [],
   };
@@ -320,7 +320,6 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     seq: 5,
     tickets: [],
     removedTicketIds: [],
-    notesRevision: 2,
     questions: [],
     timelines: [],
     results: [],
@@ -773,78 +772,67 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
   assert.deepEqual(await client.deleteProvider("custom"), { ok: true, affectedRoles });
 });
 
-test("note anchors and ticket mentions identify only a note", () => {
-  const id = NoteId.from(27);
-  const source = { kind: "note", id };
-  const valid = (source: unknown) => isAnnotation({ source, excerpt: "quoted" });
-  assert.ok(valid(source));
-  for (const extra of [
-    { id: "n-0" },
-    { id: "t-1" },
-    { title: "title" },
-    { date: "2025-01-01" },
-    { kind: "today", nodeId: id, date: "2025-01-01" },
-  ]) {
-    assert.equal(valid({ ...source, ...extra }), false);
-  }
-  const event = {
-    type: "ticket.mentioned",
-    seq: 1,
-    v: 1,
-    at: 0,
-    ticketId: TicketId.from(1),
-    data: { noteId: id },
-  };
-  ok(EeveeEventSchema, event);
-  bad(EeveeEventSchema, { ...event, data: { noteId: id, date: "2025-01-01" } });
-  bad(EeveeEventSchema, { ...event, data: { noteId: "n-01" } });
+test("Tree filters and Mark requests enforce bounds and keep authors server-owned", () => {
+  for (const date of ["2024", "2024-02", "2024-02-29"]) ok(TreeQuerySchema, { date, limit: 100 });
+  for (const query of [
+    { date: "2024-2" },
+    { date: "2024-13" },
+    { mode: "other" },
+    { query: "x".repeat(257) },
+    { before: 0 },
+    { after: 1.5 },
+    { around: Number.MAX_SAFE_INTEGER + 1 },
+    { limit: 0 },
+    { limit: 101 },
+  ])
+    bad(TreeQuerySchema, query);
+  ok(MarkRequestSchema, { entryId: 1, remove: true });
+  ok(MarkRequestSchema, { entryId: Number.MAX_SAFE_INTEGER, text: "x".repeat(MARK_TEXT_LIMIT) });
+  for (const fields of [
+    { author: "router" },
+    { entryId: 0 },
+    { text: "x".repeat(MARK_TEXT_LIMIT + 1) },
+    { references: [Number.MAX_SAFE_INTEGER + 1] },
+    { references: Array(MARK_REFERENCE_LIMIT + 1).fill(2) },
+  ])
+    bad(MarkRequestSchema, { entryId: 1, ...fields });
 });
 
-test("notes client distinguishes root and day outlines and sends a multiline edit intact", async () => {
-  const id = NoteId.from(27);
-  const date = "2026-02-18";
-  const note = { id, in: null, text: "# Title\n- list item" };
+test("Router client fetches Tree pages and patches a message Mark", async () => {
   const { signal } = new AbortController();
-  const base = `http://localhost${API_PREFIX}/projects/${demo}/notes`;
+  const mark = { entryId: 5, text: "Follow up", references: [2] };
+  const page = {
+    conversationId: 1,
+    older: true,
+    newer: false,
+    rows: [
+      {
+        entryId: 5,
+        at: 10,
+        source: "assistant",
+        preview: "Draft",
+        marks: [{ author: "user", text: mark.text, references: mark.references }],
+      },
+    ],
+  };
+  const base = `http://localhost${API_PREFIX}/projects/${demo}/router`;
   const client = createEeveeClient({
     baseUrl: "http://localhost",
     fetch: async (input, init) => {
       assert.equal(init?.signal, signal);
       if (init?.method === "PATCH") {
-        assert.equal(String(input), base);
-        assert.deepEqual(JSON.parse(String(init.body)), { ...note, after: null });
-        return Response.json({ id, revision: 2 });
+        assert.equal(String(input), `${base}/mark`);
+        assert.deepEqual(JSON.parse(String(init.body)), mark);
+        return Response.json({ ok: true });
       }
       assert.equal(init?.method, "GET");
-      switch (String(input)) {
-        case `${base}/dates`:
-          return Response.json({ dates: [date], revision: 1 });
-        case base:
-          return Response.json({ root: null, notes: [note], revision: 1 });
-        case `${base}?date=${date}`:
-          return Response.json({ root: date, notes: [], revision: 1 });
-        case `${base}/${id}`:
-          return Response.json({ root: null, note, revision: 1 });
-        case `${base}/${id}/backlinks`:
-          return Response.json({ notes: [], messages: [] });
-        case `${base}/search?query=a%26b&todo=done&cursor=0`:
-          return Response.json({ matches: [], revision: 1, next: 2 });
-        default:
-          throw new Error(String(input));
-      }
+      assert.equal(String(input), `${base}/tree?mode=marked&query=a%26b&around=5`);
+      return Response.json(page);
     },
   });
-  assert.deepEqual((await client.listNoteDates(demo, signal)).dates, [date]);
-  assert.deepEqual((await client.getNotes(demo, null, signal)).notes, [note]);
-  assert.equal((await client.getNotes(demo, date, signal)).root, date);
-  assert.deepEqual((await client.getNote(demo, id, signal)).note, note);
-  assert.deepEqual(await client.getNoteBacklinks(demo, id, signal), { notes: [], messages: [] });
-  assert.equal(
-    (await client.searchNotes(demo, { query: "a&b", todo: "done", cursor: 0, signal })).next,
-    2,
+  assert.deepEqual(await client.markRouterMessage(demo, mark, signal), { ok: true });
+  assert.deepEqual(
+    await client.getRouterTree(demo, { mode: "marked", query: "a&b", around: 5 }, signal),
+    page,
   );
-  assert.deepEqual(await client.editNote(demo, { ...note, after: null }, signal), {
-    id,
-    revision: 2,
-  });
 });
