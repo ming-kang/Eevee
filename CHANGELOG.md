@@ -14,7 +14,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Open projects retry failed settings updates automatically. Settings → Diagnostics shows projects whose saved changes have not taken effect.
 - **Breaking:** Project snapshots return recent rows and totals instead of all history. Follow `history` cursors with `GET /projects/:projectId/history`. For rows marked `partial`, read the Ticket or question by ID to get the complete content.
 - Projects have permanent IDs independent of their titles. Recreating a project cannot reconnect an old tab or reuse its draft. Copy a link to a Ticket, delivery, Worker, report or result to open it in its original project.
-- **Breaking:** Use short IDs within a project: `t-17` for a Ticket, `q-6` for a question, `n-81` for a Today note and `todo-3` for a to-do within a Ticket. Moving a note to another day keeps its ID. Background tasks require the exact `task-N` ID; partial IDs no longer match.
+- **Breaking:** Use short IDs within a project: `t-17` for a Ticket, `q-6` for a question, `n-81` for a note and `todo-3` for a to-do within a Ticket. Moving a note to another day keeps its ID. Background tasks require the exact `task-N` ID; partial IDs no longer match.
 - Settings → Providers saves new custom providers and their models together, keeping API keys in `auth.json` instead of `models.json`. Removing a custom provider also clears its saved credentials. Reverting a built-in provider's overrides keeps its login.
 - Model discovery follows Google catalog pages, skips non-chat Google models, and uses the same endpoint for discovery and import. Choose the API when a provider uses several.
 - The Router composer explains what blocks a message and opens the relevant model or provider settings. Closing settings returns to the draft and cursor. If delivery is uncertain, retry the same message without sending it twice.
@@ -22,7 +22,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Find messages from the conversation header and use the composer toolbar to reference files or Tickets and open slash commands. The Board shows open Ticket counts, to-do progress and actions separately from summaries, and search now matches pending questions.
 - Talk to the Router throughout a project. It creates and revises Tickets, assigns work, reviews reports and delivers results in the conversation. Internal coordination stays out of the chat, and the conversation loads earlier history until your latest visible messages appear. Expand the work summary on your own turns to see tool calls.
 - Router messages render workspace files, line ranges, Git diffs, workspace images, Tickets, deliveries, reports and preview links as native cards and inline chips. Historical file and image links stay tied to the workspace they resolved to at reply time across workspace reordering or removal.
-- Quote passages from documents, diffs, Today, Tickets, reports and conversation history. Add feedback without leaving the page, then edit and send the annotations together from the project’s Router draft.
+- Quote passages from documents, diffs, Notes, Tickets, reports and conversation history. Add feedback without leaving the page, then edit and send the annotations together from the project’s Router draft.
 - Answer questions where the Router asked them. Choose an option, write your own answer or come back later. Pending questions link back to the same place, with your choices and current step saved. Withdrawn questions are not recorded as decisions.
 - The Board groups ongoing, recent and earlier work with search and each Ticket’s related conversations. See which Workers are queued, executing or waiting for the Router, inspect individual runs, and stop a Worker, an entire Ticket or a background service.
 - Each Worker takes one assignment. Several Workers can contribute to the same Ticket. The Router reviews each report separately and accepts the whole Ticket against approved evidence. Reopening requires new evidence before the next acceptance.
@@ -32,11 +32,13 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Workers can search and read the original messages, tool calls and output behind a report, even after compaction. Searches page by matching entries, with a continuation when the scan limit is reached. Independent reviewers can only look up their own records.
 - **Breaking:** The project API now accepts user messages only for the Router. Ticket creation, edits, reopening, acceptance, Worker messaging and manual Worker compaction are no longer user endpoints. Use `POST /projects/:projectId/tickets/:ticketId/stop` to stop the whole Ticket or a specific Worker.
 - **Breaking:** Use a Worker ID such as `w-42` instead of a conversation or run number. Under `/projects/:projectId`, look up the owning Ticket at `/workers/:workerId` and read `entries`, `stream`, `tasks` or `result` under `/tickets/:ticketId/workers/:workerId`. Acceptance history remains at `/tickets/:ticketId/acceptances`.
-- **Breaking:** The Router uses `ticket create`, `worker start`, `report approve/reject` and `ticket accept`. `ticket accept` cites approved reports by `reportWorkers`. `ticket read` with a delivery `revision` and optional one-based `item` returns that acceptance’s conclusion, delivered items and evidence, even after later acceptances. Workers can wait for an answer with `ask_router`. Today uses separate `add`, `edit` and `remove` actions.
+- **Breaking:** The Router uses `ticket create`, `worker start`, `report approve/reject` and `ticket accept`. `ticket accept` cites approved reports by `reportWorkers`. `ticket read` with a delivery `revision` and optional one-based `item` returns that acceptance’s conclusion, delivered items and evidence, even after later acceptances. Workers can wait for an answer with `ask_router`.
 - **Breaking:** `ask_user` takes structured questions and an optional Ticket reference. Answer with `POST /projects/:projectId/questions/:questionId/answer`. The Router can withdraw obsolete questions with `withdraw_question`.
 - Resolve a file reference exactly with `GET /projects/:projectId/files/resolve`. Annotations, deliveries and report file links open that file or report it as unavailable, never a file with a similar name.
 - Filter project tasks by `ticketId` to list one Ticket’s work, including services still running after a Worker reported.
-- Today opens as a notebook over the workbench without replacing your document or Board. Press `Alt+3` to write, `Enter` for the next item, `Shift+Enter` for a line break, and `@` to link a Ticket. Edits save automatically.
+- **Breaking:** The `notes` tool and `/projects/:projectId/notes` API replace Today. Use `read` with `eevee:n-81` for a single note. Project updates carry `notesRevision` instead of daily pages. Existing Today data is not migrated.
+- Press `Alt+3` to write in Today, or open All notes for undated notes and other days. Move a note and its children without breaking their links. Pasting Markdown lists or code keeps them in a single note.
+- Discuss a note or its subtree from the outline. Open it later to revisit linked notes and discussions. Save a Router message as a link or an independent copy.
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
 - With a 400K working context, Workers start background compaction at about 380K. They keep the latest message boundary and everything added while summarizing, without a separate retention setting.
 - Workers see the same history and outdated requirement warnings in their opening report index, full Ticket and report list.
@@ -56,14 +58,13 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - A Worker sign-in issue no longer blocks Router messages. The Engine rejects images before queuing them for a text-only Router model.
 - Reopened projects can go idle and release resources even if a connection to the old session is still open.
 - Stopping a Ticket now honors `If-Match`. Revision conflicts return the same Ticket as a normal read, without internal storage fields.
-- A blank Today page’s `"r0"` ETag now works for the first edit, and the client preserves conflict details when the current revision is zero.
+- The initial Notes revision works for the first edit, and the client preserves conflict details when the current revision is zero.
 - Stopping a background task while its log closes no longer overwrites the command’s result with “cancelled”. Queued tasks also preserve errors thrown during launch.
 - Waiting for a project’s MCP server to connect no longer blocks saving another project or exporting settings.
 - Open projects now update Router and active Worker context budgets when a model definition changes, including catalog refreshes that keep the same model ID. The context meter respects per-model overrides that turn off automatic compaction.
 - Router messages, pauses, restores and manual compaction now respect the order in which the Engine receives them, even when a template or attachment is slow to load.
 - Deleting a Ticket no longer removes its Workers’ usage from project history or changes daily totals based on when you opened Usage.
 - Temporary failures saving Board summaries no longer interrupt live project updates. Summaries catch up automatically when storage recovers.
-- Moving a Today note to another day now checks its parent and position on the destination page and keeps its children attached.
 - Stopping a Ticket or receiving a failed report no longer triggers a delivery notification.
 - Editing or withdrawing a queued message keeps its annotations, original attachments and template text separate from your existing draft.
 - Small context windows no longer start background compaction after nearly every file read.
