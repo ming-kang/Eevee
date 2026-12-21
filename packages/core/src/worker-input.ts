@@ -1,4 +1,9 @@
-import type { ConversationHandle, InputSubmissionDraft, Tx } from "@earendil-works/pi-durable";
+import {
+  type ConversationHandle,
+  type InputSubmissionDraft,
+  LiveDoc,
+  type Tx,
+} from "@earendil-works/pi-durable";
 import {
   ASSIGNMENT_HEADING,
   INDEPENDENT_CHECK_NOTE,
@@ -38,7 +43,13 @@ export async function admitWorkerInputs(
   if (state.execution.kind !== "queued") throw new Error("Worker is not queued.");
   const [first, ...rest] = state.execution.inputs;
   if (!first) throw new Error("Cannot admit an empty Ticket queue.");
-  await conversation.admit(tx, workerInput(first, context, initial));
+  const submission = await conversation.admit(tx, workerInput(first, context, initial));
+  if (initial) {
+    const { run } = await tx.doc(LiveDoc, conversation.id);
+    if (!run?.first || run.inputs[0] !== submission)
+      throw new Error("Initial Worker input was not placed.");
+    state.assignmentEntryId = run.first;
+  }
   // Durable admits once per commit; append the rest to the same opening turn.
   for (const text of rest) {
     const { entry, content } = workerInput(text);

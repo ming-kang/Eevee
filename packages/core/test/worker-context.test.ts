@@ -11,7 +11,9 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import { CompactionEntry } from "@earendil-works/pi-durable";
+import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { TicketId } from "@eevee/protocol";
+import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import {
   resolveRouterCompactionSettings,
   resolveWorkerCompactionSettings,
@@ -393,7 +395,7 @@ test("finished Workers keep their original budget until compaction", async () =>
   }
 });
 
-test("the original Assignment survives eviction by later Router directions", async (t) => {
+test("the original Assignment survives a full directions budget without scanning the older gap", async (t) => {
   let questions = 0;
   const fixture = await openTestProject({
     project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
@@ -418,6 +420,11 @@ test("the original Assignment survives eviction by later Router directions", asy
     history: "own",
     prompt: `Original grant: inspect only. ${"📚".repeat(5000)} End of grant.`,
   });
+  const conversationId = workerConversationId(workerId);
+  await waitFor(() => questions === 1, "initial question");
+  await project.harness.commit(async (tx) => {
+    for (let i = 0; i < 150; i++) await tx.appendEntry(conversationId, { kind: "test.gap" });
+  }, BACKGROUND_CONTEXT);
   for (let i = 1; i <= 5; i++) {
     await waitFor(() => questions === i, `question ${i}`);
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -430,16 +437,42 @@ test("the original Assignment survives eviction by later Router directions", asy
   }
   await waitFor(() => questions === 6, "last question");
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  const scans = t.mock.method(MemoryStorage.prototype, "scanEntries");
   assert.equal(await compactTicketWorker(project, workerId), true);
+  const pages = () =>
+    scans.mock.calls.filter(
+      ({ arguments: [query] }) =>
+        query.conversationId === conversationId &&
+        query.order === "descending" &&
+        query.maxEntryId !== undefined,
+    );
+  assert.equal(pages().length, 0);
+  await routerSendTicket(project, id, { kind: "send", workerId }, "Latest guidance.");
+  await waitFor(() => questions === 7, "follow-up question");
+  await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.equal(await compactTicketWorker(project, workerId), true);
+  const olderPages = pages();
+  scans.mock.restore();
   await routerSendTicket(project, id, { kind: "send", workerId }, "Finish now.");
   await waitFor(() => isProjectQuiet(project), "Worker report");
-  const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 100);
-  const sources = items.filter((entry) => entry.kind === "eevee.router-message");
-  const summary =
-    items
-      .find((entry) => CompactionEntry.is(entry))
-      ?.model?.map(messageText)
-      .join("") ?? "";
+  const worker = await project.harness.conversation(conversationId, BACKGROUND_CONTEXT);
+  assert.ok(worker);
+  const items = await conversationEntries(worker);
+  const sources = items.filter((entry) => RouterMessageEntry.is(entry));
+  const checkpoints = items.filter((entry) => CompactionEntry.is(entry));
+  assert.equal(checkpoints.length, 2);
+  const [first, second] = checkpoints;
+  assert.ok(first?.head && second);
+  assert.deepEqual(
+    olderPages.map(({ arguments: [query] }) => query.maxEntryId),
+    [first.head - 1],
+  );
+  const summary = first.model?.map(messageText).join("") ?? "";
+  const followUp = second.model?.map(messageText).join("") ?? "";
+  assert.equal(followUp.split("Original grant:").length, 2);
+  assert.ok(followUp.includes(`[Router #${sources[6]?.id}]\nLatest guidance.`));
+  assert.equal(followUp.split("Direction 5:").length, 2);
+  assert.doesNotMatch(followUp, /Finish now/);
   assert.match(summary, /Work paused\./);
   assert.equal(summary.split("[Independent check:").length, 2);
   assert.equal(summary.split("Original grant:").length, 2);
@@ -453,11 +486,55 @@ test("the original Assignment survives eviction by later Router directions", asy
   assert.doesNotMatch(assignment, /Independent check|<ticket|End of grant|Direction/);
   assert.ok(assignment.isWellFormed());
   assert.match(assignment, /📚 …$/);
-  assert.equal(sources.length, 7);
+  assert.equal(sources.length, 8);
+  const run = await project.harness.snapshot(WorkerRunDoc, conversationId, BACKGROUND_CONTEXT);
+  assert.equal(run?.assignmentEntryId, sources[0]?.id);
   assert.match(summary, /Earlier messages are omitted\./);
   assert.doesNotMatch(summary, /Direction 1:/);
   assert.doesNotMatch(summary, /Finish now/);
   for (const [i, source] of sources.slice(0, 6).entries()) {
     if (i >= 2) assert.ok(summary.includes(`[Router #${source.id}]\nDirection ${i}:`));
+  }
+});
+
+test("a full directions budget never recovers a pre-reset Assignment, even after another compaction", async (t) => {
+  const fixture = await openTestProject({
+    project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
+    responses: fauxResponses(() => reply("Done.")),
+  });
+  t.after(() => fixture.close());
+  const { project } = fixture;
+  const { workerId } = await startTicket(project, { title: "Audit", prompt: "Original grant." });
+  await waitFor(() => isProjectQuiet(project), "Worker report");
+  const worker = await project.harness.conversation(
+    workerConversationId(workerId),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(worker);
+  await worker.reset(undefined, BACKGROUND_CONTEXT);
+  for (let pass = 1; pass <= 2; pass++) {
+    await project.harness.commit(async (tx) => {
+      for (let i = 1; i <= 6; i++) {
+        await tx.appendEntry(RouterMessageEntry, worker.id, {
+          data: { from: "router" },
+          model: [
+            {
+              role: "user",
+              content: `[Router]\nDirection ${pass}.${i}: ${"x".repeat(3500)}`,
+              timestamp: Date.now(),
+            },
+          ],
+        });
+      }
+    }, BACKGROUND_CONTEXT);
+    assert.equal(await compactTicketWorker(project, workerId), true);
+    const summary: string =
+      (await conversationEntries(worker))
+        .findLast((entry) => CompactionEntry.is(entry))
+        ?.model?.map(messageText)
+        .join("") ?? "";
+    assert.match(summary, /Earlier messages are omitted/);
+    assert.ok(summary.includes(`Direction ${pass}.5:`));
+    assert.doesNotMatch(summary, /<assignment>|Original grant/);
   }
 });

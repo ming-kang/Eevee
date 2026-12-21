@@ -3,6 +3,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { Extension, Harness, Registry } from "@earendil-works/pi-durable";
 import {
   type CachedCompactionOptions,
+  type CheckpointProvider,
   type ContextSnapshot,
   createBaseExtension,
   createCachedCompactionExtension,
@@ -13,7 +14,6 @@ import {
   type TaskManager,
 } from "@eevee/agent";
 import type { CreateTicketRequest, Ticket, TicketId, UpdateTicketRequest } from "@eevee/protocol";
-import { compactionCheckpoint } from "./compaction-checkpoint.ts";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
@@ -88,6 +88,7 @@ type ProjectExtensionsOptions = {
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
   readonly snapshot: ContextSnapshot;
+  readonly checkpoint: CheckpointProvider;
   readonly onCompactionUsage: CompactionUsageTracker["record"];
 };
 
@@ -110,7 +111,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     ...(options.routerHistory ? [createRouterHistoryExtension(options.routerHistory)] : []),
     createCachedCompactionExtension({
       onUsage: options.onCompactionUsage,
-      checkpoint: compactionCheckpoint,
+      checkpoint: options.checkpoint,
       snapshot: options.snapshot,
     }),
     createRouterExtension({

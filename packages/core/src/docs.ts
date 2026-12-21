@@ -6,6 +6,7 @@ import {
   defineDoc,
   defineDocFamily,
   defineEntry,
+  type EntryId,
   type TaskId,
 } from "@earendil-works/pi-durable";
 import {
@@ -199,6 +200,7 @@ type WorkerExecution =
 
 export type WorkerRunState = {
   execution: WorkerExecution;
+  assignmentEntryId?: EntryId;
   resumeTaskId?: TaskId;
   today?: string;
   specVersionRead?: number;

@@ -1,16 +1,18 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
+  CompactionEntry,
   type Cursor,
   type EntryId,
   type EntryRecord,
   type HookApi,
   ResetEntry,
   ROOT_CONVERSATION_ID,
+  type Storage,
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { type CheckpointProvider, runningTasksNote } from "@eevee/agent";
 import { estimateTokens, formatEeveeRef, parseFilePart, routerInputText } from "@eevee/protocol";
-import { RouterMessageEntry } from "./docs.ts";
+import { RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
 import { ROUTER_CONTINUITY_NOTE, routerOpening } from "./router-opening.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
 import { ticketForConversation } from "./ticket-store.ts";
@@ -66,30 +68,79 @@ ${clip(original)}
 </assignment>`;
 }
 
-async function directions(api: HookApi, firstKept: EntryId, context: Context) {
+type CompactedSlice = Parameters<CheckpointProvider>[0];
+type HeadLookup = Storage["findLatestHeadMarker"];
+
+async function storedAssignment(
+  { firstKept, entries }: CompactedSlice,
+  api: HookApi,
+  context: Context,
+  findHead: HeadLookup,
+) {
+  let head = entries[0] ?? (await findHead(api.conversationId, firstKept, context));
+  if (ResetEntry.is(head)) return;
+  const run = await api.snapshot(WorkerRunDoc, api.conversationId, context);
+  const id = run?.assignmentEntryId;
+  if (id === undefined || id >= firstKept) return;
+  // A reset can be hidden behind earlier compactions.
+  while (head?.head && head.head > id) {
+    if (head.id === head.head) return;
+    head = await findHead(api.conversationId, head.head, context);
+  }
+  const entry = await api.entry(RouterMessageEntry, id, context);
+  if (entry?.conversationId !== api.conversationId || entry.data?.assignmentStart === undefined)
+    return;
+  return originalAssignment(entry, entry.data.assignmentStart);
+}
+
+async function* directionPages(
+  { firstKept, entries }: CompactedSlice,
+  api: HookApi,
+  context: Context,
+) {
+  const head = entries[0];
+  if (head) {
+    yield entries.toReversed();
+    if (!CompactionEntry.is(head)) return;
+  }
+  const maxEntryId = head?.head ? head.head - 1 : firstKept;
+  if (maxEntryId < 1) return;
+  let cursor: Cursor | undefined;
+  do {
+    const page = await api.entries(
+      { maxEntryId: maxEntryId as EntryId, order: "descending" },
+      SCAN_PAGE_SIZE,
+      cursor,
+      context,
+    );
+    yield page.items;
+    cursor = page.next;
+  } while (cursor !== undefined);
+}
+
+async function directions(
+  slice: CompactedSlice,
+  api: HookApi,
+  context: Context,
+  findHead: HeadLookup,
+) {
   const root = api.conversationId === ROOT_CONVERSATION_ID;
   let assignment: string | undefined;
   const kept: string[] = [];
   const omission = "Earlier messages are omitted.";
   let budget = MAX_BLOCK_TOKENS - estimateTokens(`<directions>\n${omission}\n</directions>`);
   let omitted = false;
-  let cursor: Cursor | undefined;
-  scan: do {
-    const page = await api.entries(
-      { maxEntryId: firstKept, order: "descending" },
-      SCAN_PAGE_SIZE,
-      cursor,
-      context,
-    );
-    for (const entry of page.items) {
+  scan: for await (const page of directionPages(slice, api, context)) {
+    for (const entry of page) {
       if (ResetEntry.is(entry)) break scan;
-      if (entry.id === firstKept) continue;
+      if (entry.id >= slice.firstKept) continue;
       const router = RouterMessageEntry.is(entry);
+      if (router && entry.conversationId !== api.conversationId) continue;
       if (router && entry.data?.assignmentStart !== undefined) {
         assignment = originalAssignment(entry, entry.data.assignmentStart);
         break scan;
       }
-      if (omitted || (!router && !UserEntry.is(entry))) continue;
+      if (!router && !UserEntry.is(entry)) continue;
       const raw = inputText(entry);
       if (!raw) continue;
       const body = router ? routerInputText(raw) : raw.trim();
@@ -99,14 +150,13 @@ async function directions(api: HookApi, firstKept: EntryId, context: Context) {
       const tokens = estimateTokens(`${text}\n\n`);
       if (tokens > budget) {
         omitted = true;
-        if (root) break scan;
-        continue;
+        break scan;
       }
       budget -= tokens;
       kept.unshift(text);
     }
-    cursor = page.next;
-  } while (cursor !== undefined);
+  }
+  if (omitted && !root) assignment = await storedAssignment(slice, api, context, findHead);
   if (kept.length === 0) return [assignment];
   const note = omitted ? [omission] : [];
   return [assignment, ["<directions>", ...note, kept.join("\n\n"), "</directions>"].join("\n")];
@@ -132,21 +182,23 @@ async function backgroundTasks(api: HookApi, context: Context): Promise<string |
   return note === undefined ? undefined : `<background-tasks>\n${note}\n</background-tasks>`;
 }
 
-export const compactionCheckpoint: CheckpointProvider = async ({ firstKept }, api, context) => {
-  const recent = directions(api, firstKept, context);
-  if (api.conversationId === ROOT_CONVERSATION_ID) {
-    const [opening, recentDirections] = await Promise.all([routerOpening(api, context), recent]);
-    return {
-      outline: ROUTER_HANDOFF,
-      blocks: [`${opening}\n${ROUTER_CONTINUITY_NOTE}`, ...recentDirections].filter(
-        (block) => block !== undefined,
-      ),
-    };
-  }
-  const [brief, messages, tasks] = await Promise.all([
-    ticket(api, context),
-    recent,
-    backgroundTasks(api, context),
-  ]);
-  return { blocks: [brief, ...messages, tasks].filter((block) => block !== undefined) };
-};
+export function createCompactionCheckpoint(findHead: HeadLookup): CheckpointProvider {
+  return async (slice, api, context) => {
+    const recent = directions(slice, api, context, findHead);
+    if (api.conversationId === ROOT_CONVERSATION_ID) {
+      const [opening, recentDirections] = await Promise.all([routerOpening(api, context), recent]);
+      return {
+        outline: ROUTER_HANDOFF,
+        blocks: [`${opening}\n${ROUTER_CONTINUITY_NOTE}`, ...recentDirections].filter(
+          (block) => block !== undefined,
+        ),
+      };
+    }
+    const [brief, messages, tasks] = await Promise.all([
+      ticket(api, context),
+      recent,
+      backgroundTasks(api, context),
+    ]);
+    return { blocks: [brief, ...messages, tasks].filter((block) => block !== undefined) };
+  };
+}

@@ -25,6 +25,7 @@ import type {
   WorkerId,
   WorkerTarget,
 } from "@eevee/protocol";
+import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { RouterSubmissionsDoc, type StoredWorker, WorkQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
@@ -143,6 +144,7 @@ export class ProjectRuntime {
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
+        checkpoint: createCompactionCheckpoint(storage.findLatestHeadMarker.bind(storage)),
         snapshot: async (id, context, at) =>
           (await this.#harness?.conversation(id, context))?.context(context, { at }),
         onCompactionUsage: this.#compactionUsage.record,
