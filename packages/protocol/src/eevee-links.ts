@@ -146,9 +146,6 @@ function parseFileRef(href: string): EeveeFileRef | undefined {
       if (key === "diff") {
         if (value === "" || value === "1" || value === "true") diff = true;
         else return undefined;
-      } else if (key === "mode") {
-        if (value === "diff") diff = true;
-        else return undefined;
       } else if (key === "workspace") {
         if (!value || value.includes("\0")) return undefined;
         workspace = value;

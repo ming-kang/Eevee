@@ -41,7 +41,7 @@ export async function isFile(path: string): Promise<boolean> {
   return (await statTarget(path))?.isFile() === true;
 }
 
-export async function pathExists(path: string): Promise<boolean> {
+async function pathExists(path: string): Promise<boolean> {
   return (await statTarget(path)) !== undefined;
 }
 

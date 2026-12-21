@@ -88,7 +88,6 @@ test("multi-workspace tree disambiguates duplicate names and supports changedOnl
 
 const empty: DocumentTabs = { tabs: [], active: null };
 const file = {
-  kind: "file",
   workspaceId: "workspace-a",
   file: {
     path: "data/weekly.csv",
@@ -123,7 +122,7 @@ test("closing tabs falls back to next/previous/Files; pruning and parsing normal
 });
 
 test("restoring a workbench drops duplicate and invalid tabs without disturbing file tabs", () => {
-  const tabs = [file, file, null, { kind: "unknown" }];
+  const tabs = [file, file, null, { workspaceId: 1 }];
   assert.deepEqual(parseDocumentTabs(JSON.stringify({ tabs, active: documentTabId(file) })), {
     tabs: [file],
     active: documentTabId(file),

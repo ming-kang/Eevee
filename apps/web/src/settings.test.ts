@@ -67,12 +67,14 @@ test("reading preferences persist, apply immediately, and match the index.html b
     assert.equal(values.get("eevee-prose-font"), proseFont);
     assert.equal(values.get("eevee-font-size"), String(size));
     assert.equal(values.get("eevee-chat-width"), chatWidth);
+    assert.equal(dataset.theme, "light");
     assert.equal(dataset.proseFont, proseFont);
     assert.equal(dataset.fontSize, String(size));
     assert.equal(dataset.chatWidth, chatWidth);
     assert.equal(styles["--ev-ui-size"], `${size}px`);
     assert.equal(styles["--ev-code-size"], `${size - 1.5}px`);
     runInNewContext(boot, bootContext);
+    assert.equal(bootDataset.theme, "light");
     assert.equal(bootDataset.proseFont, proseFont);
     assert.equal(bootDataset.fontSize, String(size));
     assert.equal(bootDataset.chatWidth, chatWidth);

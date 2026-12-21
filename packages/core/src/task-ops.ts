@@ -27,6 +27,7 @@ import type {
   ListTasksQuery,
   ProjectTaskItem,
   TaskCancelReason,
+  TaskOwner,
   TicketId,
   WorkerId,
 } from "@eevee/protocol";
@@ -35,13 +36,7 @@ import { ProjectError } from "./errors.ts";
 import { listStoredTickets, readStoredTicket, readTicketsById } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 
-export type TaskOwner =
-  | { readonly kind: "router" }
-  | {
-      readonly kind: "ticket";
-      readonly ticketId: TicketId;
-      readonly workerId: WorkerId;
-    };
+export type { TaskOwner };
 
 type ResolvedTask = {
   readonly label: string;

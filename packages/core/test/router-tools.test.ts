@@ -95,7 +95,7 @@ test("Router ticket, worker and report tools validate parameters and execute end
         return fauxAssistantMessage(
           [
             fauxToolCall("ticket", { action: "edit", ticketId: createdTicketId, profile: "" }),
-            fauxToolCall("ticket", { action: "edit", title: "Legacy implicit create" }),
+            fauxToolCall("ticket", { action: "edit", title: "Implicit create" }),
             fauxToolCall("worker", { action: "send", ticketId: createdTicketId }),
             fauxToolCall("worker", {
               action: "start",

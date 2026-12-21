@@ -21,7 +21,6 @@
           ? Math.min(20, Math.max(12, Math.round(parsedSize)))
           : 15;
         Object.assign(document.documentElement.dataset, {
-          colorScheme: scheme,
           theme: scheme,
           themePreset: ["paper", "slate", "graphite", "lagoon"].includes(preset) ? preset : "paper",
           proseFont: proseFont === "sans" || proseFont === "mono" ? proseFont : "wenkai",

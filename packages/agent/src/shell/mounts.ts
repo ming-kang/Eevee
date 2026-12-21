@@ -60,7 +60,7 @@ export function rewriteMsysPath(path: string, mounts: readonly Mount[] = []): st
   return path;
 }
 
-export function readMounts(shell: string, args: readonly string[] = ["-c"]): Promise<Mount[]> {
+function readMounts(shell: string, args: readonly string[] = ["-c"]): Promise<Mount[]> {
   return new Promise((resolve, reject) => {
     execFile(
       shell,

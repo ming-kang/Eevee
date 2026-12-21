@@ -239,7 +239,6 @@
   .ev-dot { @apply inline-block size-1.5 shrink-0 rounded-full bg-current; }
   .activity .ev-dot { @apply size-2 text-accent; }
   [data-status="running"] .ev-dot { @apply size-2.5 bg-transparent; border: 1.5px solid var(--ev-accent-soft); border-top-color: currentColor; animation: ev-spin 0.9s linear infinite; }
-  .worker-new-hint { @apply mx-4 mt-2 text-xs text-subtle; }
   .requirements-note { @apply text-xs font-medium; color: var(--ev-warning-fg); }
   .ticket-timeline { @apply flex min-h-0 flex-1 flex-col gap-1 overflow-auto px-4 py-3; }
   .timeline-run-head .timeline-time { @apply ml-auto; }
@@ -366,8 +365,8 @@
   .markdown h3 { font-size: calc(var(--ev-ui-size) + 4px); line-height: calc(var(--ev-ui-size) + 12px); }
   .markdown :is(h4, h5, h6) { @apply my-4 font-semibold; font-size: var(--ev-ui-size); }
   .markdown :is(h4, h5, h6):has(+ :is(ul, ol)) { @apply mb-2; }
-  :is(.notice-body, .ticket-context-body) .markdown :is(h1, h2, h3) { @apply mb-2 font-semibold; font-size: inherit; line-height: inherit; }
-  :is(.notice-body, .ticket-context-body) .markdown > :is(h1, h2, h3):not(:first-child) { @apply mt-5; }
+  .ticket-context-body .markdown :is(h1, h2, h3) { @apply mb-2 font-semibold; font-size: inherit; line-height: inherit; }
+  .ticket-context-body .markdown > :is(h1, h2, h3):not(:first-child) { @apply mt-5; }
   .markdown :is(ul, ol) { padding-left: 18px; }
   .markdown ul { @apply list-disc; }
   .markdown ol { @apply list-decimal; }

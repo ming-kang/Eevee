@@ -86,20 +86,9 @@ test("startEngineHttpServer binds only to 127.0.0.1 and rejects cross-origin req
       try {
         const headers = { Accept: "text/html" };
         assert.equal(await (await fetch(`${server.url}/page`, { headers })).text(), "SPA");
-        for (const path of ["/api", "/api/health", "/api/v1/projects", "/api/v20/health"]) {
-          const legacy = await fetch(`${server.url}${path}`, { headers });
-          assert.equal(legacy.status, 400);
-          assert.equal(
-            parseWithSchema(ApiErrorSchema, await legacy.json()).code,
-            "incompatible_protocol",
-          );
-        }
-        const legacyPost = await fetch(`${server.url}/api/projects`, { method: "POST" });
-        assert.equal(legacyPost.status, 400);
-        assert.match(
-          parseWithSchema(ApiErrorSchema, await legacyPost.json()).message,
-          /incompatible/i,
-        );
+        const unmatchedApi = await fetch(`${server.url}/api/unknown`, { headers });
+        assert.equal(unmatchedApi.status, 404);
+        assert.equal(parseWithSchema(ApiErrorSchema, await unmatchedApi.json()).code, "not_found");
         const response = await fetch(`${server.url}${API_PREFIX}/health`);
         assert.equal(response.status, 200);
         assert.equal(parseWithSchema(HealthResponseSchema, await response.json()).pid, process.pid);

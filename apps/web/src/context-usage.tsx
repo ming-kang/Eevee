@@ -4,7 +4,7 @@ import { contextMeterState } from "./context-meter.ts";
 import { useI18n } from "./i18n.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { formatTokens } from "./ticket-usage-core.ts";
-import { asRecord } from "./transcript.ts";
+import { asRecord } from "./transcript-tools.ts";
 
 type ContextUsageProps = {
   model?: ModelInfo;

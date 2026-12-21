@@ -36,6 +36,7 @@ import {
 } from "./attachment-preview.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { userReferenceKey } from "./message-references.ts";
 import { useReadingMemory } from "./navigation.ts";
 import type { QuestionLoadState } from "./project-events.tsx";
 import { questionKey } from "./question-transcript.ts";
@@ -57,7 +58,6 @@ import {
   readableCount,
   splitLiveTranscript,
   type TranscriptItem,
-  userReferenceKey,
 } from "./transcript.ts";
 import {
   LivePhase,
@@ -222,9 +222,8 @@ const Message = memo(function Message({
           const references = item.references ?? [];
           const copyText =
             split.body ||
-            item.text ||
             item.annotations
-              ?.flatMap((item) => [item.excerpt, item.feedback])
+              ?.flatMap((annotation) => [annotation.excerpt, annotation.feedback])
               .filter(Boolean)
               .join("\n") ||
             references.map(({ label }) => label).join(", ");
@@ -562,7 +561,7 @@ export const Transcript = memo(function Transcript({
     tail,
   );
   const matchKey = match?.key;
-  const visibleItems = useMemo(() => [...prefix, ...tail], [prefix, tail]);
+  const visibleItems = useMemo(() => (tail.length ? [...prefix, ...tail] : prefix), [prefix, tail]);
   const rowKey =
     target && target.conversationId === conversationId
       ? focusRowKey(visibleItems, target.key)

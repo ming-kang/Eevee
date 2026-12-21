@@ -14,7 +14,6 @@ import type { ReportTranscript } from "./ticket-results-core.ts";
 export type TicketPanel = TimelineTarget | ReportTranscript;
 
 export type BoardSelection = {
-  kind: "ticket";
   id: TicketId;
   section?: "requirements" | "reports" | "history" | "workers" | "timeline" | "mentions";
   resultFocus?: { workerId: WorkerId; view: "report" | "result" };
@@ -57,11 +56,6 @@ export function workerStatusLabel(worker: {
   return TICKET_STATUS_LABELS[worker.status];
 }
 
-export function resolveBoardSelection(selection: BoardSelection, tickets: Ticket[]) {
-  const ticket = tickets.find((item) => item.id === selection.id);
-  return ticket && { ticket };
-}
-
 export function workerProgressSummary(
   workers: readonly TicketWorkerProgress[] | undefined,
 ): string | undefined {
@@ -78,7 +72,7 @@ export function activeBoardWork(tickets: Ticket[]) {
   );
   return {
     count: active.length,
-    selection: { kind: "ticket", id: ticket.id } satisfies BoardSelection,
+    selection: { id: ticket.id } satisfies BoardSelection,
     title: ticket.title,
     progress: workerProgressSummary(ticket.workerProgress),
   };

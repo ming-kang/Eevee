@@ -236,8 +236,8 @@ export function BoardList({
           type="button"
           className="ticket-open"
           aria-label={ticket.title}
-          aria-current={selection?.kind === "ticket" && selection.id === ticket.id}
-          onClick={() => open({ kind: "ticket", id: ticket.id })}
+          aria-current={selection?.id === ticket.id}
+          onClick={() => open({ id: ticket.id })}
         >
           <span className="ticket-head">
             {pinned && <Pin className="ticket-pinned-mark" aria-hidden="true" />}

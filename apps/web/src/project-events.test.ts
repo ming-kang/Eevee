@@ -940,7 +940,7 @@ test("report and message citations never follow a Worker to another Ticket", asy
     await resolveSource(report, { ...context, resolveWorker: async () => ({ ticketId: TICKET }) }),
     {
       kind: "board",
-      selection: { kind: "ticket", id: TICKET, resultFocus: { workerId, view: "report" } },
+      selection: { id: TICKET, resultFocus: { workerId, view: "report" } },
     },
   );
 });
@@ -986,7 +986,7 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
   );
   assert.deepEqual(resolved, {
     kind: "board",
-    selection: { kind: "ticket", id: OTHER_TICKET, section: "requirements", todoId: undefined },
+    selection: { id: OTHER_TICKET, section: "requirements", todoId: undefined },
     changed: true,
   });
 

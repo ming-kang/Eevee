@@ -1,5 +1,6 @@
 import {
   BackgroundTaskId,
+  type EntryModelMessagePayload,
   type EntryRecordPayload,
   extractContentText,
   extractContentThinking,
@@ -16,11 +17,7 @@ import { parseUserReferences, type UserReference } from "./message-references.ts
 import { isConversationBlobUrl } from "./preview.ts";
 import { type Annotation, splitAnnotations } from "./quote.ts";
 import { settledTps } from "./tps.ts";
-import { asRecord, toolAction, toolDiff, toolInProgress, toolSummary } from "./transcript-tools.ts";
-
-export { parseUserReferences, userReferenceKey } from "./message-references.ts";
-export { diffStats } from "./transcript-tools.ts";
-export { asRecord, toolAction, toolDiff, toolInProgress, toolSummary };
+import { asRecord } from "./transcript-tools.ts";
 
 export type ToolStep = {
   kind?: "tool";
@@ -121,17 +118,6 @@ export const cleanOutput = (text: string) =>
 function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]): ToolStep[] {
   const record = asRecord(details);
   const children = new Map<string, ToolStep>();
-  for (const raw of Array.isArray(record.nestedTools) ? record.nestedTools : []) {
-    const { callId, name, arguments: args, isError, error } = asRecord(raw);
-    if (typeof callId !== "string" || typeof name !== "string") continue;
-    children.set(callId, {
-      key: callId,
-      name,
-      args: asRecord(args),
-      status: isError === false ? "done" : "failed",
-      output: typeof error === "string" ? cleanOutput(error) : "",
-    });
-  }
   for (const raw of Array.isArray(record.calls) ? record.calls : []) {
     const { id, name, args, status, error } = asRecord(raw);
     if (typeof id !== "number" || typeof name !== "string") continue;
@@ -168,7 +154,7 @@ function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]
 
 type FlatMessage = {
   markEntryId?: number;
-  message: EntryRecordPayload["model"] extends (infer M)[] | undefined ? M : never;
+  message: EntryModelMessagePayload;
   key: string;
   kind: string;
   notice: boolean;
@@ -177,10 +163,10 @@ type FlatMessage = {
   data: unknown;
 };
 
-const isResultRole = (role: string) => role === "toolResult" || role === "tool";
+const isResultRole = (role: string) => role === "toolResult";
 
 type LoopState = {
-  results: Map<string, FlatMessage["message"]>;
+  results: Map<string, EntryModelMessagePayload>;
   pairedResults: Set<string>;
   used: Set<string>;
   priorUsed?: ReadonlySet<string>;
@@ -534,9 +520,7 @@ function reduceMessagesSlice(
           details: message.details,
           ...(message.toolName === "codemode" && message.toolCallId
             ? {
-                runsCode:
-                  Array.isArray(asRecord(message.details).nestedTools) ||
-                  Array.isArray(asRecord(message.details).calls),
+                runsCode: Array.isArray(asRecord(message.details).calls),
                 children: nestedSteps(message.toolCallId, message.details, live?.nestedTools),
               }
             : {}),
@@ -603,7 +587,7 @@ type SettledTranscript = {
   finalItems: readonly TranscriptItem[];
   prefixItems: readonly TranscriptItem[];
   tailMessages: readonly FlatMessage[];
-  results: Map<string, FlatMessage["message"]>;
+  results: Map<string, EntryModelMessagePayload>;
   pairedResults: Set<string>;
   prefixUsed: Set<string>;
   tailTurnStartedAt?: number;

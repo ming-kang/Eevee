@@ -37,6 +37,10 @@ const ProjectTaskItemSchema = obj({
 });
 export type ProjectTaskItem = Static<typeof ProjectTaskItemSchema>;
 
+export type TaskOwner =
+  | { readonly kind: "router" }
+  | { readonly kind: "ticket"; readonly ticketId: TicketId; readonly workerId: WorkerId };
+
 const TaskOutputSliceSchema = obj({
   text: str(),
   totalBytes: int({ minimum: 0 }),

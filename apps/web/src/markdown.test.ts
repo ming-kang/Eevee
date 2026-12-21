@@ -19,7 +19,7 @@ test("internal links can only navigate to an exact Ticket, acceptance revision a
   const ticket = "eevee:t-17";
   const id = 2;
   const item = `${ticket}/delivery/13/item/${id}`;
-  const root = { kind: "ticket", id: "t-17" };
+  const root = { id: "t-17" };
   assert.deepEqual(ticketLink(ticket), root);
   assert.deepEqual(ticketLink(`${ticket}/delivery/13`), { ...root, delivery: { revision: 13 } });
   assert.deepEqual(ticketLink(item), { ...root, delivery: { revision: 13, item: id } });

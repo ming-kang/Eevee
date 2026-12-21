@@ -68,7 +68,6 @@ function applyTheme(
   root: HTMLElement,
   { preset, scheme, proseFont, fontSize, chatWidth }: typeof currentTheme,
 ) {
-  root.dataset.colorScheme = scheme;
   root.dataset.theme = scheme;
   root.dataset.themePreset = preset;
   root.dataset.proseFont = proseFont;

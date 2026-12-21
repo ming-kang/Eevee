@@ -1,9 +1,8 @@
 import type { GitFileStatusCode, ProjectId, WorkspaceFile } from "@eevee/protocol";
 import type { FileFocus } from "./document-quote.ts";
-import { asRecord } from "./transcript.ts";
+import { asRecord } from "./transcript-tools.ts";
 
 export type DocumentTab = {
-  kind: "file";
   workspaceId: string;
   file: Omit<WorkspaceFile, "workspace">;
   visit?: number;
@@ -14,7 +13,7 @@ export type DocumentTabs = { tabs: DocumentTab[]; active: string | null };
 export const documentTabsKey = (projectId: ProjectId) => `eevee:doc-tabs:${projectId}`;
 
 export function documentTabId(tab: DocumentTab) {
-  return `file:${encodeURIComponent(tab.workspaceId)}:${tab.file.path}`;
+  return `${encodeURIComponent(tab.workspaceId)}:${tab.file.path}`;
 }
 
 export function openDocumentTab(state: DocumentTabs, tab: DocumentTab): DocumentTabs {
@@ -57,8 +56,8 @@ export function parseDocumentTabs(raw: string | null): DocumentTabs {
     if (!Array.isArray(saved)) return empty;
     const tabs = new Map<string, DocumentTab>();
     for (const value of saved) {
-      const { kind, workspaceId, file } = asRecord(value);
-      if (kind !== "file" || typeof workspaceId !== "string" || !workspaceId) continue;
+      const { workspaceId, file } = asRecord(value);
+      if (typeof workspaceId !== "string" || !workspaceId) continue;
       const { path, name, dir, label, mimeType, size } = asRecord(file);
       if (
         typeof path !== "string" ||
@@ -76,7 +75,6 @@ export function parseDocumentTabs(raw: string | null): DocumentTabs {
       )
         continue;
       const tab: DocumentTab = {
-        kind,
         workspaceId,
         file: { path, name, dir, label, mimeType, size },
       };

@@ -1,10 +1,5 @@
-import type { BackgroundTaskId, ProjectId, WorkerId } from "../ids.ts";
-import {
-  type StreamEndEvent,
-  StreamEndEventSchema,
-  type TaskReadMode,
-  type TicketId,
-} from "../schemas/common.ts";
+import type { BackgroundTaskId, ProjectId } from "../ids.ts";
+import { type StreamEndEvent, StreamEndEventSchema, type TaskReadMode } from "../schemas/common.ts";
 import type { ListProjectTasksQuery, ListTasksQuery } from "../schemas/queries.ts";
 import {
   type ListProjectTasksResponse,
@@ -13,6 +8,7 @@ import {
   ListTasksResponseSchema,
   type ReadTaskResponse,
   ReadTaskResponseSchema,
+  type TaskOwner,
   type TaskResponse,
   TaskResponseSchema,
   type TaskStreamChunkEvent,
@@ -46,9 +42,7 @@ export type TaskStreamEvent =
   | ({ readonly type: "status" } & TaskResponse)
   | ({ readonly type: "end" } & StreamEndEvent);
 
-export type TaskOwner =
-  | { readonly kind: "router" }
-  | { readonly kind: "ticket"; readonly ticketId: TicketId; readonly workerId: WorkerId };
+export type { TaskOwner };
 
 function taskOwnerPath(projectId: ProjectId, owner: TaskOwner): string {
   const project = `/projects/${encodeURIComponent(projectId)}`;

@@ -45,7 +45,6 @@ import {
   type DocumentTab,
   type DocumentTabs,
   documentTabId,
-  openDocumentTab,
   type PreviewRevision,
   previewMode,
   syncPreviewRevision,
@@ -683,6 +682,7 @@ export function Documents({
   quote,
   fileFocus,
   clearFileFocus,
+  openDocument,
 }: {
   project: ProjectSummary;
   documents: DocumentTabs;
@@ -691,6 +691,7 @@ export function Documents({
   quote?: Quote;
   fileFocus?: FileFocus;
   clearFileFocus?: () => void;
+  openDocument: (file: WorkspaceFile) => boolean;
 }) {
   const { t } = useI18n();
   const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
@@ -770,16 +771,9 @@ export function Documents({
   }, []);
   const openExplorerFile = useCallback(
     (file: WorkspaceFile) => {
-      const { workspace, ...metadata } = file;
-      const workspaceId = project.workspaces[workspace];
-      if (workspaceId) {
-        clearFileFocus?.();
-        setDocuments((current) =>
-          openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
-        );
-      }
+      if (openDocument(file)) clearFileFocus?.();
     },
-    [clearFileFocus, project.workspaces, setDocuments],
+    [clearFileFocus, openDocument],
   );
   function close(tab: DocumentTab) {
     const tabId = documentTabId(tab);

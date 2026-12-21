@@ -75,12 +75,7 @@ function ProjectUsage({ projectId }: { projectId: ProjectId }) {
     [projectId],
   );
   const { data, error } = useQuery(loadSummary);
-  const { number } = useMemo(
-    () => ({
-      number: new Intl.NumberFormat(locale),
-    }),
-    [locale],
-  );
+  const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   if (error) return <ErrorLine message={error} />;
   if (!data) return <Empty>{t("Loading…")}</Empty>;
   const totals = summarizeUsage(data.usage);

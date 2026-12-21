@@ -38,7 +38,7 @@ export async function resolveSource(
     (await context.resolveTicket?.(id).catch(() => undefined));
   const ticket = async (
     id: TicketId,
-    selection: Omit<BoardSelection, "kind" | "id">,
+    selection: Omit<BoardSelection, "id">,
   ): Promise<SourceTarget> => {
     if ((await findTicket(id))?.id !== id) return { kind: "unavailable" };
     const workerId = selection.resultFocus?.workerId ?? selection.panel?.workerId;
@@ -46,7 +46,7 @@ export async function resolveSource(
       const owner = await context.resolveWorker(workerId).catch(() => undefined);
       if (owner?.ticketId !== id) return { kind: "unavailable" };
     }
-    return { kind: "board", selection: { kind: "ticket", id, ...selection } };
+    return { kind: "board", selection: { id, ...selection } };
   };
   switch (anchor.kind) {
     case "ticket": {
@@ -55,7 +55,6 @@ export async function resolveSource(
       const target: SourceTarget = {
         kind: "board",
         selection: {
-          kind: "ticket",
           id: anchor.ticketId,
           section: "requirements",
           todoId: anchor.todoId,

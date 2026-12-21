@@ -175,7 +175,7 @@ test("delivery positions are one-based and scoped to a frozen acceptance revisio
       revision: item.revision,
       item: item.item,
     }),
-    { kind: "ticket", id: ticketId, delivery: { revision: 23, item: 2 } },
+    { id: ticketId, delivery: { revision: 23, item: 2 } },
   );
 });
 
@@ -267,7 +267,6 @@ test("accepted work leads with its conclusion and links its delivery by acceptan
   const deliveryAction = content.actions[0];
   assert.ok(deliveryAction);
   assert.deepEqual(boardListActionSelection(delivered.id, deliveryAction), {
-    kind: "ticket",
     id: delivered.id,
     delivery: { revision: 2 },
   });
@@ -320,7 +319,6 @@ test("running work shows a Worker title, progress, other Workers, services, and 
   const servicesAction = content.actions[0];
   assert.ok(servicesAction);
   assert.deepEqual(boardListActionSelection(running.id, servicesAction), {
-    kind: "ticket",
     id: running.id,
     services: true,
   });

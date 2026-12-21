@@ -44,7 +44,6 @@ test("absolute links keep the original project even when both projects have t-1 
     assert.deepEqual(await resolveBoardRef(ref, projectB, lookup), {
       projectId: projectA,
       selection: {
-        kind: "ticket",
         id: ticketId,
         ...(view ? { resultFocus: { workerId, view } } : { panel: { kind: "run", workerId } }),
       },
@@ -63,7 +62,7 @@ test("absolute links keep the original project even when both projects have t-1 
   assert.ok(ref?.kind === "ticket");
   assert.deepEqual(await resolveBoardRef(ref, projectB, async () => assert.fail()), {
     projectId: projectA,
-    selection: { kind: "ticket", id: ticketId, delivery: { revision: 23, item: 2 } },
+    selection: { id: ticketId, delivery: { revision: 23, item: 2 } },
   });
 });
 
@@ -77,7 +76,7 @@ test("a late Worker lookup cannot replace newer navigation", async () => {
     assert.equal(id, projectA);
     return request.promise;
   });
-  history.go({ selection: { kind: "ticket", id: TicketId.from(2) } }, "push");
+  history.go({ selection: { id: TicketId.from(2) } }, "push");
   request.resolve({ ticketId: TicketId.from(1) });
   assert.equal((await pending).projectId, projectA);
   assert.equal(current(), false);
@@ -87,7 +86,7 @@ test("parses ticket, delivery, artifact and report eevee refs strictly", () => {
   assert.deepEqual(parseEeveeRef("eevee:t-17"), {
     kind: "ticket",
     ticketId: "t-17",
-    selection: { kind: "ticket", id: "t-17" },
+    selection: { id: "t-17" },
   });
   assert.deepEqual(parseEeveeRef("eevee:w-42/report"), {
     kind: "worker",
@@ -136,12 +135,6 @@ test("parses workspace file, line range, diff and workspace hint refs while bloc
     kind: "file",
     path: "paper/draft.md",
     start: 10,
-    diff: true,
-  });
-  assert.deepEqual(parseEeveeRef("eevee:file/paper/draft.md?workspace=docs&mode=diff"), {
-    kind: "file",
-    path: "paper/draft.md",
-    workspace: "docs",
     diff: true,
   });
   assert.equal(formatFileLineBadge({ kind: "file", path: "a.md", start: 18 }), "L18");

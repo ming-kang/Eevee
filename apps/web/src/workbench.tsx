@@ -23,7 +23,7 @@ import {
 } from "react";
 import { useAnnotations } from "./annotations.tsx";
 import { api, useAction } from "./api.ts";
-import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
+import { activeBoardWork, type BoardSelection } from "./board.ts";
 import {
   documentTabId,
   documentTabsKey,
@@ -127,8 +127,9 @@ export function Workbench({
   const openTree = useCallback(() => setTree({}), []);
   const markMessage = useCallback((editEntryId: number) => setTree({ editEntryId }), []);
   const closeTree = useCallback(() => setTree(undefined), []);
-  const [messageFocus, setMessageFocus] = useState<MessageFocus | EeveeMessageRef>();
-  const [questionFocus, setQuestionFocus] = useState<{ id: QuestionId }>();
+  const [routerFocus, setRouterFocus] = useState<
+    { kind: "message"; ref: MessageFocus | EeveeMessageRef } | { kind: "question"; id: QuestionId }
+  >();
   const [documents, setDocuments] = useState(() =>
     parseDocumentTabs(readStorage(documentTabsKey(project.id))),
   );
@@ -182,7 +183,7 @@ export function Workbench({
   const detail = useMemo(
     () =>
       selection && (expanded || tab === "board")
-        ? resolveBoardSelection(selection, tickets)
+        ? tickets.find((ticket) => ticket.id === selection.id)
         : undefined,
     [selection, expanded, tab, tickets],
   );
@@ -295,8 +296,7 @@ export function Workbench({
   const openQuestion = useCallback(
     (id: QuestionId) => {
       showRouter();
-      setMessageFocus(undefined);
-      setQuestionFocus({ id });
+      setRouterFocus({ kind: "question", id });
     },
     [showRouter],
   );
@@ -461,9 +461,7 @@ export function Workbench({
       const { workspace, ...metadata } = file;
       const workspaceId = project.workspaces[workspace];
       if (!workspaceId) return false;
-      setDocuments((current) =>
-        openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
-      );
+      setDocuments((current) => openDocumentTab(current, { workspaceId, file: metadata }));
       return true;
     },
     [project.workspaces],
@@ -484,8 +482,7 @@ export function Workbench({
     (ref: MessageFocus | EeveeMessageRef) => {
       pending();
       showRouter();
-      setQuestionFocus(undefined);
-      setMessageFocus(ref);
+      setRouterFocus({ kind: "message", ref });
     },
     [pending, showRouter],
   );
@@ -818,12 +815,12 @@ export function Workbench({
                   running={state?.router.activity === "running"}
                   failed={state?.router.activity === "failed"}
                   questions={questions}
-                  questionFocus={questionFocus}
+                  questionFocus={routerFocus?.kind === "question" ? routerFocus : undefined}
                   pendingQuestionCount={state?.counts.pendingQuestions}
                   questionsHistory={feed.questionsHistory}
                   ensureQuestion={ensureQuestion}
                   questionStatus={questionStatus}
-                  messageFocus={messageFocus}
+                  messageFocus={routerFocus?.kind === "message" ? routerFocus.ref : undefined}
                   openQuestion={openQuestion}
                   quote={quote}
                   markMessage={markMessage}
@@ -856,6 +853,7 @@ export function Workbench({
                 selection={selection}
                 detailDocked={detailDocked}
                 openBoardItem={openBoardItem}
+                openDocument={openDocument}
                 closed={layout.inspectorClosed || paired}
                 closePane={layout.mobile ? undefined : dismissInspector}
                 quote={quote}
@@ -870,7 +868,7 @@ export function Workbench({
                   <BoardDetail
                     key={selection.id}
                     projectId={project.id}
-                    ticket={detail.ticket}
+                    ticket={detail}
                     expanded={detailExpanded}
                     selection={selection}
                     navigate={openBoardItem}
@@ -934,7 +932,7 @@ export function Workbench({
                 editEntryId={tree.editEntryId}
                 close={closeTree}
                 openMessage={openMessageRef}
-                openTicket={(id: TicketId) => applyBoardSelection({ kind: "ticket", id })}
+                openTicket={(id: TicketId) => applyBoardSelection({ id })}
               />
             </Suspense>
           )}

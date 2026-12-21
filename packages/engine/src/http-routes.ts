@@ -621,31 +621,17 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       );
       sendJson(res, 200, await projects.restoreRouterInputs(params.projectId, id));
     }),
-    ...(
-      [
-        "/projects/:projectId/router/retry",
-        "/projects/:projectId/conversations/router/retry",
-      ] as const
-    ).map((path) =>
-      route("POST", path, async ({ res, params }) => {
-        sendJson(res, 202, await projects.retryRouter(params.projectId));
-      }),
-    ),
-    ...(
-      [
-        "/projects/:projectId/router/compact",
-        "/projects/:projectId/conversations/router/compact",
-      ] as const
-    ).map((path) =>
-      route("POST", path, async ({ req, res, params }) => {
-        const input = await readOptionalBody(
-          req,
-          CompactConversationRequestSchema,
-          "CompactConversationRequest",
-        );
-        sendJson(res, 202, await projects.compactRouter(params.projectId, input));
-      }),
-    ),
+    route("POST", "/projects/:projectId/router/retry", async ({ res, params }) => {
+      sendJson(res, 202, await projects.retryRouter(params.projectId));
+    }),
+    route("POST", "/projects/:projectId/router/compact", async ({ req, res, params }) => {
+      const input = await readOptionalBody(
+        req,
+        CompactConversationRequestSchema,
+        "CompactConversationRequest",
+      );
+      sendJson(res, 202, await projects.compactRouter(params.projectId, input));
+    }),
     route("GET", "/projects/:projectId/router/tree", async ({ res, url, params }) => {
       sendJson(res, 200, await projects.getRouterTree(params.projectId, parseTreeQuery(url)));
     }),

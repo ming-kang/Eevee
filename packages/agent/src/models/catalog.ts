@@ -6,6 +6,7 @@ import {
   getBuiltinProviders,
 } from "@earendil-works/pi-ai/providers/all";
 import { CompatSchemasByApi } from "@earendil-works/pi-ai/providers/compat-schema";
+import type { CompatFieldInfo } from "@eevee/protocol";
 import type { ModelEntryConfig, ModelOverrideConfig } from "./model-config.ts";
 import { CHAT_API_STREAMS } from "./provider-composer.ts";
 
@@ -98,13 +99,6 @@ export function getBuiltinProviderInfo(id: string): BuiltinProviderInfo | undefi
   return info;
 }
 
-export type CompatFieldInfo = {
-  readonly key: string;
-  readonly kind: "boolean" | "enum" | "number" | "stringMap" | "json";
-  readonly options?: readonly string[];
-  readonly note?: string;
-};
-
 type JsonSchemaShape = {
   readonly type?: string;
   readonly const?: unknown;
@@ -114,7 +108,7 @@ type JsonSchemaShape = {
   readonly description?: string;
 };
 
-function enumOptions(schema: JsonSchemaShape): readonly string[] | undefined {
+function enumOptions(schema: JsonSchemaShape): string[] | undefined {
   const choices = schema.anyOf ?? [schema];
   const values = choices.map((choice) => choice.const);
   return values.length > 0 && values.every((value) => typeof value === "string")
@@ -224,7 +218,7 @@ export function matchBuiltinModels(
     .slice(0, max);
 }
 
-export type BuiltinFieldDiff = {
+type BuiltinFieldDiff = {
   readonly field: string;
   readonly applicable: boolean;
   readonly checked: boolean;

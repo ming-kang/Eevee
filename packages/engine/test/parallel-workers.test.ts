@@ -164,8 +164,6 @@ test("HTTP stops only the targeted concurrent Worker; SSE attributes both runs a
     p.stop({ ...stop, workerId: WorkerId.from(999999) }),
     apiError(404, "ticket_not_found"),
   );
-  const legacyStop = { ...stop, run: b.dispatchNo };
-  await assert.rejects(p.stop(legacyStop), apiError(400, "invalid_request"));
   const stopping = await p.stop(stop);
   assert.equal(stopping.status, "running");
   assert.deepEqual(

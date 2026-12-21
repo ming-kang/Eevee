@@ -73,21 +73,9 @@
   }
   .model-levels .picker-row { font-family: var(--ev-font-mono); }
   .picker-hover-bridge { @apply absolute w-2 bg-transparent; }
-  .board-profile-trigger, .worker-profile-pill { @apply max-w-[9rem]; }
   .worker-profile-pill {
-    @apply truncate rounded-full px-2 py-0.5 text-xs text-muted;
+    @apply max-w-[9rem] truncate rounded-full px-2 py-0.5 text-xs text-muted;
     corner-shape: round;
     background: var(--ev-hover);
   }
-  .picker-popover .profile-row {
-    @apply h-auto min-h-12 items-start py-1.5;
-  }
-  .profile-row .picker-check { @apply mt-0.5; }
-  .profile-row-details { @apply grid min-w-0 grow gap-0.5; }
-  .profile-row-heading { @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] items-baseline gap-2 font-medium; }
-  .profile-model {
-    @apply text-right text-xs font-normal text-subtle;
-    font-family: var(--ev-font-mono);
-  }
-  .profile-description { @apply text-xs text-muted; }
 }

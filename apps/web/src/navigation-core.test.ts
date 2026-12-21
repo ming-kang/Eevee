@@ -5,7 +5,6 @@ import { createReadingHistory, type Place } from "./navigation-core.ts";
 
 const board: Place = { expanded: false, surface: "inspector", tab: "board" };
 const history = (ticket: TicketId) => ({
-  kind: "ticket" as const,
   id: ticket,
   section: "history" as const,
 });
@@ -14,14 +13,10 @@ test("going back restores the earlier place together with its own view state", (
   const h = createReadingHistory<string>({ ...board, selection: history(TicketId.from(1)) });
   h.current.entry.views.set("acceptances:t-1", [6]);
   const left: string[] = [];
-  h.go(
-    { selection: { kind: "ticket", id: TicketId.from(1), delivery: { revision: 1 } } },
-    "push",
-    (entry) => {
-      entry.frame = "page two";
-      left.push(String(entry.views.get("acceptances:t-1")));
-    },
-  );
+  h.go({ selection: { id: TicketId.from(1), delivery: { revision: 1 } } }, "push", (entry) => {
+    entry.frame = "page two";
+    left.push(String(entry.views.get("acceptances:t-1")));
+  });
   assert.deepEqual(left, ["6"]);
   assert.equal(h.current.entry.views.has("acceptances:t-1"), false);
   const restored = h.back();
@@ -44,7 +39,6 @@ test("a slower navigation is abandoned once a newer one happens, but in-place ch
   h.go(
     {
       selection: {
-        kind: "ticket",
         id: TicketId.from(1),
         resultFocus: { workerId: WorkerId.from(42), view: "report" },
       },
@@ -70,7 +64,7 @@ test("starting a second async navigation immediately supersedes the first before
 test("starting over from a top-level view forgets the reading trail", () => {
   const h = createReadingHistory<undefined>(board);
   h.go({ selection: history(TicketId.from(1)) }, "push");
-  h.go({ selection: { kind: "ticket", id: TicketId.from(2) } }, "push");
+  h.go({ selection: { id: TicketId.from(2) } }, "push");
   assert.equal(h.canGoBack, true);
   h.go({ selection: undefined, tab: "document" }, "reset");
   assert.equal(h.canGoBack, false);

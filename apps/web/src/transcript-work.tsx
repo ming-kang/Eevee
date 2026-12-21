@@ -13,20 +13,22 @@ import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { formatRunError } from "./run-feedback.ts";
 import {
-  asRecord,
-  diffStats,
   formatMessageTime,
   type ThoughtStep,
   type ToolStep,
-  toolAction,
   toolAnchor,
-  toolDiff,
-  toolInProgress,
-  toolSummary,
   type Worked,
   workedOpen,
 } from "./transcript.ts";
 import { Thoughts } from "./transcript-awareness.tsx";
+import {
+  asRecord,
+  diffStats,
+  toolAction,
+  toolDiff,
+  toolInProgress,
+  toolSummary,
+} from "./transcript-tools.ts";
 import { useCopyFeedback } from "./ui.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
 import { failedSteps, stepHeading, summarizeWork } from "./work-summary.ts";

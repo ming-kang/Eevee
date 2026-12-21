@@ -320,7 +320,7 @@ function TicketOverview({
                 key={section}
                 type="button"
                 className="ticket-worker-link"
-                onClick={() => navigate({ kind: "ticket", id: ticket.id, section })}
+                onClick={() => navigate({ id: ticket.id, section })}
               >
                 {t(sections[section])}
                 <ChevronRight />
@@ -364,7 +364,7 @@ export function BoardDetail(props: BoardDetailProps) {
     [reader],
   );
   const back = useRef<HTMLButtonElement>(null);
-  const root: BoardSelection = { kind: "ticket", id: summary.id };
+  const root: BoardSelection = { id: summary.id };
   const actions: DeliveryActions = {
     delivery: (revision, item) => navigate({ ...root, delivery: { revision, item } }),
     report: (workerId) => navigate({ ...root, resultFocus: { workerId, view: "report" } }),

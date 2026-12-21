@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseNoticeData } from "@eevee/protocol";
 import { contextMeterState } from "./context-meter.ts";
 import { translate } from "./i18n-core.ts";
 import { classifyFailure, formatRunError, retryCountdown } from "./run-feedback.ts";
@@ -69,30 +68,6 @@ test("stepHeading keeps the operand in the verb and adds only what it leaves out
     detail: "git log",
     mono: true,
   });
-});
-
-test("structured notices keep the report, version and file list separate from presentation", () => {
-  const report = {
-    ticketId: "t-12345678",
-    status: "review",
-    title: "Merge: env",
-    workerId: "w-4",
-    dispatchNo: 2,
-    editedPaths: ["src/env, dev.js", "src/env.js"],
-    body: "Done.\n\n---\n\nStill part.",
-    specVersion: 1,
-    currentSpecVersion: 2,
-  };
-  const data = {
-    type: "ticket_reports",
-    reports: [
-      report,
-      { ...report, dispatchNo: 3, status: "failed", body: "rate limited" },
-      { ...report, dispatchNo: 4, status: "stopped", body: "" },
-    ],
-  };
-  const parsed = parseNoticeData(data);
-  assert.deepEqual(parsed, data);
 });
 
 test("tps estimates density, deducts the opening burst, and reconciles settled tokens", () => {

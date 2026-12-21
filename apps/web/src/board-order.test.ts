@@ -128,7 +128,7 @@ test("active board work counts running/stopping tickets and summarizes active Wo
   const review = { ...ticket(7, 9, "review"), title: "Review" };
   assert.deepEqual(activeBoardWork([stopping, running, review]), {
     count: 2,
-    selection: { kind: "ticket", id: running.id },
+    selection: { id: running.id },
     title: "Run",
     progress: "Working",
   });

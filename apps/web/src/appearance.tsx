@@ -65,7 +65,7 @@ export function Appearance() {
               <span
                 className="theme-preview"
                 data-theme-preset={id}
-                data-color-scheme={scheme}
+                data-theme={scheme}
                 aria-hidden="true"
               >
                 <span className="theme-preview-sidebar">

@@ -22,7 +22,7 @@ export function isBlobId(value: string): boolean {
   return BLOB_ID.test(value);
 }
 
-export function blobUrl(projectId: ProjectId, blobId: string): string {
+function blobUrl(projectId: ProjectId, blobId: string): string {
   return `${API_PREFIX}/projects/${encodeURIComponent(projectId)}/blobs/${blobId}`;
 }
 

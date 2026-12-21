@@ -241,10 +241,9 @@ export function boardListActionSelection(
   ticketId: TicketId,
   action: BoardListAction,
 ): BoardSelection | undefined {
-  if (action.kind === "services") return { kind: "ticket", id: ticketId, services: true };
+  if (action.kind === "services") return { id: ticketId, services: true };
   if (action.kind === "delivery") {
     return {
-      kind: "ticket",
       id: ticketId,
       delivery: {
         revision: action.revision,

@@ -56,10 +56,6 @@
   .ticket-mention-head > svg { @apply ml-auto; }
   .ticket-mention-excerpt { @apply line-clamp-2 text-[13px] leading-5 text-muted wrap-anywhere; }
   .ticket-mentions-pager { @apply flex items-center justify-between gap-2 pt-1 text-xs; }
-  .ticket-section > .ticket-disclosure { @apply text-[13px]; }
-  .ticket-section .ticket-timeline { @apply overflow-visible px-0 py-1; }
-  .ticket-section .acceptance-history > h3 { @apply sr-only; }
-  .ticket-section > .ticket-result-history { @apply mt-0 border-t-0; }
   .board-context > .ticket-result-history { @apply mt-0 border-t-0 pt-0; }
   .board-context > .ticket-result-history .ticket-disclosure { @apply items-baseline py-1.5 text-[13px] leading-5; }
   .board-context > .ticket-result-history .ticket-disclosure > svg { @apply self-start mt-0.5; }
@@ -72,7 +68,6 @@
   .worker-site-header { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-2 px-3 text-sm; }
   .board-detail:is([data-expanded="true"], [data-paired]) .worker-site-header { @apply h-(--ev-header-h); }
   .worker-site-header > .worker-target-picker { @apply min-h-8 w-auto min-w-0 flex-1 rounded-lg px-2 py-1 text-[13px]; }
-  .worker-site-header .board-profile-trigger { max-width: 40%; }
   .worker-site-meta { @apply flex items-center gap-2 px-4 pb-2 text-xs text-subtle wrap-anywhere empty:hidden; }
   .worker-site .ticket-result-unavailable { @apply px-4; }
   .board-detail[data-expanded="true"]:not([data-paired]) :is(.board-detail-title, .board-context) {

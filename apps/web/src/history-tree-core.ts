@@ -1,5 +1,4 @@
 import {
-  type HistoryMark,
   isHistoryMessage,
   MARK_REFERENCE_LIMIT,
   type TreePage,
@@ -8,7 +7,11 @@ import {
 } from "@eevee/protocol";
 import type { MessageFocus } from "./quote.ts";
 
-export type MarkDraft = Omit<HistoryMark, "author"> & { target: TreeRow };
+export type MarkDraft = {
+  target: TreeRow;
+  text: string;
+  references: number[];
+};
 
 export function editMark(target: TreeRow): MarkDraft {
   const current = target.marks.find((mark) => mark.author === "user");

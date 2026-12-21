@@ -4,6 +4,7 @@ import {
   type QuestionId,
   type RouterQuestion,
   type TicketSummary as Ticket,
+  type WorkspaceFile,
 } from "@eevee/protocol";
 import { ArrowLeft, FileText, KanbanSquare, PanelRightClose } from "lucide-react";
 import { type Dispatch, memo, type SetStateAction } from "react";
@@ -37,6 +38,7 @@ export const Inspector = memo(function Inspector({
   selection,
   detailDocked,
   openBoardItem,
+  openDocument,
   closed,
   closePane,
   quote,
@@ -57,6 +59,7 @@ export const Inspector = memo(function Inspector({
   selection?: BoardSelection;
   detailDocked: boolean;
   openBoardItem: (selection: BoardSelection) => void;
+  openDocument: (file: WorkspaceFile) => boolean;
   closed: boolean;
   closePane?: () => void;
   quote?: Quote;
@@ -129,6 +132,7 @@ export const Inspector = memo(function Inspector({
             quote={quote}
             fileFocus={fileFocus}
             clearFileFocus={clearFileFocus}
+            openDocument={openDocument}
           />
         </PanelBoundary>
       </div>

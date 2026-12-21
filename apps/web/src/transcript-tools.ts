@@ -25,8 +25,7 @@ export function toolDiff(step: ToolStep): string {
   const edits = Array.isArray(args.edits) ? args.edits.map(asRecord) : [args];
   return edits
     .map((edit) => {
-      const oldText = edit.oldText ?? edit.old_text;
-      const newText = edit.newText ?? edit.new_text;
+      const { oldText, newText } = edit;
       if (typeof oldText !== "string" || typeof newText !== "string") return "";
       return [
         "@@",

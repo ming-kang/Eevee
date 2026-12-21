@@ -2,6 +2,7 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import type { SkillPolicyMap, SkillTriggerMode } from "@eevee/protocol";
 import { parse as parseYaml } from "yaml";
 import { errorMessage, isRecord } from "../shared/guards.ts";
 import { createIgnoreRule, type IgnoreRule, isIgnoredByRules } from "../shared/ignore.ts";
@@ -42,9 +43,7 @@ export type SkillDiagnostic = {
   readonly skillName?: string;
 };
 
-export type SkillTriggerMode = "model" | "user" | "disabled";
-
-export type SkillPolicyMap = Readonly<Record<string, SkillTriggerMode>>;
+export type { SkillPolicyMap, SkillTriggerMode };
 
 type ExtractedFrontmatter = {
   readonly hasFrontmatter: boolean;

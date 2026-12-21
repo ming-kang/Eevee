@@ -21,10 +21,10 @@ import type { MessageFocus } from "./quote.ts";
 
 export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
 
-export type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
+type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
 
 export type BoardRef = EeveeTicketRef | EeveeWorkerRef;
-export type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef;
+type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef;
 
 export function resolveRouterFocus(
   focus: MessageFocus | EeveeMessageRef | undefined,
@@ -47,7 +47,6 @@ export async function resolveBoardRef(
   return {
     projectId,
     selection: {
-      kind: "ticket",
       id: ticketId,
       ...(view ? { resultFocus: { workerId, view } } : { panel: { kind: "run", workerId } }),
     },
@@ -93,7 +92,6 @@ export function parseEeveeRef(href: string, routerEntryId?: number): EeveeRef | 
   return {
     ...ref,
     selection: {
-      kind: "ticket",
       id: ticketId,
       ...(revision !== undefined && {
         delivery: { revision, ...(item && { item }) },

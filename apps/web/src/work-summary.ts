@@ -1,11 +1,6 @@
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
-import {
-  type ToolStep,
-  toolAction,
-  toolInProgress,
-  toolSummary,
-  type WorkedStep,
-} from "./transcript.ts";
+import type { ToolStep, WorkedStep } from "./transcript.ts";
+import { toolAction, toolInProgress, toolSummary } from "./transcript-tools.ts";
 
 type Activity = { label: LocaleKey; single?: LocaleKey; subject?: string };
 
@@ -20,7 +15,7 @@ function text(args: ToolStep["args"], key: string) {
 
 function stepActivity({ key, name, args }: ToolStep): Activity {
   const action = text(args, "action");
-  const path = text(args, "path") ?? text(args, "file_path");
+  const path = text(args, "path");
   const ticketId = text(args, "ticketId");
   switch (name) {
     case "read":

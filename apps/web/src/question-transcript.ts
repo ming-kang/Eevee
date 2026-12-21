@@ -1,6 +1,5 @@
 import { QuestionId, type RouterQuestion } from "@eevee/protocol";
 import {
-  asRecord,
   type QuestionRow,
   streamingThought,
   type TranscriptItem,
@@ -8,6 +7,7 @@ import {
   type Worked,
   type WorkedStep,
 } from "./transcript.ts";
+import { asRecord } from "./transcript-tools.ts";
 
 type QuestionIndex = ReadonlyMap<QuestionId, RouterQuestion>;
 

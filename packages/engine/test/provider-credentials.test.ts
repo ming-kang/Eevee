@@ -85,7 +85,7 @@ test("failed credential writes restore models.json and the active runtime so cre
   );
 });
 
-test("replacing or signing out clears legacy literals but preserves configured references and built-in credentials", async () => {
+test("replacing or signing out clears inline keys but preserves configured references and built-in credentials", async () => {
   await withTestEngine(
     async ({ client, engine }) => {
       await client.createProvider({ ...local, apiKey: "old-key" });
@@ -94,7 +94,7 @@ test("replacing or signing out clears legacy literals but preserves configured r
       assert.equal((await engine.models().getAuth(local.id))?.auth.apiKey, "new-key");
       await client.logoutProvider(local.id);
       assert.equal((await client.getProviderDetail(local.id)).provider.configured, false);
-      await client.updateProvider(local.id, { apiKey: "legacy-only" });
+      await client.updateProvider(local.id, { apiKey: "inline-only" });
       await client.logoutProvider(local.id);
       assert.equal((await client.getProviderDetail(local.id)).provider.configured, false);
       await client.updateProvider(local.id, { apiKey: "$LOCAL_KEY" });

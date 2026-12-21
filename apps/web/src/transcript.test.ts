@@ -6,12 +6,11 @@ import {
   INDEPENDENT_CHECK_NOTE,
   specChangedNote,
 } from "@eevee/protocol";
+import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { projectA } from "./test-projects.ts";
 import {
-  diffStats,
   formatMessageTime,
   isGroupedMessage,
-  parseUserReferences as parseRefs,
   readableCount,
   reduceTranscript as reduce,
   latestRouterRetryKey as retryKey,
@@ -20,11 +19,10 @@ import {
   splitLiveTranscript,
   type ToolStep,
   type TranscriptItem,
-  toolAction,
-  toolSummary,
   workedOpen,
 } from "./transcript.ts";
 import { findMatches, buildQuotedTargets as quotedTargets } from "./transcript-targets.ts";
+import { diffStats, toolAction, toolSummary } from "./transcript-tools.ts";
 import { stepHeading, summarizeWork } from "./work-summary.ts";
 
 type Live = NonNullable<Parameters<typeof reduce>[1]>;
@@ -881,7 +879,7 @@ test("out-of-order results pair by ID; missing calls kept; orphan results shown"
     e(2, [
       r("b", "\u001b[32mready\u001b[0m\r\n", { details: { exitCode: 0 }, timestamp: 4500 }),
       r("a", "read result", { timestamp: 3000 }),
-      { role: "tool", toolCallId: "orphan", toolName: "write", content: "orphan result" },
+      { role: "toolResult", toolCallId: "orphan", toolName: "write", content: "orphan result" },
     ]),
     e(3, [reply]),
   ]);

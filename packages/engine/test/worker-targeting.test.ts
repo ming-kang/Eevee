@@ -382,15 +382,6 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
         assert.notEqual(dId, aId);
         await waitFor(() => holdingA, "A held for stop ownership");
         try {
-          const legacy = {
-            status: "stopped",
-            workerId: dId,
-            conversationId: WorkerId.number(dId),
-          } as const;
-          await assert.rejects(
-            client.stopTicket(projectId, ticketId, legacy),
-            apiError(400, "invalid_request"),
-          );
           await assert.rejects(
             client.stopTicket(projectId, otherTicketId, { status: "stopped", workerId: dId }),
             apiError(404, "ticket_not_found"),

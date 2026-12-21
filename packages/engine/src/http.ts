@@ -119,10 +119,7 @@ export async function startEngineHttpServer(
         return;
       }
       if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-        sendApiError(res, 400, {
-          code: "incompatible_protocol",
-          message: `Incompatible API protocol. Update your client to use ${API_PREFIX}.`,
-        });
+        sendApiError(res, 404, { code: "not_found", message: "Route not found" });
         return;
       }
       try {
