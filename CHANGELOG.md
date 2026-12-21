@@ -39,10 +39,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Today opens as a notebook over the workbench without replacing your document or Board. Press `Alt+3` to write, `Enter` for the next item, `Shift+Enter` for a line break, and `@` to link a Ticket. Edits save automatically.
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
 - With a 400K working context, Workers start background compaction at about 380K. They keep the latest message boundary and everything added while summarizing, without a separate retention setting.
-- After context compaction, Workers retain their Ticket, recent instructions from the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks.
+- After context compaction, Workers retain their Ticket, recent instructions from the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks and lists a bounded set of files touched in the latest compacted slice, prioritizing modifications.
 - The Router can browse exchanges by year, month and day, filter by speaker or Ticket, and search and read originals even after compaction. Compaction no longer inserts a memory timeline.
 - The Router can read individual past messages and cite them with links such as `[original request](eevee:m-27)`. In the Web app these links jump to the message in the current project's conversation.
-- Router compaction preserves the thread of your discussion, distinguishing your decisions from proposals. The handoff includes recent directions, open Tickets, pending questions and running tasks.
+- Router compaction preserves the thread of your discussion, distinguishing your decisions from proposals. The handoff includes recent directions, open Tickets, pending questions and running tasks, even after a fallback summary.
 - Custom Router instructions, from the project or Settings, now add to Eevee's built-in Router guidance instead of replacing it. Remove any copied default guidance from your instructions.
 - The Router can inspect a Worker's recent turns, tool calls and errors without interrupting it, and checks why a Worker failed before replacing it. If the replacement misses the same way, the Router stops retrying and tells you.
 

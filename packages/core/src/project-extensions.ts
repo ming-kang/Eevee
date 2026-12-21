@@ -13,7 +13,7 @@ import {
   type TaskManager,
 } from "@eevee/agent";
 import type { CreateTicketRequest, Ticket, TicketId, UpdateTicketRequest } from "@eevee/protocol";
-import { createCompactionCheckpoints } from "./compaction-checkpoint.ts";
+import { compactionCheckpoint } from "./compaction-checkpoint.ts";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
@@ -93,7 +93,6 @@ type ProjectExtensionsOptions = {
 
 export function installProjectExtensions(options: ProjectExtensionsOptions): void {
   const { config } = options;
-  const { checkpoint, restoreWorker } = createCompactionCheckpoints(options.snapshot);
   const extensions: Extension[] = [
     createBaseExtension({
       ...options.contextDirs,
@@ -111,7 +110,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     ...(options.memory ? [createMemoryExtension(options.memory)] : []),
     createCachedCompactionExtension({
       onUsage: options.onCompactionUsage,
-      checkpoint,
+      checkpoint: compactionCheckpoint,
       snapshot: options.snapshot,
     }),
     createRouterExtension({
@@ -120,7 +119,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       update: options.updateTicket,
       send: options.sendTicket,
     }),
-    createWorkerExtension({ config, restoreCheckpoint: restoreWorker }),
+    createWorkerExtension({ config }),
     ...(options.extensions ?? []),
   ];
   for (const extension of extensions) options.registry.install(extension);

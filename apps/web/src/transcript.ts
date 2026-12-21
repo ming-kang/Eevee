@@ -334,7 +334,12 @@ function reduceMessagesSlice(
       items.push({
         kind: "compaction",
         key,
-        text: text.replace(/^[\s\S]*?<summary>\s*|\s*<\/summary>\s*$/g, "").trim(),
+        text: text
+          .replace(
+            /^[\s\S]*?<summary>\s*(?:<handoff source="eevee">\s*)?|\s*(?:<\/handoff>\s*)?<\/summary>\s*$/g,
+            "",
+          )
+          .trim(),
         delta:
           typeof tokensBefore === "number" && typeof tokensAfter === "number"
             ? tokensBefore - tokensAfter

@@ -1,6 +1,6 @@
 import { contentText, type Message } from "@earendil-works/pi-ai";
-import { CompactionEntry, type EntryRecord } from "@earendil-works/pi-durable";
-import { parseEeveeRef } from "@eevee/protocol";
+import type { EntryRecord } from "@earendil-works/pi-durable";
+import { estimateTokens, parseEeveeRef } from "@eevee/protocol";
 import { recordedFileOps } from "../../shared/file-ops.ts";
 import { isRecord } from "../../shared/guards.ts";
 
@@ -130,20 +130,6 @@ ${outline}
 Return only the handoff. Keep it concise and omit empty sections.${focus}`;
 }
 
-function parseFileBlock(text: string, tag: string): string[] {
-  const pattern = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g");
-  const files: string[] = [];
-  for (const match of text.matchAll(pattern)) {
-    const body = match[1];
-    if (body === undefined) continue;
-    for (const line of body.split("\n")) {
-      const trimmed = line.trim();
-      if (trimmed.length > 0) files.push(trimmed);
-    }
-  }
-  return files;
-}
-
 function addFileOp(fileOps: FileOperations, toolName: string, path: unknown): void {
   if (typeof path !== "string" || path.length === 0) return;
   switch (toolName) {
@@ -163,14 +149,6 @@ export function extractFileOps(entries: readonly EntryRecord[]): FileOperations 
   const fileOps: FileOperations = { read: new Set(), written: new Set(), edited: new Set() };
   const pending = new Map<string, { name: string; path: unknown }>();
   for (const entry of entries) {
-    if (CompactionEntry.is(entry)) {
-      const text = (entry.model ?? [])
-        .filter((message) => message.role === "user")
-        .map((message) => contentText(message.content))
-        .join("\n");
-      for (const file of parseFileBlock(text, "read-files")) fileOps.read.add(file);
-      for (const file of parseFileBlock(text, "modified-files")) fileOps.edited.add(file);
-    }
     for (const message of entry.model ?? []) {
       if (message.role === "assistant" && message.stopReason === "toolUse") {
         for (const block of message.content) {
@@ -200,19 +178,43 @@ export function computeFileLists(fileOps: FileOperations): CompactionFileLists {
   return { readFiles, modifiedFiles };
 }
 
+const MAX_FILE_LIST_TOKENS = 1024;
+
+function fileSection(
+  tag: "read-files" | "modified-files",
+  paths: readonly string[],
+  budget: number,
+): { text: string; tokens: number } {
+  if (paths.length === 0) return { text: "", tokens: 0 };
+  const open = `<${tag}>\n`;
+  const close = `\n</${tag}>`;
+  let tokens = estimateTokens(open) + estimateTokens(close);
+  const included: string[] = [];
+  for (let index = 0; index < paths.length; index++) {
+    const path = paths[index] as string;
+    const remaining = paths.length - index - 1;
+    const lineTokens = estimateTokens(`${path}\n`);
+    const markerTokens = remaining > 0 ? estimateTokens(`(+${remaining} more)\n`) : 0;
+    if (tokens + lineTokens + markerTokens > budget) break;
+    included.push(path);
+    tokens += lineTokens;
+  }
+  const omitted = paths.length - included.length;
+  const lines = omitted > 0 ? [...included, `(+${omitted} more)`] : included;
+  const text = `${open}${lines.join("\n")}${close}`;
+  return { text, tokens: estimateTokens(text) };
+}
+
 function formatFileOperations(
   readFiles: readonly string[],
   modifiedFiles: readonly string[],
 ): string {
-  const sections: string[] = [];
-  if (readFiles.length > 0) {
-    sections.push(`<read-files>\n${readFiles.join("\n")}\n</read-files>`);
-  }
-  if (modifiedFiles.length > 0) {
-    sections.push(`<modified-files>\n${modifiedFiles.join("\n")}\n</modified-files>`);
-  }
-  if (sections.length === 0) return "";
-  return `\n\n${sections.join("\n\n")}`;
+  const gap = readFiles.length && modifiedFiles.length ? estimateTokens("\n\n") : 0;
+  const budget = MAX_FILE_LIST_TOKENS - gap;
+  const readFloor = fileSection("read-files", readFiles, 0).tokens;
+  const modified = fileSection("modified-files", modifiedFiles, budget - readFloor);
+  const read = fileSection("read-files", readFiles, budget - modified.tokens);
+  return [read.text, modified.text].filter(Boolean).join("\n\n");
 }
 
 export function blockTag(block: string): string | undefined {
@@ -233,12 +235,14 @@ export function checkpointSummary(
 ): { summary: string; readFiles: string[]; modifiedFiles: string[] } {
   const { readFiles, modifiedFiles } = computeFileLists(fileOps);
   const tags = [
+    "handoff",
     "read-files",
     "modified-files",
     ...blocks.flatMap((block) => blockTag(block) ?? []),
   ];
   const body = withoutBlocks(text, tags).trim();
-  const operations = formatFileOperations(readFiles, modifiedFiles).trim();
-  const summary = [...blocks, body, operations].filter(Boolean).join("\n\n");
+  const operations = formatFileOperations(readFiles, modifiedFiles);
+  const content = [...blocks, body, operations].filter(Boolean).join("\n\n");
+  const summary = `<handoff source="eevee">\n${content}\n</handoff>`;
   return { summary, readFiles, modifiedFiles };
 }

@@ -11,6 +11,7 @@ import {
 import { estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   AgentDoc,
+  CompactionEntry,
   type CompactionHooks,
   type CompactionReason,
   CompactionTask,
@@ -20,6 +21,8 @@ import {
   defineExtension,
   type EntryId,
   type Extension,
+  type GenerationHooks,
+  GenerationTask,
   type HookApi,
   hook,
   type ModelRef,
@@ -30,7 +33,6 @@ import {
   blockTag,
   checkpointSummary,
   extractFileOps,
-  type FileOperations,
   type KeptStart,
   keptStart,
   summaryInstruction,
@@ -53,7 +55,6 @@ export type CheckpointProvider = (
   context: Context,
 ) => Promise<{
   readonly blocks: readonly string[];
-  readonly fileOps?: FileOperations;
   readonly outline?: string;
 }>;
 
@@ -200,7 +201,7 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
     if (result === "aborted") return { kind: "decline" };
 
     const { text, usage } = result;
-    const files = facts?.fileOps ?? extractFileOps(compaction.entries);
+    const files = extractFileOps(compaction.entries);
     const { summary, readFiles, modifiedFiles } = checkpointSummary(text, files, blocks);
     notify(() =>
       options.onCompact?.({
@@ -217,9 +218,52 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
     return { kind: "summary", summary };
   };
 
+  const beforeRequest: GenerationHooks["beforeRequest"] = async ({ messages }, api, context) => {
+    const { snapshot } = options;
+    if (!snapshot) return;
+    const index = messages.findIndex((message) => message.role !== "system");
+    const first = messages[index];
+    if (first?.role !== "user") return;
+    const text = contentText(first.content);
+    const start = text.indexOf("<summary>");
+    if (
+      start < 0 ||
+      (text.startsWith('<summary>\n<handoff source="eevee">\n', start) &&
+        text.endsWith("\n</handoff>\n</summary>"))
+    )
+      return;
+
+    const head = (await snapshot(api.conversationId, context))?.head;
+    const summary = head?.model?.[0];
+    if (
+      !head?.head ||
+      !CompactionEntry.is(head) ||
+      summary?.role !== "user" ||
+      contentText(summary.content) !== text
+    )
+      return;
+
+    const key = `eevee.handoff:${head.id}`;
+    let content = await api.memo<string>(key, context);
+    if (content === undefined) {
+      const previous = await snapshot(api.conversationId, context, head.head);
+      const cut = previous?.entries.findIndex((entry) => entry.id === head.head) ?? -1;
+      const entries = previous && cut >= 0 ? previous.entries.slice(0, cut) : [];
+      const facts = await options.checkpoint?.({ firstKept: head.head, entries }, api, context);
+      const restored = text.replace(
+        /<summary>([\s\S]*)<\/summary>/,
+        (_, body: string) =>
+          `<summary>\n${checkpointSummary(body, extractFileOps(entries), facts?.blocks ?? []).summary}\n</summary>`,
+      );
+      content = await api.memo(key, restored, context);
+    }
+    if (content === text) return;
+    return { messages: messages.with(index, { ...first, content }) };
+  };
+
   return defineExtension({
     name: AGENT_EXTENSIONS.cachedCompaction,
-    hooks: [hook(CompactionTask, { beforeCompact })],
+    hooks: [hook(CompactionTask, { beforeCompact }), hook(GenerationTask, { beforeRequest })],
   });
 }
 
