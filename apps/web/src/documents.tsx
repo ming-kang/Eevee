@@ -94,12 +94,14 @@ import { useStoredFlag, wrapLines } from "./stored-flag.ts";
 import { TablePreview } from "./table-preview.tsx";
 import { showError, showToast } from "./toast.tsx";
 import { Empty, ErrorLine, Loading, useCopyFeedback } from "./ui.tsx";
+import type { WordFacts } from "./word-view.tsx";
 import type { WorkspaceChange } from "./workspace-changes.ts";
 import type { WorkspaceGit } from "./workspace-git.ts";
 import { workspacePath } from "./workspace-path.ts";
 
 const CodeEditor = lazyPart(() => import("./code-editor.tsx"));
 const Spreadsheet = lazyPart(() => import("./spreadsheet.tsx"));
+const WordView = lazyPart(() => import("./word-view.tsx"));
 const PdfView = lazyPart(() => import("./pdf-view.tsx").then((m) => ({ default: m.PdfView })));
 const PierreDiffView = lazyPart(() =>
   import("./pierre-diff-view.tsx").then((m) => ({ default: m.PierreDiffView })),
@@ -337,6 +339,7 @@ const FilePreview = memo(function FilePreview({
   );
   const [loadedMedia, setLoadedMedia] = useState(-1);
   const [failedMedia, setFailedMedia] = useState(-1);
+  const [wordFacts, setWordFacts] = useState<WordFacts>();
   const [pdfPages, setPdfPages] = useState<readonly FindLine[]>([]);
   const [conflict, setConflict] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -361,7 +364,7 @@ const FilePreview = memo(function FilePreview({
     draft.content.length * 3 > MAX_PREVIEW_BYTES &&
     utf8Encoder.encode(draft.content).length > MAX_PREVIEW_BYTES;
   const mediaUrl = htmlPreview ? `${serveUrl}?refresh=${revision}` : `${url}&refresh=${revision}`;
-  const loadSpreadsheet = useCallback(
+  const loadBytes = useCallback(
     async (signal: AbortSignal) => {
       const response = await workspaceFetch(url, { signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -415,6 +418,7 @@ const FilePreview = memo(function FilePreview({
   const paged = problem === "too-large" && readsText;
   const readsPdf =
     showFile && kind === "pdf" && !problem && !!result.data && failedMedia !== revision;
+  const readsWord = showFile && kind === "word" && !problem && !!result.data;
   const pdfLines = useCallback(() => pdfPages, [pdfPages]);
   const lines = useMemo(
     () => (content === undefined ? undefined : () => sourceLines(content)),
@@ -428,11 +432,13 @@ const FilePreview = memo(function FilePreview({
         ? "part"
         : readsPdf
           ? pdfLines
-          : problem || content === undefined
-            ? undefined
-            : kind === "markdown" || kind === "table"
-              ? "rendered"
-              : lines;
+          : readsWord && wordFacts
+            ? "rendered"
+            : problem || content === undefined
+              ? undefined
+              : kind === "markdown" || kind === "table"
+                ? "rendered"
+                : lines;
   const find = useDocumentFind({ scope, active, source: findSource });
   const focusContent = draft ? draft.content : content;
   const focusResolution = useMemo(() => {
@@ -495,7 +501,11 @@ const FilePreview = memo(function FilePreview({
           ? undefined
           : focusResolution?.kind === "changed" || focusMissing
             ? t("The quoted text has changed. Showing the current file.")
-            : focusHasTarget && problem !== "missing" && !readsPdf && (paged || !textKind)
+            : focusHasTarget &&
+                problem !== "missing" &&
+                !readsPdf &&
+                !readsWord &&
+                (paged || !textKind)
               ? t("This preview can’t point to the quoted place.")
               : undefined);
   const refreshing =
@@ -527,7 +537,12 @@ const FilePreview = memo(function FilePreview({
     scope,
     `${projectId}:${id}:${showDiff ? "diff" : sourceMode ? "source" : "file"}`,
     {
-      ready: !draft && (showDiff || content !== undefined || (readsPdf && loadedMedia >= 0)),
+      ready:
+        !draft &&
+        (showDiff ||
+          content !== undefined ||
+          (readsPdf && loadedMedia >= 0) ||
+          (readsWord && wordFacts !== undefined)),
       restore: visitFocus === undefined,
     },
   );
@@ -628,12 +643,12 @@ const FilePreview = memo(function FilePreview({
       )
     : -1;
   const parent = file.path.split("/").slice(0, -1);
-  const outlined =
-    showFile &&
-    kind === "markdown" &&
-    !draft &&
-    !problem &&
-    (content?.match(/^#{1,6}\s/gm)?.length ?? 0) >= OUTLINE_HEADINGS;
+  const headings = readsWord
+    ? (wordFacts?.headings ?? 0)
+    : kind === "markdown"
+      ? (content?.match(/^#{1,6}\s/gm)?.length ?? 0)
+      : 0;
+  const outlined = showFile && !draft && !problem && headings >= OUTLINE_HEADINGS;
   return (
     <section
       ref={scope}
@@ -829,13 +844,15 @@ const FilePreview = memo(function FilePreview({
           kind={
             readsPdf
               ? "pages"
-              : !showFile || content === undefined || problem
-                ? "whole"
-                : kind === "markdown" || kind === "table"
-                  ? "prose"
-                  : "code"
+              : readsWord
+                ? "prose"
+                : !showFile || content === undefined || problem
+                  ? "whole"
+                  : kind === "markdown" || kind === "table"
+                    ? "prose"
+                    : "code"
           }
-          content={readsPdf ? "" : content}
+          content={readsPdf || readsWord ? "" : content}
           focus={visitFocus}
           draft={addDraft}
           reportMissing={setFocusMissing}
@@ -913,8 +930,20 @@ const FilePreview = memo(function FilePreview({
             />
           ) : kind === "spreadsheet" ? (
             <Suspense fallback={<Loading />}>
-              <Spreadsheet key={revision} load={loadSpreadsheet} failed={notice("workbook")} />
+              <Spreadsheet key={revision} load={loadBytes} failed={notice("workbook")} />
             </Suspense>
+          ) : readsWord ? (
+            <PreviewBoundary resetOn={revision} fallback={notice("word")}>
+              <Suspense fallback={<Loading />}>
+                <WordView
+                  load={loadBytes}
+                  revision={revision}
+                  focus={visitFocus}
+                  shown={setWordFacts}
+                  failed={notice("word")}
+                />
+              </Suspense>
+            </PreviewBoundary>
           ) : content === undefined ? null : kind === "markdown" ? (
             <div className="scroll document-prose">
               <DocumentMarkdown
@@ -965,7 +994,9 @@ const FilePreview = memo(function FilePreview({
                 kind: "file",
                 workspace: directory,
                 path: file.path,
-                ...(start !== undefined && (readsPdf ? { page: start } : { start, end })),
+                ...(start !== undefined &&
+                  !readsWord &&
+                  (readsPdf ? { page: start } : { start, end })),
                 ...(context && { context }),
               },
             };

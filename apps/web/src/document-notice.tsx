@@ -27,6 +27,7 @@ const icons: Record<DocumentProblem, LucideIcon> = {
   media: MonitorX,
   pdf: MonitorX,
   workbook: FileSpreadsheet,
+  word: FileWarning,
   diff: FileWarning,
   code: FileCode,
 };

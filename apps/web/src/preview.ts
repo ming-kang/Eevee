@@ -21,6 +21,8 @@ export function previewKind(mime: string) {
     mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
   )
     return "spreadsheet";
+  if (mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    return "word";
   if (
     mime.startsWith("text/") ||
     ["application/json", "application/jsonl", "application/x-ndjson"].includes(mime)

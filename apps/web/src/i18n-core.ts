@@ -282,6 +282,10 @@ export const zhCN = {
   "This browser can’t play this file": "当前浏览器无法播放这个文件",
   "The format may not be supported. Open it in another app.":
     "格式可能不受支持。请用其他应用打开。",
+  "Couldn’t open this document": "打不开这份文档",
+  "This document is empty.": "这份文档是空的。",
+  "Text, tables and images only. Open the file to see its page layout.":
+    "这里只显示文字、表格和图片。要看版面，请用其他应用打开。",
   "Couldn’t open this PDF": "打不开这份 PDF",
   "The file may be damaged or password-protected. Open it in another app.":
     "文件可能已损坏，或者设有密码。请用其他应用打开。",

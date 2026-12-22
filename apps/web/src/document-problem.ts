@@ -12,6 +12,7 @@ export type DocumentProblem =
   | "media"
   | "pdf"
   | "workbook"
+  | "word"
   | "diff"
   | "code";
 
@@ -63,6 +64,11 @@ export const problemCopy = {
     detail: "The file may be damaged or password-protected.",
     actions: ["retry", "native", "download"],
   },
+  word: {
+    title: "Couldn’t open this document",
+    detail: "The file may be damaged or password-protected.",
+    actions: ["retry", "native", "download"],
+  },
   diff: {
     title: "Couldn’t show this diff",
     detail: "Git may be busy. Try again in a moment.",
@@ -89,7 +95,9 @@ export const textKinds: ReadonlySet<PreviewKind> = new Set([
 
 export function previewLimit(kind: PreviewKind) {
   if (textKinds.has(kind) || kind === "html") return MAX_PREVIEW_BYTES;
-  return kind === "spreadsheet" ? 16 * MAX_PREVIEW_BYTES : Number.POSITIVE_INFINITY;
+  return kind === "spreadsheet" || kind === "word"
+    ? 16 * MAX_PREVIEW_BYTES
+    : Number.POSITIVE_INFINITY;
 }
 
 export function responseProblem(

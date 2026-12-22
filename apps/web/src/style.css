@@ -200,6 +200,7 @@
   .sheet-strip button { @apply shrink-0; }
   .spreadsheet-table { @apply min-h-0 flex-1; }
   .spreadsheet-table td { @apply min-w-24; }
+  .word-document :is(td, th) > p { @apply m-0; }
   .spreadsheet-caption { @apply px-3 pb-2 text-xs text-muted; }
   .document-prose [data-preview-focus], .table-preview tr[data-preview-focus] > * {
     background: color-mix(in oklab, var(--ev-accent) 20%, var(--ev-canvas));
