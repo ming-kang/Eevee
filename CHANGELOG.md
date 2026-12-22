@@ -69,6 +69,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - A provider’s page lists its models first and keeps connection options under Advanced configuration.
 - Signing in to a provider is in your language from start to finish, and the device code has a copy button.
 - Settings → MCP can sign you out of a server, and its status updates by itself while the server connects. The page your browser lands on after signing in says what to do next in Chinese and English. **Breaking:** MCP server status reports `signedIn` instead of `authRequired`.
+- Status labels, links, errors and code are easier to read in all four themes, light and dark. In the code and diff views, comments no longer fade into the dark background.
 - When a background task ends, the Worker’s conversation shows the command, how it ended and a link to its output, instead of the text written for the model.
 - Documents use one toolbar for every file type and can expand over the conversation. Files that cannot be shown explain why and what to do next.
 - Unsaved document edits survive switching projects, and Eevee asks before discarding them.

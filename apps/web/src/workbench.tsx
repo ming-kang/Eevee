@@ -1003,6 +1003,9 @@ export function Workbench({
               } as CSSProperties
             }
           >
+            {(routerHidden || (layout.mobile && surface !== "center")) && (
+              <h1 className="sr-only">{project.title}</h1>
+            )}
             <WorkbenchSidebar
               project={project}
               projects={projects}

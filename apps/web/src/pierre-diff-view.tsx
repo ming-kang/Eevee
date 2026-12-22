@@ -56,7 +56,7 @@ import { readStorage, writeStorage } from "./storage.ts";
 import { useTheme } from "./theme.ts";
 
 const DIFF_STYLE_STORAGE_KEY = "eevee-diff-style";
-const PIERRE_THEMES = { light: "pierre-light", dark: "pierre-dark" } as const;
+const PIERRE_THEMES = { light: "github-light-high-contrast", dark: "github-dark-default" } as const;
 
 const WORKER_POOL_OPTIONS: WorkerPoolOptions = {
   workerFactory: () =>
@@ -98,6 +98,7 @@ const EEVEE_DIFFS_UNSAFE_CSS = `
     --diffs-modified-color-override: var(--ev-accent);
     --diffs-bg-addition-emphasis-override: color-mix(in oklab, var(--ev-positive) 24%, var(--ev-canvas));
     --diffs-bg-deletion-emphasis-override: color-mix(in oklab, var(--ev-danger) 24%, var(--ev-canvas));
+    --diffs-bg-selection-override: color-mix(in oklab, var(--ev-accent) 45%, var(--ev-canvas));
     --diffs-scrollbar-gutter-override: 6px;
   }
   [data-code]::-webkit-scrollbar-thumb {

@@ -16,6 +16,16 @@ export type Command = {
   run: () => void;
 };
 
+export function commandGroups<T extends Pick<Command, "group">>(commands: readonly T[]) {
+  const groups: { group: string; items: { item: T; row: number }[] }[] = [];
+  for (const [row, item] of commands.entries()) {
+    const last = groups.at(-1);
+    if (last?.group === item.group) last.items.push({ item, row });
+    else groups.push({ group: item.group, items: [{ item, row }] });
+  }
+  return groups;
+}
+
 const apple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 
 export function shortcutLabel(keys: string, mac = apple) {

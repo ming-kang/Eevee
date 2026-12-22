@@ -24,8 +24,8 @@
   --ev-accent-soft: color-mix(in oklab, var(--ev-accent) 11%, transparent);
   --ev-link: var(--ev-accent);
 
-  --ev-danger: oklch(54% 0.17 24);
-  --ev-positive: oklch(49% 0.14 152);
+  --ev-danger: oklch(50% 0.165 24);
+  --ev-positive: oklch(47% 0.13 152);
   --ev-warning: oklch(69.02% 0.1368 82.36);
   --ev-warning-fg: oklch(49% 0.105 76);
   --ev-danger-soft: color-mix(in oklab, var(--ev-danger) 10%, transparent);
@@ -37,7 +37,7 @@
   --ev-diff-removed-fg: var(--ev-danger);
   --ev-diff-removed-bg: var(--ev-danger-soft);
   --ev-diff-removed-marker: var(--ev-danger);
-  --ev-ansi-green: oklch(49% 0.14 152);
+  --ev-ansi-green: oklch(47% 0.13 152);
   --ev-ansi-blue: oklch(50% 0.15 252);
   --ev-ansi-magenta: oklch(52% 0.15 322);
   --ev-ansi-violet: oklch(50% 0.16 292);
@@ -119,14 +119,14 @@
   --ev-separator: color-mix(in oklab, var(--ev-fg) 9%, transparent);
   --ev-hover: color-mix(in oklab, var(--ev-fg) 6.5%, transparent);
   --ev-selected: color-mix(in oklab, var(--ev-fg) 10.5%, transparent);
-  --ev-accent-soft: color-mix(in oklab, var(--ev-accent) 16%, transparent);
+  --ev-accent-soft: color-mix(in oklab, var(--ev-accent) 11%, transparent);
 
-  --ev-danger: oklch(75% 0.135 22);
+  --ev-danger: oklch(80% 0.105 22);
   --ev-positive: oklch(78% 0.115 158);
   --ev-warning: oklch(82% 0.125 80);
   --ev-warning-fg: oklch(87% 0.105 82);
-  --ev-danger-soft: color-mix(in oklab, var(--ev-danger) 15%, transparent);
-  --ev-positive-soft: color-mix(in oklab, var(--ev-positive) 15%, transparent);
+  --ev-danger-soft: color-mix(in oklab, var(--ev-danger) 11%, transparent);
+  --ev-positive-soft: color-mix(in oklab, var(--ev-positive) 11%, transparent);
   --ev-warning-soft: color-mix(in oklab, var(--ev-warning) 18%, transparent);
   --ev-ansi-green: oklch(75% 0.13 152);
   --ev-ansi-blue: oklch(74% 0.13 248);
@@ -152,7 +152,7 @@
   --ev-subtle: oklch(50% 0.008 76);
   --ev-border: oklch(24% 0.008 72 / 0.095);
   --ev-border-strong: oklch(24% 0.008 72 / 0.17);
-  --ev-accent: oklch(53.5% 0.115 44);
+  --ev-accent: oklch(51.5% 0.115 44);
   --ev-accent-fg: oklch(99% 0.003 88);
 }
 
@@ -164,10 +164,10 @@
   --ev-fill: oklch(38.4% 0.009 74);
   --ev-fg: oklch(91.5% 0.007 84);
   --ev-muted: oklch(85.5% 0.007 78);
-  --ev-subtle: oklch(80% 0.006 76);
+  --ev-subtle: oklch(81% 0.006 76);
   --ev-border: oklch(95% 0.006 84 / 0.1);
   --ev-border-strong: oklch(95% 0.006 84 / 0.18);
-  --ev-accent: oklch(74.5% 0.105 52);
+  --ev-accent: oklch(79% 0.095 54);
   --ev-accent-fg: oklch(21% 0.01 58);
 }
 
@@ -192,10 +192,10 @@
   --ev-fill: oklch(38.4% 0.023 250);
   --ev-fg: oklch(91.5% 0.01 245);
   --ev-muted: oklch(85.5% 0.014 248);
-  --ev-subtle: oklch(80% 0.014 248);
+  --ev-subtle: oklch(81% 0.014 248);
   --ev-border: oklch(94% 0.014 246 / 0.105);
   --ev-border-strong: oklch(94% 0.014 246 / 0.185);
-  --ev-accent: oklch(74.5% 0.115 242);
+  --ev-accent: oklch(79% 0.1 242);
   --ev-accent-fg: oklch(20.5% 0.02 250);
 }
 
@@ -221,7 +221,7 @@
   --ev-fill: oklch(38.2% 0 0);
   --ev-fg: oklch(92% 0 0);
   --ev-muted: oklch(85.5% 0 0);
-  --ev-subtle: oklch(80% 0 0);
+  --ev-subtle: oklch(81% 0 0);
   --ev-border: oklch(98% 0 0 / 0.105);
   --ev-border-strong: oklch(98% 0 0 / 0.185);
   --ev-accent: oklch(87% 0 0);
@@ -250,10 +250,10 @@
   --ev-fill: oklch(38.4% 0.023 166);
   --ev-fg: oklch(91.5% 0.012 162);
   --ev-muted: oklch(85.5% 0.014 164);
-  --ev-subtle: oklch(80% 0.014 164);
+  --ev-subtle: oklch(81% 0.014 164);
   --ev-border: oklch(94% 0.014 162 / 0.105);
   --ev-border-strong: oklch(94% 0.014 162 / 0.185);
-  --ev-accent: oklch(75.5% 0.115 160);
+  --ev-accent: oklch(79% 0.105 160);
   --ev-accent-fg: oklch(20% 0.018 166);
 }
 

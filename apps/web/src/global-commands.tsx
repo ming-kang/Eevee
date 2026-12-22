@@ -18,7 +18,7 @@ import {
 } from "./command-palette.ts";
 import { problemText } from "./error-messages.ts";
 import { useOverlay } from "./escape-stack.ts";
-import { type Command, shortcutLabel } from "./global-commands-core.ts";
+import { type Command, commandGroups, shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { previewKind } from "./preview.ts";
@@ -108,33 +108,38 @@ export function CommandPalette({
         />
         <kbd>Esc</kbd>
       </div>
-      <div className="palette-results" role="listbox" id={listId} aria-label={t("Command palette")}>
+      <div className="palette-results">
         {!filtered.length && !search.error && (
           <p className="empty" data-pending={search.pending || undefined}>
             {t(search.pending ? "Searching…" : "No matching commands.")}
           </p>
         )}
-        {filtered.map((item, row) => (
-          <div key={item.id} role="presentation">
-            {filtered[row - 1]?.group !== item.group && <h3>{item.group}</h3>}
-            <button
-              ref={row === selected ? activeRow : undefined}
-              type="button"
-              role="option"
-              className="row"
-              tabIndex={-1}
-              id={`${listId}-${row}`}
-              aria-selected={row === selected}
-              onMouseMove={() => setSelectedId(item.id)}
-              onClick={() => choose(item)}
-            >
-              {item.icon}
-              <span className="grow truncate">{item.label}</span>
-              {item.detail && <span className="palette-detail">{item.detail}</span>}
-              {item.keys && <kbd>{shortcutLabel(item.keys)}</kbd>}
-            </button>
-          </div>
-        ))}
+        <div role="listbox" id={listId} aria-label={t("Command palette")}>
+          {commandGroups(filtered).map(({ group, items }) => (
+            <fieldset key={items[0]?.item.id} aria-label={group}>
+              <h3 role="presentation">{group}</h3>
+              {items.map(({ item, row }) => (
+                <button
+                  key={item.id}
+                  ref={row === selected ? activeRow : undefined}
+                  type="button"
+                  role="option"
+                  className="row"
+                  tabIndex={-1}
+                  id={`${listId}-${row}`}
+                  aria-selected={row === selected}
+                  onMouseMove={() => setSelectedId(item.id)}
+                  onClick={() => choose(item)}
+                >
+                  {item.icon}
+                  <span className="grow truncate">{item.label}</span>
+                  {item.detail && <span className="palette-detail">{item.detail}</span>}
+                  {item.keys && <kbd>{shortcutLabel(item.keys)}</kbd>}
+                </button>
+              ))}
+            </fieldset>
+          ))}
+        </div>
         {search.more && (
           <p className="palette-note">
             {t("More tickets match. Add a word to narrow the search.")}
@@ -273,37 +278,39 @@ export function QuickOpen({
         />
         <kbd>Esc</kbd>
       </div>
-      <div className="palette-results" role="listbox" id={listId} aria-label={t("Quick open")}>
+      <div className="palette-results">
         {error && <p className="empty">{problemText(error, t)}</p>}
         {!error && !items.length && (
           <p className="empty">{loading ? t("Loading…") : t("No matching files.")}</p>
         )}
-        {items.map((item, row) => (
-          <button
-            key={item.id}
-            ref={row === selected ? activeRow : undefined}
-            type="button"
-            role="option"
-            className="row"
-            tabIndex={-1}
-            id={`${listId}-${row}`}
-            aria-selected={row === selected}
-            onMouseMove={() => setIndex(row)}
-            onClick={() => choose(item)}
-          >
-            {previewKind(item.file.mimeType) === "download" ? (
-              <File aria-hidden="true" />
-            ) : (
-              <FileText aria-hidden="true" />
-            )}
-            <span className="truncate">{item.name}</span>
-            {item.detail && (
-              <span className="palette-path truncate" title={item.path}>
-                {item.detail}
-              </span>
-            )}
-          </button>
-        ))}
+        <div role="listbox" id={listId} aria-label={t("Quick open")}>
+          {items.map((item, row) => (
+            <button
+              key={item.id}
+              ref={row === selected ? activeRow : undefined}
+              type="button"
+              role="option"
+              className="row"
+              tabIndex={-1}
+              id={`${listId}-${row}`}
+              aria-selected={row === selected}
+              onMouseMove={() => setIndex(row)}
+              onClick={() => choose(item)}
+            >
+              {previewKind(item.file.mimeType) === "download" ? (
+                <File aria-hidden="true" />
+              ) : (
+                <FileText aria-hidden="true" />
+              )}
+              <span className="truncate">{item.name}</span>
+              {item.detail && (
+                <span className="palette-path truncate" title={item.path}>
+                  {item.detail}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
       </div>
       <ToastHost inDialog />
     </dialog>

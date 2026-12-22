@@ -8,7 +8,7 @@ import {
   withFoundTickets,
 } from "./command-palette.ts";
 import { createEscapeStack } from "./escape-stack.ts";
-import { type Command, ticketCommands } from "./global-commands-core.ts";
+import { type Command, commandGroups, ticketCommands } from "./global-commands-core.ts";
 import {
   clampWidth,
   parseStoredCollapsed,
@@ -199,4 +199,16 @@ test("Escape dispatches only to the topmost layer and cleans up removed layers",
   assert.equal(remove.mock.callCount(), 1);
   assert.equal(target.dispatchEvent(keydown("Escape")), true);
   assert.deepEqual(calls, ["picker", "drawer"]);
+});
+
+test("the palette groups neighbouring commands and keeps their overall row numbers", () => {
+  const commands = ["a", "a", "b", "a"].map((group) => ({ group }));
+  assert.deepEqual(
+    commandGroups(commands).map(({ group, items }) => [group, items.map(({ row }) => row)]),
+    [
+      ["a", [0, 1]],
+      ["b", [2]],
+      ["a", [3]],
+    ],
+  );
 });
