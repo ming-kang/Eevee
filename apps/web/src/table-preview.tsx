@@ -4,18 +4,23 @@ import { TABLE_ROWS, tablePreview } from "./preview.ts";
 import { intersects, type PreviewRange, revealPreview } from "./preview-focus.ts";
 import { Empty } from "./ui.tsx";
 
+const SEARCHED_ROWS = 5_000;
+
 export const TablePreview = memo(function TablePreview({
   source,
   delimiter,
   focus,
+  searching = false,
 }: {
   source: string;
   delimiter: "," | "\t";
   focus?: PreviewRange;
+  searching?: boolean;
 }) {
   const { t } = useI18n();
   const root = useRef<HTMLDivElement>(null);
-  const [limit, setLimit] = useState(TABLE_ROWS);
+  const [chosen, setLimit] = useState(TABLE_ROWS);
+  const limit = searching ? Math.max(chosen, SEARCHED_ROWS) : chosen;
   const preview = useMemo(
     () => tablePreview(source, delimiter, { limit, ...(focus && { focus }) }),
     [source, delimiter, limit, focus],

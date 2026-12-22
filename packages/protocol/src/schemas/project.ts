@@ -252,6 +252,7 @@ const WorkspaceTreeSnapshotSchema = obj({
   paths: arr(str({ minLength: 1 })),
   truncated: bool(),
   total: int({ minimum: 0 }),
+  hidden: arr(str({ minLength: 1 })),
 });
 export type WorkspaceTreeSnapshot = Static<typeof WorkspaceTreeSnapshotSchema>;
 
@@ -267,6 +268,8 @@ const WorkspaceGitEntrySchema = obj({
   relPath: str({ minLength: 1 }),
   prevRelPath: opt(str({ minLength: 1 })),
   status: GitFileStatusCodeSchema,
+  additions: opt(int({ minimum: 0 })),
+  deletions: opt(int({ minimum: 0 })),
 });
 export type WorkspaceGitEntry = Static<typeof WorkspaceGitEntrySchema>;
 

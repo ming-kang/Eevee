@@ -114,6 +114,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Open files keep up with changes on disk. When a run ends, or you return to the window or the tab, the document, its diff and the file list show the latest version. If you have selected text or are watching media, Eevee tells you instead of reloading. Documents reopen where you stopped reading.
 - Preview more files: files without an extension, dotfiles and unfamiliar types that contain text, audio and video, and text in GBK, Big5, Shift JIS and other encodings, which is read-only. Text files over 1 MB open in parts, and you can jump straight to the end.
 - Long Markdown files have an outline. Markdown, CSV and SVG can switch to their source, tables number their rows and load past the first 250, and images show their dimensions, zoom to actual size and can be copied. Line wrapping is remembered.
+- Press `Mod+F` to find text in the document or diff you are reading, including folded and off-screen lines. With the Router beside a document, it searches the side you are using.
+- Review changes one after another: step to the previous or next changed file from the diff, see how many lines each file in a report changed, and compare the old and new version of an image. Opening a changed file from a report or the changed files list goes straight to its diff.
+- When a file changes on disk while you edit it, compare both versions before you overwrite one. The button that asks the Router about selected lines sits next to them, and a side-by-side diff becomes a single column where it would not fit.
+- Quick open goes to a line with `main.ts:42`, opens files in ignored directories by their full path and can retry after an error. The file list names the directories it leaves out. API clients find them under `hidden` in the file tree, and line counts under `additions` and `deletions` in the Git status.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed
@@ -123,6 +127,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- On Windows, a diff no longer marks every line as changed when Git converts line endings.
 - Cancelling the file picker in Settings no longer closes Settings, and the notification switch follows the browser’s permission.
 - Selecting a Ticket in the composer inserts its exact ID, such as `@t-17`. Ticket and Worker references no longer attach same-named files, and file mentions preserve leading dots.
 - Adding an MCP server under an existing name no longer overwrites the existing server.

@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -13,7 +14,9 @@ import {
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
+import { FileIcon } from "./file-icon.tsx";
 import { buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
+import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import type { PierreFileTreeHandle } from "./pierre-file-tree.tsx";
@@ -25,6 +28,7 @@ const PierreFileTree = lazyPart(() => import("./pierre-file-tree.tsx"));
 
 export const FILE_SEARCH_ID = "workspaceFileSearch";
 
+const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const directoryName = (directory: string) =>
   directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
 
@@ -38,6 +42,7 @@ export const FileExplorer = memo(function FileExplorer({
   gitByWorkspace,
   onRefreshGit,
   pulse,
+  openChange,
   open,
 }: {
   project: ProjectSummary;
@@ -47,6 +52,7 @@ export const FileExplorer = memo(function FileExplorer({
   gitByWorkspace: ReadonlyMap<number, WorkspaceGitInfo>;
   onRefreshGit: () => void;
   pulse: number;
+  openChange: (file: WorkspaceFile) => void;
   open: (file: WorkspaceFile) => void;
 }) {
   const { t } = useI18n();
@@ -65,7 +71,8 @@ export const FileExplorer = memo(function FileExplorer({
   latestPulse.current = pulse;
   const loadedPulse = useRef(pulse);
   const treeRef = useRef<PierreFileTreeHandle>(null);
-  const rankedResults = useRef<HTMLUListElement>(null);
+  const listId = useId();
+  const [row, setRow] = useState(0);
 
   const selectedIndex = project.workspaces.indexOf(workspacePath);
   const selectedWorkspace = project.workspaces[selectedIndex];
@@ -183,6 +190,19 @@ export const FileExplorer = memo(function FileExplorer({
     });
     return [...ranked, ...localChanges];
   }, [searching, searchResult.data, treeData, needle]);
+  const selectedRow = rankedFiles ? Math.min(row, rankedFiles.length - 1) : -1;
+  const moveRow = (step: number, count: number) => {
+    const next = (selectedRow + step + count) % count;
+    setRow(next);
+    document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: "nearest" });
+  };
+  const hiddenDirectories = useMemo(
+    () =>
+      (tree?.workspaces ?? [])
+        .filter(({ workspace }) => selectedIndex < 0 || workspace === selectedIndex)
+        .flatMap(({ hidden }) => hidden),
+    [tree?.workspaces, selectedIndex],
+  );
   const pendingSearch =
     searchOnServer && (!searching || (!searchResult.data && !searchResult.error));
   const revealPath = reveal ? treeData.toTreePath(reveal.workspace, reveal.path) : undefined;
@@ -203,9 +223,9 @@ export const FileExplorer = memo(function FileExplorer({
   const handleOpenTreePath = useCallback(
     (treePath: string) => {
       const file = treeData.resolveFile(treePath);
-      if (file) open(file);
+      if (file) (filterChanged ? openChange : open)(file);
     },
-    [treeData, open],
+    [treeData, open, openChange, filterChanged],
   );
 
   const handleRefresh = useCallback(() => {
@@ -317,29 +337,36 @@ export const FileExplorer = memo(function FileExplorer({
             id={FILE_SEARCH_ID}
             name="workspaceFileSearch"
             aria-label={t("Search workspace files")}
+            aria-controls={rankedFiles ? listId : undefined}
+            aria-activedescendant={rankedFiles ? `${listId}-${selectedRow}` : undefined}
             placeholder={t("Search files…")}
             value={query}
             onFocus={() => setSearchFocused(true)}
             onBlur={() => setSearchFocused(false)}
             onChange={(event) => {
               setReveal(undefined);
+              setRow(0);
               setQuery(event.target.value);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && rankedFiles?.length === 1 && rankedFiles[0]) {
+              if (event.nativeEvent.isComposing) return;
+              const chosen = rankedFiles?.[selectedRow];
+              if (event.key === "Enter" && chosen) {
                 event.preventDefault();
-                open(rankedFiles[0]);
-              } else if (event.key === "ArrowDown" && rankedFiles) {
+                open(chosen);
+              } else if (rankedFiles && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
                 event.preventDefault();
-                rankedResults.current?.querySelector("button")?.focus();
+                moveRow(event.key === "ArrowDown" ? 1 : -1, rankedFiles.length);
               } else if (event.key === "ArrowDown" && !noSearchMatches) {
                 event.preventDefault();
                 treeRef.current?.focusTree();
               } else if (event.key === "Enter" && !rankedFiles && matchingFilePaths) {
-                const onlyFile = matchingFilePaths.filter((p) => !p.endsWith("/"));
-                if (onlyFile.length === 1 && onlyFile[0]) {
+                const paths = matchingFilePaths.filter((path) => !path.endsWith("/"));
+                const best = paths.find((path) => baseName(path).toLowerCase().includes(needle));
+                const first = best ?? paths[0];
+                if (first) {
                   event.preventDefault();
-                  handleOpenTreePath(onlyFile[0]);
+                  handleOpenTreePath(first);
                 }
               }
             }}
@@ -350,23 +377,28 @@ export const FileExplorer = memo(function FileExplorer({
       {searching && <ErrorLine message={searchResult.error} />}
       <div className="file-tree-viewport">
         {rankedFiles ? (
-          <ul
-            ref={rankedResults}
-            className="scroll h-full"
+          <div
+            id={listId}
+            role="listbox"
+            className="scroll file-search-results"
             aria-label={t("Search workspace files")}
           >
-            {rankedFiles.map((file) => (
-              <li key={JSON.stringify([file.workspace, file.path])}>
-                <button
-                  type="button"
-                  className="button w-full justify-start"
-                  onClick={() => open(file)}
-                >
-                  <span className="truncate">{file.label}</span>
-                </button>
-              </li>
+            {rankedFiles.map((file, index) => (
+              <button
+                key={JSON.stringify([file.workspace, file.path])}
+                type="button"
+                role="option"
+                id={`${listId}-${index}`}
+                aria-selected={index === selectedRow}
+                title={file.label}
+                onClick={() => open(file)}
+              >
+                <FileIcon path={file.name} />
+                <span className="truncate">{file.name}</span>
+                <span className="truncate">{file.dir}</span>
+              </button>
             ))}
-          </ul>
+          </div>
         ) : (!treeQuery.data && !treeQuery.error) || (pendingSearch && noSearchMatches) ? (
           <Loading />
         ) : !treePaths.length && !needle && !filterChanged ? (
@@ -412,6 +444,24 @@ export const FileExplorer = memo(function FileExplorer({
               <div className="file-tree-footer">
                 {t("File list is incomplete. Search to find more files.")}
               </div>
+            )}
+            {hiddenDirectories.length > 0 && !filterChanged && !needle && (
+              <details className="file-tree-footer">
+                <summary>
+                  {t("{count} directories not listed", { count: hiddenDirectories.length })}
+                </summary>
+                <p>
+                  {t(
+                    "Build output, dependencies and ignored directories are left out. To open a file in one, type its full path after {shortcut}.",
+                    { shortcut: shortcutLabel("Mod+P") },
+                  )}
+                </p>
+                <ul className="scroll">
+                  {hiddenDirectories.map((path) => (
+                    <li key={path}>{path}</li>
+                  ))}
+                </ul>
+              </details>
             )}
           </>
         )}

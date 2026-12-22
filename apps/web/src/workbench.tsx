@@ -111,6 +111,7 @@ import { useReplyReads, useReplyWatch } from "./use-reply-watch.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 import { MobileNav } from "./workbench-mobile-nav.tsx";
 import { WorkbenchSidebar } from "./workbench-sidebar.tsx";
+import { ChangesContext, findChange, listChanges } from "./workspace-changes.ts";
 import { useWorkspaceGit, useWorkspacePulse } from "./workspace-git.ts";
 
 const HistoryTree = lazyPart(() => import("./history-tree.tsx"));
@@ -791,12 +792,40 @@ export function Workbench({
   const pulse = useWorkspacePulse(state);
   const git = useWorkspaceGit(
     project,
-    !removed && (layout.mobile ? shown === "document" : !navClosed || shown === "document"),
+    !removed && (shown === "document" || selection !== undefined || (!layout.mobile && !navClosed)),
     pulse,
+  );
+  const changes = useMemo(
+    () => listChanges(git.byWorkspace, project.workspaces),
+    [git.byWorkspace, project.workspaces],
+  );
+  const findProjectChange = useCallback(
+    (path: string, directory?: string) => findChange(changes, project.workspaces, path, directory),
+    [changes, project.workspaces],
   );
   const dirty = useDirtyDocuments(project.id);
   const openIds = useMemo(() => new Set(tabs.documents.map(documentTabId)), [tabs.documents]);
   const { leave: leaveDocument, confirm: confirmLeave } = useDocumentLeave(project.id, openIds);
+  const walkedTab = useRef<string>(undefined);
+  const openChange = useCallback(
+    (file: WorkspaceFile, from?: string) => {
+      const workspaceId = project.workspaces[file.workspace];
+      if (workspaceId === undefined || !openDocument(file)) return;
+      const id = documentTabId({ workspaceId, file });
+      const opened = !openIds.has(id);
+      const passed = from !== undefined && from === walkedTab.current && !dirty.has(from);
+      if (passed && from !== id) setTabs((current) => closeDocumentTab(current, from).tabs);
+      if (opened || passed) walkedTab.current = opened ? id : undefined;
+      const { path, workspace } = file;
+      const place = {
+        ...documentPlace(latest(), { ...spotIn(file), diff: true }),
+        fileFocus: { path, workspace, diff: true as const },
+      };
+      if (from === undefined) enter(place);
+      else update(place);
+    },
+    [openDocument, project.workspaces, openIds, dirty, enter, spotIn],
+  );
   const [closedTabs, setClosedTabs] = useState<readonly DocumentTab[]>([]);
   const rememberTabs = (closing: readonly DocumentTab[]) =>
     setClosedTabs((current) => rememberClosed(current, closing));
@@ -856,10 +885,16 @@ export function Workbench({
       }).then((target) => {
         if (!current()) return;
         switch (target.kind) {
-          case "unavailable":
-            if (anchor.kind === "file") showError("Can’t find {message}", anchor.path);
+          case "unavailable": {
+            const gone =
+              anchor.kind === "file" && anchor.diff
+                ? findProjectChange(anchor.path, anchor.workspace)
+                : undefined;
+            if (gone) openChange(gone.file);
+            else if (anchor.kind === "file") showError("Can’t find {message}", anchor.path);
             else showError("Quoted source is unavailable", quoteAnchorText(anchor));
             return;
+          }
           case "router":
             openMessageRef(target.focus);
             return;
@@ -899,6 +934,8 @@ export function Workbench({
       applyBoardSelection,
       openDocument,
       openFolder,
+      openChange,
+      findProjectChange,
     ],
   );
 
@@ -1229,6 +1266,7 @@ export function Workbench({
         gitByWorkspace={git.byWorkspace}
         onRefreshGit={git.refresh}
         pulse={pulse}
+        openChange={openChange}
         open={openFile}
       />
     </PanelBoundary>
@@ -1260,255 +1298,268 @@ export function Workbench({
   return (
     <ProjectSignalsProvider value={feed.subscribe}>
       <ReadingProvider value={reading}>
-        <RichMarkdownProvider value={richMarkdown}>
-          <RouterConversationProvider projectId={project.id} enabled={!removed}>
-            <main
-              ref={shell}
-              className="workbench"
-              data-surface={surface}
-              data-shown={shown}
-              data-split={split}
-              data-nav-closed={navClosed}
-              data-inspector-closed={inspectorClosed}
-              data-resizing={layout.resizing}
-              style={
-                {
-                  "--nav-width": `${layout.nav}px`,
-                  "--inspector-width": `${layout.inspector}px`,
-                  "--nav-drawer-width": `${layout.navDrawerWidth}px`,
-                  "--board-drawer-width": `${layout.boardDrawerWidth}px`,
-                } as CSSProperties
-              }
-            >
-              {!(layout.mobile && surface === "center" && shown === "router") && (
-                <h1 className="sr-only">{project.title}</h1>
-              )}
-              <WorkbenchSidebar
-                header={
-                  layout.mobile ? (
-                    <>
-                      <h2>{t("Projects")}</h2>
-                      <button
-                        type="button"
-                        className="icon"
-                        aria-label={t("New project")}
-                        title={t("New project")}
-                        onClick={create}
-                      >
-                        <Plus />
-                      </button>
-                    </>
-                  ) : (
-                    <ProjectSwitcher
-                      project={project}
+        <ChangesContext value={findProjectChange}>
+          <RichMarkdownProvider value={richMarkdown}>
+            <RouterConversationProvider projectId={project.id} enabled={!removed}>
+              <main
+                ref={shell}
+                className="workbench"
+                data-surface={surface}
+                data-shown={shown}
+                data-split={split}
+                data-nav-closed={navClosed}
+                data-inspector-closed={inspectorClosed}
+                data-resizing={layout.resizing}
+                style={
+                  {
+                    "--nav-width": `${layout.nav}px`,
+                    "--inspector-width": `${layout.inspector}px`,
+                    "--nav-drawer-width": `${layout.navDrawerWidth}px`,
+                    "--board-drawer-width": `${layout.boardDrawerWidth}px`,
+                  } as CSSProperties
+                }
+              >
+                {!(layout.mobile && surface === "center" && shown === "router") && (
+                  <h1 className="sr-only">{project.title}</h1>
+                )}
+                <WorkbenchSidebar
+                  header={
+                    layout.mobile ? (
+                      <>
+                        <h2>{t("Projects")}</h2>
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label={t("New project")}
+                          title={t("New project")}
+                          onClick={create}
+                        >
+                          <Plus />
+                        </button>
+                      </>
+                    ) : (
+                      <ProjectSwitcher
+                        project={project}
+                        projects={projects}
+                        activity={activity}
+                        others={otherProjects}
+                        select={select}
+                        create={create}
+                        edit={() => edit()}
+                      />
+                    )
+                  }
+                  hidden={navClosed || drawer === "right"}
+                  collapse={layout.mobile ? undefined : dismissNav}
+                  error={
+                    action.error ||
+                    (removed
+                      ? t("Project was removed.")
+                      : routerHidden || layout.mobile
+                        ? error
+                        : undefined)
+                  }
+                  attention={attention}
+                  openSettings={() => settings(attention?.section, attention?.provider)}
+                  openPalette={() => setOverlay("palette")}
+                >
+                  {layout.mobile ? (
+                    <ProjectList
                       projects={projects}
+                      activeId={project.id}
                       activity={activity}
-                      others={otherProjects}
-                      select={select}
-                      create={create}
+                      select={(id) => (id === project.id ? showRouter() : select(id))}
                       edit={() => edit()}
                     />
-                  )
-                }
-                hidden={navClosed || drawer === "right"}
-                collapse={layout.mobile ? undefined : dismissNav}
-                error={
-                  action.error ||
-                  (removed
-                    ? t("Project was removed.")
-                    : routerHidden || layout.mobile
-                      ? error
-                      : undefined)
-                }
-                attention={attention}
-                openSettings={() => settings(attention?.section, attention?.provider)}
-                openPalette={() => setOverlay("palette")}
-              >
-                {layout.mobile ? (
-                  <ProjectList
-                    projects={projects}
-                    activeId={project.id}
-                    activity={activity}
-                    select={(id) => (id === project.id ? showRouter() : select(id))}
-                    edit={() => edit()}
-                  />
-                ) : (
-                  explorer
-                )}
-              </WorkbenchSidebar>
-              {tabStrip}
-              <div className="center pane" hidden={routerHidden} inert={covered}>
-                <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
-                  <Router
-                    project={project}
-                    enabled={!removed}
-                    projectIcon={projectIcon}
-                    tickets={tickets}
-                    running={state?.router.activity === "running"}
-                    failed={state?.router.activity === "failed"}
-                    questions={questions}
-                    focus={routerFocus}
-                    ensureQuestion={ensureQuestion}
-                    questionStatus={questionStatus}
-                    openQuestion={openQuestion}
-                    quote={quote}
-                    markMessage={markMessage}
-                    openQuoteAnchor={openQuoteAnchor}
-                    hidden={routerHidden}
-                    header={layout.mobile ? routerActions : undefined}
-                    findRef={findInRouter}
-                    openModels={settings}
-                    connectionError={error}
-                    readiness={attention?.router}
-                    missedSince={missedSince}
-                  />
-                </PanelBoundary>
-              </div>
-              <Documents
-                project={project}
-                tabs={tabs.documents}
-                active={activeTab && activeId}
-                dirty={dirty}
-                git={git}
-                pulse={pulse}
-                hidden={shown !== "document"}
-                inert={covered}
-                leave={leaveDocument}
-                close={requestClose}
-                browse={browseFiles}
-                back={back}
-                quote={quote}
-                addDraft={addDraft}
-                fileFocus={fileFocus}
-              >
-                {layout.mobile && !activeTab && explorer}
-              </Documents>
-              <PanelBoundary resetKeys={[project.id]}>
-                <Inspector
-                  projectId={project.id}
-                  tickets={tickets}
-                  counts={state?.counts}
-                  questions={questions}
-                  ticketsHistory={ticketsHistory}
-                  openQuestion={openQuestion}
-                  askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
-                  visitDraft={visitDraft}
-                  selection={selection}
-                  covered={detailDocked}
-                  openBoardItem={openBoardItem}
-                  closed={inspectorClosed}
-                  close={layout.mobile ? undefined : dismissInspector}
-                />
-              </PanelBoundary>
-              {selection && detail && (
-                <PanelBoundary
-                  resetKeys={[project.id, selection.id, detailExpanded]}
-                  hidden={detailInactive}
-                >
-                  <Suspense fallback={null}>
-                    <BoardDetail
-                      key={selection.id}
-                      projectId={project.id}
-                      ticket={detail}
-                      expanded={detailExpanded}
-                      selection={selection}
-                      navigate={openBoardItem}
+                  ) : (
+                    explorer
+                  )}
+                </WorkbenchSidebar>
+                {tabStrip}
+                <div className="center pane" hidden={routerHidden} inert={covered}>
+                  <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
+                    <Router
+                      project={project}
+                      enabled={!removed}
+                      projectIcon={projectIcon}
+                      tickets={tickets}
+                      running={state?.router.activity === "running"}
+                      failed={state?.router.activity === "failed"}
                       questions={questions}
+                      focus={routerFocus}
+                      ensureQuestion={ensureQuestion}
+                      questionStatus={questionStatus}
                       openQuestion={openQuestion}
-                      openSource={openQuoteAnchor}
-                      continueWork={continueWork}
-                      openSettings={settings}
-                      inactive={detailInactive}
-                      close={back}
-                      forget={() => forgetTicket(selection.id)}
-                      neighbors={neighbors}
-                      togglePlacement={togglePlacement}
                       quote={quote}
+                      markMessage={markMessage}
+                      openQuoteAnchor={openQuoteAnchor}
+                      hidden={routerHidden}
+                      header={layout.mobile ? routerActions : undefined}
+                      findRef={findInRouter}
+                      openModels={settings}
+                      connectionError={error}
+                      readiness={attention?.router}
+                      missedSince={missedSince}
                     />
-                  </Suspense>
+                  </PanelBoundary>
+                </div>
+                <Documents
+                  project={project}
+                  tabs={tabs.documents}
+                  active={activeTab && activeId}
+                  dirty={dirty}
+                  git={git}
+                  pulse={pulse}
+                  changes={changes}
+                  openChange={openChange}
+                  hidden={shown !== "document"}
+                  inert={covered}
+                  leave={leaveDocument}
+                  close={requestClose}
+                  browse={browseFiles}
+                  back={back}
+                  quote={quote}
+                  addDraft={addDraft}
+                  fileFocus={fileFocus}
+                >
+                  {layout.mobile && !activeTab && explorer}
+                </Documents>
+                <PanelBoundary resetKeys={[project.id]}>
+                  <Inspector
+                    projectId={project.id}
+                    tickets={tickets}
+                    counts={state?.counts}
+                    questions={questions}
+                    ticketsHistory={ticketsHistory}
+                    openQuestion={openQuestion}
+                    askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
+                    visitDraft={visitDraft}
+                    selection={selection}
+                    covered={detailDocked}
+                    openBoardItem={openBoardItem}
+                    closed={inspectorClosed}
+                    close={layout.mobile ? undefined : dismissInspector}
+                  />
                 </PanelBoundary>
-              )}
-              {drawer && (
-                <button
-                  type="button"
-                  className="drawer-backdrop"
-                  aria-label={t(drawer === "left" ? "Collapse sidebar" : "Dismiss inspector")}
-                  tabIndex={-1}
-                  onClick={drawer === "left" ? dismissNav : dismissInspector}
+                {selection && detail && (
+                  <PanelBoundary
+                    resetKeys={[project.id, selection.id, detailExpanded]}
+                    hidden={detailInactive}
+                  >
+                    <Suspense fallback={null}>
+                      <BoardDetail
+                        key={selection.id}
+                        projectId={project.id}
+                        ticket={detail}
+                        expanded={detailExpanded}
+                        selection={selection}
+                        navigate={openBoardItem}
+                        questions={questions}
+                        openQuestion={openQuestion}
+                        openSource={openQuoteAnchor}
+                        continueWork={continueWork}
+                        openSettings={settings}
+                        inactive={detailInactive}
+                        close={back}
+                        forget={() => forgetTicket(selection.id)}
+                        neighbors={neighbors}
+                        togglePlacement={togglePlacement}
+                        quote={quote}
+                      />
+                    </Suspense>
+                  </PanelBoundary>
+                )}
+                {drawer && (
+                  <button
+                    type="button"
+                    className="drawer-backdrop"
+                    aria-label={t(drawer === "left" ? "Collapse sidebar" : "Dismiss inspector")}
+                    tabIndex={-1}
+                    onClick={drawer === "left" ? dismissNav : dismissInspector}
+                  />
+                )}
+                {!layout.mobile && !navClosed && !drawer && (
+                  <Sash
+                    side="left"
+                    label={t("Resize sidebar")}
+                    controls="workbench-sidebar"
+                    min={NAV_MIN}
+                    max={layout.navMax}
+                    width={layout.nav}
+                    preview={layout.previewNav}
+                    commit={layout.commitNav}
+                    reset={layout.resetNav}
+                    stop={layout.stopResize}
+                  />
+                )}
+                {kind === "wide" && !inspectorClosed && (
+                  <Sash
+                    side="right"
+                    label={t("Resize inspector")}
+                    controls="workbench-inspector"
+                    min={INSPECTOR_MIN}
+                    max={layout.inspectorMax}
+                    width={layout.inspector}
+                    preview={layout.previewInspector}
+                    commit={layout.commitInspector}
+                    reset={layout.resetInspector}
+                    stop={layout.stopResize}
+                  />
+                )}
+              </main>
+              {layout.mobile && (
+                <MobileNav
+                  view={mobileView(place)}
+                  open={openMobileView}
+                  pendingQuestions={state?.counts.pendingQuestions ?? 0}
+                  unread={unreadReply}
+                  routerRunning={state?.router.activity === "running"}
+                  runningTickets={activeWork?.count ?? 0}
+                  otherProjects={otherProjects}
                 />
               )}
-              {!layout.mobile && !navClosed && !drawer && (
-                <Sash
-                  side="left"
-                  label={t("Resize sidebar")}
-                  controls="workbench-sidebar"
-                  min={NAV_MIN}
-                  max={layout.navMax}
-                  width={layout.nav}
-                  preview={layout.previewNav}
-                  commit={layout.commitNav}
-                  reset={layout.resetNav}
-                  stop={layout.stopResize}
+              {prompt}
+              {confirmLeave}
+              {tree && !removed && (
+                <Suspense fallback={null}>
+                  <HistoryTree
+                    projectId={project.id}
+                    editEntryId={tree.editEntryId}
+                    search={tree.search}
+                    close={closeTree}
+                    openMessage={openMessageRef}
+                    openTicket={(id: TicketId) => applyBoardSelection({ id })}
+                  />
+                </Suspense>
+              )}
+              {overlay === "palette" && (
+                <CommandPalette
+                  items={buildCommands()}
+                  tickets={{ projectId: project.id, command: ticketCommand }}
+                  searchHistory={removed ? undefined : (search) => setTree({ search })}
+                  close={() => setOverlay(undefined)}
                 />
               )}
-              {kind === "wide" && !inspectorClosed && (
-                <Sash
-                  side="right"
-                  label={t("Resize inspector")}
-                  controls="workbench-inspector"
-                  min={INSPECTOR_MIN}
-                  max={layout.inspectorMax}
-                  width={layout.inspector}
-                  preview={layout.previewInspector}
-                  commit={layout.commitInspector}
-                  reset={layout.resetInspector}
-                  stop={layout.stopResize}
-                />
-              )}
-            </main>
-            {layout.mobile && (
-              <MobileNav
-                view={mobileView(place)}
-                open={openMobileView}
-                pendingQuestions={state?.counts.pendingQuestions ?? 0}
-                unread={unreadReply}
-                routerRunning={state?.router.activity === "running"}
-                runningTickets={activeWork?.count ?? 0}
-                otherProjects={otherProjects}
-              />
-            )}
-            {prompt}
-            {confirmLeave}
-            {tree && !removed && (
-              <Suspense fallback={null}>
-                <HistoryTree
+              {overlay === "quick-open" && (
+                <QuickOpen
                   projectId={project.id}
-                  editEntryId={tree.editEntryId}
-                  search={tree.search}
-                  close={closeTree}
-                  openMessage={openMessageRef}
-                  openTicket={(id: TicketId) => applyBoardSelection({ id })}
+                  openFiles={openFiles}
+                  openFile={openFile}
+                  openAt={(file, line) =>
+                    openQuoteAnchor({
+                      kind: "file",
+                      path: file.path,
+                      workspace: project.workspaces[file.workspace],
+                      start: line,
+                    })
+                  }
+                  resolveFile={resolveProjectFile}
+                  close={() => setOverlay(undefined)}
                 />
-              </Suspense>
-            )}
-            {overlay === "palette" && (
-              <CommandPalette
-                items={buildCommands()}
-                tickets={{ projectId: project.id, command: ticketCommand }}
-                searchHistory={removed ? undefined : (search) => setTree({ search })}
-                close={() => setOverlay(undefined)}
-              />
-            )}
-            {overlay === "quick-open" && (
-              <QuickOpen
-                projectId={project.id}
-                openFiles={openFiles}
-                openFile={openFile}
-                close={() => setOverlay(undefined)}
-              />
-            )}
-          </RouterConversationProvider>
-        </RichMarkdownProvider>
+              )}
+            </RouterConversationProvider>
+          </RichMarkdownProvider>
+        </ChangesContext>
       </ReadingProvider>
     </ProjectSignalsProvider>
   );

@@ -623,6 +623,7 @@ test("WorkspaceFileIndex.listTree returns path-first snapshots with dotfiles, em
       "src/nested/deep.ts",
     ]);
     assert.equal(repoSnap.total, repoSnap.paths.length);
+    assert.deepEqual(repoSnap.hidden, ["dist"]);
 
     const scoped = await index.listTree([ws, docs], { workspace: 1 });
     assert.equal(scoped.workspaces.length, 1);

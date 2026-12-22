@@ -26,7 +26,7 @@ function treeData(
   changedOnly = false,
 ) {
   return buildPierreTreeData({
-    snapshots: snaps.map((s) => ({ ...s, truncated: false, total: s.paths.length })),
+    snapshots: snaps.map((s) => ({ ...s, truncated: false, hidden: [], total: s.paths.length })),
     workspaceCount: snaps.length,
     selectedWorkspace: -1,
     gitByWorkspace: gitMap,

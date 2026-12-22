@@ -37,6 +37,7 @@ const SKIP_DIRS = new Set([
 const MAX_DEPTH = 12;
 const MAX_SCAN = 30_000;
 const MAX_TREE_PATHS = 25_000;
+const MAX_HIDDEN_DIRS = 50;
 const SCAN_CONCURRENCY = 12;
 const WORKSPACE_INDEX_TTL_MS = 10_000;
 const MAX_CACHED_WORKSPACES = 32;
@@ -152,6 +153,7 @@ type CachedWorkspace = {
   readonly treePaths: readonly string[];
   readonly truncated: boolean;
   readonly total: number;
+  readonly hidden: readonly string[];
 };
 
 type SearchHit = {
@@ -247,6 +249,7 @@ async function buildWorkspaceSnapshot(
 
   const files: IndexedWorkspaceFile[] = [];
   const emptyDirs: string[] = [];
+  const hidden: string[] = [];
   const visitedRealDirs = new Set<string>([realRoot]);
 
   type PendingDir = {
@@ -322,8 +325,10 @@ async function buildWorkspaceSnapshot(
           if (entry.name === ".git") continue;
           const relPath = current.relDir === "" ? entry.name : `${current.relDir}/${entry.name}`;
           if (entry.isDirectory()) {
-            if (SKIP_DIRS.has(entry.name)) continue;
-            if (isIgnoredByRules(rules, relPath, true)) continue;
+            if (SKIP_DIRS.has(entry.name) || isIgnoredByRules(rules, relPath, true)) {
+              hidden.push(relPath);
+              continue;
+            }
             visibleChildCount += 1;
             if (current.depth + 1 <= MAX_DEPTH) {
               subdirs.push({
@@ -436,6 +441,7 @@ async function buildWorkspaceSnapshot(
     treePaths,
     truncated,
     total,
+    hidden: hidden.sort(compareTreePath).slice(0, MAX_HIDDEN_DIRS),
   };
 }
 
@@ -552,6 +558,7 @@ export class WorkspaceFileIndex {
           paths: [...snapshot.treePaths],
           truncated: snapshot.truncated,
           total: snapshot.total,
+          hidden: [...snapshot.hidden],
         };
       }),
     );

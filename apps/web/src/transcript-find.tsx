@@ -1,4 +1,3 @@
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import {
   type Ref,
   useCallback,
@@ -10,6 +9,8 @@ import {
   useState,
 } from "react";
 import { useOverlay } from "./escape-stack.ts";
+import { FindBar } from "./find-bar.tsx";
+import { answersFind } from "./find-shortcut.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TranscriptItem } from "./transcript.ts";
 import { type FindMatch, findMatches } from "./transcript-targets.ts";
@@ -82,23 +83,7 @@ export function useTranscriptFind(
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        (!event.ctrlKey && !event.metaKey) ||
-        event.altKey ||
-        event.shiftKey ||
-        event.key.toLowerCase() !== "f"
-      )
-        return;
-      const visible = [...document.querySelectorAll<HTMLElement>(".transcript-frame")].filter(
-        (element) => !element.closest("[hidden], [inert]") && element.clientHeight > 0,
-      );
-      const focused = visible.find((element) =>
-        element.parentElement?.contains(document.activeElement),
-      );
-      if ((focused ?? visible[0]) !== frame.current) return;
-      if (document.activeElement?.closest("dialog[open]")) return;
+      if (!answersFind(event, frame.current)) return;
       event.preventDefault();
       openFind();
     }
@@ -113,59 +98,21 @@ export function useTranscriptFind(
   }, [findOpen]);
 
   const bar = findOpen ? (
-    <search
-      className="transcript-find"
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter" && event.target === findInput.current) {
-          event.preventDefault();
-          moveMatch(event.shiftKey ? -1 : 1);
-        }
+    <FindBar
+      input={findInput}
+      name="conversationFind"
+      label={t("Find in conversation")}
+      placeholder={t(incomplete ? "Find in loaded messages" : "Find in conversation")}
+      query={query}
+      change={(next) => {
+        setQuery(next);
+        select(undefined);
       }}
-    >
-      <Search aria-hidden="true" />
-      <input
-        ref={findInput}
-        type="search"
-        name="conversationFind"
-        aria-label={t("Find in conversation")}
-        placeholder={t(incomplete ? "Find in loaded messages" : "Find in conversation")}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          select(undefined);
-        }}
-      />
-      <span aria-live="polite">
-        {query.trim() ? `${matchCount ? currentIndex + 1 : 0} / ${matchCount}` : ""}
-      </span>
-      <button
-        className="transcript-action"
-        type="button"
-        aria-label={t("Previous match")}
-        disabled={!matchCount}
-        onClick={() => moveMatch(-1)}
-      >
-        <ChevronUp />
-      </button>
-      <button
-        className="transcript-action"
-        type="button"
-        aria-label={t("Next match")}
-        disabled={!matchCount}
-        onClick={() => moveMatch(1)}
-      >
-        <ChevronDown />
-      </button>
-      <button
-        className="transcript-action"
-        type="button"
-        aria-label={t("Close find")}
-        onClick={closeFind}
-      >
-        <X />
-      </button>
-    </search>
+      current={currentIndex}
+      count={matchCount}
+      move={moveMatch}
+      close={closeFind}
+    />
   ) : null;
   return { frame, bar, match, query };
 }

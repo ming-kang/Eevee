@@ -73,6 +73,15 @@
   .file-tree-footer {
     @apply shrink-0 border-t border-line bg-surface px-3 py-1.5 text-xs text-muted;
   }
+  details.file-tree-footer > summary { @apply cursor-pointer; }
+  details.file-tree-footer > p { @apply mt-1.5 text-subtle; }
+  details.file-tree-footer > ul { @apply mt-1.5 max-h-32 font-mono text-[0.6875rem] wrap-anywhere; }
+  .file-search-results { @apply h-full px-2 py-1; }
+  .file-search-results > button { @apply flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[0.8125rem] can-hover-or-open:bg-fill; }
+  .file-search-results > button[aria-selected="true"] { background: var(--ev-selected); }
+  .file-search-results > button > svg { @apply size-4 shrink-0 text-subtle; }
+  .file-search-results > button > span:nth-of-type(1) { @apply max-w-[70%] shrink-0; }
+  .file-search-results > button > span:nth-of-type(2) { @apply min-w-0 flex-1 text-xs text-subtle; }
   .pierre-file-tree {
     display: block;
     height: 100%;
@@ -120,6 +129,20 @@
   .document-facts { @apply mr-1 hidden shrink-0 text-xs text-subtle tabular-nums; }
   @container (min-width: 34rem) { .document-facts { @apply inline; } }
   .document-encoding { @apply flex flex-wrap items-center gap-x-2 gap-y-1; }
+  .file-diff-banner[data-action] { @apply flex flex-wrap items-center justify-between gap-2; }
+  .change-steps { @apply flex shrink-0 items-center text-xs text-muted tabular-nums; }
+  .change-steps > .icon { @apply size-7; }
+  .image-diff { @apply grid min-h-0 flex-1 content-start gap-4 p-4 sm:grid-cols-2; }
+  .image-diff figure { @apply grid min-w-0 content-start gap-2; }
+  .image-diff figcaption { @apply flex justify-between gap-2 text-xs text-muted tabular-nums; }
+  .image-diff img { @apply max-h-[60dvh] max-w-full justify-self-center rounded-lg border border-line object-contain; }
+  .image-diff p { @apply grid min-h-32 place-items-center rounded-lg border border-dashed border-line text-xs text-subtle; }
+  .document-conflict.modal { @apply max-h-[min(46rem,85dvh)] w-[min(64rem,calc(100vw-2rem))]; }
+  .document-conflict.modal[open] { @apply flex flex-col overflow-hidden; }
+  .document-conflict > .bar { @apply shrink-0; }
+  .document-conflict .dialog-body { @apply flex min-h-0 flex-1 flex-col gap-3; }
+  .document-conflict .dialog-body > p { @apply flex flex-wrap items-center gap-2 text-sm text-muted; }
+  .document-conflict-diff { @apply flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-line; }
   .pierre-diff-stat { @apply mr-1 shrink-0 text-xs tabular-nums; }
   .pierre-diff-scroll {
     @apply min-h-0 min-w-0 flex-1 overflow-auto bg-canvas;
@@ -284,6 +307,7 @@
   .ticket-result-files h4 { @apply font-medium text-muted; }
   .ticket-result-files p { @apply mt-1 text-subtle; }
   .ticket-result-files ul { @apply mt-1 grid grid-cols-1 gap-1; }
+  .ticket-result-files li { @apply flex items-baseline justify-between gap-2; }
   .ticket-result-files code { @apply wrap-anywhere text-xs; }
   .ticket-acceptance > .markdown { @apply mb-2 wrap-anywhere; }
   .ticket-result-history { @apply mt-2 border-t border-line pt-2; }

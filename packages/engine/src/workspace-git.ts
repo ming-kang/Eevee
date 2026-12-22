@@ -233,6 +233,23 @@ export function parseGitStatusPorcelain(output: string, prefix = ""): WorkspaceG
   return entries;
 }
 
+export function parseGitNumstat(output: string, prefix = "") {
+  const counts = new Map<string, { additions: number; deletions: number }>();
+  const tokens = output.split("\0");
+  for (let i = 0; i < tokens.length; i += 1) {
+    const [, added, removed, path] = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(tokens[i] ?? "") ?? [];
+    if (path === undefined) continue;
+    const current = path === "" ? tokens[i + 2] : path;
+    if (path === "") i += 2;
+    if (added === "-" || !current?.startsWith(prefix)) continue;
+    counts.set(current.slice(prefix.length), {
+      additions: Number(added),
+      deletions: Number(removed),
+    });
+  }
+  return counts;
+}
+
 async function resolveWorkspaceGitTarget(
   root: string,
   relPath: string,
@@ -325,17 +342,32 @@ function getSingleWorkspaceGitStatus(workspace: number, root: string): Promise<W
   const pending = inflightWorkspaceStatus.get(key);
   if (pending !== undefined) return pending;
   const run = (async (): Promise<WorkspaceGitStatus> => {
-    const [repo, statusRes] = await Promise.all([
+    const [repo, statusRes, countRes] = await Promise.all([
       detectGitRepo(resolvedRoot),
       runGit(resolvedRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", "."]),
+      runGit(resolvedRoot, [
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-M",
+        "--numstat",
+        "-z",
+        "HEAD",
+        "--",
+        ".",
+      ]),
     ]);
     if (!repo.isGitRepo || !statusRes.ok) {
       return { workspace, isGitRepo: false, entries: [] };
     }
+    const counts = countRes.ok ? parseGitNumstat(countRes.stdout, repo.prefix) : undefined;
     return {
       workspace,
       isGitRepo: true,
-      entries: parseGitStatusPorcelain(statusRes.stdout, repo.prefix),
+      entries: parseGitStatusPorcelain(statusRes.stdout, repo.prefix).map((entry) => ({
+        ...entry,
+        ...counts?.get(entry.relPath),
+      })),
     };
   })();
   inflightWorkspaceStatus.set(key, run);
@@ -438,6 +470,22 @@ async function readUntrackedFileDiff(
   }
 }
 
+const MAX_HEAD_FILE_BYTES = 16 * 1024 * 1024;
+
+export async function readCommittedFile(root: string, relPath: string): Promise<Buffer> {
+  const { posixRelPath } = await resolveWorkspaceGitTarget(root, relPath);
+  const resolvedRoot = resolve(root);
+  const { isGitRepo, prefix } = await detectGitRepo(resolvedRoot);
+  if (!isGitRepo) throw fileNotFound(relPath);
+  const result = await spawnGit(
+    resolvedRoot,
+    ["cat-file", "blob", `HEAD:${prefix}${posixRelPath}`],
+    MAX_HEAD_FILE_BYTES,
+  );
+  if (!result.ok) throw fileNotFound(relPath);
+  return result.stdout;
+}
+
 export async function getWorkspaceGitDiff(
   workspaces: readonly string[],
   workspaceParam: string | null,
@@ -474,7 +522,7 @@ export async function getWorkspaceGitDiff(
   const headRepoPath = `${prefix}${prevRelPath ?? posixRelPath}`;
   const diffTargets = prevRelPath ? [prevRelPath, posixRelPath] : [posixRelPath];
 
-  const [oldBlob, newBlob] = await Promise.all([
+  let [oldBlob, newBlob] = await Promise.all([
     readGitHeadBlob(resolvedRoot, headRepoPath),
     realPath ? readWorkspaceBlob(realPath) : Promise.resolve<TextBlobResult>({ kind: "missing" }),
   ]);
@@ -490,6 +538,20 @@ export async function getWorkspaceGitDiff(
       "--",
       ...diffTargets,
     ]);
+  if (
+    oldBlob.kind === "text" &&
+    newBlob.kind === "text" &&
+    oldBlob.text.includes("\r\n") !== newBlob.text.includes("\r\n")
+  ) {
+    const [counted, ignoring] = await Promise.all([
+      runDiff("--numstat", "HEAD"),
+      runDiff("--numstat", "--ignore-cr-at-eol", "HEAD"),
+    ]);
+    if (counted.ok && ignoring.ok && counted.stdout === ignoring.stdout) {
+      oldBlob = { kind: "text", text: oldBlob.text.replaceAll("\r\n", "\n") };
+      newBlob = { kind: "text", text: newBlob.text.replaceAll("\r\n", "\n") };
+    }
+  }
   const newAbsent = newBlob.kind === "missing" && !realPath && status === "D";
   if (
     oldBlob.kind === "text" &&

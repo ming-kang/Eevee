@@ -237,6 +237,35 @@ export const zhCN = {
   "Next part": "下一段",
   "Jump to the end": "跳到末尾",
   Outline: "目录",
+  "Find in document": "在文档中查找",
+  "Find in this part": "在这一段中查找",
+  "Find in conversation or document": "在对话或文档中查找",
+  "Previous changed file": "上一个改动的文件",
+  "Next changed file": "下一个改动的文件",
+  "Compare…": "比较…",
+  "Compare your edits": "比较你的编辑",
+  "Your edits match the file on disk.": "你的编辑与磁盘上的文件一致。",
+  "Removed lines are on disk now. Added lines are your unsaved edits.":
+    "删除的行是磁盘上现有的内容，新增的行是你未保存的编辑。",
+  "Keep editing": "继续编辑",
+  Before: "改动前",
+  After: "改动后",
+  "No earlier version": "没有更早的版本",
+  "Open the current file": "打开当前文件",
+  "Current difference from the last commit, not a snapshot of that run.":
+    "显示的是与上次提交的当前差异，不是那次运行的快照。",
+  "The quoted version is no longer different from the last commit.":
+    "引用的版本与上次提交已没有差异。",
+  "The quoted text has changed. Showing the current file.":
+    "引用的原文已改动，现在显示的是当前文件。",
+  "The quoted text has changed. Showing the current diff.":
+    "引用的原文已改动，现在显示的是当前差异。",
+  "This preview can’t point to the quoted place.": "这种预览无法定位到引用的位置。",
+  "Showing the first {count} files. Type more to narrow them down.":
+    "只显示前 {count} 个文件，输入更多内容可缩小范围。",
+  "{count} directories not listed": "有 {count} 个目录未列出",
+  "Build output, dependencies and ignored directories are left out. To open a file in one, type its full path after {shortcut}.":
+    "这里不列出构建产物、依赖和被忽略的目录。要打开其中的文件，请按 {shortcut} 后输入完整路径。",
   "Actual size": "实际大小",
   "Copy image": "复制图片",
   "This file changed on disk.": "这个文件在磁盘上有改动。",
@@ -1386,6 +1415,9 @@ const englishSingular: Partial<Record<LocaleKey, string>> = {
   "{count} new questions": "{count} new question",
   "{count} days": "{count} day",
   "{count} rows": "{count} row",
+  "{count} directories not listed": "{count} directory not listed",
+  "Showing the first {count} files. Type more to narrow them down.":
+    "Showing the first {count} file. Type more to narrow them down.",
   "Last {count} days, in UTC": "Last {count} day, in UTC",
   "{count} projects couldn’t be read, so the totals leave them out.":
     "{count} project couldn’t be read, so the totals leave it out.",

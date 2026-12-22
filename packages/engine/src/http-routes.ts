@@ -80,6 +80,7 @@ import {
 import { ENGINE_VERSION } from "./runtime.ts";
 import { getProjectGitStatus, getWorkspaceGitDiff } from "./workspace-git.ts";
 import {
+  serveCommittedImage,
   serveWorkspaceFile,
   workspaceServeCapability,
   writeWorkspaceFile,
@@ -458,13 +459,15 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       res.end(blob.data);
     }),
     route("GET", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
-      await serveWorkspaceFile(
-        res,
-        projects.get(params.projectId).workspaces,
-        url.searchParams.get("workspace"),
-        url.searchParams.get("relPath"),
-        { range: req.headers.range },
-      );
+      const { workspaces } = projects.get(params.projectId);
+      const workspace = url.searchParams.get("workspace");
+      const relPath = url.searchParams.get("relPath");
+      if (url.searchParams.get("revision") === "HEAD")
+        await serveCommittedImage(res, workspaces, workspace, relPath);
+      else
+        await serveWorkspaceFile(res, workspaces, workspace, relPath, {
+          range: req.headers.range,
+        });
     }),
     route("PUT", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
       const workspaces = projects.get(params.projectId).workspaces;

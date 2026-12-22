@@ -27,12 +27,15 @@ import {
   type CSSProperties,
   memo,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { expandedPatchLines, type FindLine, patchLines } from "./document-find-core.ts";
 import {
   diffQuotePath,
   type ExtractedLineSelection,
@@ -142,6 +145,8 @@ const EEVEE_DIFFS_UNSAFE_CSS = `
   ::highlight(eevee-thread) { background-color: var(--ev-thread-bg); }
   ::highlight(eevee-open) { background-color: var(--ev-thread-open-bg); }
   ::highlight(eevee-draft) { text-decoration: underline dashed var(--ev-accent); }
+  ::highlight(eevee-find) { color: inherit; background-color: color-mix(in oklab, var(--ev-warning) 24%, transparent); }
+  ::highlight(eevee-find-current) { color: inherit; background-color: color-mix(in oklab, var(--ev-warning) 58%, transparent); }
 `;
 
 function readStoredDiffStyle(): "unified" | "split" {
@@ -178,16 +183,37 @@ function PierreWorkerScope({ children }: { children: ReactNode }) {
   );
 }
 
+const SPLIT_MIN_WIDTH = 720;
+
+function useNarrow(shell: RefObject<HTMLElement | null>) {
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const node = shell.current;
+    if (!node) return;
+    const measure = () => {
+      if (node.clientWidth) setNarrow(node.clientWidth < SPLIT_MIN_WIDTH);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shell]);
+  return narrow;
+}
+
 function formatLineBadge(start: number, end: number): string {
   return start === end ? `L${start}` : `L${start}–L${end}`;
 }
 
-function useLineReveal(target?: SelectedLineRange) {
+function useLineReveal(target?: SelectedLineRange, found?: SelectedLineRange) {
   const virtualizer = useVirtualizer();
   const [view, setView] = useState<VirtualizedFile | VirtualizedFileDiff>();
   useEffect(() => {
     if (virtualizer && view && target) return revealPierreRange(virtualizer, view, target);
   }, [virtualizer, view, target]);
+  useEffect(() => {
+    if (virtualizer && view && found) return revealPierreRange(virtualizer, view, found);
+  }, [virtualizer, view, found]);
   return useCallback((_node: HTMLElement, instance: unknown, phase: PostRenderPhase) => {
     if (
       phase === "mount" &&
@@ -197,20 +223,63 @@ function useLineReveal(target?: SelectedLineRange) {
   }, []);
 }
 
+type Targets = { target?: SelectedLineRange; found?: SelectedLineRange };
+
 function FocusedFile({
   target,
+  found,
   ...props
-}: ComponentProps<typeof PierreFile<undefined, undefined>> & { target?: SelectedLineRange }) {
-  const onPostRender = useLineReveal(target);
+}: ComponentProps<typeof PierreFile<undefined, undefined>> & Targets) {
+  const onPostRender = useLineReveal(target, found);
   return <PierreFile {...props} options={{ ...props.options, onPostRender }} />;
 }
 
 function FocusedDiff({
   target,
+  found,
   ...props
-}: ComponentProps<typeof FileDiff<undefined, undefined>> & { target?: SelectedLineRange }) {
-  const onPostRender = useLineReveal(target);
+}: ComponentProps<typeof FileDiff<undefined, undefined>> & Targets) {
+  const onPostRender = useLineReveal(target, found);
   return <FileDiff {...props} options={{ ...props.options, onPostRender }} />;
+}
+
+const PILL_ROOM = 44;
+
+function usePillTop(pill: RefObject<HTMLElement | null>, line: number, removed: boolean) {
+  const [top, setTop] = useState<number>();
+  useLayoutEffect(() => {
+    const shell = pill.current?.parentElement;
+    if (!shell) return;
+    let frame: number | undefined;
+    const place = () => {
+      frame = undefined;
+      const box = shell.getBoundingClientRect();
+      const row = Array.from(shell.querySelectorAll("diffs-container"))
+        .flatMap(({ shadowRoot }) =>
+          Array.from(shadowRoot?.querySelectorAll<HTMLElement>(`[data-line="${line}"]`) ?? []),
+        )
+        .find((node) => (node.dataset.lineType === "change-deletion") === removed);
+      const below = row && row.getBoundingClientRect().bottom - box.top;
+      setTop(
+        below === undefined || below < 0 || below > box.height
+          ? undefined
+          : Math.min(below + 4, box.height - PILL_ROOM),
+      );
+    };
+    const schedule = () => {
+      frame ??= requestAnimationFrame(place);
+    };
+    place();
+    shell.addEventListener("scroll", schedule, { capture: true, passive: true });
+    const resized = new ResizeObserver(schedule);
+    resized.observe(shell);
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      shell.removeEventListener("scroll", schedule, true);
+      resized.disconnect();
+    };
+  }, [pill, line, removed]);
+  return top;
 }
 
 type FileAnchor = Extract<QuoteAnchor, { kind: "file" }>;
@@ -227,9 +296,15 @@ function QuotePill({
   clear: () => void;
 }) {
   const { t } = useI18n();
+  const pill = useRef<HTMLDivElement>(null);
+  const top = usePillTop(pill, selection.end, anchor.revision === "HEAD");
   const badge = formatLineBadge(selection.start, selection.end);
   return (
-    <div className="pierre-quote-pill">
+    <div
+      className="pierre-quote-pill"
+      ref={pill}
+      style={top === undefined ? undefined : { top, bottom: "auto" }}
+    >
       <span>{anchor.revision ? `${badge} · ${anchor.revision}` : badge}</span>
       {(
         [
@@ -268,6 +343,7 @@ export type DiffSummary = {
   readonly additions: number;
   readonly deletions: number;
   readonly patch?: () => string;
+  readonly lines?: () => readonly FindLine[];
   readonly tools: readonly DocumentTool[];
 };
 
@@ -279,20 +355,26 @@ export const PierreDiffView = memo(function PierreDiffView({
   quoteRoot,
   quote,
   focus,
+  found,
   wrap,
   publish,
+  openCurrent,
 }: {
   projectId: ProjectId;
   data: WorkspaceGitDiffResponse;
   quoteRoot: string;
   quote?: QuoteAction;
   focus?: FileFocus;
+  found?: SelectedLineRange;
   wrap: boolean;
   publish: (summary: DiffSummary | undefined) => void;
+  openCurrent?: () => void;
 }) {
   const { t } = useI18n();
   const { scheme } = useTheme();
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">(readStoredDiffStyle);
+  const shell = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(shell);
   const { workspace, relPath, prevRelPath, oldContent, newContent, status, diff } = data;
   const diffInput = useMemo<DiffFileInput | undefined>(() => {
     if ((status === "M" || status === "R") && (oldContent == null || newContent == null)) {
@@ -384,7 +466,7 @@ export const PierreDiffView = memo(function PierreDiffView({
     () => ({
       theme: PIERRE_THEME,
       themeType: scheme,
-      diffStyle,
+      diffStyle: narrow ? "unified" : diffStyle,
       diffIndicators: "classic",
       lineDiffType: "word-alt",
       hunkSeparators: "line-info",
@@ -396,7 +478,7 @@ export const PierreDiffView = memo(function PierreDiffView({
       tokenizeMaxLineLength: 1000,
       unsafeCSS: EEVEE_DIFFS_UNSAFE_CSS,
     }),
-    [scheme, diffStyle, wrap, expandAll, quote, setSelection],
+    [scheme, diffStyle, narrow, wrap, expandAll, quote, setSelection],
   );
 
   const extracted = useMemo(() => {
@@ -428,7 +510,8 @@ export const PierreDiffView = memo(function PierreDiffView({
       {
         label: "Side by side",
         icon: Columns2,
-        pressed: diffStyle === "split",
+        pressed: diffStyle === "split" && !narrow,
+        disabled: narrow,
         run: () => {
           const next = diffStyle === "split" ? "unified" : "split";
           setDiffStyle(next);
@@ -444,8 +527,12 @@ export const PierreDiffView = memo(function PierreDiffView({
         run: () => setExpansion({ requested, expanded: !expandAll }),
       });
     const patch = () => (fileDiff ? serializeFilePatch(fileDiff) : diff);
-    return { ...lineCounts, patch, tools };
-  }, [fileDiff, patchFiles, diff, diffStyle, expandAll, requested, lineCounts]);
+    const lines = () =>
+      fileDiff && expandAll && newContent != null
+        ? expandedPatchLines(patch(), newContent)
+        : patchLines(patch());
+    return { ...lineCounts, patch, lines, tools };
+  }, [fileDiff, patchFiles, diff, newContent, diffStyle, narrow, expandAll, requested, lineCounts]);
   useLayoutEffect(() => {
     publish(summary);
     return () => publish(undefined);
@@ -461,18 +548,25 @@ export const PierreDiffView = memo(function PierreDiffView({
 
   return (
     <PierreWorkerScope>
-      <div className="pierre-code-shell">
+      <div className="pierre-code-shell" ref={shell}>
         {prevRelPath && (
           <div className="file-diff-banner truncate" title={prevRelPath}>
             {t("Renamed from {path}", { path: prevRelPath })}
           </div>
         )}
         {data.truncated && !diffInput && (
-          <div className="file-diff-banner">{t("Diff truncated at 512 KiB.")}</div>
+          <div className="file-diff-banner" data-action>
+            <span>{t("Diff truncated at 512 KiB.")}</span>
+            {openCurrent && status !== "D" && (
+              <button type="button" className="tab" onClick={openCurrent}>
+                {t("Open the current file")}
+              </button>
+            )}
+          </div>
         )}
         {(focusResolution?.kind === "changed" || focusResolution?.kind === "unavailable") && (
           <div className="file-diff-banner" role="status">
-            {t("Quoted source is unavailable")}
+            {t("The quoted text has changed. Showing the current diff.")}
           </div>
         )}
         {fileDiff || patchFiles.length ? (
@@ -480,6 +574,7 @@ export const PierreDiffView = memo(function PierreDiffView({
             {fileDiff ? (
               <FocusedDiff
                 target={requested?.range}
+                found={found}
                 fileDiff={fileDiff}
                 options={options}
                 selectedLines={selection?.range ?? null}
@@ -489,6 +584,7 @@ export const PierreDiffView = memo(function PierreDiffView({
               patchFiles.map(({ file, raw }) => (
                 <FocusedDiff
                   target={requested?.patch === file.cacheKey ? requested?.range : undefined}
+                  found={patchFiles.length === 1 ? found : undefined}
                   key={file.cacheKey}
                   fileDiff={file}
                   options={{
@@ -546,6 +642,7 @@ export const PierreCodeView = memo(function PierreCodeView({
   quoteRoot,
   quote,
   focusRange,
+  found,
   wrap,
 }: {
   projectId: ProjectId;
@@ -556,6 +653,7 @@ export const PierreCodeView = memo(function PierreCodeView({
   quoteRoot: string;
   quote?: QuoteAction;
   focusRange?: { start: number; end: number };
+  found?: SelectedLineRange;
   wrap: boolean;
 }) {
   const { scheme } = useTheme();
@@ -598,6 +696,7 @@ export const PierreCodeView = memo(function PierreCodeView({
         <Virtualizer className="pierre-diff-scroll scroll" style={hostStyle}>
           <FocusedFile
             target={focusRange}
+            found={found}
             file={file}
             options={options}
             selectedLines={selectedLines}

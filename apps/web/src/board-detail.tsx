@@ -23,6 +23,7 @@ import {
 import {
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -80,6 +81,7 @@ import {
   workerFailureSettings,
   workerHasReport,
 } from "./worker-targets.ts";
+import { ChangesContext } from "./workspace-changes.ts";
 
 type BoardDetailProps = {
   projectId: ProjectId;
@@ -494,6 +496,7 @@ export function BoardDetail(props: BoardDetailProps) {
   } = props;
   const { t } = useI18n();
   const id = useId();
+  const findChange = useContext(ChangesContext);
   const { ticket, error, retry } = useTicketDetail(projectId, summary);
   const { panel, section, delivery, resultFocus } = selection;
   const { record, error: deliveryError } = useDelivery(projectId, ticket, delivery);
@@ -784,10 +787,12 @@ export function BoardDetail(props: BoardDetailProps) {
                   quote,
                   report: (workerId, view) =>
                     navigate({ ...root, resultFocus: { workerId, view } }),
+                  change: (path, workerId) =>
+                    findChange(path, ticket.workers.find(({ id }) => id === workerId)?.cwd)?.entry,
                   file: (path, at, workerId) => {
                     const workspace = ticket.workers.find((worker) => worker.id === workerId)?.cwd;
                     openSource(
-                      { kind: "file", path, ...(workspace && { workspace }) },
+                      { kind: "file", path, diff: true, ...(workspace && { workspace }) },
                       undefined,
                       at,
                     );

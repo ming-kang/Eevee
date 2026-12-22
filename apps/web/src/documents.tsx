@@ -1,14 +1,26 @@
 import {
   type GitFileStatusCode,
   MAX_PREVIEW_BYTES,
+  mimeForFilename,
   type ProjectId,
   type ProjectSummary,
   type WorkspaceFile,
 } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
-import { Copy, Eye, Pencil, RefreshCw, WrapText } from "lucide-react";
+import type { SelectedLineRange } from "@pierre/diffs";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Eye,
+  Pencil,
+  RefreshCw,
+  Search,
+  WrapText,
+} from "lucide-react";
 import {
   Component,
+  Fragment,
   memo,
   type ReactNode,
   Suspense,
@@ -23,8 +35,11 @@ import { api, useAction, useQuery, workspaceFetch } from "./api.ts";
 import { canCopyImages, copyImage } from "./copy-image.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import { useDiskChange } from "./disk-change.ts";
+import { DocumentConflict } from "./document-conflict.tsx";
 import { type DocumentDraft, isDirty } from "./document-drafts.ts";
 import { DocumentEncoding } from "./document-encoding.tsx";
+import { type FindSource, useDocumentFind } from "./document-find.tsx";
+import { sourceLines } from "./document-find-core.ts";
 import { documentDrafts, type LeaveDocument } from "./document-leave.tsx";
 import { DocumentNotice } from "./document-notice.tsx";
 import { DocumentOutline } from "./document-outline.tsx";
@@ -52,6 +67,7 @@ import { type AskAbout, DocumentThreads } from "./document-threads.tsx";
 import { type DocumentTool, DocumentToolbar } from "./document-toolbar.tsx";
 import { ProblemError } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
+import { ImageDiff } from "./image-diff.tsx";
 import { ImagePreview, type ImageSize } from "./image-preview.tsx";
 import { LargeTextPreview } from "./large-text-preview.tsx";
 import { lazyPart } from "./lazy-part.ts";
@@ -75,6 +91,7 @@ import { useStoredFlag, wrapLines } from "./stored-flag.ts";
 import { TablePreview } from "./table-preview.tsx";
 import { showError, showToast } from "./toast.tsx";
 import { Empty, ErrorLine, Loading, useCopyFeedback } from "./ui.tsx";
+import type { WorkspaceChange } from "./workspace-changes.ts";
 import type { WorkspaceGit } from "./workspace-git.ts";
 
 const CodeEditor = lazyPart(() => import("./code-editor.tsx"));
@@ -132,8 +149,10 @@ const DiffView = memo(function DiffView({
   quoteRoot,
   quote,
   focus,
+  found,
   wrap,
   publish,
+  openCurrent,
   failed,
 }: {
   projectId: ProjectId;
@@ -143,8 +162,10 @@ const DiffView = memo(function DiffView({
   quoteRoot: string;
   quote?: Quote;
   focus?: FileFocus;
+  found?: SelectedLineRange;
   wrap: boolean;
   publish: (summary: DiffSummary | undefined) => void;
+  openCurrent: () => void;
   failed: ReactNode;
 }) {
   const { t } = useI18n();
@@ -157,6 +178,18 @@ const DiffView = memo(function DiffView({
   if (error) return failed;
   if (!data) return <Loading />;
   if (data.workspace !== workspace || data.relPath !== relPath) return failed;
+  if (data.binary && previewKind(mimeForFilename(relPath)) === "image") {
+    const current = workspaceUrl(projectId, { workspace, path: relPath });
+    const committed = workspaceUrl(projectId, { workspace, path: data.prevRelPath ?? relPath });
+    return (
+      <ImageDiff
+        key={revision}
+        {...(data.status !== "U" &&
+          data.status !== "A" && { before: `${committed}&revision=HEAD` })}
+        {...(data.status !== "D" && { after: `${current}&refresh=${revision}` })}
+      />
+    );
+  }
   if (data.binary) return <Empty>{t("Binary file changed.")}</Empty>;
   return (
     <PreviewBoundary resetOn={data} fallback={failed}>
@@ -167,13 +200,17 @@ const DiffView = memo(function DiffView({
           quoteRoot={quoteRoot}
           quote={quote}
           focus={focus}
+          found={found}
           wrap={wrap}
           publish={publish}
+          openCurrent={openCurrent}
         />
       </Suspense>
     </PreviewBoundary>
   );
 });
+
+export type OpenChange = (file: WorkspaceFile, from?: string) => void;
 
 type LoadedFile = {
   problem?: DocumentProblem;
@@ -206,6 +243,8 @@ const FilePreview = memo(function FilePreview({
   back,
   active,
   pulse,
+  changes,
+  openChange,
   addDraft,
 }: {
   projectId: ProjectId;
@@ -223,6 +262,8 @@ const FilePreview = memo(function FilePreview({
   back?: () => void;
   active: boolean;
   pulse: number;
+  changes: readonly WorkspaceChange[];
+  openChange: OpenChange;
   addDraft: (item: Annotation) => boolean;
 }) {
   const { t } = useI18n();
@@ -294,6 +335,7 @@ const FilePreview = memo(function FilePreview({
   const [loadedMedia, setLoadedMedia] = useState(-1);
   const [failedMedia, setFailedMedia] = useState(-1);
   const [conflict, setConflict] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const seenVisit = useRef(visit);
   const refreshGit = useRef(onGitRefresh);
   refreshGit.current = onGitRefresh;
@@ -367,6 +409,22 @@ const FilePreview = memo(function FilePreview({
               ? "unsupported"
               : undefined));
   const paged = problem === "too-large" && readsText;
+  const lines = useMemo(
+    () => (content === undefined ? undefined : () => sourceLines(content)),
+    [content],
+  );
+  const findSource: FindSource = draft
+    ? undefined
+    : showDiff
+      ? diffSummary?.lines
+      : paged
+        ? "part"
+        : problem || content === undefined
+          ? undefined
+          : kind === "markdown" || kind === "table"
+            ? "rendered"
+            : lines;
+  const find = useDocumentFind({ scope, active, source: findSource });
   const focusContent = draft ? draft.content : content;
   const focusResolution = useMemo(() => {
     if (
@@ -407,7 +465,9 @@ const FilePreview = memo(function FilePreview({
         ? t("Diff content is unavailable.")
         : showDiff && gitStatus === "D"
           ? t("This file was deleted. Showing what was removed.")
-          : undefined;
+          : showDiff && focus?.deliveredAt !== undefined
+            ? t("Current difference from the last commit, not a snapshot of that run.")
+            : undefined;
   const focusNotice =
     diffNotice ??
     deliveryNotice ??
@@ -415,14 +475,14 @@ const FilePreview = memo(function FilePreview({
       ? undefined
       : focus.revision === "HEAD"
         ? dirty || !gitStatus
-          ? t("Quoted source is unavailable")
+          ? t("The quoted version is no longer different from the last commit.")
           : undefined
         : showDiff
           ? undefined
           : focusResolution?.kind === "changed" || focusMissing
-            ? t("Quoted source is unavailable")
-            : focusHasTarget && (paged || !textKind)
-              ? t("Quoted source is unavailable")
+            ? t("The quoted text has changed. Showing the current file.")
+            : focusHasTarget && problem !== "missing" && (paged || !textKind)
+              ? t("This preview can’t point to the quoted place.")
               : undefined);
   const refreshing =
     revision > 0 &&
@@ -467,19 +527,18 @@ const FilePreview = memo(function FilePreview({
         then?.();
       },
     });
-  function save(overwrite = false) {
-    if (!draft || !dirty || oversizedDraft || write.busy || (conflict && !overwrite)) return;
+  function save(overwriting?: number) {
+    if (!draft || !dirty || oversizedDraft || write.busy) return;
+    if (conflict && overwriting === undefined) return;
     const { content, mtimeMs } = draft;
     void write.run(async () => {
       try {
-        const next = await api.writeWorkspaceFile(
-          projectId,
-          file,
-          content,
-          overwrite ? {} : { expectedMtime: mtimeMs },
-        );
+        const next = await api.writeWorkspaceFile(projectId, file, content, {
+          expectedMtime: overwriting ?? mtimeMs,
+        });
         documentDrafts.saved(projectId, id, content, next.mtimeMs);
         setConflict(false);
+        setComparing(false);
         bumpRevision();
         onGitRefresh?.();
         showToast("File saved");
@@ -487,6 +546,7 @@ const FilePreview = memo(function FilePreview({
         if (isApiError(error, "file_conflict")) setConflict(true);
         else if (isApiError(error, "file_not_found")) {
           setConflict(false);
+          setComparing(false);
           throw new ProblemError({
             text: "This file is no longer here. Copy your edits before closing it.",
           });
@@ -505,6 +565,7 @@ const FilePreview = memo(function FilePreview({
       run: refresh,
     },
   ];
+  if (findSource) tools.push({ label: "Find in document", icon: Search, run: find.start });
   const patch = showDiff ? diffSummary?.patch : undefined;
   if (patch) tools.push({ label: "Copy diff", icon: Copy, run: () => void copy(patch()) });
   else if (textKind && !draft && !problem && content !== undefined)
@@ -540,6 +601,11 @@ const FilePreview = memo(function FilePreview({
       }}
     />
   );
+  const changeIndex = showDiff
+    ? changes.findIndex(
+        (change) => change.file.workspace === file.workspace && change.file.path === file.path,
+      )
+    : -1;
   const parent = file.path.split("/").slice(0, -1);
   const outlined =
     showFile &&
@@ -548,7 +614,12 @@ const FilePreview = memo(function FilePreview({
     !problem &&
     (content?.match(/^#{1,6}\s/gm)?.length ?? 0) >= OUTLINE_HEADINGS;
   return (
-    <section ref={scope} className="pane" aria-label={t("File preview")}>
+    <section
+      ref={scope}
+      className="pane"
+      aria-label={t("File preview")}
+      data-document-find={findSource && active ? "" : undefined}
+    >
       <DocumentToolbar
         name={file.name}
         location={[directoryName(directory), ...parent].join("/")}
@@ -574,6 +645,34 @@ const FilePreview = memo(function FilePreview({
               )
         }
       >
+        {changeIndex >= 0 && changes.length > 1 && (
+          <div className="change-steps">
+            {(
+              [
+                ["Previous changed file", ChevronLeft, changes[changeIndex - 1]],
+                ["Next changed file", ChevronRight, changes[changeIndex + 1]],
+              ] as const
+            ).map(([label, Icon, target], index) => (
+              <Fragment key={label}>
+                {index > 0 && (
+                  <span>
+                    {changeIndex + 1} / {changes.length}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label={t(label)}
+                  title={target ? `${t(label)} · ${target.file.name}` : t(label)}
+                  disabled={!target}
+                  onClick={() => target && openChange(target.file, id)}
+                >
+                  <Icon />
+                </button>
+              </Fragment>
+            ))}
+          </div>
+        )}
         {!draft && gitStatus && gitStatus !== "pending" && gitStatus !== "D" && (
           <button
             type="button"
@@ -645,12 +744,30 @@ const FilePreview = memo(function FilePreview({
             className="tab"
             type="button"
             disabled={write.busy || !dirty || oversizedDraft}
-            onClick={() => save(true)}
+            onClick={() => setComparing(true)}
           >
-            {t("Overwrite")}
+            {t("Compare…")}
           </button>
         </div>
       )}
+      {conflict && comparing && draft && (
+        <DocumentConflict
+          projectId={projectId}
+          workspace={file.workspace}
+          path={file.path}
+          url={url}
+          directory={directory}
+          mine={draft.content}
+          busy={write.busy}
+          reload={() => {
+            setComparing(false);
+            leaveEditor(bumpRevision);
+          }}
+          overwrite={save}
+          close={() => setComparing(false)}
+        />
+      )}
+      {find.bar}
       {!draft && stale === revision && (
         <div className="file-conflict" role="status">
           <span>{t("This file changed on disk.")}</span>
@@ -709,8 +826,10 @@ const FilePreview = memo(function FilePreview({
               quoteRoot={directory}
               quote={quote && askOrQuote}
               focus={visitFocus}
+              found={find.target}
               wrap={wrap}
               publish={setDiffSummary}
+              openCurrent={() => setMode({ ...preview, mode: "file" })}
               failed={notice("diff")}
             />
           ) : paged ? (
@@ -771,6 +890,7 @@ const FilePreview = memo(function FilePreview({
           ) : kind === "table" ? (
             <TablePreview
               focus={focusRange}
+              searching={find.open}
               source={content}
               delimiter={file.mimeType === "text/csv" ? "," : "\t"}
             />
@@ -786,6 +906,7 @@ const FilePreview = memo(function FilePreview({
                   quoteRoot={directory}
                   quote={quote && askOrQuote}
                   focusRange={focusRange}
+                  found={find.target}
                   wrap={wrap}
                 />
               </Suspense>
@@ -825,6 +946,8 @@ export const Documents = memo(function Documents({
   hidden,
   inert,
   pulse,
+  changes,
+  openChange,
   leave,
   close,
   browse,
@@ -842,6 +965,8 @@ export const Documents = memo(function Documents({
   hidden: boolean;
   inert: boolean;
   pulse: number;
+  changes: readonly WorkspaceChange[];
+  openChange: OpenChange;
   leave: LeaveDocument;
   close: (id: string, name: string) => void;
   browse: () => void;
@@ -895,6 +1020,8 @@ export const Documents = memo(function Documents({
                 addDraft={addDraft}
                 active={selected && !hidden}
                 pulse={pulse}
+                changes={changes}
+                openChange={openChange}
                 fileFocus={fileFocus}
               />
             </PanelBoundary>
@@ -925,6 +1052,8 @@ function DocumentPane({
   addDraft: (item: Annotation) => boolean;
   active: boolean;
   pulse: number;
+  changes: readonly WorkspaceChange[];
+  openChange: OpenChange;
   fileFocus?: FileFocus;
 }) {
   const file = useMemo(() => ({ ...tab.file, workspace }), [tab.file, workspace]);

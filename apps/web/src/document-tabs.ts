@@ -205,6 +205,8 @@ export function previewMode(
   else if (requested === "diff" || requested === "pending") {
     if (dirty) mode = "dirty";
     else if (status === "pending") mode = "pending";
+    else if (focus?.deliveredAt !== undefined && focus.revision !== "HEAD")
+      mode = status && status !== "U" ? "diff" : "file";
     else mode = status ? "diff" : "unavailable";
   }
   return current?.mode === mode ? current : { focus, visit, mode };

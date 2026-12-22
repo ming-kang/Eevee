@@ -1,5 +1,11 @@
-import type { ProjectId, TicketSummary, WorkspaceFile } from "@eevee/protocol";
-import { File, FileText, MessagesSquare, Search } from "lucide-react";
+import type {
+  ProjectId,
+  ResolveProjectFileQuery,
+  ResolveProjectFileResponse,
+  TicketSummary,
+  WorkspaceFile,
+} from "@eevee/protocol";
+import { MessagesSquare, Search } from "lucide-react";
 import {
   type KeyboardEvent,
   useCallback,
@@ -13,6 +19,7 @@ import { api, useQuery } from "./api.ts";
 import {
   filterCommands,
   filterQuickOpen,
+  parseQuickOpen,
   type QuickOpenCandidate,
   rememberRecent,
   withFoundTickets,
@@ -20,10 +27,10 @@ import {
 } from "./command-palette.ts";
 import { problemText } from "./error-messages.ts";
 import { useOverlay } from "./escape-stack.ts";
+import { FileIcon } from "./file-icon.tsx";
 import { type Command, commandGroups, shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { previewKind } from "./preview.ts";
 import { readStorageJson, writeStorage } from "./storage.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import { ToastHost } from "./toast.tsx";
@@ -181,17 +188,23 @@ export function CommandPalette({
   );
 }
 
+const QUICK_OPEN_LIMIT = 100;
+
 type QuickOpenFile = QuickOpenCandidate & { id: string; file: WorkspaceFile; detail?: string };
 
 export function QuickOpen({
   projectId,
   openFiles = [],
   openFile,
+  openAt,
+  resolveFile,
   close,
 }: {
   projectId: ProjectId;
   openFiles?: readonly WorkspaceFile[];
   openFile: (file: WorkspaceFile) => void;
+  openAt: (file: WorkspaceFile, line: number) => void;
+  resolveFile: (ref: ResolveProjectFileQuery) => Promise<ResolveProjectFileResponse>;
   close: () => void;
 }) {
   const { t } = useI18n();
@@ -201,35 +214,44 @@ export function QuickOpen({
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   const scrollSelected = useRef(false);
+  const { search, line } = useMemo(() => parseQuickOpen(query), [query]);
   useOverlay(true, close);
   useModal(dialog);
 
   useEffect(() => {
-    const trimmed = query.trim();
-    const timer = setTimeout(() => setSettledQuery(trimmed), trimmed ? 100 : 0);
+    const timer = setTimeout(() => setSettledQuery(search), search ? 100 : 0);
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [search]);
 
   const loadFiles = useCallback(
     async (signal: AbortSignal) => {
       const { files } = await api.listProjectFiles(projectId, {
         ...(settledQuery ? { q: settledQuery } : {}),
-        limit: 100,
+        limit: QUICK_OPEN_LIMIT,
         signal,
       });
       return files;
     },
     [projectId, settledQuery],
   );
-  const settled = query.trim() === settledQuery;
-  const fileSearch = useQuery(loadFiles, 0, settled, {
+  const settled = search === settledQuery;
+  const fileSearch = useQuery(loadFiles, attempt, settled, {
     cacheKey: `quick-open:${projectId}:${settledQuery}`,
     staleTimeMs: 10_000,
   });
-  const files = settled ? fileSearch.data : undefined;
+  const found = settled ? fileSearch.data : undefined;
+  const [lastFound, setLastFound] = useState<readonly WorkspaceFile[]>();
+  if (found && found !== lastFound) setLastFound(found);
+  const loadExact = useCallback(async () => {
+    const target = await resolveFile({ path: settledQuery }).catch(() => undefined);
+    return target && "file" in target ? [target.file] : [];
+  }, [resolveFile, settledQuery]);
+  const exact = useQuery(loadExact, 0, found?.length === 0 && settledQuery !== "");
+  const files = found?.length === 0 ? (exact.data ?? found) : (found ?? lastFound);
   const error = settled && fileSearch.error;
-  const loading = !files;
+  const loading = !found || (found.length === 0 && settledQuery !== "" && !exact.data);
 
   const items = useMemo(() => {
     const seen = new Set<string>();
@@ -246,8 +268,8 @@ export function QuickOpen({
         file,
       });
     }
-    return filterQuickOpen(fileEntries, query);
-  }, [files, openFiles, query]);
+    return filterQuickOpen(fileEntries, search);
+  }, [files, openFiles, search]);
 
   const selected = items.length ? Math.min(index, items.length - 1) : -1;
 
@@ -261,7 +283,8 @@ export function QuickOpen({
   function choose(item: QuickOpenFile | undefined) {
     if (!item) return;
     close();
-    openFile(item.file);
+    if (line) openAt(item.file, line);
+    else openFile(item.file);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
@@ -304,9 +327,18 @@ export function QuickOpen({
         <kbd>Esc</kbd>
       </div>
       <div className="palette-results">
-        {error && <p className="empty">{problemText(error, t)}</p>}
+        {error && (
+          <div className="palette-problem" role="alert">
+            <span>{problemText(error, t)}</span>
+            <button type="button" className="tab" onClick={() => setAttempt((count) => count + 1)}>
+              {t("Retry")}
+            </button>
+          </div>
+        )}
         {!error && !items.length && (
-          <p className="empty">{loading ? t("Loading…") : t("No matching files.")}</p>
+          <p className="empty" data-pending={loading || undefined}>
+            {loading ? t("Loading…") : t("No matching files.")}
+          </p>
         )}
         <div role="listbox" id={listId} aria-label={t("Quick open")}>
           {items.map((item, row) => (
@@ -322,12 +354,9 @@ export function QuickOpen({
               onMouseMove={() => setIndex(row)}
               onClick={() => choose(item)}
             >
-              {previewKind(item.file.mimeType) === "download" ? (
-                <File aria-hidden="true" />
-              ) : (
-                <FileText aria-hidden="true" />
-              )}
+              <FileIcon path={item.name} />
               <span className="truncate">{item.name}</span>
+              {line && row === selected && <span className="palette-detail">:{line}</span>}
               {item.detail && (
                 <span className="palette-path truncate" title={item.path}>
                   {item.detail}
@@ -336,6 +365,13 @@ export function QuickOpen({
             </button>
           ))}
         </div>
+        {(found?.length ?? 0) >= QUICK_OPEN_LIMIT && (
+          <p className="palette-note">
+            {t("Showing the first {count} files. Type more to narrow them down.", {
+              count: QUICK_OPEN_LIMIT,
+            })}
+          </p>
+        )}
       </div>
       <ToastHost inDialog />
     </dialog>
@@ -356,7 +392,7 @@ const shortcutGroups: ReadonlyArray<{
       ["Mod+,", "Open settings"],
       ["Mod+Shift+,", "Open project settings"],
       ["?", "Keyboard shortcuts"],
-      ["Mod+F", "Find in conversation"],
+      ["Mod+F", "Find in conversation or document"],
       ["↑ / ↓", "Navigate results or references"],
       ["Esc", "Close dialog, Find, or drawer"],
     ],

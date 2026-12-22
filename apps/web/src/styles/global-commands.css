@@ -12,6 +12,7 @@
   .palette-results .ticket-state { @apply size-4; }
   .palette-results .project-avatar { @apply size-5 rounded-md; }
   .palette-results > .empty[data-pending] { animation: ev-modal-fade var(--ev-fast) 0.4s backwards; }
+  .palette-problem { @apply flex items-center justify-between gap-2 px-2.5 py-2 text-sm; color: var(--ev-danger); }
   .palette-note { @apply px-2.5 py-2 text-xs text-muted; }
   .palette-detail { @apply shrink-0 text-xs text-subtle tabular-nums; }
   .palette-path { @apply min-w-0 flex-1 text-xs text-subtle; }

@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { mimeForFilename, type ProjectId, type WriteWorkspaceFileResponse } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import { fileNotFound, outsideWorkspace, resolveInsideWorkspace } from "./workspace-files.ts";
+import { readCommittedFile } from "./workspace-git.ts";
 
 const PREVIEW_TYPES = new Set([
   "text/plain",
@@ -171,6 +172,28 @@ export async function serveWorkspaceFile(
   } finally {
     await file.close();
   }
+}
+
+export async function serveCommittedImage(
+  res: ServerResponse,
+  workspaces: readonly string[],
+  workspace: string | null,
+  relPath: string | null,
+): Promise<void> {
+  const root = workspace !== null && /^\d+$/.test(workspace) && workspaces[Number(workspace)];
+  if (!root) throw new EngineError("workspace_not_found", "Unknown workspace index");
+  const mime = mimeForFilename(basename(relPath ?? ""));
+  if (relPath === null || !mime.startsWith("image/"))
+    throw new EngineError("invalid_request", "Only committed images can be previewed");
+  const data = await readCommittedFile(root, relPath);
+  res.writeHead(200, {
+    "Content-Type": PREVIEW_TYPES.has(mime) ? mime : "application/octet-stream",
+    "Content-Length": data.length,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox; default-src 'none'",
+  });
+  res.end(data);
 }
 
 const writeLocks = new Map<string, Promise<unknown>>();

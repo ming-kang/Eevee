@@ -95,6 +95,12 @@ export function withFoundTickets<T extends { ticketId?: TicketId }>(
   return appendMatches(shown, found, query, ({ ticketId }) => ticketId, at);
 }
 
+export function parseQuickOpen(query: string): { search: string; line?: number } {
+  const [, path, line] = /^(.*?[^\s:]):([1-9]\d{0,8})?(?::\d*)?$/.exec(query.trim()) ?? [];
+  if (path === undefined || /^[a-z]$/i.test(path)) return { search: query.trim() };
+  return { search: path, ...(line && { line: Number(line) }) };
+}
+
 export function filterQuickOpen<T extends QuickOpenCandidate>(
   items: readonly T[],
   query: string,

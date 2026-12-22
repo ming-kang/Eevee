@@ -6,6 +6,7 @@ import type {
   TicketResultSummary,
   TicketResultsResponse,
   WorkerId,
+  WorkspaceGitEntry,
 } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
 import { ChevronRight } from "lucide-react";
@@ -51,9 +52,23 @@ export const ReportActions = createContext<
       quote: Quote;
       report: (workerId: WorkerId, view: "result" | "report") => void;
       file: (path: string, at: number, workerId: WorkerId) => void;
+      change: (path: string, workerId: WorkerId) => WorkspaceGitEntry | undefined;
     }
   | undefined
 >(undefined);
+
+function ChangeCounts({ entry }: { entry: WorkspaceGitEntry | undefined }) {
+  const { t } = useI18n();
+  if (entry?.additions === undefined || entry.deletions === undefined) return null;
+  return (
+    <span
+      className="pierre-diff-stat"
+      title={t("Current difference from the last commit, not a snapshot of that run.")}
+    >
+      <span data-added>+{entry.additions}</span> <span data-removed>−{entry.deletions}</span>
+    </span>
+  );
+}
 
 const RESULT_OUTCOME_LABELS = {
   review: "Report ready",
@@ -314,6 +329,7 @@ export function TicketResultDetails({
                     >
                       <code>{path}</code>
                     </button>
+                    <ChangeCounts entry={actions?.change(path, result.workerId)} />
                   </li>
                 ))}
               </ul>
