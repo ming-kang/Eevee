@@ -2,6 +2,7 @@ import type { ProjectId, Ticket, WorkerId } from "@eevee/protocol";
 import { ChevronRight, FileText } from "lucide-react";
 import type { TicketPanel } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
+import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
 import { resultReviewLabel, useTicketResultIndex } from "./ticket-results.tsx";
 import { Empty } from "./ui.tsx";
@@ -47,6 +48,11 @@ export function TicketWorkers({
                   {review ?? t(outcome.label)}
                 </span>
                 <ChevronRight />
+                {worker.status === "running" && (
+                  <span className="ticket-worker-note">
+                    {t("Started")} <RelativeTime at={worker.startedAt} />
+                  </span>
+                )}
                 {note && <span className="ticket-worker-note">{note}</span>}
               </button>
               {workerHasReport(worker) && (

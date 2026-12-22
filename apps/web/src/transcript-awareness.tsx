@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import { Markdown } from "./markdown.tsx";
 import {
   failureDetail,
   failureLabels,
@@ -84,12 +85,15 @@ export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedCo
 export const Thoughts = memo(function Thoughts({
   text,
   active,
+  reveal = false,
 }: {
   text: string;
   active?: boolean;
+  reveal?: boolean;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [chosen, setOpen] = useState(false);
+  const open = chosen || reveal;
   const shineRef = useShineGate<HTMLDivElement>();
   const preview = useRef<HTMLSpanElement>(null);
   const trimmed = text.trim();
@@ -120,7 +124,11 @@ export const Thoughts = memo(function Thoughts({
           </span>
         )}
       </button>
-      {open && <p className="thoughts-body scroll">{text}</p>}
+      {open && (
+        <div className="thoughts-body scroll">
+          <Markdown source={text} streaming={active} richBlocks={false} />
+        </div>
+      )}
     </div>
   );
 });

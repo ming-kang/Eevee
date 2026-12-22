@@ -403,7 +403,13 @@
     font-size: var(--ev-code-size);
     line-height: 1.55;
   }
-  .markdown .markdown-table { @apply my-4 overflow-auto; }
+  .markdown-table-frame { @apply relative my-4; }
+  .markdown .markdown-table { @apply overflow-auto; }
+  .markdown .short-cell { @apply whitespace-nowrap; }
+  .table-copy { @apply absolute top-1 right-1 grid size-7 place-items-center rounded-lg text-subtle opacity-0 transition-opacity select-none can-hover-or-open:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100; background: var(--ev-canvas); }
+  .markdown-table-frame:hover > .table-copy { @apply opacity-100; }
+  .table-copy > svg { @apply size-3.5; }
+  .markdown-image { @apply inline max-w-full cursor-zoom-in align-bottom; }
   .markdown .markdown-table table { @apply m-0; }
   .markdown pre code { @apply rounded-none bg-transparent p-0 text-inherit; font-size: inherit; box-shadow: none; }
   .markdown .fenced-code { @apply relative my-4 min-w-0 rounded-2xl; background: var(--ev-code-bg); }

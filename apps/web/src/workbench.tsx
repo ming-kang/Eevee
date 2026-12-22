@@ -30,6 +30,7 @@ import { attentionBadge, attentionTitle } from "./attention.ts";
 import { activeBoardWork, type BoardSelection } from "./board.ts";
 import { TicketStateIcon } from "./board-shared.tsx";
 import { CenterTabs, type TicketTab } from "./center-tabs.tsx";
+import { copyConversation } from "./copy-conversation.ts";
 import { useDirtyDocuments, useDocumentLeave } from "./document-leave.tsx";
 import {
   closeDocumentTab,
@@ -885,6 +886,13 @@ export function Workbench({
       showRouter();
       void action.run(() => compactRouter(project.id));
     }),
+    {
+      id: "copy-conversation",
+      group: t("Router"),
+      label: t("Copy conversation as Markdown"),
+      keywords: "copy conversation export markdown 复制 对话 导出",
+      run: () => void copyConversation((options) => api.listRouterEntries(project.id, options), t),
+    },
     {
       id: "project",
       group: t("Create"),

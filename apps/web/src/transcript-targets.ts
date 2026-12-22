@@ -1,12 +1,7 @@
 import type { Locale } from "./i18n-core.ts";
 import { isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
-import {
-  toolAction,
-  toolDiff,
-  toolInProgress,
-  toolOperandVerb,
-  toolSummary,
-} from "./transcript-tools.ts";
+import { BREAK, searchable, visibleText } from "./visible-text.ts";
+import { stepContent } from "./work-summary.ts";
 
 export type TranscriptTarget = { key: string; questionIndex?: number };
 export type FindMatch = TranscriptTarget & { groupKey?: string; occurrence: number };
@@ -47,11 +42,11 @@ export function findMatches(
   query: string,
   locale: Locale = "en",
 ): FindMatch[] {
-  const needle = query.trim().toLowerCase();
+  const needle = searchable(query.trim());
   if (!needle) return [];
   const matches: FindMatch[] = [];
   function collect(haystack: string, target: TranscriptTarget, groupKey?: string) {
-    const text = haystack.toLowerCase();
+    const text = searchable(haystack);
     for (
       let index = text.indexOf(needle), occurrence = 0;
       index !== -1;
@@ -63,26 +58,18 @@ export function findMatches(
   for (const item of items) {
     if (item.kind === "date" || item.kind === "gap") continue;
     if (item.kind !== "worked") {
-      for (const part of sections(item)) collect(part.text, part.target);
+      for (const { text, target } of sections(item))
+        collect(item.kind === "user" ? text : visibleText(text), target);
     } else {
       for (const step of item.steps) {
         if (isThoughtStep(step)) {
-          collect(step.thinking, { key: step.key }, item.key);
+          collect(visibleText(step.thinking), { key: step.key }, item.key);
           continue;
         }
         for (const part of [step, ...(step.children ?? [])]) {
-          const action = toolAction(part.name, part, locale);
-          const operand =
-            action !== undefined &&
-            toolOperandVerb(part.name, part, toolInProgress(part.status)) !== undefined;
+          const { label, detail, command, code, given, diff } = stepContent(part, locale);
           collect(
-            [
-              part.name,
-              action,
-              operand ? undefined : toolSummary(part),
-              toolDiff(part),
-              part.output,
-            ].join("\n"),
+            [label, command || detail, code, given, diff, part.output].filter(Boolean).join(BREAK),
             { key: part.key },
             item.key,
           );

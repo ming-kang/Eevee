@@ -1,4 +1,4 @@
-import { Marked, type MarkedExtension, Renderer, type Token } from "marked";
+import { Marked, type MarkedExtension, Renderer, type Token, type Tokens } from "marked";
 import { type Locale, translate } from "./i18n-core.ts";
 import { documentMarkdown } from "./markdown-focus.ts";
 import { isPlaceholderImageUrl } from "./preview.ts";
@@ -76,7 +76,9 @@ export function loadKatex(): Promise<void> {
   if (!katexPromise) {
     const loadCss =
       typeof document !== "undefined" ? import("katex/dist/katex.min.css") : Promise.resolve();
-    katexPromise = Promise.all([import("katex"), loadCss])
+    const copyTex =
+      typeof document !== "undefined" ? import("katex/contrib/copy-tex") : Promise.resolve();
+    katexPromise = Promise.all([import("katex"), loadCss, copyTex])
       .then(([mod]) => {
         katexRender = mod.default.renderToString;
         for (const listener of katexListeners) listener();
@@ -157,12 +159,31 @@ function math(
   };
 }
 
+const COPY_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+const SHORT_CELL_CHARACTERS = 12;
 const COLLAPSED_CODE_LINES = 20;
 const MIN_HIDDEN_CODE_LINES = 6;
 
 function collapsedCodeLines(text: string): number {
   const hidden = text.replace(/\n$/, "").split("\n").length - COLLAPSED_CODE_LINES;
   return hidden >= MIN_HIDDEN_CODE_LINES ? hidden : 0;
+}
+
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const PUNCTUATION = /[\p{P}\p{S}]/u;
+
+function cjkEmphasis(source: string, masked: string, before: string) {
+  const [raw = "", marks = "", inside = ""] =
+    /^(\*\*?)(?![\s*])((?:[^*\\]|\\[\s\S])*?[^\s*])\1(?!\*)/.exec(masked.slice(-source.length)) ??
+    [];
+  if (!raw || inside.includes("\n\n")) return undefined;
+  const text = source.slice(marks.length, raw.length - marks.length);
+  const after = source.slice(raw.length, raw.length + 2);
+  const blockedOpening = CJK.test(before) && PUNCTUATION.test(text.slice(0, 1));
+  const blockedClosing = CJK.test(after.slice(0, 1)) && PUNCTUATION.test(text.slice(-1));
+  if (!blockedOpening && !blockedClosing) return undefined;
+  return { type: marks.length === 2 ? "strong" : "em", raw: source.slice(0, raw.length), text };
 }
 
 import { type EeveeRef, formatFileRefLocation, parseEeveeRef } from "./eevee-links.ts";
@@ -185,12 +206,22 @@ function createMarkdown(locale: Locale, attributes?: ReadonlyMap<Token, string>)
     };
   }
   const renderTable = renderer.table;
+  const copyTable = escapeHtml(translate(locale, "Copy table"));
   renderer.table = function (table) {
-    return `<div class="markdown-table">${renderTable.call(this, table)}</div>`;
+    return `<div class="markdown-table-frame"><div class="markdown-table">${renderTable.call(this, table)}</div><button type="button" class="table-copy" data-code-action="copy-table" title="${copyTable}" aria-label="${copyTable}">${COPY_ICON}</button></div>`;
+  };
+  const renderCell = renderer.tablecell;
+  renderer.tablecell = function (cell) {
+    const html = renderCell.call(this, cell);
+    return cell.text.length <= SHORT_CELL_CHARACTERS
+      ? html.replace(/^<(t[hd])/, '<$1 class="short-cell"')
+      : html;
   };
   renderer.html = ({ text }) => escapeHtml(text);
   renderer.link = function ({ href, tokens }) {
-    const label = this.parser.parseInline(tokens);
+    const label = this.parser
+      .parseInline(tokens)
+      .replace(/<button [^>]*data-code-action="image"[^>]*>(<img [^>]*>)<\/button>/g, "$1");
     if (href.startsWith("#") && href.length > 1)
       return `<a data-heading-link href="${escapeHtml(href)}">${label}</a>`;
     const target = activeLinks?.resolve?.(href) ?? href;
@@ -215,11 +246,7 @@ function createMarkdown(locale: Locale, attributes?: ReadonlyMap<Token, string>)
       return escapeHtml(text);
     const src = /^https:\/\//i.test(href) ? href : activeImageResolver?.(href);
     return src
-      ? '<img src="' +
-          escapeHtml(src) +
-          '" alt="' +
-          escapeHtml(text) +
-          '" loading="lazy" referrerpolicy="no-referrer">'
+      ? `<button type="button" class="markdown-image" data-code-action="image" aria-label="${escapeHtml(translate(locale, "Preview {name}", { name: text || translate(locale, "Image") }))}"><img src="${escapeHtml(src)}" alt="${escapeHtml(text)}" loading="lazy" referrerpolicy="no-referrer"></button>`
       : escapeHtml(text);
   };
   const wrapAria = escapeHtml(translate(locale, "Wrap code"));
@@ -241,12 +268,22 @@ function createMarkdown(locale: Locale, attributes?: ReadonlyMap<Token, string>)
   return new Marked(
     { renderer, gfm: true },
     {
+      tokenizer: {
+        emStrong(source, masked, before = "") {
+          const found = cjkEmphasis(source, masked, before);
+          return found
+            ? ({ ...found, tokens: this.lexer.inlineTokens(found.text) } as Tokens.Strong)
+            : false;
+        },
+      },
       extensions: [math("block", displayMath), math("inline", inlineMath)],
     },
   );
 }
 
 const markdown = { en: createMarkdown("en"), "zh-CN": createMarkdown("zh-CN") };
+
+export const markdownTokens = (source: string) => markdown.en.lexer(source);
 
 export function renderMarkdown(
   source: string,

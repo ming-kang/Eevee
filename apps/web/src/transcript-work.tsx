@@ -1,16 +1,8 @@
-import {
-  Bookmark,
-  Check,
-  ChevronRight,
-  Copy,
-  OctagonAlert,
-  Reply,
-  RotateCcw,
-  Wrench,
-} from "lucide-react";
+import { Bookmark, Check, ChevronRight, Copy, Reply, RotateCcw, Wrench } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
+import { clock, duration } from "./duration.ts";
 import { useI18n } from "./i18n.tsx";
-import { formatRunError } from "./run-feedback.ts";
+import { ToolView } from "./tool-step.tsx";
 import {
   formatMessageTime,
   isThoughtStep,
@@ -22,21 +14,10 @@ import {
   workedOpen,
 } from "./transcript.ts";
 import { Thoughts } from "./transcript-awareness.tsx";
-import { diffStats, toolAction, toolDiff, toolSummary } from "./transcript-tools.ts";
 import { useCopyFeedback } from "./ui.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
-import { failedSteps, stepHeading, stepStatus, summarizeWork } from "./work-summary.ts";
+import { failedSteps, stepChanges, stepHeading, summarizeWork } from "./work-summary.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
-
-function duration(ms: number) {
-  if (ms > 0 && ms < 100) return "<0.1s";
-  if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  const rest = s % 60;
-  return rest ? `${m}m ${rest}s` : `${m}m`;
-}
 
 function formatAssistantMeta(
   t: ReturnType<typeof useI18n>["t"],
@@ -62,15 +43,17 @@ export const MessageActions = memo(function MessageActions({
   mark,
   retry,
   time,
+  own,
 }: {
   text: string;
+  own?: boolean;
   quote?: (text: string) => void;
   mark?: () => void;
   retry?: { run: () => void; busy: boolean };
   time?: string;
 }) {
   const { t } = useI18n();
-  const { feedback, copy } = useCopyFeedback("Reply copied");
+  const { feedback, copy } = useCopyFeedback(own ? "Message copied" : "Reply copied");
   return (
     <div className="message-actions" data-retry={Boolean(retry) || undefined}>
       {quote && text.trim() && (
@@ -205,136 +188,39 @@ function LiveDuration({ startedAt }: { startedAt?: number }) {
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
   }, []);
-  return `${Math.max(0, Math.floor((now - (startedAt ?? mountedAt)) / 1000))}s`;
+  return clock(Math.max(0, Math.floor((now - (startedAt ?? mountedAt)) / 1000)));
 }
 
-function Diff({ source }: { source: string }) {
+const QUIET_MS = 120_000;
+
+function QuietNote({ activity }: { activity: string }) {
+  const { t } = useI18n();
+  const [quiet, setQuiet] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: any new activity restarts the count.
+  useEffect(() => {
+    const since = Date.now();
+    setQuiet(0);
+    const interval = window.setInterval(() => setQuiet(Date.now() - since), 10_000);
+    return () => window.clearInterval(interval);
+  }, [activity]);
+  if (quiet < QUIET_MS) return null;
   return (
-    <pre className="tool-preview">
-      {source.split("\n").map((line, index) => (
-        <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: diff lines are ordered and can repeat.
-          key={index}
-          data-change={
-            line === "\\ No newline at end of file"
-              ? "meta"
-              : line.startsWith("@@") || /^(?:---|\+\+\+) /.test(line)
-                ? "header"
-                : line.startsWith("+")
-                  ? "added"
-                  : line.startsWith("-")
-                    ? "removed"
-                    : undefined
-          }
-        >
-          {line}
-          {"\n"}
-        </span>
-      ))}
-    </pre>
+    <span className="shrink-0">
+      · {t("{duration} without output", { duration: clock(Math.floor(quiet / 60_000) * 60) })}
+    </span>
   );
 }
 
-const RUNNING_STATUSES = new Set<ToolStep["status"]>(["preparing", "pending", "running"]);
-
-const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; matchKey?: string }) {
-  const { locale } = useI18n();
-  const reveal = matchKey === step.key;
-  const action = toolAction(step.name, step, locale);
-  const summary = toolSummary(step);
-  const { label, detail, mono } = stepHeading(step, locale);
-  const diff = step.name === "edit" ? toolDiff(step) : "";
-  const stat = diff ? diffStats(diff) : undefined;
-  const failedWithOutput = step.status === "failed" && Boolean(step.output);
-  const code = step.runsCode && typeof step.args?.code === "string" ? step.args.code : "";
-  const argumentsText = !action && summary ? summary : "";
-  const output = failedWithOutput ? "" : step.output;
-  const expandable = Boolean(code || argumentsText || diff || output);
-  const [expanded, setExpanded] = useState(false);
-  const [outcomeOpen, setOutcomeOpen] = useState(false);
-  const open = expandable && (reveal || expanded);
-  const status = stepStatus(step, locale);
-  const heading = (
-    <>
-      <span className="tool-name" title={step.name}>
-        {label}
-      </span>
-      {action && detail && (
-        <code className="tool-summary" data-mono={mono || undefined}>
-          {detail}
-        </code>
-      )}
-      {expandable && <ChevronRight className="tool-chevron" aria-hidden="true" />}
-      <span className="tool-meta">
-        {stat && stat.added + stat.removed > 0 && (
-          <code className="tool-diffstat">
-            <span data-added>+{stat.added}</span> <span data-removed>−{stat.removed}</span>
-          </code>
-        )}
-        {step.durationMs !== undefined && step.durationMs >= 1000 && (
-          <span className="tool-duration tabular-nums">{duration(step.durationMs)}</span>
-        )}
-        {status && !failedWithOutput && (
-          <span className="status tool-status" data-failed={step.status === "failed" || undefined}>
-            {status}
-          </span>
-        )}
-      </span>
-    </>
-  );
+const ThoughtNote = memo(function ThoughtNote({
+  step,
+  reveal,
+}: {
+  step: ThoughtStep;
+  reveal: boolean;
+}) {
   return (
-    <article
-      className="worked-step"
-      data-transcript-key={step.key}
-      data-reading-key={toolAnchor(step)}
-      data-match={reveal || undefined}
-      data-running={RUNNING_STATUSES.has(step.status) || undefined}
-      data-open={open || undefined}
-    >
-      {expandable ? (
-        <button
-          type="button"
-          className="tool-heading"
-          aria-expanded={open}
-          onClick={() => setExpanded(!open)}
-        >
-          {heading}
-        </button>
-      ) : (
-        <div className="tool-heading">{heading}</div>
-      )}
-      {open && code && <pre className="tool-preview">{code}</pre>}
-      {open && argumentsText && <pre className="tool-arguments">{argumentsText}</pre>}
-      {open && diff && <Diff source={diff} />}
-      {open && output && <pre className="tool-preview">{output}</pre>}
-      {!!step.children?.length && (
-        <div className="tool-children">
-          {step.children.map((child) => (
-            <ToolView key={child.key} step={child} matchKey={matchKey} />
-          ))}
-        </div>
-      )}
-      {failedWithOutput && (
-        <button
-          type="button"
-          className="tool-outcome"
-          data-outcome="failed"
-          aria-expanded={reveal || outcomeOpen}
-          onClick={() => setOutcomeOpen(!outcomeOpen)}
-        >
-          <OctagonAlert aria-hidden="true" />
-          <strong>{status}</strong>
-          <span>{formatRunError(step.output).message}</span>
-        </button>
-      )}
-    </article>
-  );
-});
-
-const ThoughtNote = memo(function ThoughtNote({ step }: { step: ThoughtStep }) {
-  return (
-    <div className="worked-thought" data-transcript-key={step.key}>
-      <Thoughts text={step.thinking} />
+    <div className="worked-thought" data-transcript-key={step.key} data-match={reveal || undefined}>
+      <Thoughts text={step.thinking} reveal={reveal} />
     </div>
   );
 });
@@ -367,8 +253,8 @@ export const WorkedGroup = memo(function WorkedGroup({
   const failed = failedSteps(item.steps);
   const diff = { added: 0, removed: 0 };
   for (const step of item.steps) {
-    if (isThoughtStep(step) || step.name !== "edit") continue;
-    const stats = diffStats(toolDiff(step));
+    if (isThoughtStep(step) || step.status === "failed") continue;
+    const stats = stepChanges(step);
     diff.added += stats.added;
     diff.removed += stats.removed;
   }
@@ -378,9 +264,16 @@ export const WorkedGroup = memo(function WorkedGroup({
           isToolStep(step) && step.status !== "done" && step.status !== "failed",
       )
     : undefined;
-  const liveAction = liveStep
-    ? (toolAction(liveStep.name, liveStep, locale) ?? liveStep.name)
-    : undefined;
+  const liveHeading = liveStep && stepHeading(liveStep, locale);
+  const liveAction =
+    liveHeading && [liveHeading.label, liveHeading.detail].filter(Boolean).join(" · ");
+  const latest = item.steps.findLast(isToolStep);
+  const activity = [
+    item.steps.length,
+    item.liveThinking?.length,
+    latest?.status,
+    latest?.output.length,
+  ].join(":");
   const longGroup = item.steps.length > 6;
   const toggle = () => {
     if (!open) onExpand();
@@ -443,6 +336,7 @@ export const WorkedGroup = memo(function WorkedGroup({
                 duration(item.durationMs ?? 0)
               )}
             </span>
+            {item.live && <QuietNote activity={activity} />}
           </>
         )}
         {diff.added + diff.removed > 0 && (
@@ -475,7 +369,7 @@ export const WorkedGroup = memo(function WorkedGroup({
           >
             {item.steps.map((step) =>
               isThoughtStep(step) ? (
-                <ThoughtNote key={step.key} step={step} />
+                <ThoughtNote key={step.key} step={step} reveal={matchKey === step.key} />
               ) : (
                 <ToolView key={step.key} step={step} matchKey={matchKey} />
               ),

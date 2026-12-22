@@ -38,7 +38,7 @@ import {
   mergeTicketDetail,
   RECENT_TASK_MS,
   recentTasks,
-  shortAge,
+  relativeTime,
   stripSummary,
   taskLabel,
   taskListStale,
@@ -577,10 +577,15 @@ test("report description events describe timeline display rows", () => {
   );
 });
 
-test("short ages", () => {
+test("times read as ages for a week, then as dates that name other years", () => {
   const now = new Date(2026, 11, 12, 12).getTime();
-  assert.equal(shortAge(now - 5 * 3_600_000, now, "en"), "5h");
-  assert.equal(shortAge(new Date(2026, 10, 2).getTime(), now, "en"), "Nov 2");
+  const age = (at: number, locale = "en") => relativeTime(at, now, locale);
+  assert.equal(age(now - 5000), "now");
+  assert.equal(age(now - 5000, "zh-CN"), "刚刚");
+  assert.equal(age(now - 5 * 3_600_000), "5 hr. ago");
+  assert.equal(age(now - 26 * 3_600_000), "yesterday");
+  assert.equal(age(new Date(2026, 10, 2).getTime()), "Nov 2");
+  assert.equal(age(new Date(2025, 10, 2).getTime()), "Nov 2, 2025");
 });
 
 test("worker tasks: timers, bounded tail, failed-first ordering, and refresh never un-ends", () => {

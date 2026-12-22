@@ -9,6 +9,7 @@ import {
 } from "react";
 import { isRetiredProject } from "./api.ts";
 import { followCooledDown, isPinnedToBottom, isScrollUpKey } from "./conversation-scroll.ts";
+import { findRanges } from "./find-highlight.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 import {
@@ -20,46 +21,31 @@ import {
 } from "./transcript-position.ts";
 import type { FindMatch, TranscriptTarget } from "./transcript-targets.ts";
 
+const CURRENT_MATCH = "transcript-find";
+const ALL_MATCHES = "transcript-find-all";
+const SCROLLERS = "pre, .thoughts-body, .worked-steps, .markdown-table";
+
+function paint(name: string, ranges: Range[]) {
+  if (!CSS.highlights) return undefined;
+  const highlight = new Highlight(...ranges);
+  CSS.highlights.set(name, highlight);
+  return () => {
+    if (CSS.highlights.get(name) === highlight) CSS.highlights.delete(name);
+  };
+}
+
 function highlightMatch(target: HTMLElement, query: string, occurrence: number) {
-  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) =>
-      node.parentElement?.closest(
-        "button, .question-reply > summary, .question-head, .message-origin, .assistant-footer, .tool-status, .fence-toolbar, .row-time",
-      ) && !node.parentElement?.closest(".tool-heading")
-        ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT,
-  });
-  const needle = query.trim().toLowerCase();
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = (node.textContent ?? "").toLowerCase();
-    for (
-      let start = text.indexOf(needle);
-      start !== -1;
-      start = text.indexOf(needle, start + needle.length)
-    ) {
-      if (occurrence-- !== 0) continue;
-      const range = new Range();
-      range.setStart(node, start);
-      range.setEnd(node, Math.min(node.textContent?.length ?? start, start + needle.length));
-      const pre = node.parentElement?.closest("pre");
-      if (pre) {
-        const hit = range.getBoundingClientRect();
-        const box = pre.getBoundingClientRect();
-        if (hit.bottom > box.bottom || hit.top < box.top) pre.scrollTop += hit.top - box.top - 12;
-        if (hit.right > box.right || hit.left < box.left)
-          pre.scrollLeft += hit.left - box.left - 12;
-      }
-      if (CSS.highlights) {
-        const highlight = new Highlight(range);
-        CSS.highlights.set("transcript-find", highlight);
-        return () => {
-          if (CSS.highlights.get("transcript-find") === highlight)
-            CSS.highlights.delete("transcript-find");
-        };
-      }
-      return;
-    }
+  const range = findRanges(target, query)[occurrence];
+  if (!range) return undefined;
+  const scroller = range.startContainer.parentElement?.closest<HTMLElement>(SCROLLERS);
+  if (scroller) {
+    const hit = range.getBoundingClientRect();
+    const box = scroller.getBoundingClientRect();
+    if (hit.bottom > box.bottom || hit.top < box.top) scroller.scrollTop += hit.top - box.top - 12;
+    if (hit.right > box.right || hit.left < box.left)
+      scroller.scrollLeft += hit.left - box.left - 12;
   }
+  return paint(CURRENT_MATCH, [range]);
 }
 
 function findTarget(panel: HTMLElement, key: string, questionIndex?: number) {
@@ -225,6 +211,19 @@ export function useTranscriptViewport({
       clear?.();
     };
   }, [matchKey, questionIndex, occurrence, query, hidden, rememberPosition]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new rows and an opened match change what is on screen.
+  useEffect(() => {
+    if (matchKey === undefined || hidden) return;
+    let clear: (() => void) | undefined;
+    const frame = requestAnimationFrame(() => {
+      if (inner.current) clear = paint(ALL_MATCHES, findRanges(inner.current, query));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clear?.();
+    };
+  }, [matchKey, occurrence, query, hidden, items]);
 
   const placed = useRef<TranscriptFocus>(undefined);
   useLayoutEffect(() => {

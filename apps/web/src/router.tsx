@@ -290,6 +290,16 @@ export const Router = memo(function Router({
     }),
     [busy, running, parsed.live.busy, run, projectId],
   );
+  const continueTurn = useCallback(
+    () =>
+      void run(async () => {
+        await api.sendRouterMessage(projectId, {
+          text: t("Continue where you left off."),
+          requestId: crypto.randomUUID(),
+        });
+      }),
+    [run, projectId, t],
+  );
   const [taskFocus, setTaskFocus] = useState<{ taskId: BackgroundTaskId; at: number }>();
   const openRouterTask = useCallback(
     (taskId: BackgroundTaskId) => setTaskFocus({ taskId, at: Date.now() }),
@@ -365,6 +375,7 @@ export const Router = memo(function Router({
             openQuoteAnchor={openQuoteAnchor}
             retry={enabled && failed ? retryAction : undefined}
             retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
+            continueTurn={busy ? undefined : continueTurn}
             questions={questions}
             ensureQuestion={ensureQuestion}
             questionStatus={questionStatus}

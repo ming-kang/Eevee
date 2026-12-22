@@ -125,7 +125,11 @@ type Live = Pick<
 // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences contain control characters.
 const ansi = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-_])/g;
 export const cleanOutput = (text: string) =>
-  text.replace(ansi, "").replace(/\r\n?/g, "\n").trimEnd();
+  text
+    .replace(ansi, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/^<\/?harness>(?:\n|$)/gm, "")
+    .trimEnd();
 
 function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]): ToolStep[] {
   const record = asRecord(details);

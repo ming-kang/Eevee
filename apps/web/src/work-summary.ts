@@ -1,6 +1,13 @@
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { isThoughtStep, isToolStep, type ToolStep, type WorkedStep } from "./transcript.ts";
-import { asRecord, toolAction, toolInProgress, toolSummary } from "./transcript-tools.ts";
+import {
+  asRecord,
+  diffStats,
+  toolAction,
+  toolDiff,
+  toolInProgress,
+  toolSummary,
+} from "./transcript-tools.ts";
 
 type Activity = { label: LocaleKey; single?: LocaleKey; subject?: string };
 
@@ -131,6 +138,29 @@ export function stepStatus(
   return label && translate(locale, label);
 }
 
+export function stepContent(step: ToolStep, locale: Locale = "en") {
+  const known = toolAction(step.name, step, locale) !== undefined;
+  const { label, detail, mono } = stepHeading(step, locale);
+  return {
+    label,
+    detail: known ? detail : "",
+    mono,
+    command: step.name === "bash" ? (text(step.args, "command") ?? "") : "",
+    code: step.runsCode ? (text(step.args, "code") ?? "") : "",
+    given: known ? "" : toolSummary(step),
+    diff: step.name === "edit" || step.name === "write" ? toolDiff(step) : "",
+  };
+}
+
+export function stepChanges(step: ToolStep): { added: number; removed: number } {
+  const diff = step.name === "edit" || step.name === "write" ? toolDiff(step) : "";
+  if (diff) return diffStats(diff);
+  const content = step.name === "write" ? text(step.args, "content") : undefined;
+  return { added: content ? content.replace(/\n$/, "").split("\n").length : 0, removed: 0 };
+}
+
+export const lastLine = (output: string) => output.trimEnd().split("\n").at(-1)?.trim() ?? "";
+
 export function stepHeading(
   step: ToolStep,
   locale: Locale = "en",
@@ -171,6 +201,10 @@ export function stepHeading(
             ? translate(locale, "from line {start}", { start })
             : "";
     return { label, detail: [folder, range].filter(Boolean).join(" · "), mono: false };
+  }
+  if (step.name === "grep" && text(step.args, "pattern")) {
+    const scope = [text(step.args, "path"), text(step.args, "glob")];
+    return { label, detail: scope.filter(Boolean).join(" · "), mono: false };
   }
   return { label, detail: toolSummary(step), mono: false };
 }

@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { addressOf } from "./address.ts";
+import { AttachmentPreview } from "./attachment-preview.tsx";
 import {
   directWorkspaceImage,
   extractRichBlocks,
@@ -21,9 +22,10 @@ import {
   type WorkspaceImageSnapshot,
   type WorkspaceImageSources,
 } from "./eevee-links.ts";
+import { growNodes } from "./grow-nodes.ts";
 import { anchorName, headingIndexFor } from "./heading-anchor.ts";
 import { useI18n } from "./i18n.tsx";
-import type { Translate } from "./i18n-core.ts";
+import { markdownAction } from "./markdown-actions.ts";
 import { opensElsewhere, pressOnSpace } from "./place-link.tsx";
 import { bodyStart, type DocumentView, type PreviewRange, revealPreview } from "./preview-focus.ts";
 import {
@@ -46,7 +48,7 @@ import {
   useRichMarkdown,
   WorkspaceImageGroup,
 } from "./rich-markdown.tsx";
-import { showError, showToast } from "./toast.tsx";
+import { showError } from "./toast.tsx";
 
 export { type RichMarkdownEnv, RichMarkdownProvider } from "./rich-markdown.tsx";
 
@@ -70,42 +72,43 @@ function loadFrontmatter(): Promise<void> {
   return frontmatterPromise;
 }
 
-async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate) {
-  if (!(event.target instanceof Element)) return;
-  const button = event.target.closest<HTMLButtonElement>("button[data-code-action]");
-  const fence = button?.closest(".fenced-code");
-  if (!button || !fence) return;
-  if (button.dataset.codeAction === "expand") {
-    const collapsed = fence.getAttribute("data-collapsed") !== "true";
-    fence.setAttribute("data-collapsed", String(collapsed));
-    button.setAttribute("aria-expanded", String(!collapsed));
-    button.textContent = collapsed
-      ? t("Show {count} more lines", { count: Number(button.dataset.hiddenLines) })
-      : t("Collapse");
-    if (collapsed) fence.scrollIntoView({ block: "nearest" });
-    return;
-  }
-  if (button.dataset.codeAction === "wrap") {
-    const wrapped = fence.classList.toggle("is-wrapped");
-    button.setAttribute("aria-pressed", String(wrapped));
-    return;
-  }
-  const code = fence.querySelector("pre code")?.textContent;
-  if (code === undefined || code === null) return;
-  try {
-    await navigator.clipboard.writeText(code);
-    button.textContent = `✓ ${t("Copied")}`;
-    showToast("Code copied");
-  } catch {
-    button.textContent = t("Copy failed");
-    showError("Copy failed");
-  }
-  button.setAttribute("aria-label", button.textContent);
-  window.setTimeout(() => {
-    button.textContent = t("Copy");
-    button.setAttribute("aria-label", t("Copy code"));
-  }, 1500);
-}
+type ChunkProps = {
+  source: string;
+  locale: "en" | "zh-CN";
+  resolveImage?: ((href: string) => string | undefined) | undefined;
+  links?: MarkdownLinks;
+  activeMath: boolean;
+  activeCode: boolean;
+};
+
+const LiveChunk = memo(function LiveChunk({
+  source,
+  locale,
+  resolveImage,
+  links,
+  activeMath,
+  activeCode,
+}: ChunkProps) {
+  const chunk = useRef<HTMLDivElement>(null);
+  const shown = useRef<DocumentFragment>(undefined);
+  const state = useRef<StreamingMarkdownState>(undefined);
+  useLayoutEffect(() => {
+    void activeMath;
+    void activeCode;
+    const next = renderMarkdownIncremental(source, locale, state.current, resolveImage, links);
+    state.current = next.state;
+    const template = document.createElement("template");
+    template.innerHTML = next.html;
+    if (chunk.current)
+      growNodes(
+        chunk.current,
+        shown.current ?? document.createDocumentFragment(),
+        template.content,
+      );
+    shown.current = template.content;
+  }, [source, locale, resolveImage, links, activeMath, activeCode]);
+  return <div className="markdown-chunk" ref={chunk} />;
+});
 
 const MarkdownChunk = memo(function MarkdownChunk({
   source,
@@ -114,14 +117,7 @@ const MarkdownChunk = memo(function MarkdownChunk({
   links,
   activeMath,
   activeCode,
-}: {
-  source: string;
-  locale: "en" | "zh-CN";
-  resolveImage?: ((href: string) => string | undefined) | undefined;
-  links?: MarkdownLinks;
-  activeMath: boolean;
-  activeCode: boolean;
-}) {
+}: ChunkProps) {
   const html = useMemo(() => {
     void activeMath;
     void activeCode;
@@ -295,7 +291,9 @@ export const Markdown = memo(function Markdown({
   const needsCode = hasFencedCode(source);
   const katexReady = useSyncExternalStore(subscribeKatex, isKatexReady);
   const hlReady = useSyncExternalStore(subscribeHighlighter, isHighlighterReady);
-  const streamState = useRef<StreamingMarkdownState | undefined>(undefined);
+  const [preview, setPreview] = useState<{ src: string; name: string }>();
+  const [wasStreaming, setWasStreaming] = useState(streaming);
+  if (streaming && !wasStreaming) setWasStreaming(true);
 
   useEffect(() => {
     if (needsMath && !katexReady) void loadKatex();
@@ -330,38 +328,25 @@ export const Markdown = memo(function Markdown({
     () => resolveImage ?? (richImages ? (href: string) => sources.get(href)?.url : undefined),
     [resolveImage, richImages, sources],
   );
-  const hasRichSegments =
-    segments !== undefined && (segments.length > 1 || segments[0]?.kind !== "markdown");
+  const chunks =
+    wasStreaming || (segments && (segments.length > 1 || segments[0]?.kind !== "markdown"))
+      ? (segments ?? [{ key: "md:0", kind: "markdown" as const, raw: source }])
+      : undefined;
+  const chunked = chunks !== undefined;
 
   const html = useMemo(() => {
-    if (hasRichSegments) {
-      streamState.current = undefined;
-      return undefined;
-    }
+    if (chunked) return undefined;
     void activeMath;
     void activeCode;
-    if (streaming) {
-      const next = renderMarkdownIncremental(
-        source,
-        locale,
-        streamState.current,
-        effectiveImageResolver,
-        links,
-      );
-      streamState.current = next.state;
-      return { __html: next.html };
-    }
-    streamState.current = undefined;
     return {
       __html: renderMarkdown(source, locale, effectiveImageResolver, documentView, links),
     };
   }, [
-    hasRichSegments,
+    chunked,
     source,
     locale,
     effectiveImageResolver,
     links,
-    streaming,
     activeMath,
     activeCode,
     documentView,
@@ -401,61 +386,72 @@ export const Markdown = memo(function Markdown({
           return;
         }
       }
-      void handleCodeAction(event, t);
+      markdownAction(event.target, t, (src, name) => setPreview({ src, name }));
     },
     [t, rich, routerEntryId],
   );
 
-  if (hasRichSegments && rich && segments) {
+  const imagePreview = preview && (
+    <AttachmentPreview content={preview} close={() => setPreview(undefined)} />
+  );
+  if (chunks) {
+    const Chunk = wasStreaming ? LiveChunk : MarkdownChunk;
     return (
-      // biome-ignore lint/a11y/noStaticElementInteractions: delegates native link and button activation.
-      <div
-        className="markdown"
-        data-streaming={streaming || undefined}
-        onClick={onClick}
-        onKeyDown={pressOnSpace}
-      >
-        {segments.map((segment) => {
-          if (segment.kind === "cards") {
-            return <EeveeCardGroup key={segment.key} items={segment.items} env={rich} />;
-          }
-          if (segment.kind === "images") {
+      <>
+        {imagePreview}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates native link and button activation. */}
+        <div
+          className="markdown"
+          data-streaming={streaming || undefined}
+          onClick={onClick}
+          onKeyDown={pressOnSpace}
+        >
+          {chunks.map((segment) => {
+            if (segment.kind === "cards") {
+              return rich && <EeveeCardGroup key={segment.key} items={segment.items} env={rich} />;
+            }
+            if (segment.kind === "images") {
+              return (
+                rich && (
+                  <WorkspaceImageGroup
+                    key={segment.key}
+                    items={segment.items}
+                    sources={sources}
+                    env={rich}
+                  />
+                )
+              );
+            }
             return (
-              <WorkspaceImageGroup
+              <Chunk
                 key={segment.key}
-                items={segment.items}
-                sources={sources}
-                env={rich}
+                source={segment.raw}
+                locale={locale}
+                resolveImage={effectiveImageResolver}
+                links={links}
+                activeMath={activeMath}
+                activeCode={activeCode}
               />
             );
-          }
-          return (
-            <MarkdownChunk
-              key={segment.key}
-              source={segment.raw}
-              locale={locale}
-              resolveImage={effectiveImageResolver}
-              links={links}
-              activeMath={activeMath}
-              activeCode={activeCode}
-            />
-          );
-        })}
-      </div>
+          })}
+        </div>
+      </>
     );
   }
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: delegates native link and button activation.
-    <div
-      ref={documentRef}
-      className="markdown"
-      data-streaming={streaming || undefined}
-      onClick={onClick}
-      onKeyDown={pressOnSpace}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
-      dangerouslySetInnerHTML={html}
-    />
+    <>
+      {imagePreview}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates native link and button activation. */}
+      <div
+        ref={documentRef}
+        className="markdown"
+        onClick={onClick}
+        onKeyDown={pressOnSpace}
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
+        dangerouslySetInnerHTML={html}
+      />
+    </>
   );
 });
 

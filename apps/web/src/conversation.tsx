@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  Fragment,
   memo,
   type ReactNode,
   type Ref,
@@ -53,6 +54,7 @@ import {
   splitLeadingQuote,
 } from "./quote.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
+import { createRowKeys } from "./row-keys.ts";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
 import { TaskNotice } from "./task-notice.tsx";
 import { showError } from "./toast.tsx";
@@ -196,6 +198,34 @@ function MessageOrigin({ sources }: { sources: readonly TicketSource[] }) {
   );
 }
 
+const FOLDED_LINES = 8;
+const FOLDED_CHARACTERS = 480;
+
+function SentText({ text, reveal }: { text: string; reveal: boolean }) {
+  const { t } = useI18n();
+  const [chosen, choose] = useState(false);
+  const long = text.length > FOLDED_CHARACTERS || text.split("\n").length > FOLDED_LINES + 1;
+  if (reveal && long && !chosen) choose(true);
+  const open = !long || chosen || reveal;
+  return (
+    <>
+      <p className="sent-text" data-folded={!open || undefined}>
+        {text}
+      </p>
+      {long && (
+        <button
+          type="button"
+          className="sent-text-toggle"
+          aria-expanded={open}
+          onClick={() => choose(!open)}
+        >
+          {t(open ? "Collapse" : "Show the whole message")}
+        </button>
+      )}
+    </>
+  );
+}
+
 const Message = memo(function Message({
   item,
   mode,
@@ -212,6 +242,7 @@ const Message = memo(function Message({
   openQuoteAnchor,
   speed,
   retry,
+  continueReply,
 }: {
   item: Prose;
   mode: "chat" | "log";
@@ -228,6 +259,7 @@ const Message = memo(function Message({
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
   retry?: RetryAction;
+  continueReply?: () => void;
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
@@ -283,6 +315,7 @@ const Message = memo(function Message({
                   mark={mark}
                   retry={retry}
                   time={time}
+                  own
                 />
               )}
               {!!item.images?.length && (
@@ -338,7 +371,7 @@ const Message = memo(function Message({
                         <span>{split.quote}</span>
                       </blockquote>
                     ))}
-                  {split.body && <p className="whitespace-pre-wrap">{split.body}</p>}
+                  {split.body && <SentText text={split.body} reveal={match || !!flashing} />}
                 </>
               )}
               {preview && (
@@ -392,6 +425,11 @@ const Message = memo(function Message({
               : item.completion === "aborted"
                 ? "Stopped"
                 : "Model returned an empty response.",
+          )}
+          {item.completion === "length" && continueReply && (
+            <button type="button" className="button" onClick={continueReply}>
+              {t("Continue writing")}
+            </button>
           )}
         </p>
       )}
@@ -483,26 +521,35 @@ const TranscriptRows = memo(function TranscriptRows({
   renderRow: (item: TranscriptItem, grouped: boolean, groupedNext: boolean) => ReactNode;
 }) {
   const groupedBoundary = isGroupedMessage(prefix.at(-1), tail[0]);
+  const [readKeys] = useState(createRowKeys);
+  const rowKey = readKeys(prefix, tail);
+  const settled = prefix.at(-1);
+  const settledKey = settled && rowKey(settled.key);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the newest settled row can take over a streaming key.
   const prefixRows = useMemo(
     () =>
-      prefix.map((item, i) =>
-        renderRow(
-          item,
-          isGroupedMessage(prefix[i - 1], item),
-          i === prefix.length - 1 ? groupedBoundary : isGroupedMessage(item, prefix[i + 1]),
-        ),
-      ),
-    [prefix, renderRow, groupedBoundary],
+      prefix.map((item, i) => (
+        <Fragment key={rowKey(item.key)}>
+          {renderRow(
+            item,
+            isGroupedMessage(prefix[i - 1], item),
+            i === prefix.length - 1 ? groupedBoundary : isGroupedMessage(item, prefix[i + 1]),
+          )}
+        </Fragment>
+      )),
+    [prefix, renderRow, groupedBoundary, settledKey],
   );
   if (!tail.length) return prefixRows;
   return prefixRows.concat(
-    tail.map((item, i) =>
-      renderRow(
-        item,
-        i === 0 ? groupedBoundary : isGroupedMessage(tail[i - 1], item),
-        isGroupedMessage(item, tail[i + 1]),
-      ),
-    ),
+    tail.map((item, i) => (
+      <Fragment key={rowKey(item.key)}>
+        {renderRow(
+          item,
+          i === 0 ? groupedBoundary : isGroupedMessage(tail[i - 1], item),
+          isGroupedMessage(item, tail[i + 1]),
+        )}
+      </Fragment>
+    )),
   );
 });
 
@@ -526,6 +573,7 @@ export const Transcript = memo(function Transcript({
   onOpenTask,
   retry,
   retryTurn,
+  continueTurn,
   quote,
   markMessage,
   openQuoteAnchor,
@@ -548,6 +596,7 @@ export const Transcript = memo(function Transcript({
   onOpenTask?: (taskId: BackgroundTaskId) => void;
   retry?: RetryAction;
   retryTurn?: RetryAction;
+  continueTurn?: () => void;
   quote?: Quote;
   markMessage?: (entryId: number) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
@@ -702,7 +751,7 @@ export const Transcript = memo(function Transcript({
   const renderRow = useCallback(
     (item: TranscriptItem, grouped: boolean, groupedNext: boolean) =>
       item.kind === "gap" ? (
-        <div key={item.key} className="history-gap">
+        <div className="history-gap">
           <HistoryButton
             gap
             pending={request?.kind === "gap" && request.key === item.key}
@@ -717,7 +766,6 @@ export const Transcript = memo(function Transcript({
         </div>
       ) : item.kind === "question" ? (
         <QuestionTurn
-          key={item.key}
           row={item}
           projectId={projectId}
           reveal={jump?.key === item.key ? jump : undefined}
@@ -728,7 +776,6 @@ export const Transcript = memo(function Transcript({
         />
       ) : item.kind === "worked" ? (
         <WorkedGroup
-          key={item.key}
           item={item}
           flashing={flashingKey === item.key}
           foldKey={JSON.stringify([projectId, conversationId, item.key])}
@@ -736,7 +783,7 @@ export const Transcript = memo(function Transcript({
           onExpand={handleWorkedExpand}
         />
       ) : item.kind === "date" ? (
-        <div className="date-divider" key={item.key} data-transcript-key={item.key}>
+        <div className="date-divider" data-transcript-key={item.key}>
           <span className="tabular-nums">
             {item.date}
             {chat && item.weekday
@@ -747,7 +794,6 @@ export const Transcript = memo(function Transcript({
       ) : item.kind === "compaction" ? (
         <details
           className="compaction-row"
-          key={item.key}
           data-transcript-key={item.key}
           open={matchKey === item.key || undefined}
         >
@@ -764,7 +810,6 @@ export const Transcript = memo(function Transcript({
         </details>
       ) : item.kind === "error" && item.text === failureDetail ? null : (
         <Message
-          key={item.key}
           item={item}
           mode={mode}
           match={matchKey === item.key}
@@ -780,6 +825,7 @@ export const Transcript = memo(function Transcript({
           openQuoteAnchor={openQuoteAnchor}
           speed={settled.get(item.key)}
           retry={retryKey === item.key ? retryTurn : undefined}
+          continueReply={retryKey === item.key ? continueTurn : undefined}
         />
       ),
     [
@@ -810,6 +856,7 @@ export const Transcript = memo(function Transcript({
       settled,
       retryKey,
       retryTurn,
+      continueTurn,
       questionStatus,
       ensureQuestion,
     ],
@@ -927,6 +974,7 @@ export const Transcript = memo(function Transcript({
         <button
           className="icon jump-latest"
           type="button"
+          data-busy={live?.busy || undefined}
           aria-label={
             unreadCount > 0
               ? `${t("Jump to latest")} (${t("{count} unread", { count: unreadCount })})`

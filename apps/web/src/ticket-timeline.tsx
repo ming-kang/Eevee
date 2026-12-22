@@ -5,7 +5,7 @@ import { api } from "./api.ts";
 import { type Problem, toActionProblem, toProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { useViewState } from "./navigation.ts";
-import { useNow, useProjectSignal } from "./project-events.tsx";
+import { useProjectSignal } from "./project-events.tsx";
 import {
   applyTimelineEarlierPage,
   applyTimelineRefresh,
@@ -13,7 +13,6 @@ import {
   describeEvent,
   EMPTY_TIMELINE_WINDOW,
   loadTimelineRefresh,
-  relativeTime,
   type TimelineItem,
   type TimelineRun,
   type TimelineTarget,
@@ -23,13 +22,13 @@ import {
   timelineItemTarget,
   timelineItemTone,
 } from "./project-events-core.ts";
+import { RelativeTime } from "./relative-time.tsx";
 import { TicketResultHistory, TicketResultLink } from "./ticket-results.tsx";
 import { ticketResultWorker } from "./ticket-results-core.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
 import { workerDisplayName } from "./worker-targets.ts";
 
 const PAGE_SIZE = 100;
-const RELATIVE_TIME_TICK_MS = 30_000;
 
 function itemKey(item: TimelineItem): string {
   if (item.kind === "task") return `task:${item.taskId}`;
@@ -47,16 +46,14 @@ function TimelineGroup({
   viewKey,
   initiallyOpen,
   open,
-  now,
 }: {
   group: TimelineRun;
   title: string;
   viewKey: string;
   initiallyOpen: boolean;
-  now: number;
   open: (target: TimelineTarget) => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [isOpen, setOpen] = useViewState(viewKey, initiallyOpen);
   return (
     <section className="timeline-run" data-failed={group.failed || undefined} aria-label={title}>
@@ -68,9 +65,7 @@ function TimelineGroup({
       >
         <ChevronRight />
         <span className="truncate">{title}</span>
-        <span className="timeline-time">
-          {relativeTime(group.at, Math.max(now, group.at), locale)}
-        </span>
+        <RelativeTime className="timeline-time" at={group.at} />
       </button>
       {isOpen && (
         <ol className="timeline-items">
@@ -91,7 +86,7 @@ function TimelineGroup({
                 <span className="timeline-label" title={label}>
                   {label}
                 </span>
-                <span className="timeline-time">{relativeTime(at, Math.max(now, at), locale)}</span>
+                <RelativeTime className="timeline-time" at={at} />
               </>
             );
             return (
@@ -107,7 +102,6 @@ function TimelineGroup({
                         : label
                     }
                     at={at}
-                    now={now}
                   />
                 ) : target ? (
                   <button type="button" className="timeline-item" onClick={() => open(target)}>
@@ -136,7 +130,6 @@ export function TicketTimeline({
 }) {
   const { id: ticketId } = ticket;
   const { t } = useI18n();
-  const now = useNow(RELATIVE_TIME_TICK_MS);
   const [windowState, setWindowState] = useState<TimelineWindow>(EMPTY_TIMELINE_WINDOW);
   const windowRef = useRef(windowState);
   windowRef.current = windowState;
@@ -258,7 +251,6 @@ export function TicketTimeline({
           title={groupTitle(group)}
           viewKey={`timeline:${ticketId}:${group.workerId ?? "ticket"}`}
           initiallyOpen={index === 0}
-          now={now}
           open={open}
         />
       ))}
@@ -279,7 +271,6 @@ export function TicketTimeline({
         projectId={projectId}
         ticketId={ticketId}
         events={events}
-        now={now}
       />
     </div>
   );

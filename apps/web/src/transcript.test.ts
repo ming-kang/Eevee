@@ -9,6 +9,7 @@ import {
 import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { projectA } from "./test-projects.ts";
 import {
+  cleanOutput,
   formatMessageTime,
   isGroupedMessage,
   isThoughtStep,
@@ -27,7 +28,8 @@ import {
 } from "./transcript.ts";
 import { findMatches, buildQuotedTargets as quotedTargets } from "./transcript-targets.ts";
 import { diffStats, toolAction, toolSummary } from "./transcript-tools.ts";
-import { stepHeading, stepStatus, summarizeWork } from "./work-summary.ts";
+import { BREAK, visibleText } from "./visible-text.ts";
+import { lastLine, stepChanges, stepHeading, stepStatus, summarizeWork } from "./work-summary.ts";
 
 type Live = NonNullable<Parameters<typeof reduce>[1]>;
 type Msg = EntryModelMessagePayload;
@@ -1136,4 +1138,49 @@ test("Worker transcripts hide assignment, independent-check and Ticket-update fr
     ["Check buttons.", "Also check links."],
   );
   assert.deepEqual(notices[0]?.references, [{ kind: "ticket", label: "Design" }]);
+});
+
+test("find matches the words on screen, across formatting and not the Markdown behind them", () => {
+  const rows = reduce([
+    e(1, [u0], "pi.user"),
+    e(
+      2,
+      [
+        a(
+          "但**没有**在释放时清理。\n\n| 列 | 值 |\n| --- | --- |\n| 上限 | 60 秒 |\n\n- `retry`\n  again",
+        ),
+      ],
+      "pi.assistant",
+    ),
+  ]);
+  assert.equal(findMatches(rows, "没有在释放时").length, 1);
+  assert.equal(findMatches(rows, "**").length, 0);
+  assert.equal(findMatches(rows, "---").length, 0);
+  assert.equal(findMatches(rows, "retry again").length, 1);
+  assert.equal(findMatches(rows, "上限 60").length, 0);
+  assert.equal(visibleText("# A\n\n[b](https://example.com) c"), `A${BREAK}${BREAK}b c`);
+});
+
+test("a command's result is its last line, and writing a file counts as added lines", () => {
+  assert.equal(lastLine("building…\nerror: port 80 is taken\n\n"), "error: port 80 is taken");
+  assert.equal(
+    cleanOutput("ok\n\n<harness>\n[error] Exited with code 1\n</harness>"),
+    "ok\n\n[error] Exited with code 1",
+  );
+  const step = (name: string, args: Record<string, unknown>): ToolStep => ({
+    key: name,
+    name,
+    args,
+    status: "done",
+    output: "",
+  });
+  assert.deepEqual(stepChanges(step("write", { path: "a", content: "1\n2\n" })), {
+    added: 2,
+    removed: 0,
+  });
+  assert.deepEqual(stepChanges(step("edit", { path: "a", oldText: "x", newText: "y\nz" })), {
+    added: 2,
+    removed: 1,
+  });
+  assert.deepEqual(stepChanges(step("bash", { command: "ls" })), { added: 0, removed: 0 });
 });

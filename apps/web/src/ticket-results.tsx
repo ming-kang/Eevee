@@ -26,8 +26,9 @@ import type { LocaleKey, Translate } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
 import { useViewState } from "./navigation.ts";
 import { useProjectSignal } from "./project-events.tsx";
-import { relativeTime } from "./project-events-core.ts";
+import { absoluteTime } from "./project-events-core.ts";
 import type { Quote } from "./quote.ts";
+import { RelativeTime } from "./relative-time.tsx";
 import { failureDetail, failureTitle } from "./run-feedback.ts";
 import {
   earlierSpecVersion,
@@ -84,19 +85,6 @@ function resultReviewStatus(
 export function resultReviewLabel(result: TicketResultSummary, t: Translate) {
   const status = resultReviewStatus(result);
   return status ? t(RESULT_REVIEW_LABELS[status]) : undefined;
-}
-
-function absoluteTime(at: number, locale: string) {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
-}
-
-function ResultTime({ at, now, locale }: { at: number; now: number; locale: string }) {
-  const absolute = absoluteTime(at, locale);
-  return (
-    <time className="timeline-time" dateTime={new Date(at).toISOString()} title={absolute}>
-      {relativeTime(at, Math.max(now, at), locale)}
-    </time>
-  );
 }
 
 export function useTicketResultIndex(projectId: ProjectId, ticketId: TicketId) {
@@ -161,14 +149,11 @@ export function TicketResultLink({
   workerId,
   label,
   at,
-  now,
 }: {
   workerId: WorkerId;
   label: string;
   at?: number;
-  now: number;
 }) {
-  const { locale } = useI18n();
   const actions = useContext(ReportActions);
   return (
     <button
@@ -180,7 +165,7 @@ export function TicketResultLink({
       <span className="timeline-label" title={label}>
         {label}
       </span>
-      {at !== undefined && <ResultTime at={at} now={now} locale={locale} />}
+      {at !== undefined && <RelativeTime className="timeline-time" at={at} />}
     </button>
   );
 }
@@ -353,12 +338,10 @@ export function TicketResultHistory({
   projectId,
   ticketId,
   events,
-  now,
 }: {
   projectId: ProjectId;
   ticketId: TicketId;
   events: readonly EeveeEvent[];
-  now: number;
 }) {
   const { t } = useI18n();
   const index = useTicketResultIndex(projectId, ticketId);
@@ -387,7 +370,6 @@ export function TicketResultHistory({
                 workerId={result.workerId}
                 label={historyLabel(result, t)}
                 at={result.at}
-                now={now}
               />
             </li>
           ))}

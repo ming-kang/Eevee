@@ -272,32 +272,30 @@ export function taskLabel(item: Extract<TimelineItem, { kind: "task" }>, t: Tran
   return taskOutcome(command, item.ended.data, t);
 }
 
+const RELATIVE_DAYS = 7;
+
+export function absoluteTime(at: number, locale: string) {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+}
+
+function shortDate(at: number, now: number, locale: string) {
+  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    ...(!sameYear && { year: "numeric" }),
+  }).format(at);
+}
+
 export function relativeTime(at: number, now: number, locale: string): string {
   const seconds = Math.round((at - now) / 1000);
   const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
   const abs = Math.abs(seconds);
-  if (abs < 45) return format.format(0, "second");
-  if (abs < 45 * 60) return format.format(Math.round(seconds / 60), "minute");
-  if (abs < 22 * 3600) return format.format(Math.round(seconds / 3600), "hour");
-  return format.format(Math.round(seconds / 86_400), "day");
-}
-
-const AGE_UNITS = [
-  ["day", 86_400],
-  ["hour", 3600],
-  ["minute", 60],
-] as const;
-
-export function shortAge(at: number, now: number, locale: string): string {
-  const seconds = Math.max(0, Math.round((now - at) / 1000));
-  if (seconds < 45)
-    return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(0, "second");
-  if (seconds >= 7 * 86_400)
-    return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(at);
-  const [unit, size] = AGE_UNITS.find(([, size]) => seconds >= size) ?? AGE_UNITS[2];
-  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" }).format(
-    Math.max(1, Math.round(seconds / size)),
-  );
+  if (abs < 45) return locale.startsWith("zh") ? "刚刚" : format.format(0, "second");
+  if (abs < 45 * 60) return format.format(Math.round(seconds / 60) || -1, "minute");
+  if (abs < 22 * 3600) return format.format(Math.round(seconds / 3600) || -1, "hour");
+  if (abs >= RELATIVE_DAYS * 86_400) return shortDate(at, now, locale);
+  return format.format(Math.round(seconds / 86_400) || -1, "day");
 }
 
 type StripSummary = {

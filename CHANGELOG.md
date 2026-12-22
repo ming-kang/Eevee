@@ -85,6 +85,12 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Pasted long text can be edited or put back in the message, and no longer counts toward the four files. Attached images zoom, and the arrow keys move between them.
 - The composer shows the Router’s model and thinking level and lets you change them. While the Router is working, the send button says the message will steer the current work.
 - Press ↑ in an empty composer to bring back a message you sent.
+- Tool steps show the whole command, open the file, Ticket or Worker they name, and have copy buttons. Command output starts at the end, where errors are. When a command has been silent for two minutes, its step says for how long.
+- Find searches the words you see instead of the Markdown behind them, marks every match and opens the thinking that contains one.
+- Long messages you sent fold to eight lines. A reply cut off by the length limit offers **Continue writing**. **Copy conversation as Markdown** is in the command palette.
+- Copy a table as a real table, a formula as LaTeX or an error with one click, and click an image in a reply to enlarge it.
+- The marks beside a conversation take one Tab stop and move with the arrow keys. The jump-to-latest button shows when work is still going on below. On touch screens, only the last message keeps its actions in view; tap another message to show its own.
+- Times read the same way everywhere, and pointing at one shows the full date. The Workers tab says when a running Worker started.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed
@@ -98,6 +104,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Adding an MCP server under an existing name no longer overwrites the existing server.
 - Typing right after opening the command palette no longer loses the first letters.
 - Scroll bars appear again when you point at an area that scrolls.
+- Selecting text in a reply survives while the reply is still being written and when it finishes.
+- Bold text next to Chinese characters and punctuation no longer shows its asterisks.
+- Long runs show minutes and hours instead of only seconds, and change counts include files a Worker wrote from scratch.
 - Pasting from Word or Excel keeps the text instead of attaching a picture of it, and pasting a file such as a PDF or a log attaches it.
 - Sending a message while you are reading further up scrolls to it.
 - Errors stay on screen longer than other notices, and notices wait while you point at them.

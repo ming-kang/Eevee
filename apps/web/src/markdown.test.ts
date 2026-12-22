@@ -87,7 +87,7 @@ test("renders Markdown and code without rendering raw HTML or script URLs", asyn
 test("wraps GFM tables, adds copy/wrap controls, escapes fence labels, and collapses long code", () => {
   const html = renderMarkdown("| Model | Time |\n| --- | --- |\n| Router | 3 s |");
   assert.match(html, /<div class="markdown-table"><table>/);
-  assert.match(html, /<td>Router<\/td>/);
+  assert.match(html, /<td[^>]*>Router<\/td>/);
   assert.match(html, /<\/table>\s*<\/div>/);
   const fence = renderMarkdown('```"><img/src=x>\nhello\n```');
   assert.match(fence, /class="fence-toolbar"/);
@@ -206,4 +206,21 @@ test("a document's own links open workspace files from its directory", () => {
   );
   assert.match(html, /<a data-heading-link href="#install">install<\/a>/);
   assert.match(html, /up <a href="https:\/\/example\.org"/);
+});
+
+test("bold text next to Chinese characters and punctuation loses its asterisks", () => {
+  const inline = (source: string) => renderMarkdown(source).trim();
+  assert.equal(inline("**检查完成。**接着执行"), "<p><strong>检查完成。</strong>接着执行</p>");
+  assert.equal(inline("使用**注意：**这个"), "<p>使用<strong>注意：</strong>这个</p>");
+  assert.equal(inline("前文**“重点”**后文"), "<p>前文<strong>“重点”</strong>后文</p>");
+  assert.equal(inline("见*《指南》*一节"), "<p>见<em>《指南》</em>一节</p>");
+  assert.equal(
+    inline("**调用 `a**b` 时。**再试"),
+    "<p><strong>调用 <code>a**b</code> 时。</strong>再试</p>",
+  );
+  assert.equal(inline("a **b.**c"), "<p>a **b.**c</p>");
+  assert.equal(
+    inline("**普通**文字和 **bold** text"),
+    "<p><strong>普通</strong>文字和 <strong>bold</strong> text</p>",
+  );
 });

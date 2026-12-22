@@ -185,7 +185,10 @@
   .error { @apply mx-2 my-1 rounded-xl px-3 py-2 text-sm break-words; background: var(--ev-danger-soft); color: var(--ev-danger); }
   .problem-details { @apply mt-1 text-xs text-muted; }
   .problem-details > summary { @apply w-fit cursor-pointer can-hover-or-open:text-ink; }
-  .problem-details > pre { @apply mt-1 max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere; }
+  .problem-details > div { @apply mt-1 flex items-start gap-1; }
+  .problem-details pre { @apply max-h-48 min-w-0 flex-1 overflow-auto whitespace-pre-wrap wrap-anywhere; }
+  .problem-details button { @apply grid size-6 shrink-0 place-items-center rounded-md can-hover-or-open:text-ink pointer-coarse:size-10; }
+  .problem-details button svg { @apply size-3.5; }
 
   .workbench {
     @apply relative grid h-[calc(100dvh-env(safe-area-inset-bottom))] min-h-0 overflow-clip bg-canvas;

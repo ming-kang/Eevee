@@ -42,14 +42,12 @@ import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
 import { useReadingMemory, useViewState } from "./navigation.ts";
 import { PlaceLink } from "./place-link.tsx";
-import { type ProjectHistoryLoader, useNow } from "./project-events.tsx";
-import { shortAge } from "./project-events-core.ts";
+import type { ProjectHistoryLoader } from "./project-events.tsx";
+import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import { appendMatches, localTicketMatches } from "./ticket-search-core.ts";
 import { ErrorLine } from "./ui.tsx";
-
-const AGE_TICK_MS = 30_000;
 
 function messageText(message: BoardListMessage, t: Translate): string | undefined {
   if (message.kind === "stuck" && message.failure) return failureSummary(message.failure, t);
@@ -79,12 +77,11 @@ export function BoardList({
   openQuestion: (id: QuestionId) => void;
   visitDraft: () => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [earlierOpen, setEarlierOpen] = useViewState("board:earlier", false);
   const [query, setQuery] = useViewState("board:query", "");
   const reader = useReadingMemory<HTMLElement>("board");
   const searchInput = useRef<HTMLInputElement>(null);
-  const now = useNow(AGE_TICK_MS);
   const rowId = useId();
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
   const [dragId, setDragId] = useState<TicketId>();
@@ -268,9 +265,7 @@ export function BoardList({
         </PlaceLink>
         <span className="ticket-age">
           {pinned && <Pin aria-hidden="true" />}
-          <time dateTime={new Date(ticket.updatedAt).toISOString()}>
-            {shortAge(ticket.updatedAt, now, locale)}
-          </time>
+          <RelativeTime at={ticket.updatedAt} />
         </span>
         <div className="ticket-summary">
           <span id={summaryId} className="ticket-preview">
