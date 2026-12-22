@@ -18,7 +18,7 @@ import { useI18n } from "./i18n.tsx";
 import { normalizeProxyInput } from "./network-proxy-core.ts";
 import { refreshReadiness } from "./readiness.tsx";
 import { SettingsForm } from "./settings-form.tsx";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { ErrorLine, Loading } from "./ui.tsx";
 
 function NotificationsToggle() {
   const { t } = useI18n();
@@ -339,7 +339,7 @@ function DiagnosticsRows() {
         <RefreshCw />
       </button>
       <ErrorLine message={error} />
-      {!data && !error && <Empty>{t("Loading…")}</Empty>}
+      {!data && !error && <Loading />}
       {rows && (
         <dl className="grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-6 gap-y-2 text-sm">
           {rows.map(([label, value]) => (

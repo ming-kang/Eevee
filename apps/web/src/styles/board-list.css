@@ -50,7 +50,7 @@
     @apply bg-accent;
     color: var(--ev-accent-fg);
   }
-  .board-list-action[data-primary]:hover { background: var(--ev-accent-hover); }
+  .board-list-action[data-primary] { @variant hover { background: var(--ev-accent-hover); } }
 
   .ticket-row .ticket-grip {
     @apply absolute top-1.5 -left-3 z-1 h-7 w-4 cursor-grab text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink active:cursor-grabbing;

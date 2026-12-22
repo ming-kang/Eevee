@@ -17,6 +17,7 @@
 @import "./styles/ticket-sheet.css";
 @import "./styles/rich-markdown.css";
 @import "./styles/threads.css";
+@import "./styles/accommodations.css";
 
 @layer components {
   .document-tab-strip {
@@ -46,7 +47,7 @@
   .document-tools { @apply hidden; }
   .document-menu-path { @apply px-2.5 pt-1.5 pb-2 text-xs leading-5 text-muted select-text wrap-anywhere; }
   .document-menu .picker-row > svg { @apply size-4 shrink-0 text-muted; }
-  .document-menu .picker-row:disabled { @apply cursor-default opacity-50; }
+  .document-menu .picker-row:disabled { @apply cursor-default; }
   .document-menu-tools { @apply m-0 mt-1 border-0 border-t border-line p-0 pt-1; }
   @container (min-width: 560px) {
     .document-tools { @apply flex shrink-0 items-center gap-0.5; }
@@ -106,7 +107,7 @@
   .git-changed-chip {
     @apply inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-muted tabular-nums whitespace-nowrap transition-colors can-hover-or-open:text-ink;
   }
-  .git-changed-chip:hover { background: var(--ev-hover); }
+  .git-changed-chip { @variant hover { background: var(--ev-hover); } }
   .git-changed-count {
     @apply min-w-4 rounded-full px-1 text-center text-[0.6875rem] leading-4;
     color: var(--ev-warning-fg);
@@ -332,9 +333,9 @@
   .confirm-dialog p { @apply text-sm text-muted; }
   .dialog-actions { @apply mt-5 flex justify-end gap-2; }
   .button.danger { color: var(--ev-danger); }
-  .button.danger:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: var(--ev-danger-soft); }
+  .button.danger { @variant can-hover-or-open { background: var(--ev-danger-soft); } }
   .running-pill { @apply flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-accent tabular-nums can-hover-or-open:text-ink; background: var(--ev-accent-soft); }
-  .running-pill:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .running-pill { @variant can-hover-or-open { background: var(--ev-hover); } }
   .running-pill > .ev-dot { color: var(--ev-accent); }
   .transcript-skeleton { @apply mx-auto grid w-full max-w-(--ev-chat-max) gap-3 px-(--ev-gutter) py-6; }
   .transcript-skeleton > span { @apply h-3.5 bg-fill motion-safe:animate-pulse; }
@@ -432,7 +433,7 @@
     @apply flex h-8 w-full items-center justify-center rounded-b-2xl text-xs text-subtle transition-colors can-hover-or-open:text-ink;
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border-faint);
   }
-  .fence-expand:hover { background: var(--ev-hover); }
+  .fence-expand { @variant hover { background: var(--ev-hover); } }
   .hljs-keyword, .hljs-selector-tag, .hljs-doctag { color: var(--ev-ansi-magenta); }
   .hljs-string, .hljs-regexp, .hljs-addition { color: var(--ev-ansi-green); }
   .hljs-number, .hljs-literal, .hljs-built_in, .hljs-type, .hljs-link { color: var(--ev-ansi-blue); }
@@ -446,14 +447,6 @@
 @supports (-webkit-touch-callout: none) {
   @media (pointer: coarse) {
     input, select, textarea, .cm-scroller { font-size: max(16px, 1em) !important; }
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
   }
 }
 

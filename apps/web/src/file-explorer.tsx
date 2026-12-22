@@ -18,7 +18,7 @@ import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import type { PierreFileTreeHandle } from "./pierre-file-tree.tsx";
 import { Select } from "./select.tsx";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { Empty, ErrorLine, Loading } from "./ui.tsx";
 
 const PierreFileTree = lazyPart(() => import("./pierre-file-tree.tsx"));
 
@@ -366,7 +366,7 @@ export const FileExplorer = memo(function FileExplorer({
             ))}
           </ul>
         ) : (!treeQuery.data && !treeQuery.error) || (pendingSearch && noSearchMatches) ? (
-          <Empty>{t("Loading…")}</Empty>
+          <Loading />
         ) : !treePaths.length && !needle && !filterChanged ? (
           <div className="inspector-empty scroll">
             <FolderOpen aria-hidden="true" />
@@ -388,7 +388,7 @@ export const FileExplorer = memo(function FileExplorer({
           <>
             {noSearchMatches && <Empty>{t("No files found.")}</Empty>}
             <div className="file-tree-host" hidden={noSearchMatches}>
-              <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+              <Suspense fallback={<Loading />}>
                 <PierreFileTree
                   ref={treeRef}
                   key={expansionKey}

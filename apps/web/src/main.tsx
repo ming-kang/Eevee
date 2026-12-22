@@ -5,6 +5,7 @@ import { I18nProvider } from "./i18n.tsx";
 import { enableKeyboardScroll } from "./keyboard-scroll.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ToastHost } from "./toast.tsx";
+import { TooltipHost } from "./tooltip.tsx";
 import "./style.css";
 
 watchForUpdates();
@@ -18,5 +19,6 @@ if (root !== null)
         <App />
       </PanelBoundary>
       <ToastHost />
+      <TooltipHost />
     </I18nProvider>,
   );

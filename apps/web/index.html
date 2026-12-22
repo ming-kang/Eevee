@@ -2,17 +2,23 @@
 <html lang="en" data-theme-preset="paper" data-prose-font="wenkai" data-font-size="15" data-chat-width="standard">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#f8f6f3" />
     <script>
       (() => {
-        let preference, preset, proseFont, fontSize, chatWidth;
+        let preference, preset, proseFont, fontSize, chatWidth, locale;
         try {
           preference = localStorage.getItem("eevee-theme");
           preset = localStorage.getItem("eevee-theme-preset");
           proseFont = localStorage.getItem("eevee-prose-font");
           fontSize = localStorage.getItem("eevee-font-size");
           chatWidth = localStorage.getItem("eevee-chat-width");
+          locale = localStorage.getItem("eevee:locale");
         } catch {}
+        const known = locale === "zh-CN" || locale === "en";
+        document.documentElement.lang = known
+          ? locale
+          : navigator.language.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
         const scheme = preference === "light" || preference === "dark"
           ? preference
           : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";

@@ -14,7 +14,7 @@
     @apply inline-flex min-h-8 items-center justify-center gap-1.5 self-center rounded-full px-3 text-xs text-muted;
   }
   .history-button { @apply transition-colors can-hover-or-open:text-ink; }
-  .history-button:not(:disabled):hover { background: var(--ev-hover); }
+  .history-button:not(:disabled) { @variant hover { background: var(--ev-hover); } }
   .history-button[data-error], .history-progress button:not(.transcript-action) { color: var(--ev-danger); }
   .history-progress .transcript-action { @apply -mr-2 rounded-full; }
   .history-progress {
@@ -106,7 +106,7 @@
   .message-references li { @apply max-w-full rounded-lg border border-line bg-canvas px-2 py-1 wrap-anywhere; }
   .message-references li > span { @apply mr-0.5 text-muted; }
   .notice-action { @apply mt-2 -ml-2 inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium; color: var(--ev-link); }
-  .notice-action:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .notice-action { @variant can-hover-or-open { background: var(--ev-hover); } }
   .notice-action > svg { @apply size-3.5; }
   .user-message {
     @apply self-end rounded-2xl rounded-br-md px-4 py-2.5;
@@ -380,13 +380,13 @@
   }
   .tool-preview > [data-change="added"] { color: var(--ev-diff-added-fg); background: var(--ev-diff-added-bg); box-shadow: inset 3px 0 0 var(--ev-diff-added-marker); }
   .tool-preview > [data-change="removed"] { color: var(--ev-diff-removed-fg); background: var(--ev-diff-removed-bg); box-shadow: inset 3px 0 0 var(--ev-diff-removed-marker); }
-  .transcript-action { @apply inline-flex min-h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-xs text-subtle transition-colors can-hover-or-open:text-ink disabled:opacity-40; }
-  .transcript-action:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--ev-hover); }
+  .transcript-action { @apply inline-flex min-h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-xs text-subtle transition-colors can-hover-or-open:text-ink; }
+  .transcript-action:not(:disabled) { @variant can-hover-or-open { background: var(--ev-hover); } }
   .transcript-action > svg { @apply size-3.5; }
   .transcript-action[aria-pressed="true"] { @apply text-ink; background: var(--ev-selected); }
   .assistant-footer { @apply mt-4 -ml-1.5 flex min-w-0 items-center gap-0.5 text-xs text-subtle; }
   .footer-icon-action { @apply inline-flex size-7 min-h-7 min-w-7 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors can-hover-or-open:text-ink; }
-  .footer-icon-action:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .footer-icon-action { @variant can-hover-or-open { background: var(--ev-hover); } }
   .footer-icon-action > svg { @apply size-4; }
   .assistant-meta { @apply ml-1 truncate text-xs font-normal text-caption; }
   .transcript-find { @apply flex shrink-0 items-center gap-1 border-b border-line bg-surface px-3 py-1.5 text-muted; }

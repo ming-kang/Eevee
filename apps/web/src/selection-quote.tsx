@@ -1,9 +1,13 @@
 import { FileText, MessageSquareText, Plus } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { composedSelectionRange } from "./document-quote.ts";
+import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { type Quote, type QuoteAnchor, type QuoteIntent, quoteAnchorLabel } from "./quote.ts";
+
+const EDGE_PX = 8;
+const TOUCH_SETTLE_MS = 300;
 
 export function SelectionQuote({
   scope,
@@ -17,8 +21,12 @@ export function SelectionQuote({
   const { t } = useI18n();
   const [selected, setSelected] = useState<{ text: string; range: Range; x: number; y: number }>();
   const hasSelection = useRef(false);
+  const bar = useRef<HTMLDivElement>(null);
+  const [docked] = useState(() => window.matchMedia("(pointer: coarse)").matches);
   useEffect(() => {
     let rafId: number | undefined;
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    let pressed = false;
 
     function clearSelection() {
       if (hasSelection.current) {
@@ -55,7 +63,7 @@ export function SelectionQuote({
       setSelected({
         text,
         range: range.cloneRange(),
-        x: Math.max(48, Math.min(window.innerWidth - 48, rect.left + rect.width / 2)),
+        x: rect.left + rect.width / 2,
         y: Math.max(bounds.top + 28, rect.top - 6),
       });
     }
@@ -65,16 +73,50 @@ export function SelectionQuote({
       if (rafId === undefined) rafId = requestAnimationFrame(update);
     }
 
-    document.addEventListener("selectionchange", update);
+    function selectionChanged() {
+      clearTimeout(settling);
+      if (docked) settling = setTimeout(update, TOUCH_SETTLE_MS);
+      else if (pressed) clearSelection();
+      else update();
+    }
+
+    function press({ target }: PointerEvent) {
+      pressed = !(target instanceof Node && bar.current?.contains(target));
+    }
+
+    function release() {
+      if (!pressed) return;
+      pressed = false;
+      scheduleUpdate();
+    }
+
+    document.addEventListener("selectionchange", selectionChanged);
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", release, true);
     window.addEventListener("scroll", scheduleUpdate, { capture: true, passive: true });
     window.addEventListener("resize", scheduleUpdate, { passive: true });
     return () => {
       if (rafId !== undefined) cancelAnimationFrame(rafId);
-      document.removeEventListener("selectionchange", update);
+      clearTimeout(settling);
+      document.removeEventListener("selectionchange", selectionChanged);
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("pointercancel", release, true);
       window.removeEventListener("scroll", scheduleUpdate, true);
       window.removeEventListener("resize", scheduleUpdate);
     };
-  }, [scope]);
+  }, [scope, docked]);
+  useLayoutEffect(() => {
+    const node = bar.current;
+    if (!node || !selected || docked) return;
+    const reach = node.offsetWidth / 2 + EDGE_PX;
+    node.style.left = `${Math.max(reach, Math.min(window.innerWidth - reach, selected.x))}px`;
+  }, [selected, docked]);
+  useEscapeLayer(!!selected, () => {
+    hasSelection.current = false;
+    setSelected(undefined);
+  });
   if (!selected) return null;
   const { text, range, x, y } = selected;
   const choose = (intent: QuoteIntent) => {
@@ -85,7 +127,12 @@ export function SelectionQuote({
     setSelected(undefined);
   };
   return createPortal(
-    <div className="quote-selection" style={{ left: x, top: y }}>
+    <div
+      ref={bar}
+      className="quote-selection"
+      data-docked={docked || undefined}
+      style={docked ? undefined : { top: y }}
+    >
       {(
         [
           ["ask", "Ask Router", MessageSquareText],

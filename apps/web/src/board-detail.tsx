@@ -432,7 +432,7 @@ function TicketOverview({
           {ticket.activeTasks > 0 ? (
             <TicketTasks projectId={projectId} ticket={ticket} open={open} />
           ) : (
-            <p className="ticket-result-loading">{t("No running services.")}</p>
+            <p className="ticket-result-loading loading">{t("No running services.")}</p>
           )}
         </div>
       )}
@@ -561,7 +561,7 @@ export function BoardDetail(props: BoardDetailProps) {
       return record ? (
         <AcceptedWork ticket={ticket} record={record} item={delivery.item} actions={actions} />
       ) : (
-        <p className="ticket-result-loading">{t("Loading…")}</p>
+        <p className="ticket-result-loading loading">{t("Loading…")}</p>
       );
     }
     if (resultFocus)
@@ -718,7 +718,7 @@ export function BoardDetail(props: BoardDetailProps) {
                 {content(ticket)}
               </ReportActions>
             ) : (
-              !error && <p className="ticket-result-loading">{t("Loading…")}</p>
+              !error && <p className="ticket-result-loading loading">{t("Loading…")}</p>
             )}
           </div>
         </div>

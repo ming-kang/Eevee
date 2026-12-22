@@ -29,3 +29,36 @@ test("media queries only use features browsers know", () => {
   );
   assert.deepEqual(unknown, []);
 });
+
+test("signs of ongoing work keep moving gently when motion is reduced", () => {
+  const css = sources.filter(({ name }) => name.endsWith(".css"));
+  const gentle = css.find(({ name }) => name.endsWith("accommodations.css"))?.text ?? "";
+  const kept = gentle.slice(gentle.indexOf(".animate-spin,"), gentle.indexOf("2.4s"));
+  const working = css.flatMap(({ text }) =>
+    Array.from(
+      text.matchAll(/([^{};]+)\{[^{}]*animation:\s*ev-(?:spin|dot|typing)\b[^{}]*infinite/g),
+      ([, selector = ""]) => selector.replace(/\s+/g, " ").trim(),
+    ),
+  );
+  assert.ok(working.length > 4);
+  assert.deepEqual(
+    working.filter((selector) => !kept.includes(selector)),
+    [],
+  );
+});
+
+test("empty checkboxes, radio buttons and switches stand out from every theme", () => {
+  const tokens = readFileSync(new URL("styles/tokens.css", here), "utf8");
+  const lightness = (block: string, name: string) =>
+    Number(new RegExp(`--ev-${name}: oklch\\(([\\d.]+)%`).exec(block)?.[1]) / 100;
+  const themes = tokens
+    .split("}")
+    .filter((block) => ["canvas", "surface", "fg"].every((name) => lightness(block, name) > 0));
+  assert.equal(themes.length, 8);
+  for (const theme of themes) {
+    const border = ((lightness(theme, "fg") + lightness(theme, "canvas")) / 2) ** 3;
+    const surface = lightness(theme, "surface") ** 3;
+    const [light, dark] = border > surface ? [border, surface] : [surface, border];
+    assert.ok((light + 0.05) / (dark + 0.05) >= 3, theme.slice(0, 60));
+  }
+});

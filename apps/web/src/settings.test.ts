@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { readLocale, writeLocale } from "./i18n-core.ts";
 import { projectEnvFromRows } from "./project-env.ts";
 import { lastUsageDays } from "./settings-usage-core.ts";
 import { resolveTheme, setChatWidth, setFontSize, setProseFont } from "./theme.ts";
@@ -46,15 +47,16 @@ test("reading preferences persist, apply immediately, and match the index.html b
   assert.ok(boot);
   const bootDataset: DOMStringMap = {};
   const bootStyles: Record<string, string> = {};
+  const bootRoot = {
+    lang: "",
+    dataset: bootDataset,
+    style: { setProperty: (key: string, value: string) => (bootStyles[key] = value) },
+  };
   const bootContext = {
-    document: {
-      documentElement: {
-        dataset: bootDataset,
-        style: { setProperty: (key: string, value: string) => (bootStyles[key] = value) },
-      },
-    },
+    document: { documentElement: bootRoot },
     localStorage,
     matchMedia: () => ({ matches: false }),
+    navigator: { language: "zh-TW" },
   };
   for (const [proseFont, fontSize, chatWidth] of [
     ["sans", 14, "wide"],
@@ -81,6 +83,10 @@ test("reading preferences persist, apply immediately, and match the index.html b
     assert.equal(bootStyles["--ev-reading-size"], styles["--ev-reading-size"]);
     assert.equal(bootStyles["--ev-code-size"], styles["--ev-code-size"]);
   }
+  assert.equal(bootRoot.lang, readLocale(localStorage, "zh-TW"));
+  writeLocale(localStorage, "en");
+  runInNewContext(boot, bootContext);
+  assert.equal(bootRoot.lang, "en");
   values.set("eevee-prose-font", "invalid");
   values.set("eevee-font-size", "invalid");
   values.set("eevee-chat-width", "invalid");

@@ -227,7 +227,7 @@ export function TicketResultDetails({
   const label = `${t("Historical result")} · ${workerId}`;
   return (
     <section id={id} className="ticket-result-detail" aria-label={label} aria-busy={busy}>
-      {busy && <p className="ticket-result-loading">{t("Loading…")}</p>}
+      {busy && <p className="ticket-result-loading loading">{t("Loading…")}</p>}
       {result === null && (
         <p className="ticket-result-unavailable">
           {t(

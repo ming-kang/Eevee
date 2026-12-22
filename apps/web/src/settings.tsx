@@ -35,7 +35,7 @@ import { SettingsForm } from "./settings-form.tsx";
 import { GeneralTab } from "./settings-general.tsx";
 import { UsageTab } from "./settings-usage.tsx";
 import { showToast } from "./toast.tsx";
-import { Dialog, Empty, ErrorLine } from "./ui.tsx";
+import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
 
 const roles = [
   ["router", "Router", "Not selected"],
@@ -354,7 +354,7 @@ function ModelsTab({ manage }: { manage: () => void }) {
         {settings && models ? (
           <Roles settings={settings} models={models.models} manage={manage} />
         ) : (
-          !settingsError && !modelError && <Empty>{t("Loading…")}</Empty>
+          !settingsError && !modelError && <Loading />
         )}
       </section>
       <section>
@@ -364,7 +364,7 @@ function ModelsTab({ manage }: { manage: () => void }) {
           <>
             <h3>{t("Worker profiles")}</h3>
             <ErrorLine message={profilesError} />
-            {!profilesError && !modelError && <Empty>{t("Loading…")}</Empty>}
+            {!profilesError && !modelError && <Loading />}
           </>
         )}
       </section>

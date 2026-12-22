@@ -24,7 +24,7 @@ import {
 import { useI18n } from "./i18n.tsx";
 import type { MessageFocus } from "./quote.ts";
 import { formatMessageTime } from "./transcript.ts";
-import { Dialog, Empty, ErrorLine } from "./ui.tsx";
+import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
 
 const modes = [
   ["dialogue", "Dialogue"],
@@ -224,7 +224,7 @@ export default function HistoryTree({
         }
       />
       <div className="tree-results scroll">
-        {!page && !error && <Empty>{t("Loading…")}</Empty>}
+        {!page && !error && <Loading />}
         {page?.newer && (
           <button
             type="button"

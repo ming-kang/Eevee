@@ -1,4 +1,9 @@
-@variant can-hover-or-open (&:is(:hover, [data-popup-open], [aria-expanded="true"]));
+@custom-variant can-hover-or-open {
+  &:is([data-popup-open], [aria-expanded="true"]) { @slot; }
+  @media (hover: hover) {
+    &:hover { @slot; }
+  }
+}
 
 :root {
   --ev-bg: var(--ev-canvas);
@@ -12,6 +17,7 @@
   --ev-faint: color-mix(in oklab, var(--ev-subtle) 60%, var(--ev-canvas));
   --ev-border-faint: color-mix(in oklab, var(--ev-border) 45%, transparent);
   --ev-control-bg: var(--ev-surface);
+  --ev-control-border: color-mix(in oklab, var(--ev-fg) 50%, var(--ev-canvas));
   --ev-segment-track: var(--ev-fill);
   --ev-segment-active: var(--ev-surface);
   --ev-separator: color-mix(in oklab, var(--ev-fg) 6.5%, transparent);
@@ -50,10 +56,7 @@
   --ev-scrollbar: color-mix(in oklab, var(--ev-fg) 16%, transparent);
   --ev-scrollbar-hover: color-mix(in oklab, var(--ev-fg) 28%, transparent);
 
-  --ev-radius-sm: 8px;
-  --ev-radius-md: 12px;
-  --ev-radius-lg: 16px;
-  --ev-radius: var(--ev-radius-sm);
+  --ev-disabled: 0.45;
 
   --ev-hairline: 1px;
   --ev-stroke-color: var(--ev-border-strong);

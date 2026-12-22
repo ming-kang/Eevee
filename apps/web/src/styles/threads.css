@@ -17,7 +17,7 @@
     @apply absolute right-3 z-[5] inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-full border border-line bg-surface px-1 text-[0.6875rem] text-muted tabular-nums transition-colors;
   }
   .thread-marker svg { @apply size-3.5; }
-  .thread-marker:is(:hover, [aria-expanded="true"]) { @apply border-accent text-accent; }
+  .thread-marker { @variant can-hover-or-open { @apply border-accent text-accent; } }
   :is(.thread-marker, .document-ask > button)[data-answering="true"] { @apply text-accent motion-safe:animate-pulse; }
 
   .document-ask {
@@ -26,7 +26,7 @@
     box-shadow: var(--ev-shadow-panel);
   }
   .document-ask > button { @apply flex h-8 items-center gap-1.5 rounded-full px-3 whitespace-nowrap tabular-nums transition-colors can-hover-or-open:text-ink; }
-  .document-ask > button:hover { background: var(--ev-hover); }
+  .document-ask > button { @variant hover { background: var(--ev-hover); } }
   .document-ask svg { @apply size-3.5 shrink-0; }
   .document-body:has(.sheet-strip) .document-ask { @apply bottom-14; }
 

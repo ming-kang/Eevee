@@ -24,7 +24,7 @@
   .appearance .segments .tab { @apply min-w-18; }
   .appearance .segments.appearance-size { @apply flex w-fit items-center gap-0; }
   .appearance .segments.appearance-size .tab { @apply min-w-0 flex-none rounded-md px-1.5 py-1; }
-  .appearance .segments.appearance-size .tab:disabled { @apply opacity-40 can-hover-or-open:bg-transparent; }
+  .appearance .segments.appearance-size .tab:disabled { @apply can-hover-or-open:bg-transparent; }
   .appearance-size input {
     @apply w-12 flex-none border-0 bg-transparent px-0 py-1 text-center text-sm text-ink outline-none;
     appearance: textfield;
@@ -52,7 +52,7 @@
   .appearance-preset[aria-pressed="true"] { @apply text-ink; }
   .theme-preview {
     @apply grid aspect-[8/5] grid-cols-[30%_1fr] overflow-hidden;
-    border-radius: var(--ev-radius-lg);
+    @apply rounded-2xl;
     background: var(--ev-canvas);
     box-shadow: 0 0 0 var(--ev-hairline) var(--ev-border-strong);
     transition: box-shadow 150ms var(--ev-ease-out);
@@ -135,7 +135,7 @@
   .settings-search input { @apply py-1.5 pl-8; }
   .settings-list { @apply grid content-start gap-1 p-0.5; }
   .settings-list-row { @apply grid gap-1.5 rounded-lg border border-transparent p-2 text-left; }
-  .settings-list-row:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .settings-list-row { @variant can-hover-or-open { background: var(--ev-hover); } }
   .settings-list-row[aria-current="true"] { background: var(--ev-selected); }
   .settings-list-name { @apply flex min-w-0 items-center gap-2 font-semibold; }
   .status-dot { @apply size-1.5 shrink-0 rounded-full bg-subtle; }
@@ -148,9 +148,9 @@
   .settings-actions { @apply flex flex-wrap items-center justify-end gap-1.5; }
   .settings-actions .button, .settings-actions .primary { @apply gap-1 px-2 text-xs; }
   .settings-split-head .settings-actions .button { @apply border-transparent text-muted; }
-  .settings-split-head .settings-actions .button:hover:not(:disabled) { @apply text-ink; }
+  .settings-split-head .settings-actions .button:not(:disabled) { @variant hover { @apply text-ink; } }
   .settings-split-head .settings-actions .button.danger,
-  .settings-split-head .settings-actions .button.danger:hover:not(:disabled) { color: var(--ev-danger); }
+  .settings-split-head .settings-actions .button.danger:not(:disabled) { @variant hover { color: var(--ev-danger); } }
   .provider-diagnostics {
     @apply rounded-lg px-3 py-2 text-xs break-words;
     color: var(--ev-warning-fg);
@@ -180,10 +180,10 @@
     @apply min-h-7 w-auto gap-1 border-transparent bg-transparent px-2 py-0.5 text-xs font-normal text-muted;
     box-shadow: none;
   }
-  .select-trigger.mcp-exposure:hover:not(:disabled) { @apply text-ink; background: var(--ev-hover); }
+  .select-trigger.mcp-exposure:not(:disabled) { @variant hover { @apply text-ink; background: var(--ev-hover); } }
   .mcp-tools { @apply -mx-2.5 grid; }
   .mcp-tool { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg px-2.5 py-1.5; }
-  .mcp-tool:hover { background: var(--ev-hover); }
+  .mcp-tool { @variant hover { background: var(--ev-hover); } }
   .mcp-tool-name { @apply truncate font-mono text-[0.8125rem]; }
   .mcp-tool-description { @apply col-start-1 truncate text-xs text-muted; }
   .mcp-tool-exposure { @apply col-start-2 row-span-2 row-start-1; }
@@ -231,7 +231,7 @@
   .provider-header-row { @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] items-center gap-2; }
   .provider-model-list { @apply -mx-2.5 max-h-72; }
   .provider-model-row { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-lg px-2.5 py-2; }
-  .provider-model-row:hover { background: var(--ev-hover); }
+  .provider-model-row { @variant hover { background: var(--ev-hover); } }
   .provider-model-meta { @apply flex min-w-0 items-baseline gap-1.5 text-xs text-muted; }
   .provider-model-result { @apply shrink-0; }
   .provider-model-result[data-status="finished"] { color: var(--ev-positive); }
@@ -253,8 +253,7 @@
   .thinking-chip {
     @apply inline-flex h-7 items-center gap-1 rounded-md border border-transparent px-2 font-mono text-xs text-muted;
   }
-  .thinking-chip:is(:hover, [aria-expanded="true"]):not(:disabled) { @apply text-ink; background: var(--ev-hover); }
-  .thinking-chip:disabled { @apply cursor-not-allowed opacity-60; }
+  .thinking-chip:not(:disabled) { @variant can-hover-or-open { @apply text-ink; background: var(--ev-hover); } }
   .thinking-chip[data-state="off"] { color: var(--ev-subtle); }
   .thinking-chip[data-state="off"] .thinking-chip-level { text-decoration: line-through; }
   .thinking-chip[data-state="on"] { @apply border-line-strong bg-surface text-ink; }

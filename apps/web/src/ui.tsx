@@ -65,6 +65,11 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
 }
 
+export function Loading({ children }: { children?: ReactNode }) {
+  const { t } = useI18n();
+  return <p className="empty loading">{children ?? t("Loading…")}</p>;
+}
+
 const TEXT_FIELD =
   ':is(input:not([type="checkbox"], [type="radio"], [type="file"]), textarea):enabled:read-write';
 const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";

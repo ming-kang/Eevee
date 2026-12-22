@@ -37,7 +37,7 @@ export function TicketMentions({
 
   if (!error && !data?.mentions.length && before === undefined && next === undefined) {
     return (
-      <p className="ticket-result-loading">
+      <p className="ticket-result-loading loading">
         {t(data ? "No related conversations yet." : "Loading…")}
       </p>
     );

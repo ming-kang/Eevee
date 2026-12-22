@@ -5,7 +5,7 @@ import { useI18n } from "./i18n.tsx";
 import { Select } from "./select.tsx";
 import { lastUsageDays, summarizeUsage } from "./settings-usage-core.ts";
 import { formatTokens, formatUsageCost } from "./ticket-usage-core.ts";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { Empty, ErrorLine, Loading } from "./ui.tsx";
 
 const roles = [
   ["router", "Router"],
@@ -77,7 +77,7 @@ function ProjectUsage({ projectId }: { projectId: ProjectId }) {
   const { data, error } = useQuery(loadSummary);
   const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   if (error) return <ErrorLine message={error} />;
-  if (!data) return <Empty>{t("Loading…")}</Empty>;
+  if (!data) return <Loading />;
   const totals = summarizeUsage(data.usage);
   return (
     <>

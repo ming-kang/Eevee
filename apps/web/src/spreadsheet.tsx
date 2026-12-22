@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useState } from "react";
 import { useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { readSpreadsheet } from "./spreadsheet-model.ts";
-import { Empty } from "./ui.tsx";
+import { Empty, Loading } from "./ui.tsx";
 
 export default function Spreadsheet({
   load,
@@ -17,7 +17,7 @@ export default function Spreadsheet({
   const sheets = useQuery(read);
   const sheet = sheets.data?.[active];
   if (sheets.error) return failed;
-  if (!sheet) return <Empty>{t("Loading…")}</Empty>;
+  if (!sheet) return <Loading />;
   return (
     <>
       {sheet.rows.length ? (

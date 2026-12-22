@@ -90,6 +90,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Long messages you sent fold to eight lines. A reply cut off by the length limit offers **Continue writing**. **Copy conversation as Markdown** is in the command palette.
 - Copy a table as a real table, a formula as LaTeX or an error with one click, and click an image in a reply to enlarge it.
 - The marks beside a conversation take one Tab stop and move with the arrow keys. The jump-to-latest button shows when work is still going on below. On touch screens, only the last message keeps its actions in view; tap another message to show its own.
+- Icon buttons explain themselves on keyboard focus as well as on hover, and every button shows when it is pressed. Unselected checkboxes, radio buttons and switches are easier to see.
+- On touch screens, buttons are at least 40 px, colors no longer stick after a tap, and the actions for selected text sit at the bottom, clear of the system menu.
 - Times read the same way everywhere, and pointing at one shows the full date. The Workers tab says when a running Worker started.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
@@ -106,6 +108,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Scroll bars appear again when you point at an area that scrolls.
 - Selecting text in a reply survives while the reply is still being written and when it finishes.
 - Bold text next to Chinese characters and punctuation no longer shows its asterisks.
+- High contrast mode shows switches, selected options and field borders. With reduced motion, signs of ongoing work fade gently instead of freezing.
+- The actions for selected text stay inside narrow windows, appear once you release the mouse and close with Esc.
+- “Loading…” no longer flashes when something opens quickly, and the browser’s own toolbar follows the theme.
 - Long runs show minutes and hours instead of only seconds, and change counts include files a Worker wrote from scratch.
 - Pasting from Word or Excel keeps the text instead of attaching a picture of it, and pasting a file such as a PDF or a log attaches it.
 - Sending a message while you are reading further up scrolls to it.

@@ -60,7 +60,7 @@ import type { Annotation, Quote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { TablePreview } from "./table-preview.tsx";
 import { showToast } from "./toast.tsx";
-import { Empty, ErrorLine, useCopyFeedback } from "./ui.tsx";
+import { Empty, ErrorLine, Loading, useCopyFeedback } from "./ui.tsx";
 import type { WorkspaceGit } from "./workspace-git.ts";
 
 const CodeEditor = lazyPart(() => import("./code-editor.tsx"));
@@ -134,12 +134,12 @@ const DiffView = memo(function DiffView({
   const { data, error } = useQuery(loadDiff, revision);
 
   if (error) return failed;
-  if (!data) return <Empty>{t("Loading…")}</Empty>;
+  if (!data) return <Loading />;
   if (data.workspace !== workspace || data.relPath !== relPath) return failed;
   if (data.binary) return <Empty>{t("Binary file changed.")}</Empty>;
   return (
     <PreviewBoundary resetOn={data} fallback={failed}>
-      <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+      <Suspense fallback={<Loading />}>
         <PierreDiffView
           projectId={projectId}
           data={data}
@@ -567,7 +567,7 @@ const FilePreview = memo(function FilePreview({
         message={write.error || (oversizedDraft ? t("File is too large to save.") : undefined)}
       />
       {draft ? (
-        <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+        <Suspense fallback={<Loading />}>
           <CodeEditor
             value={draft.content}
             onChange={(content) => {
@@ -617,7 +617,7 @@ const FilePreview = memo(function FilePreview({
           ) : problem ? (
             notice(problem)
           ) : pendingDiff || result.data === undefined ? (
-            <Empty>{t("Loading…")}</Empty>
+            <Loading />
           ) : kind === "pdf" || htmlPreview ? (
             <iframe
               key={mediaUrl}
@@ -636,7 +636,7 @@ const FilePreview = memo(function FilePreview({
               onError={() => setFailedMedia(revision)}
             />
           ) : kind === "spreadsheet" ? (
-            <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+            <Suspense fallback={<Loading />}>
               <Spreadsheet key={revision} load={loadSpreadsheet} failed={notice("workbook")} />
             </Suspense>
           ) : content === undefined ? null : kind === "markdown" ? (
@@ -657,7 +657,7 @@ const FilePreview = memo(function FilePreview({
             />
           ) : (
             <PreviewBoundary resetOn={result.data} fallback={notice("code")}>
-              <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+              <Suspense fallback={<Loading />}>
                 <PierreCodeView
                   projectId={projectId}
                   workspace={file.workspace}

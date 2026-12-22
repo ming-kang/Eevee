@@ -14,7 +14,7 @@ import { ProblemDetails } from "../problem-details.tsx";
 import { configuredProviders, SEARCH_THRESHOLD } from "../provider-form.ts";
 import { refreshReadiness } from "../readiness.tsx";
 import { showToast } from "../toast.tsx";
-import { Empty, ErrorLine } from "../ui.tsx";
+import { Empty, ErrorLine, Loading } from "../ui.tsx";
 import { AddProvider, AddProviderDialog } from "./add-provider.tsx";
 import { ProviderAuth } from "./auth.tsx";
 import { ProviderConfig } from "./config.tsx";
@@ -215,7 +215,7 @@ function ProviderPane({
     void reloadList().catch(() => {});
   }
   if (!provider)
-    return error ? <ErrorLine message={error} /> : <Empty>{t("Loading provider…")}</Empty>;
+    return error ? <ErrorLine message={error} /> : <Loading>{t("Loading provider…")}</Loading>;
   const removable = provider.kind === "custom" || provider.hasConfigOverride;
   const deleteLabel = t(provider.kind === "custom" ? "Delete" : "Revert overrides");
   return (

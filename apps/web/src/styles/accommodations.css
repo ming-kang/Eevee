@@ -1,0 +1,66 @@
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  @keyframes ev-spin { 50% { opacity: 0.4; } }
+  @keyframes ev-typing { 50% { opacity: 0.4; } }
+  .animate-spin { animation-name: ev-spin !important; }
+  .animate-spin,
+  .connection-toast svg,
+  .context-meter-popover[aria-busy="true"] .context-meter-bar > div,
+  .jump-latest[data-busy="true"]::before,
+  .status-dot:is([data-status="connecting"], [data-status="idle"]),
+  .ticket-toggle:is([data-status="running"], [data-status="stopping"]) > .ticket-state,
+  .typing-dots > span,
+  [data-status="running"] .ev-dot {
+    animation-duration: 2.4s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
+@media (forced-colors: active) {
+  input:is([type="checkbox"], [type="radio"]), input[type="checkbox"].switch {
+    appearance: auto;
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+  input:is([type="checkbox"], [type="radio"])::before,
+  input:is([type="checkbox"], [type="radio"])::after { content: none !important; }
+  input:not([type="checkbox"], [type="radio"]):focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 2px solid Highlight;
+  }
+  :is(.modal, .attachment-preview, .picker-surface, .model-levels, .tooltip, .toast, .suggestions, .composer-box, .jump-latest, .thread-card, .document-ask, .annotation-prompt, .quote-selection, .theme-preview) {
+    outline: 1px solid CanvasText;
+  }
+  .composer-box:focus-within { outline: 2px solid Highlight; }
+  .composer-box textarea:focus-visible { outline: none; }
+  :is(button, a, [role="option"], [role="tab"]):is([aria-pressed="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"])),
+  .document-tab[data-active="true"],
+  .model-slot[data-active="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .appearance-preset[aria-pressed="true"], .turn-rail button[aria-current="true"] { outline: none; }
+  .turn-rail button > span { background: CanvasText; }
+  .turn-rail button[aria-current="true"] > span { background: Highlight; }
+  :is(button, a, summary):focus-visible { outline: 3px solid Highlight; }
+  .theme-preview, .ev-dot, .status-dot, .attention-dot, .document-dirty, .context-meter-bar > div, .ticket-todo-count progress {
+    forced-color-adjust: none;
+  }
+  .worked-title, .thoughts-label, .worked-step .tool-name { background: none !important; color: CanvasText !important; }
+}
+
+@media (pointer: coarse) {
+  .icon, .attachment-remove, .table-copy, .queue-tray button, .composer-reply-dismiss {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+  .button, .primary, .tab, .ticket-link, .question-reminders > span, .question-reminders button, .router-model .picker-trigger, .context-meter {
+    min-height: 2.5rem;
+  }
+  .ticket-tabs > button, .ticket-workers > li > button { min-height: 2.75rem; }
+  .transcript-action, .thoughts-toggle, .worked-toggle, .tool-heading { min-height: 2.25rem; }
+  .fence-toolbar > .transcript-action { padding-inline: 0.625rem; }
+}

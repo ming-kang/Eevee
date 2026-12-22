@@ -41,12 +41,12 @@
     box-shadow: var(--ev-shadow-prominent);
   }
   .toast .icon { color: inherit; }
-  .toast .icon:hover { background: rgb(255 255 255 / 0.12); color: inherit; }
+  .toast .icon { @variant hover { background: rgb(255 255 255 / 0.12); color: inherit; } }
   .toast[data-tone="error"] { --ev-stroke-color: var(--ev-danger); }
   .toast-mark { @apply mt-2 size-4 shrink-0; }
   .toast > span { @apply min-w-0 flex-1 py-1.5 wrap-break-word; }
   .toast-action { @apply shrink-0 rounded-lg px-2 py-1.5 font-medium underline underline-offset-2; }
-  .toast-action:hover { background: rgb(255 255 255 / 0.12); }
+  .toast-action { @variant hover { background: rgb(255 255 255 / 0.12); } }
   .connection-toast { animation: connection-toast-in 200ms 600ms both; }
   .connection-toast p { @apply flex items-center gap-2 pt-1.5; }
   .connection-toast p + p { @apply pt-0.5 pr-1.5 pb-1.5 pl-6 text-xs opacity-75; }

@@ -15,7 +15,8 @@
   }
   svg.lucide { stroke-width: 1.6; }
   button, summary { @apply cursor-pointer; }
-  button:disabled { @apply cursor-not-allowed opacity-40; }
+  button:disabled { @apply cursor-not-allowed; opacity: var(--ev-disabled); }
+  :is(button:enabled, a[href], summary):active { opacity: 0.7; }
   :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
   h1, h2, h3 { @apply font-medium; }
   label, .field { @apply grid gap-1.5 min-w-0 text-sm font-medium; }
@@ -32,9 +33,9 @@
     box-shadow: 0 0 0 3px var(--ev-accent-soft);
   }
   input[type="checkbox"]:not(.switch) {
-    @apply relative size-4 shrink-0 cursor-pointer appearance-none rounded-[5px] transition-colors disabled:cursor-default disabled:opacity-50;
+    @apply relative size-4 shrink-0 cursor-pointer appearance-none rounded-[5px] transition-colors disabled:cursor-default;
     background: var(--ev-control-bg);
-    box-shadow: inset 0 0 0 1.5px var(--ev-border-strong);
+    box-shadow: inset 0 0 0 1.5px var(--ev-control-border);
   }
   input[type="checkbox"]:not(.switch):checked { background: var(--ev-accent); box-shadow: none; }
   input[type="checkbox"]:not(.switch):checked::after {
@@ -45,14 +46,14 @@
   }
   .ticket-todos input[type="checkbox"] { @apply rounded-full; }
   input[type="radio"] {
-    @apply relative size-4 shrink-0 cursor-pointer appearance-none rounded-full transition-shadow disabled:cursor-default disabled:opacity-50;
+    @apply relative size-4 shrink-0 cursor-pointer appearance-none rounded-full transition-shadow disabled:cursor-default;
     background: var(--ev-control-bg);
-    box-shadow: inset 0 0 0 1.5px var(--ev-border-strong);
+    box-shadow: inset 0 0 0 1.5px var(--ev-control-border);
   }
   input[type="radio"]:checked { box-shadow: inset 0 0 0 5px var(--ev-accent); }
   input[type="checkbox"].switch {
-    @apply relative h-5 w-8 shrink-0 cursor-pointer appearance-none rounded-full transition-colors disabled:cursor-default disabled:opacity-50;
-    background: var(--ev-border-strong);
+    @apply relative h-5 w-8 shrink-0 cursor-pointer appearance-none rounded-full transition-colors disabled:cursor-default;
+    background: var(--ev-control-border);
   }
   input[type="checkbox"].switch::before {
     @apply absolute top-0.5 left-0.5 size-4 rounded-full transition-transform;
@@ -62,6 +63,7 @@
   }
   input[type="checkbox"].switch:checked { background: var(--ev-accent); }
   input[type="checkbox"].switch:checked::before { transform: translateX(0.75rem); }
+  input:is([type="checkbox"], [type="radio"]):disabled { opacity: var(--ev-disabled); }
   legend { @apply mb-2 font-medium; }
   summary > svg, button > svg, a > svg, h1 > svg, h2 > svg { @apply size-4 shrink-0; }
   [hidden] { display: none !important; }
@@ -155,19 +157,19 @@
     transition-timing-function: var(--ev-ease-out);
   }
   .button { @apply min-h-8 border border-line-strong bg-transparent px-3 py-1 text-ink; }
-  .button:is(:hover, [data-popup-open], [aria-expanded="true"]):not(:disabled) { background: var(--ev-hover); }
+  .button:not(:disabled) { @variant can-hover-or-open { background: var(--ev-hover); } }
   .primary { @apply min-h-8 px-3.5 py-1; background: var(--ev-ink); color: var(--ev-ink-fg); }
   .icon { @apply relative size-8 p-0 text-muted; }
   .icon > .attention-dot { @apply absolute top-1.5 right-1.5 size-2; }
-  .icon:is(:hover, [data-popup-open], [aria-expanded="true"]):not(:disabled) { @apply text-ink; background: var(--ev-hover); }
+  .icon:not(:disabled) { @variant can-hover-or-open { @apply text-ink; background: var(--ev-hover); } }
   .primary.icon { color: var(--ev-ink-fg); }
-  .primary:is(:hover, [data-popup-open], [aria-expanded="true"]):not(:disabled), .primary.icon:is(:hover, [data-popup-open], [aria-expanded="true"]):not(:disabled) { background: var(--ev-ink-hover); color: var(--ev-ink-fg); }
+  .primary:not(:disabled), .primary.icon:not(:disabled) { @variant can-hover-or-open { background: var(--ev-ink-hover); color: var(--ev-ink-fg); } }
   .button[aria-pressed="true"], .icon[aria-pressed="true"] { @apply text-ink; background: var(--ev-selected); }
   .row {
     @apply flex min-h-8 w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-1 text-left transition-colors;
     transition-timing-function: var(--ev-ease-out);
   }
-  .row:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: var(--ev-hover); }
+  .row { @variant can-hover-or-open { background: var(--ev-hover); } }
   .row > svg { @apply text-muted; }
   .row[aria-current="true"] { @apply font-medium text-ink; background: var(--ev-selected); }
   .row[aria-current="true"] > svg { @apply text-ink; }
@@ -182,6 +184,13 @@
   .attention-dot[data-tone="stuck"] { background: var(--ev-danger); }
   .row > .attention-dot { @apply -ml-0.5 self-start mt-1.5; }
   .empty { @apply px-2 py-6 text-center text-sm text-subtle; }
+  .tooltip {
+    @apply pointer-events-none fixed m-0 max-w-72 rounded-lg border-0 px-2 py-1 text-xs whitespace-pre-line;
+    background: var(--ev-tooltip-bg);
+    color: var(--ev-tooltip-fg);
+    animation: ev-modal-fade var(--ev-fast);
+  }
+  .loading { animation: ev-modal-fade var(--ev-fast) 0.4s backwards; }
   .error { @apply mx-2 my-1 rounded-xl px-3 py-2 text-sm break-words; background: var(--ev-danger-soft); color: var(--ev-danger); }
   .problem-details { @apply mt-1 text-xs text-muted; }
   .problem-details > summary { @apply w-fit cursor-pointer can-hover-or-open:text-ink; }
@@ -206,7 +215,7 @@
   .project-switcher {
     @apply mr-auto flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 text-left text-sm font-medium transition-colors;
   }
-  .project-switcher:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .project-switcher { @variant can-hover-or-open { background: var(--ev-hover); } }
   .project-switcher > .project-avatar { @apply size-6; }
   .project-switcher > svg { @apply ml-auto size-3.5 text-subtle; }
   .project-menu > ul { @apply min-h-0 flex-auto overflow-y-auto overscroll-contain; }
@@ -229,7 +238,7 @@
   .project-list { @apply min-h-0 flex-1 px-2 py-1; }
   .project-list > ul { @apply grid gap-0.5; }
   .project-item { @apply flex min-w-0 items-center rounded-xl transition-colors; }
-  .project-item:hover { background: var(--ev-hover); }
+  .project-item { @variant hover { background: var(--ev-hover); } }
   .project-item[data-current] { background: var(--ev-selected); }
   .project-item > .row { @apply min-h-9 flex-1 bg-transparent px-2; }
   .project-item > :focus-visible { @apply -outline-offset-2; }
@@ -308,9 +317,9 @@
     background: var(--ev-segment-track);
   }
   .tab { @apply h-7 min-w-0 gap-1 px-2 text-[0.8125rem] text-muted can-hover-or-open:text-ink; }
-  .tab:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: var(--ev-hover); }
+  .tab { @variant can-hover-or-open { background: var(--ev-hover); } }
   .tab[aria-pressed="true"] { @apply text-ink; background: var(--ev-segment-active); box-shadow: var(--ev-shadow-soft); --ev-stroke-color: var(--ev-border); }
-  .segments .tab:is(:hover, [data-popup-open], [aria-expanded="true"]):not([aria-pressed="true"]) { background: transparent; }
+  .segments .tab:not([aria-pressed="true"]) { @variant can-hover-or-open { background: transparent; } }
   .drawer-backdrop { @apply hidden; }
   .sash {
     position: relative;

@@ -3,7 +3,7 @@
   .composer-dock { display: contents; }
   .router-tasks { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 px-(--ev-gutter); }
   .router-tasks-bar { @apply flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-xl px-2 text-left text-[0.8125rem] text-subtle transition-colors can-hover-or-open:text-ink; }
-  .router-tasks-bar:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .router-tasks-bar { @variant can-hover-or-open { background: var(--ev-hover); } }
   .router-tasks-bar > svg { @apply size-3.5 shrink-0; }
   .router-tasks-count { @apply shrink-0 font-medium; }
   .router-tasks-count[data-failed="true"] { color: var(--ev-danger); }
@@ -27,7 +27,7 @@
   .composer-queue svg { @apply size-3; }
   .queue-tray { @apply mx-0 w-full max-w-none px-0 pb-1; }
   .queue-tray-toggle { @apply flex min-h-7 items-center gap-1.5 rounded-lg px-1.5 text-xs text-subtle transition-colors can-hover-or-open:text-ink; }
-  .queue-tray-toggle:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .queue-tray-toggle { @variant can-hover-or-open { background: var(--ev-hover); } }
   .queue-tray-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
   .queue-tray-text { @apply min-w-0 flex-1 truncate py-1.5 text-left; }
   .queue-tray-text[aria-expanded="true"] { @apply max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere; }
@@ -71,7 +71,7 @@
   .composer-box .composer-reply-body textarea { @apply mt-1 max-h-24 resize-none rounded-md px-2 py-1 text-sm; field-sizing: content; }
   .sent-annotation p { @apply mb-2 whitespace-pre-wrap; }
   .composer-reply-dismiss { @apply inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-subtle can-hover-or-open:text-ink; }
-  .composer-reply-dismiss:hover { background: var(--ev-hover); }
+  .composer-reply-dismiss { @variant hover { background: var(--ev-hover); } }
   .composer-reply-dismiss > svg { @apply size-3.5; }
   .composer-row { @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 p-2; }
   .composer-box .composer-row textarea {
@@ -91,13 +91,13 @@
   .composer-actions { @apply justify-end; }
   .router-model { @apply min-w-0; }
   .router-model .picker-trigger { @apply min-h-7 max-w-44 rounded-full border-0 bg-transparent px-2 text-xs font-normal text-subtle shadow-none can-hover-or-open:text-ink; }
-  .router-model .picker-trigger:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .router-model .picker-trigger { @variant can-hover-or-open { background: var(--ev-hover); } }
   @container (max-width: 539px) {
     .composer-tools .icon > span { display: none; }
   }
   .composer-actions > .icon { @apply size-8 shrink-0 rounded-full; }
   .composer-send.primary.icon { background: var(--ev-accent); color: var(--ev-accent-fg); }
-  .composer-send.primary.icon:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--ev-accent-hover); color: var(--ev-accent-fg); }
+  .composer-send.primary.icon:not(:disabled) { @variant can-hover-or-open { background: var(--ev-accent-hover); color: var(--ev-accent-fg); } }
   .composer-send.primary.icon:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }
   .composer-notice {
     @apply mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-x-2 rounded-2xl py-1 pr-1.5 pl-3 text-[0.8125rem] leading-snug;
@@ -112,7 +112,7 @@
   }
   .context-meter { @apply inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs whitespace-nowrap text-subtle tabular-nums; }
   button.context-meter { @apply bg-transparent; }
-  button.context-meter:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  button.context-meter { @variant can-hover-or-open { background: var(--ev-hover); } }
   .context-meter-track { stroke: currentColor; opacity: 0.24; }
   .context-meter[data-warm] { color: var(--ev-warning-fg); }
   @container (max-width: 479px) {
@@ -137,8 +137,15 @@
     box-shadow: var(--ev-shadow-panel);
     transform: translate(-50%, -100%);
   }
+  .quote-selection[data-docked="true"] {
+    @apply left-1/2;
+    top: auto;
+    bottom: calc(var(--ev-mobile-nav-h, 0px) + 0.75rem);
+    transform: translateX(-50%);
+  }
   .quote-selection > button { @apply flex items-center gap-1 rounded-md px-2 py-1; }
-  .quote-selection > button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+  .quote-selection[data-docked="true"] > button { @apply min-h-11 px-4 text-sm; }
+  .quote-selection > button { @variant hover { background: color-mix(in srgb, currentColor 16%, transparent); } }
   .quote-selection svg { @apply size-3; }
   .quote-anchor {
     @apply inline-flex min-w-0 max-w-full items-center gap-1 justify-self-start text-xs leading-4 text-muted;
@@ -155,7 +162,7 @@
   .attachment-open img { @apply size-8 shrink-0 rounded object-cover; }
   .attachment svg { @apply size-3.5 shrink-0 text-muted; }
   .attachment-remove { @apply grid size-6 shrink-0 place-items-center rounded-lg text-subtle can-hover-or-open:text-ink; }
-  .attachment-remove:hover { background: var(--ev-hover); }
+  .attachment-remove { @variant hover { background: var(--ev-hover); } }
   .attachment-remove svg { @apply size-3; }
   .suggestions {
     @apply absolute bottom-full z-10 mb-2 max-h-[min(22rem,43dvh)] w-full min-w-0 overflow-auto overscroll-contain rounded-2xl p-1;

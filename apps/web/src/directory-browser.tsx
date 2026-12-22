@@ -5,7 +5,7 @@ import { directoryBreadcrumbs, filterDirectories } from "./directory-browser-cor
 import type { Problem } from "./error-messages.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
-import { Dialog, Empty, ErrorLine } from "./ui.tsx";
+import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
 
 const LIMIT = 200;
 
@@ -192,7 +192,7 @@ function DirectoryPanel({
           aria-label={t("Subdirectories")}
           tabIndex={-1}
         >
-          {!data && !error && <Empty>{t("Loading…")}</Empty>}
+          {!data && !error && <Loading />}
           {data && !entries.length && <Empty>{t("No directories found.")}</Empty>}
           {entries.map((entry) => (
             <button
