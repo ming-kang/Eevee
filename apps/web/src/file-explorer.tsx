@@ -1,6 +1,16 @@
 import type { ProjectSummary, WorkspaceFile } from "@eevee/protocol";
-import { ChevronsDownUp, Folder, FolderOpen, LocateFixed, RefreshCw, Search } from "lucide-react";
 import {
+  ChevronsDownUp,
+  FileDiff,
+  FileText,
+  Folder,
+  FolderOpen,
+  LocateFixed,
+  RefreshCw,
+  Search,
+} from "lucide-react";
+import {
+  type MouseEvent,
   memo,
   Suspense,
   useCallback,
@@ -11,16 +21,18 @@ import {
   useRef,
   useState,
 } from "react";
+import { useContextMenu } from "./action-menu.tsx";
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
+import { fileActions } from "./file-actions.tsx";
 import { FileIcon } from "./file-icon.tsx";
 import { buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
-import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import type { PierreFileTreeHandle } from "./pierre-file-tree.tsx";
 import { Select } from "./select.tsx";
+import { shortcutKeys } from "./shortcuts.ts";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import { useSettled } from "./workspace-git.ts";
 
@@ -228,6 +240,27 @@ export const FileExplorer = memo(function FileExplorer({
     [treeData, open, openChange, filterChanged],
   );
 
+  const { show: showMenu, menu } = useContextMenu();
+  const showPathMenu = (event: MouseEvent, treePath: string) => {
+    const folder = treePath.endsWith("/");
+    const file = treeData.resolveFile(folder ? treePath.slice(0, -1) : treePath);
+    const directory = file && project.workspaces[file.workspace];
+    if (!file || directory === undefined) return;
+    const status = treeData.gitStatus.find(({ path }) => path === treePath)?.status;
+    const deleted = status === "deleted";
+    showMenu(event, file.name, [
+      [
+        ...(folder || deleted
+          ? []
+          : [{ label: "Open" as const, icon: <FileText />, run: () => open(file) }]),
+        ...(status && status !== "ignored"
+          ? [{ label: "View Git diff" as const, icon: <FileDiff />, run: () => openChange(file) }]
+          : []),
+      ],
+      fileActions({ projectId: project.id, directory, file, folder, deleted }),
+    ]);
+  };
+
   const handleRefresh = useCallback(() => {
     forceRefreshRef.current = true;
     setRefreshing(true);
@@ -392,6 +425,10 @@ export const FileExplorer = memo(function FileExplorer({
                 aria-selected={index === selectedRow}
                 title={file.label}
                 onClick={() => open(file)}
+                onContextMenu={(event) => {
+                  const path = treeData.toTreePath(file.workspace, file.path);
+                  if (path) showPathMenu(event, path);
+                }}
               >
                 <FileIcon path={file.name} />
                 <span className="truncate">{file.name}</span>
@@ -436,6 +473,7 @@ export const FileExplorer = memo(function FileExplorer({
                   searchQuery={search}
                   changedOnly={filterChanged}
                   onOpenPath={handleOpenTreePath}
+                  onPathMenu={showPathMenu}
                   onExpandedCountChange={setHasExpandedSubfolders}
                 />
               </Suspense>
@@ -453,7 +491,7 @@ export const FileExplorer = memo(function FileExplorer({
                 <p>
                   {t(
                     "Build output, dependencies and ignored directories are left out. To open a file in one, type its full path after {shortcut}.",
-                    { shortcut: shortcutLabel("Mod+P") },
+                    { shortcut: shortcutKeys("quickOpen") },
                   )}
                 </p>
                 <ul className="scroll">
@@ -466,6 +504,7 @@ export const FileExplorer = memo(function FileExplorer({
           </>
         )}
       </div>
+      {menu}
     </section>
   );
 });

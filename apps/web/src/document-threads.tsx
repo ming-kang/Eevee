@@ -23,7 +23,6 @@ import {
   replyTarget,
   threadKey,
 } from "./file-threads.ts";
-import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { type Passage, passageAt, type Spot, usePassageSpots } from "./passage-spots.ts";
 import type { Annotation, QuoteAnchor } from "./quote.ts";
@@ -31,6 +30,7 @@ import { replyReads } from "./reply-reads.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { useRouterAsks } from "./router-asks.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
+import { shortcutHint } from "./shortcuts.ts";
 import { AskField, CardShell, JumpToRouter, ThreadTurns } from "./thread-card.tsx";
 import { useDraft } from "./use-draft.ts";
 
@@ -369,7 +369,7 @@ export function DocumentThreads({
             <button
               type="button"
               data-ask-document
-              title={shortcutHint(t("Ask about this file…"), "Mod+I")}
+              title={shortcutHint(t("Ask about this file…"), "composer")}
               onClick={() => setOpen({ kind: "ask", item: whole })}
             >
               <MessageSquareText />

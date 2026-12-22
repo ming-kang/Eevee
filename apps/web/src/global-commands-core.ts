@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import type { Translate } from "./i18n-core.ts";
 import type { SettingsSection } from "./settings.tsx";
 import type { GeneralSetting } from "./settings-general.tsx";
+import type { ShortcutName } from "./shortcuts.ts";
 
 export type Command = {
   id: string;
@@ -15,7 +16,7 @@ export type Command = {
   group: string;
   keywords?: string;
   icon?: ReactNode;
-  keys?: string;
+  shortcut?: ShortcutName;
   detail?: string;
   searchOnly?: boolean;
   ticketId?: TicketId;
@@ -30,17 +31,6 @@ export function commandGroups<T extends Pick<Command, "group">>(commands: readon
     else groups.push({ group: item.group, items: [{ item, row }] });
   }
   return groups;
-}
-
-const apple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
-
-export function shortcutLabel(keys: string, mac = apple) {
-  if (!mac) return keys.replaceAll("Mod+", "Ctrl+");
-  return keys.replaceAll("Mod+", "⌘").replaceAll("Alt+", "⌥").replaceAll("Shift+", "⇧");
-}
-
-export function shortcutHint(label: string, keys: string) {
-  return `${label} · ${shortcutLabel(keys)}`;
 }
 
 const LISTED_TICKETS = 5;
@@ -102,7 +92,7 @@ export function settingsCommands(
     id,
     group: t("Settings"),
     label: t(label),
-    keys: id === "settings-general" ? "Mod+," : undefined,
+    shortcut: id === "settings-general" ? ("settings" as const) : undefined,
     keywords: `${label} ${keywords}`,
     run: () => open(tab),
   }));

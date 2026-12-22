@@ -9,9 +9,9 @@ import { KanbanSquare, PanelRightClose } from "lucide-react";
 import { memo } from "react";
 import type { BoardSelection } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
-import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
+import { shortcutHint } from "./shortcuts.ts";
 
 export const Inspector = memo(function Inspector({
   projectId,
@@ -68,7 +68,7 @@ export const Inspector = memo(function Inspector({
             className="icon"
             data-pane-control="right-close"
             aria-label={t("Collapse inspector")}
-            title={shortcutHint(t("Collapse inspector"), "Mod+Alt+B")}
+            title={shortcutHint(t("Collapse inspector"), "inspector")}
             aria-controls="workbench-inspector"
             onClick={close}
           >

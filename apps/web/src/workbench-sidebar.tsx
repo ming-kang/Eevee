@@ -2,9 +2,9 @@ import { PanelLeftClose, Search, Settings as SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "./appearance.tsx";
 import type { Problem } from "./error-messages.ts";
-import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { ReadinessAttention } from "./readiness-core.ts";
+import { shortcutHint } from "./shortcuts.ts";
 import { ErrorLine } from "./ui.tsx";
 
 export function WorkbenchSidebar({
@@ -43,7 +43,7 @@ export function WorkbenchSidebar({
             className="icon"
             data-pane-control="left-close"
             aria-label={t("Collapse sidebar")}
-            title={shortcutHint(t("Collapse sidebar"), "Mod+B")}
+            title={shortcutHint(t("Collapse sidebar"), "sidebar")}
             aria-controls="workbench-sidebar"
             onClick={collapse}
           >
@@ -59,7 +59,7 @@ export function WorkbenchSidebar({
           type="button"
           className="icon"
           aria-label={t("Open command palette")}
-          title={shortcutHint(t("Open command palette"), "Mod+K")}
+          title={shortcutHint(t("Open command palette"), "palette")}
           onClick={openPalette}
         >
           <Search />
@@ -89,7 +89,7 @@ export function SettingsButton({
     <button
       className={className}
       type="button"
-      title={summary ?? shortcutHint(t("Open settings"), "Mod+,")}
+      title={summary ?? shortcutHint(t("Open settings"), "settings")}
       aria-description={summary}
       onClick={open}
     >

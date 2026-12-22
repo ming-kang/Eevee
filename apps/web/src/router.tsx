@@ -38,7 +38,6 @@ import { Transcript } from "./conversation.tsx";
 import { type QueuedContent, restoreInputs, routerDraftKey } from "./drafts.ts";
 import { type RouterFocus, resolveRouterFocus } from "./eevee-links.ts";
 import { type Problem, toActionProblem } from "./error-messages.ts";
-import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { type ComposerContext, MessageComposer } from "./message-composer.tsx";
 import { NotificationOffer } from "./notification-offer.tsx";
@@ -52,6 +51,7 @@ import type { Quote, QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
 import { RouterTaskStrip } from "./router-tasks.tsx";
+import { shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.tsx";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
 import { ErrorLine } from "./ui.tsx";
@@ -133,7 +133,7 @@ const RouterComposer = memo(function RouterComposer({
             type="button"
             className="icon stop-router"
             aria-label={t("Stop Router")}
-            title={shortcutHint(t("Stop Router"), "Mod+Shift+Backspace")}
+            title={shortcutHint(t("Stop Router"), "stop")}
             disabled={stopping || input.busy}
             onClick={stop}
           >

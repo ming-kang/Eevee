@@ -3,7 +3,6 @@ import { Check, ChevronsUpDown, Plus, Search, Settings2 } from "lucide-react";
 import { type KeyboardEvent, useLayoutEffect, useMemo, useState } from "react";
 import { projectAddress } from "./address.ts";
 import { hasSavedDraft, routerDraftKey } from "./drafts.ts";
-import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { PlaceLink } from "./place-link.tsx";
@@ -16,6 +15,7 @@ import { ProjectAvatar } from "./project-avatar.tsx";
 import { getProjectIcon } from "./project-client.ts";
 import { ProjectBadges } from "./project-list.tsx";
 import { nextSelectIndex } from "./select-core.ts";
+import { shortcutHint } from "./shortcuts.ts";
 import { useReplyReads } from "./use-reply-watch.ts";
 
 const FILTER_AFTER = 8;
@@ -91,7 +91,7 @@ export function ProjectSwitcher({
         type="button"
         className="icon"
         aria-label={t("Open project settings")}
-        title={shortcutHint(t("Open project settings"), "Mod+Shift+,")}
+        title={shortcutHint(t("Open project settings"), "projectSettings")}
         onClick={edit}
       >
         <Settings2 />

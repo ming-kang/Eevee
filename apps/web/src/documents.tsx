@@ -95,6 +95,7 @@ import { showError, showToast } from "./toast.tsx";
 import { Empty, ErrorLine, Loading, useCopyFeedback } from "./ui.tsx";
 import type { WorkspaceChange } from "./workspace-changes.ts";
 import type { WorkspaceGit } from "./workspace-git.ts";
+import { workspacePath } from "./workspace-path.ts";
 
 const CodeEditor = lazyPart(() => import("./code-editor.tsx"));
 const Spreadsheet = lazyPart(() => import("./spreadsheet.tsx"));
@@ -139,7 +140,6 @@ class PreviewBoundary extends Component<PreviewBoundaryProps> {
   }
 }
 
-const windowsDirectory = /^(?:[a-z]:|\\\\)/i;
 const directoryName = (directory: string) =>
   directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
 
@@ -291,8 +291,7 @@ const FilePreview = memo(function FilePreview({
     (href: string) => workspaceLink({ path: file.path, workspace: file.workspace }, href),
     [file.path, file.workspace],
   );
-  const separator = windowsDirectory.test(directory) ? "\\" : "/";
-  const fullPath = `${directory.endsWith(separator) ? directory : directory + separator}${file.path.replaceAll("/", separator)}`;
+  const fullPath = workspacePath(directory, file.path);
   const draft = useSyncExternalStore(documentDrafts.subscribe, () =>
     documentDrafts.get(projectId, id),
   );

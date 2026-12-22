@@ -28,9 +28,9 @@ import {
 import { problemText } from "./error-messages.ts";
 import { useOverlay } from "./escape-stack.ts";
 import { FileIcon } from "./file-icon.tsx";
-import { type Command, commandGroups, shortcutLabel } from "./global-commands-core.ts";
+import { type Command, commandGroups } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
+import { SHORTCUT_SHEET, SHORTCUTS, shortcutKeys, shortcutLabel } from "./shortcuts.ts";
 import { readStorageJson, writeStorage } from "./storage.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import { ToastHost } from "./toast.tsx";
@@ -166,7 +166,7 @@ export function CommandPalette({
                   {item.icon}
                   <span className="grow truncate">{item.label}</span>
                   {item.detail && <span className="palette-detail">{item.detail}</span>}
-                  {item.keys && <kbd>{shortcutLabel(item.keys)}</kbd>}
+                  {item.shortcut && <kbd>{shortcutLabel(SHORTCUTS[item.shortcut][0])}</kbd>}
                 </button>
               ))}
             </fieldset>
@@ -378,64 +378,19 @@ export function QuickOpen({
   );
 }
 
-const shortcutGroups: ReadonlyArray<{
-  title: LocaleKey;
-  rows: ReadonlyArray<readonly [string, LocaleKey]>;
-}> = [
-  {
-    title: "Navigate",
-    rows: [
-      ["Mod+Shift+P / Mod+K", "Open command palette"],
-      ["Mod+P", "Quick open file"],
-      ["Alt+1", "Open Router"],
-      ["Alt+3", "Open history tree"],
-      ["Mod+,", "Open settings"],
-      ["Mod+Shift+,", "Open project settings"],
-      ["?", "Keyboard shortcuts"],
-      ["Mod+F", "Find in conversation or document"],
-      ["↑ / ↓", "Navigate results or references"],
-      ["Esc", "Close dialog, Find, or drawer"],
-    ],
-  },
-  {
-    title: "Layout",
-    rows: [
-      ["Mod+B", "Toggle sidebar"],
-      ["Mod+Alt+B", "Toggle inspector"],
-      ["Mod+Shift+E", "Search workspace files"],
-      ["Alt+2 / Mod+Shift+B", "Open Board"],
-      ["Mod+.", "Focus mode"],
-      ["Alt+↑ / Alt+↓", "Move the ticket up or down"],
-      ["← / →", "Resize focused divider"],
-      ["Enter", "Reset focused divider"],
-    ],
-  },
-  {
-    title: "Create",
-    rows: [
-      ["Mod+I", "Focus composer"],
-      ["Mod+Shift+Backspace", "Stop active conversation"],
-      ["Alt+Enter", "Send after this turn"],
-      ["Enter / Shift+Enter", "Send message / insert a line break"],
-      ["Tab", "Choose a composer reference"],
-      ["Mod+S", "Save"],
-    ],
-  },
-];
-
 export function ShortcutsDialog({ close }: { close: () => void }) {
   const { t } = useI18n();
   return (
     <Dialog title={t("Keyboard shortcuts")} onClose={close} className="shortcut-sheet">
-      {shortcutGroups.map(({ title, rows }) => (
+      {SHORTCUT_SHEET.map(({ title, rows }) => (
         <section key={title}>
           <h3>{t(title)}</h3>
           <dl>
-            {rows.map(([keys, label]) => (
+            {rows.map(([shortcut, label]) => (
               <div key={label}>
                 <dt>{t(label)}</dt>
                 <dd>
-                  <kbd>{shortcutLabel(keys)}</kbd>
+                  <kbd>{typeof shortcut === "string" ? shortcutKeys(shortcut) : shortcut.keys}</kbd>
                 </dd>
               </div>
             ))}

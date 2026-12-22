@@ -64,7 +64,6 @@ import {
   type Command,
   compactConversationCommand,
   settingsCommands,
-  shortcutHint,
   ticketCommands,
 } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
@@ -103,6 +102,7 @@ import { Router } from "./router.tsx";
 import { RouterConversationProvider } from "./router-conversation.tsx";
 import { Sash } from "./sash.tsx";
 import type { SettingsSection } from "./settings.tsx";
+import { ariaShortcut, runShortcut, shortcutHint } from "./shortcuts.ts";
 import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { showError, showToast } from "./toast.tsx";
@@ -630,47 +630,17 @@ export function Workbench({
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        event.isComposing ||
-        document.querySelector("dialog[open]")
-      )
-        return;
-      const mod = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      if (mod && !event.shiftKey && (key === "b" || event.code === "KeyB")) {
-        event.preventDefault();
-        togglePane(event.altKey, event.target);
-      } else if (mod && !event.altKey && event.shiftKey && (key === "e" || event.code === "KeyE")) {
-        event.preventDefault();
-        browseFiles();
-      } else if (mod && !event.altKey && event.shiftKey && (key === "b" || event.code === "KeyB")) {
-        event.preventDefault();
-        showBoard();
-      } else if (
-        mod &&
-        !event.altKey &&
-        !event.shiftKey &&
-        (key === "i" || event.code === "KeyI")
-      ) {
-        event.preventDefault();
-        askHere();
-      } else if (mod && !event.altKey && !event.shiftKey && key === "." && !layout.mobile) {
-        event.preventDefault();
-        layout.toggleFocus();
-      } else if (event.altKey && !mod && !event.shiftKey) {
-        if (event.code === "Digit1") {
-          event.preventDefault();
-          showRouter();
-        } else if (event.code === "Digit2") {
-          event.preventDefault();
-          showBoard();
-        } else if (event.code === "Digit3" && !removed) {
-          event.preventDefault();
-          openTree();
-        }
-      }
+      if (document.querySelector("dialog[open]")) return;
+      runShortcut(event, {
+        sidebar: () => togglePane(false, event.target),
+        inspector: () => togglePane(true, event.target),
+        files: browseFiles,
+        board: showBoard,
+        composer: askHere,
+        focusMode: !layout.mobile && layout.toggleFocus,
+        router: showRouter,
+        history: !removed && openTree,
+      });
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
@@ -844,7 +814,11 @@ export function Workbench({
       (tab) => documentTabId(tab) !== kept && dirty.has(documentTabId(tab)),
     );
     rememberTabs(closing);
-    if (activeId && !keep.has(activeId)) showRouter();
+    if (activeId && !keep.has(activeId)) {
+      const next = tabs.documents.find((tab) => documentTabId(tab) === kept);
+      if (next) showDocument(next);
+      else showRouter();
+    }
     setTabs((current) => closeOtherTabs(current, keep));
     if (unsaved) showToast("Tabs with unsaved changes stay open");
   };
@@ -963,21 +937,21 @@ export function Workbench({
       id: "quick-open",
       group: t("Navigate"),
       label: t("Quick open file"),
-      keys: "Mod+P",
+      shortcut: "quickOpen",
       keywords: "quick open file go to",
       run: () => setOverlay("quick-open"),
     },
     ...(
       [
-        ["Router", "Alt+1", showRouter],
-        ["Files", "Mod+Shift+E", browseFiles],
-        ["Board", "Mod+Shift+B", showBoard],
+        ["Router", "router", showRouter],
+        ["Files", "files", browseFiles],
+        ["Board", "board", showBoard],
       ] as const
-    ).map(([key, keys, run]) => ({
+    ).map(([key, shortcut, run]) => ({
       id: key,
       group: t("Navigate"),
       label: t(key),
-      keys,
+      shortcut,
       keywords: key,
       run,
     })),
@@ -985,7 +959,7 @@ export function Workbench({
       id: "history-tree",
       group: t("Navigate"),
       label: t("Open history tree"),
-      keys: "Alt+3",
+      shortcut: "history",
       keywords: "history tree mark bookmark 历史树 标记",
       run: openTree,
     },
@@ -1035,7 +1009,7 @@ export function Workbench({
       id: "sidebar",
       group: t("Layout"),
       label: t("Toggle sidebar"),
-      keys: "Mod+B",
+      shortcut: "sidebar",
       keywords: "Toggle sidebar",
       run: () => togglePane(false),
     },
@@ -1043,7 +1017,7 @@ export function Workbench({
       id: "inspector",
       group: t("Layout"),
       label: t("Toggle inspector"),
-      keys: "Mod+Alt+B",
+      shortcut: "inspector",
       keywords: "Toggle inspector",
       run: () => togglePane(true),
     },
@@ -1054,7 +1028,7 @@ export function Workbench({
             id: "focus-mode",
             group: t("Layout"),
             label: t("Focus mode"),
-            keys: "Mod+.",
+            shortcut: "focusMode" as const,
             keywords: "focus zen distraction free 专注 收起",
             run: layout.toggleFocus,
           },
@@ -1076,7 +1050,7 @@ export function Workbench({
       id: "project-settings",
       group: t("Settings"),
       label: t("Open project settings"),
-      keys: "Mod+Shift+,",
+      shortcut: "projectSettings",
       keywords: "Open Project Settings",
       run: () => edit(),
     },
@@ -1084,7 +1058,7 @@ export function Workbench({
       id: "shortcuts",
       group: t("Settings"),
       label: t("Keyboard shortcuts"),
-      keys: "?",
+      shortcut: "shortcuts",
       keywords: "Keyboard shortcuts",
       run: () => setOverlay("shortcuts"),
     },
@@ -1135,7 +1109,7 @@ export function Workbench({
           type="button"
           className="icon"
           aria-label={t("Find in conversation")}
-          title={shortcutHint(t("Find in conversation"), "Mod+F")}
+          title={shortcutHint(t("Find in conversation"), "find")}
           onClick={() => findInRouter.current?.()}
         >
           <Search />
@@ -1145,9 +1119,9 @@ export function Workbench({
             type="button"
             className="icon"
             aria-haspopup="dialog"
-            aria-keyshortcuts="Alt+3"
+            aria-keyshortcuts={ariaShortcut("history")}
             aria-label={t("Open history tree")}
-            title={shortcutHint(t("Open history tree"), "Alt+3")}
+            title={shortcutHint(t("Open history tree"), "history")}
             onClick={openTree}
           >
             <ListTree />
@@ -1189,7 +1163,7 @@ export function Workbench({
         className="icon"
         data-pane-control="left-open"
         aria-label={[t("Expand sidebar"), ...notes].join(" · ")}
-        title={[shortcutHint(t("Expand sidebar"), "Mod+B"), ...notes].join("\n")}
+        title={[shortcutHint(t("Expand sidebar"), "sidebar"), ...notes].join("\n")}
         aria-controls="workbench-sidebar"
         onClick={() => {
           nextFocus.current = "left-close";
@@ -1211,7 +1185,7 @@ export function Workbench({
           className="icon"
           data-pane-control="right-open"
           aria-label={t("Open inspector")}
-          title={shortcutHint(t("Open inspector"), "Mod+Alt+B")}
+          title={shortcutHint(t("Open inspector"), "inspector")}
           aria-controls="workbench-inspector"
           onClick={() => {
             nextFocus.current = "right-close";
@@ -1273,6 +1247,7 @@ export function Workbench({
   );
   const tabStrip = (!layout.mobile || (surface === "center" && shown === "document")) && (
     <CenterTabs
+      project={project}
       shown={shown}
       split={split}
       toggleSplit={layout.canSplit && shown !== "router" ? layout.toggleSplit : undefined}

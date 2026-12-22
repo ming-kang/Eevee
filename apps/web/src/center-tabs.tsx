@@ -1,4 +1,4 @@
-import { parseConversationView } from "@eevee/protocol";
+import { type ProjectSummary, parseConversationView } from "@eevee/protocol";
 import {
   ChevronDown,
   Columns2,
@@ -8,9 +8,10 @@ import {
   SquareX,
   X,
 } from "lucide-react";
-import { memo, type ReactNode, useCallback, useMemo } from "react";
-import { ActionMenu } from "./action-menu.tsx";
+import { type MouseEvent, memo, type ReactNode, useCallback, useMemo } from "react";
+import { ActionMenu, type MenuAction, useContextMenu } from "./action-menu.tsx";
 import { type DocumentTab, documentTabId, documentTabLabels } from "./document-tabs.ts";
+import { fileActions } from "./file-actions.tsx";
 import { FileIcon } from "./file-icon.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { CenterView } from "./place.ts";
@@ -81,6 +82,7 @@ function ClosableTab({
   dirty,
   open,
   close,
+  showMenu,
 }: {
   title: string;
   hint?: string;
@@ -89,13 +91,20 @@ function ClosableTab({
   dirty?: boolean;
   open: () => void;
   close: () => void;
+  showMenu: (event: MouseEvent) => void;
 }) {
   const { t } = useI18n();
   const reveal = useCallback((node: HTMLDivElement | null) => {
     node?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, []);
   return (
-    <div className="document-tab" data-active={selected} ref={selected ? reveal : undefined}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: a shortcut to actions the buttons inside also offer.
+    <div
+      className="document-tab"
+      data-active={selected}
+      ref={selected ? reveal : undefined}
+      onContextMenu={showMenu}
+    >
       <button
         type="button"
         aria-pressed={selected}
@@ -135,6 +144,7 @@ function ClosableTab({
 }
 
 export const CenterTabs = memo(function CenterTabs({
+  project,
   shown,
   split,
   toggleSplit,
@@ -155,6 +165,7 @@ export const CenterTabs = memo(function CenterTabs({
   actions,
   end,
 }: {
+  project: ProjectSummary;
   shown: CenterView;
   split: boolean;
   toggleSplit?: () => void;
@@ -178,6 +189,22 @@ export const CenterTabs = memo(function CenterTabs({
   const { t } = useI18n();
   const labels = useMemo(() => documentTabLabels(documents), [documents]);
   const current = shown === "document" ? active : undefined;
+  const { show, menu } = useContextMenu();
+  const closing = (kept?: string): MenuAction[] =>
+    documents.length > 1
+      ? [
+          ...(kept
+            ? [
+                {
+                  label: "Close other tabs" as const,
+                  icon: <X />,
+                  run: () => closeOthers(kept),
+                },
+              ]
+            : []),
+          { label: "Close all tabs", icon: <SquareX />, run: () => closeOthers() },
+        ]
+      : [];
   return (
     <header className="center-tabs" inert={inert}>
       {start}
@@ -208,6 +235,9 @@ export const CenterTabs = memo(function CenterTabs({
               selected={shown === "ticket"}
               open={ticket.open}
               close={ticket.close}
+              showMenu={(event) =>
+                show(event, ticket.title, [[{ label: "Close", icon: <X />, run: ticket.close }]])
+              }
             />
           )}
           {documents.map((tab) => {
@@ -222,6 +252,26 @@ export const CenterTabs = memo(function CenterTabs({
                 dirty={dirty.has(id)}
                 open={() => openDocument(tab)}
                 close={() => closeDocument(id, tab.file.name)}
+                showMenu={(event) =>
+                  show(event, tab.file.name, [
+                    [
+                      {
+                        label: "Close",
+                        icon: <X />,
+                        run: () => closeDocument(id, tab.file.name),
+                      },
+                      ...closing(id),
+                    ],
+                    fileActions({
+                      projectId: project.id,
+                      directory: tab.workspaceId,
+                      file: {
+                        ...tab.file,
+                        workspace: project.workspaces.indexOf(tab.workspaceId),
+                      },
+                    }),
+                  ])
+                }
               />
             );
           })}
@@ -242,24 +292,7 @@ export const CenterTabs = memo(function CenterTabs({
                   }))
                 : [],
               [
-                ...(current && documents.length > 1
-                  ? [
-                      {
-                        label: "Close other tabs" as const,
-                        icon: <X />,
-                        run: () => closeOthers(current),
-                      },
-                    ]
-                  : []),
-                ...(documents.length > 1
-                  ? [
-                      {
-                        label: "Close all tabs" as const,
-                        icon: <SquareX />,
-                        run: () => closeOthers(),
-                      },
-                    ]
-                  : []),
+                ...closing(current),
                 ...(reopen
                   ? [{ label: "Reopen closed tab" as const, icon: <History />, run: reopen }]
                   : []),
@@ -267,6 +300,7 @@ export const CenterTabs = memo(function CenterTabs({
             ]}
           />
         )}
+        {menu}
       </nav>
       <div className="header-actions">
         {actions}

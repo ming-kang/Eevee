@@ -2,6 +2,7 @@ import type { CompactConversationRequest, ModelInfo } from "@eevee/protocol";
 import { compactInvocation } from "./composer-slash.ts";
 import { type Draft, hasDraft } from "./drafts.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
+import { matchesShortcut } from "./shortcuts.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
 export type SendShortcut = "enter" | "mod_enter";
@@ -70,8 +71,6 @@ export function isStopShortcut(event: KeyboardEvent) {
     !event.repeat &&
     !event.isComposing &&
     event.keyCode !== 229 &&
-    (event.metaKey || event.ctrlKey) &&
-    event.shiftKey &&
-    event.key === "Backspace"
+    matchesShortcut(event, "stop")
   );
 }

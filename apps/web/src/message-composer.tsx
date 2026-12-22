@@ -65,6 +65,7 @@ import type { QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { RouterModel } from "./router-model.tsx";
+import { ariaShortcut, shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.tsx";
 import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
@@ -620,9 +621,9 @@ export function MessageComposer({
               <button
                 type="button"
                 className="icon queue-follow-up"
-                aria-keyshortcuts="Alt+Enter"
+                aria-keyshortcuts={ariaShortcut("sendLater")}
                 aria-label={t("Send after this turn")}
-                title={`${t("Send after this turn")} (Alt+Enter)`}
+                title={shortcutHint(t("Send after this turn"), "sendLater")}
                 disabled={sendDisabled}
                 onClick={() => send("followUp")}
               >

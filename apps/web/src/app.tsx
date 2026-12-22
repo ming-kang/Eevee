@@ -47,6 +47,7 @@ import { cleanupProjectClientState, getProjectIcon, setProjectIcon } from "./pro
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
 import { REPLY_READS_KEY, replyReads } from "./reply-reads.ts";
 import type { SettingsSection } from "./settings.tsx";
+import { runShortcut } from "./shortcuts.ts";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showError, showToast } from "./toast.tsx";
@@ -275,64 +276,33 @@ export function App() {
     ];
   }, [overlay, locale, t, setPreset, setPreference, setLocale]);
   useEffect(() => {
+    const toggle = (name: "palette" | "quick-open") => () =>
+      setOverlay((current) => (current === name ? undefined : name));
     function shortcut(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.repeat || event.isComposing) return;
-      const mod = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      if (mod && !event.altKey && !event.shiftKey && key === "k") {
-        event.preventDefault();
-        setOverlay((current) => (current === "palette" ? undefined : "palette"));
-      } else if (mod && !event.altKey && event.shiftKey && (key === "p" || event.code === "KeyP")) {
-        event.preventDefault();
-        setOverlay((current) => (current === "palette" ? undefined : "palette"));
-      } else if (
-        mod &&
-        !event.altKey &&
-        !event.shiftKey &&
-        (key === "p" || event.code === "KeyP")
-      ) {
-        event.preventDefault();
-        setOverlay((current) => (current === "quick-open" ? undefined : "quick-open"));
-      } else if (
-        mod &&
-        !event.altKey &&
-        !event.shiftKey &&
-        (key === "," || event.code === "Comma")
-      ) {
-        event.preventDefault();
-        leaveForms(() =>
-          setDialog((current) =>
-            current?.kind === "settings" ? undefined : { kind: "settings", tab: "general" },
+      const typing =
+        event.target instanceof HTMLElement &&
+        (event.target.isContentEditable || event.target.closest("input, textarea, select"));
+      runShortcut(event, {
+        palette: toggle("palette"),
+        quickOpen: toggle("quick-open"),
+        settings: () =>
+          leaveForms(() =>
+            setDialog((current) =>
+              current?.kind === "settings" ? undefined : { kind: "settings", tab: "general" },
+            ),
           ),
-        );
-      } else if (
-        mod &&
-        !event.altKey &&
-        event.shiftKey &&
-        (key === "," || key === "<" || event.code === "Comma") &&
-        activeProjectId
-      ) {
-        event.preventDefault();
-        leaveForms(() =>
-          setDialog((current) =>
-            current?.kind === "project" && current.id === activeProjectId
-              ? undefined
-              : { kind: "project", id: activeProjectId },
-          ),
-        );
-      } else if (
-        event.key === "?" &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !(
-          event.target instanceof HTMLElement &&
-          (event.target.isContentEditable || event.target.closest("input, textarea, select"))
-        )
-      ) {
-        event.preventDefault();
-        setOverlay("shortcuts");
-      }
+        projectSettings:
+          !!activeProjectId &&
+          (() =>
+            leaveForms(() =>
+              setDialog((current) =>
+                current?.kind === "project" && current.id === activeProjectId
+                  ? undefined
+                  : { kind: "project", id: activeProjectId },
+              ),
+            )),
+        shortcuts: !typing && (() => setOverlay("shortcuts")),
+      });
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
@@ -464,7 +434,7 @@ export function App() {
               id: "shortcuts",
               group: t("Settings"),
               label: t("Keyboard shortcuts"),
-              keys: "?",
+              shortcut: "shortcuts",
               keywords: "Keyboard shortcuts",
               run: () => setOverlay("shortcuts"),
             },

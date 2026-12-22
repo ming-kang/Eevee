@@ -11,13 +11,13 @@ import {
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
 import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
-import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { normalizeProxyInput } from "./network-proxy-core.ts";
 import { ConfigBackup } from "./settings-backup.tsx";
 import { DiagnosticsPanel } from "./settings-diagnostics.tsx";
 import { SettingsForm } from "./settings-form.tsx";
+import { shortcutLabel } from "./shortcuts.ts";
 import { ErrorLine } from "./ui.tsx";
 
 function watchNotificationPermission(changed: () => void) {

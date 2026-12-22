@@ -55,6 +55,7 @@ import { PlaceLink } from "./place-link.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
 import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
+import { ariaShortcut, matchesShortcut, shortcutKeys } from "./shortcuts.ts";
 import { setTicketAside } from "./ticket-aside.ts";
 import { isUnseenFinish } from "./ticket-reads.ts";
 import { useTicketSearch } from "./ticket-search.ts";
@@ -345,8 +346,8 @@ export function BoardList({
             className="icon ticket-grip"
             draggable
             aria-label={t("Drag to reorder ticket")}
-            aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-            title={t("Drag to reorder ticket")}
+            aria-keyshortcuts={ariaShortcut("moveTicket")}
+            title={`${t("Drag to reorder ticket")} · ${shortcutKeys("moveTicket")}`}
             onDragStart={(event) => {
               setDragId(ticket.id);
               event.dataTransfer.effectAllowed = "copyMove";
@@ -355,10 +356,9 @@ export function BoardList({
             }}
             onDragEnd={endDrag}
             onKeyDown={(event) => {
-              if (!event.altKey || event.ctrlKey || event.metaKey) return;
-              const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
-              if (!step) return;
+              if (!matchesShortcut(event, "moveTicket")) return;
               event.preventDefault();
+              const step = event.key === "ArrowUp" ? -1 : 1;
               const next = moveTicket(boardOrder, zone, ticket.id, position + step);
               if (next === boardOrder) return;
               applyOrder(next);

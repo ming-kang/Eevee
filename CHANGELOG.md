@@ -124,6 +124,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - First-time setup lets you sign in to a provider or enter its key without leaving the page, and test the chosen model before you start.
 - Images that a tool reads or returns appear under its step in the conversation. Select one to enlarge it.
 - When choosing a model, type part of its name and press Enter to take the first match. Confirming text in an input method no longer picks an option in searchable lists.
+- Right-click a tab or a project file, or press the menu key, to close tabs, copy the path, view the diff, or show the file in its folder.
+- The list of keyboard shortcuts is complete, including `Alt+2` for the Board. On layouts such as Dvorak, shortcuts follow the letter you type instead of the position of the key.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed

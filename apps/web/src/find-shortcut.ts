@@ -1,3 +1,5 @@
+import { matchesShortcut } from "./shortcuts.ts";
+
 const TRANSCRIPT = ".transcript-frame";
 const DOCUMENT = "[data-document-find]";
 
@@ -17,10 +19,7 @@ export function answersFind(event: KeyboardEvent, view: HTMLElement | null) {
     !view ||
     event.defaultPrevented ||
     event.isComposing ||
-    (!event.ctrlKey && !event.metaKey) ||
-    event.altKey ||
-    event.shiftKey ||
-    event.key.toLowerCase() !== "f" ||
+    !matchesShortcut(event, "find") ||
     document.activeElement?.closest("dialog[open]")
   )
     return false;

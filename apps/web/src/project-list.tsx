@@ -2,13 +2,13 @@ import type { ProjectId, ProjectSummary } from "@eevee/protocol";
 import { Settings2 } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { projectAddress } from "./address.ts";
-import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { PlaceLink } from "./place-link.tsx";
 import { byAttention, type ProjectActivity } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { getProjectIcon } from "./project-client.ts";
 import { hasUnreadReply } from "./reply-reads.ts";
+import { shortcutHint } from "./shortcuts.ts";
 import { useReplyReads } from "./use-reply-watch.ts";
 
 const memory: { top: number; focus?: ProjectId } = { top: 0 };
@@ -99,7 +99,7 @@ export function ProjectList({
                   type="button"
                   className="icon"
                   aria-label={t("Open project settings")}
-                  title={shortcutHint(t("Open project settings"), "Mod+Shift+,")}
+                  title={shortcutHint(t("Open project settings"), "projectSettings")}
                   onClick={edit}
                 >
                   <Settings2 />

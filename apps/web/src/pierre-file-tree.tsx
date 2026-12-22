@@ -44,6 +44,7 @@ type PierreFileTreeProps = {
   readonly searchQuery: string;
   readonly changedOnly: boolean;
   readonly onOpenPath: (path: string) => void;
+  readonly onPathMenu: (event: MouseEvent, path: string) => void;
   readonly onExpandedCountChange?: (hasExpanded: boolean) => void;
 };
 
@@ -96,6 +97,11 @@ function collapseImplicitAncestors(model: FileTreeModel, expanded: ReadonlySet<s
   }
 }
 
+function pathUnder(event: MouseEvent<HTMLElement>) {
+  for (const node of event.nativeEvent.composedPath())
+    if (node instanceof HTMLElement && node.dataset.type === "item") return node.dataset.itemPath;
+}
+
 const ROW_DRAW_FRAMES = 30;
 
 function treeElement(model: FileTreeModel) {
@@ -124,6 +130,7 @@ export default function PierreFileTree({
   searchQuery,
   changedOnly,
   onOpenPath,
+  onPathMenu,
   onExpandedCountChange,
 }: PierreFileTreeProps) {
   const { t } = useI18n();
@@ -323,14 +330,13 @@ export default function PierreFileTree({
 
   const handleHostClick = (event: MouseEvent<HTMLElement>) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    for (const node of event.nativeEvent.composedPath()) {
-      if (!(node instanceof HTMLElement)) continue;
-      if (node.dataset.type !== "item") continue;
-      const itemPath = node.dataset.itemPath;
-      if (!itemPath || itemPath.endsWith("/")) return;
-      onOpenPathRef.current(itemPath);
-      return;
-    }
+    const itemPath = pathUnder(event);
+    if (itemPath && !itemPath.endsWith("/")) onOpenPathRef.current(itemPath);
+  };
+
+  const handleHostContextMenu = (event: MouseEvent<HTMLElement>) => {
+    const itemPath = pathUnder(event);
+    if (itemPath) onPathMenu(event, itemPath);
   };
 
   const handleHostKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -358,6 +364,7 @@ export default function PierreFileTree({
       className="pierre-file-tree"
       style={hostStyle}
       onClick={handleHostClick}
+      onContextMenu={handleHostContextMenu}
       onKeyDownCapture={handleHostKeyDown}
     />
   );

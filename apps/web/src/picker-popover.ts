@@ -1,9 +1,11 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { useOverlay } from "./escape-stack.ts";
 
+export type PickerAnchor = Pick<HTMLElement, "getBoundingClientRect" | "contains" | "focus">;
+
 export function usePickerPopover<
   Panel extends HTMLElement = HTMLDivElement,
-  Trigger extends HTMLElement = HTMLButtonElement,
+  Trigger extends PickerAnchor = HTMLButtonElement,
 >(
   placement: "up" | "down",
   preferredWidth: number | "trigger",
