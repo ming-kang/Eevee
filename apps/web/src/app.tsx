@@ -1,6 +1,6 @@
 import { ProjectId, type ProjectSummary } from "@eevee/protocol";
 import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
-import { Plus } from "lucide-react";
+import { Plus, RotateCw } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -275,12 +275,20 @@ export function App() {
           <ProjectAvatar logo />
           <h1>Eevee</h1>
           <ErrorLine message={loaded.error} />
-          {loaded.data || projectsRevision > 0 ? (
+          {loaded.error ? (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => setProjectsRevision((current) => current + 1)}
+            >
+              <RotateCw /> {t("Retry")}
+            </button>
+          ) : loaded.data || projectsRevision > 0 ? (
             <button type="button" className="primary" onClick={newProject}>
               <Plus /> {t("New project")}
             </button>
           ) : (
-            !loaded.error && <Empty>{t("Connecting…")}</Empty>
+            <Empty>{t("Connecting…")}</Empty>
           )}
           <SettingsButton
             className="button"

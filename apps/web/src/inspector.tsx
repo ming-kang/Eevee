@@ -13,14 +13,15 @@ import { BoardList } from "./board-list.tsx";
 import type { FileFocus } from "./document-quote.ts";
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
+import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
 import type { Quote } from "./quote.ts";
 
 const tabs = [
-  ["document", "Documents", FileText],
-  ["board", "Board", KanbanSquare],
+  ["document", "Documents", FileText, "Mod+Shift+E"],
+  ["board", "Board", KanbanSquare, "Mod+Shift+B"],
 ] as const;
 type Tab = (typeof tabs)[number][0];
 
@@ -79,12 +80,13 @@ export const Inspector = memo(function Inspector({
     >
       <nav className="bar tabs" aria-label={t("Inspector views")}>
         <div className="inspector-views">
-          {tabs.map(([id, label, Icon]) => (
+          {tabs.map(([id, label, Icon, keys]) => (
             <button
               type="button"
               key={id}
               className="tab"
               aria-pressed={tab === id}
+              title={shortcutHint(t(label), keys)}
               onClick={() => setTab(id)}
             >
               <Icon aria-hidden="true" />
@@ -114,7 +116,7 @@ export const Inspector = memo(function Inspector({
             className="icon"
             data-pane-control="right-close"
             aria-label={t("Collapse inspector")}
-            title={t("Collapse inspector")}
+            title={shortcutHint(t("Collapse inspector"), "Mod+Alt+B")}
             aria-controls="workbench-inspector"
             onClick={closePane}
           >

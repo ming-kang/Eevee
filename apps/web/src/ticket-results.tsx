@@ -28,6 +28,7 @@ import { useViewState } from "./navigation.ts";
 import { useNow, useProjectSignal } from "./project-events.tsx";
 import { relativeTime } from "./project-events-core.ts";
 import type { Quote } from "./quote.ts";
+import { failureTitle } from "./run-feedback.ts";
 import {
   earlierSpecVersion,
   loadTicketResultRange,
@@ -298,7 +299,7 @@ export function TicketResultDetails({
           {result.failure && (
             <div className="ticket-result-failure">
               <strong>{t("Failure reason")}</strong>
-              <p>{result.failure.reason}</p>
+              <p>{failureTitle(result.failure, t)}</p>
               {result.failure.detail && <p>{result.failure.detail}</p>}
             </div>
           )}

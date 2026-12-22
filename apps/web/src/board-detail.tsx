@@ -11,10 +11,10 @@ import {
 import {
   ArrowLeft,
   ChevronRight,
+  CircleStop,
   Maximize2,
   Minimize2,
   Quote as QuoteIcon,
-  Square,
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -28,6 +28,7 @@ import { useReadingMemory } from "./navigation.ts";
 import { useProjectSignal } from "./project-events.tsx";
 import { mergeTicketDetail } from "./project-events-core.ts";
 import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
+import { failureLabels, failureSummary } from "./run-feedback.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import {
   AcceptanceHistory,
@@ -43,7 +44,14 @@ import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, CopyButton, ErrorLine } from "./ui.tsx";
 import { TicketSession } from "./worker-site.tsx";
-import { ticketProgressRows, ticketStopRequest, workerDisplayName } from "./worker-targets.ts";
+import {
+  canContinueTicket,
+  ticketAttentionWorkers,
+  ticketHasReport,
+  ticketProgressRows,
+  ticketStopRequest,
+  workerDisplayName,
+} from "./worker-targets.ts";
 
 type BoardDetailProps = {
   projectId: ProjectId;
@@ -200,7 +208,7 @@ function TicketControls({
           aria-label={t("Stop entire ticket")}
           onClick={() => setConfirmingStop(true)}
         >
-          <Square />
+          <CircleStop />
         </button>
       )}
       {confirmingStop && (
@@ -213,7 +221,7 @@ function TicketControls({
       {confirmingDelete && (
         <ConfirmDialog
           title={t("Delete ticket")}
-          message={t("Delete this ticket?")}
+          message={t("Delete this ticket? This can’t be undone.")}
           confirm={t("Delete")}
           onClose={() => setConfirmingDelete(false)}
           onConfirm={() => {
@@ -254,6 +262,7 @@ function TicketOverview({
 }) {
   const { t } = useI18n();
   const workers = ticketProgressRows(ticket, progress);
+  const attention = ticketAttentionWorkers(ticket);
   const tasks = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!selection.services) return;
@@ -261,7 +270,8 @@ function TicketOverview({
     tasks.current?.scrollIntoView({ block: "nearest" });
   }, [selection.services]);
   const available: (keyof typeof sections)[] = isClosedTicket(ticket) ? ["requirements"] : [];
-  if (ticket.workers.length) available.push("reports", "workers", "timeline");
+  if (ticketHasReport(ticket)) available.push("reports");
+  if (ticket.workers.length) available.push("workers", "timeline");
   if (ticket.closedThrough || ticket.acceptance) available.push("history");
   available.push("mentions");
   return (
@@ -280,6 +290,32 @@ function TicketOverview({
           </button>
         ))}
       {ticket.acceptance && <AcceptedWork overview record={ticket.acceptance} actions={actions} />}
+      {!!attention.length && (
+        <section className="ticket-attention" data-status={ticket.status}>
+          <h3>{t("Needs attention")}</h3>
+          {attention.map((worker) => {
+            const { failure } = worker;
+            const hint = failure && failureLabels(failure.reason, failure.detail)[1];
+            return (
+              <button
+                type="button"
+                className="ticket-progress-worker"
+                key={worker.id}
+                onClick={() => open({ kind: "run", workerId: worker.id })}
+              >
+                <span className="ticket-progress-heading">
+                  {workerDisplayName(worker)}
+                  <ChevronRight />
+                </span>
+                <span className="ticket-attention-reason">
+                  {failure ? failureSummary(failure, t) : t(workerStatusLabel(worker))}
+                </span>
+                {hint && <span className="ticket-progress-text">{t(hint)}</span>}
+              </button>
+            );
+          })}
+        </section>
+      )}
       {!!workers.length && (
         <section className="ticket-progress">
           <h3>{t("Progress")}</h3>
@@ -352,6 +388,7 @@ export function BoardDetail(props: BoardDetailProps) {
   const { ticket, error, retry } = useTicketDetail(projectId, summary);
   const { panel, section, delivery, resultFocus } = selection;
   const { record, error: deliveryError } = useDelivery(projectId, ticket, delivery);
+  const overview = !section && !delivery && !resultFocus;
   const artifact = delivery?.item ? record?.artifacts?.[delivery.item - 1] : undefined;
   const usage = useTicketUsage(projectId)[summary.id];
   const scope = useRef<HTMLDivElement>(null);
@@ -535,7 +572,7 @@ export function BoardDetail(props: BoardDetailProps) {
               }
             />
           )}
-          {ticket && !section && !delivery && !resultFocus && (
+          {ticket && overview && (
             <TicketControls ticket={ticket} projectId={projectId} close={close} />
           )}
           {!paired && (
@@ -558,10 +595,10 @@ export function BoardDetail(props: BoardDetailProps) {
         )}
         <div ref={sheet} className="ticket-sheet-scroll scroll">
           <div className="board-detail-title">
-            {!delivery && !resultFocus && <TicketStateIcon status={summary.status} />}
+            {overview && <TicketStateIcon status={summary.status} />}
             <div className="board-detail-heading">
               <h2>{heading}</h2>
-              {!delivery && !resultFocus && (
+              {overview && (
                 <div className="board-detail-meta">
                   <TicketStatus status={summary.status} />
                   <TicketUsageBadge usage={usage} detailed />
@@ -598,7 +635,7 @@ export function BoardDetail(props: BoardDetailProps) {
                 }}
               >
                 {content(ticket)}
-                {isClosedTicket(ticket) && !section && !resultFocus && !delivery && (
+                {canContinueTicket(ticket) && overview && (
                   <button
                     type="button"
                     className="button justify-self-start"

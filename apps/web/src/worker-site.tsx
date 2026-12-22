@@ -25,6 +25,7 @@ import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import type { MessageFocus, Quote } from "./quote.ts";
+import { failureSummary } from "./run-feedback.ts";
 import { useTaskList } from "./task-list.ts";
 import { RunProfile } from "./ticket-profile.tsx";
 import { reportRecordView } from "./ticket-results-core.ts";
@@ -101,7 +102,7 @@ function Execution({
   }, [panel]);
   return (
     <div className="pane worker-execution">
-      <ErrorLine message={error || worker.failure?.detail || worker.failure?.reason} />
+      <ErrorLine message={error || (worker.failure && failureSummary(worker.failure, t))} />
       {error && (
         <button
           type="button"

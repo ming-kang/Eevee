@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Ticket, TicketId, type TicketWorker, WorkerId } from "@eevee/protocol";
 import {
+  canContinueTicket,
+  ticketAttentionWorkers,
+  ticketHasReport,
   ticketProgressRows,
   ticketStopRequest,
   workerDisplayName,
@@ -36,6 +39,31 @@ const ticket = (workers: TicketWorker[], status: Ticket["status"]): Ticket => ({
   revision: 7,
   createdAt: 1,
   updatedAt: 1,
+});
+
+test("a failed Ticket surfaces the failed Workers of its current round, not earlier ones", () => {
+  const before = worker(11, "Before reopening", "failed", 1);
+  const failed = worker(22, "Deploy", "failed", 2);
+  const stopped = worker(33, "Verify", "stopped", 3);
+  const workers = [before, failed, stopped];
+  assert.deepEqual(ticketAttentionWorkers({ ...ticket(workers, "failed"), closedThrough: 1 }), [
+    failed,
+  ]);
+  assert.deepEqual(ticketAttentionWorkers(ticket(workers, "running")), []);
+});
+
+test("work that ended without a delivery can be continued, active work cannot", () => {
+  for (const status of ["failed", "blocked", "stopped", "done"] as const)
+    assert.equal(canContinueTicket(ticket([], status)), true, status);
+  for (const status of ["draft", "running", "stopping", "review"] as const)
+    assert.equal(canContinueTicket(ticket([], status)), false, status);
+});
+
+test("Reports are offered only once a Worker has delivered one", () => {
+  assert.equal(ticketHasReport(ticket([worker(11, "Deploy", "failed")], "failed")), false);
+  assert.equal(ticketHasReport(ticket([worker(11, "Deploy", "review")], "review")), true);
+  const superseded = { ...worker(11, "Deploy", "stopped"), reportSpecVersion: 1 };
+  assert.equal(ticketHasReport(ticket([superseded], "stopped")), true);
 });
 
 test("individual Worker stops target only the reviewed running run", () => {

@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "./appearance.tsx";
-import { shortcutLabel } from "./global-commands-core.ts";
+import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { ReadinessAttention } from "./readiness-core.ts";
 import { ErrorLine } from "./ui.tsx";
@@ -55,7 +55,7 @@ export function WorkbenchSidebar({
             className="icon"
             data-pane-control="left-close"
             aria-label={t("Collapse sidebar")}
-            title={t("Collapse sidebar")}
+            title={shortcutHint(t("Collapse sidebar"), "Mod+B")}
             aria-controls="workbench-sidebar"
             onClick={collapse}
           >
@@ -65,7 +65,13 @@ export function WorkbenchSidebar({
       </header>
       <div className="sidebar-content scroll">
         <nav className="side-nav" aria-label={t("Conversation")}>
-          <button className="row" type="button" aria-current={routerCurrent} onClick={showRouter}>
+          <button
+            className="row"
+            type="button"
+            aria-current={routerCurrent}
+            title={shortcutHint(t("Open Router"), "Alt+1")}
+            onClick={showRouter}
+          >
             <MessageSquare /> {t("Router")}
           </button>
           <button
@@ -73,7 +79,7 @@ export function WorkbenchSidebar({
             type="button"
             aria-haspopup="dialog"
             aria-keyshortcuts="Alt+3"
-            title={`${t("Open history tree")} · ${shortcutLabel("Alt+3")}`}
+            title={shortcutHint(t("Open history tree"), "Alt+3")}
             disabled={!openTree}
             onClick={openTree}
           >
@@ -83,7 +89,12 @@ export function WorkbenchSidebar({
         <ErrorLine message={error} />
       </div>
       <div className="sidebar-footer">
-        <button className="row" type="button" onClick={editProject}>
+        <button
+          className="row"
+          type="button"
+          title={shortcutHint(t("Open project settings"), "Mod+Shift+,")}
+          onClick={editProject}
+        >
           <SlidersHorizontal /> {t("Project settings")}
         </button>
         <div className="flex items-center gap-1">
@@ -92,7 +103,7 @@ export function WorkbenchSidebar({
             type="button"
             className="icon"
             aria-label={t("Open command palette")}
-            title={t("Open command palette")}
+            title={shortcutHint(t("Open command palette"), "Mod+K")}
             onClick={openPalette}
           >
             <CommandIcon />
@@ -123,7 +134,7 @@ export function SettingsButton({
     <button
       className={className}
       type="button"
-      title={summary}
+      title={summary ?? shortcutHint(t("Open settings"), "Mod+,")}
       aria-description={summary}
       onClick={open}
     >

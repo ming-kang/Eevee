@@ -1,5 +1,5 @@
 import type { ProjectId, RouterQuestion } from "@eevee/protocol";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, KanbanSquare } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, useAction } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
@@ -14,6 +14,7 @@ import {
   restoreQuestionSelections,
   writeQuestionDraft,
 } from "./question-draft.ts";
+import { useRichMarkdown } from "./rich-markdown.tsx";
 import type { TranscriptTarget } from "./transcript-targets.ts";
 import { ErrorLine } from "./ui.tsx";
 
@@ -91,6 +92,8 @@ export function QuestionDecision({
 }) {
   const { t } = useI18n();
   const action = useAction();
+  const rich = useRichMarkdown();
+  const ticket = item.ticketId && rich?.tickets.get(item.ticketId);
   const id = useId();
   const { draft, setDraft } = useQuestionDraft(projectId, item, reveal, match);
   const [done, setDone] = useState(false);
@@ -159,6 +162,23 @@ export function QuestionDecision({
             </span>
           )}
         </span>
+        {ticket && (
+          <button
+            type="button"
+            className="question-ticket"
+            title={ticket.title}
+            onClick={() =>
+              rich?.openBoardRef({
+                kind: "ticket",
+                ticketId: ticket.id,
+                selection: { id: ticket.id },
+              })
+            }
+          >
+            <KanbanSquare aria-hidden="true" />
+            <span className="truncate">{ticket.title}</span>
+          </button>
+        )}
       </header>
       <ErrorLine message={action.error} />
       {draft.collapsed ? (
@@ -212,7 +232,7 @@ export function QuestionDecision({
                                 <span className="question-recommended">{t("Recommended")}</span>
                               )}
                             </span>
-                            {selected && choice.description && (
+                            {choice.description && (
                               <small className="question-description">{choice.description}</small>
                             )}
                           </span>

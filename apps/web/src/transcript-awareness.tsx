@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { classifyFailure, formatRunError, retryCountdown } from "./run-feedback.ts";
+import { failureLabels, formatRunError, retryCountdown } from "./run-feedback.ts";
 import { settledTps, TpsTracker } from "./tps.ts";
 import { useShineGate } from "./use-shine-gate.ts";
 
@@ -81,6 +81,7 @@ export const Thoughts = memo(function Thoughts({
   text: string;
   active?: boolean;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const shineRef = useShineGate<HTMLDivElement>();
   const preview = useRef<HTMLSpanElement>(null);
@@ -104,7 +105,7 @@ export const Thoughts = memo(function Thoughts({
       >
         <span className="thoughts-label">
           <ChevronRight className={open ? "rotate-90" : ""} />
-          {active ? "Thinking" : "Thoughts"}
+          {t(active ? "Thinking" : "Thoughts")}
         </span>
         {active && !open && trimmed && (
           <span className="thinking-preview" ref={preview} aria-hidden="true">
@@ -177,20 +178,6 @@ export const TypingDots = memo(function TypingDots({ live }: { live: ParsedConve
   );
 });
 
-const failureCopy = {
-  rateLimit: ["Rate limited"],
-  auth: ["Authentication failed", "Check the provider credentials in Settings."],
-  context: [
-    "Context too large",
-    "Compact the conversation or switch to a model with more context.",
-  ],
-  network: ["Connection problem"],
-  model: ["Model error"],
-  noModel: ["No model configured", "Choose a model in Settings."],
-  turnLimit: ["Turn limit reached"],
-  interrupted: ["Run interrupted"],
-} satisfies Record<ReturnType<typeof classifyFailure>, [LocaleKey, LocaleKey?]>;
-
 function Countdown({ at, attempt }: { at: number; attempt?: number }) {
   const { t } = useI18n();
   const [now, setNow] = useState(Date.now);
@@ -238,7 +225,7 @@ export const RunFeedback = memo(function RunFeedback({
   retry?: { run: () => void; busy: boolean };
 }) {
   const { t } = useI18n();
-  const [label, hint] = failureCopy[classifyFailure(reason, detail)];
+  const [label, hint] = failureLabels(reason, detail);
   return (
     <aside className="run-feedback">
       <div>

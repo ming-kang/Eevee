@@ -51,7 +51,11 @@ function NotificationsToggle() {
         />
       </div>
       <ErrorLine
-        message={blocked ? t("Browser notifications are blocked by the browser.") : undefined}
+        message={
+          blocked
+            ? t("Notifications are blocked. Allow them in your browser’s site settings.")
+            : undefined
+        }
       />
     </>
   );

@@ -1,6 +1,7 @@
 import type {
   QuestionId,
   RouterQuestion,
+  RunFailureSummary,
   TicketSummary as Ticket,
   TicketId,
   TicketWorkerProgress,
@@ -29,7 +30,7 @@ export type BoardListMessage =
       readonly more: number;
     }
   | { readonly kind: "services"; readonly text?: string }
-  | { readonly kind: "failure"; readonly text?: string }
+  | { readonly kind: "failure"; readonly failure?: RunFailureSummary; readonly text?: string }
   | { readonly kind: "preview"; readonly text?: string };
 
 type BoardListContent = {
@@ -214,14 +215,11 @@ export function boardListContent(
 
   const actions = withServiceAndLinkActions(ticket, undefined);
   if (ticket.status === "failed") {
+    const failure = ticket.lastDispatch?.failure;
     return {
-      message: {
-        kind: "failure",
-        text:
-          plainText(ticket.lastDispatch?.failure?.reason ?? "") ||
-          plainText(ticket.preview ?? "") ||
-          undefined,
-      },
+      message: failure
+        ? { kind: "failure", failure }
+        : { kind: "failure", text: plainText(ticket.preview ?? "") || undefined },
       actions,
     };
   }

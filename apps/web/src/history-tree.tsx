@@ -18,6 +18,7 @@ import {
   toggleReference,
   treeFocus,
   treeGroups,
+  treePreview,
   treeSelection,
 } from "./history-tree-core.ts";
 import { useI18n } from "./i18n.tsx";
@@ -341,7 +342,7 @@ function HistoryRow({
             {t(sources[source])}
             {row.ticketId && ` · ${row.ticketId}`}
           </span>
-          <span className="tree-preview">{row.preview}</span>
+          <span className="tree-preview">{treePreview(row)}</span>
         </button>
         {!draft && isHistoryMessage(row) && (
           <button
@@ -398,7 +399,7 @@ function MarkEditor({
   return (
     <div className="mark-editor">
       <div className="truncate">
-        <strong>{t("Mark message")}</strong> · {draft.target.preview}
+        <strong>{t("Mark message")}</strong> · {treePreview(draft.target)}
       </div>
       <textarea
         ref={focusEditor}

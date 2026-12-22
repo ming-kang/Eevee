@@ -19,6 +19,10 @@ export function shortcutLabel(keys: string, mac = apple) {
   return keys.replaceAll("Mod+", "⌘").replaceAll("Alt+", "⌥").replaceAll("Shift+", "⇧");
 }
 
+export function shortcutHint(label: string, keys: string) {
+  return `${label} · ${shortcutLabel(keys)}`;
+}
+
 export function compactConversationCommand(t: Translate, run: () => void): Command {
   return {
     id: "compact-conversation",

@@ -287,7 +287,7 @@ test("a failed run is not presented as a report or an outcome link", () => {
     },
   };
   const content = boardListContent(failed, []);
-  assert.deepEqual(content.message, { kind: "failure", text: "Browser crashed" });
+  assert.deepEqual(content.message, { kind: "failure", failure: { reason: "Browser crashed" } });
   assert.deepEqual(content.actions, []);
 });
 

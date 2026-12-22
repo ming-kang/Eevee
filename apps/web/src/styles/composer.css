@@ -66,7 +66,7 @@
   .annotation-tray ul { @apply max-h-[min(14rem,26dvh)] overflow-auto; }
   .annotation-tray .composer-reply { @apply mx-0 mt-1; }
   .composer-reply-body > span:not(.quote-anchor) { @apply line-clamp-2 text-xs leading-snug text-muted wrap-anywhere; }
-  .composer-box .composer-reply-body textarea { @apply min-h-6 max-h-24 p-0 text-sm; field-sizing: content; }
+  .composer-box .composer-reply-body textarea { @apply mt-1 max-h-24 resize-none rounded-md px-2 py-1 text-sm; field-sizing: content; }
   .sent-annotation p { @apply mb-2 whitespace-pre-wrap; }
   .composer-reply-dismiss { @apply inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-subtle can-hover-or-open:text-ink; }
   .composer-reply-dismiss:hover { background: var(--ev-hover); }

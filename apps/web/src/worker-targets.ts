@@ -1,8 +1,9 @@
-import type {
-  StopTicketRequest,
-  Ticket,
-  TicketWorker,
-  TicketWorkerProgress,
+import {
+  isClosedTicket,
+  type StopTicketRequest,
+  type Ticket,
+  type TicketWorker,
+  type TicketWorkerProgress,
 } from "@eevee/protocol";
 
 export function workerStopRequest(
@@ -36,6 +37,25 @@ export function ticketProgressRows(
         ? ("stopping" as const)
         : ("running" as const),
   }));
+}
+
+export function canContinueTicket(ticket: Ticket) {
+  return isClosedTicket(ticket) || ["failed", "blocked", "stopped"].includes(ticket.status);
+}
+
+export function ticketAttentionWorkers(ticket: Ticket) {
+  if (ticket.status !== "failed" && ticket.status !== "blocked") return [];
+  return ticket.workers.filter(
+    ({ status, dispatchNo }) =>
+      status === ticket.status && dispatchNo > (ticket.closedThrough ?? 0),
+  );
+}
+
+export function ticketHasReport(ticket: Ticket) {
+  return ticket.workers.some(
+    ({ status, reportSpecVersion }) =>
+      reportSpecVersion !== undefined || status === "review" || status === "blocked",
+  );
 }
 
 export function workerDisplayName(

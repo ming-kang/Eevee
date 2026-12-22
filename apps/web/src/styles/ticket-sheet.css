@@ -44,8 +44,14 @@
   .ticket-progress-heading { @apply flex w-full items-center justify-between gap-1 font-medium; }
   .ticket-progress-heading > svg, .ticket-open-record > svg { @apply size-3.5 shrink-0 text-subtle; }
   .ticket-progress-text { @apply text-[13px] leading-5 text-muted; }
+  .ticket-attention { @apply rounded-xl px-2 py-2; background: var(--ev-danger-soft); }
+  .ticket-attention[data-status="blocked"] { background: var(--ev-warning-soft); }
+  .board-context > .ticket-attention > h3 { @apply px-2; }
+  .ticket-attention-reason { @apply text-[13px] leading-5; color: var(--ev-danger); }
+  .ticket-attention[data-status="blocked"] .ticket-attention-reason { color: var(--ev-warning-fg); }
   .ticket-worker-link { @apply items-center justify-between text-[13px]; }
   .ticket-sections { @apply border-t border-line pt-2; }
+  .ticket-sections:first-child { @apply border-t-0 pt-0; }
   .ticket-mentions { @apply grid gap-2; }
   .ticket-mention-row {
     @apply flex w-full min-w-0 flex-col gap-1 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm transition-colors can-hover-or-open:border-accent/40 can-hover-or-open:bg-fill;

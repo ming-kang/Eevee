@@ -49,6 +49,11 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Custom Router instructions, from the project or Settings, now add to Eevee's built-in Router guidance instead of replacing it. Remove any copied default guidance from your instructions.
 - The Router can inspect a Worker's recent turns, tool calls and errors without interrupting it, and checks why a Worker failed before replacing it. If the replacement misses the same way, the Router stops retrying and tells you.
 
+- Failed and blocked Tickets show which Worker had the problem, why, and what to check. **Continue this work** is now available for failed, blocked and stopped Tickets too.
+- Questions show what each option means before you choose, and link to their Ticket.
+- If projects fail to load, retry from the welcome screen instead of reloading the page.
+- The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, the command palette lists only projects you can switch to, and history previews no longer show Markdown syntax.
+
 ### Removed
 - **Breaking:** Removed Today and its tools and API.
 - **Breaking:** Removed the Dreamer role and its model slot in Settings → Models. Settings, config imports and provider affected-role reports no longer accept or report `settings.models.dreamer`, and Usage no longer shows a Dreamer breakdown.

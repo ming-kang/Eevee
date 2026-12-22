@@ -1,3 +1,6 @@
+import type { RunFailureSummary } from "@eevee/protocol";
+import type { LocaleKey, Translate } from "./i18n-core.ts";
+
 export function formatRunError(detail: string) {
   const raw = detail.trim();
   const match = /^(?:(?:HTTP\s+)?(\d{3})(?::|\s)\s*)?(\{[\s\S]*\})$/i.exec(raw);
@@ -57,6 +60,38 @@ export function classifyFailure(reason = "", detail = "") {
     return "network";
   if (/host stopped|interrupt|cancel|abort/i.test(error)) return "interrupted";
   return "model";
+}
+
+const failureCopy = {
+  rateLimit: ["Rate limited"],
+  auth: ["Authentication failed", "Check the provider credentials in Settings."],
+  context: [
+    "Context too large",
+    "Compact the conversation or switch to a model with more context.",
+  ],
+  network: ["Connection problem"],
+  model: ["Model error"],
+  noModel: ["No model configured", "Choose a model in Settings."],
+  turnLimit: ["Turn limit reached"],
+  interrupted: ["Run interrupted"],
+} satisfies Record<ReturnType<typeof classifyFailure>, [LocaleKey, LocaleKey?]>;
+
+export function failureLabels(reason?: string, detail?: string): readonly [LocaleKey, LocaleKey?] {
+  if (reason === "truncated_reply") return ["Response truncated (reached output length limit)"];
+  if (reason === "empty_reply") return ["Model returned an empty response."];
+  return failureCopy[classifyFailure(reason, detail)];
+}
+
+const REASON_CODE = /^(?:[a-z]+(?:_[a-z]+)+|aborted|interrupted|reset)$/;
+
+export function failureTitle({ reason, detail }: RunFailureSummary, t: Translate) {
+  return REASON_CODE.test(reason) ? t(failureLabels(reason, detail)[0]) : reason;
+}
+
+export function failureSummary(failure: RunFailureSummary, t: Translate) {
+  const title = failureTitle(failure, t);
+  const message = failure.detail && formatRunError(failure.detail).message;
+  return message && message !== title ? `${title} · ${message}` : title;
 }
 
 export function retryCountdown(at: number, attempt: number | undefined, now: number) {

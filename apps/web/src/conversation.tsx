@@ -494,7 +494,7 @@ export const Transcript = memo(function Transcript({
   markMessage?: (entryId: number) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const conversationId = view?.conversation.id;
   const storageKey =
     remember && conversationId ? positionKey(projectId, conversationId) : undefined;
@@ -667,7 +667,9 @@ export const Transcript = memo(function Transcript({
         <div className="date-divider" key={item.key} data-transcript-key={item.key}>
           <span className="tabular-nums">
             {item.date}
-            {chat && item.weekday ? ` · ${item.weekday}` : ""}
+            {chat && item.weekday
+              ? ` · ${new Date(`${item.date}T00:00`).toLocaleDateString(locale, { weekday: "short" })}`
+              : ""}
           </span>
         </div>
       ) : item.kind === "compaction" ? (
@@ -722,6 +724,7 @@ export const Transcript = memo(function Transcript({
       handleWorkedExpand,
       chat,
       t,
+      locale,
       failureDetail,
       mode,
       flashingKey,

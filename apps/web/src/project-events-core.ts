@@ -20,6 +20,7 @@ import {
 } from "@eevee/protocol";
 import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client";
 import type { Translate } from "./i18n-core.ts";
+import { failureTitle } from "./run-feedback.ts";
 
 export const RECENT_TASK_MS = 5 * 60 * 1000;
 
@@ -235,7 +236,11 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
         case "stopped":
           return t("Run stopped");
         case "failed":
-          return t("Run failed: {reason}", { reason: event.data.reason ?? t("failed") });
+          return t("Run failed: {reason}", {
+            reason: event.data.reason
+              ? failureTitle({ reason: event.data.reason }, t)
+              : t("failed"),
+          });
       }
       return t("Run ended");
     case "question.created":

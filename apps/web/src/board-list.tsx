@@ -41,6 +41,7 @@ import { useI18n } from "./i18n.tsx";
 import { useReadingMemory, useViewState } from "./navigation.ts";
 import { type ProjectHistoryLoader, useNow } from "./project-events.tsx";
 import { shortAge } from "./project-events-core.ts";
+import { failureSummary } from "./run-feedback.ts";
 import { ErrorLine } from "./ui.tsx";
 
 const AGE_TICK_MS = 30_000;
@@ -56,7 +57,10 @@ function BoardMessage({ message }: { message: BoardListMessage }) {
       </span>
     );
   }
-  const text = message.text || (message.kind === "services" && t("Background tasks"));
+  const text =
+    message.kind === "failure" && message.failure
+      ? failureSummary(message.failure, t)
+      : message.text || (message.kind === "services" && t("Background tasks"));
   return text ? (
     <span className="ticket-preview" title={text}>
       {text}
@@ -391,9 +395,9 @@ export function BoardList({
         ) : (
           <>
             {ongoing.length > 0 && (
-              <section className="board-list-section" aria-label={t("In progress")}>
+              <section className="board-list-section" aria-label={t("Open Tickets")}>
                 <h2 className="board-list-heading">
-                  {t("In progress")}
+                  {t("Open Tickets")}
                   <span className="board-group-count">{ongoing.length}</span>
                 </h2>
                 {ongoing.map((ticket) => ticketCard(ticket, true))}

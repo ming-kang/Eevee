@@ -5,6 +5,7 @@ import {
   type TreeQuery,
   type TreeRow,
 } from "@eevee/protocol";
+import { plainText } from "./markdown-text.ts";
 import type { MessageFocus } from "./quote.ts";
 
 export type MarkDraft = {
@@ -34,6 +35,11 @@ export function toggleReference(draft: MarkDraft, row: TreeRow): MarkDraft {
     ...draft,
     references: ids.includes(id) ? ids.filter((entryId) => entryId !== id) : [...ids, id],
   };
+}
+
+export function treePreview({ source, preview }: Pick<TreeRow, "source" | "preview">) {
+  if (source === "tool" || source === "task") return preview;
+  return plainText(preview) || preview;
 }
 
 export function treeFocus(row: TreeRow, conversationId: number): MessageFocus {

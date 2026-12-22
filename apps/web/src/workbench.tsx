@@ -43,6 +43,7 @@ import {
   type Command,
   compactConversationCommand,
   settingsCommands,
+  shortcutHint,
 } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { Inspector } from "./inspector.tsx";
@@ -541,14 +542,16 @@ export function Workbench({
   );
 
   const buildCommands = (): Command[] => [
-    ...projects.map((item) => ({
-      id: `project:${item.id}`,
-      group: t("Projects"),
-      label: item.title,
-      keywords: "switch project 项目",
-      icon: <ProjectAvatar icon={getProjectIcon(item.id)} />,
-      run: () => select(item.id),
-    })),
+    ...projects
+      .filter(({ id }) => id !== project.id)
+      .map((item) => ({
+        id: `project:${item.id}`,
+        group: t("Projects"),
+        label: item.title,
+        keywords: "switch project 项目",
+        icon: <ProjectAvatar icon={getProjectIcon(item.id)} />,
+        run: () => select(item.id),
+      })),
     {
       id: "quick-open",
       group: t("Navigate"),
@@ -675,7 +678,7 @@ export function Workbench({
           className="icon"
           data-pane-control="left-open"
           aria-label={t("Expand sidebar")}
-          title={t("Expand sidebar")}
+          title={shortcutHint(t("Expand sidebar"), "Mod+B")}
           aria-controls="workbench-sidebar"
           onClick={() => {
             nextFocus.current = "left-close";
@@ -695,7 +698,7 @@ export function Workbench({
           className="icon"
           data-pane-control="right-open"
           aria-label={t("Open inspector")}
-          title={t("Open inspector")}
+          title={shortcutHint(t("Open inspector"), "Mod+Alt+B")}
           aria-controls="workbench-inspector"
           onClick={() => {
             nextFocus.current = "right-close";
@@ -749,7 +752,7 @@ export function Workbench({
                 aria-pressed={surface === column}
                 onClick={() => (column === "center" ? showRouter() : update({ surface: column }))}
               >
-                {t((["Project", "Conversation", "Inspector"] as const)[index] ?? "Conversation")}
+                {t((["Project", "Router", "Inspector"] as const)[index] ?? "Router")}
               </button>
             ))}
             <button

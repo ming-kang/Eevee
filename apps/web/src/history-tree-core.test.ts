@@ -7,6 +7,7 @@ import {
   toggleReference,
   treeFocus,
   treeGroups,
+  treePreview,
   treeSelection,
 } from "./history-tree-core.ts";
 import { reduceTranscript, silenceBackgroundCoordination } from "./transcript.ts";
@@ -101,4 +102,12 @@ test("a tree jump reveals exactly the selected background notice or tool without
   assert.equal(revealed.length, 1);
   assert.ok(revealed[0]?.kind === "worked" && revealed[0].steps.length === 1);
   assert.equal(treeFocus({ ...row(9), questionId: QuestionId.from(3) }, 1).key, "question:q-3");
+});
+
+test("previews drop Markdown syntax from messages but keep commands verbatim", () => {
+  assert.equal(
+    treePreview({ source: "assistant", preview: "**RSS** is done, see [feed](eevee:t-1)." }),
+    "RSS is done, see feed.",
+  );
+  assert.equal(treePreview({ source: "tool", preview: "ls *.ts | wc -l" }), "ls *.ts | wc -l");
 });

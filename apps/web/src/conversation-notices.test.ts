@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { contextMeterState } from "./context-meter.ts";
-import { translate } from "./i18n-core.ts";
-import { classifyFailure, formatRunError, retryCountdown } from "./run-feedback.ts";
+import { type Translate, translate } from "./i18n-core.ts";
+import { classifyFailure, failureSummary, formatRunError, retryCountdown } from "./run-feedback.ts";
 import { estimateTokens, settledTps, TpsTracker } from "./tps.ts";
 import type { ToolStep, TranscriptItem, WorkedStep } from "./transcript.ts";
 import { turnPreviews } from "./turn-rail-core.ts";
@@ -89,6 +89,17 @@ test("run feedback classifies failures, formats countdowns, and extracts provide
     message: "HTTP 502: Provider unavailable.",
     raw: `502 ${json}`,
   });
+});
+
+test("failures read as plain language, keep provider detail, and leave written reasons alone", () => {
+  const zh: Translate = (key, params) => translate("zh-CN", key, params);
+  assert.equal(
+    failureSummary({ reason: "provider_response", detail: "401 invalid api key" }, zh),
+    "身份验证失败 · 401 invalid api key",
+  );
+  assert.equal(failureSummary({ reason: "restart_limit" }, zh), "运行已中断");
+  assert.equal(failureSummary({ reason: "empty_reply" }, zh), "模型返回了空回复。");
+  assert.equal(failureSummary({ reason: "Browser crashed" }, zh), "Browser crashed");
 });
 
 test("turn previews pair questions with first final replies; rail helpers pick/center the active turn", () => {

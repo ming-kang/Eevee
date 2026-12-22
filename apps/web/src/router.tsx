@@ -36,7 +36,7 @@ import {
   routerDraftKey,
 } from "./drafts.ts";
 import { type RouterFocus, resolveRouterFocus } from "./eevee-links.ts";
-import { shortcutLabel } from "./global-commands-core.ts";
+import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { plainText } from "./markdown-text.ts";
 import { type ComposerContext, MessageComposer } from "./message-composer.tsx";
@@ -445,7 +445,7 @@ export const Router = memo(function Router({
             <MessageSquareText aria-hidden="true" />
             <div className="router-contact-info">
               <h1>
-                <span className="router-label">{t("Conversation")}</span>
+                <span className="router-label">{t("Router")}</span>
                 <span className="router-project truncate" title={project.title}>
                   {project.title}
                 </span>
@@ -465,7 +465,7 @@ export const Router = memo(function Router({
             type="button"
             className="icon"
             aria-label={t("Find in conversation")}
-            title={`${t("Find in conversation")} (${shortcutLabel("Mod+F")})`}
+            title={shortcutHint(t("Find in conversation"), "Mod+F")}
             onClick={() => find.current?.()}
           >
             <Search />
