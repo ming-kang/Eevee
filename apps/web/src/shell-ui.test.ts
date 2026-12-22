@@ -11,9 +11,11 @@ import { createEscapeStack } from "./escape-stack.ts";
 import { type Command, commandGroups, ticketCommands } from "./global-commands-core.ts";
 import {
   clampWidth,
+  layoutKind,
   parseStoredCollapsed,
   parseStoredWidth,
   resolveEffectivePanelWidths,
+  splitFits,
 } from "./layout.ts";
 
 const base = {
@@ -43,10 +45,23 @@ test("effective widths keep preferences, trim inspector first, and honor collaps
   assert.equal(collapsed.inspector, 0);
 });
 
-test("overlay/mobile panes claim no docked width; widths clamp and malformed prefs use defaults", () => {
-  const mobile = resolveEffectivePanelWidths({ ...base, viewportWidth: 880 });
-  assert.equal(mobile.nav, 0);
-  assert.equal(mobile.inspector, 0);
+test("only a narrow touch screen gets the phone layout, however narrow a desktop window is", () => {
+  const kinds = (coarse: boolean) =>
+    [390, 880, 881, 1200, 1201].map((width) => layoutKind(width, coarse));
+  assert.deepEqual(kinds(true), ["mobile", "mobile", "drawer", "drawer", "wide"]);
+  assert.deepEqual(kinds(false), ["compact", "compact", "drawer", "drawer", "wide"]);
+});
+
+test("the Router fits beside a document once each side has 360 px", () => {
+  assert.equal(splitFits({ viewportWidth: 720, nav: 0, inspector: 0 }), true);
+  assert.equal(splitFits({ viewportWidth: 719, nav: 0, inspector: 0 }), false);
+  assert.equal(splitFits({ viewportWidth: 1300, nav: 280, inspector: 380 }), false);
+});
+
+test("panes over the page claim no docked width; widths clamp and malformed prefs use defaults", () => {
+  const narrow = resolveEffectivePanelWidths({ ...base, viewportWidth: 880 });
+  assert.equal(narrow.nav, 0);
+  assert.equal(narrow.inspector, 0);
   assert.equal(clampWidth(152, 200, 360), 200);
   assert.equal(clampWidth(271.7, 200, 360), 272);
   assert.equal(clampWidth(812, 200, 360), 360);

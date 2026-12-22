@@ -74,7 +74,6 @@ import {
   type CenterView,
   dockedTicket,
   type FileSpot,
-  type LayoutKind,
   type MobileView,
   mobileView,
   type Place,
@@ -167,7 +166,7 @@ export function Workbench({
   const { entry, place } = useVisit();
   const { selection, center, surface, fileFocus, folder: folderSpot } = place;
   const reading = useReading({ inspectorClosed: layout.inspectorClosed });
-  const kind: LayoutKind = layout.mobile ? "mobile" : layout.drawer ? "drawer" : "wide";
+  const { kind } = layout;
   const enter = useCallback(
     (patch: Partial<Place>) => {
       const from = latest();
@@ -176,11 +175,20 @@ export function Workbench({
         !next.message &&
         JSON.stringify(next.fileFocus) === JSON.stringify(from.fileFocus) &&
         screenOf(next, kind) === screenOf(from, kind);
-      if (stays) update(next);
+      const picked =
+        kind === "compact" && from.surface === "sidebar" && !next.message && !next.fileFocus;
+      if (stays || picked) update(next);
       else navigation.go(patch);
     },
     [kind],
   );
+  const enteredCompact = useEffectEvent(() => {
+    if (kind === "compact" && latest().surface === "sidebar") update({ surface: "center" });
+  });
+  useLayoutEffect(() => {
+    void kind;
+    enteredCompact();
+  }, [kind]);
   const leave = useCallback(
     (patch: Partial<Place>, inside?: (place: Place) => boolean) =>
       navigation.leave(
@@ -251,10 +259,17 @@ export function Workbench({
         : next;
     });
   }, [center, activeId, selection]);
-  const drawerOpen = layout.drawer && surface === "inspector";
-  const inspectorClosed = layout.drawer ? !drawerOpen : layout.inspectorClosed;
+  const drawer =
+    kind === "compact" && surface === "sidebar"
+      ? "left"
+      : layout.boardOverlays && surface === "inspector"
+        ? "right"
+        : undefined;
+  const covered = drawer !== undefined;
+  const navClosed = kind === "compact" ? drawer !== "left" : layout.navClosed;
+  const inspectorClosed = layout.boardOverlays ? drawer !== "right" : layout.inspectorClosed;
   const routerHidden = shown !== "router" && !split;
-  const routerSeen = !routerHidden && !drawerOpen && (!layout.mobile || surface === "center");
+  const routerSeen = !routerHidden && !covered && (!layout.mobile || surface === "center");
   const otherProjects = useMemo(
     () => otherProjectsAttention(activity, projects, project.id),
     [activity, projects, project.id],
@@ -269,10 +284,9 @@ export function Workbench({
   }, [tabs.documents, project.workspaces]);
 
   useLayoutEffect(() => {
-    void layout.navClosed;
+    void navClosed;
     void inspectorClosed;
-    void drawerOpen;
-    void layout.mobile;
+    void kind;
     if (!nextFocus.current) return;
     const controls = shell.current?.querySelectorAll<HTMLButtonElement>(
       `[data-pane-control="${nextFocus.current}"]`,
@@ -281,16 +295,31 @@ export function Workbench({
       .find((control) => control.getClientRects().length > 0)
       ?.focus();
     nextFocus.current = null;
-  }, [layout.navClosed, inspectorClosed, drawerOpen, layout.mobile]);
+  }, [navClosed, inspectorClosed, kind]);
+
+  const openNav = useCallback(() => {
+    if (kind === "compact") enter({ surface: "sidebar" });
+    else layout.openNav();
+  }, [enter, kind, layout.openNav]);
+
+  const closeNav = useCallback(() => {
+    if (kind === "compact") leave({ surface: "center" }, (place) => place.surface === "sidebar");
+    else layout.closeNav();
+  }, [leave, kind, layout.closeNav]);
+
+  const dismissNav = useCallback(() => {
+    nextFocus.current = "left-open";
+    closeNav();
+  }, [closeNav]);
 
   const closeInspector = useCallback(() => {
-    if (layout.drawer) {
+    if (layout.boardOverlays) {
       leave({ surface: "center" }, (place) => place.surface === "inspector");
       return;
     }
     update({ surface: "center" });
     layout.closeInspector();
-  }, [leave, layout.drawer, layout.closeInspector]);
+  }, [leave, layout.boardOverlays, layout.closeInspector]);
 
   const dismissInspector = useCallback(() => {
     nextFocus.current = "right-open";
@@ -298,10 +327,10 @@ export function Workbench({
   }, [closeInspector]);
 
   const reopenInspector = useCallback(() => {
-    if (layout.drawer) enter({ surface: "inspector" });
+    if (layout.boardOverlays) enter({ surface: "inspector" });
     else update({ surface: "inspector" });
     layout.openInspector();
-  }, [enter, layout.drawer, layout.openInspector]);
+  }, [enter, layout.boardOverlays, layout.openInspector]);
 
   const togglePane = useCallback(
     (inspector: boolean, target?: EventTarget | null) => {
@@ -311,23 +340,37 @@ export function Workbench({
         else enter({ surface: next });
       } else if (inspector) {
         if (inspectorClosed) {
-          if (layout.drawer) nextFocus.current = "right-close";
+          if (layout.boardOverlays) nextFocus.current = "right-close";
           reopenInspector();
         } else if (
-          layout.drawer ||
+          layout.boardOverlays ||
           (target instanceof Element &&
             target.closest(".inspector, .board-detail[data-expanded='false']"))
         ) {
           dismissInspector();
         } else closeInspector();
-      } else {
-        if (!layout.navClosed && target instanceof Element && target.closest(".sidebar")) {
-          nextFocus.current = "left-open";
-        }
-        layout.toggleNav();
-      }
+      } else if (navClosed) {
+        if (kind === "compact") nextFocus.current = "left-close";
+        openNav();
+      } else if (kind === "compact" || (target instanceof Element && target.closest(".sidebar"))) {
+        dismissNav();
+      } else closeNav();
     },
-    [layout, enter, leave, inspectorClosed, reopenInspector, closeInspector, dismissInspector],
+    [
+      kind,
+      layout.mobile,
+      layout.boardOverlays,
+      enter,
+      leave,
+      inspectorClosed,
+      reopenInspector,
+      closeInspector,
+      dismissInspector,
+      navClosed,
+      openNav,
+      closeNav,
+      dismissNav,
+    ],
   );
 
   const back = useCallback(() => {
@@ -397,18 +440,18 @@ export function Workbench({
     };
     if (kind === "wide" && !dockedTicket(place)) update({ surface: "inspector" });
     else enter(patch);
-    if (layout.drawer && inspectorClosed) nextFocus.current = "right-close";
+    if (layout.boardOverlays && inspectorClosed) nextFocus.current = "right-close";
     layout.openInspector();
-  }, [enter, kind, inspectorClosed, layout.drawer, layout.openInspector]);
+  }, [enter, kind, inspectorClosed, layout.boardOverlays, layout.openInspector]);
 
   const browseFiles = useCallback(() => {
     if (kind === "mobile") enter(documentPlace(latest()));
     else {
       if (latest().surface === "inspector" && kind === "drawer") enter({ surface: "center" });
-      layout.openNav();
+      openNav();
     }
     requestAnimationFrame(() => document.getElementById(FILE_SEARCH_ID)?.focus());
-  }, [enter, kind, layout.openNav]);
+  }, [enter, kind, openNav]);
 
   const openMobileView = useCallback(
     (next: MobileView) => {
@@ -629,6 +672,7 @@ export function Workbench({
     (target: { readonly workspace: number; readonly path: string }) => {
       const folder = spotIn(target);
       if (kind === "mobile") enter({ ...documentPlace(latest()), folder });
+      else if (kind === "compact") enter({ surface: "sidebar", folder });
       else {
         update({ folder });
         layout.openNav();
@@ -660,8 +704,12 @@ export function Workbench({
       (found) => {
         if (!current()) return;
         if ("directory" in found) {
-          update({ ...withoutFile(), folder: spotIn(found.directory) });
-          layout.openNav();
+          update({
+            ...withoutFile(),
+            folder: spotIn(found.directory),
+            ...(kind === "compact" && { surface: "sidebar" }),
+          });
+          if (kind !== "compact") layout.openNav();
           return;
         }
         const { path, workspace } = found.file;
@@ -694,7 +742,7 @@ export function Workbench({
 
   const git = useWorkspaceGit(
     project,
-    !removed && (layout.mobile ? shown === "document" : !layout.navClosed || shown === "document"),
+    !removed && (layout.mobile ? shown === "document" : !navClosed || shown === "document"),
   );
   const dirty = useDirtyDocuments(project.id);
   const openIds = useMemo(() => new Set(tabs.documents.map(documentTabId)), [tabs.documents]);
@@ -891,11 +939,11 @@ export function Workbench({
     },
   ];
 
-  useEscapeLayer(drawerOpen, dismissInspector);
+  useEscapeLayer(covered, drawer === "left" ? dismissNav : dismissInspector);
   const detailInactive = layout.mobile
     ? surface !== (detailExpanded ? "center" : "inspector")
     : detailExpanded
-      ? drawerOpen
+      ? covered
       : inspectorClosed;
   useEscapeLayer(detailDocked && !detailInactive, back);
   const projectIcon = getProjectIcon(project.id);
@@ -974,8 +1022,8 @@ export function Workbench({
     return activeTab && workspace >= 0 ? { workspace, path: activeTab.file.path } : undefined;
   }, [activeTab, project.workspaces]);
 
-  const openNav = useMemo(() => {
-    if (!layout.navClosed) return;
+  const navButton = useMemo(() => {
+    if (!navClosed) return;
     const notes = otherProjects?.labels.map((label) => t(label)) ?? [];
     return (
       <button
@@ -987,7 +1035,7 @@ export function Workbench({
         aria-controls="workbench-sidebar"
         onClick={() => {
           nextFocus.current = "left-close";
-          layout.toggleNav();
+          openNav();
         }}
       >
         <PanelLeftOpen />
@@ -996,8 +1044,8 @@ export function Workbench({
         )}
       </button>
     );
-  }, [layout.navClosed, layout.toggleNav, otherProjects, t]);
-  const openInspector = useMemo(
+  }, [navClosed, openNav, otherProjects, t]);
+  const inspectorButton = useMemo(
     () =>
       inspectorClosed ? (
         <button
@@ -1054,7 +1102,7 @@ export function Workbench({
     <PanelBoundary resetKeys={[project.id]}>
       <FileExplorer
         project={project}
-        active={!removed && (layout.mobile ? shown === "document" : !layout.navClosed)}
+        active={!removed && (layout.mobile ? shown === "document" : !navClosed)}
         activeFile={activeFile}
         folder={folder}
         gitByWorkspace={git.byWorkspace}
@@ -1077,10 +1125,10 @@ export function Workbench({
       browse={layout.mobile ? browseFiles : undefined}
       openDocument={showDocument}
       closeDocument={requestClose}
-      inert={drawerOpen}
-      start={openNav}
+      inert={covered}
+      start={navButton}
       actions={!layout.mobile && !routerHidden && routerActions}
-      end={openInspector}
+      end={inspectorButton}
     />
   );
 
@@ -1095,14 +1143,15 @@ export function Workbench({
               data-surface={surface}
               data-shown={shown}
               data-split={split}
-              data-nav-closed={layout.navClosed}
+              data-nav-closed={navClosed}
               data-inspector-closed={inspectorClosed}
               data-resizing={layout.resizing}
               style={
                 {
                   "--nav-width": `${layout.nav}px`,
                   "--inspector-width": `${layout.inspector}px`,
-                  "--drawer-width": `${layout.drawerWidth}px`,
+                  "--nav-drawer-width": `${layout.navDrawerWidth}px`,
+                  "--board-drawer-width": `${layout.boardDrawerWidth}px`,
                 } as CSSProperties
               }
             >
@@ -1136,15 +1185,8 @@ export function Workbench({
                     />
                   )
                 }
-                hidden={layout.navClosed || drawerOpen}
-                collapse={
-                  layout.mobile
-                    ? undefined
-                    : () => {
-                        nextFocus.current = "left-open";
-                        layout.toggleNav();
-                      }
-                }
+                hidden={navClosed || drawer === "right"}
+                collapse={layout.mobile ? undefined : dismissNav}
                 error={
                   action.error ||
                   (removed
@@ -1170,7 +1212,7 @@ export function Workbench({
                 )}
               </WorkbenchSidebar>
               {tabStrip}
-              <div className="center pane" hidden={routerHidden} inert={drawerOpen}>
+              <div className="center pane" hidden={routerHidden} inert={covered}>
                 <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
                   <Router
                     project={project}
@@ -1203,7 +1245,7 @@ export function Workbench({
                 dirty={dirty}
                 git={git}
                 hidden={shown !== "document"}
-                inert={drawerOpen}
+                inert={covered}
                 leave={leaveDocument}
                 close={requestClose}
                 browse={browseFiles}
@@ -1257,16 +1299,16 @@ export function Workbench({
                   </Suspense>
                 </PanelBoundary>
               )}
-              {drawerOpen && (
+              {drawer && (
                 <button
                   type="button"
                   className="drawer-backdrop"
-                  aria-label={t("Dismiss inspector")}
+                  aria-label={t(drawer === "left" ? "Collapse sidebar" : "Dismiss inspector")}
                   tabIndex={-1}
-                  onClick={dismissInspector}
+                  onClick={drawer === "left" ? dismissNav : dismissInspector}
                 />
               )}
-              {!layout.mobile && !layout.navClosed && !drawerOpen && (
+              {!layout.mobile && !navClosed && !drawer && (
                 <Sash
                   side="left"
                   label={t("Resize sidebar")}
@@ -1280,7 +1322,7 @@ export function Workbench({
                   stop={layout.stopResize}
                 />
               )}
-              {!layout.mobile && !layout.drawer && !inspectorClosed && (
+              {kind === "wide" && !inspectorClosed && (
                 <Sash
                   side="right"
                   label={t("Resize inspector")}

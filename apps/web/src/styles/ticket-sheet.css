@@ -113,7 +113,5 @@
     padding-inline: max(0px, calc((100% - var(--ev-chat-max)) / 2));
   }
   .board-detail[data-expanded="true"] .board-detail-title h2 { @apply text-xl; }
-  @media (max-width: 880px) {
-    .ticket-placement { display: none; }
-  }
+  :root[data-layout="mobile"] .ticket-placement { display: none; }
 }

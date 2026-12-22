@@ -1,6 +1,7 @@
-export const MOBILE_MAX = 880;
-export const DRAWER_MAX = 1200;
+const NARROW_MAX = 880;
+const DRAWER_MAX = 1200;
 const CENTER_MIN = 440;
+const SPLIT_PANE_MIN = 360;
 export const NAV_DEFAULT = 280;
 export const NAV_MIN = 200;
 export const NAV_MAX = 480;
@@ -10,6 +11,14 @@ export const INSPECTOR_MIN = 300;
 export const INSPECTOR_MAX = 800;
 const INSPECTOR_COLLAPSE_THRESHOLD = INSPECTOR_MIN - (NAV_MIN - NAV_COLLAPSE_THRESHOLD);
 const SASH_DEAD_ZONE_PX = 4;
+
+export type LayoutKind = "wide" | "drawer" | "compact" | "mobile";
+
+export function layoutKind(viewportWidth: number, coarsePointer: boolean): LayoutKind {
+  if (viewportWidth > DRAWER_MAX) return "wide";
+  if (viewportWidth > NARROW_MAX) return "drawer";
+  return coarsePointer ? "mobile" : "compact";
+}
 
 export function collapsesOnDrag(side: "left" | "right", width: number): boolean {
   return width < (side === "left" ? NAV_COLLAPSE_THRESHOLD : INSPECTOR_COLLAPSE_THRESHOLD);
@@ -51,7 +60,7 @@ export function resolveEffectivePanelWidths({
 }) {
   const budget = Math.max(0, viewportWidth - CENTER_MIN);
   const navMax = Math.min(maxNavWidth(viewportWidth), budget);
-  let nav = navCollapsed || viewportWidth <= MOBILE_MAX ? 0 : clampWidth(navWidth, NAV_MIN, navMax);
+  let nav = navCollapsed || viewportWidth <= NARROW_MAX ? 0 : clampWidth(navWidth, NAV_MIN, navMax);
   const inspectorDocked = !inspectorCollapsed && viewportWidth > DRAWER_MAX;
   let inspector = inspectorDocked ? clampWidth(inspectorWidth, INSPECTOR_MIN, INSPECTOR_MAX) : 0;
 
@@ -77,5 +86,5 @@ export function splitFits({
   nav: number;
   inspector: number;
 }): boolean {
-  return viewportWidth - nav - inspector >= CENTER_MIN * 2;
+  return viewportWidth - nav - inspector >= SPLIT_PANE_MIN * 2;
 }

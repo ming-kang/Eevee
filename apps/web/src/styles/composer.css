@@ -117,7 +117,9 @@
     .composer-row { @apply gap-0.5 p-1.5; }
     .composer-tools, .composer-actions { @apply gap-0.5; }
   }
-  @media (max-width: 880px), (max-height: 620px) {
+  :root[data-layout="mobile"] .composer { @apply pb-2; }
+  :root[data-layout="mobile"] .composer-box .composer-row textarea { @apply min-h-8; }
+  @media (max-height: 620px) {
     .composer { @apply pb-2; }
     .composer-box .composer-row textarea { @apply min-h-8; }
   }

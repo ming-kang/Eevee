@@ -2,6 +2,7 @@ import type { EeveeWorkerRef } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
 import type { RouterFocus } from "./eevee-links.ts";
+import type { LayoutKind } from "./layout.ts";
 
 type Surface = "sidebar" | "center" | "inspector";
 export type CenterView = "router" | "document" | "ticket";
@@ -35,7 +36,6 @@ export const UNPOINTED = {
 } satisfies Partial<Place>;
 
 export type MobileView = "conversation" | "board" | "document" | "projects";
-export type LayoutKind = "wide" | "drawer" | "mobile";
 
 export const dockedTicket = ({ center, selection }: Place) =>
   center === "ticket" ? undefined : selection;
@@ -64,5 +64,6 @@ export function screenOf(place: Place, layout: LayoutKind): string {
         ? document
         : "router";
   if (layout === "wide") return JSON.stringify([shown, docked]);
+  if (layout === "compact" && place.surface === "sidebar") return JSON.stringify([shown, "files"]);
   return JSON.stringify([shown, place.surface === "inspector" ? (docked ?? "board") : null]);
 }

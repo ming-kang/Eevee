@@ -57,7 +57,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Questions show what each option means before you choose, and link to their Ticket.
 - If projects fail to load, retry from the welcome screen instead of reloading the page.
 - First-time setup walks you through connecting a model, choosing a directory and starting, and resumes where you left off. New projects take their name from the directory.
-- Project files are on the left, the Router and open documents are tabs in the middle, and the Board is on the right. Open a Ticket as a tab for more room, or show the Router beside a document or Ticket on a wide screen. The Router tab shows when it is working, has replied or is waiting for an answer.
+- Project files are on the left, the Router and open documents are tabs in the middle, and the Board is on the right. Open a Ticket as a tab for more room, or show the Router beside a document or Ticket. A narrow or zoomed-in desktop window keeps this layout, with files and the Board in drawers. The Router tab shows when it is working, has replied or is waiting for an answer.
 - Switch projects from the top of the sidebar. The menu lists what needs you first: pending questions and failed or blocked Tickets. A dot marks running work. Each project reopens with the documents and tab you left. On phones, a bottom bar switches between the conversation, Board, documents and projects.
 - A Ticket opens on one page with Overview, Workers and reports, and Timeline tabs. Open it as a tab to read a Worker beside it.
 - Router replies prompted by a Worker name the Ticket they came from.

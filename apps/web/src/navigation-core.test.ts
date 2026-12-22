@@ -3,8 +3,9 @@ import test from "node:test";
 import { TicketId, WorkerId } from "@eevee/protocol";
 import { projectSlug } from "./address.ts";
 import { createOverlayStack } from "./escape-stack.ts";
+import type { LayoutKind } from "./layout.ts";
 import { createNavigation } from "./navigation-core.ts";
-import { type LayoutKind, mobileView, type Place, START, screenOf } from "./place.ts";
+import { mobileView, type Place, START, screenOf } from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const a = projectSlug(projectA);
@@ -334,19 +335,21 @@ test("a slower navigation is abandoned once a newer one happens, but in-place ch
 
 test("a step is worth taking only when the screen of that layout changes", () => {
   const same = (x: Place, y: Place) =>
-    (["wide", "drawer", "mobile"] satisfies LayoutKind[]).filter(
+    (["wide", "drawer", "compact", "mobile"] satisfies LayoutKind[]).filter(
       (layout) => screenOf(x, layout) === screenOf(y, layout),
     );
   const beside = { ...board, ...ticket(1) };
   assert.deepEqual(same(beside, { ...beside, surface: "center" }), ["wide"]);
   assert.deepEqual(same(START, { ...START, surface: "sidebar" }), ["wide", "drawer"]);
-  assert.deepEqual(same(START, { ...START, ...ticket(1) }), ["drawer", "mobile"]);
+  assert.deepEqual(same({ ...START, surface: "sidebar" }, board), ["wide"]);
+  assert.deepEqual(same(START, { ...START, ...ticket(1) }), ["drawer", "compact", "mobile"]);
   assert.deepEqual(same(beside, { ...beside, center: "ticket", surface: "center" }), ["mobile"]);
   assert.deepEqual(same(beside, { ...board, ...ticket(2) }), []);
   const file: Place = { ...START, center: "document", file: { path: "a.md" } };
   assert.deepEqual(same(file, { ...file, file: { path: "a.md", start: 3 } }), [
     "wide",
     "drawer",
+    "compact",
     "mobile",
   ]);
   assert.deepEqual(same(file, { ...file, file: { path: "b.md" } }), []);

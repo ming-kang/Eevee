@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import {
   clampWidth,
   collapsesOnDrag,
-  DRAWER_MAX,
   INSPECTOR_DEFAULT,
   INSPECTOR_MAX,
   INSPECTOR_MIN,
-  MOBILE_MAX,
+  layoutKind,
   NAV_DEFAULT,
   NAV_MAX,
   NAV_MIN,
@@ -35,8 +34,14 @@ const parseNav = (value: string | null) => parseStoredWidth(value, NAV_DEFAULT, 
 const parseInspector = (value: string | null) =>
   parseStoredWidth(value, INSPECTOR_DEFAULT, INSPECTOR_MIN, INSPECTOR_MAX);
 
+function readScreen() {
+  const viewportWidth = window.innerWidth;
+  const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+  return { viewportWidth, kind: layoutKind(viewportWidth, coarsePointer) };
+}
+
 export function useWorkbenchLayout() {
-  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [{ viewportWidth, kind }, setScreen] = useState(readScreen);
   const [navWidth, setNavWidth] = usePreference("eevee:nav-width", parseNav, widthString);
   const [inspectorWidth, setInspectorWidth] = usePreference(
     "eevee:inspector-width",
@@ -59,10 +64,9 @@ export function useWorkbenchLayout() {
     collapsedString,
   );
   const [drag, setDrag] = useState<{ side: "left" | "right"; width: number }>();
-  const mobile = viewportWidth <= MOBILE_MAX;
-  const drawer = !mobile && viewportWidth <= DRAWER_MAX;
+  const mobile = kind === "mobile";
+  const wide = kind === "wide";
   const navClosed = !mobile && navCollapsed;
-  const wide = !mobile && !drawer;
   const inspectorClosed = wide && inspectorCollapsed;
   const widths = resolveEffectivePanelWidths({
     viewportWidth,
@@ -78,13 +82,25 @@ export function useWorkbenchLayout() {
   const split = splitWanted && splitNow;
 
   useEffect(() => {
-    const resize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    const pointer = window.matchMedia("(pointer: coarse)");
+    const measure = () => setScreen(readScreen());
+    window.addEventListener("resize", measure);
+    pointer.addEventListener("change", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      pointer.removeEventListener("change", measure);
+    };
   }, []);
 
+  useLayoutEffect(() => {
+    const { dataset } = document.documentElement;
+    dataset.layout = kind;
+    return () => {
+      delete dataset.layout;
+    };
+  }, [kind]);
+
   const stopResize = useCallback(() => setDrag(undefined), []);
-  const toggleNav = useCallback(() => setNavCollapsed((closed) => !closed), [setNavCollapsed]);
 
   const openInspector = useCallback(() => {
     if (wide) setInspectorCollapsed(false);
@@ -95,6 +111,7 @@ export function useWorkbenchLayout() {
   }, [wide, setInspectorCollapsed]);
 
   const openNav = useCallback(() => setNavCollapsed(false), [setNavCollapsed]);
+  const closeNav = useCallback(() => setNavCollapsed(true), [setNavCollapsed]);
 
   const toggleSplit = useCallback(() => {
     if (!split && !splitNow) setInspectorCollapsed(true);
@@ -111,9 +128,11 @@ export function useWorkbenchLayout() {
 
   return {
     ...widths,
+    kind,
     mobile,
-    drawer,
-    drawerWidth: inspectorWidth,
+    boardOverlays: kind === "drawer" || kind === "compact",
+    navDrawerWidth: navWidth,
+    boardDrawerWidth: inspectorWidth,
     resizing: Boolean(drag),
     navClosed,
     inspectorClosed,
@@ -121,7 +140,7 @@ export function useWorkbenchLayout() {
     canSplit: splitAlone,
     toggleSplit,
     openNav,
-    toggleNav,
+    closeNav,
     openInspector,
     closeInspector,
     stopResize,

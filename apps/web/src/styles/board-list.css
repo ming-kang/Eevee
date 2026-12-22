@@ -63,7 +63,7 @@
   .ticket-row .ticket-pin[data-pinned] { @apply text-accent; }
   .ticket-row:hover .ticket-pin, .ticket-pin:focus-visible { @apply pointer-events-auto opacity-100; }
   .ticket-row:has(.ticket-pin):hover .ticket-age, .ticket-row:has(.ticket-pin:focus-visible) .ticket-age { @apply invisible; }
-  @media (hover: none), (max-width: 880px) {
+  @media (hover: none) {
     .ticket-row .ticket-pin { @apply pointer-events-auto opacity-100; }
     .ticket-row:has(.ticket-pin) .ticket-age { @apply pr-7; }
     .ticket-row:has(.ticket-pin) .ticket-age > svg { @apply hidden; }
