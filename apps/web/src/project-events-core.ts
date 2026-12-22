@@ -484,6 +484,7 @@ export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticke
     title: partial ? detail.title : summary.title,
     specVersion: Math.max(summary.specVersion, detail.specVersion),
     status: summary.status,
+    aside: summary.aside,
     acceptance,
     profile: partial ? detail.profile : summary.profile,
     todos: partial ? detail.todos : summary.todos,

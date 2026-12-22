@@ -27,6 +27,7 @@ import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { type Passage, passageAt, type Spot, usePassageSpots } from "./passage-spots.ts";
 import type { Annotation, QuoteAnchor } from "./quote.ts";
+import { replyReads } from "./reply-reads.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { useRouterAsks } from "./router-asks.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
@@ -57,7 +58,7 @@ function useFileThreads(
   visit: number | undefined,
   active: boolean,
 ) {
-  const { view, seen, markSeen } = useRouterConversation();
+  const { view } = useRouterConversation();
   const { asks, ask, retry, discard } = useRouterAsks(projectId, view);
   const load = useCallback(
     (signal: AbortSignal) => api.listFileThreads(projectId, { path, workspace }, signal),
@@ -72,7 +73,15 @@ function useFileThreads(
         : [],
     [active, data, view, asks, path, workspace],
   );
-  return { threads, ask, retry, discard, seen, markSeen };
+  const markSeen = useCallback(
+    (entryId: number) => {
+      const entry = view?.entries.find(({ id }) => id === entryId);
+      const at = entry?.model?.findLast(({ role }) => role === "assistant")?.timestamp;
+      if (typeof at === "number") replyReads.mark(projectId, at);
+    },
+    [projectId, view],
+  );
+  return { threads, ask, retry, discard, markSeen };
 }
 
 function cardStyle(spot: Spot, below: boolean, { clientWidth, clientHeight }: HTMLElement) {

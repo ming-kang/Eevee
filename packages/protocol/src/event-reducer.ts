@@ -56,6 +56,7 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
     specVersion: ticket.specVersion,
     title: ticket.title,
     status: ticket.status,
+    ...(ticket.aside && { aside: ticket.aside }),
     ...(ticket.acceptance && { acceptance: ticket.acceptance }),
     ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
     ...(workerProgress === undefined ? {} : { workerProgress }),

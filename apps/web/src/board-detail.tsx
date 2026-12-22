@@ -53,6 +53,7 @@ import {
   type DeliveryActions,
   useDelivery,
 } from "./ticket-acceptance.tsx";
+import { setTicketAside } from "./ticket-aside.ts";
 import { TicketFold } from "./ticket-fold.tsx";
 import { TicketMentions } from "./ticket-mentions.tsx";
 import { ReportActions, TicketResultDetails } from "./ticket-results.tsx";
@@ -62,6 +63,7 @@ import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers } from "./ticket-workers.tsx";
 import { showError, showToast } from "./toast.tsx";
 import { ConfirmDialog, CopyButton, ErrorLine } from "./ui.tsx";
+import { useOpenedFinish } from "./use-finished-reads.ts";
 import { TicketSession } from "./worker-site.tsx";
 import {
   canContinueTicket,
@@ -288,6 +290,7 @@ function TicketTabs({
 }
 
 function TicketAttention({
+  projectId,
   ticket,
   workers,
   open,
@@ -295,6 +298,7 @@ function TicketAttention({
   openSettings,
   resume,
 }: {
+  projectId: ProjectId;
   ticket: Ticket;
   workers: TicketWorker[];
   open: (panel: TicketPanel) => void;
@@ -305,7 +309,7 @@ function TicketAttention({
   const { t } = useI18n();
   return (
     <section className="ticket-attention" data-status={ticket.status}>
-      <h3>{t("Needs attention")}</h3>
+      <h3>{t(ticket.aside ? "Set aside" : "Needs attention")}</h3>
       {workers.map((worker) => {
         const { failure } = worker;
         const hint = failure && failureLabels(failure.reason, failure.detail)[1];
@@ -345,6 +349,13 @@ function TicketAttention({
           </button>
         ))}
         {resume}
+        <button
+          type="button"
+          className="button"
+          onClick={() => void setTicketAside(projectId, ticket.id, !ticket.aside)}
+        >
+          {t(ticket.aside ? "Put back" : "Set aside")}
+        </button>
       </div>
     </section>
   );
@@ -391,6 +402,7 @@ function TicketOverview({
     <>
       {attention.length ? (
         <TicketAttention
+          projectId={projectId}
           ticket={ticket}
           workers={attention}
           open={open}
@@ -518,6 +530,9 @@ export function BoardDetail(props: BoardDetailProps) {
     navigate({ ...root, section: next === "overview" ? undefined : next, panel }, undefined, false);
   }
   const failed = summary.failedTasks;
+  const [failures, setFailures] = useState(failed);
+  if (failed > failures) setFailures(failed);
+  useOpenedFinish(projectId, summary, !inactive);
   useEffect(() => {
     if (!failed || inactive) return;
     const controller = new AbortController();
@@ -688,6 +703,22 @@ export function BoardDetail(props: BoardDetailProps) {
                 </button>
               ))}
             </div>
+          )}
+          {tabbed && failures > 0 && tab !== "timeline" && (
+            <button
+              type="button"
+              className="ticket-failures"
+              onClick={() => {
+                setFailures(0);
+                selectTab("timeline");
+              }}
+            >
+              <span>{t("{count} background tasks failed", { count: failures })}</span>
+              <span>
+                {t("Open timeline")}
+                <ChevronRight />
+              </span>
+            </button>
           )}
           {tabbed && <TicketTabs id={id} current={tab} select={selectTab} />}
           <div

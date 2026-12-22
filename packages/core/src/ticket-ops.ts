@@ -53,6 +53,7 @@ import {
   recordTicketRevision,
   requireTicketInTx,
   retireTicket,
+  setTicketAside,
   type TicketRevisionEvent,
   workerInTx,
 } from "./ticket-store.ts";
@@ -302,6 +303,19 @@ export async function markTicketSeen(
       ticket.failedTasks = 0;
       await recordTicketActivity(tx, ticket.id, { type: "ticket.seen", data: {} });
     }
+    return toTicket(ticket);
+  }, context);
+}
+
+export async function updateTicketAside(
+  host: TicketHost,
+  ticketId: TicketId,
+  aside: boolean,
+  context: Context,
+): Promise<Ticket> {
+  return host.commit(async (tx) => {
+    const ticket = await requireTicketInTx(tx, ticketId);
+    await setTicketAside(tx, ticket, aside);
     return toTicket(ticket);
   }, context);
 }

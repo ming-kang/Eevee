@@ -74,6 +74,7 @@ function compactTicket(row: TicketSummary): TicketSummary {
     id,
     specVersion,
     status,
+    ...(row.aside && { aside: row.aside }),
     activeTasks,
     failedTasks,
     createdAt,

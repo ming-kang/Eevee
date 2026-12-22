@@ -15,6 +15,8 @@ import {
   boardListContent,
   boardTicketGroups,
   outcomeHttpUrl,
+  questionSubject,
+  routerQuestions,
   ticketTodoProgress,
 } from "./board-list-core.ts";
 import { localTicketMatches } from "./ticket-search-core.ts";
@@ -110,6 +112,7 @@ test("board groups lead with what needs the user and keep every ticket once", ()
     attention: ids(15, 8, 7, 3, 2),
     active: ids(6, 5, 4),
     drafts: ids(1),
+    aside: [],
     recent: ids(14, 13, 12, 11, 10),
     earlier: ids(9),
   });
@@ -121,9 +124,38 @@ test("groups without tickets stay empty", () => {
     attention: [],
     active: ids(1),
     drafts: [],
+    aside: [],
     recent: [],
     earlier: [],
   });
+});
+
+test("a stuck ticket set aside leaves what needs the user until it asks something", () => {
+  const tickets = [
+    { ...ticket(1, "later", "failed", 10), aside: true as const },
+    { ...ticket(2, "asks", "blocked", 20), aside: true as const },
+    ticket(3, "now", "blocked", 5),
+  ];
+  const groups = groupIds(tickets, [question(1, TicketId.from(2), "Which key?")], unordered);
+  assert.deepEqual(groups.attention, ids(2, 3));
+  assert.deepEqual(groups.aside, ids(1));
+  const offered = (item: Ticket) => boardListContent(item, []).actions;
+  assert.deepEqual(offered(ticket(3, "now", "blocked")), [{ kind: "aside", aside: true }]);
+  assert.deepEqual(offered({ ...ticket(1, "later", "failed"), aside: true }), [
+    { kind: "aside", aside: false },
+  ]);
+});
+
+test("the Router's own questions are listed apart from those of a ticket", () => {
+  const { ticketId: _, ...general } = question(1, TicketId.from(1), "Which **region**?", 5);
+  const newer = { ...general, id: QuestionId.from(2), createdAt: 9 };
+  const answered = { ...general, id: QuestionId.from(3), status: "answered" as const };
+  const asked = routerQuestions([general, newer, answered, question(4, TicketId.from(1), "Mine?")]);
+  assert.deepEqual(
+    asked.map(({ id }) => id),
+    [newer.id, general.id],
+  );
+  assert.equal(questionSubject(general), "Which region?");
 });
 
 test("pins and manual order apply inside a group and never outrank a question", () => {
@@ -340,7 +372,7 @@ test("a failed run is not presented as a report or an outcome link", () => {
   };
   const content = boardListContent(failed, []);
   assert.deepEqual(content.message, { kind: "stuck", failure: { reason: "Browser crashed" } });
-  assert.deepEqual(content.actions, []);
+  assert.deepEqual(content.actions, [{ kind: "aside", aside: true }]);
 });
 
 test("a blocked ticket shows its Worker's reason, never the requirements", () => {

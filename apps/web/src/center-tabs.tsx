@@ -4,7 +4,7 @@ import { memo, type ReactNode, useCallback } from "react";
 import { type DocumentTab, documentTabId } from "./document-tabs.ts";
 import { useI18n } from "./i18n.tsx";
 import type { CenterView } from "./place.ts";
-import { useRouterConversation, useUnreadReply } from "./router-conversation.tsx";
+import { useRouterConversation } from "./router-conversation.tsx";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
 
 export type TicketTab = {
@@ -16,19 +16,18 @@ export type TicketTab = {
 
 function RouterTab({
   selected,
-  visible,
+  unread,
   pendingQuestions,
   open,
 }: {
   selected: boolean;
-  visible: boolean;
+  unread: boolean;
   pendingQuestions: number;
   open: () => void;
 }) {
   const { t } = useI18n();
   const { live } = parseConversationView(useRouterConversation().view);
   const phase = useStableLivePhase(live);
-  const unread = useUnreadReply(visible);
   const presence = live.busy && live.retryAt === undefined ? t(phase) : undefined;
   const waiting = pendingQuestions
     ? t("{count} pending questions", { count: pendingQuestions })
@@ -134,6 +133,7 @@ export const CenterTabs = memo(function CenterTabs({
   dirty,
   ticket,
   pendingQuestions,
+  unreadReply,
   openRouter,
   browse,
   openDocument,
@@ -151,6 +151,7 @@ export const CenterTabs = memo(function CenterTabs({
   dirty: ReadonlySet<string>;
   ticket?: TicketTab;
   pendingQuestions: number;
+  unreadReply: boolean;
   openRouter?: () => void;
   browse?: () => void;
   openDocument: (tab: DocumentTab) => void;
@@ -168,7 +169,7 @@ export const CenterTabs = memo(function CenterTabs({
         {openRouter && (
           <RouterTab
             selected={shown === "router"}
-            visible={shown === "router" || split}
+            unread={unreadReply}
             pendingQuestions={pendingQuestions}
             open={openRouter}
           />

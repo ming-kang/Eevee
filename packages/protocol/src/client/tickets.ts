@@ -5,6 +5,7 @@ import { SearchTicketsResponseSchema, TicketEventsResponseSchema } from "../sche
 import type { SearchTicketsQuery } from "../schemas/queries.ts";
 import {
   DeleteTicketResponseSchema,
+  type SetTicketAsideRequest,
   type StopTicketRequest,
   TicketAcceptancesResponseSchema,
   TicketMentionsResponseSchema,
@@ -58,6 +59,12 @@ export function createTicketsClient(transport: HttpTransport) {
       ),
     markTicketSeen: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
       transport.post(`${path(projectId, ticketId)}/seen`, TicketResponseSchema, undefined, signal),
+    setTicketAside: (
+      projectId: ProjectId,
+      ticketId: TicketId,
+      input: SetTicketAsideRequest,
+      signal?: AbortSignal,
+    ) => transport.post(`${path(projectId, ticketId)}/aside`, TicketResponseSchema, input, signal),
     listTicketAcceptances: (
       projectId: ProjectId,
       ticketId: TicketId,

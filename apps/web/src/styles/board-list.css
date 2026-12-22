@@ -35,6 +35,7 @@
   .ticket-preview .ticket-status { @apply mr-1; }
   .ticket-side { @apply ml-auto flex min-h-5 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-subtle; }
   .ticket-row [data-status="done"]:is(.ticket-status, .ticket-toggle) { color: var(--ev-positive); }
+  .ticket-failed-tasks { color: var(--ev-danger); }
   .ticket-todo-count { @apply inline-flex shrink-0 items-center gap-1.5 tabular-nums; }
   .ticket-todo-count progress { @apply h-1 w-9 appearance-none overflow-hidden rounded-full border-0 bg-fill; }
   .ticket-todo-count progress::-webkit-progress-bar { background: var(--ev-fill); }
@@ -45,6 +46,7 @@
     @apply inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-accent transition-colors;
     background: var(--ev-accent-soft);
   }
+  .board-list-action[data-quiet] { @apply bg-transparent text-muted; @variant hover { @apply bg-fill text-ink; } }
   .board-list-action > svg { @apply size-3.5; }
   .board-list-action:hover, .board-list-action[data-primary] {
     @apply bg-accent;
@@ -68,6 +70,6 @@
     .ticket-row:has(.ticket-pin) .ticket-age { @apply pr-7; }
     .ticket-row:has(.ticket-pin) .ticket-age > svg { @apply hidden; }
     .ticket-row:has(.ticket-pin):hover .ticket-age { @apply visible; }
-    .board-list-action { @apply min-h-7 px-2; }
+    .board-list-action { @apply px-2; }
   }
 }

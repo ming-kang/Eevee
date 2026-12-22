@@ -85,6 +85,8 @@
   }
   .transcript-frame[data-mode="chat"] .date-divider::before,
   .transcript-frame[data-mode="chat"] .date-divider::after { display: none; }
+  .unread-divider { @apply my-1 flex items-center gap-3 text-xs font-medium text-accent select-none; }
+  .unread-divider::before, .unread-divider::after { content: ""; @apply h-px flex-1; background: currentColor; opacity: 0.35; }
   .floating-date-pill {
     @apply pointer-events-none absolute inset-x-0 top-2 z-10 grid place-items-center select-none;
   }

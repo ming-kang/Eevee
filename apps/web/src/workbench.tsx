@@ -78,6 +78,7 @@ import {
   type MobileView,
   mobileView,
   type Place,
+  routerPlace,
   screenOf,
   UNPOINTED,
 } from "./place.ts";
@@ -102,6 +103,7 @@ import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { showError, showToast } from "./toast.tsx";
 import { rowOnScreen } from "./transcript-position.ts";
+import { useReplyReads, useReplyWatch } from "./use-reply-watch.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 import { MobileNav } from "./workbench-mobile-nav.tsx";
 import { WorkbenchSidebar } from "./workbench-sidebar.tsx";
@@ -119,11 +121,6 @@ export type Overlay = "palette" | "quick-open" | "shortcuts";
 
 const { update, back: goBack, pending } = navigation;
 const latest = () => navigation.current.place;
-const routerPlace = ({ center }: Place): Partial<Place> => ({
-  center: "router",
-  surface: "center",
-  ...(center === "ticket" && { selection: undefined }),
-});
 const documentPlace = ({ center }: Place, file?: FileSpot): Partial<Place> => ({
   center: "document",
   surface: "center",
@@ -271,9 +268,15 @@ export function Workbench({
   const inspectorClosed = layout.boardOverlays ? drawer !== "right" : layout.inspectorClosed;
   const routerHidden = shown !== "router" && !split;
   const routerSeen = !routerHidden && !covered && (!layout.mobile || surface === "center");
+  const reads = useReplyReads();
   const otherProjects = useMemo(
-    () => otherProjectsAttention(activity, projects, project.id),
-    [activity, projects, project.id],
+    () => otherProjectsAttention(activity, projects, project.id, reads),
+    [activity, projects, project.id, reads],
+  );
+  const { unread: unreadReply, missedSince } = useReplyWatch(
+    project.id,
+    activity[project.id],
+    routerSeen,
   );
   const openFiles = useMemo(() => {
     const list: WorkspaceFile[] = [];
@@ -1129,6 +1132,7 @@ export function Workbench({
       dirty={dirty}
       ticket={layout.mobile ? undefined : ticketTab}
       pendingQuestions={state?.counts.pendingQuestions ?? 0}
+      unreadReply={unreadReply}
       openRouter={layout.mobile ? undefined : showRouter}
       browse={layout.mobile ? browseFiles : undefined}
       openDocument={showDocument}
@@ -1243,6 +1247,7 @@ export function Workbench({
                     openModels={settings}
                     connectionError={error}
                     readiness={attention?.router}
+                    missedSince={missedSince}
                   />
                 </PanelBoundary>
               </div>
@@ -1350,6 +1355,7 @@ export function Workbench({
                 view={mobileView(place)}
                 open={openMobileView}
                 pendingQuestions={state?.counts.pendingQuestions ?? 0}
+                unread={unreadReply}
                 routerRunning={state?.router.activity === "running"}
                 runningTickets={activeWork?.count ?? 0}
                 otherProjects={otherProjects}

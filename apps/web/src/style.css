@@ -521,6 +521,7 @@
   }
   .mobile-nav-mark[data-tone="question"] { background: var(--ev-warning); }
   .mobile-nav-mark[data-tone="stuck"] { background: var(--ev-danger); }
+  .mobile-nav-mark[data-tone="reply"] { background: var(--ev-accent); }
   .mobile-nav-mark:not(:empty) { @apply top-1 h-4 w-auto min-w-4 px-1; background: var(--ev-warning-fg); color: var(--ev-canvas); }
   .workbench { @apply relative flex h-[calc(100dvh-var(--ev-mobile-nav-h))]; }
   .workbench > :is(.sidebar, .inspector) { @apply border-x-0; }

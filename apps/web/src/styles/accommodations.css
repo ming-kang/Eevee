@@ -61,6 +61,6 @@
     min-height: 2.5rem;
   }
   .ticket-tabs > button, .ticket-workers > li > button { min-height: 2.75rem; }
-  .transcript-action, .thoughts-toggle, .worked-toggle, .tool-heading { min-height: 2.25rem; }
+  .transcript-action, .thoughts-toggle, .worked-toggle, .tool-heading, .board-list-action { min-height: 2.5rem; }
   .fence-toolbar > .transcript-action { padding-inline: 0.625rem; }
 }

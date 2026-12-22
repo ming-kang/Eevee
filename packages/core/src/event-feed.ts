@@ -43,7 +43,7 @@ import {
 } from "./project-history.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import { TicketResultsDoc } from "./ticket-results.ts";
-import { readRouterSummary, routerSummary } from "./views.ts";
+import { readRouterSummary, routerSummary, textSnippet } from "./views.ts";
 
 export type ProjectEventListener = {
   readonly change?: (change: ProjectChange, state: ProjectState) => void;
@@ -55,8 +55,8 @@ type FeedOptions = {
   readonly onAssistantEntry?: (entry: EntryRecord) => void;
 };
 
-function visibleReplyTimestamp(entry: EntryRecord): number | undefined {
-  let at: number | undefined;
+function visibleReply(entry: EntryRecord): { at: number; text: string } | undefined {
+  let reply: { at: number; text: string } | undefined;
   for (const message of entry.model ?? []) {
     if (
       message.role !== "assistant" ||
@@ -66,10 +66,12 @@ function visibleReplyTimestamp(entry: EntryRecord): number | undefined {
     ) {
       continue;
     }
-    if (!extractContentText(message.content).trim()) continue;
-    at = Math.max(at ?? 0, typeof message.timestamp === "number" ? message.timestamp : Date.now());
+    const text = extractContentText(message.content);
+    if (!text.trim()) continue;
+    const at = typeof message.timestamp === "number" ? message.timestamp : Date.now();
+    reply = { at: Math.max(reply?.at ?? 0, at), text: textSnippet(text) };
   }
-  return at;
+  return reply;
 }
 
 export class ProjectEventFeed {
@@ -79,7 +81,7 @@ export class ProjectEventFeed {
   readonly #options: FeedOptions;
   #state: ProjectState;
   #window: ReturnType<typeof boardWindow>;
-  #pendingReplyAt = 0;
+  #pendingReply = { at: 0, text: "" };
 
   private constructor(
     harness: Harness,
@@ -92,10 +94,12 @@ export class ProjectEventFeed {
     this.#options = options;
     const context = options.context ?? BACKGROUND_CONTEXT;
     this.#replyPass = durablePass(async () => {
-      const at = this.#pendingReplyAt;
+      const { at, text } = this.#pendingReply;
       await harness.commit(async (tx) => {
         const index = await tx.doc(ProjectIndexDoc);
-        index.lastRouterReplyAt = Math.max(at, index.lastRouterReplyAt ?? 0);
+        if (at < (index.lastRouterReplyAt ?? 0)) return;
+        index.lastRouterReplyAt = at;
+        index.lastRouterReply = text;
       }, context);
     }, options);
     this.#observation = harness.observeCommits({
@@ -161,7 +165,7 @@ export class ProjectEventFeed {
       routerTasks: false,
     };
     const counts = { ...this.#state.counts };
-    let { activity, runFailure, model, lastReplyAt } = router;
+    let { activity, runFailure, model, lastReplyAt, lastReply } = router;
     for (const change of publication.changes) {
       if (
         change.type === "entry" &&
@@ -169,10 +173,11 @@ export class ProjectEventFeed {
         AssistantEntry.is(change.value)
       ) {
         this.#options.onAssistantEntry?.(change.value);
-        const at = visibleReplyTimestamp(change.value);
-        if (at !== undefined) {
-          lastReplyAt = Math.max(at, (lastReplyAt ?? 0) + 1);
-          this.#pendingReplyAt = lastReplyAt;
+        const visible = visibleReply(change.value);
+        if (visible) {
+          lastReplyAt = Math.max(visible.at, (lastReplyAt ?? 0) + 1);
+          lastReply = visible.text;
+          this.#pendingReply = { at: lastReplyAt, text: lastReply };
           this.#replyPass.request();
         }
       }
@@ -221,6 +226,7 @@ export class ProjectEventFeed {
       ...(model && { model }),
       ...(runFailure && { runFailure }),
       ...(lastReplyAt !== undefined && { lastReplyAt }),
+      ...(lastReply !== undefined && { lastReply }),
     };
     if (!deepEqualJson(router, next)) patch.router = next;
     if (!deepEqualJson(counts, this.#state.counts)) patch.counts = counts;

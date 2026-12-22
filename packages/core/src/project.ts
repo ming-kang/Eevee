@@ -91,7 +91,13 @@ import {
   type TaskOwner,
 } from "./task-ops.ts";
 import { listTicketMentions } from "./ticket-mentions.ts";
-import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
+import {
+  deleteTicket,
+  listTickets,
+  markTicketSeen,
+  readTicket,
+  updateTicketAside,
+} from "./ticket-ops.ts";
 import { listTicketAcceptances, listTicketResults, readTicketResult } from "./ticket-results.ts";
 import { searchTickets } from "./ticket-search.ts";
 import { workerTicketId } from "./ticket-store.ts";
@@ -185,6 +191,7 @@ type ProjectTicketsHandle = {
   stop(ticketId: TicketId, input: StopTicketRequest, context?: Context): Promise<Ticket>;
   delete(ticketId: TicketId, context?: Context, input?: DeleteRequest): Promise<TicketId>;
   markSeen(ticketId: TicketId, context?: Context): Promise<Ticket>;
+  setAside(ticketId: TicketId, aside: boolean, context?: Context): Promise<Ticket>;
   events(
     ticketId: TicketId,
     options?: { readonly before?: number; readonly limit?: number },
@@ -349,6 +356,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       deleteTicket(harness, ticketId, context, input),
     markSeen: (ticketId, context = BACKGROUND_CONTEXT) =>
       markTicketSeen(harness, ticketId, context),
+    setAside: (ticketId, aside, context = BACKGROUND_CONTEXT) =>
+      updateTicketAside(harness, ticketId, aside, context),
     events: (ticketId, options = {}, context = BACKGROUND_CONTEXT) =>
       readTicketEvents(harness, ticketId, options, context),
     entries: async (ticketId, workerId, query, limit, cursor, context = BACKGROUND_CONTEXT) =>

@@ -17,6 +17,9 @@
   }
   .ticket-question-answer { @apply inline-flex shrink-0 items-center gap-0.5 font-medium text-accent; }
   .ticket-question-answer > svg { @apply size-3.5; }
+  .ticket-failures { @apply mx-5 mb-4 flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm; background: var(--ev-danger-soft); color: var(--ev-danger); }
+  .ticket-failures > span:last-child { @apply inline-flex shrink-0 items-center gap-0.5 font-medium; }
+  .ticket-failures svg { @apply size-3.5; }
   .ticket-tabs { @apply sticky top-0 z-[2] mb-4 flex gap-4 border-b border-line bg-canvas px-5; }
   .ticket-tabs > button {
     @apply relative min-w-0 truncate py-2 text-[0.8125rem] font-medium text-muted transition-colors can-hover-or-open:text-ink;

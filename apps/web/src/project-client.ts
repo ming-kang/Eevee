@@ -4,7 +4,9 @@ import { clearBoardOrder } from "./board-order.ts";
 import { openTabsKey } from "./document-tabs.ts";
 import { clearProjectTreeExpansion } from "./file-tree.ts";
 import { clearProjectQuestions } from "./question-draft.ts";
+import { replyReads } from "./reply-reads.ts";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
+import { clearFinishedReads } from "./ticket-reads.ts";
 import { clearProjectPositions } from "./transcript-position.ts";
 import { clearProjectDrafts } from "./use-draft.ts";
 import { clearProjectWorkedFolds } from "./worked-folds.ts";
@@ -35,5 +37,7 @@ export function cleanupProjectClientState(id: ProjectId) {
   clearProjectTreeExpansion(id);
   clearProjectWorkedFolds(id);
   clearBoardOrder(id);
+  clearFinishedReads(id);
+  replyReads.forget(id);
   removeStorage(openTabsKey(id));
 }

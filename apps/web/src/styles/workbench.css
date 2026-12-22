@@ -182,6 +182,7 @@
   .badge { @apply ml-auto text-xs font-normal text-subtle tabular-nums; }
   .attention-dot { @apply size-1.5 shrink-0 rounded-full; background: var(--ev-warning); }
   .attention-dot[data-tone="stuck"] { background: var(--ev-danger); }
+  .attention-dot[data-tone="reply"] { background: var(--ev-accent); }
   .row > .attention-dot { @apply -ml-0.5 self-start mt-1.5; }
   .empty { @apply px-2 py-6 text-center text-sm text-subtle; }
   .tooltip {

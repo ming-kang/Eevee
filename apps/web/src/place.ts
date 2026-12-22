@@ -35,6 +35,12 @@ export const UNPOINTED = {
   folder: undefined,
 } satisfies Partial<Place>;
 
+export const routerPlace = ({ center }: Place): Partial<Place> => ({
+  center: "router",
+  surface: "center",
+  ...(center === "ticket" && { selection: undefined }),
+});
+
 export type MobileView = "conversation" | "board" | "document" | "projects";
 
 export const dockedTicket = ({ center, selection }: Place) =>

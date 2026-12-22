@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { MobileView } from "./place.ts";
 import type { OtherProjectsAttention } from "./project-activity.ts";
-import { useUnreadReply } from "./router-conversation.tsx";
 
 const views = [
   ["conversation", "Conversation", MessageSquare],
@@ -15,6 +14,7 @@ const views = [
 export function MobileNav({
   view,
   open,
+  unread,
   pendingQuestions,
   routerRunning,
   runningTickets,
@@ -22,13 +22,13 @@ export function MobileNav({
 }: {
   view: MobileView;
   open: (view: MobileView) => void;
+  unread: boolean;
   pendingQuestions: number;
   routerRunning: boolean;
   runningTickets: number;
   otherProjects?: OtherProjectsAttention;
 }) {
   const { t } = useI18n();
-  const unread = useUnreadReply(view === "conversation");
   const waiting = (label: string, tone: OtherProjectsAttention["tone"], count?: number) => (
     <>
       <span className="mobile-nav-mark" data-tone={tone} aria-hidden="true">

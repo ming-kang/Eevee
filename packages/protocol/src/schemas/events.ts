@@ -218,6 +218,7 @@ export const TicketSummarySchema = obj({
   id: TicketId.schema,
   title: str({ minLength: 1 }),
   status: TicketStatusSchema,
+  aside: opt(lit(true)),
   profile: opt(str({ minLength: 1 })),
   workerProgress: opt(arr(TicketWorkerProgressSchema)),
   preview: opt(str()),

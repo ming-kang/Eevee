@@ -41,6 +41,7 @@ import { type Problem, toActionProblem } from "./error-messages.ts";
 import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { type ComposerContext, MessageComposer } from "./message-composer.tsx";
+import { NotificationOffer } from "./notification-offer.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import type { QuestionLoadState } from "./project-events.tsx";
@@ -153,6 +154,17 @@ const RouterComposer = memo(function RouterComposer({
   );
 });
 
+function TurnAnnouncement({ busy, failed }: { busy: boolean; failed: boolean }) {
+  const { t } = useI18n();
+  const [turn, setTurn] = useState({ busy, finished: false });
+  if (turn.busy !== busy) setTurn({ busy, finished: turn.busy && !failed });
+  return (
+    <span className="sr-only" role="status">
+      {turn.finished && t("The Router replied")}
+    </span>
+  );
+}
+
 export const Router = memo(function Router({
   project,
   enabled = true,
@@ -174,6 +186,7 @@ export const Router = memo(function Router({
   readiness,
   openModels,
   connectionError,
+  missedSince,
 }: {
   project: ProjectSummary;
   enabled?: boolean;
@@ -195,6 +208,7 @@ export const Router = memo(function Router({
   readiness?: ReadinessNotice;
   openModels: ComposerContext["openModels"];
   connectionError?: Problem;
+  missedSince?: number;
 }) {
   const { t } = useI18n();
   const projectId = project.id;
@@ -384,6 +398,7 @@ export const Router = memo(function Router({
             empty={emptySurface}
             readEntries={readEntries}
             openSettings={openModels}
+            missedSince={missedSince}
           />
         </PanelBoundary>
       </QuestionVisibility>
@@ -407,6 +422,8 @@ export const Router = memo(function Router({
             </div>
           </nav>
         )}
+        <TurnAnnouncement busy={liveBusy} failed={!!parsed.live.runFailure} />
+        <NotificationOffer working={tickets.some(({ status }) => status === "running")} />
         <RouterTaskStrip key={projectId} projectId={projectId} focus={taskFocus} />
         <RouterComposer
           projectId={projectId}

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import type { ProjectState, TicketId } from "@eevee/protocol";
+import { deriveProjectActivitySummary } from "../src/views.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -193,4 +194,49 @@ test("search covers every Ticket's content, puts an exact id first and reports w
   const cut = await find("closed", 5);
   assert.equal(cut.ids.length, 5);
   assert.equal(cut.more, true);
+});
+
+test("a stuck Ticket set aside stops counting until its status changes", async (t) => {
+  const f = await openTestProject({ responses: workerReplies() });
+  t.after(() => f.close());
+  const p = f.project;
+  const stuckCount = async () => (await p.snapshot()).counts.stuckTickets;
+  const { id } = await startTicket(p, { title: "Blocked", prompt: "Block." });
+  await waitFor(() => isProjectQuiet(p), "the Worker settles");
+  assert.equal(await stuckCount(), 1);
+
+  assert.equal((await p.tickets.setAside(id, true)).aside, true);
+  await p.tickets.setAside(id, true);
+  const state = await p.snapshot();
+  assert.equal(state.counts.stuckTickets, 0);
+  assert.equal(state.tickets.find((ticket) => ticket.id === id)?.aside, true);
+
+  assert.equal((await p.tickets.setAside(id, false)).aside, undefined);
+  assert.equal(await stuckCount(), 1);
+
+  await p.tickets.setAside(id, true);
+  await routerSendTicket(p, id, { kind: "start", title: "Again" }, "Block.");
+  await waitFor(() => isProjectQuiet(p), "the next Worker settles");
+  assert.equal((await p.tickets.get(id)).aside, undefined);
+  assert.equal(await stuckCount(), 1);
+
+  const draft = await routerCreateTicket(p, { title: "Draft" });
+  assert.equal((await p.tickets.setAside(draft.id, true)).aside, undefined);
+  assert.equal(await stuckCount(), 1);
+});
+
+test("a project's activity quotes its newest pending question as plain text", async (t) => {
+  const f = await openTestProject({ responses: workerReplies() });
+  t.after(() => f.close());
+  const p = f.project;
+  const latest = async () => deriveProjectActivitySummary(await p.snapshot()).latestQuestion;
+  assert.equal(await latest(), undefined);
+  await p.questions.create({ items: [{ question: "First?" }] });
+  const { id } = await p.questions.create({
+    items: [{ question: `**Ship** it?\n${"x".repeat(300)}` }],
+  });
+  const quoted = await latest();
+  assert.equal(quoted?.id, id);
+  assert.match(quoted?.text ?? "", /^Ship it\? x+…$/);
+  assert.equal(quoted?.text.length, 160);
 });

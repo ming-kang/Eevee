@@ -8,6 +8,8 @@ import { PlaceLink } from "./place-link.tsx";
 import type { ProjectActivity } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { getProjectIcon } from "./project-client.ts";
+import { hasUnreadReply } from "./reply-reads.ts";
+import { useReplyReads } from "./use-reply-watch.ts";
 
 const memory: { top: number; focus?: ProjectId } = { top: 0 };
 
@@ -16,18 +18,23 @@ export function ProjectBadges({ summary }: { summary: ProjectActivity[string] | 
   const running = summary?.runningTicketCount ?? 0;
   const pending = summary?.pendingQuestionCount ?? 0;
   const stuck = summary?.stuckTicketCount ?? 0;
+  const unread = hasUnreadReply(summary, useReplyReads());
   const notes: string[] = [];
   if (pending) notes.push(t("{count} pending questions", { count: pending }));
   if (stuck) notes.push(t("{count} tickets failed or blocked", { count: stuck }));
+  if (unread) notes.push(t("New reply"));
   if (running) notes.push(t("{count} tickets running", { count: running }));
   if (!notes.length) return null;
   return (
     <span className="project-badges" title={notes.join("\n")}>
-      {running > 0 && <span className="project-running ev-dot" aria-hidden="true" />}
-      {pending + stuck > 0 && (
+      {pending + stuck > 0 ? (
         <span className={pending ? "project-pending" : "project-stuck"} aria-hidden="true">
           {pending + stuck}
         </span>
+      ) : unread ? (
+        <span className="unread-dot" aria-hidden="true" />
+      ) : (
+        <span className="project-running ev-dot" aria-hidden="true" />
       )}
       <span className="sr-only">{notes.join(" · ")}</span>
     </span>

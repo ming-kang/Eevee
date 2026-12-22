@@ -26,6 +26,8 @@ import {
   boardListActionSelection,
   boardListContent,
   boardTicketGroups,
+  questionSubject,
+  routerQuestions,
   ticketTodoProgress,
 } from "./board-list-core.ts";
 import {
@@ -45,9 +47,12 @@ import { PlaceLink } from "./place-link.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
 import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
+import { setTicketAside } from "./ticket-aside.ts";
+import { isUnseenFinish } from "./ticket-reads.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import { appendMatches, localTicketMatches } from "./ticket-search-core.ts";
 import { ErrorLine } from "./ui.tsx";
+import { useFinishedReads } from "./use-finished-reads.ts";
 
 function messageText(message: BoardListMessage, t: Translate): string | undefined {
   if (message.kind === "stuck" && message.failure) return failureSummary(message.failure, t);
@@ -79,6 +84,8 @@ export function BoardList({
 }) {
   const { t } = useI18n();
   const [earlierOpen, setEarlierOpen] = useViewState("board:earlier", false);
+  const [asideOpen, setAsideOpen] = useViewState("board:aside", false);
+  const finishedReads = useFinishedReads(projectId);
   const [query, setQuery] = useViewState("board:query", "");
   const reader = useReadingMemory<HTMLElement>("board");
   const searchInput = useRef<HTMLInputElement>(null);
@@ -91,7 +98,8 @@ export function BoardList({
     saveBoardOrder(projectId, next);
   }
 
-  const { attention, active, drafts, recent, earlier, zones } = useMemo(
+  const asked = useMemo(() => routerQuestions(questions), [questions]);
+  const { attention, active, drafts, aside, recent, earlier, zones } = useMemo(
     () => boardTicketGroups(tickets, questions, boardOrder),
     [tickets, questions, boardOrder],
   );
@@ -111,10 +119,10 @@ export function BoardList({
   const hasMoreTickets = Boolean(ticketsHistory?.hasMore);
   const earlierCount = Math.max(
     earlier.length,
-    total - attention.length - active.length - drafts.length - recent.length,
+    total - attention.length - active.length - drafts.length - aside.length - recent.length,
   );
 
-  if (!tickets.length && !hasMoreTickets) {
+  if (!tickets.length && !hasMoreTickets && !asked.length) {
     return (
       <section className="inspector-empty scroll" aria-label={t("Board")}>
         <KanbanSquare aria-hidden="true" />
@@ -153,12 +161,17 @@ export function BoardList({
     if (item.kind === "services") return t("Manage services");
     if (item.kind === "delivery") return t("View delivery");
     if (item.kind === "link") return t("Open link");
+    if (item.kind === "aside") return t(item.aside ? "Set aside" : "Put back");
     return t("Answer");
   }
 
   function runAction(ticketId: TicketId, item: BoardListAction) {
     if (item.kind === "question") {
       openQuestion(item.id);
+      return;
+    }
+    if (item.kind === "aside") {
+      void setTicketAside(projectId, ticketId, item.aside);
       return;
     }
     const next = boardListActionSelection(ticketId, item);
@@ -189,6 +202,7 @@ export function BoardList({
           }
         : undefined;
     const summaryId = `${rowId}-${ticket.id}`;
+    const unseen = isUnseenFinish(ticket, finishedReads);
     return (
       <article
         className="ticket-row"
@@ -264,6 +278,12 @@ export function BoardList({
           <span className="ticket-title">{ticket.title}</span>
         </PlaceLink>
         <span className="ticket-age">
+          {unseen && (
+            <>
+              <span className="unread-dot" aria-hidden="true" />
+              <span className="sr-only">{t("Not opened yet")}</span>
+            </>
+          )}
           {pinned && <Pin aria-hidden="true" />}
           <RelativeTime at={ticket.updatedAt} />
         </span>
@@ -282,7 +302,7 @@ export function BoardList({
             </span>
             {text}
           </span>
-          {(showTodos || moreWorkers > 0 || actions.length > 0) && (
+          {(showTodos || moreWorkers > 0 || ticket.failedTasks > 0 || actions.length > 0) && (
             <div className="ticket-side">
               {showTodos && (
                 <span className="ticket-todo-count" title={t("To-dos")}>
@@ -291,6 +311,11 @@ export function BoardList({
                 </span>
               )}
               {moreWorkers > 0 && <span>{t("{count} more Workers", { count: moreWorkers })}</span>}
+              {ticket.failedTasks > 0 && (
+                <span className="ticket-failed-tasks">
+                  {t("{count} background tasks failed", { count: ticket.failedTasks })}
+                </span>
+              )}
               {actions.length > 0 && (
                 <span className="board-list-item-actions">
                   {actions.map((item) => {
@@ -322,6 +347,7 @@ export function BoardList({
                         type="button"
                         className="board-list-action"
                         data-primary={item.kind === "question" || undefined}
+                        data-quiet={item.kind === "aside" || undefined}
                         onClick={() => runAction(ticket.id, item)}
                       >
                         {label}
@@ -365,6 +391,41 @@ export function BoardList({
         </h2>
         {group.map((ticket) => ticketCard(ticket, impliedStatus))}
       </section>
+    );
+  }
+
+  function questionCard(question: RouterQuestion) {
+    const subject = questionSubject(question);
+    return (
+      <article className="ticket-row" key={question.id}>
+        <TicketStateIcon status="draft" waitingForUser />
+        <button
+          type="button"
+          className="ticket-open"
+          title={subject}
+          onClick={() => openQuestion(question.id)}
+        >
+          <span className="ticket-title">{subject}</span>
+        </button>
+        <span className="ticket-age">
+          <RelativeTime at={question.createdAt} />
+        </span>
+        <div className="ticket-summary">
+          <span className="ticket-preview">{t("The Router is waiting for your answer")}</span>
+          <div className="ticket-side">
+            <span className="board-list-item-actions">
+              <button
+                type="button"
+                className="board-list-action"
+                data-primary
+                onClick={() => openQuestion(question.id)}
+              >
+                {t("Answer")}
+              </button>
+            </span>
+          </div>
+        </div>
+      </article>
     );
   }
 
@@ -444,9 +505,33 @@ export function BoardList({
           </section>
         ) : (
           <>
-            {ticketGroup(t("Needs attention"), attention)}
+            {asked.length + attention.length > 0 && (
+              <section className="board-list-section" aria-label={t("Needs attention")}>
+                <h2 className="board-list-heading">
+                  {t("Needs attention")}
+                  <span className="board-group-count">{asked.length + attention.length}</span>
+                </h2>
+                {asked.map(questionCard)}
+                {attention.map((ticket) => ticketCard(ticket))}
+              </section>
+            )}
             {ticketGroup(t("In progress"), active)}
             {ticketGroup(t("Not started"), drafts, "draft")}
+            {aside.length > 0 && (
+              <section className="board-list-section" aria-label={t("Set aside")}>
+                <button
+                  type="button"
+                  className="board-group"
+                  aria-expanded={asideOpen}
+                  onClick={() => setAsideOpen(!asideOpen)}
+                >
+                  {t("Set aside")}
+                  <span className="board-group-count">{aside.length}</span>
+                  <ChevronDown />
+                </button>
+                {asideOpen && aside.map((ticket) => ticketCard(ticket))}
+              </section>
+            )}
             {ticketGroup(t("Recently finished"), recent, "done")}
             {(earlier.length > 0 || hasMoreTickets) && (
               <section

@@ -16,6 +16,7 @@ import { ProjectAvatar } from "./project-avatar.tsx";
 import { getProjectIcon } from "./project-client.ts";
 import { ProjectBadges } from "./project-list.tsx";
 import { nextSelectIndex } from "./select-core.ts";
+import { useReplyReads } from "./use-reply-watch.ts";
 
 export function ProjectSwitcher({
   project,
@@ -40,7 +41,8 @@ export function ProjectSwitcher({
     "trigger",
     260,
   );
-  const listed = useMemo(() => byAttention(projects, activity), [projects, activity]);
+  const reads = useReplyReads();
+  const listed = useMemo(() => byAttention(projects, activity, reads), [projects, activity, reads]);
   useLayoutEffect(() => {
     if (open) popover.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
   }, [open, popover]);

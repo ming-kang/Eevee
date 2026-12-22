@@ -215,6 +215,7 @@ export const TicketSchema = obj({
   specVersion: int({ minimum: 1 }),
   profile: opt(str({ minLength: 1 })),
   status: TicketStatusSchema,
+  aside: opt(lit(true)),
   acceptance: opt(TicketAcceptanceSchema),
   closedThrough: opt(int({ minimum: 1 })),
   workers: arr(TicketWorkerSchema),
@@ -232,6 +233,10 @@ export function isClosedTicket(ticket: Pick<Ticket, "status">) {
 
 export function isStuckTicket(ticket: Pick<Ticket, "status">) {
   return ticket.status === "failed" || ticket.status === "blocked";
+}
+
+export function isWaitingTicket(ticket: Pick<Ticket, "status" | "aside">) {
+  return isStuckTicket(ticket) && !ticket.aside;
 }
 
 export function stuckWorkers(ticket: Ticket): TicketWorker[] {
@@ -275,6 +280,9 @@ export const StopTicketRequestSchema = union([
   obj({ ...stopFields, workerId: WorkerId.schema }),
 ]);
 export type StopTicketRequest = Static<typeof StopTicketRequestSchema>;
+
+export const SetTicketAsideRequestSchema = obj({ aside: bool() });
+export type SetTicketAsideRequest = Static<typeof SetTicketAsideRequestSchema>;
 
 export const UpdateTicketRequestSchema = union([
   TicketEditSchema,

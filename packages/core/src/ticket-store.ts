@@ -8,6 +8,7 @@ import {
 import {
   isClosedTicket,
   isStuckTicket,
+  isWaitingTicket,
   TicketId,
   type TicketStatus,
   WorkerId,
@@ -95,10 +96,18 @@ export async function setTicketStatus(
     remove(closed ? closedIds : openIds, id);
     (closes ? closedIds : openIds).push(id);
   }
-  const stuck = isStuckTicket(ticket);
-  if (stuck !== isStuckTicket({ status: next }))
-    (await tx.doc(TicketIndexDoc)).stuckCount += stuck ? -1 : 1;
+  const waiting = isWaitingTicket(ticket);
+  if (waiting !== isStuckTicket({ status: next }))
+    (await tx.doc(TicketIndexDoc)).stuckCount += waiting ? -1 : 1;
+  delete ticket.aside;
   ticket.status = next;
+}
+
+export async function setTicketAside(tx: Tx, ticket: StoredTicket, aside: boolean): Promise<void> {
+  if (!isStuckTicket(ticket) || Boolean(ticket.aside) === aside) return;
+  (await tx.doc(TicketIndexDoc)).stuckCount += aside ? -1 : 1;
+  if (aside) ticket.aside = true;
+  else delete ticket.aside;
 }
 
 export async function trackTicketTasks(
@@ -115,7 +124,7 @@ export async function trackTicketTasks(
 export async function retireTicket(tx: Tx, ticket: StoredTicket): Promise<void> {
   const index = await tx.doc(TicketIndexDoc);
   remove(isClosedTicket(ticket) ? index.closedIds : index.openIds, ticket.id);
-  if (isStuckTicket(ticket)) index.stuckCount--;
+  if (isWaitingTicket(ticket)) index.stuckCount--;
   for (const worker of ticket.workers) {
     await tx.retireDoc(WorkerBindingDoc, worker.id);
   }

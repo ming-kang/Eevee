@@ -58,7 +58,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - If projects fail to load, retry from the welcome screen instead of reloading the page.
 - First-time setup walks you through connecting a model, choosing a directory and starting, and resumes where you left off. New projects take their name from the directory.
 - Project files are on the left, the Router and open documents are tabs in the middle, and the Board is on the right. Open a Ticket as a tab for more room, or show the Router beside a document or Ticket. A narrow or zoomed-in desktop window keeps this layout, with files and the Board in drawers. The Router tab shows when it is working, has replied or is waiting for an answer.
-- Switch projects from the top of the sidebar. The menu lists what needs you first: pending questions and failed or blocked Tickets. A dot marks running work. Each project reopens with the documents and tab you left. On phones, a bottom bar switches between the conversation, Board, documents and projects.
+- Switch projects from the top of the sidebar. The menu lists what needs you first: pending questions and failed or blocked Tickets, then new replies. A dot marks a new reply or running work. Each project reopens with the documents and tab you left. On phones, a bottom bar switches between the conversation, Board, documents and projects.
 - A Ticket opens on one page with Overview, Workers and reports, and Timeline tabs. Open it as a tab to read a Worker beside it.
 - Router replies prompted by a Worker name the Ticket they came from.
 - The Board always shows every open Ticket and every Ticket with a pending question, however old, and says why failed and blocked ones are stuck.
@@ -93,6 +93,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Icon buttons explain themselves on keyboard focus as well as on hover, and every button shows when it is pressed. Unselected checkboxes, radio buttons and switches are easier to see.
 - On touch screens, buttons are at least 40 px, colors no longer stick after a tap, and the actions for selected text sit at the bottom, clear of the system menu.
 - Times read the same way everywhere, and pointing at one shows the full date. The Workers tab says when a running Worker started.
+- Come back to where you left off. Replies you haven’t seen are marked on the project and on the Router tab, also after a reload, and a **New messages** line shows where they start. Finished Tickets keep a dot until you open them.
+- System notifications name the project and quote the question or reply, and clicking one opens it. Eevee offers to turn them on once, when work first starts. If another project has a question or its Router fails while you are using Eevee, a notice in the page takes you there. The tab icon shows when a question is waiting.
+- Set aside a failed or blocked Ticket you can’t deal with now. It leaves **Needs attention** and the project counts, on every device, until you put it back or its status changes. API clients use `POST /projects/:projectId/tickets/:ticketId/aside`.
+- **Needs attention** also lists questions the Router asks outside any Ticket. Tickets say how many of their background tasks failed.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed

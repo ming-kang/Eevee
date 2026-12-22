@@ -52,6 +52,7 @@ export type ProjectIndexState = {
   nextTicketQueueSeq?: number;
   routerInputDate?: string;
   lastRouterReplyAt?: number;
+  lastRouterReply?: string;
 };
 
 export type TicketIndexState = {
@@ -69,6 +70,7 @@ export type StoredTicket = {
   body: string;
   todos: TicketTodo[];
   status: TicketStatus;
+  aside?: true;
   specVersion: number;
   profile?: string;
   workers: StoredWorker[];

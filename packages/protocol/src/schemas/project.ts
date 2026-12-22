@@ -18,6 +18,7 @@ import { ENV_VAR_NAME_PATTERN } from "../context-budget.ts";
 import {
   ModelChoiceSchema,
   ProjectId,
+  QuestionId,
   RouterActivitySchema,
   RunFailureSummarySchema,
   TicketId,
@@ -92,6 +93,7 @@ const RouterSummarySchema = obj({
   model: opt(ModelChoiceSchema),
   runFailure: opt(RunFailureSummarySchema),
   lastReplyAt: opt(num()),
+  lastReply: opt(str()),
 });
 export type RouterSummary = Static<typeof RouterSummarySchema>;
 
@@ -151,7 +153,9 @@ export const ProjectActivitySummarySchema = obj({
   runningTicketCount: int({ minimum: 0 }),
   stuckTicketCount: int({ minimum: 0 }),
   pendingQuestionCount: int({ minimum: 0 }),
+  latestQuestion: opt(obj({ id: QuestionId.schema, text: str() })),
   lastRouterReplyAt: opt(num()),
+  lastRouterReply: opt(str()),
 });
 export type ProjectActivitySummary = Static<typeof ProjectActivitySummarySchema>;
 

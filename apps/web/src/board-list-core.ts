@@ -1,6 +1,7 @@
 import {
   isClosedTicket,
   isStuckTicket,
+  isWaitingTicket,
   plainText,
   type QuestionId,
   type RouterQuestion,
@@ -19,7 +20,8 @@ export type BoardListAction =
   | { readonly kind: "question"; readonly id: QuestionId }
   | { readonly kind: "services" }
   | { readonly kind: "delivery"; readonly revision: number; readonly item?: number }
-  | { readonly kind: "link"; readonly href: string };
+  | { readonly kind: "link"; readonly href: string }
+  | { readonly kind: "aside"; readonly aside: boolean };
 
 export type BoardListMessage =
   | { readonly kind: "question"; readonly text: string }
@@ -40,14 +42,15 @@ type BoardListContent = {
   readonly actions: readonly BoardListAction[];
 };
 
-type BoardStanding = "question" | "failed" | "blocked" | "active" | "draft" | "closed";
+type BoardStanding = "question" | "failed" | "blocked" | "active" | "draft" | "aside" | "closed";
 
 const ACTIVE_STANDINGS: ReadonlySet<Ticket["status"]> = new Set(["running", "stopping", "review"]);
 
 function boardStanding(ticket: Ticket, waiting: ReadonlySet<TicketId | undefined>): BoardStanding {
   if (waiting.has(ticket.id)) return "question";
   if (isClosedTicket(ticket)) return "closed";
-  if (ticket.status === "failed" || ticket.status === "blocked") return ticket.status;
+  if (ticket.status === "failed" || ticket.status === "blocked")
+    return isWaitingTicket(ticket) ? ticket.status : "aside";
   return ACTIVE_STANDINGS.has(ticket.status) ? "active" : "draft";
 }
 
@@ -77,6 +80,7 @@ export function boardTicketGroups(
     attention: [...placed("question"), ...placed("failed"), ...placed("blocked")],
     active: placed("active"),
     drafts: placed("draft"),
+    aside: sortByRecency(standings.get("aside") ?? []),
     recent: closed.slice(0, limit),
     earlier: closed.slice(limit),
     zones,
@@ -97,7 +101,13 @@ function pendingBoardQuestion(
     )[0];
 }
 
-function questionSubject(question: RouterQuestion): string {
+export function routerQuestions(questions: readonly RouterQuestion[]) {
+  return questions
+    .filter(({ status, ticketId }) => status === "pending" && !ticketId)
+    .sort((left, right) => right.createdAt - left.createdAt);
+}
+
+export function questionSubject(question: RouterQuestion): string {
   const subject = plainText(question.items[0]?.question ?? "") || "—";
   const characters = Array.from(subject);
   return characters.length <= QUESTION_SUBJECT_CHARACTERS
@@ -215,7 +225,7 @@ export function boardListContent(
     const { failure, reason, title } = ticket.stuck ?? {};
     return {
       message: { kind: "stuck", ...(failure ? { failure } : { text: reason ?? title }) },
-      actions,
+      actions: [...actions, { kind: "aside", aside: !ticket.aside }],
     };
   }
   if (actions.some((action) => action.kind === "services")) {

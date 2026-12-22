@@ -72,6 +72,7 @@ import {
   type SearchTicketsResponse,
   type SendMessageRequest,
   type SendRouterMessageResponse,
+  type SetTicketAsideRequest,
   type StopTicketRequest,
   splitAnnotations,
   type TaskResponse,
@@ -130,6 +131,11 @@ export type ProjectsHandle = {
   getState(projectId: ProjectId): Promise<ProjectState>;
   getHistory(projectId: ProjectId, cursor: ProjectHistoryCursor): Promise<ProjectHistoryPage>;
   markTicketSeen(projectId: ProjectId, ticketId: TicketId): Promise<TicketResponse>;
+  setTicketAside(
+    projectId: ProjectId,
+    ticketId: TicketId,
+    input: SetTicketAsideRequest,
+  ): Promise<TicketResponse>;
   listTicketEvents(
     projectId: ProjectId,
     ticketId: TicketId,
@@ -405,6 +411,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     markTicketSeen: (projectId, ticketId) =>
       inProject(deps, projectId, async (handle) => ({
         ticket: await handle.tickets.markSeen(ticketId),
+      })),
+
+    setTicketAside: (projectId, ticketId, { aside }) =>
+      inProject(deps, projectId, async (handle) => ({
+        ticket: await handle.tickets.setAside(ticketId, aside),
       })),
 
     listTicketEvents: (projectId, ticketId, query = {}) =>

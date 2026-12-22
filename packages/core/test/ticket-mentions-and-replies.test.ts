@@ -91,8 +91,10 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
       deriveProjectActivitySummary(await f.project.snapshot()).lastRouterReplyAt !== undefined,
     "visible reply updates lastRouterReplyAt",
   );
-  const firstReplyAt = deriveProjectActivitySummary(await f.project.snapshot()).lastRouterReplyAt;
+  const replied = deriveProjectActivitySummary(await f.project.snapshot());
+  const firstReplyAt = replied.lastRouterReplyAt;
   assert.ok(typeof firstReplyAt === "number" && firstReplyAt > 0);
+  assert.ok(replied.lastRouterReply);
 
   await f.project.router.send("Report back");
   await waitFor(async () => {

@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ProjectActivitySummary, ProjectId, type ReadinessIssue } from "@eevee/protocol";
-import { attentionBadge, attentionEvents, attentionTitle } from "./attention.ts";
-import { otherProjectsAttention } from "./project-activity.ts";
+import {
+  type ProjectActivitySummary,
+  ProjectId,
+  QuestionId,
+  type ReadinessIssue,
+} from "@eevee/protocol";
+import { attentionBadge, attentionChannel, attentionEvents, attentionTitle } from "./attention.ts";
+import { byAttention, otherProjectsAttention } from "./project-activity.ts";
 import { readinessAttention } from "./readiness-core.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
@@ -56,6 +61,35 @@ test("events fire on new questions, Router replies and failures, never for a fir
     { kind: "router-reply", projectId: projectD },
   ]);
   assert.deepEqual(attentionEvents(after, after), []);
+});
+
+test("events carry the question or the opening of the reply they announce", () => {
+  const question = { id: QuestionId.from(7), text: "Ship on Friday?" };
+  const before = { [projectA]: summary(projectA), [projectB]: summary(projectB) };
+  assert.deepEqual(
+    attentionEvents(before, {
+      [projectA]: { ...summary(projectA, 1), latestQuestion: question },
+      [projectB]: { ...summary(projectB), lastRouterReplyAt: 5, lastRouterReply: "All done." },
+    }),
+    [
+      { kind: "question", projectId: projectA, count: 1, question },
+      { kind: "router-reply", projectId: projectB, text: "All done." },
+    ],
+  );
+});
+
+test("a focused page only interrupts for another project that is stuck on the user", () => {
+  const question = { kind: "question", projectId: projectA, count: 1 } as const;
+  const reply = { kind: "router-reply", projectId: projectA } as const;
+  const here = { focused: true, activeId: projectA, notifications: true };
+  const elsewhere = { ...here, activeId: projectB };
+  assert.equal(attentionChannel(question, here), undefined);
+  assert.equal(attentionChannel(question, elsewhere), "toast");
+  assert.equal(attentionChannel(reply, elsewhere), undefined);
+  assert.equal(attentionChannel(reply, { ...here, focused: false }), "notification");
+  const quiet = { ...here, focused: false, notifications: false };
+  assert.equal(attentionChannel(question, quiet), undefined);
+  assert.equal(attentionChannel(question, { ...quiet, activeId: projectB }), "toast");
 });
 
 test("a drop in running work is not evidence of delivery", () => {
@@ -155,6 +189,7 @@ test("other projects report pending questions and stuck tickets apart, never the
       Object.fromEntries(summaries.map((item) => [item.projectId, item])),
       projects,
       projectA,
+      { [projectB]: 10, [projectC]: 10 },
     );
   const question = "Pending question in another project";
   const stuck = "Failed or blocked ticket in another project";
@@ -165,4 +200,26 @@ test("other projects report pending questions and stuck tickets apart, never the
     tone: "question",
     labels: [question, stuck],
   });
+  const replied = { ...summary(projectC), lastRouterReplyAt: 11 };
+  const reply = "New reply in another project";
+  assert.deepEqual(attention(replied), { tone: "reply", labels: [reply] });
+  assert.equal(attention({ ...replied, lastRouterReplyAt: 10 }), undefined);
+  assert.deepEqual(attention(replied, summary(projectB, 1)), {
+    tone: "question",
+    labels: [question, reply],
+  });
+});
+
+test("projects that need the user come first, then those with a new reply", () => {
+  const projects = [{ id: projectA }, { id: projectB }, { id: projectC }, { id: projectD }];
+  const activity = {
+    [projectA]: summary(projectA, 0, 2),
+    [projectB]: { ...summary(projectB), lastRouterReplyAt: 11 },
+    [projectC]: summary(projectC),
+    [projectD]: summary(projectD, 0, 0, 1),
+  };
+  assert.deepEqual(
+    byAttention(projects, activity, { [projectB]: 10 }).map(({ id }) => id),
+    [projectD, projectB, projectA, projectC],
+  );
 });

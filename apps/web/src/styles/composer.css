@@ -1,6 +1,9 @@
 @layer components {
   .router { container-type: inline-size; }
   .composer-dock { display: contents; }
+  .notification-offer { @apply mx-auto flex w-full max-w-(--ev-chat-max) shrink-0 items-center gap-2 px-[calc(var(--ev-gutter)+0.5rem)] text-[0.8125rem] text-muted; }
+  .notification-offer > svg { @apply size-3.5 shrink-0 text-subtle; }
+  .notification-offer > span { @apply min-w-0 flex-1; }
   .router-tasks { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 px-(--ev-gutter); }
   .router-tasks-bar { @apply flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-xl px-2 text-left text-[0.8125rem] text-subtle transition-colors can-hover-or-open:text-ink; }
   .router-tasks-bar { @variant can-hover-or-open { background: var(--ev-hover); } }
@@ -8,7 +11,7 @@
   .router-tasks-count { @apply shrink-0 font-medium; }
   .router-tasks-count[data-failed="true"] { color: var(--ev-danger); }
   .router-tasks .worker-tasks { @apply border-b-0 px-0; }
-  .composer-dock[data-has-messages="true"]:not(:has(.composer-queue,.question-reminders)) .composer::before {
+  .composer-dock[data-has-messages="true"]:not(:has(.composer-queue, .question-reminders, .notification-offer)) .composer::before {
     content: "";
     position: absolute;
     inset: -26px 0 auto;

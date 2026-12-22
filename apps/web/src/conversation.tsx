@@ -53,6 +53,7 @@ import {
   type QuoteAnchor,
   splitLeadingQuote,
 } from "./quote.ts";
+import { firstMissedKey } from "./reply-reads.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { createRowKeys } from "./row-keys.ts";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
@@ -511,13 +512,20 @@ function HistoryButton({
 
 const extractLeadingQuote = (text: string) => splitLeadingQuote(text).quote;
 
+function UnreadDivider() {
+  const { t } = useI18n();
+  return <div className="unread-divider">{t("New messages")}</div>;
+}
+
 const TranscriptRows = memo(function TranscriptRows({
   prefix,
   tail,
+  unreadKey,
   renderRow,
 }: {
   prefix: readonly TranscriptItem[];
   tail: readonly TranscriptItem[];
+  unreadKey?: string;
   renderRow: (item: TranscriptItem, grouped: boolean, groupedNext: boolean) => ReactNode;
 }) {
   const groupedBoundary = isGroupedMessage(prefix.at(-1), tail[0]);
@@ -530,6 +538,7 @@ const TranscriptRows = memo(function TranscriptRows({
     () =>
       prefix.map((item, i) => (
         <Fragment key={rowKey(item.key)}>
+          {unreadKey === item.key && <UnreadDivider />}
           {renderRow(
             item,
             isGroupedMessage(prefix[i - 1], item),
@@ -537,12 +546,13 @@ const TranscriptRows = memo(function TranscriptRows({
           )}
         </Fragment>
       )),
-    [prefix, renderRow, groupedBoundary, settledKey],
+    [prefix, renderRow, groupedBoundary, settledKey, unreadKey],
   );
   if (!tail.length) return prefixRows;
   return prefixRows.concat(
     tail.map((item, i) => (
       <Fragment key={rowKey(item.key)}>
+        {unreadKey === item.key && <UnreadDivider />}
         {renderRow(
           item,
           i === 0 ? groupedBoundary : isGroupedMessage(tail[i - 1], item),
@@ -578,6 +588,7 @@ export const Transcript = memo(function Transcript({
   markMessage,
   openQuoteAnchor,
   openSettings,
+  missedSince,
 }: {
   view?: ConversationViewPayload;
   projectId: ProjectId;
@@ -601,6 +612,7 @@ export const Transcript = memo(function Transcript({
   markMessage?: (entryId: number) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   openSettings?: (section: "providers" | "models", provider?: string) => void;
+  missedSince?: number;
 }) {
   const { t, locale } = useI18n();
   const conversationId = view?.conversation.id;
@@ -677,6 +689,10 @@ export const Transcript = memo(function Transcript({
   );
   const matchKey = match?.key;
   const visibleItems = useMemo(() => (tail.length ? [...prefix, ...tail] : prefix), [prefix, tail]);
+  const unreadKey = useMemo(
+    () => firstMissedKey(visibleItems, missedSince),
+    [visibleItems, missedSince],
+  );
   const rowKey =
     target && target.conversationId === conversationId
       ? focusRowKey(visibleItems, target.key)
@@ -950,7 +966,7 @@ export const Transcript = memo(function Transcript({
                 <span />
               </div>
             ))}
-          <TranscriptRows prefix={prefix} tail={tail} renderRow={renderRow} />
+          <TranscriptRows prefix={prefix} tail={tail} unreadKey={unreadKey} renderRow={renderRow} />
           {showTypingDots && live ? (
             <TypingDots live={live} />
           ) : (

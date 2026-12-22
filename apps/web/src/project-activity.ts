@@ -1,6 +1,7 @@
 import type { ProjectActivitySummary, ProjectId } from "@eevee/protocol";
 import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import type { LocaleKey } from "./i18n-core.ts";
+import { hasUnreadReply, type ReplyReads } from "./reply-reads.ts";
 
 export type ProjectActivity = Readonly<Record<string, ProjectActivitySummary>>;
 
@@ -19,7 +20,7 @@ export function updateProjectActivity(
 }
 
 export type OtherProjectsAttention = {
-  readonly tone: "question" | "stuck";
+  readonly tone: "question" | "stuck" | "reply";
   readonly labels: readonly LocaleKey[];
 };
 
@@ -27,15 +28,18 @@ export function otherProjectsAttention(
   activity: ProjectActivity,
   projects: readonly { id: ProjectId }[],
   activeId: ProjectId,
+  reads: ReplyReads,
 ): OtherProjectsAttention | undefined {
   const others = projects.flatMap(({ id }) => (id === activeId ? [] : (activity[id] ?? [])));
   const asked = others.some(({ pendingQuestionCount }) => pendingQuestionCount > 0);
   const stuck = others.some(({ stuckTicketCount }) => stuckTicketCount > 0);
-  if (!asked && !stuck) return undefined;
+  const replied = others.some((summary) => hasUnreadReply(summary, reads));
+  if (!asked && !stuck && !replied) return undefined;
   const labels: LocaleKey[] = [];
   if (asked) labels.push("Pending question in another project");
   if (stuck) labels.push("Failed or blocked ticket in another project");
-  return { tone: asked ? "question" : "stuck", labels };
+  if (replied) labels.push("New reply in another project");
+  return { tone: asked ? "question" : stuck ? "stuck" : "reply", labels };
 }
 
 export function needsAttention(summary: ProjectActivitySummary | undefined) {
@@ -45,9 +49,9 @@ export function needsAttention(summary: ProjectActivitySummary | undefined) {
 export function byAttention<T extends { readonly id: ProjectId }>(
   projects: readonly T[],
   activity: ProjectActivity,
+  reads: ReplyReads,
 ): T[] {
-  return [
-    ...projects.filter(({ id }) => needsAttention(activity[id])),
-    ...projects.filter(({ id }) => !needsAttention(activity[id])),
-  ];
+  const rank = ({ id }: T) =>
+    needsAttention(activity[id]) ? 0 : hasUnreadReply(activity[id], reads) ? 1 : 2;
+  return projects.toSorted((left, right) => rank(left) - rank(right));
 }

@@ -8,7 +8,11 @@ import { ChevronRight, Download, RefreshCw, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, invalidateModelCatalog, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
-import { notificationsEnabled, setNotificationsEnabled } from "./attention.ts";
+import {
+  notificationsEnabled,
+  requestNotifications,
+  setNotificationsEnabled,
+} from "./attention.ts";
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
 import { ProblemError } from "./error-messages.ts";
 import { checkFields } from "./form-errors.ts";
@@ -26,16 +30,10 @@ function NotificationsToggle() {
   const [enabled, setEnabled] = useState(() => notificationsEnabled());
   const [blocked, setBlocked] = useState(() => supported && Notification.permission === "denied");
   async function toggle(next: boolean) {
-    if (next && supported && Notification.permission !== "granted") {
-      const result = await Notification.requestPermission();
-      if (result !== "granted") {
-        setBlocked(result === "denied");
-        return;
-      }
-    }
-    setNotificationsEnabled(next);
-    setEnabled(next);
-    setBlocked(false);
+    const result = next ? await requestNotifications() : "off";
+    if (result === "off") setNotificationsEnabled(false);
+    setBlocked(result === "blocked");
+    setEnabled(result === "on");
   }
   return (
     <div className="settings-inline-row">

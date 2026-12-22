@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -22,11 +23,15 @@ import {
 } from "./api.ts";
 import { THEME_PRESET_LABELS } from "./appearance.tsx";
 import {
+  type AttentionEvent,
+  attentionBadge,
+  attentionChannel,
   attentionEvents,
   attentionTitle,
   notificationsEnabled,
   notifyAttention,
 } from "./attention.ts";
+import { useAttentionIcon } from "./attention-icon.ts";
 import type { BoardSelection } from "./board.ts";
 import { openTabsKey, parseOpenTabs, rememberedPlace } from "./document-tabs.ts";
 import { useStrayDropGuard } from "./file-drop.ts";
@@ -36,10 +41,11 @@ import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { navigation, useVisit } from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
-import { START } from "./place.ts";
+import { routerPlace, START } from "./place.ts";
 import { type ProjectActivity, updateProjectActivity } from "./project-activity.ts";
 import { cleanupProjectClientState, getProjectIcon, setProjectIcon } from "./project-client.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
+import { REPLY_READS_KEY, replyReads } from "./reply-reads.ts";
 import type { SettingsSection } from "./settings.tsx";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
@@ -126,36 +132,63 @@ export function App() {
     setComposerFocus(undefined);
     document.getElementById("routerMessage")?.focus();
   }, [composerFocus]);
+  useEffect(() => replyReads.adopt(activity), [activity]);
+  useEffect(() => {
+    const reload = ({ key }: StorageEvent) => {
+      if (key === REPLY_READS_KEY) replyReads.reload();
+    };
+    window.addEventListener("storage", reload);
+    return () => window.removeEventListener("storage", reload);
+  }, []);
+  useAttentionIcon(attentionBadge(activity) > 0);
+  const announce = useEffectEvent((event: AttentionEvent) => {
+    const { projectId } = event;
+    const channel = attentionChannel(event, {
+      focused: document.hasFocus(),
+      activeId: project?.id,
+      notifications: notificationsEnabled(),
+    });
+    if (!channel) return;
+    const title = projects.find(({ id }) => id === projectId)?.title ?? "Eevee";
+    const question = event.kind === "question" ? event.question : undefined;
+    const open = () => {
+      const here = projectSlug(projectId) === navigation.current.project;
+      navigation.go(
+        {
+          ...(here ? routerPlace(navigation.current.place) : START),
+          ...(question && { message: { kind: "question", id: question.id } }),
+        },
+        projectSlug(projectId),
+      );
+    };
+    if (channel === "toast") {
+      showToast(
+        event.kind === "question"
+          ? "“{message}” has a question for you"
+          : "The Router failed in “{message}”",
+        title,
+        { action: { label: "Open", run: open } },
+      );
+      return;
+    }
+    const body =
+      event.kind === "question"
+        ? event.count > 1 || !question
+          ? [t("{count} new questions", { count: event.count }), question?.text]
+              .filter(Boolean)
+              .join("\n")
+          : t("Question: {text}", { text: question.text })
+        : event.kind === "router-failed"
+          ? t("The Router hit an error and stopped.")
+          : (event.text ?? t("The Router replied"));
+    notifyAttention(title, body, `${event.kind}:${projectId}`, open);
+  });
   const previousActivity = useRef<ProjectActivity>({});
   useEffect(() => {
     const events = attentionEvents(previousActivity.current, activity);
     previousActivity.current = activity;
-    if (!events.length || !notificationsEnabled() || document.visibilityState !== "hidden") return;
-    for (const event of events) {
-      const projectName = projects.find(({ id }) => id === event.projectId)?.title ?? "Eevee";
-      if (event.kind === "question")
-        notifyAttention(
-          "Eevee",
-          t("{count} new questions in {project}", {
-            count: event.count,
-            project: projectName,
-          }),
-          `question:${event.projectId}`,
-        );
-      else if (event.kind === "router-failed")
-        notifyAttention(
-          "Eevee",
-          t("Router failed in {project}", { project: projectName }),
-          `router-failed:${event.projectId}`,
-        );
-      else
-        notifyAttention(
-          "Eevee",
-          t("Router replied in {project}", { project: projectName }),
-          `router-reply:${event.projectId}`,
-        );
-    }
-  }, [activity, projects, t]);
+    for (const event of events) announce(event);
+  }, [activity]);
   const [dialog, setDialog] = useState<AppDialog>();
   const [overlay, setOverlay] = useState<Overlay>();
   useEffect(() => {

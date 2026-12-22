@@ -7,16 +7,19 @@ import {
   type LiveState,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import type {
-  ModelChoice,
-  ProjectActivitySummary,
-  ProjectState,
-  RouterActivity,
-  RouterSummary,
-  RunFailureSummary,
-  Ticket,
-  TicketContent,
-  TicketWorker,
+import {
+  type ModelChoice,
+  type ProjectActivitySummary,
+  type ProjectState,
+  plainText,
+  QuestionId,
+  type RouterActivity,
+  type RouterQuestion,
+  type RouterSummary,
+  type RunFailureSummary,
+  type Ticket,
+  type TicketContent,
+  type TicketWorker,
 } from "@eevee/protocol";
 import {
   cloneTicketAcceptance,
@@ -26,6 +29,15 @@ import {
 } from "./docs.ts";
 
 export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
+
+const SNIPPET_CHARS = 160;
+
+export function textSnippet(markdown: string) {
+  const characters = Array.from(plainText(markdown).replace(/\s+/g, " ").trim());
+  return characters.length <= SNIPPET_CHARS
+    ? characters.join("")
+    : `${characters.slice(0, SNIPPET_CHARS - 1).join("")}…`;
+}
 
 export function ticketContent(
   stored: Readonly<StoredTicket>,
@@ -56,6 +68,7 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
     ...ticketContent(stored),
     ...(stored.profile === undefined ? {} : { profile: stored.profile }),
     status: stored.status,
+    ...(stored.aside && { aside: stored.aside }),
     workers: stored.workers.map(toWorker),
     activeTasks: stored.activeTasks,
     failedTasks: stored.failedTasks,
@@ -92,13 +105,14 @@ export async function readRouterSummary(
     reader.snapshot(AgentDoc, ROOT_CONVERSATION_ID, context),
     reader.snapshot(ProjectIndexDoc, context),
   ]);
-  return routerSummary(live, agentState, index?.lastRouterReplyAt);
+  return routerSummary(live, agentState, index?.lastRouterReplyAt, index?.lastRouterReply);
 }
 
 export function routerSummary(
   live: Readonly<LiveState> | undefined,
   agentState: Readonly<AgentState> | undefined,
   lastReplyAt?: number,
+  lastReply?: string,
 ): RouterSummary {
   const activity = deriveRouterActivity(live);
   const runFailure = activity === "failed" ? extractRunFailure(live) : undefined;
@@ -117,17 +131,30 @@ export function routerSummary(
     ...(model === undefined ? {} : { model }),
     ...(runFailure === undefined ? {} : { runFailure }),
     ...(lastReplyAt === undefined ? {} : { lastReplyAt }),
+    ...(lastReply === undefined ? {} : { lastReply }),
   };
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
   const { runningTickets, stuckTickets, pendingQuestions } = state.counts;
+  const { lastReply, lastReplyAt } = state.router;
+  const latest = state.questions
+    .filter(({ status }) => status === "pending")
+    .reduce<RouterQuestion | undefined>(
+      (newest, item) =>
+        newest && QuestionId.number(newest.id) > QuestionId.number(item.id) ? newest : item,
+      undefined,
+    );
   return {
     projectId: state.projectId,
     routerActivity: state.router.activity,
     runningTicketCount: runningTickets,
     stuckTicketCount: stuckTickets,
     pendingQuestionCount: pendingQuestions,
-    ...(state.router.lastReplyAt !== undefined && { lastRouterReplyAt: state.router.lastReplyAt }),
+    ...(latest && {
+      latestQuestion: { id: latest.id, text: textSnippet(latest.items[0]?.question ?? "") },
+    }),
+    ...(lastReplyAt !== undefined && { lastRouterReplyAt: lastReplyAt }),
+    ...(lastReply !== undefined && { lastRouterReply: lastReply }),
   };
 }

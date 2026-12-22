@@ -30,6 +30,7 @@ import {
   RefreshModelsRequestSchema,
   SendMessageRequestSchema,
   SetApiKeyRequestSchema,
+  SetTicketAsideRequestSchema,
   SmokeTestModelRequestSchema,
   StartLoginRequestSchema,
   StopTicketRequestSchema,
@@ -652,6 +653,11 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     }),
     route("POST", "/projects/:projectId/tickets/:ticketId/seen", async ({ res, params }) => {
       const result = await projects.markTicketSeen(params.projectId, params.ticketId);
+      sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
+    }),
+    route("POST", "/projects/:projectId/tickets/:ticketId/aside", async ({ req, res, params }) => {
+      const input = await readBody(req, SetTicketAsideRequestSchema, "SetTicketAsideRequest");
+      const result = await projects.setTicketAside(params.projectId, params.ticketId, input);
       sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
     route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
