@@ -72,6 +72,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Status labels, links, errors and code are easier to read in all four themes, light and dark. Code uses the theme’s own colors in files, diffs, messages and the editor, and stays readable on changed and selected lines.
 - When a background task ends, the Worker’s conversation shows the command, how it ended and a link to its output, instead of the text written for the model.
 - Documents use one toolbar for every file type and can expand over the conversation. Files that cannot be shown explain why and what to do next.
+- In the document editor, line numbers no longer cover the code when you scroll sideways, and the find panel fits a narrow pane.
+- Tab reaches every area that scrolls, such as code, tables and logs, so the arrow keys can scroll it, in Safari too. Screen readers say who wrote each message and can jump between messages by heading. On an iPhone, tapping a text field no longer zooms the page.
 - Unsaved document edits survive switching projects, and Eevee asks before discarding them.
 - Forms show each error beside its field. If no model is ready, the composer says so before you type.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.

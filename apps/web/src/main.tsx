@@ -2,11 +2,13 @@ import { createRoot } from "react-dom/client";
 import { App } from "./app.tsx";
 import { watchForUpdates } from "./app-update.ts";
 import { I18nProvider } from "./i18n.tsx";
+import { enableKeyboardScroll } from "./keyboard-scroll.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ToastHost } from "./toast.tsx";
 import "./style.css";
 
 watchForUpdates();
+enableKeyboardScroll();
 
 const root = document.getElementById("root");
 if (root !== null)

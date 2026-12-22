@@ -13,6 +13,7 @@ import {
   isGroupedMessage,
   isThoughtStep,
   isToolStep,
+  messageSpeaker,
   readableCount,
   reduceTranscript as reduce,
   latestRouterRetryKey as retryKey,
@@ -268,6 +269,15 @@ test("a reply to Worker reports names their tickets once, also while it streams 
   const before = reduce([e(1, [u0, reply]), report(2, ["t-1", "CSV"])]);
   const streaming = reduce([], live({ partialText: "Ready" }));
   assert.deepEqual(origins(silenceBackgroundCoordination(streaming, turnAfter(before))), [["t-1"]]);
+});
+
+test("a screen reader can tell your messages and the Router's replies apart", () => {
+  const speakers = (items: ReturnType<typeof reduce>) =>
+    items.map((item) =>
+      item.kind === "user" || item.kind === "assistant" ? messageSpeaker(item) : item.kind,
+    );
+  assert.deepEqual(speakers(reduce([e(1, [u("Ready?"), a("Ready.")])])), ["You", "Router"]);
+  assert.deepEqual(speakers(reduce([], live({ partialText: "Rea" }))), [undefined]);
 });
 
 test("silent coordination is not readable in chat, so the Router transcript needs earlier history", () => {

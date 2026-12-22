@@ -179,17 +179,17 @@ function formatLineBadge(start: number, end: number): string {
   return start === end ? `L${start}` : `L${start}–L${end}`;
 }
 
-function useCodeView(target?: SelectedLineRange) {
+function useLineReveal(target?: SelectedLineRange) {
   const virtualizer = useVirtualizer();
   const [view, setView] = useState<VirtualizedFile | VirtualizedFileDiff>();
   useEffect(() => {
     if (virtualizer && view && target) return revealPierreRange(virtualizer, view, target);
   }, [virtualizer, view, target]);
-  return useCallback((node: HTMLElement, instance: unknown, phase: PostRenderPhase) => {
-    if (phase !== "mount") return;
-    // Safari only lets the keyboard into a scroll container that has a tabindex.
-    node.closest(".pierre-diff-scroll")?.setAttribute("tabindex", "0");
-    if (instance instanceof VirtualizedFile || instance instanceof VirtualizedFileDiff)
+  return useCallback((_node: HTMLElement, instance: unknown, phase: PostRenderPhase) => {
+    if (
+      phase === "mount" &&
+      (instance instanceof VirtualizedFile || instance instanceof VirtualizedFileDiff)
+    )
       setView(instance);
   }, []);
 }
@@ -198,7 +198,7 @@ function FocusedFile({
   target,
   ...props
 }: ComponentProps<typeof PierreFile<undefined, undefined>> & { target?: SelectedLineRange }) {
-  const onPostRender = useCodeView(target);
+  const onPostRender = useLineReveal(target);
   return <PierreFile {...props} options={{ ...props.options, onPostRender }} />;
 }
 
@@ -206,7 +206,7 @@ function FocusedDiff({
   target,
   ...props
 }: ComponentProps<typeof FileDiff<undefined, undefined>> & { target?: SelectedLineRange }) {
-  const onPostRender = useCodeView(target);
+  const onPostRender = useLineReveal(target);
   return <FileDiff {...props} options={{ ...props.options, onPostRender }} />;
 }
 

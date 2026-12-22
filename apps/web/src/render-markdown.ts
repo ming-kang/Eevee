@@ -186,7 +186,7 @@ function createMarkdown(locale: Locale, selected?: ReadonlySet<Token>) {
   }
   const renderTable = renderer.table;
   renderer.table = function (table) {
-    return `<div class="markdown-table" tabindex="0">${renderTable.call(this, table)}</div>`;
+    return `<div class="markdown-table">${renderTable.call(this, table)}</div>`;
   };
   renderer.html = ({ text }) => escapeHtml(text);
   renderer.link = function ({ href, tokens }) {

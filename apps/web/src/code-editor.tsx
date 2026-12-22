@@ -54,7 +54,7 @@ const editorTheme = EditorView.theme({
   ".cm-content": { caretColor: "var(--ev-fg)", paddingBlock: "0.75rem" },
   ".cm-line": { paddingInline: "0.75rem" },
   ".cm-gutters": {
-    backgroundColor: "transparent",
+    backgroundColor: "var(--ev-bg)",
     color: "var(--ev-subtle)",
     borderRight: "none",
     paddingLeft: "0.5rem",
@@ -69,12 +69,42 @@ const editorTheme = EditorView.theme({
     color: "var(--ev-fg)",
     borderColor: "var(--ev-border)",
   },
-  ".cm-panel input, .cm-panel button": {
-    background: "var(--ev-bg)",
-    borderColor: "var(--ev-border)",
-    color: "var(--ev-fg)",
-    borderRadius: "4px",
+  ".cm-panel.cm-search, .cm-dialog": {
+    padding: "0.375rem 2.5rem 0.375rem 0.75rem",
+    fontSize: "0.75rem",
+    "& input, & button, & label": { margin: "0.1875rem 0.375rem 0.1875rem 0", fontSize: "inherit" },
+    "& label": {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "0.375rem",
+      height: "1.75rem",
+      verticalAlign: "middle",
+      fontWeight: "normal",
+    },
+    "& input[type=checkbox]": { margin: "0" },
+    "& .cm-textfield": { width: "8rem", height: "1.75rem", padding: "0 0.5rem" },
+    "& .cm-button": { height: "1.75rem", padding: "0 0.625rem" },
+    "& [name=close], & .cm-dialog-close": {
+      top: "0.375rem",
+      right: "0.5rem",
+      width: "1.75rem",
+      height: "1.75rem",
+      margin: "0.1875rem 0",
+      fontSize: "1rem",
+    },
   },
+  ".cm-textfield, .cm-button": {
+    background: "var(--ev-bg)",
+    border: "1px solid var(--ev-border-strong)",
+    color: "var(--ev-fg)",
+    borderRadius: "6px",
+  },
+  ".cm-button:hover": { background: "var(--ev-fill)" },
+  ".cm-placeholder": { color: "var(--ev-subtle)" },
+  "&.cm-focused .cm-matchingBracket, .cm-selectionMatch": {
+    backgroundColor: "var(--ev-selected)",
+  },
+  "&.cm-focused .cm-nonmatchingBracket": { backgroundColor: "var(--ev-danger-soft)" },
   ".cm-searchMatch": {
     backgroundColor: "var(--ev-accent-soft)",
     outline: "1px solid var(--ev-accent)",
@@ -100,7 +130,7 @@ const syntax = syntaxHighlighting(
   ]),
 );
 
-const chineseSearch = {
+const chinesePhrases = {
   Find: "查找",
   Replace: "替换",
   next: "下一个",
@@ -114,6 +144,12 @@ const chineseSearch = {
   close: "关闭",
   "Go to line": "跳转到行",
   go: "跳转",
+  "current match": "当前匹配项",
+  "on line": "位于行",
+  "replaced $ matches": "已替换 $ 处",
+  "replaced match on line $": "已替换第 $ 行的匹配项",
+  "Selection deleted": "已删除所选内容",
+  "Control character": "控制字符",
 };
 
 export default function CodeEditor({
@@ -165,7 +201,7 @@ export default function CodeEditor({
             ? EditorState.lineSeparator.of("\r\n")
             : [],
           EditorView.contentAttributes.of({ "aria-label": label }),
-          EditorState.phrases.of(locale === "zh-CN" ? chineseSearch : {}),
+          EditorState.phrases.of(locale === "zh-CN" ? chinesePhrases : {}),
           editable.current.of([
             EditorView.editable.of(!initialState.disabled),
             EditorState.readOnly.of(initialState.disabled),

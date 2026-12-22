@@ -59,6 +59,7 @@ import {
   formatMessageTime,
   isGroupedMessage,
   latestRouterRetryKey,
+  messageSpeaker,
   type Prose,
   readableCount,
   splitLiveTranscript,
@@ -243,6 +244,7 @@ const Message = memo(function Message({
   const hasReply = assistant && !!item.text.trim();
   const showActions = chat && (hasReply || (assistant && !!retry));
   const showMeta = hasReply && !item.interim;
+  const speaker = chat ? messageSpeaker(item) : undefined;
   return (
     <div
       className={className}
@@ -253,6 +255,7 @@ const Message = memo(function Message({
       data-grouped-next={groupedNext || undefined}
       data-flash={flashing || undefined}
     >
+      {speaker && <h2 className="sr-only" aria-label={t(speaker)} />}
       {time && item.kind !== "user" && !showActions && (
         <span className="row-time tabular-nums" aria-hidden="true">
           {time}

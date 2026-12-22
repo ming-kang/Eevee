@@ -434,6 +434,13 @@
   .hljs-deletion { color: var(--ev-danger); }
 }
 
+/* iOS zooms the page when focus enters a field with smaller text. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input, select, textarea, .cm-scroller { font-size: max(16px, 1em) !important; }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

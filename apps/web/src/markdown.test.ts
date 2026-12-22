@@ -86,7 +86,7 @@ test("renders Markdown and code without rendering raw HTML or script URLs", asyn
 
 test("wraps GFM tables, adds copy/wrap controls, escapes fence labels, and collapses long code", () => {
   const html = renderMarkdown("| Model | Time |\n| --- | --- |\n| Router | 3 s |");
-  assert.match(html, /<div class="markdown-table" tabindex="0"><table>/);
+  assert.match(html, /<div class="markdown-table"><table>/);
   assert.match(html, /<td>Router<\/td>/);
   assert.match(html, /<\/table>\s*<\/div>/);
   const fence = renderMarkdown('```"><img/src=x>\nhello\n```');

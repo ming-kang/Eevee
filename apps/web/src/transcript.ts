@@ -951,6 +951,12 @@ export function formatMessageTime(at?: number): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+export function messageSpeaker(item: Prose): "You" | "Router" | undefined {
+  if (item.kind === "user") return "You";
+  const replied = item.kind === "assistant" && !item.streaming && !item.interim;
+  return replied && item.text.trim() ? "Router" : undefined;
+}
+
 export function isGroupedMessage(
   previous: TranscriptItem | undefined,
   current: TranscriptItem | undefined,
