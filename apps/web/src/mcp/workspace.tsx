@@ -104,7 +104,14 @@ export function McpTab() {
               {mode === "form" ? (
                 <McpConnection taken={names} saved={added} />
               ) : (
-                <McpImport taken={names} saved={added} refresh={refresh} />
+                <McpImport
+                  taken={names}
+                  saved={added}
+                  refresh={() => {
+                    setSelection(null);
+                    refresh();
+                  }}
+                />
               )}
             </>
           ) : (

@@ -171,3 +171,11 @@ export function tablePreview(
     return { selection: sourceSelection(source, focus) };
   return { rows: rows.slice(0, Math.max(limit, reach)), total };
 }
+
+type Picture = { readonly name: string; readonly src?: string };
+
+export function pictureIndex(pictures: readonly Picture[], opened: Picture): number {
+  const same = pictures.indexOf(opened);
+  if (same >= 0) return same;
+  return pictures.findIndex(({ name, src }) => src === opened.src && name === opened.name);
+}

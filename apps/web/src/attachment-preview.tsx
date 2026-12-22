@@ -4,7 +4,7 @@ import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { ImageMarkup, type MarkedImage } from "./image-markup.tsx";
 import { ImagePreview } from "./image-preview.tsx";
-import { isConversationBlobUrl } from "./preview.ts";
+import { isConversationBlobUrl, pictureIndex } from "./preview.ts";
 
 export type AttachmentPreviewContent =
   | { name: string; src: string; text?: never }
@@ -38,7 +38,7 @@ export function AttachmentPreview({
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
-  const [at, setAt] = useState(() => images.findIndex(({ src }) => src === content.src));
+  const [at, setAt] = useState(() => pictureIndex(images, content));
   const shown = (content.src !== undefined && images[at]) || content;
   const many = content.src !== undefined && images.length > 1 && at >= 0;
   const markable = mark?.(shown);

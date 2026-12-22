@@ -11,6 +11,7 @@ import {
   nextNumber,
   pointIn,
 } from "./image-marks.ts";
+import { pictureIndex } from "./preview.ts";
 
 const box: Mark = { tool: "box", from: { x: 10, y: 20 }, to: { x: 60, y: 50 } };
 const number = (value: number): Mark => ({ tool: "number", at: { x: 5, y: 5 }, value });
@@ -79,4 +80,12 @@ test("every mark is drawn with a light edge so it shows on any background", () =
   const light = strokes.filter((color) => color.startsWith("rgb(255 255 255"));
   assert.equal(light.length, 3);
   assert.deepEqual(written, ["3"]);
+});
+
+test("the picture that was opened is the one shown and marked, even next to a copy of itself", () => {
+  const pictures = ["a.png", "b.png", "b.png"].map((name) => ({ name, src: "data:image/png,x" }));
+  for (const [index, picture] of pictures.entries())
+    assert.equal(pictureIndex(pictures, picture), index);
+  assert.equal(pictureIndex(pictures, { name: "b.png", src: "data:image/png,x" }), 1);
+  assert.equal(pictureIndex(pictures, { name: "c.png", src: "data:image/png,y" }), -1);
 });
