@@ -1,5 +1,14 @@
-import type { GitFileStatusCode, ProjectId, WorkspaceFile } from "@eevee/protocol";
+import {
+  type GitFileStatusCode,
+  type ProjectId,
+  resolveWorkspaceIndex,
+  TicketId,
+  type WorkspaceFile,
+} from "@eevee/protocol";
+import { workspaceHint } from "./address.ts";
+import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
+import { type CenterView, type FileSpot, type Place, START } from "./place.ts";
 import { asRecord } from "./transcript-tools.ts";
 
 export type DocumentTab = {
@@ -8,86 +17,107 @@ export type DocumentTab = {
   visit?: number;
 };
 
-export type DocumentTabs = { tabs: DocumentTab[]; active: string | null };
+export type OpenTabs = {
+  readonly documents: readonly DocumentTab[];
+  readonly ticket?: BoardSelection;
+  readonly shown?: CenterView;
+  readonly file?: string;
+};
 
-export const documentTabsKey = (projectId: ProjectId) => `eevee:doc-tabs:${projectId}`;
+export const openTabsKey = (projectId: ProjectId) => `eevee:open-tabs:${projectId}`;
 
-export function documentTabId(tab: DocumentTab) {
-  return `${encodeURIComponent(tab.workspaceId)}:${tab.file.path}`;
+export const documentId = (workspaceId: string, path: string) =>
+  `${encodeURIComponent(workspaceId)}:${path}`;
+export const documentTabId = (tab: DocumentTab) => documentId(tab.workspaceId, tab.file.path);
+
+export function spotId(workspaces: readonly string[], file: FileSpot | undefined) {
+  if (!file) return;
+  const workspaceId = workspaces[resolveWorkspaceIndex(workspaces, file.workspace ?? "0") ?? -1];
+  return workspaceId === undefined ? undefined : documentId(workspaceId, file.path);
 }
 
-export function openDocumentTab(state: DocumentTabs, tab: DocumentTab): DocumentTabs {
-  const active = documentTabId(tab);
-  const index = state.tabs.findIndex((item) => documentTabId(item) === active);
-  const opened = { ...tab, visit: (state.tabs[index]?.visit ?? 0) + 1 };
+export function tabSpot(workspaces: readonly string[], tab: DocumentTab): FileSpot {
+  const workspace = workspaceHint(workspaces, workspaces.indexOf(tab.workspaceId));
+  return { path: tab.file.path, ...(workspace && { workspace }) };
+}
+
+export function openDocumentTab(tabs: OpenTabs, tab: DocumentTab): OpenTabs {
+  const id = documentTabId(tab);
+  const known = tabs.documents.find((item) => documentTabId(item) === id);
+  const opened = { ...tab, visit: (known?.visit ?? 0) + 1 };
   return {
-    active,
-    tabs:
-      index < 0
-        ? [...state.tabs, opened]
-        : state.tabs.map((item, i) => (i === index ? opened : item)),
+    ...tabs,
+    documents: known
+      ? tabs.documents.map((item) => (item === known ? opened : item))
+      : [...tabs.documents, opened],
   };
 }
 
-export function closeDocumentTab(state: DocumentTabs, id: string): DocumentTabs {
-  const index = state.tabs.findIndex((tab) => documentTabId(tab) === id);
-  if (index < 0) return state;
-  const tabs = state.tabs.filter((_, i) => i !== index);
-  const next = tabs[index] ?? tabs[index - 1];
-  return { tabs, active: state.active === id ? (next ? documentTabId(next) : null) : state.active };
+export function closeDocumentTab(
+  tabs: OpenTabs,
+  id: string,
+): { tabs: OpenTabs; next?: DocumentTab } {
+  const index = tabs.documents.findIndex((tab) => documentTabId(tab) === id);
+  if (index < 0) return { tabs };
+  const documents = tabs.documents.filter((_, i) => i !== index);
+  return { tabs: { ...tabs, documents }, next: documents[index] ?? documents[index - 1] };
 }
 
-export function pruneDocumentTabs(
-  state: DocumentTabs,
-  workspaceIds: ReadonlySet<string>,
-): DocumentTabs {
-  return state.tabs.reduce(
-    (current, tab) =>
-      workspaceIds.has(tab.workspaceId) ? current : closeDocumentTab(current, documentTabId(tab)),
-    state,
-  );
+export function pruneDocumentTabs(tabs: OpenTabs, workspaceIds: ReadonlySet<string>): OpenTabs {
+  const documents = tabs.documents.filter((tab) => workspaceIds.has(tab.workspaceId));
+  return documents.length === tabs.documents.length ? tabs : { ...tabs, documents };
 }
 
-export function parseDocumentTabs(raw: string | null): DocumentTabs {
-  const empty: DocumentTabs = { tabs: [], active: null };
-  if (!raw) return empty;
+export function rememberedPlace(tabs: OpenTabs, workspaces: readonly string[]): Place {
+  if (tabs.shown === "ticket" && tabs.ticket)
+    return { ...START, center: "ticket", selection: tabs.ticket };
+  const tab = tabs.documents.find((item) => documentTabId(item) === tabs.file);
+  if (tabs.shown !== "document" || !tab || !workspaces.includes(tab.workspaceId)) return START;
+  return { ...START, center: "document", file: tabSpot(workspaces, tab) };
+}
+
+function parseDocumentTab(value: unknown): DocumentTab | undefined {
+  const { workspaceId, file } = asRecord(value);
+  const { path, name, dir, label, mimeType, size } = asRecord(file);
+  const filled = (text: unknown): text is string => typeof text === "string" && text !== "";
+  if (
+    !filled(workspaceId) ||
+    !filled(path) ||
+    !filled(name) ||
+    typeof dir !== "string" ||
+    !filled(label) ||
+    !filled(mimeType) ||
+    typeof size !== "number" ||
+    !Number.isSafeInteger(size) ||
+    size < 0
+  )
+    return;
+  return { workspaceId, file: { path, name, dir, label, mimeType, size } };
+}
+
+export function parseOpenTabs(raw: string | null): OpenTabs {
+  if (!raw) return { documents: [] };
   try {
-    const { tabs: saved, active } = asRecord(JSON.parse(raw));
-    if (!Array.isArray(saved)) return empty;
+    const { documents, ticket, shown, file } = asRecord(JSON.parse(raw));
     const tabs = new Map<string, DocumentTab>();
-    for (const value of saved) {
-      const { workspaceId, file } = asRecord(value);
-      if (typeof workspaceId !== "string" || !workspaceId) continue;
-      const { path, name, dir, label, mimeType, size } = asRecord(file);
-      if (
-        typeof path !== "string" ||
-        !path ||
-        typeof name !== "string" ||
-        !name ||
-        typeof dir !== "string" ||
-        typeof label !== "string" ||
-        !label ||
-        typeof mimeType !== "string" ||
-        !mimeType ||
-        typeof size !== "number" ||
-        !Number.isSafeInteger(size) ||
-        size < 0
-      )
-        continue;
-      const tab: DocumentTab = {
-        workspaceId,
-        file: { path, name, dir, label, mimeType, size },
-      };
-      const id = documentTabId(tab);
-      if (!tabs.has(id)) tabs.set(id, tab);
+    for (const value of Array.isArray(documents) ? documents : []) {
+      const tab = parseDocumentTab(value);
+      if (tab && !tabs.has(documentTabId(tab))) tabs.set(documentTabId(tab), tab);
     }
+    const { id } = asRecord(ticket);
     return {
-      tabs: [...tabs.values()],
-      active: typeof active === "string" && tabs.has(active) ? active : null,
+      documents: [...tabs.values()],
+      ...(TicketId.is(id) && { ticket: { id } }),
+      ...((shown === "document" || shown === "ticket") && { shown }),
+      ...(typeof file === "string" && { file }),
     };
   } catch {
-    return empty;
+    return { documents: [] };
   }
+}
+
+export function serializeOpenTabs({ documents, ticket, shown, file }: OpenTabs) {
+  return JSON.stringify({ documents, ...(ticket && { ticket: { id: ticket.id } }), shown, file });
 }
 
 type PreviewMode = {

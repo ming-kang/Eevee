@@ -30,9 +30,9 @@ test("effective widths keep preferences, trim inspector first, and honor collaps
   assert.equal(inspector, 380);
   const prefs = { ...base, viewportWidth: 1201, navWidth: 400, inspectorWidth: 900 };
   const trimmed = resolveEffectivePanelWidths(prefs);
-  assert.equal(trimmed.nav, 360);
-  assert.equal(trimmed.inspector, 401);
-  assert.equal(trimmed.inspectorMax, 401);
+  assert.equal(trimmed.nav, 400);
+  assert.equal(trimmed.inspector, 361);
+  assert.equal(trimmed.inspectorMax, 361);
   assert.equal(resolveEffectivePanelWidths({ ...prefs, viewportWidth: 1920 }).inspector, 800);
   const collapsed = resolveEffectivePanelWidths({
     ...prefs,

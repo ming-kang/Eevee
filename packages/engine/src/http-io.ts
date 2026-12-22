@@ -9,6 +9,8 @@ import {
   BackgroundTaskId,
   type CodedError,
   EntriesQuerySchema,
+  type FileThreadsQuery,
+  FileThreadsQuerySchema,
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
   ListProjectTasksQuerySchema,
@@ -350,6 +352,12 @@ export function validateQueryKeys(url: URL, fields: Readonly<Record<string, Quer
       throw new EngineError("invalid_request", `Unknown or duplicate query parameter ${key}`);
     }
   }
+}
+
+export function parseFileThreadsQuery(url: URL): FileThreadsQuery {
+  const fields = { path: queryString, workspace: queryOptionalNonEmptyString };
+  validateQueryKeys(url, fields);
+  return parseQueryWithSchema(url, FileThreadsQuerySchema, fields);
 }
 
 export function parseTreeQuery(url: URL): TreeQuery {

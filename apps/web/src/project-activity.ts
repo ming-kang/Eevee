@@ -37,3 +37,17 @@ export function otherProjectsAttention(
   if (stuck) labels.push("Failed or blocked ticket in another project");
   return { tone: asked ? "question" : "stuck", labels };
 }
+
+export function needsAttention(summary: ProjectActivitySummary | undefined) {
+  return !!summary && summary.pendingQuestionCount + summary.stuckTicketCount > 0;
+}
+
+export function byAttention<T extends { readonly id: ProjectId }>(
+  projects: readonly T[],
+  activity: ProjectActivity,
+): T[] {
+  return [
+    ...projects.filter(({ id }) => needsAttention(activity[id])),
+    ...projects.filter(({ id }) => !needsAttention(activity[id])),
+  ];
+}

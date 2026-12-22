@@ -14,7 +14,7 @@ import {
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { RouterFocus } from "./eevee-links.ts";
-import { type FileSpot, type Place, START, type WorkerSpot } from "./place.ts";
+import { dockedTicket, type FileSpot, type Place, START, type WorkerSpot } from "./place.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 import { questionIdFromKey } from "./transcript-position.ts";
 
@@ -34,10 +34,10 @@ export const projectSlug = (id: ProjectId) => id.slice(0, 10);
 
 export type Whereabouts = "conversation" | "ticket" | "board" | "files";
 
-export function whereabouts({ surface, expanded, selection, tab }: Place): Whereabouts {
-  if (surface !== "inspector" && !expanded) return "conversation";
-  if (tab === "document" && !selection) return "files";
-  return selection ? "ticket" : "board";
+export function whereabouts(place: Place): Whereabouts {
+  if (place.surface === "inspector") return dockedTicket(place) ? "ticket" : "board";
+  if (place.center === "document") return "files";
+  return place.center === "ticket" && place.selection ? "ticket" : "conversation";
 }
 
 function messageStep(message: RouterFocus | undefined) {
@@ -108,6 +108,12 @@ const board = (place: Partial<Place> = {}): Place => ({
   ...place,
 });
 
+const inFile = (file?: FileSpot): Place => ({
+  ...START,
+  center: "document",
+  ...(file && { file }),
+});
+
 const inTicket = (id: TicketId, selection: Omit<BoardSelection, "id"> = {}) =>
   board({ selection: { id, ...selection } });
 
@@ -143,7 +149,7 @@ function messageEntry(step: string) {
 }
 
 function parseFile(steps: readonly string[], query: string): Place | undefined {
-  if (!steps.length) return board({ tab: "document" });
+  if (!steps.length) return inFile();
   if (steps.some((step) => !step || step === "." || step === ".." || /[\\/\0]/.test(step))) return;
   const params = new URLSearchParams(query);
   const workspace = params.get("in") || undefined;
@@ -151,16 +157,13 @@ function parseFile(steps: readonly string[], query: string): Place | undefined {
   const lines = LINES.exec(params.get("lines") ?? "");
   const start = lines?.[1] ? Number(lines[1]) : undefined;
   const end = lines?.[2] ? Number(lines[2]) : undefined;
-  return board({
-    tab: "document",
-    file: {
-      path: steps.join("/"),
-      ...(workspace && { workspace }),
-      ...(start !== undefined && { start }),
-      ...(start !== undefined && end !== undefined && end > start && { end }),
-      ...(heading && { heading }),
-      ...(params.has("diff") && { diff: true }),
-    },
+  return inFile({
+    path: steps.join("/"),
+    ...(workspace && { workspace }),
+    ...(start !== undefined && { start }),
+    ...(start !== undefined && end !== undefined && end > start && { end }),
+    ...(heading && { heading }),
+    ...(params.has("diff") && { diff: true }),
   });
 }
 
@@ -232,10 +235,7 @@ export function addressOf(
       const index =
         ref.workspace === undefined ? undefined : resolveWorkspaceIndex(workspaces, ref.workspace);
       const workspace = index === undefined ? undefined : workspaceHint(workspaces, index);
-      return formatAddress(
-        project,
-        board({ tab: "document", file: { path, workspace, start, end, heading, diff } }),
-      );
+      return formatAddress(project, inFile({ path, workspace, start, end, heading, diff }));
     }
   }
 }

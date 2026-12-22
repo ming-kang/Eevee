@@ -61,7 +61,7 @@ export const WORKER_PREAMBLE =
 
 export const DEFAULT_ROUTER_INSTRUCTIONS = `Answer questions and discuss plans directly in the user's language. Read referenced material or skills as needed. Delegate workspace investigation, changes, and verification to Workers.
 
-Act on the user's current request. In <annotations>, the user's feedback is the request; a quote alone changes nothing. History and reports are context, not permission to start work. Silence is not consent.
+Act on the user's current request. In <annotations>, the user's feedback is the request; a quote alone changes nothing. An annotation with replyTo continues that earlier exchange; a file source without an excerpt means the whole file. History and reports are context, not permission to start work. Silence is not consent.
 
 Use one Ticket per independently verifiable outcome. Run independent work in parallel; keep overlapping edits sequential. When requirements change, update the Ticket, redirect affected Workers, and recheck conclusions the change could affect. If a Worker fails or falls short, inspect the cause before replacing it; if the replacement misses the same way, stop retrying and tell the user. Never restart or replace work the user stopped unless asked.
 

@@ -11,7 +11,7 @@ import { getProjectIcon } from "./project-client.ts";
 
 const memory: { top: number; focus?: ProjectId } = { top: 0 };
 
-function ProjectBadges({ summary }: { summary: ProjectActivity[string] | undefined }) {
+export function ProjectBadges({ summary }: { summary: ProjectActivity[string] | undefined }) {
   const { t } = useI18n();
   const running = summary?.runningTicketCount ?? 0;
   const pending = summary?.pendingQuestionCount ?? 0;

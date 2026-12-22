@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GitFileStatusCode } from "@eevee/protocol";
+import { type GitFileStatusCode, TicketId } from "@eevee/protocol";
 import { directoryBreadcrumbs, filterDirectories } from "./directory-browser-core.ts";
 import {
   closeDocumentTab,
   type DocumentTab,
-  type DocumentTabs,
   documentTabId,
+  type OpenTabs,
   openDocumentTab,
-  parseDocumentTabs,
+  parseOpenTabs,
   pruneDocumentTabs,
+  rememberedPlace,
+  serializeOpenTabs,
+  spotId,
 } from "./document-tabs.ts";
 import { ancestorDirPaths, buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
+import { START } from "./place.ts";
 
 function treeData(
   snaps: { workspace: number; rootName: string; paths: string[] }[],
@@ -86,7 +90,7 @@ test("multi-workspace tree disambiguates duplicate names and supports changedOnl
   assert.deepEqual(treeData(snaps, gitMap, true).paths, ["app/src/index.ts", "app (2)/src/new.ts"]);
 });
 
-const empty: DocumentTabs = { tabs: [], active: null };
+const empty: OpenTabs = { documents: [] };
 const file = {
   workspaceId: "workspace-a",
   file: {
@@ -103,33 +107,46 @@ const otherFile = { ...file, workspaceId: "workspace-b" };
 test("document tabs open in order, and reopening a file asks its preview to revalidate", () => {
   const docs = [file, otherFile].reduce(openDocumentTab, empty);
   const updated = { ...file, file: { ...file.file, size: 304 } };
-  assert.deepEqual(openDocumentTab(docs, updated), {
-    tabs: [
-      { ...updated, visit: 2 },
-      { ...otherFile, visit: 1 },
-    ],
-    active: documentTabId(file),
-  });
+  assert.deepEqual(openDocumentTab(docs, updated).documents, [
+    { ...updated, visit: 2 },
+    { ...otherFile, visit: 1 },
+  ]);
 });
 
-test("closing tabs falls back to next/previous/Files; pruning and parsing normalize invalid state", () => {
+test("closing a tab offers its neighbor, and tabs of removed workspaces go away", () => {
   const docs = [file, otherFile].reduce(openDocumentTab, empty);
   const first = openDocumentTab(empty, file);
-  assert.deepEqual(closeDocumentTab(docs, documentTabId(otherFile)), first);
-  assert.deepEqual(closeDocumentTab(first, documentTabId(file)), empty);
+  const [opened] = first.documents;
+  assert.deepEqual(closeDocumentTab(docs, documentTabId(otherFile)), { tabs: first, next: opened });
+  assert.deepEqual(closeDocumentTab(first, documentTabId(file)), { tabs: empty, next: undefined });
   assert.deepEqual(pruneDocumentTabs(docs, new Set(["workspace-a"])), first);
-  for (const raw of [null, "{", "[]"]) assert.deepEqual(parseDocumentTabs(raw), empty);
 });
 
-test("restoring a workbench drops duplicate and invalid tabs without disturbing file tabs", () => {
-  const tabs = [file, file, null, { workspaceId: 1 }];
-  assert.deepEqual(parseDocumentTabs(JSON.stringify({ tabs, active: documentTabId(file) })), {
-    tabs: [file],
-    active: documentTabId(file),
-  });
-  assert.deepEqual(parseDocumentTabs(JSON.stringify({ tabs, active: "missing" })), {
-    tabs: [file],
-    active: null,
+test("a project comes back to the tab that was open", () => {
+  const workspaces = [file.workspaceId, otherFile.workspaceId];
+  const ticket = { id: TicketId.from(3) };
+  const saved = (tabs: Partial<OpenTabs>) =>
+    parseOpenTabs(serializeOpenTabs({ documents: [file, otherFile], ...tabs }));
+  const reading = saved({ shown: "document", file: documentTabId(otherFile) });
+  const place = rememberedPlace(reading, workspaces);
+  assert.equal(place.center, "document");
+  assert.equal(spotId(workspaces, place.file), documentTabId(otherFile));
+  assert.deepEqual(rememberedPlace(reading, [file.workspaceId]), START);
+  assert.deepEqual(
+    rememberedPlace(
+      saved({ shown: "ticket", ticket: { ...ticket, section: "workers" } }),
+      workspaces,
+    ),
+    { ...START, center: "ticket", selection: ticket },
+  );
+  assert.deepEqual(rememberedPlace(saved({ shown: "router", ticket }), workspaces), START);
+});
+
+test("restoring tabs drops duplicate and invalid ones", () => {
+  for (const raw of [null, "{", "[]"]) assert.deepEqual(parseOpenTabs(raw), empty);
+  const documents = [file, file, null, { workspaceId: 1 }];
+  assert.deepEqual(parseOpenTabs(JSON.stringify({ documents, ticket: { id: "nope" } })), {
+    documents: [file],
   });
 });
 

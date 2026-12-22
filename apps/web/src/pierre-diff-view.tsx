@@ -21,7 +21,7 @@ import {
   WorkerPoolContextProvider,
   type WorkerPoolOptions,
 } from "@pierre/diffs/react";
-import { Columns2, Quote, UnfoldVertical, X } from "lucide-react";
+import { Columns2, UnfoldVertical, X } from "lucide-react";
 import {
   type ComponentProps,
   type CSSProperties,
@@ -139,6 +139,9 @@ const EEVEE_DIFFS_UNSAFE_CSS = `
   [data-no-newline]::before {
     content: none;
   }
+  ::highlight(eevee-thread) { background-color: var(--ev-thread-bg); }
+  ::highlight(eevee-open) { background-color: var(--ev-thread-open-bg); }
+  ::highlight(eevee-draft) { text-decoration: underline dashed var(--ev-accent); }
 `;
 
 function readStoredDiffStyle(): "unified" | "split" {
@@ -227,19 +230,27 @@ function QuotePill({
   const badge = formatLineBadge(selection.start, selection.end);
   return (
     <div className="pierre-quote-pill">
-      <button
-        type="button"
-        className="pierre-quote-btn"
-        onClick={() => {
-          quote(selection.text, { ...anchor, start: selection.start, end: selection.end });
-          clear();
-        }}
-      >
-        <Quote aria-hidden="true" />
-        <span>
-          {t("Quote {lines}", { lines: anchor.revision ? `${badge} · ${anchor.revision}` : badge })}
-        </span>
-      </button>
+      <span>{anchor.revision ? `${badge} · ${anchor.revision}` : badge}</span>
+      {(
+        [
+          ["ask", "Ask Router"],
+          ["draft", "Add to draft"],
+        ] as const
+      ).map(([intent, label]) => (
+        <button
+          key={intent}
+          type="button"
+          className="pierre-quote-btn"
+          onClick={(event) => {
+            const { left, top } = event.currentTarget.getBoundingClientRect();
+            const { text, start, end } = selection;
+            quote(text, { ...anchor, start, end }, { x: left, y: top }, intent);
+            clear();
+          }}
+        >
+          {t(label)}
+        </button>
+      ))}
       <button
         type="button"
         className="pierre-quote-clear"

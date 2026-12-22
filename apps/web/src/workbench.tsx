@@ -11,7 +11,7 @@ import {
   type TicketSummary,
   type WorkspaceFile,
 } from "@eevee/protocol";
-import { PanelLeftOpen, PanelRightOpen } from "lucide-react";
+import { ListTree, PanelLeftOpen, PanelRightOpen, Plus, Search } from "lucide-react";
 import {
   type CSSProperties,
   Suspense,
@@ -29,13 +29,21 @@ import { api, useAction } from "./api.ts";
 import { attentionBadge, attentionTitle } from "./attention.ts";
 import { activeBoardWork, type BoardSelection } from "./board.ts";
 import { TicketStateIcon } from "./board-shared.tsx";
+import { CenterTabs, type TicketTab } from "./center-tabs.tsx";
+import { useDirtyDocuments, useDocumentLeave } from "./document-leave.tsx";
 import {
+  closeDocumentTab,
+  type DocumentTab,
   documentTabId,
-  documentTabsKey,
   openDocumentTab,
-  parseDocumentTabs,
+  openTabsKey,
+  parseOpenTabs,
   pruneDocumentTabs,
+  serializeOpenTabs,
+  spotId,
+  tabSpot,
 } from "./document-tabs.ts";
+import { Documents } from "./documents.tsx";
 import {
   type BoardRef,
   type EeveeFileRef,
@@ -45,6 +53,7 @@ import {
   routerFocusKey,
 } from "./eevee-links.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
+import { FILE_SEARCH_ID, FileExplorer } from "./file-explorer.tsx";
 import { CommandPalette, QuickOpen } from "./global-commands.tsx";
 import {
   type Command,
@@ -62,20 +71,22 @@ import { compactRouter } from "./message-composer.tsx";
 import { navigation, ReadingProvider, useReading, useVisit } from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import {
+  type CenterView,
+  dockedTicket,
   type FileSpot,
-  type InspectorTab,
   type LayoutKind,
   type MobileView,
   mobileView,
   type Place,
   screenOf,
-  showsDocuments,
   UNPOINTED,
 } from "./place.ts";
 import { otherProjectsAttention, type ProjectActivity } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { cleanupProjectClientState, getProjectIcon } from "./project-client.ts";
 import { ProjectSignalsProvider, useProjectFeed } from "./project-events.tsx";
+import { ProjectList } from "./project-list.tsx";
+import { ProjectSwitcher } from "./project-switcher.tsx";
 import { ticketsWaitingForUser } from "./question-transcript.ts";
 import {
   type Annotation,
@@ -84,6 +95,7 @@ import {
 } from "./quote.ts";
 import type { ReadinessAttention } from "./readiness-core.ts";
 import { Router } from "./router.tsx";
+import { RouterConversationProvider } from "./router-conversation.tsx";
 import { Sash } from "./sash.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
@@ -93,6 +105,7 @@ import { rowOnScreen } from "./transcript-position.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 import { MobileNav } from "./workbench-mobile-nav.tsx";
 import { WorkbenchSidebar } from "./workbench-sidebar.tsx";
+import { useWorkspaceGit } from "./workspace-git.ts";
 
 const HistoryTree = lazyPart(() => import("./history-tree.tsx"));
 const BoardDetail = lazyPart(() =>
@@ -106,12 +119,16 @@ export type Overlay = "palette" | "quick-open" | "shortcuts";
 
 const { update, back: goBack, pending } = navigation;
 const latest = () => navigation.current.place;
-const sameFile = (a: FileSpot | undefined, b: FileSpot | undefined) =>
-  a?.path === b?.path && a?.workspace === b?.workspace;
-const routerPlace = ({ expanded, selection }: Place): Partial<Place> => ({
-  expanded: false,
+const routerPlace = ({ center }: Place): Partial<Place> => ({
+  center: "router",
   surface: "center",
-  ...(expanded && selection && { selection: undefined }),
+  ...(center === "ticket" && { selection: undefined }),
+});
+const documentPlace = ({ center }: Place, file?: FileSpot): Partial<Place> => ({
+  center: "document",
+  surface: "center",
+  file,
+  ...(center === "ticket" && { selection: undefined }),
 });
 
 export function Workbench({
@@ -145,15 +162,12 @@ export function Workbench({
   const markMessage = useCallback((editEntryId: number) => setTree({ editEntryId }), []);
   const closeTree = useCallback(() => setTree(undefined), []);
   const [routerFocus, setRouterFocus] = useState<RouterFocus>();
-  const [documents, setDocuments] = useState(() =>
-    parseDocumentTabs(readStorage(documentTabsKey(project.id))),
-  );
+  const [tabs, setTabs] = useState(() => parseOpenTabs(readStorage(openTabsKey(project.id))));
   const layout = useWorkbenchLayout();
   const { entry, place } = useVisit();
-  const { selection, expanded, surface, tab, fileFocus, folder: folderSpot } = place;
+  const { selection, center, surface, fileFocus, folder: folderSpot } = place;
   const reading = useReading({ inspectorClosed: layout.inspectorClosed });
   const kind: LayoutKind = layout.mobile ? "mobile" : layout.drawer ? "drawer" : "wide";
-  const clearFileFocus = useCallback(() => update({ fileFocus: undefined }), []);
   const enter = useCallback(
     (patch: Partial<Place>) => {
       const from = latest();
@@ -196,42 +210,63 @@ export function Workbench({
   useEffect(() => {
     if (!loaded) return;
     const workspaceIds = new Set(project.workspaces);
-    setDocuments((current) => pruneDocumentTabs(current, workspaceIds));
+    setTabs((current) => pruneDocumentTabs(current, workspaceIds));
   }, [loaded, project.workspaces]);
   useEffect(() => {
     if (removed) return;
-    writeStorage(documentTabsKey(project.id), JSON.stringify(documents));
-  }, [project.id, documents, removed]);
+    writeStorage(openTabsKey(project.id), serializeOpenTabs(tabs));
+  }, [project.id, tabs, removed]);
   const questions = removed ? EMPTY_QUESTIONS : (state?.questions ?? EMPTY_QUESTIONS);
   const tickets = state?.tickets ?? EMPTY_TICKETS;
   const waitingTickets = useMemo(() => ticketsWaitingForUser(questions), [questions]);
   const activeWork = useMemo(() => activeBoardWork(tickets), [tickets]);
   const detail = useMemo(
-    () =>
-      selection && (expanded || tab === "board")
-        ? tickets.find((ticket) => ticket.id === selection.id)
-        : undefined,
-    [selection, expanded, tab, tickets],
+    () => selection && tickets.find((ticket) => ticket.id === selection.id),
+    [selection, tickets],
   );
-  const detailExpanded = Boolean(detail && expanded);
-  const detailDocked = Boolean(detail && !expanded);
-  const documentsExpanded = !layout.mobile && showsDocuments(place);
-  const drawerOpen = layout.drawer && surface === "inspector" && !expanded;
-  const inspectorClosed =
-    !documentsExpanded && (layout.drawer ? !drawerOpen : layout.inspectorClosed);
-  const routerHidden = detailExpanded || documentsExpanded;
+  const detailExpanded = Boolean(detail && center === "ticket");
+  const detailDocked = Boolean(detail && center !== "ticket");
+  const activeId = center === "document" ? spotId(project.workspaces, place.file) : undefined;
+  const activeTab = tabs.documents.find((tab) => documentTabId(tab) === activeId);
+  const shown: CenterView = detailExpanded
+    ? "ticket"
+    : center === "document" && (activeTab || layout.mobile)
+      ? "document"
+      : "router";
+  const split = layout.split && shown !== "router";
+  const beneath = useRef<Exclude<CenterView, "ticket">>("router");
+  useEffect(() => {
+    if (center !== "ticket") beneath.current = center;
+    setTabs((current) => {
+      const next = {
+        ...current,
+        shown: center,
+        file: activeId ?? current.file,
+        ticket: center === "ticket" ? selection : current.ticket,
+      };
+      return next.shown === current.shown &&
+        next.file === current.file &&
+        next.ticket === current.ticket
+        ? current
+        : next;
+    });
+  }, [center, activeId, selection]);
+  const drawerOpen = layout.drawer && surface === "inspector";
+  const inspectorClosed = layout.drawer ? !drawerOpen : layout.inspectorClosed;
+  const routerHidden = shown !== "router" && !split;
+  const routerSeen = !routerHidden && !drawerOpen && (!layout.mobile || surface === "center");
   const otherProjects = useMemo(
     () => otherProjectsAttention(activity, projects, project.id),
     [activity, projects, project.id],
   );
   const openFiles = useMemo(() => {
     const list: WorkspaceFile[] = [];
-    for (const item of documents.tabs) {
+    for (const item of tabs.documents) {
       const workspace = project.workspaces.indexOf(item.workspaceId);
       if (workspace >= 0) list.push({ ...item.file, workspace });
     }
     return list;
-  }, [documents.tabs, project.workspaces]);
+  }, [tabs.documents, project.workspaces]);
 
   useLayoutEffect(() => {
     void layout.navClosed;
@@ -250,13 +285,10 @@ export function Workbench({
 
   const closeInspector = useCallback(() => {
     if (layout.drawer) {
-      leave({ surface: "center", expanded: false }, (place) => place.surface === "inspector");
+      leave({ surface: "center" }, (place) => place.surface === "inspector");
       return;
     }
-    update((place) => ({
-      surface: "center",
-      ...(showsDocuments(place) && { expanded: false }),
-    }));
+    update({ surface: "center" });
     layout.closeInspector();
   }, [leave, layout.drawer, layout.closeInspector]);
 
@@ -271,12 +303,6 @@ export function Workbench({
     layout.openInspector();
   }, [enter, layout.drawer, layout.openInspector]);
 
-  const toggleDocuments = useCallback(() => {
-    if (showsDocuments(latest())) leave({ expanded: false });
-    else enter({ expanded: true, surface: "inspector" });
-    layout.openInspector();
-  }, [enter, leave, layout.openInspector]);
-
   const togglePane = useCallback(
     (inspector: boolean, target?: EventTarget | null) => {
       if (layout.mobile) {
@@ -289,7 +315,6 @@ export function Workbench({
           reopenInspector();
         } else if (
           layout.drawer ||
-          documentsExpanded ||
           (target instanceof Element &&
             target.closest(".inspector, .board-detail[data-expanded='false']"))
         ) {
@@ -302,34 +327,41 @@ export function Workbench({
         layout.toggleNav();
       }
     },
-    [
-      layout,
-      enter,
-      leave,
-      inspectorClosed,
-      documentsExpanded,
-      reopenInspector,
-      closeInspector,
-      dismissInspector,
-    ],
+    [layout, enter, leave, inspectorClosed, reopenInspector, closeInspector, dismissInspector],
   );
 
   const back = useCallback(() => {
-    if (!goBack()) update({ selection: undefined, expanded: false, fileFocus: undefined });
+    if (goBack()) return;
+    update(({ center }) => ({
+      selection: undefined,
+      fileFocus: undefined,
+      center: center === "ticket" ? beneath.current : center,
+    }));
   }, []);
 
-  const showRouter = useCallback(() => {
-    const place = latest();
-    if (kind !== "wide" || place.expanded) enter(routerPlace(place));
-  }, [enter, kind]);
+  const showRouter = useCallback(() => enter(routerPlace(latest())), [enter]);
 
   const visitDraft = useCallback(() => {
-    showRouter();
+    if (!routerSeen) showRouter();
     requestAnimationFrame(() =>
       shell.current?.querySelector<HTMLTextAreaElement>("#routerMessage")?.focus(),
     );
-  }, [showRouter]);
+  }, [routerSeen, showRouter]);
   const { quote, add, prompt } = useAnnotations(project.id, visitDraft);
+  const addDraft = useCallback(
+    (item: Annotation) => {
+      const added = add(item) !== undefined;
+      showToast(added ? "Added to draft" : "Draft busy. Try again in a moment.");
+      return added;
+    },
+    [add],
+  );
+  const askHere = useCallback(() => {
+    const asks = shell.current?.querySelectorAll<HTMLElement>("[data-ask-document]") ?? [];
+    const visible = Array.from(asks).find((button) => button.getClientRects().length > 0);
+    if (visible && !split) visible.click();
+    else visitDraft();
+  }, [split, visitDraft]);
   const continueWork = useCallback(
     (item: Annotation) => {
       if (add(item)) visitDraft();
@@ -342,16 +374,12 @@ export function Workbench({
     (focus: RouterFocus) => {
       pending();
       const place = latest();
-      const visible =
-        kind === "mobile"
-          ? mobileView(place) === "conversation"
-          : !place.expanded && (kind === "wide" || place.surface !== "inspector");
       const transcript = shell.current?.querySelector(".center");
-      if (!visible || !transcript || !rowOnScreen(transcript, routerFocusKey(focus)))
+      if (!routerSeen || !transcript || !rowOnScreen(transcript, routerFocusKey(focus)))
         navigation.go({ ...routerPlace(place), message: focus });
       setRouterFocus(focus);
     },
-    [kind],
+    [routerSeen],
   );
 
   const openQuestion = useCallback(
@@ -359,73 +387,63 @@ export function Workbench({
     [openRouterFocus],
   );
 
-  const activeFile = useMemo<FileSpot | undefined>(() => {
-    const active = documents.tabs.find((item) => documentTabId(item) === documents.active);
-    if (!active) return;
-    const workspace = project.workspaces.indexOf(active.workspaceId);
-    return { path: active.file.path, workspace: workspaceHint(project.workspaces, workspace) };
-  }, [documents, project.workspaces]);
+  const showBoard = useCallback(() => {
+    const place = latest();
+    const patch: Partial<Place> = {
+      ...UNPOINTED,
+      surface: "inspector",
+      ...(dockedTicket(place) && { selection: undefined }),
+      ...(kind === "mobile" && { selection: undefined, center: beneath.current }),
+    };
+    if (kind === "wide" && !dockedTicket(place)) update({ surface: "inspector" });
+    else enter(patch);
+    if (layout.drawer && inspectorClosed) nextFocus.current = "right-close";
+    layout.openInspector();
+  }, [enter, kind, inspectorClosed, layout.drawer, layout.openInspector]);
 
-  const showInspector = useCallback(
-    (next: InspectorTab) => {
-      const place = latest();
-      const beside = !place.selection && !place.expanded;
-      const switchesTab =
-        beside && (kind === "wide" || (kind === "drawer" && place.surface === "inspector"));
-      const patch: Partial<Place> = {
-        expanded: next === "document" && showsDocuments(place),
-        ...UNPOINTED,
-        selection: undefined,
-        tab: next,
-        surface: "inspector",
-        ...(next === "document" && { file: activeFile }),
-      };
-      if (switchesTab) update(patch);
-      else enter(patch);
-      if (layout.drawer && inspectorClosed) nextFocus.current = "right-close";
-      layout.openInspector();
-    },
-    [enter, kind, activeFile, inspectorClosed, layout.drawer, layout.openInspector],
-  );
+  const browseFiles = useCallback(() => {
+    if (kind === "mobile") enter(documentPlace(latest()));
+    else {
+      if (latest().surface === "inspector" && kind === "drawer") enter({ surface: "center" });
+      layout.openNav();
+    }
+    requestAnimationFrame(() => document.getElementById(FILE_SEARCH_ID)?.focus());
+  }, [enter, kind, layout.openNav]);
 
   const openMobileView = useCallback(
     (next: MobileView) => {
       const place = latest();
+      const here = mobileView(place) === next;
       if (next === "conversation") showRouter();
       else if (next === "projects") enter({ surface: "sidebar" });
-      else if (place.tab === next && mobileView(place) !== next) enter({ surface: "inspector" });
-      else showInspector(next);
+      else if (next === "board") {
+        if (here) showBoard();
+        else enter({ surface: "inspector" });
+      } else enter(documentPlace(place, here ? undefined : place.file));
     },
-    [enter, showRouter, showInspector],
+    [enter, showRouter, showBoard],
   );
 
   const applyBoardSelection = useCallback(
-    (next?: BoardSelection, expand?: boolean, push = true) => {
-      const place = latest();
-      const wide =
-        expand ??
-        (place.expanded &&
-          !!place.selection &&
-          tickets.some(({ id }) => id === place.selection?.id));
-      const changes = {
-        selection: next,
-        expanded: !!next && wide,
-        tab: "board",
-        surface: next && wide ? "center" : "inspector",
-      } as const;
+    (selection: BoardSelection, expand?: boolean, push = true) => {
+      const { center } = latest();
+      const wide = kind !== "mobile" && (expand ?? center === "ticket");
+      const changes: Partial<Place> = wide
+        ? { selection, center: "ticket", surface: "center" }
+        : {
+            selection,
+            center: center === "ticket" ? beneath.current : center,
+            surface: "inspector",
+          };
       if (push) enter(changes);
       else update(changes);
-      if (!next || !wide) layout.openInspector();
+      if (!wide) layout.openInspector();
     },
-    [tickets, enter, layout.openInspector],
+    [kind, enter, layout.openInspector],
   );
 
   const openBoardItem = useCallback(
-    (next?: BoardSelection, expand?: boolean, push = true) => {
-      if (!next) {
-        applyBoardSelection(undefined, expand, push);
-        return;
-      }
+    (next: BoardSelection, expand?: boolean, push = true) => {
       if (tickets.some((ticket) => ticket.id === next.id)) {
         applyBoardSelection(next, expand, push);
         return;
@@ -445,17 +463,32 @@ export function Workbench({
   );
 
   const togglePlacement = useCallback(() => {
-    if (latest().expanded) {
-      leave({ expanded: false, surface: "inspector" });
+    if (latest().center === "ticket") {
+      leave({ center: beneath.current, surface: "inspector" });
+      setTabs((current) => ({ ...current, ticket: undefined }));
       layout.openInspector();
-    } else enter({ expanded: true, surface: "center" });
+    } else enter({ center: "ticket", surface: "center" });
   }, [enter, leave, layout.openInspector]);
+
+  const closeTicketTab = useCallback(() => {
+    if (latest().center === "ticket")
+      leave(
+        { center: beneath.current, selection: undefined, surface: "center" },
+        (place) => place.center === "ticket",
+      );
+    setTabs((current) => ({ ...current, ticket: undefined }));
+  }, [leave]);
 
   const forgetTicket = useCallback(
     (id: TicketId) => {
+      setTabs((current) =>
+        current.ticket?.id === id ? { ...current, ticket: undefined } : current,
+      );
       const here = (place: Place) => place.selection?.id === id;
+      const { center } = latest();
       if (!here(latest())) return;
-      leave({ selection: undefined, expanded: false, surface: "inspector" }, here);
+      if (center === "ticket") leave({ center: beneath.current, selection: undefined }, here);
+      else leave({ selection: undefined, surface: "inspector" }, here);
     },
     [leave],
   );
@@ -535,10 +568,10 @@ export function Workbench({
         togglePane(event.altKey, event.target);
       } else if (mod && !event.altKey && event.shiftKey && (key === "e" || event.code === "KeyE")) {
         event.preventDefault();
-        showInspector("document");
+        browseFiles();
       } else if (mod && !event.altKey && event.shiftKey && (key === "b" || event.code === "KeyB")) {
         event.preventDefault();
-        showInspector("board");
+        showBoard();
       } else if (
         mod &&
         !event.altKey &&
@@ -546,7 +579,7 @@ export function Workbench({
         (key === "i" || event.code === "KeyI")
       ) {
         event.preventDefault();
-        visitDraft();
+        askHere();
       } else if (event.altKey && !mod && !event.shiftKey) {
         if (event.code === "Digit1") {
           event.preventDefault();
@@ -559,7 +592,7 @@ export function Workbench({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [togglePane, showInspector, showRouter, visitDraft, removed, openTree]);
+  }, [togglePane, browseFiles, showBoard, showRouter, askHere, removed, openTree]);
 
   const spotIn = useCallback(
     ({ workspace, path }: { readonly workspace: number; readonly path: string }): FileSpot => ({
@@ -573,7 +606,7 @@ export function Workbench({
       const { workspace, ...metadata } = file;
       const workspaceId = project.workspaces[workspace];
       if (!workspaceId) return false;
-      setDocuments((current) => openDocumentTab(current, { workspaceId, file: metadata }));
+      setTabs((current) => openDocumentTab(current, { workspaceId, file: metadata }));
       return true;
     },
     [project.workspaces],
@@ -581,34 +614,27 @@ export function Workbench({
 
   const openFile = useCallback(
     (file: WorkspaceFile) => {
-      if (!openDocument(file)) return false;
-      enter({
-        selection: undefined,
-        expanded: showsDocuments(latest()),
-        tab: "document",
-        surface: "inspector",
-        file: spotIn(file),
-      });
-      layout.openInspector();
-      return true;
+      if (!openDocument(file)) return;
+      enter(documentPlace(latest(), spotIn(file)));
     },
-    [openDocument, enter, spotIn, layout.openInspector],
+    [openDocument, enter, spotIn],
+  );
+
+  const showDocument = useCallback(
+    (tab: DocumentTab) => enter(documentPlace(latest(), tabSpot(project.workspaces, tab))),
+    [enter, project.workspaces],
   );
 
   const openFolder = useCallback(
-    (folder: { readonly workspace: number; readonly path: string }) => {
-      setDocuments((current) => ({ ...current, active: null }));
-      enter({
-        selection: undefined,
-        expanded: showsDocuments(latest()),
-        tab: "document",
-        surface: "inspector",
-        file: undefined,
-        folder: spotIn(folder),
-      });
-      layout.openInspector();
+    (target: { readonly workspace: number; readonly path: string }) => {
+      const folder = spotIn(target);
+      if (kind === "mobile") enter({ ...documentPlace(latest()), folder });
+      else {
+        update({ folder });
+        layout.openNav();
+      }
     },
-    [enter, spotIn, layout.openInspector],
+    [enter, kind, spotIn, layout.openNav],
   );
   const folder = useMemo(() => {
     const workspace =
@@ -621,33 +647,21 @@ export function Workbench({
     [project.id],
   );
 
-  const openingFile = useRef<{ readonly file?: FileSpot }>(undefined);
-  const revisitFile = (file: FileSpot | undefined, landing = false) => {
-    const pointed = landing && file && Boolean(file.start || file.heading || file.diff);
-    if (!pointed && sameFile(file, activeFile)) return;
-    if (!file) {
-      setDocuments((current) => ({ ...current, active: null }));
-      return;
-    }
-    openingFile.current = { file };
-    const known = documents.tabs.find((item) =>
-      sameFile(file, {
-        path: item.file.path,
-        workspace: workspaceHint(project.workspaces, project.workspaces.indexOf(item.workspaceId)),
-      }),
-    );
-    if (known && !pointed) {
-      setDocuments((current) => ({ ...current, active: documentTabId(known) }));
-      return;
-    }
+  const withoutFile = (): Partial<Place> => ({
+    file: undefined,
+    ...(kind !== "mobile" && { center: "router" }),
+  });
+  const revisitFile = (file: FileSpot, landing = false) => {
+    const pointed = landing && Boolean(file.start || file.heading || file.diff);
+    const id = spotId(project.workspaces, file);
+    if (!pointed && tabs.documents.some((item) => documentTabId(item) === id)) return;
     const current = pending();
     resolveProjectFile({ path: file.path, workspace: file.workspace }).then(
       (found) => {
-        openingFile.current = undefined;
         if (!current()) return;
         if ("directory" in found) {
-          setDocuments((current) => ({ ...current, active: null }));
-          update({ file: undefined, folder: spotIn(found.directory) });
+          update({ ...withoutFile(), folder: spotIn(found.directory) });
+          layout.openNav();
           return;
         }
         const { path, workspace } = found.file;
@@ -659,10 +673,9 @@ export function Workbench({
         });
       },
       () => {
-        openingFile.current = undefined;
         if (!current()) return;
         showToast("Can’t find {message}", file.path);
-        leave({ file: activeFile });
+        leave(withoutFile());
       },
     );
   };
@@ -672,21 +685,39 @@ export function Workbench({
     if (frame?.inspectorClosed) layout.closeInspector();
     else if (frame || surface === "inspector") layout.openInspector();
     if (!returning && place.message) setRouterFocus(place.message);
-    if (tab === "document" && !selection) revisitFile(place.file, landing);
+    if (center === "document" && place.file) revisitFile(place.file, landing);
   });
   useLayoutEffect(() => {
     void entry;
     arrive();
   }, [entry]);
-  useLayoutEffect(() => {
-    if (openingFile.current) {
-      if (sameFile(openingFile.current.file, activeFile)) openingFile.current = undefined;
-      return;
-    }
-    const { tab, selection, file } = latest();
-    if (tab === "document" && !selection && !sameFile(file, activeFile))
-      leave({ file: activeFile });
-  }, [activeFile, leave]);
+
+  const git = useWorkspaceGit(
+    project,
+    !removed && (layout.mobile ? shown === "document" : !layout.navClosed || shown === "document"),
+  );
+  const dirty = useDirtyDocuments(project.id);
+  const openIds = useMemo(() => new Set(tabs.documents.map(documentTabId)), [tabs.documents]);
+  const { leave: leaveDocument, confirm: confirmLeave } = useDocumentLeave(project.id, openIds);
+  const closeDocumentNow = useRef<(id: string) => void>(() => {});
+  closeDocumentNow.current = (id: string) => {
+    const { tabs: rest, next } = closeDocumentTab(tabs, id);
+    const here = ({ center, file }: Place) =>
+      center === "document" && spotId(project.workspaces, file) === id;
+    if (here(latest()))
+      leave(
+        next
+          ? { ...documentPlace(latest(), tabSpot(project.workspaces, next)) }
+          : { ...withoutFile(), surface: "center" },
+        here,
+      );
+    setTabs(rest);
+  };
+  const requestClose = useCallback(
+    (id: string, name: string) =>
+      leaveDocument({ id, name, proceed: () => closeDocumentNow.current(id) }),
+    [leaveDocument],
+  );
   const openMessageRef = useCallback(
     (ref: MessageFocus | EeveeMessageRef) => openRouterFocus(ref),
     [openRouterFocus],
@@ -724,20 +755,15 @@ export function Workbench({
               return;
             }
             enter({
-              fileFocus: target.focus,
-              file: {
+              ...documentPlace(latest(), {
                 ...spotIn(target.file),
                 start: target.focus.start,
                 end: target.focus.end,
                 heading: target.focus.heading,
                 diff: target.focus.diff,
-              },
-              expanded: showsDocuments(latest()),
-              selection: undefined,
-              tab: "document",
-              surface: "inspector",
+              }),
+              fileFocus: target.focus,
             });
-            layout.openInspector();
         }
       });
     },
@@ -752,7 +778,6 @@ export function Workbench({
       applyBoardSelection,
       openDocument,
       openFolder,
-      layout.openInspector,
     ],
   );
 
@@ -777,8 +802,8 @@ export function Workbench({
     ...(
       [
         ["Router", "Alt+1", showRouter],
-        ["Documents", "Mod+Shift+E", () => showInspector("document")],
-        ["Board", "Mod+Shift+B", () => showInspector("board")],
+        ["Files", "Mod+Shift+E", browseFiles],
+        ["Board", "Mod+Shift+B", showBoard],
       ] as const
     ).map(([key, keys, run]) => ({
       id: key,
@@ -835,6 +860,17 @@ export function Workbench({
       keywords: "Toggle inspector",
       run: () => togglePane(true),
     },
+    ...(layout.canSplit && shown !== "router"
+      ? [
+          {
+            id: "split",
+            group: t("Layout"),
+            label: t("Show Router alongside"),
+            keywords: "split Router side by side 并排 分栏",
+            run: layout.toggleSplit,
+          },
+        ]
+      : []),
     ...appearance,
     ...settingsCommands(t, settings),
     {
@@ -856,22 +892,12 @@ export function Workbench({
   ];
 
   useEscapeLayer(drawerOpen, dismissInspector);
-  useEscapeLayer(documentsExpanded, toggleDocuments);
   const detailInactive = layout.mobile
     ? surface !== (detailExpanded ? "center" : "inspector")
     : detailExpanded
       ? drawerOpen
       : inspectorClosed;
-  useEscapeLayer(
-    (detail !== undefined && !detailInactive) ||
-      !!(
-        fileFocus &&
-        tab === "document" &&
-        !inspectorClosed &&
-        (!layout.mobile || surface === "inspector")
-      ),
-    back,
-  );
+  useEscapeLayer(detailDocked && !detailInactive, back);
   const projectIcon = getProjectIcon(project.id);
   const pageName = (() => {
     switch (whereabouts(place)) {
@@ -889,7 +915,8 @@ export function Workbench({
   useEffect(() => {
     document.title = pageTitle;
   }, [pageTitle]);
-  const routerActivity = useMemo(
+  const findInRouter = useRef<() => void>(null);
+  const routerActions = useMemo(
     () => (
       <>
         {activeWork && (
@@ -897,16 +924,55 @@ export function Workbench({
             type="button"
             className="running-pill"
             title={[activeWork.title, activeWork.progress].filter(Boolean).join(" · ")}
-            onClick={() => openBoardItem(activeWork.selection, false)}
+            onClick={() => openBoardItem(activeWork.selection)}
           >
             <span className="ev-dot" aria-hidden="true" />
             {t("{count} in progress", { count: activeWork.count })}
           </button>
         )}
+        <button
+          type="button"
+          className="icon"
+          aria-label={t("Find in conversation")}
+          title={shortcutHint(t("Find in conversation"), "Mod+F")}
+          onClick={() => findInRouter.current?.()}
+        >
+          <Search />
+        </button>
+        {!removed && (
+          <button
+            type="button"
+            className="icon"
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Alt+3"
+            aria-label={t("Open history tree")}
+            title={shortcutHint(t("Open history tree"), "Alt+3")}
+            onClick={openTree}
+          >
+            <ListTree />
+          </button>
+        )}
       </>
     ),
-    [activeWork, openBoardItem, t],
+    [activeWork, openBoardItem, openTree, removed, t],
   );
+  const { ticket: tabbedTicket } = tabs;
+  const ticketTab = useMemo<TicketTab | undefined>(() => {
+    if (!tabbedTicket) return;
+    const summary = tickets.find(({ id }) => id === tabbedTicket.id);
+    return {
+      title: summary?.title ?? tabbedTicket.id,
+      icon: summary && (
+        <TicketStateIcon status={summary.status} waitingForUser={waitingTickets.has(summary.id)} />
+      ),
+      open: () => openBoardItem(tabbedTicket, true),
+      close: closeTicketTab,
+    };
+  }, [tabbedTicket, tickets, waitingTickets, openBoardItem, closeTicketTab]);
+  const activeFile = useMemo(() => {
+    const workspace = activeTab ? project.workspaces.indexOf(activeTab.workspaceId) : -1;
+    return activeTab && workspace >= 0 ? { workspace, path: activeTab.file.path } : undefined;
+  }, [activeTab, project.workspaces]);
 
   const openNav = useMemo(() => {
     if (!layout.navClosed) return;
@@ -984,217 +1050,290 @@ export function Workbench({
     ],
   );
 
+  const explorer = (
+    <PanelBoundary resetKeys={[project.id]}>
+      <FileExplorer
+        project={project}
+        active={!removed && (layout.mobile ? shown === "document" : !layout.navClosed)}
+        activeFile={activeFile}
+        folder={folder}
+        gitByWorkspace={git.byWorkspace}
+        onRefreshGit={git.refresh}
+        open={openFile}
+      />
+    </PanelBoundary>
+  );
+  const tabStrip = (!layout.mobile || (surface === "center" && shown === "document")) && (
+    <CenterTabs
+      shown={shown}
+      split={split}
+      toggleSplit={layout.canSplit && shown !== "router" ? layout.toggleSplit : undefined}
+      documents={tabs.documents}
+      active={activeTab && activeId}
+      dirty={dirty}
+      ticket={layout.mobile ? undefined : ticketTab}
+      pendingQuestions={state?.counts.pendingQuestions ?? 0}
+      openRouter={layout.mobile ? undefined : showRouter}
+      browse={layout.mobile ? browseFiles : undefined}
+      openDocument={showDocument}
+      closeDocument={requestClose}
+      inert={drawerOpen}
+      start={openNav}
+      actions={!layout.mobile && !routerHidden && routerActions}
+      end={openInspector}
+    />
+  );
+
   return (
     <ProjectSignalsProvider value={feed.subscribe}>
       <ReadingProvider value={reading}>
         <RichMarkdownProvider value={richMarkdown}>
-          <main
-            ref={shell}
-            className="workbench"
-            data-surface={surface}
-            data-nav-closed={layout.navClosed}
-            data-inspector-closed={inspectorClosed}
-            data-resizing={layout.resizing}
-            style={
-              {
-                "--nav-width": `${layout.nav}px`,
-                "--inspector-width": `${layout.inspector}px`,
-                "--drawer-width": `${layout.drawerWidth}px`,
-              } as CSSProperties
-            }
-          >
-            {(routerHidden || (layout.mobile && surface !== "center")) && (
-              <h1 className="sr-only">{project.title}</h1>
-            )}
-            <WorkbenchSidebar
-              project={project}
-              projects={projects}
-              activity={activity}
-              select={(id) => (id === project.id ? showRouter() : select(id))}
-              create={create}
-              hidden={layout.navClosed || drawerOpen}
-              collapse={
-                layout.mobile
-                  ? undefined
-                  : () => {
-                      nextFocus.current = "left-open";
-                      layout.toggleNav();
-                    }
+          <RouterConversationProvider projectId={project.id} enabled={!removed}>
+            <main
+              ref={shell}
+              className="workbench"
+              data-surface={surface}
+              data-shown={shown}
+              data-split={split}
+              data-nav-closed={layout.navClosed}
+              data-inspector-closed={inspectorClosed}
+              data-resizing={layout.resizing}
+              style={
+                {
+                  "--nav-width": `${layout.nav}px`,
+                  "--inspector-width": `${layout.inspector}px`,
+                  "--drawer-width": `${layout.drawerWidth}px`,
+                } as CSSProperties
               }
-              error={
-                action.error ||
-                (removed
-                  ? t("Project was removed.")
-                  : routerHidden || layout.mobile
-                    ? error
-                    : undefined)
-              }
-              editProject={() => edit()}
-              attention={attention}
-              openSettings={() => settings(attention?.section, attention?.provider)}
-              openPalette={() => setOverlay("palette")}
-            />
-            <div className="center pane" inert={drawerOpen || routerHidden}>
-              <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
-                <Router
-                  project={project}
-                  enabled={!removed}
-                  projectIcon={projectIcon}
+            >
+              {!(layout.mobile && surface === "center" && shown === "router") && (
+                <h1 className="sr-only">{project.title}</h1>
+              )}
+              <WorkbenchSidebar
+                header={
+                  layout.mobile ? (
+                    <>
+                      <h2>{t("Projects")}</h2>
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label={t("New project")}
+                        title={t("New project")}
+                        onClick={create}
+                      >
+                        <Plus />
+                      </button>
+                    </>
+                  ) : (
+                    <ProjectSwitcher
+                      project={project}
+                      projects={projects}
+                      activity={activity}
+                      others={otherProjects}
+                      select={select}
+                      create={create}
+                      edit={() => edit()}
+                    />
+                  )
+                }
+                hidden={layout.navClosed || drawerOpen}
+                collapse={
+                  layout.mobile
+                    ? undefined
+                    : () => {
+                        nextFocus.current = "left-open";
+                        layout.toggleNav();
+                      }
+                }
+                error={
+                  action.error ||
+                  (removed
+                    ? t("Project was removed.")
+                    : routerHidden || layout.mobile
+                      ? error
+                      : undefined)
+                }
+                attention={attention}
+                openSettings={() => settings(attention?.section, attention?.provider)}
+                openPalette={() => setOverlay("palette")}
+              >
+                {layout.mobile ? (
+                  <ProjectList
+                    projects={projects}
+                    activeId={project.id}
+                    activity={activity}
+                    select={(id) => (id === project.id ? showRouter() : select(id))}
+                    edit={() => edit()}
+                  />
+                ) : (
+                  explorer
+                )}
+              </WorkbenchSidebar>
+              {tabStrip}
+              <div className="center pane" hidden={routerHidden} inert={drawerOpen}>
+                <PanelBoundary resetKeys={[project.id]} hidden={routerHidden}>
+                  <Router
+                    project={project}
+                    enabled={!removed}
+                    projectIcon={projectIcon}
+                    tickets={tickets}
+                    running={state?.router.activity === "running"}
+                    failed={state?.router.activity === "failed"}
+                    questions={questions}
+                    focus={routerFocus}
+                    ensureQuestion={ensureQuestion}
+                    questionStatus={questionStatus}
+                    openQuestion={openQuestion}
+                    quote={quote}
+                    markMessage={markMessage}
+                    openQuoteAnchor={openQuoteAnchor}
+                    hidden={routerHidden}
+                    header={layout.mobile ? routerActions : undefined}
+                    findRef={findInRouter}
+                    openModels={settings}
+                    connectionError={error}
+                    readiness={attention?.router}
+                  />
+                </PanelBoundary>
+              </div>
+              <Documents
+                project={project}
+                tabs={tabs.documents}
+                active={activeTab && activeId}
+                dirty={dirty}
+                git={git}
+                hidden={shown !== "document"}
+                inert={drawerOpen}
+                leave={leaveDocument}
+                close={requestClose}
+                browse={browseFiles}
+                back={back}
+                quote={quote}
+                addDraft={addDraft}
+                fileFocus={fileFocus}
+              >
+                {layout.mobile && !activeTab && explorer}
+              </Documents>
+              <PanelBoundary resetKeys={[project.id]}>
+                <Inspector
+                  projectId={project.id}
                   tickets={tickets}
-                  running={state?.router.activity === "running"}
-                  failed={state?.router.activity === "failed"}
+                  counts={state?.counts}
                   questions={questions}
-                  focus={routerFocus}
-                  ensureQuestion={ensureQuestion}
-                  questionStatus={questionStatus}
+                  ticketsHistory={ticketsHistory}
                   openQuestion={openQuestion}
-                  quote={quote}
-                  markMessage={markMessage}
-                  openTree={removed ? undefined : openTree}
-                  openQuoteAnchor={openQuoteAnchor}
-                  hidden={routerHidden}
-                  start={openNav}
-                  end={openInspector}
-                  openModels={settings}
-                  connectionError={error}
-                  readiness={attention?.router}
-                  activity={routerActivity}
+                  visitDraft={visitDraft}
+                  selection={selection}
+                  covered={detailDocked}
+                  openBoardItem={openBoardItem}
+                  closed={inspectorClosed}
+                  close={layout.mobile ? undefined : dismissInspector}
                 />
               </PanelBoundary>
-            </div>
-            <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
-              <Inspector
-                project={project}
-                documents={documents}
-                setDocuments={setDocuments}
-                tickets={tickets}
-                counts={state?.counts}
-                questions={questions}
-                ticketsHistory={ticketsHistory}
-                openQuestion={openQuestion}
-                visitDraft={visitDraft}
-                tab={tab}
-                setTab={showInspector}
-                fileFocus={fileFocus}
-                folder={folder}
-                clearFileFocus={clearFileFocus}
-                backFromFile={fileFocus && tab === "document" ? back : undefined}
-                selection={selection}
-                detailDocked={detailDocked}
-                openBoardItem={openBoardItem}
-                openDocument={openFile}
-                closed={inspectorClosed}
-                closePane={layout.mobile ? undefined : dismissInspector}
-                mobile={layout.mobile}
-                expanded={documentsExpanded}
-                toggleExpanded={layout.mobile ? undefined : toggleDocuments}
-                start={documentsExpanded && openNav}
-                quote={quote}
-              />
-            </PanelBoundary>
-            {selection && detail && (
-              <PanelBoundary
-                resetKeys={[project.id, selection.id, detailExpanded]}
-                hidden={detailInactive}
-              >
-                <Suspense fallback={null}>
-                  <BoardDetail
-                    key={selection.id}
-                    projectId={project.id}
-                    ticket={detail}
-                    expanded={detailExpanded}
-                    selection={selection}
-                    navigate={openBoardItem}
-                    questions={questions}
-                    openQuestion={openQuestion}
-                    openSource={openQuoteAnchor}
-                    continueWork={continueWork}
-                    openSettings={settings}
-                    inactive={detailInactive}
-                    start={detailExpanded && openNav}
-                    close={back}
-                    forget={() => forgetTicket(selection.id)}
-                    togglePlacement={togglePlacement}
-                    quote={quote}
-                  />
-                </Suspense>
-              </PanelBoundary>
-            )}
-            {drawerOpen && (
-              <button
-                type="button"
-                className="drawer-backdrop"
-                aria-label={t("Dismiss inspector")}
-                tabIndex={-1}
-                onClick={dismissInspector}
-              />
-            )}
-            {!layout.mobile && !layout.navClosed && !drawerOpen && (
-              <Sash
-                side="left"
-                label={t("Resize sidebar")}
-                controls="workbench-sidebar"
-                min={NAV_MIN}
-                max={layout.navMax}
-                width={layout.nav}
-                preview={layout.previewNav}
-                commit={layout.commitNav}
-                reset={layout.resetNav}
-                stop={layout.stopResize}
+              {selection && detail && (
+                <PanelBoundary
+                  resetKeys={[project.id, selection.id, detailExpanded]}
+                  hidden={detailInactive}
+                >
+                  <Suspense fallback={null}>
+                    <BoardDetail
+                      key={selection.id}
+                      projectId={project.id}
+                      ticket={detail}
+                      expanded={detailExpanded}
+                      selection={selection}
+                      navigate={openBoardItem}
+                      questions={questions}
+                      openQuestion={openQuestion}
+                      openSource={openQuoteAnchor}
+                      continueWork={continueWork}
+                      openSettings={settings}
+                      inactive={detailInactive}
+                      close={back}
+                      forget={() => forgetTicket(selection.id)}
+                      togglePlacement={togglePlacement}
+                      quote={quote}
+                    />
+                  </Suspense>
+                </PanelBoundary>
+              )}
+              {drawerOpen && (
+                <button
+                  type="button"
+                  className="drawer-backdrop"
+                  aria-label={t("Dismiss inspector")}
+                  tabIndex={-1}
+                  onClick={dismissInspector}
+                />
+              )}
+              {!layout.mobile && !layout.navClosed && !drawerOpen && (
+                <Sash
+                  side="left"
+                  label={t("Resize sidebar")}
+                  controls="workbench-sidebar"
+                  min={NAV_MIN}
+                  max={layout.navMax}
+                  width={layout.nav}
+                  preview={layout.previewNav}
+                  commit={layout.commitNav}
+                  reset={layout.resetNav}
+                  stop={layout.stopResize}
+                />
+              )}
+              {!layout.mobile && !layout.drawer && !inspectorClosed && (
+                <Sash
+                  side="right"
+                  label={t("Resize inspector")}
+                  controls="workbench-inspector"
+                  min={INSPECTOR_MIN}
+                  max={layout.inspectorMax}
+                  width={layout.inspector}
+                  preview={layout.previewInspector}
+                  commit={layout.commitInspector}
+                  reset={layout.resetInspector}
+                  stop={layout.stopResize}
+                />
+              )}
+            </main>
+            {layout.mobile && (
+              <MobileNav
+                view={mobileView(place)}
+                open={openMobileView}
+                pendingQuestions={state?.counts.pendingQuestions ?? 0}
+                routerRunning={state?.router.activity === "running"}
+                runningTickets={activeWork?.count ?? 0}
+                otherProjects={otherProjects}
               />
             )}
-            {!layout.mobile && !layout.drawer && !inspectorClosed && !documentsExpanded && (
-              <Sash
-                side="right"
-                label={t("Resize inspector")}
-                controls="workbench-inspector"
-                min={INSPECTOR_MIN}
-                max={layout.inspectorMax}
-                width={layout.inspector}
-                preview={layout.previewInspector}
-                commit={layout.commitInspector}
-                reset={layout.resetInspector}
-                stop={layout.stopResize}
+            {prompt}
+            {confirmLeave}
+            {tree && !removed && (
+              <Suspense fallback={null}>
+                <HistoryTree
+                  projectId={project.id}
+                  editEntryId={tree.editEntryId}
+                  close={closeTree}
+                  openMessage={openMessageRef}
+                  openTicket={(id: TicketId) => applyBoardSelection({ id })}
+                />
+              </Suspense>
+            )}
+            {overlay === "palette" && (
+              <CommandPalette
+                items={buildCommands()}
+                tickets={{ projectId: project.id, command: ticketCommand }}
+                close={() => setOverlay(undefined)}
               />
             )}
-          </main>
-          {layout.mobile && (
-            <MobileNav
-              view={mobileView(place)}
-              open={openMobileView}
-              pendingQuestions={state?.counts.pendingQuestions ?? 0}
-              routerRunning={state?.router.activity === "running"}
-              runningTickets={activeWork?.count ?? 0}
-              otherProjects={otherProjects}
-            />
-          )}
-          {prompt}
-          {tree && !removed && (
-            <Suspense fallback={null}>
-              <HistoryTree
+            {overlay === "quick-open" && (
+              <QuickOpen
                 projectId={project.id}
-                editEntryId={tree.editEntryId}
-                close={closeTree}
-                openMessage={openMessageRef}
-                openTicket={(id: TicketId) => applyBoardSelection({ id })}
+                openFiles={openFiles}
+                openFile={openFile}
+                close={() => setOverlay(undefined)}
               />
-            </Suspense>
-          )}
-          {overlay === "palette" && (
-            <CommandPalette
-              items={buildCommands()}
-              tickets={{ projectId: project.id, command: ticketCommand }}
-              close={() => setOverlay(undefined)}
-            />
-          )}
-          {overlay === "quick-open" && (
-            <QuickOpen
-              projectId={project.id}
-              openFiles={openFiles}
-              openFile={openFile}
-              close={() => setOverlay(undefined)}
-            />
-          )}
+            )}
+          </RouterConversationProvider>
         </RichMarkdownProvider>
       </ReadingProvider>
     </ProjectSignalsProvider>

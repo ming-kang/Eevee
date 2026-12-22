@@ -13,8 +13,8 @@ import {
   ChevronRight,
   CircleStop,
   Maximize2,
+  MessageSquareText,
   Minimize2,
-  Quote as QuoteIcon,
   Trash2,
 } from "lucide-react";
 import {
@@ -76,7 +76,7 @@ type BoardDetailProps = {
   projectId: ProjectId;
   ticket: TicketSummary;
   selection: BoardSelection;
-  navigate: (next?: BoardSelection, expand?: boolean, push?: boolean) => void;
+  navigate: (next: BoardSelection, expand?: boolean, push?: boolean) => void;
   questions: readonly RouterQuestion[];
   openQuestion: (id: QuestionId) => void;
   openSource: DeliveryActions["openSource"];
@@ -85,7 +85,6 @@ type BoardDetailProps = {
   openSettings: (section?: SettingsSection, provider?: string) => void;
   expanded: boolean;
   inactive: boolean;
-  start?: ReactNode;
   close: () => void;
   forget: () => void;
   togglePlacement: () => void;
@@ -150,11 +149,11 @@ function TicketRequirements({
                 <button
                   className="icon"
                   type="button"
-                  title={t("Quote")}
-                  aria-label={t("Quote")}
+                  title={t("Ask Router")}
+                  aria-label={t("Ask Router")}
                   onClick={() => quote(todo.text, ticketSource(ticket, todo.id))}
                 >
-                  <QuoteIcon />
+                  <MessageSquareText />
                 </button>
               </li>
             ))}
@@ -478,7 +477,6 @@ export function BoardDetail(props: BoardDetailProps) {
     openSettings,
     expanded,
     inactive,
-    start,
     close,
     forget,
     togglePlacement,
@@ -612,8 +610,7 @@ export function BoardDetail(props: BoardDetailProps) {
       inert={inactive}
     >
       <div className="pane ticket-sheet">
-        <header className={expanded ? "bar board-detail-tools" : "board-detail-tools"}>
-          {start}
+        <header className="board-detail-tools">
           <button
             ref={back}
             type="button"
@@ -671,8 +668,8 @@ export function BoardDetail(props: BoardDetailProps) {
                       className="ticket-link"
                       onClick={() => quote(ticket.title, ticketSource(ticket))}
                     >
-                      <QuoteIcon />
-                      {t("Quote ticket")}
+                      <MessageSquareText />
+                      {t("Ask Router")}
                     </button>
                   )}
                 </div>
@@ -769,7 +766,6 @@ export function BoardDetail(props: BoardDetailProps) {
           projectId={projectId}
           ticket={ticket}
           panel={panel}
-          start={start}
           placement={placement}
           messageFocus={selection.messageFocus}
           setPanel={open}

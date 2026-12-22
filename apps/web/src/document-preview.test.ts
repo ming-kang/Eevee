@@ -374,11 +374,11 @@ test("document focus targets repeated formatted blocks after frontmatter by phys
     "\uFEFF---\r\ntitle: test\r\n---\r\n## 核查日期\r\n**same**\r\n\r\n## 核查日期\r\n**same**";
   const { body } = parseFrontmatter(source);
   assert.equal(
-    renderMarkdown(body, "en", undefined, { source, start: 7, end: 8 }),
-    "<h2>核查日期</h2>\n<p><strong>same</strong></p>\n<h2 data-preview-focus>核查日期</h2>\n<p data-preview-focus><strong>same</strong></p>\n",
+    renderMarkdown(body, "en", undefined, { source, focus: { start: 7, end: 8 } }),
+    '<h2 data-lines="4-4">核查日期</h2>\n<p data-lines="5-5"><strong>same</strong></p>\n<h2 data-lines="7-7" data-preview-focus>核查日期</h2>\n<p data-lines="8-8" data-preview-focus><strong>same</strong></p>\n',
   );
   assert.match(
-    renderMarkdown(body, "en", undefined, { source, start: 2, end: 2 }),
+    renderMarkdown(body, "en", undefined, { source, focus: { start: 2, end: 2 } }),
     /<mark data-preview-focus>title: test<\/mark>/,
   );
   assert.doesNotMatch(renderMarkdown(body), /data-preview-focus/);
@@ -387,9 +387,12 @@ test("document focus targets repeated formatted blocks after frontmatter by phys
 test("document focus selects the matching list item and falls back for invisible locations", () => {
   const source = "- same\n- same\n\n[ref]: https://example.org\n\n> **same**";
   const at = (line: number) =>
-    renderMarkdown(source, "en", undefined, { source, start: line, end: line });
-  assert.match(at(2), /<li>same<\/li>\n<li data-preview-focus>same<\/li>/);
-  assert.match(at(6), /<blockquote data-preview-focus>/);
+    renderMarkdown(source, "en", undefined, { source, focus: { start: line, end: line } });
+  assert.match(
+    at(2),
+    /<li data-lines="1-1">same<\/li>\n<li data-lines="2-2" data-preview-focus>same<\/li>/,
+  );
+  assert.match(at(6), /<blockquote data-lines="6-6" data-preview-focus>/);
   assert.match(at(4), /<mark data-preview-focus>\[ref\]: https:\/\/example.org<\/mark>/);
 });
 
@@ -426,24 +429,24 @@ test("table focus highlights all overlapping rows or shows the entire requested 
 test("focused documents preserve the restricted renderer for links and escape source fallbacks", () => {
   const source = "[example](https://example.com)\n\n- [same](https://example.com)\n\n## 核查日期";
   assert.equal(
-    renderMarkdown(source, "en", undefined, { source, start: 3, end: 3 }).replace(
-      " data-preview-focus",
+    renderMarkdown(source, "en", undefined, { source, focus: { start: 3, end: 3 } }).replace(
+      / data-(?:preview-focus|lines="[\d-]+")/g,
       "",
     ),
     renderMarkdown(source),
   );
   const code = `\`\`\`\n${"content\n".repeat(30)}<img src=x>\n\`\`\``;
   assert.match(
-    renderMarkdown(code, "en", undefined, { source: code, start: 32, end: 32 }),
+    renderMarkdown(code, "en", undefined, { source: code, focus: { start: 32, end: 32 } }),
     /<mark data-preview-focus>&lt;img src=x&gt;<\/mark>/,
   );
 });
 
 test("a deep heading after repeated paragraphs gets exactly one focus target", () => {
   const source = `${"**same**\n\n".repeat(158)}## 核查日期`;
-  const html = renderMarkdown(source, "en", undefined, { source, start: 317, end: 317 });
+  const html = renderMarkdown(source, "en", undefined, { source, focus: { start: 317, end: 317 } });
   assert.equal(html.match(/data-preview-focus/g)?.length, 1);
-  assert.match(html, /<h2 data-preview-focus>核查日期<\/h2>\n$/);
+  assert.match(html, /<h2 data-lines="317-317" data-preview-focus>核查日期<\/h2>\n$/);
 });
 
 test("bare CR lines agree between quote verification and quoted table cells", () => {

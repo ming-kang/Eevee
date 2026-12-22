@@ -25,7 +25,13 @@ export function splitLeadingQuote(text: string): { quote?: string; body: string 
 }
 
 export type MessageFocus = Extract<QuoteAnchor, { kind: "message" }>;
-export type Quote = (text: string, source?: QuoteAnchor, point?: { x: number; y: number }) => void;
+export type QuoteIntent = "ask" | "draft";
+export type Quote = (
+  text: string,
+  source?: QuoteAnchor,
+  point?: { x: number; y: number },
+  intent?: QuoteIntent,
+) => void;
 
 export function quoteAnchorLabel(anchor: QuoteAnchor) {
   if (anchor.kind === "ticket")

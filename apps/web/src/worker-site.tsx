@@ -37,7 +37,6 @@ import { workerDisplayName, workerOutcome } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 type SessionProps = {
-  start?: ReactNode;
   placement: ReactNode;
   projectId: ProjectId;
   ticket: Ticket;
@@ -244,7 +243,6 @@ export function TicketSession(props: SessionProps) {
     >
       <header className="worker-site-header">
         <span className="worker-site-single">
-          {props.start}
           <button
             ref={back}
             className="icon"

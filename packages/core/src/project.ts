@@ -30,6 +30,8 @@ import type {
   BackgroundTaskId,
   CompactConversationResponse,
   DeleteRequest,
+  FileThreadsQuery,
+  FileThreadsResponse,
   ListProjectTasksQuery,
   ListTasksQuery,
   MarkRequest,
@@ -66,6 +68,7 @@ import type { ProjectEventListener } from "./event-feed.ts";
 import { readTicketEvents } from "./events.ts";
 import { setMark } from "./history/marks.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
+import { readFileThreads } from "./history/threads.ts";
 import { readTree } from "./history/tree.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
@@ -125,6 +128,7 @@ export type OpenProjectDeps = {
 type ProjectRouterHandle = {
   readonly work: ProjectRuntime["work"];
   tree(query?: TreeQuery, context?: Context): Promise<TreePage>;
+  fileThreads(query: FileThreadsQuery, context?: Context): Promise<FileThreadsResponse>;
   mark(input: MarkRequest, context?: Context): Promise<void>;
   send(
     input: RouterInput,
@@ -306,6 +310,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     work: runtime.work,
     tree: async (query = {}, context = BACKGROUND_CONTEXT) =>
       readTree(await historyAccess()(context), query),
+    fileThreads: async (query, context = BACKGROUND_CONTEXT) =>
+      readFileThreads(await historyAccess()(context), query),
     mark: async (input, context = BACKGROUND_CONTEXT) =>
       setMark(harness, historyAccess(), "user", input, context),
     send: (input, context = BACKGROUND_CONTEXT, options) =>

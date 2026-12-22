@@ -6,13 +6,11 @@ import {
   type WorkspaceFile,
 } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
-import { Copy, Eye, File, Folder, Pencil, RefreshCw, WrapText, X } from "lucide-react";
+import { Copy, Eye, Pencil, RefreshCw, WrapText } from "lucide-react";
 import {
   Component,
-  type Dispatch,
   memo,
   type ReactNode,
-  type SetStateAction,
   Suspense,
   useCallback,
   useEffect,
@@ -21,16 +19,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { api, isRetiredProject, useAction, useQuery, workspaceFetch } from "./api.ts";
+import { api, useAction, useQuery, workspaceFetch } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
-import {
-  createDocumentDrafts,
-  type DocumentDraft,
-  isDirty,
-  type LeaveRequest,
-  requestLeave,
-  settleLeave,
-} from "./document-drafts.ts";
+import { type DocumentDraft, isDirty } from "./document-drafts.ts";
+import { documentDrafts, type LeaveDocument } from "./document-leave.tsx";
 import { DocumentNotice } from "./document-notice.tsx";
 import { type DocumentProblem, previewLimit, responseProblem } from "./document-problem.ts";
 import {
@@ -40,17 +32,15 @@ import {
   selectedSource,
 } from "./document-quote.ts";
 import {
-  closeDocumentTab,
-  type DocumentTabs,
+  type DocumentTab,
   documentTabId,
   type PreviewRevision,
   previewMode,
   syncPreviewRevision,
 } from "./document-tabs.ts";
-import { type DocumentPlacement, type DocumentTool, DocumentToolbar } from "./document-toolbar.tsx";
+import { type AskAbout, DocumentThreads } from "./document-threads.tsx";
+import { type DocumentTool, DocumentToolbar } from "./document-toolbar.tsx";
 import { ProblemError } from "./error-messages.ts";
-import { type ExplorerTarget, FileExplorer } from "./file-explorer.tsx";
-import type { WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import { ImagePreview } from "./image-preview.tsx";
 import { lazyPart } from "./lazy-part.ts";
@@ -66,11 +56,12 @@ import {
   workspaceServeUrl,
   workspaceUrl,
 } from "./preview.ts";
-import type { Quote } from "./quote.ts";
+import type { Annotation, Quote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { TablePreview } from "./table-preview.tsx";
 import { showToast } from "./toast.tsx";
-import { ConfirmDialog, Empty, ErrorLine, useCopyFeedback } from "./ui.tsx";
+import { Empty, ErrorLine, useCopyFeedback } from "./ui.tsx";
+import type { WorkspaceGit } from "./workspace-git.ts";
 
 const CodeEditor = lazyPart(() => import("./code-editor.tsx"));
 const Spreadsheet = lazyPart(() => import("./spreadsheet.tsx"));
@@ -106,20 +97,6 @@ class PreviewBoundary extends Component<PreviewBoundaryProps> {
   override render() {
     return this.state.failed ? this.props.fallback : this.props.children;
   }
-}
-
-const drafts = createDocumentDrafts();
-
-function useUnsavedWarning() {
-  const unsaved = useSyncExternalStore(drafts.subscribe, () =>
-    drafts.dirtyProjects().some((id) => !isRetiredProject(id)),
-  );
-  useEffect(() => {
-    if (!unsaved) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [unsaved]);
 }
 
 const windowsDirectory = /^(?:[a-z]:|\\\\)/i;
@@ -192,8 +169,9 @@ const FilePreview = memo(function FilePreview({
   quote,
   focus,
   visit,
-  expanded,
-  toggleExpanded,
+  back,
+  active,
+  addDraft,
 }: {
   projectId: ProjectId;
   file: WorkspaceFile;
@@ -202,13 +180,26 @@ const FilePreview = memo(function FilePreview({
   visit?: number;
   gitStatus?: GitFileStatusCode | "pending";
   onGitRefresh?: () => void;
-  leave: (request: LeaveRequest) => void;
+  leave: LeaveDocument;
   close: (id: string, name: string) => void;
   browse: () => void;
   quote?: Quote;
   focus?: FileFocus;
-} & DocumentPlacement) {
+  back?: () => void;
+  active: boolean;
+  addDraft: (item: Annotation) => boolean;
+}) {
   const { t } = useI18n();
+  const threads = useRef<AskAbout>(null);
+  const [focusMissing, setFocusMissing] = useState(false);
+  const askOrQuote = useCallback<Quote>(
+    (text, source, point, intent) => {
+      const here = source?.kind === "file" && source.path === file.path;
+      if (intent === "ask" && here && threads.current) threads.current(source, text);
+      else quote?.(text, source, point, intent);
+    },
+    [quote, file.path],
+  );
   const scope = useRef<HTMLElement>(null);
   const url = workspaceUrl(projectId, file);
   const serveUrl = workspaceServeUrl(projectId, file);
@@ -225,8 +216,10 @@ const FilePreview = memo(function FilePreview({
   const fullPath = `${directory.endsWith(separator) ? directory : directory + separator}${file.path.replaceAll("/", separator)}`;
   const kind = previewKind(file.mimeType);
   const limit = previewLimit(kind);
-  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(projectId, id));
-  const setDraft = (next: DocumentDraft | undefined) => drafts.set(projectId, id, next);
+  const draft = useSyncExternalStore(documentDrafts.subscribe, () =>
+    documentDrafts.get(projectId, id),
+  );
+  const setDraft = (next: DocumentDraft | undefined) => documentDrafts.set(projectId, id, next);
   const [sourceMode, setSourceMode] = useState(draft !== undefined);
   const [wrap, setWrap] = useState(false);
   const [diffSummary, setDiffSummary] = useState<DiffSummary>();
@@ -268,7 +261,7 @@ const FilePreview = memo(function FilePreview({
   useEffect(() => {
     if (seenVisit.current === visit) return;
     seenVisit.current = visit;
-    const current = drafts.get(projectId, id);
+    const current = documentDrafts.get(projectId, id);
     if (!current) {
       refreshGit.current?.();
       return;
@@ -286,7 +279,7 @@ const FilePreview = memo(function FilePreview({
   }, [visit, url, projectId, id]);
   useEffect(
     () => () => {
-      if (!isDirty(drafts.get(projectId, id))) drafts.set(projectId, id, undefined);
+      if (!isDirty(documentDrafts.get(projectId, id))) documentDrafts.set(projectId, id, undefined);
     },
     [projectId, id],
   );
@@ -388,7 +381,7 @@ const FilePreview = memo(function FilePreview({
           : undefined
         : showDiff
           ? undefined
-          : focusResolution?.kind === "changed"
+          : focusResolution?.kind === "changed" || focusMissing
             ? t("Quoted source is unavailable")
             : focusHasTarget && (tooLarge || !textKind)
               ? t("Quoted source is unavailable")
@@ -422,7 +415,7 @@ const FilePreview = memo(function FilePreview({
           content,
           overwrite ? {} : { expectedMtime: mtimeMs },
         );
-        drafts.saved(projectId, id, content, next.mtimeMs);
+        documentDrafts.saved(projectId, id, content, next.mtimeMs);
         setConflict(false);
         bumpRevision();
         onGitRefresh?.();
@@ -483,7 +476,7 @@ const FilePreview = memo(function FilePreview({
         fullPath={fullPath}
         downloadUrl={url}
         tools={tools}
-        placement={{ expanded, toggleExpanded }}
+        back={back}
         status={
           showDiff &&
           diffSummary && (
@@ -578,7 +571,7 @@ const FilePreview = memo(function FilePreview({
           <CodeEditor
             value={draft.content}
             onChange={(content) => {
-              const current = drafts.get(projectId, id);
+              const current = documentDrafts.get(projectId, id);
               if (current) setDraft({ ...current, content });
             }}
             onSave={() => save()}
@@ -588,83 +581,105 @@ const FilePreview = memo(function FilePreview({
             reveal={focusRange}
           />
         </Suspense>
-      ) : showDiff ? (
-        <DiffView
-          projectId={projectId}
-          workspace={file.workspace}
-          relPath={file.path}
-          revision={revision}
-          quoteRoot={directory}
-          quote={quote}
-          focus={visitFocus}
-          wrap={wrap}
-          publish={setDiffSummary}
-          failed={notice("diff")}
-        />
-      ) : problem ? (
-        notice(problem)
-      ) : pendingDiff || result.data === undefined ? (
-        <Empty>{t("Loading…")}</Empty>
-      ) : kind === "pdf" || htmlPreview ? (
-        <iframe
-          key={mediaUrl}
-          className="pdf-preview"
-          title={file.name}
-          src={mediaUrl}
-          {...(htmlPreview ? htmlPreviewAttributes : {})}
-          onLoad={() => setLoadedMedia(revision)}
-        />
-      ) : kind === "image" ? (
-        <ImagePreview
-          key={mediaUrl}
-          url={mediaUrl}
-          name={file.name}
-          onLoad={() => setLoadedMedia(revision)}
-          onError={() => setFailedMedia(revision)}
-        />
-      ) : kind === "spreadsheet" ? (
-        <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
-          <Spreadsheet key={revision} load={loadSpreadsheet} failed={notice("workbook")} />
-        </Suspense>
-      ) : content === undefined ? null : kind === "markdown" ? (
-        <div className="scroll document-prose">
-          <DocumentMarkdown
-            focus={focusRange}
-            jump={jump}
-            source={content}
-            resolveImage={resolveImage}
-            resolveLink={resolveLink}
-          />
-        </div>
-      ) : kind === "table" ? (
-        <TablePreview
-          focus={focusRange}
-          source={content}
-          delimiter={file.mimeType === "text/csv" ? "," : "\t"}
-        />
       ) : (
-        <PreviewBoundary resetOn={result.data} fallback={notice("code")}>
-          <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
-            <PierreCodeView
+        <DocumentThreads
+          projectId={projectId}
+          path={file.path}
+          workspace={directory}
+          visit={visit}
+          active={active}
+          kind={
+            !showFile || content === undefined || problem
+              ? "whole"
+              : kind === "markdown" || kind === "table"
+                ? "prose"
+                : "code"
+          }
+          content={content}
+          focus={visitFocus}
+          draft={addDraft}
+          reportMissing={setFocusMissing}
+          handle={threads}
+        >
+          {showDiff ? (
+            <DiffView
               projectId={projectId}
               workspace={file.workspace}
               relPath={file.path}
-              name={file.name}
-              content={content}
+              revision={revision}
               quoteRoot={directory}
-              quote={quote}
-              focusRange={focusRange}
+              quote={quote && askOrQuote}
+              focus={visitFocus}
               wrap={wrap}
+              publish={setDiffSummary}
+              failed={notice("diff")}
             />
-          </Suspense>
-        </PreviewBoundary>
+          ) : problem ? (
+            notice(problem)
+          ) : pendingDiff || result.data === undefined ? (
+            <Empty>{t("Loading…")}</Empty>
+          ) : kind === "pdf" || htmlPreview ? (
+            <iframe
+              key={mediaUrl}
+              className="pdf-preview"
+              title={file.name}
+              src={mediaUrl}
+              {...(htmlPreview ? htmlPreviewAttributes : {})}
+              onLoad={() => setLoadedMedia(revision)}
+            />
+          ) : kind === "image" ? (
+            <ImagePreview
+              key={mediaUrl}
+              url={mediaUrl}
+              name={file.name}
+              onLoad={() => setLoadedMedia(revision)}
+              onError={() => setFailedMedia(revision)}
+            />
+          ) : kind === "spreadsheet" ? (
+            <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+              <Spreadsheet key={revision} load={loadSpreadsheet} failed={notice("workbook")} />
+            </Suspense>
+          ) : content === undefined ? null : kind === "markdown" ? (
+            <div className="scroll document-prose">
+              <DocumentMarkdown
+                focus={focusRange}
+                jump={jump}
+                source={content}
+                resolveImage={resolveImage}
+                resolveLink={resolveLink}
+              />
+            </div>
+          ) : kind === "table" ? (
+            <TablePreview
+              focus={focusRange}
+              source={content}
+              delimiter={file.mimeType === "text/csv" ? "," : "\t"}
+            />
+          ) : (
+            <PreviewBoundary resetOn={result.data} fallback={notice("code")}>
+              <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+                <PierreCodeView
+                  projectId={projectId}
+                  workspace={file.workspace}
+                  relPath={file.path}
+                  name={file.name}
+                  content={content}
+                  quoteRoot={directory}
+                  quote={quote && askOrQuote}
+                  focusRange={focusRange}
+                  wrap={wrap}
+                />
+              </Suspense>
+            </PreviewBoundary>
+          )}
+        </DocumentThreads>
       )}
       {quote && (
         <SelectionQuote
           scope={scope}
-          quote={quote}
+          quote={showFile && !draft ? askOrQuote : quote}
           format={(range, text) => {
-            const { text: source, start, end } = selectedSource(range, text);
+            const { text: source, start, end, context } = selectedSource(range, text);
             return {
               text: source,
               source: {
@@ -672,6 +687,7 @@ const FilePreview = memo(function FilePreview({
                 workspace: directory,
                 path: file.path,
                 ...(start === undefined ? {} : { start, end }),
+                ...(context && { context }),
               },
             };
           }}
@@ -681,243 +697,62 @@ const FilePreview = memo(function FilePreview({
   );
 });
 
-export function Documents({
+export const Documents = memo(function Documents({
   project,
-  documents,
-  setDocuments,
-  active = true,
+  tabs,
+  active,
+  dirty,
+  git,
+  hidden,
+  inert,
+  leave,
+  close,
+  browse,
+  back,
   quote,
+  addDraft,
   fileFocus,
-  folder,
-  clearFileFocus,
-  openDocument,
-  expanded,
-  toggleExpanded,
+  children,
 }: {
   project: ProjectSummary;
-  documents: DocumentTabs;
-  setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
-  active?: boolean;
+  tabs: readonly DocumentTab[];
+  active?: string;
+  dirty: ReadonlySet<string>;
+  git: WorkspaceGit;
+  hidden: boolean;
+  inert: boolean;
+  leave: LeaveDocument;
+  close: (id: string, name: string) => void;
+  browse: () => void;
+  back: () => void;
   quote?: Quote;
+  addDraft: (item: Annotation) => boolean;
   fileFocus?: FileFocus;
-  folder?: ExplorerTarget;
-  clearFileFocus?: () => void;
-  openDocument: (file: WorkspaceFile) => boolean;
-} & DocumentPlacement) {
-  const { t } = useI18n();
-  const dirtyTabs = useSyncExternalStore(drafts.subscribe, () => drafts.dirty(project.id));
-  useUnsavedWarning();
+  children?: ReactNode;
+}) {
   const shownPane = useRef<HTMLDivElement>(null);
-  const shown = useRef(documents.active);
+  const shown = useRef(active);
   useEffect(() => {
-    if (shown.current === documents.active) return;
-    shown.current = documents.active;
+    if (shown.current === active) return;
+    shown.current = active;
     const frame = requestAnimationFrame(() => {
       if (document.activeElement === document.body)
         shownPane.current?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [documents.active]);
-  const [recentFileTabs, setRecentFileTabs] = useState<string[]>([]);
-  const [gitRevision, setGitRevision] = useState(0);
-  const refreshGit = useCallback(() => setGitRevision((current) => current + 1), []);
-  const loadGitStatus = useCallback(
-    (signal: AbortSignal) => api.getProjectGitStatus(project.id, signal),
-    [project.id],
-  );
-  const gitQuery = useQuery(loadGitStatus, project.updatedAt + gitRevision, active);
-  const gitByWorkspace = useMemo(() => {
-    const map = new Map<number, WorkspaceGitInfo>();
-    for (const ws of gitQuery.data?.workspaces ?? []) {
-      const statusByPath = new Map<string, GitFileStatusCode>();
-      for (const entry of ws.entries) {
-        statusByPath.set(entry.relPath, entry.status);
-      }
-      map.set(ws.workspace, {
-        isGitRepo: ws.isGitRepo,
-        statusByPath,
-        entries: ws.entries,
-      });
-    }
-    return map;
-  }, [gitQuery.data]);
-
-  const tabFileMap = useMemo(() => {
-    const map = new Map<string, WorkspaceFile>();
-    for (const tab of documents.tabs) {
-      const workspace = project.workspaces.indexOf(tab.workspaceId);
-      if (workspace >= 0) {
-        map.set(documentTabId(tab), { ...tab.file, workspace });
-      }
-    }
-    return map;
-  }, [documents.tabs, project.workspaces]);
-
-  useEffect(() => {
-    setRecentFileTabs((current) => {
-      const valid = current.filter((id) => tabFileMap.has(id));
-      const activeId = documents.active;
-      if (activeId && tabFileMap.has(activeId)) {
-        const next = [activeId, ...valid.filter((id) => id !== activeId)].slice(
-          0,
-          MAX_MOUNTED_FILE_TABS,
-        );
-        if (next.length === current.length && next.every((id, i) => id === current[i])) {
-          return current;
-        }
-        return next;
-      }
-      return valid.length === current.length ? current : valid;
-    });
-  }, [documents.active, tabFileMap]);
-
-  const mountedFileSet = useMemo(() => new Set(recentFileTabs), [recentFileTabs]);
-
-  const activeExplorerFile = useMemo(() => {
-    const targetId =
-      documents.active && tabFileMap.has(documents.active) ? documents.active : recentFileTabs[0];
-    const file = targetId ? tabFileMap.get(targetId) : undefined;
-    return file ? { workspace: file.workspace, path: file.path } : undefined;
-  }, [documents.active, tabFileMap, recentFileTabs]);
-
-  const openTabs = useMemo(() => new Set(documents.tabs.map(documentTabId)), [documents.tabs]);
-  const knownTabs = useRef(openTabs);
-  useEffect(() => {
-    for (const id of knownTabs.current)
-      if (!openTabs.has(id)) drafts.set(project.id, id, undefined);
-    knownTabs.current = openTabs;
-  }, [openTabs, project.id]);
-
-  const [pendingLeave, setPendingLeave] = useState<LeaveRequest>();
-  const activeLeave = useRef<LeaveRequest>(undefined);
-  const trackLeave = useCallback((next: LeaveRequest | undefined) => {
-    activeLeave.current = next;
-    setPendingLeave(next);
-  }, []);
-  const leave = useCallback(
-    (request: LeaveRequest) => {
-      const decision = requestLeave(activeLeave.current, request.id, drafts.dirty(project.id));
-      if (decision === "confirm") trackLeave(request);
-      else if (decision === "proceed") request.proceed();
-    },
-    [project.id, trackLeave],
-  );
-  useEffect(() => {
-    if (!pendingLeave) return;
-    const decision = settleLeave(pendingLeave, openTabs, dirtyTabs);
-    if (decision === "wait") return;
-    trackLeave(undefined);
-    if (decision === "proceed") pendingLeave.proceed();
-  }, [pendingLeave, openTabs, dirtyTabs, trackLeave]);
-  const close = useCallback(
-    (id: string, name: string) =>
-      leave({ id, name, proceed: () => setDocuments((current) => closeDocumentTab(current, id)) }),
-    [leave, setDocuments],
-  );
-  const browse = useCallback(
-    () => setDocuments((current) => ({ ...current, active: null })),
-    [setDocuments],
-  );
-  const revealTab = useCallback((tab: HTMLDivElement | null) => {
-    tab?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, []);
-  const openExplorerFile = useCallback(
-    (file: WorkspaceFile) => {
-      if (openDocument(file)) clearFileFocus?.();
-    },
-    [clearFileFocus, openDocument],
-  );
+  }, [active]);
+  const [recent, setRecent] = useState<readonly string[]>([]);
+  if (active && recent[0] !== active)
+    setRecent([active, ...recent.filter((id) => id !== active)].slice(0, MAX_MOUNTED_FILE_TABS));
   return (
-    <>
-      <nav
-        className="document-tabs"
-        aria-label={t("Open documents")}
-        hidden={!documents.tabs.length}
-      >
-        <button
-          type="button"
-          className="document-files"
-          aria-pressed={documents.active === null}
-          onClick={browse}
-        >
-          <Folder /> {t("Files")}
-        </button>
-        <div className="document-tab-strip">
-          {documents.tabs.map((tab) => {
-            const id = documentTabId(tab);
-            const title = tab.file.name;
-            const selected = documents.active === id;
-            const dirty = dirtyTabs.has(id);
-            return (
-              <div
-                className="document-tab"
-                key={id}
-                data-active={selected}
-                ref={selected ? revealTab : undefined}
-              >
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  title={tab.file.label}
-                  onClick={() => setDocuments((current) => ({ ...current, active: id }))}
-                  onMouseDown={(event) => {
-                    if (event.button === 1) event.preventDefault();
-                  }}
-                  onAuxClick={(event) => {
-                    if (event.button === 1) {
-                      event.preventDefault();
-                      close(id, title);
-                    }
-                  }}
-                >
-                  <File />
-                  <span className="truncate">{title}</span>
-                  {dirty && (
-                    <span
-                      className="document-dirty"
-                      title={t("Unsaved changes")}
-                      aria-label={t("Unsaved changes")}
-                      role="img"
-                    />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="document-tab-close"
-                  aria-label={t("Close {name}", { name: title })}
-                  title={t("Close {name}", { name: title })}
-                  onClick={() => close(id, title)}
-                >
-                  <X />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </nav>
-      <PanelBoundary resetKeys={[project.id, documents.active]} hidden={documents.active !== null}>
-        <FileExplorer
-          project={project}
-          hidden={documents.active !== null}
-          active={active && documents.active === null}
-          activeFile={activeExplorerFile}
-          folder={folder}
-          gitByWorkspace={gitByWorkspace}
-          onRefreshGit={refreshGit}
-          open={openExplorerFile}
-          introduce={!documents.tabs.length}
-          expanded={expanded}
-          toggleExpanded={toggleExpanded}
-        />
-      </PanelBoundary>
-      {documents.tabs.map((tab) => {
+    <div className="documents pane" hidden={hidden} inert={inert}>
+      {children}
+      {tabs.map((tab) => {
         const id = documentTabId(tab);
-        const selected = id === documents.active;
-        const file = tabFileMap.get(id);
-        if (!file) return null;
-        const wsGit = gitByWorkspace.get(file.workspace);
-        const gitStatus = wsGit?.isGitRepo ? wsGit.statusByPath.get(tab.file.path) : undefined;
-        return selected || dirtyTabs.has(id) || mountedFileSet.has(id) ? (
+        const selected = id === active;
+        const workspace = project.workspaces.indexOf(tab.workspaceId);
+        if (workspace < 0 || !(selected || dirty.has(id) || recent.includes(id))) return null;
+        return (
           <div
             key={id}
             ref={selected ? shownPane : undefined}
@@ -925,41 +760,66 @@ export function Documents({
             tabIndex={-1}
             hidden={!selected}
           >
-            <PanelBoundary resetKeys={[project.id, documents.active]}>
-              <FilePreview
+            <PanelBoundary resetKeys={[project.id, active]}>
+              <DocumentPane
                 projectId={project.id}
-                directory={tab.workspaceId}
-                file={file}
-                id={id}
-                gitStatus={!gitQuery.data && !gitQuery.error ? "pending" : gitStatus}
-                onGitRefresh={wsGit?.isGitRepo ? refreshGit : undefined}
+                tab={tab}
+                workspace={workspace}
+                git={git}
                 leave={leave}
                 close={close}
                 browse={browse}
-                expanded={expanded}
-                toggleExpanded={toggleExpanded}
+                back={back}
                 quote={quote}
-                visit={tab.visit}
-                focus={fileFocus && fileFocusMatchesFile(fileFocus, file) ? fileFocus : undefined}
+                addDraft={addDraft}
+                active={selected && !hidden}
+                fileFocus={fileFocus}
               />
             </PanelBoundary>
           </div>
-        ) : null;
+        );
       })}
-      {pendingLeave && (
-        <ConfirmDialog
-          title={t("Discard unsaved changes?")}
-          message={t("Edits to {name} since the last save will be lost. This can’t be undone.", {
-            name: pendingLeave.name,
-          })}
-          confirm={t("Discard changes")}
-          onClose={() => trackLeave(undefined)}
-          onConfirm={() => {
-            trackLeave(undefined);
-            pendingLeave.proceed();
-          }}
-        />
-      )}
-    </>
+    </div>
+  );
+});
+
+function DocumentPane({
+  tab,
+  workspace,
+  git,
+  fileFocus,
+  back,
+  ...rest
+}: {
+  projectId: ProjectId;
+  tab: DocumentTab;
+  workspace: number;
+  git: WorkspaceGit;
+  leave: LeaveDocument;
+  close: (id: string, name: string) => void;
+  browse: () => void;
+  back: () => void;
+  quote?: Quote;
+  addDraft: (item: Annotation) => boolean;
+  active: boolean;
+  fileFocus?: FileFocus;
+}) {
+  const file = useMemo(() => ({ ...tab.file, workspace }), [tab.file, workspace]);
+  const info = git.byWorkspace.get(workspace);
+  const focus = fileFocus && fileFocusMatchesFile(fileFocus, file) ? fileFocus : undefined;
+  return (
+    <FilePreview
+      {...rest}
+      directory={tab.workspaceId}
+      file={file}
+      id={documentTabId(tab)}
+      gitStatus={
+        git.pending ? "pending" : info?.isGitRepo ? info.statusByPath.get(tab.file.path) : undefined
+      }
+      onGitRefresh={info?.isGitRepo ? git.refresh : undefined}
+      visit={tab.visit}
+      focus={focus}
+      back={focus && back}
+    />
   );
 }

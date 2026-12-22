@@ -1,0 +1,87 @@
+@layer base {
+  :root {
+    --ev-thread-bg: color-mix(in oklab, var(--ev-accent) 14%, transparent);
+    --ev-thread-open-bg: color-mix(in oklab, var(--ev-accent) 28%, transparent);
+  }
+  ::highlight(eevee-thread) { background-color: var(--ev-thread-bg); }
+  ::highlight(eevee-open), ::highlight(eevee-focus) { background-color: var(--ev-thread-open-bg); }
+  ::highlight(eevee-draft) { text-decoration: underline dashed var(--ev-accent); }
+}
+
+@layer components {
+  .document-body { @apply relative flex min-h-0 min-w-0 flex-1 flex-col; container-type: inline-size; }
+  .document-view { @apply flex min-h-0 min-w-0 flex-1 flex-col; }
+  .document-body .document-prose { @apply px-12 pb-20; }
+
+  .thread-marker {
+    @apply absolute right-3 z-[5] inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-full border border-line bg-surface px-1 text-[11px] text-muted tabular-nums transition-colors;
+  }
+  .thread-marker svg { @apply size-3.5; }
+  .thread-marker:is(:hover, [aria-expanded="true"]) { @apply border-accent text-accent; }
+  :is(.thread-marker, .document-ask > button)[data-answering="true"] { @apply text-accent motion-safe:animate-pulse; }
+
+  .document-ask {
+    @apply absolute bottom-4 left-1/2 z-[5] flex h-9 -translate-x-1/2 items-center rounded-full p-0.5 text-[13px] text-muted;
+    background: var(--ev-raised);
+    box-shadow: var(--ev-shadow-panel);
+  }
+  .document-ask > button { @apply flex h-8 items-center gap-1.5 rounded-full px-3 whitespace-nowrap tabular-nums transition-colors can-hover-or-open:text-ink; }
+  .document-ask > button:hover { background: var(--ev-hover); }
+  .document-ask svg { @apply size-3.5 shrink-0; }
+  .document-body:has(.sheet-strip) .document-ask { @apply bottom-14; }
+
+  .thread-card {
+    @apply absolute right-3 z-[6] flex max-h-[70%] w-[min(22rem,calc(100%-1.5rem))] flex-col rounded-2xl text-sm;
+    background: var(--ev-raised);
+    box-shadow: var(--ev-shadow-prominent);
+  }
+  .thread-card[data-anchored="false"] { @apply right-auto bottom-4 left-1/2 -translate-x-1/2; }
+  .thread-card > header { @apply flex h-10 shrink-0 items-center gap-0.5 pr-1.5 pl-3.5; }
+  .thread-card > header .icon { @apply size-7; }
+  .thread-card > header .icon > svg { @apply size-3.5; }
+  .thread-passage { @apply mr-auto min-w-0 truncate text-xs text-muted; }
+  .thread-turns { @apply grid max-h-[26rem] flex-auto content-start gap-4 px-3.5 pb-2; }
+  .thread-turns > li { @apply grid min-w-0 grid-cols-1 gap-2.5; }
+  .thread-question {
+    @apply justify-self-end rounded-2xl rounded-br-md px-3 py-1.5 whitespace-pre-wrap wrap-anywhere;
+    background: var(--ev-selected);
+  }
+  .thread-reply { @apply min-w-0; }
+  .thread-reply .markdown { font-size: 13.5px; line-height: 1.65; }
+  .thread-reply .markdown :is(p, ul, ol, blockquote, pre) { @apply my-2.5; }
+  .thread-reply .markdown > :first-child { @apply mt-0; }
+  .thread-reply .markdown > :last-child { @apply mb-0; }
+  .thread-reply[data-folded] .thread-reply-body {
+    @apply max-h-72 overflow-hidden;
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 3rem), transparent);
+  }
+  .thread-status { @apply flex items-center gap-1.5 text-xs text-subtle; }
+  .thread-status > .ev-dot { @apply text-accent motion-safe:animate-pulse; }
+  .thread-failed { @apply flex flex-wrap items-center gap-1 text-xs; color: var(--ev-danger); }
+  .thread-failed > span { @apply mr-auto; }
+  .thread-list { @apply px-1.5 pb-1.5; }
+  .thread-list button { @apply grid w-full gap-0.5 rounded-xl px-2.5 py-2 text-left can-hover-or-open:bg-fill; }
+  .thread-list :is(strong, span) { @apply truncate; }
+  .thread-list strong { @apply text-xs font-normal text-muted; }
+  .thread-list em { @apply text-xs not-italic; color: var(--ev-warning-fg); }
+
+  .ask-field { @apply flex shrink-0 flex-wrap items-end justify-end gap-1.5 rounded-xl border border-line-strong p-1.5; background: var(--ev-control-bg); }
+  .ask-field:focus-within { @apply border-accent; box-shadow: 0 0 0 2px var(--ev-accent-soft); }
+  .thread-card > .ask-field { @apply mx-2.5 mt-1 mb-2.5; }
+  .ask-field > textarea {
+    @apply min-h-7 max-h-40 min-w-40 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1 text-sm;
+    field-sizing: content;
+  }
+  .ask-field > textarea:focus-visible { box-shadow: none; }
+  .ask-field-actions { @apply flex items-center gap-1; }
+  .ask-field .primary.icon { @apply size-7 rounded-lg; }
+
+  @container (min-width: 1140px) {
+    .document-body[data-card="true"] .document-prose > :is(.markdown, .markdown-metadata) { @apply ml-6; }
+  }
+  @container (max-width: 560px) {
+    .document-body .document-prose { @apply pr-10 pl-5; }
+    .thread-card, .thread-card[data-anchored="false"] { @apply inset-x-2 top-auto! bottom-2! max-h-[70%]! w-auto translate-x-0; }
+    .thread-marker { @apply right-1.5; }
+  }
+}

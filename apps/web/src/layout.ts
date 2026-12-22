@@ -1,9 +1,9 @@
 export const MOBILE_MAX = 880;
 export const DRAWER_MAX = 1200;
 const CENTER_MIN = 440;
-export const NAV_DEFAULT = 240;
+export const NAV_DEFAULT = 280;
 export const NAV_MIN = 200;
-export const NAV_MAX = 360;
+export const NAV_MAX = 480;
 const NAV_COLLAPSE_THRESHOLD = 150;
 export const INSPECTOR_DEFAULT = 380;
 export const INSPECTOR_MIN = 300;
@@ -66,4 +66,16 @@ export function resolveEffectivePanelWidths({
     navMax: inspectorDocked ? Math.min(navMax, budget - INSPECTOR_MIN) : navMax,
     inspectorMax: Math.min(INSPECTOR_MAX, budget - nav),
   };
+}
+
+export function splitFits({
+  viewportWidth,
+  nav,
+  inspector,
+}: {
+  viewportWidth: number;
+  nav: number;
+  inspector: number;
+}): boolean {
+  return viewportWidth - nav - inspector >= CENTER_MIN * 2;
 }

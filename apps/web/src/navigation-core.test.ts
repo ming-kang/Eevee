@@ -4,19 +4,12 @@ import { TicketId, WorkerId } from "@eevee/protocol";
 import { projectSlug } from "./address.ts";
 import { createOverlayStack } from "./escape-stack.ts";
 import { createNavigation } from "./navigation-core.ts";
-import {
-  type LayoutKind,
-  mobileView,
-  type Place,
-  START,
-  screenOf,
-  showsDocuments,
-} from "./place.ts";
+import { type LayoutKind, mobileView, type Place, START, screenOf } from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const a = projectSlug(projectA);
 const b = projectSlug(projectB);
-const board: Place = { expanded: false, surface: "inspector", tab: "board" };
+const board: Place = { ...START, surface: "inspector" };
 const ticket = (serial: number) => ({ selection: { id: TicketId.from(serial) } });
 const inspect = (serial: number) => ({ ...ticket(serial), surface: "inspector" as const });
 
@@ -148,7 +141,7 @@ test("a step taken while the browser is still travelling lands after it", () => 
 
 test("after a reload the trail still works from the addresses alone", () => {
   const { browser, history } = opened();
-  history.go({ ...inspect(1), expanded: true, surface: "center" });
+  history.go({ ...inspect(1), center: "ticket", surface: "center" });
   history.go({ ...START, selection: undefined, message: { kind: "message", entryId: 27 } });
   const reloaded = browser.open();
   assert.equal(browser.at, 2);
@@ -156,7 +149,7 @@ test("after a reload the trail still works from the addresses alone", () => {
   assert.equal(reloaded.current.entry.landing, true);
   reloaded.back();
   browser.settle();
-  assert.equal(reloaded.current.place.expanded, true);
+  assert.equal(reloaded.current.place.center, "ticket");
   assert.deepEqual(reloaded.current.place.selection, { id: TicketId.from(1) });
   assert.equal(reloaded.current.entry.returning, undefined);
   browser.travel(1);
@@ -348,9 +341,9 @@ test("a step is worth taking only when the screen of that layout changes", () =>
   assert.deepEqual(same(beside, { ...beside, surface: "center" }), ["wide"]);
   assert.deepEqual(same(START, { ...START, surface: "sidebar" }), ["wide", "drawer"]);
   assert.deepEqual(same(START, { ...START, ...ticket(1) }), ["drawer", "mobile"]);
-  assert.deepEqual(same(beside, { ...beside, expanded: true, surface: "center" }), ["mobile"]);
+  assert.deepEqual(same(beside, { ...beside, center: "ticket", surface: "center" }), ["mobile"]);
   assert.deepEqual(same(beside, { ...board, ...ticket(2) }), []);
-  const file: Place = { ...board, tab: "document", file: { path: "a.md" } };
+  const file: Place = { ...START, center: "document", file: { path: "a.md" } };
   assert.deepEqual(same(file, { ...file, file: { path: "a.md", start: 3 } }), [
     "wide",
     "drawer",
@@ -359,19 +352,18 @@ test("a step is worth taking only when the screen of that layout changes", () =>
   assert.deepEqual(same(file, { ...file, file: { path: "b.md" } }), []);
 });
 
-test("documents count as expanded only while they are shown", () => {
-  const documents: Place = { ...board, tab: "document", expanded: true };
-  assert.equal(showsDocuments(documents), true);
-  assert.equal(showsDocuments({ ...documents, tab: "board" }), false);
-  assert.equal(showsDocuments({ ...documents, ...ticket(1) }), false);
+test("the center falls back to the Router when no document is open", () => {
+  const reading: Place = { ...START, center: "document", file: { path: "a.md" } };
+  assert.notEqual(screenOf(reading, "wide"), screenOf(START, "wide"));
+  assert.equal(screenOf({ ...reading, file: undefined }, "wide"), screenOf(START, "wide"));
 });
 
 test("the mobile bar highlights the view on screen", () => {
   assert.equal(mobileView({ ...board, surface: "sidebar" }), "projects");
   assert.equal(mobileView(board), "board");
-  assert.equal(mobileView({ ...board, tab: "document" }), "document");
+  assert.equal(mobileView({ ...START, center: "document" }), "document");
   assert.equal(mobileView(START), "conversation");
   const beside = { ...START, ...ticket(1) };
   assert.equal(mobileView(beside), "conversation");
-  assert.equal(mobileView({ ...beside, expanded: true }), "board");
+  assert.equal(mobileView({ ...beside, center: "ticket" }), "board");
 });

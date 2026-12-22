@@ -16,11 +16,11 @@
 @import "./styles/ticket-tasks.css";
 @import "./styles/ticket-sheet.css";
 @import "./styles/rich-markdown.css";
+@import "./styles/threads.css";
 
 @layer components {
-  .document-tabs { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2; }
   .document-tab-strip {
-    @apply flex h-full min-w-0 items-center gap-1 overflow-x-auto px-1;
+    @apply flex h-full min-w-0 items-center gap-1 overflow-x-auto px-1 empty:hidden;
     scroll-padding-inline: 0.25rem;
     background:
       linear-gradient(to right, var(--ev-canvas) 65%, transparent) left / 16px 100% local,
@@ -29,19 +29,14 @@
       linear-gradient(to left, var(--ev-border), transparent) right / 8px 100% scroll;
     background-repeat: no-repeat;
   }
-  .document-tab, .document-files {
-    @apply flex h-7 shrink-0 items-center rounded-md border border-transparent text-xs text-muted;
+  .document-tab { @apply max-w-48; }
+  .document-tab > button:first-child { @apply flex h-full min-w-0 items-center gap-1.5 rounded-lg pl-2.5 pr-1; }
+  .document-tab .ticket-state { @apply size-3.5 shrink-0; }
+  .document-tab-close {
+    @apply mr-1 grid size-5 shrink-0 place-items-center rounded-md opacity-0 can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
-  .document-tab { @apply max-w-36; }
-  .document-files { @apply gap-1.5 px-2 font-medium can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
-  .document-tab:is(:hover, [aria-expanded="true"]) { @apply bg-fill text-ink; }
-  .document-tab[data-active="true"], .document-files[aria-pressed="true"] {
-    @apply bg-fill font-medium text-ink;
-  }
-  .document-tab > button:first-child { @apply flex h-full min-w-0 items-center gap-1.5 rounded-md pl-2 pr-1; }
-  .document-tabs button:focus-visible { @apply outline-offset-[-2px]; }
-  .document-tabs button > svg { @apply size-3.5; }
-  .document-tab-close { @apply mr-0.5 grid size-6 shrink-0 place-items-center rounded-sm can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  .document-tab:is(:hover, :focus-within, [data-active="true"]) .document-tab-close { @apply opacity-100; }
+  @media (hover: none) { .document-tab-close { @apply opacity-100; } }
   .document-toolbar { @apply gap-0.5 pr-2; container-type: inline-size; }
   .document-title { @apply flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden pr-1.5 text-xs leading-5; }
   .document-title h2 { @apply max-w-full text-[13px] font-medium text-ink; }
@@ -67,8 +62,12 @@
   .search { @apply relative; }
   .search svg { @apply pointer-events-none absolute left-5 size-4 text-subtle; }
   .search input { @apply py-1.5 pl-8; }
-  .file-explorer-intro { @apply mx-3 mb-2 shrink-0 text-xs leading-5 text-muted; }
-  .file-tree-viewport { @apply flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas; }
+  .file-explorer-header { @apply flex h-9 shrink-0 items-center gap-0.5 pr-2 pl-4; }
+  .file-explorer-header > h2 { @apply mr-auto text-xs font-medium text-muted; }
+  .file-explorer-header .icon { @apply size-7; }
+  .file-explorer-header .icon > svg { @apply size-3.5; }
+  .file-explorer-search { @apply flex shrink-0 px-2 pb-2; }
+  .file-tree-viewport { @apply flex min-h-0 flex-1 flex-col overflow-hidden; }
   .file-tree-host { @apply min-h-0 flex-1 overflow-hidden; }
   .file-tree-footer {
     @apply shrink-0 border-t border-line bg-surface px-3 py-1.5 text-xs text-muted;
@@ -77,7 +76,7 @@
     display: block;
     height: 100%;
     width: 100%;
-    --trees-bg-override: var(--ev-canvas);
+    --trees-bg-override: var(--ev-sidebar);
     --trees-fg-override: var(--ev-fg);
     --trees-fg-muted-override: var(--ev-subtle);
     --trees-bg-muted-override: var(--ev-hover);
@@ -132,12 +131,12 @@
   .pierre-quote-btn {
     @apply inline-flex h-8 items-center gap-1.5 px-2 text-xs font-medium text-ink transition-colors can-hover-or-open:bg-fill;
   }
-  .pierre-quote-btn svg { @apply size-3 text-accent; }
+  .pierre-quote-pill > span { @apply pr-1 pl-2.5 text-muted tabular-nums; }
   .pierre-quote-clear {
     @apply grid size-8 place-items-center border-l border-line text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
   .pierre-quote-clear svg { @apply size-3; }
-  .workspace-switcher { @apply grid gap-1.5 border-b border-line px-3 py-2; }
+  .workspace-switcher { @apply grid gap-1 px-2 pb-2; }
   .workspace-path { @apply pl-6 text-xs text-muted; }
   .document-editor { @apply min-h-0 flex-1 text-sm; }
   .document-dirty { @apply size-1.5 shrink-0 rounded-full bg-accent; }
@@ -198,8 +197,7 @@
   .ticket-disclosure > svg { @apply size-3.5 transition-transform; }
   .ticket-disclosure[aria-expanded="true"] > svg { @apply rotate-90; }
   .board-detail { @apply overflow-hidden bg-canvas; }
-  .board-detail-tools { @apply flex shrink-0 items-center gap-1.5; }
-  .board-detail:not([data-expanded="true"]) .board-detail-tools { @apply h-(--ev-subheader-h) border-b border-line bg-canvas px-3; }
+  .board-detail-tools { @apply flex h-(--ev-subheader-h) shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-3; }
   .board-detail-title { @apply mx-5 flex items-start gap-2 py-4; }
   .board-detail-title h2 { @apply min-w-0 py-1 wrap-anywhere text-lg leading-tight font-medium; }
   .board-detail-heading { @apply grid min-w-0 flex-1 gap-1.5; }
@@ -454,7 +452,8 @@
 }
 
 @media (880px < width <= 1200px) {
-  .workbench { grid-template-columns: var(--nav-width) minmax(440px, 1fr); }
+  .workbench { grid-template-columns: var(--nav-width) minmax(440px, 1fr) minmax(0, 0fr); }
+  .workbench[data-split="true"] { grid-template-columns: var(--nav-width) minmax(0, 1fr) minmax(0, 1fr); }
   .workbench > :is(.inspector, .board-detail[data-expanded="false"]) {
     position: absolute;
     inset: 0 0 0 auto;
@@ -466,15 +465,9 @@
   .workbench > .inspector { box-shadow: var(--ev-shadow-prominent); }
   .workbench > .board-detail[data-expanded="false"] {
     z-index: 22;
+    top: var(--ev-header-h);
     width: calc(min(var(--drawer-width), 100%) - 1px);
     margin-left: 0;
-  }
-  .workbench > .inspector[data-expanded="true"] {
-    position: relative;
-    grid-area: 1 / 2;
-    width: auto;
-    box-shadow: none;
-    transition: none;
   }
   .workbench[data-inspector-closed="true"] > :is(.inspector, .board-detail[data-expanded="false"]) {
     transform: translateX(100%);
@@ -511,10 +504,16 @@
   .workbench > :is(.sidebar, .inspector) { @apply border-x-0; }
   .sidebar .row { @apply min-h-11; }
   .sidebar .icon { @apply size-11; }
+  .workbench > .center-tabs { @apply h-(--ev-header-h) shrink-0; }
+  .workbench { @apply flex-col; }
+  .center-tab { @apply h-10; }
+  .document-tab { @apply h-10; }
+  .file-explorer-header { @apply h-12; }
+  .file-explorer .icon { @apply size-10; }
   .workbench > .board-detail { @apply absolute inset-0; }
   .workbench > .board-detail[data-expanded="false"] { margin: 0; }
   .workbench:not([data-surface="sidebar"]) > .sidebar,
-  .workbench:not([data-surface="center"]) > .center,
+  .workbench:not([data-surface="center"]) > :is(.center, .documents),
   .workbench:not([data-surface="inspector"]) > .inspector,
   .workbench:not([data-surface="inspector"]) > .board-detail[data-expanded="false"],
   .workbench:not([data-surface="center"]) > .board-detail[data-expanded="true"] { display: none; }

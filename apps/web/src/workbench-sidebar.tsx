@@ -1,37 +1,27 @@
-import type { ProjectId, ProjectSummary } from "@eevee/protocol";
-import { PanelLeftClose, Plus, Search, Settings as SettingsIcon } from "lucide-react";
+import { PanelLeftClose, Search, Settings as SettingsIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { ThemeToggle } from "./appearance.tsx";
 import type { Problem } from "./error-messages.ts";
 import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import type { ProjectActivity } from "./project-activity.ts";
-import { ProjectList } from "./project-list.tsx";
 import type { ReadinessAttention } from "./readiness-core.ts";
 import { ErrorLine } from "./ui.tsx";
 
 export function WorkbenchSidebar({
-  project,
-  projects,
-  activity,
-  select,
-  create,
+  header,
+  children,
   hidden,
   collapse,
   error,
-  editProject,
   attention,
   openSettings,
   openPalette,
 }: {
-  project: ProjectSummary;
-  projects: readonly ProjectSummary[];
-  activity: ProjectActivity;
-  select: (id: ProjectId) => void;
-  create: () => void;
+  header: ReactNode;
+  children: ReactNode;
   hidden: boolean;
   collapse?: () => void;
   error?: string | Problem;
-  editProject: () => void;
   attention?: ReadinessAttention;
   openSettings: () => void;
   openPalette: () => void;
@@ -46,16 +36,7 @@ export function WorkbenchSidebar({
       inert={hidden}
     >
       <header className="bar sidebar-header">
-        <h2>{t("Projects")}</h2>
-        <button
-          type="button"
-          className="icon"
-          aria-label={t("New project")}
-          title={t("New project")}
-          onClick={create}
-        >
-          <Plus />
-        </button>
+        {header}
         {collapse && (
           <button
             type="button"
@@ -70,13 +51,7 @@ export function WorkbenchSidebar({
           </button>
         )}
       </header>
-      <ProjectList
-        projects={projects}
-        activeId={project.id}
-        activity={activity}
-        select={select}
-        edit={editProject}
-      />
+      {children}
       <ErrorLine message={error} />
       <div className="sidebar-footer">
         <SettingsButton attention={attention} open={openSettings} />

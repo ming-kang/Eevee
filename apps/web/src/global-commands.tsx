@@ -341,7 +341,7 @@ const shortcutGroups: ReadonlyArray<{
     rows: [
       ["Mod+B", "Toggle sidebar"],
       ["Mod+Alt+B", "Toggle inspector"],
-      ["Mod+Shift+E", "Open Documents"],
+      ["Mod+Shift+E", "Search workspace files"],
       ["Mod+Shift+B", "Open Board"],
       ["← / →", "Resize focused divider"],
       ["Enter", "Reset focused divider"],

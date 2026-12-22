@@ -1,0 +1,124 @@
+import type { ProjectId, ProjectSummary } from "@eevee/protocol";
+import { Check, ChevronsUpDown, Plus, Settings2 } from "lucide-react";
+import { type KeyboardEvent, useLayoutEffect, useMemo } from "react";
+import { projectAddress } from "./address.ts";
+import { shortcutHint } from "./global-commands-core.ts";
+import { useI18n } from "./i18n.tsx";
+import { usePickerPopover } from "./picker-popover.ts";
+import { PlaceLink } from "./place-link.tsx";
+import {
+  byAttention,
+  type OtherProjectsAttention,
+  type ProjectActivity,
+} from "./project-activity.ts";
+import { ProjectAvatar } from "./project-avatar.tsx";
+import { getProjectIcon } from "./project-client.ts";
+import { ProjectBadges } from "./project-list.tsx";
+import { nextSelectIndex } from "./select-core.ts";
+
+export function ProjectSwitcher({
+  project,
+  projects,
+  activity,
+  others,
+  select,
+  create,
+  edit,
+}: {
+  project: ProjectSummary;
+  projects: readonly ProjectSummary[];
+  activity: ProjectActivity;
+  others?: OtherProjectsAttention;
+  select: (id: ProjectId) => void;
+  create: () => void;
+  edit: () => void;
+}) {
+  const { t } = useI18n();
+  const { open, setOpen, close, position, trigger, popover } = usePickerPopover(
+    "down",
+    "trigger",
+    260,
+  );
+  const listed = useMemo(() => byAttention(projects, activity), [projects, activity]);
+  useLayoutEffect(() => {
+    if (open) popover.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
+  }, [open, popover]);
+  const notes = others?.labels.map((label) => t(label)) ?? [];
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const rows = Array.from(popover.current?.querySelectorAll<HTMLElement>("a, button") ?? []);
+    const next = nextSelectIndex(event.key, rows.indexOf(event.target as HTMLElement), rows.length);
+    if (next === undefined) return;
+    event.preventDefault();
+    rows[next]?.focus();
+  }
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        className="project-switcher"
+        aria-expanded={open}
+        aria-label={[t("Switch project"), project.title, ...notes].join(" · ")}
+        title={[project.title, ...notes].join("\n")}
+        onClick={() => setOpen(!open)}
+      >
+        <ProjectAvatar icon={getProjectIcon(project.id)} />
+        <span className="truncate">{project.title}</span>
+        {others && <span className="attention-dot" data-tone={others.tone} aria-hidden="true" />}
+        <ChevronsUpDown aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="icon"
+        aria-label={t("Open project settings")}
+        title={shortcutHint(t("Open project settings"), "Mod+Shift+,")}
+        onClick={edit}
+      >
+        <Settings2 />
+      </button>
+      {open && (
+        <nav
+          popover="manual"
+          className="picker-surface picker-popover project-menu"
+          ref={popover}
+          style={position}
+          aria-label={t("Projects")}
+          onKeyDown={onKeyDown}
+        >
+          <ul>
+            {listed.map(({ id, title }) => (
+              <li key={id}>
+                <PlaceLink
+                  className="picker-row"
+                  href={projectAddress(id)}
+                  aria-current={id === project.id || undefined}
+                  title={title}
+                  open={() => {
+                    close(id === project.id);
+                    if (id !== project.id) select(id);
+                  }}
+                >
+                  <ProjectAvatar icon={getProjectIcon(id)} />
+                  <span className="truncate">{title}</span>
+                  <ProjectBadges summary={activity[id]} />
+                  {id === project.id && <Check aria-hidden="true" />}
+                </PlaceLink>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="picker-row"
+            onClick={() => {
+              close(true);
+              create();
+            }}
+          >
+            <Plus />
+            {t("New project")}
+          </button>
+        </nav>
+      )}
+    </>
+  );
+}

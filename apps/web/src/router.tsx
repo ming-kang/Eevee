@@ -17,19 +17,25 @@ import {
   Clock,
   FolderSearch,
   ListChecks,
-  ListTree,
   Map as MapIcon,
-  MessageSquareText,
   Pencil,
-  Search,
   Square,
   X,
 } from "lucide-react";
-import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api, useAction } from "./api.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { pendingUserInputs, queuedRowText } from "./composer-queue.ts";
-import { Transcript, useConversation } from "./conversation.tsx";
+import { Transcript } from "./conversation.tsx";
 import {
   editQueuedDraft,
   emptyDraft,
@@ -39,7 +45,6 @@ import {
 } from "./drafts.ts";
 import { type RouterFocus, resolveRouterFocus } from "./eevee-links.ts";
 import { type Problem, toActionProblem } from "./error-messages.ts";
-import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { type ComposerContext, MessageComposer } from "./message-composer.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
@@ -49,6 +54,7 @@ import { questionReminders } from "./question-transcript.ts";
 import { QuestionVisibility } from "./question-turn.tsx";
 import type { Quote, QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
+import { useRouterConversation } from "./router-conversation.tsx";
 import { RouterTaskStrip } from "./router-tasks.tsx";
 import { showToast } from "./toast.tsx";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
@@ -279,13 +285,11 @@ export const Router = memo(function Router({
   markMessage,
   openQuoteAnchor,
   hidden,
-  activity,
+  header,
+  findRef,
   readiness,
   openModels,
-  openTree,
   connectionError,
-  start,
-  end,
 }: {
   project: ProjectSummary;
   enabled?: boolean;
@@ -302,29 +306,22 @@ export const Router = memo(function Router({
   markMessage: (entryId: number) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   hidden: boolean;
-  activity?: ReactNode;
+  header?: ReactNode;
+  findRef: RefObject<(() => void) | null>;
   readiness?: ReadinessNotice;
   openModels: ComposerContext["openModels"];
-  openTree?: () => void;
   connectionError?: Problem;
-  start?: ReactNode;
-  end?: ReactNode;
 }) {
   const { t } = useI18n();
   const projectId = project.id;
   const draftKey = routerDraftKey(projectId);
-  const connect = useCallback(
-    (signal: AbortSignal) => api.streamRouter(projectId, { signal }),
-    [projectId],
-  );
-  const { view, error } = useConversation(connect, enabled);
+  const { view, error } = useRouterConversation();
   const messageFocus = useMemo(
     () => resolveRouterFocus(focus, view?.conversation.id),
     [focus, view?.conversation.id],
   );
   const { run, busy, error: actionError } = useAction();
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const find = useRef<() => void>(null);
   const parsed = parseConversationView(view);
   const queued = useMemo(() => pendingUserInputs(parsed.queuedInputs), [parsed.queuedInputs]);
   const stablePhase = useStableLivePhase(parsed.live);
@@ -436,54 +433,20 @@ export const Router = memo(function Router({
   );
   return (
     <section className="pane router" hidden={hidden} aria-label={t("Router")}>
-      <header className="bar router-bar">
-        <div className="header-lead">
-          {start}
-          <div className="router-contact">
-            <MessageSquareText aria-hidden="true" />
-            <div className="router-contact-info">
-              <h1>
-                <span className="router-label">{t("Router")}</span>
-                <span className="router-project truncate" title={project.title}>
-                  {project.title}
-                </span>
-              </h1>
-              {presence && (
-                <span className="router-presence" role="status">
-                  <span className="ev-dot" aria-hidden="true" />
-                  {presence}
-                </span>
-              )}
-            </div>
+      {header && (
+        <header className="bar router-bar">
+          <div className="router-contact-info">
+            <h1 className="truncate">{project.title}</h1>
+            {presence && (
+              <span className="router-presence" role="status">
+                <span className="ev-dot" aria-hidden="true" />
+                {presence}
+              </span>
+            )}
           </div>
-        </div>
-        <div className="header-actions">
-          {activity}
-          <button
-            type="button"
-            className="icon"
-            aria-label={t("Find in conversation")}
-            title={shortcutHint(t("Find in conversation"), "Mod+F")}
-            onClick={() => find.current?.()}
-          >
-            <Search />
-          </button>
-          {openTree && (
-            <button
-              type="button"
-              className="icon"
-              aria-haspopup="dialog"
-              aria-keyshortcuts="Alt+3"
-              aria-label={t("Open history tree")}
-              title={shortcutHint(t("Open history tree"), "Alt+3")}
-              onClick={openTree}
-            >
-              <ListTree />
-            </button>
-          )}
-          {end}
-        </div>
-      </header>
+          <div className="header-actions">{header}</div>
+        </header>
+      )}
       <ErrorLine message={actionError || error || connectionError} />
       <QuestionVisibility value={markVisible}>
         <PanelBoundary resetKeys={[projectId, view?.conversation.id]}>
@@ -493,7 +456,7 @@ export const Router = memo(function Router({
             view={view}
             hidden={hidden}
             mode="chat"
-            findRef={find}
+            findRef={findRef}
             quote={quote}
             markMessage={enabled ? markMessage : undefined}
             openQuoteAnchor={openQuoteAnchor}

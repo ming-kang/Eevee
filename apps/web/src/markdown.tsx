@@ -25,12 +25,7 @@ import { anchorName, headingIndexFor } from "./heading-anchor.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
 import { opensElsewhere, pressOnSpace } from "./place-link.tsx";
-import {
-  bodyStart,
-  type DocumentFocus,
-  type PreviewRange,
-  revealPreview,
-} from "./preview-focus.ts";
+import { bodyStart, type DocumentView, type PreviewRange, revealPreview } from "./preview-focus.ts";
 import {
   hasFencedCode,
   hasMathSyntax,
@@ -280,7 +275,7 @@ export const Markdown = memo(function Markdown({
   resolveImage,
   streaming = false,
   richBlocks = true,
-  documentFocus,
+  documentView,
   jump,
   routerEntryId,
   resolveLink,
@@ -290,7 +285,7 @@ export const Markdown = memo(function Markdown({
   resolveLink?: ((href: string) => string | undefined) | undefined;
   streaming?: boolean;
   richBlocks?: boolean;
-  documentFocus?: DocumentFocus;
+  documentView?: DocumentView;
   jump?: HeadingJump;
   routerEntryId?: number;
 }) {
@@ -358,7 +353,7 @@ export const Markdown = memo(function Markdown({
     }
     streamState.current = undefined;
     return {
-      __html: renderMarkdown(source, locale, effectiveImageResolver, documentFocus, links),
+      __html: renderMarkdown(source, locale, effectiveImageResolver, documentView, links),
     };
   }, [
     hasRichSegments,
@@ -369,13 +364,13 @@ export const Markdown = memo(function Markdown({
     streaming,
     activeMath,
     activeCode,
-    documentFocus,
+    documentView,
   ]);
 
   const documentRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (documentFocus && html) revealPreview(documentRef.current);
-  }, [documentFocus, html]);
+    if (documentView?.focus && html) revealPreview(documentRef.current);
+  }, [documentView, html]);
   const jumped = useRef<HeadingJump>(undefined);
   const settled = activeMath === needsMath && activeCode === needsCode;
   useEffect(() => {
@@ -477,7 +472,7 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
   focus?: PreviewRange;
   jump?: HeadingJump;
 }) {
-  const documentFocus = useMemo(() => focus && { ...focus, source }, [focus, source]);
+  const documentView = useMemo(() => ({ source, focus }), [focus, source]);
   const maybeFrontmatter = frontmatterLead.test(source);
   const [parserReady, setParserReady] = useState(() => frontmatterParser !== undefined);
 
@@ -512,7 +507,7 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
         </dl>
       )}
       <Markdown
-        documentFocus={documentFocus}
+        documentView={documentView}
         jump={maybeFrontmatter && !parserReady ? undefined : jump}
         source={body}
         resolveImage={resolveImage}

@@ -146,7 +146,7 @@ function userExcerpt(text: string, ticketId: TicketId): string {
     summarizeText(
       annotations
         .filter(({ source }) => source && "ticketId" in source && source.ticketId === ticketId)
-        .map((item) => item.feedback?.trim() || item.excerpt)
+        .map((item) => item.feedback?.trim() || item.excerpt || "")
         .filter(Boolean)
         .join(" · "),
     )

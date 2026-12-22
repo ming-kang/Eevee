@@ -1,16 +1,8 @@
 @layer components {
   .router-bar { @apply px-4; }
-  .router-contact { @apply flex min-w-0 items-center gap-2.5; }
-  .router-contact > svg { @apply size-[18px] shrink-0 text-accent; }
   .router-contact-info { @apply grid min-w-0 grid-cols-1 gap-0.5; }
-  .router-contact-info h1 { @apply min-w-0 text-sm font-medium whitespace-nowrap leading-tight; }
-  .router-project { @apply border-l border-line-strong pl-2.5 text-[13px] font-normal text-muted; }
+  .router-contact-info h1 { @apply text-sm leading-tight font-medium; }
   .router-bar .header-actions { @apply gap-1; }
-  @container (max-width: 440px) {
-    .router-bar { @apply px-3; }
-    .router-label { display: none; }
-    .router-project { @apply border-0 pl-0 text-sm font-medium text-ink; }
-  }
   .router-presence { @apply flex items-center gap-1.5 text-xs leading-tight text-subtle; }
   .router-presence .ev-dot { color: var(--ev-accent); }
   .transcript-frame { @apply relative flex min-h-0 min-w-0 flex-1 flex-col; container-type: inline-size; }

@@ -4,7 +4,7 @@ import type { FileFocus } from "./document-quote.ts";
 import type { RouterFocus } from "./eevee-links.ts";
 
 type Surface = "sidebar" | "center" | "inspector";
-export type InspectorTab = "document" | "board";
+export type CenterView = "router" | "document" | "ticket";
 export type WorkerSpot = Pick<EeveeWorkerRef, "workerId" | "view">;
 
 export type FileSpot = {
@@ -18,9 +18,8 @@ export type FileSpot = {
 
 export type Place = {
   readonly selection?: BoardSelection;
-  readonly expanded: boolean;
+  readonly center: CenterView;
   readonly surface: Surface;
-  readonly tab: InspectorTab;
   readonly message?: RouterFocus;
   readonly file?: FileSpot;
   readonly folder?: FileSpot;
@@ -28,37 +27,42 @@ export type Place = {
   readonly fileFocus?: FileFocus;
 };
 
-export const START: Place = { expanded: false, surface: "center", tab: "board" };
+export const START: Place = { center: "router", surface: "center" };
 export const UNPOINTED = {
   fileFocus: undefined,
   message: undefined,
   folder: undefined,
 } satisfies Partial<Place>;
 
-export type MobileView = "conversation" | InspectorTab | "projects";
+export type MobileView = "conversation" | "board" | "document" | "projects";
 export type LayoutKind = "wide" | "drawer" | "mobile";
 
-export function showsDocuments({ expanded, selection, tab }: Place) {
-  return expanded && !selection && tab === "document";
-}
+export const dockedTicket = ({ center, selection }: Place) =>
+  center === "ticket" ? undefined : selection;
 
-export function mobileView({ surface, expanded, selection, tab }: Place): MobileView {
+export function mobileView({ surface, center }: Place): MobileView {
   if (surface === "sidebar") return "projects";
-  if (surface === "inspector") return tab;
-  return expanded && selection ? "board" : "conversation";
+  if (surface === "inspector" || center === "ticket") return "board";
+  return center === "document" ? "document" : "conversation";
 }
 
 export function screenOf(place: Place, layout: LayoutKind): string {
-  const { selection, tab, file } = place;
-  const pane =
-    tab === "document" && !selection ? ["document", file?.workspace, file?.path] : [selection];
-  const center = place.expanded && (selection || tab === "document") ? pane : "router";
-  if (layout === "wide") return JSON.stringify([center, pane]);
-  if (layout === "drawer")
+  const { center, selection, file } = place;
+  const document = ["document", file?.workspace, file?.path];
+  const docked = dockedTicket(place) ?? null;
+  if (layout === "mobile") {
+    const view = mobileView(place);
     return JSON.stringify([
-      center,
-      center === "router" && place.surface === "inspector" ? pane : null,
+      view,
+      view === "board" ? selection : view === "document" ? document : null,
     ]);
-  const view = mobileView(place);
-  return JSON.stringify([view, view === "board" || view === "document" ? pane : null]);
+  }
+  const shown =
+    center === "ticket" && selection
+      ? ["ticket", selection]
+      : center === "document" && file
+        ? document
+        : "router";
+  if (layout === "wide") return JSON.stringify([shown, docked]);
+  return JSON.stringify([shown, place.surface === "inspector" ? (docked ?? "board") : null]);
 }

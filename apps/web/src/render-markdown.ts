@@ -1,8 +1,8 @@
 import { Marked, type MarkedExtension, Renderer, type Token } from "marked";
 import { type Locale, translate } from "./i18n-core.ts";
-import { focusedMarkdown } from "./markdown-focus.ts";
+import { documentMarkdown } from "./markdown-focus.ts";
 import { isPlaceholderImageUrl } from "./preview.ts";
-import { bodyStart, type DocumentFocus, sourceSelection } from "./preview-focus.ts";
+import { bodyStart, type DocumentView, sourceSelection } from "./preview-focus.ts";
 
 type LowlightInstance = ReturnType<typeof import("lowlight")["createLowlight"]>;
 type HighlightNodes = ReturnType<LowlightInstance["highlight"]>["children"];
@@ -175,13 +175,13 @@ export type MarkdownLinks = {
 let activeImageResolver: ((href: string) => string | undefined) | undefined;
 let activeLinks: MarkdownLinks | undefined;
 
-function createMarkdown(locale: Locale, selected?: ReadonlySet<Token>) {
+function createMarkdown(locale: Locale, attributes?: ReadonlyMap<Token, string>) {
   const renderer = new Renderer();
-  if (selected) {
+  if (attributes) {
     const listitem = renderer.listitem;
     renderer.listitem = function (item) {
       const html = listitem.call(this, item);
-      return selected.has(item) ? html.replace("<li>", "<li data-preview-focus>") : html;
+      return html.replace("<li>", `<li${attributes.get(item) ?? ""}>`);
     };
   }
   const renderTable = renderer.table;
@@ -252,20 +252,21 @@ export function renderMarkdown(
   source: string,
   locale: Locale = "en",
   resolveImage?: (href: string) => string | undefined,
-  focus?: DocumentFocus,
+  document?: DocumentView,
   links?: MarkdownLinks,
 ): string {
   const prev = [activeImageResolver, activeLinks] as const;
   activeImageResolver = resolveImage;
   activeLinks = links;
   try {
-    if (focus) {
-      const html = focusedMarkdown((selected) => createMarkdown(locale, selected), source, focus);
-      if (html !== undefined) return html;
-      const offset = bodyStart(focus.source, source) - 1;
+    if (document) {
+      const { focus } = document;
+      const html = documentMarkdown((looks) => createMarkdown(locale, looks), source, document);
+      if (html !== undefined || !focus) return html ?? "";
+      const offset = bodyStart(document.source, source) - 1;
       const { before, selected, after } =
         focus.start <= offset
-          ? sourceSelection(focus.source, focus)
+          ? sourceSelection(document.source, focus)
           : sourceSelection(source, { start: focus.start - offset, end: focus.end - offset });
       return `<pre class="preview-source">${escapeHtml(before)}<mark data-preview-focus>${escapeHtml(selected)}</mark>${escapeHtml(after)}</pre>`;
     }

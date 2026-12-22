@@ -12,7 +12,6 @@ import {
 } from "react";
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
-import { type DocumentPlacement, PlacementButton } from "./document-toolbar.tsx";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
@@ -23,6 +22,8 @@ import { Empty, ErrorLine } from "./ui.tsx";
 
 const PierreFileTree = lazyPart(() => import("./pierre-file-tree.tsx"));
 
+export const FILE_SEARCH_ID = "workspaceFileSearch";
+
 const directoryName = (directory: string) =>
   directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
 
@@ -30,27 +31,21 @@ export type ExplorerTarget = { readonly workspace: number; readonly path: string
 
 export const FileExplorer = memo(function FileExplorer({
   project,
-  hidden,
   active,
   activeFile,
   folder,
   gitByWorkspace,
   onRefreshGit,
   open,
-  introduce,
-  expanded,
-  toggleExpanded,
 }: {
   project: ProjectSummary;
-  hidden: boolean;
   active: boolean;
   activeFile?: ExplorerTarget;
   folder?: ExplorerTarget;
   gitByWorkspace: ReadonlyMap<number, WorkspaceGitInfo>;
   onRefreshGit: () => void;
   open: (file: WorkspaceFile) => void;
-  introduce: boolean;
-} & DocumentPlacement) {
+}) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
@@ -236,69 +231,9 @@ export const FileExplorer = memo(function FileExplorer({
   }, []);
 
   return (
-    <section className="pane" hidden={hidden} aria-label={t("Workspace files")}>
-      {project.workspaces.length > 1 && (
-        <div className="workspace-switcher">
-          <div className="flex items-center gap-2">
-            <Folder className="size-4 shrink-0 text-muted" aria-hidden="true" />
-            <Select
-              variant="compact"
-              className="min-w-0 flex-1"
-              ariaLabel={t("Switch workspace")}
-              value={selectedWorkspace ?? ""}
-              options={[
-                { value: "", label: t("All workspaces") },
-                ...project.workspaces.map((directory) => ({
-                  value: directory,
-                  label: directoryName(directory),
-                  title: directory,
-                })),
-              ]}
-              onChange={setWorkspacePath}
-            />
-          </div>
-          {selectedWorkspace && (
-            <div className="workspace-path truncate" title={selectedWorkspace}>
-              {selectedWorkspace}
-            </div>
-          )}
-        </div>
-      )}
-      <div className="inspector-tools file-explorer-tools">
-        <div className="inspector-search">
-          <Search aria-hidden="true" />
-          <input
-            type="search"
-            name="workspaceFileSearch"
-            aria-label={t("Search workspace files")}
-            placeholder={t("Search files…")}
-            value={query}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-            onChange={(event) => {
-              setReveal(undefined);
-              setQuery(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && rankedFiles?.length === 1 && rankedFiles[0]) {
-                event.preventDefault();
-                open(rankedFiles[0]);
-              } else if (event.key === "ArrowDown" && rankedFiles) {
-                event.preventDefault();
-                rankedResults.current?.querySelector("button")?.focus();
-              } else if (event.key === "ArrowDown" && !noSearchMatches) {
-                event.preventDefault();
-                treeRef.current?.focusTree();
-              } else if (event.key === "Enter" && !rankedFiles && matchingFilePaths) {
-                const onlyFile = matchingFilePaths.filter((p) => !p.endsWith("/"));
-                if (onlyFile.length === 1 && onlyFile[0]) {
-                  event.preventDefault();
-                  handleOpenTreePath(onlyFile[0]);
-                }
-              }
-            }}
-          />
-        </div>
+    <section className="pane file-explorer" aria-label={t("Workspace files")}>
+      <header className="file-explorer-header">
+        <h2>{t("Files")}</h2>
         {changedCount > 0 && (
           <button
             type="button"
@@ -344,15 +279,71 @@ export const FileExplorer = memo(function FileExplorer({
         >
           <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} />
         </button>
-        {expanded && <PlacementButton expanded toggleExpanded={toggleExpanded} />}
-      </div>
-      {introduce && treePaths.length > 0 && !needle && (
-        <p className="file-explorer-intro">
-          {t(
-            "Open a file to preview it here: code, Markdown, tables, images, PDFs and web pages. File links in the conversation open here too.",
+      </header>
+      {project.workspaces.length > 1 && (
+        <div className="workspace-switcher">
+          <div className="flex items-center gap-2">
+            <Folder className="size-4 shrink-0 text-muted" aria-hidden="true" />
+            <Select
+              variant="compact"
+              className="min-w-0 flex-1"
+              ariaLabel={t("Switch workspace")}
+              value={selectedWorkspace ?? ""}
+              options={[
+                { value: "", label: t("All workspaces") },
+                ...project.workspaces.map((directory) => ({
+                  value: directory,
+                  label: directoryName(directory),
+                  title: directory,
+                })),
+              ]}
+              onChange={setWorkspacePath}
+            />
+          </div>
+          {selectedWorkspace && (
+            <div className="workspace-path truncate" title={selectedWorkspace}>
+              {selectedWorkspace}
+            </div>
           )}
-        </p>
+        </div>
       )}
+      <div className="file-explorer-search">
+        <div className="inspector-search">
+          <Search aria-hidden="true" />
+          <input
+            type="search"
+            id={FILE_SEARCH_ID}
+            name="workspaceFileSearch"
+            aria-label={t("Search workspace files")}
+            placeholder={t("Search files…")}
+            value={query}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            onChange={(event) => {
+              setReveal(undefined);
+              setQuery(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && rankedFiles?.length === 1 && rankedFiles[0]) {
+                event.preventDefault();
+                open(rankedFiles[0]);
+              } else if (event.key === "ArrowDown" && rankedFiles) {
+                event.preventDefault();
+                rankedResults.current?.querySelector("button")?.focus();
+              } else if (event.key === "ArrowDown" && !noSearchMatches) {
+                event.preventDefault();
+                treeRef.current?.focusTree();
+              } else if (event.key === "Enter" && !rankedFiles && matchingFilePaths) {
+                const onlyFile = matchingFilePaths.filter((p) => !p.endsWith("/"));
+                if (onlyFile.length === 1 && onlyFile[0]) {
+                  event.preventDefault();
+                  handleOpenTreePath(onlyFile[0]);
+                }
+              }
+            }}
+          />
+        </div>
+      </div>
       {treePaths.length > 0 && <ErrorLine message={treeQuery.error} />}
       {searching && <ErrorLine message={searchResult.error} />}
       <div className="file-tree-viewport">

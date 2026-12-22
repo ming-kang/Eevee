@@ -48,6 +48,7 @@ import {
   type PathParamsFor,
   parseEntriesQuery,
   parseExportConfigQuery,
+  parseFileThreadsQuery,
   parseListDirectoriesQuery,
   parseListProjectTasksQuery,
   parseListTasksQuery,
@@ -576,6 +577,10 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     }),
     route("GET", "/projects/:projectId/router/tree", async ({ res, url, params }) => {
       sendJson(res, 200, await projects.getRouterTree(params.projectId, parseTreeQuery(url)));
+    }),
+    route("GET", "/projects/:projectId/router/threads", async ({ res, url, params }) => {
+      const query = parseFileThreadsQuery(url);
+      sendJson(res, 200, await projects.listFileThreads(params.projectId, query));
     }),
     route("PATCH", "/projects/:projectId/router/mark", async ({ req, res, url, params }) => {
       validateQueryKeys(url, {});

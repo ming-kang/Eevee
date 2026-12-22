@@ -1,12 +1,4 @@
-import {
-  Check,
-  Download,
-  Ellipsis,
-  type LucideIcon,
-  Maximize2,
-  Minimize2,
-  Route,
-} from "lucide-react";
+import { ArrowLeft, Check, Download, Ellipsis, type LucideIcon, Route } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useLayoutEffect } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -23,28 +15,6 @@ export type DocumentTool = {
   readonly run: () => void;
 };
 
-export type DocumentPlacement = {
-  readonly expanded: boolean;
-  readonly toggleExpanded?: () => void;
-};
-
-export function PlacementButton({ expanded, toggleExpanded }: DocumentPlacement) {
-  const { t } = useI18n();
-  if (!toggleExpanded) return null;
-  const label = t(expanded ? "Dock to right" : "Expand to center");
-  return (
-    <button
-      type="button"
-      className="icon"
-      aria-label={label}
-      title={label}
-      onClick={toggleExpanded}
-    >
-      {expanded ? <Minimize2 /> : <Maximize2 />}
-    </button>
-  );
-}
-
 export function DocumentToolbar({
   name,
   location,
@@ -52,7 +22,7 @@ export function DocumentToolbar({
   downloadUrl,
   status,
   tools,
-  placement,
+  back,
   children,
 }: {
   name: string;
@@ -61,12 +31,23 @@ export function DocumentToolbar({
   downloadUrl: string;
   status?: ReactNode;
   tools: readonly DocumentTool[];
-  placement: DocumentPlacement;
+  back?: () => void;
   children: ReactNode;
 }) {
   const { t } = useI18n();
   return (
     <header className="panel-tools document-toolbar">
+      {back && (
+        <button
+          type="button"
+          className="icon"
+          aria-label={t("Back")}
+          title={t("Back")}
+          onClick={back}
+        >
+          <ArrowLeft />
+        </button>
+      )}
       <div className="document-title" title={fullPath}>
         <h2 className="truncate" dir="auto">
           {name}
@@ -94,7 +75,6 @@ export function DocumentToolbar({
           </button>
         ))}
       </div>
-      <PlacementButton {...placement} />
       <DocumentMenu name={name} fullPath={fullPath} downloadUrl={downloadUrl} tools={tools} />
     </header>
   );

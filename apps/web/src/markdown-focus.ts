@@ -1,5 +1,5 @@
 import type { Marked, Token } from "marked";
-import { bodyStart, type DocumentFocus, intersects } from "./preview-focus.ts";
+import { bodyStart, type DocumentView, intersects } from "./preview-focus.ts";
 
 const MAX_FOCUSED_BLOCK_LINES = 12;
 
@@ -25,38 +25,42 @@ function* blocks(tokens: Token[], line: number, source: string) {
   }
 }
 
-export function focusedMarkdown(
-  create: (selected: ReadonlySet<Token>) => Marked,
+export function documentMarkdown(
+  create: (attributes: ReadonlyMap<Token, string>) => Marked,
   body: string,
-  focus: DocumentFocus,
+  { source: file, focus }: DocumentView,
 ) {
-  const first = bodyStart(focus.source, body);
-  if (focus.start < first) return;
+  const first = bodyStart(file, body);
+  if (focus && focus.start < first) return;
   const source = body.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  const selected = new Set<Token>();
-  const md = create(selected);
+  const attributes = new Map<Token, string>();
+  const md = create(attributes);
   const tokens = md.lexer(source);
   let through = 0;
-  for (const block of blocks(tokens, first, source)) {
-    if (block.start > focus.end) break;
-    if (!intersects(block, focus)) continue;
-    const { token, start, end } = block;
-    if (!selected.size && start > focus.start) return;
-    if (token.type === "def" || token.type === "html" || end - start >= MAX_FOCUSED_BLOCK_LINES)
-      return;
-    selected.add(token);
-    through = end;
+  for (const { token, start, end } of blocks(tokens, first, source)) {
+    let look = ` data-lines="${start}-${end}"`;
+    if (focus && intersects({ start, end }, focus)) {
+      if (!through && start > focus.start) return;
+      if (token.type === "def" || token.type === "html" || end - start >= MAX_FOCUSED_BLOCK_LINES)
+        return;
+      look += " data-preview-focus";
+      through = end;
+    }
+    attributes.set(token, look);
   }
-  if (through < focus.end) return;
+  if (focus && through < focus.end) return;
 
   let html = "";
   let from = 0;
   for (const [index, token] of tokens.entries()) {
-    if (!selected.has(token)) continue;
-    html += md.parser(tokens.slice(from, index));
+    const look = attributes.get(token);
+    if (!look) continue;
     const block = md.parser([token]);
-    if (!/^<[a-z]/.test(block)) return;
-    html += block.replace(/^<[\w-]+/, "$& data-preview-focus");
+    if (!/^<[a-z]/.test(block)) {
+      if (look.endsWith("focus")) return;
+      continue;
+    }
+    html += md.parser(tokens.slice(from, index)) + block.replace(/^<[\w-]+/, `$&${look}`);
     from = index + 1;
   }
   return html + md.parser(tokens.slice(from));

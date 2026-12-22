@@ -13,6 +13,7 @@ import {
   parseStoredCollapsed,
   parseStoredWidth,
   resolveEffectivePanelWidths,
+  splitFits,
 } from "./layout.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
@@ -52,6 +53,11 @@ export function useWorkbenchLayout() {
     parseStoredCollapsed,
     collapsedString,
   );
+  const [splitWanted, setSplitWanted] = usePreference(
+    "eevee:center-split",
+    parseStoredCollapsed,
+    collapsedString,
+  );
   const [drag, setDrag] = useState<{ side: "left" | "right"; width: number }>();
   const mobile = viewportWidth <= MOBILE_MAX;
   const drawer = !mobile && viewportWidth <= DRAWER_MAX;
@@ -65,6 +71,11 @@ export function useWorkbenchLayout() {
     navCollapsed,
     inspectorCollapsed,
   });
+
+  const { nav, inspector } = widths;
+  const splitNow = !mobile && splitFits({ viewportWidth, nav, inspector });
+  const splitAlone = !mobile && splitFits({ viewportWidth, nav, inspector: 0 });
+  const split = splitWanted && splitNow;
 
   useEffect(() => {
     const resize = () => setViewportWidth(window.innerWidth);
@@ -83,6 +94,13 @@ export function useWorkbenchLayout() {
     if (wide) setInspectorCollapsed(true);
   }, [wide, setInspectorCollapsed]);
 
+  const openNav = useCallback(() => setNavCollapsed(false), [setNavCollapsed]);
+
+  const toggleSplit = useCallback(() => {
+    if (!split && !splitNow) setInspectorCollapsed(true);
+    setSplitWanted(!split);
+  }, [split, splitNow, setInspectorCollapsed, setSplitWanted]);
+
   const previewNav = useCallback((width: number) => setDrag({ side: "left", width }), []);
   const previewInspector = useCallback((width: number) => setDrag({ side: "right", width }), []);
   const resetNav = useCallback(() => setNavWidth(NAV_DEFAULT), [setNavWidth]);
@@ -99,6 +117,10 @@ export function useWorkbenchLayout() {
     resizing: Boolean(drag),
     navClosed,
     inspectorClosed,
+    split,
+    canSplit: splitAlone,
+    toggleSplit,
+    openNav,
     toggleNav,
     openInspector,
     closeInspector,

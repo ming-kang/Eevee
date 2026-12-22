@@ -37,7 +37,10 @@ export const TablePreview = memo(function TablePreview({
     <div className="table-preview scroll" ref={root}>
       <table>
         <thead>
-          <tr data-preview-focus={intersects(headers, focus) || undefined}>
+          <tr
+            data-lines={`${headers.start}-${headers.end}`}
+            data-preview-focus={intersects(headers, focus) || undefined}
+          >
             {headers.cells.map((cell, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: table columns follow file order.
               <th scope="col" key={`${index}:${cell}`}>
@@ -48,7 +51,11 @@ export const TablePreview = memo(function TablePreview({
         </thead>
         <tbody>
           {body.map((row) => (
-            <tr key={row.start} data-preview-focus={intersects(row, focus) || undefined}>
+            <tr
+              key={row.start}
+              data-lines={`${row.start}-${row.end}`}
+              data-preview-focus={intersects(row, focus) || undefined}
+            >
               {row.cells.map((cell, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: table cells follow file order.
                 <td key={`${index}:${cell}`}>{cell}</td>

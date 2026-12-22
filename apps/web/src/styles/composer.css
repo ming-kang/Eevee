@@ -60,7 +60,6 @@
   }
   .annotation-prompt > .row { @apply text-sm; }
   .annotation-prompt > .row > span { @apply ml-auto text-accent; }
-  .annotation-prompt textarea { @apply min-w-0 resize-none rounded-lg border border-line p-2 text-sm; }
   .annotation-prompt svg { @apply size-3.5; }
   .annotation-tray { @apply min-w-0 px-2 pt-2; }
   .annotation-tray ul { @apply max-h-[min(14rem,26dvh)] overflow-auto; }
@@ -123,12 +122,14 @@
     .composer-box .composer-row textarea { @apply min-h-8; }
   }
   .quote-selection {
-    @apply fixed z-30 flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] font-normal;
+    @apply fixed z-30 flex items-center gap-px rounded-lg p-0.5 text-[13px] font-normal whitespace-nowrap;
     background: var(--ev-tooltip-bg);
     color: var(--ev-tooltip-fg);
     box-shadow: var(--ev-shadow-panel);
     transform: translate(-50%, -100%);
   }
+  .quote-selection > button { @apply flex items-center gap-1 rounded-md px-2 py-1; }
+  .quote-selection > button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
   .quote-selection svg { @apply size-3; }
   .quote-anchor {
     @apply inline-flex min-w-0 max-w-full items-center gap-1 justify-self-start text-xs leading-4 text-muted;

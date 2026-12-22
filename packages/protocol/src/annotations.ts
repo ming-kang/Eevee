@@ -1,4 +1,7 @@
+import { parseEeveeRef } from "./eevee-links.ts";
 import { TicketId, TodoId, WorkerId } from "./ids.ts";
+
+export type QuoteContext = { before: string; after: string };
 
 export type QuoteAnchor =
   | {
@@ -9,16 +12,28 @@ export type QuoteAnchor =
       end?: number;
       revision?: "HEAD";
       diff?: true;
+      context?: QuoteContext;
     }
   | { kind: "ticket"; ticketId: TicketId; title: string; specVersion: number; todoId?: TodoId }
   | { kind: "delivery"; ticketId: TicketId; revision: number; item?: number }
   | { kind: "report"; ticketId: TicketId; workerId: WorkerId }
   | { kind: "message"; ticketId?: TicketId; conversationId: number; key: string };
 
-export type Annotation = { source?: QuoteAnchor; excerpt: string; feedback?: string };
+export type Annotation = {
+  source?: QuoteAnchor;
+  excerpt?: string;
+  feedback?: string;
+  replyTo?: string;
+};
 
 const positive = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+function validContext(value: unknown): value is QuoteContext {
+  if (!value || typeof value !== "object") return false;
+  const { before, after } = value as Record<string, unknown>;
+  return typeof before === "string" && typeof after === "string";
+}
 
 function validSource(value: unknown): value is QuoteAnchor {
   if (!value || typeof value !== "object") return false;
@@ -52,7 +67,8 @@ function validSource(value: unknown): value is QuoteAnchor {
         (a.start === undefined || positive(a.start)) &&
         (a.end === undefined || positive(a.end)) &&
         (a.revision === undefined || a.revision === "HEAD") &&
-        (a.diff === undefined || a.diff === true)
+        (a.diff === undefined || a.diff === true) &&
+        (a.context === undefined || validContext(a.context))
       );
     default:
       return false;
@@ -60,15 +76,21 @@ function validSource(value: unknown): value is QuoteAnchor {
 }
 
 export function isAnnotation(value: unknown): value is Annotation {
+  if (!value || typeof value !== "object") return false;
+  const { source, excerpt, feedback, replyTo } = value as Record<string, unknown>;
   return (
-    !!value &&
-    typeof value === "object" &&
-    "excerpt" in value &&
-    typeof value.excerpt === "string" &&
-    !!value.excerpt.trim() &&
-    (!("source" in value) || validSource(value.source)) &&
-    (!("feedback" in value) || typeof value.feedback === "string")
+    (excerpt === undefined
+      ? source !== undefined
+      : typeof excerpt === "string" && !!excerpt.trim()) &&
+    (source === undefined || validSource(source)) &&
+    (feedback === undefined || typeof feedback === "string") &&
+    (replyTo === undefined || repliedEntry(replyTo) !== undefined)
   );
+}
+
+export function repliedEntry(replyTo: unknown): number | undefined {
+  const ref = typeof replyTo === "string" ? parseEeveeRef(replyTo) : undefined;
+  return ref?.kind === "message" ? ref.entryId : undefined;
 }
 
 export function annotationBlock(items: readonly Annotation[] | undefined) {

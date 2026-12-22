@@ -104,7 +104,6 @@
   .ticket-result-meta [data-review="rejected"] { color: var(--ev-warning-fg); }
   .ticket-result-detail .ticket-open-record { @apply mt-2 gap-1 text-accent; }
   .worker-site-header { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-2 px-3 text-sm; }
-  .board-detail[data-expanded="true"] .worker-site-header { @apply h-(--ev-header-h); }
   .worker-site-header > :is(.worker-target-picker, h3) { @apply mr-auto min-w-0 shrink text-[13px]; }
   .worker-site-meta { @apply flex min-w-0 flex-wrap items-center gap-x-2 px-4 pb-2 text-xs text-subtle; }
   .worker-site-meta > .ticket-origin { @apply flex-1 py-0; }

@@ -1,13 +1,16 @@
 import type { ProjectId } from "@eevee/protocol";
-import { ChevronRight, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronRight, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { createCompositionGuard } from "./composition-guard.ts";
+import { api, useAction } from "./api.ts";
 import { appendAnnotation, routerDraftKey } from "./drafts.ts";
 import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
-import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
+import { type Annotation, annotationBlock, type Quote, type QuoteAnchor } from "./quote.ts";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
+import { AskField } from "./thread-card.tsx";
+import { showToast } from "./toast.tsx";
+import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, type useDraft } from "./use-draft.ts";
 
 type Prompt = {
@@ -15,7 +18,10 @@ type Prompt = {
   x: number;
   y: number;
   parent: HTMLElement;
+  drafted?: number;
 };
+
+type Outcome = { sent: true } | { sent?: undefined; count: number };
 
 function position({ x, y }: Prompt) {
   return {
@@ -25,31 +31,33 @@ function position({ x, y }: Prompt) {
 }
 
 function AnnotationPrompt({
+  projectId,
   prompt,
   add,
   close,
   visit,
 }: {
+  projectId: ProjectId;
   prompt: Prompt;
   add: (item: Annotation) => number | undefined;
   close: () => void;
   visit: () => void;
 }) {
   const { t } = useI18n();
-  const [guard] = useState(() => createCompositionGuard());
-  const [count, setCount] = useState<number>();
-  const [busy, setBusy] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const [outcome, setOutcome] = useState<Outcome | undefined>(
+    prompt.drafted === undefined ? undefined : { count: prompt.drafted },
+  );
+  const [text, setText] = useState("");
+  const [draftBusy, setDraftBusy] = useState(false);
+  const request = useRef<{ text: string; id: string }>(undefined);
+  const sending = useAction();
   const popup = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    field.current?.focus({ preventScroll: true });
-  }, []);
   useOverlay(true, close);
   useEffect(() => {
     function outside(event: PointerEvent) {
       if (event.target instanceof Node && !popup.current?.contains(event.target)) close();
     }
-    const timer = count ? window.setTimeout(close, 3200) : undefined;
+    const timer = outcome ? window.setTimeout(close, 3200) : undefined;
     const parent = prompt.parent;
     document.addEventListener("pointerdown", outside, true);
     parent.addEventListener("close", close);
@@ -58,16 +66,26 @@ function AnnotationPrompt({
       parent.removeEventListener("close", close);
       document.removeEventListener("pointerdown", outside, true);
     };
-  }, [count, prompt, close]);
-  function save() {
-    const feedback = field.current?.value.trim();
-    const total = add({ ...prompt.item, ...(feedback ? { feedback } : {}) });
-    if (total === undefined) setBusy(true);
-    else setCount(total);
+  }, [outcome, prompt, close]);
+  const item = (feedback: string) => ({ ...prompt.item, ...(feedback && { feedback }) });
+  function save(feedback: string) {
+    const count = add(item(feedback));
+    if (count === undefined) setDraftBusy(true);
+    else setOutcome({ count });
+  }
+  function send(feedback: string) {
+    const message = annotationBlock([item(feedback)]);
+    if (request.current?.text !== message)
+      request.current = { text: message, id: crypto.randomUUID() };
+    const { id: requestId } = request.current;
+    void sending.run(async () => {
+      await api.sendRouterMessage(projectId, { text: message, mode: "followUp", requestId });
+      setOutcome({ sent: true });
+    });
   }
   return createPortal(
     <div ref={popup} className="annotation-prompt" style={position(prompt)}>
-      {count ? (
+      {outcome ? (
         <button
           className="row"
           type="button"
@@ -76,7 +94,10 @@ function AnnotationPrompt({
             visit();
           }}
         >
-          {t("Added · {count} annotations", { count })} <span>{t("View draft")}</span>
+          {outcome.sent
+            ? t("Sent to Router")
+            : t("Added · {count} annotations", { count: outcome.count })}{" "}
+          <span>{t(outcome.sent ? "View conversation" : "View draft")}</span>
           <ChevronRight />
         </button>
       ) : (
@@ -87,35 +108,20 @@ function AnnotationPrompt({
               <X />
             </button>
           </div>
-          <textarea
-            ref={field}
-            rows={2}
-            placeholder={t("Add feedback (optional)")}
-            aria-label={t("Add feedback (optional)")}
-            onCompositionEnd={() => guard.markCompositionEnd()}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (guard.swallowKeyDown(event.key)) {
-                event.preventDefault();
-                return;
-              }
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                if (!event.repeat) save();
-              }
-            }}
+          <AskField
+            focus
+            label={t("Ask about this passage…")}
+            text={text}
+            setText={setText}
+            submit={send}
+            submitDraft={save}
+            blocked={sending.busy ? t("Sending…") : undefined}
           />
-          <div className="flex justify-end items-center gap-2">
-            {busy && (
-              <span role="alert" className="text-xs">
-                {t("Draft busy. Try again in a moment.")}
-              </span>
-            )}
-            <button type="button" className="button primary" onClick={save}>
-              <Plus />
-              {t("Add to draft")}
-            </button>
-          </div>
+          <ErrorLine
+            message={
+              sending.error || (draftBusy ? t("Draft busy. Try again in a moment.") : undefined)
+            }
+          />
         </>
       )}
     </div>,
@@ -127,18 +133,6 @@ export function useAnnotations(projectId: ProjectId, visit: () => void) {
   const [prompt, setPrompt] = useState<Prompt>();
   const seq = useRef(0);
   const close = useCallback(() => setPrompt(undefined), []);
-  const quote = useCallback<Quote>((text, source, point) => {
-    const excerpt = text.trim();
-    if (!excerpt) return;
-    const rect = document.activeElement?.getBoundingClientRect();
-    seq.current++;
-    setPrompt({
-      item: { excerpt, ...(source ? { source } : {}) },
-      x: point?.x ?? rect?.left ?? 0,
-      y: point?.y ?? rect?.bottom ?? 0,
-      parent: document.querySelector<HTMLDialogElement>("dialog[open]") ?? document.body,
-    });
-  }, []);
   const add = useCallback(
     (item: Annotation) => {
       const store = getDraftStore(routerDraftKey(projectId));
@@ -148,11 +142,40 @@ export function useAnnotations(projectId: ProjectId, visit: () => void) {
     },
     [projectId],
   );
+  const quote = useCallback<Quote>(
+    (text, source, point, intent = "ask") => {
+      const excerpt = text.trim();
+      if (!excerpt) return;
+      const item: Annotation = { excerpt, ...(source ? { source } : {}) };
+      const drafted = intent === "draft" ? add(item) : undefined;
+      if (intent === "draft" && drafted === undefined) {
+        showToast("Draft busy. Try again in a moment.");
+        return;
+      }
+      const rect = document.activeElement?.getBoundingClientRect();
+      seq.current++;
+      setPrompt({
+        item,
+        drafted,
+        x: point?.x ?? rect?.left ?? 0,
+        y: point?.y ?? rect?.bottom ?? 0,
+        parent: document.querySelector<HTMLDialogElement>("dialog[open]") ?? document.body,
+      });
+    },
+    [add],
+  );
   return {
     quote,
     add,
     prompt: prompt && (
-      <AnnotationPrompt key={seq.current} prompt={prompt} add={add} close={close} visit={visit} />
+      <AnnotationPrompt
+        key={seq.current}
+        projectId={projectId}
+        prompt={prompt}
+        add={add}
+        close={close}
+        visit={visit}
+      />
     ),
   };
 }
@@ -168,7 +191,7 @@ function Excerpt({ item, open }: { item: Annotation; open?: OpenSource }) {
           open={open && ((anchor) => open(anchor, item.excerpt))}
         />
       )}
-      <span title={item.excerpt}>{item.excerpt}</span>
+      {item.excerpt && <span title={item.excerpt}>{item.excerpt}</span>}
     </>
   );
 }

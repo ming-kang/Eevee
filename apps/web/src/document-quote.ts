@@ -1,6 +1,12 @@
-import type { WorkspaceGitDiffResponse } from "@eevee/protocol";
+import type { QuoteContext, WorkspaceGitDiffResponse } from "@eevee/protocol";
+import { renderedSource } from "./quote-locator.ts";
 
-type SelectedSource = { text: string; start?: number; end?: number };
+type SelectedSource = {
+  text: string;
+  start?: number;
+  end?: number;
+  context?: QuoteContext;
+};
 
 type LineRangeSelection = {
   readonly start: number;
@@ -85,7 +91,7 @@ export function selectedSource(range: Range, text: string): SelectedSource {
     );
     if (start > 0 && end >= start) return { text, start, end };
   }
-  return { text };
+  return { text, ...renderedSource(range) };
 }
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
@@ -226,6 +232,7 @@ export type FileFocus = {
   end?: number;
   heading?: string;
   excerpt?: string;
+  context?: QuoteContext;
   revision?: "HEAD";
   diff?: true;
 };
@@ -271,10 +278,11 @@ function normalizedExcerpt(excerpt: string): string {
 
 export function resolveFileFocus(
   content: string,
-  focus: Pick<FileFocus, "start" | "end" | "excerpt">,
+  focus: Pick<FileFocus, "start" | "end" | "excerpt" | "context">,
 ): FileFocusResolution {
   const lines = splitContentLines(content);
-  const excerpt = focus.excerpt === undefined ? "" : normalizedExcerpt(focus.excerpt);
+  const excerpt =
+    focus.excerpt === undefined || focus.context ? "" : normalizedExcerpt(focus.excerpt);
   const hasRange = focus.start !== undefined || focus.end !== undefined;
   if (hasRange) {
     const rawStart = focus.start ?? focus.end;

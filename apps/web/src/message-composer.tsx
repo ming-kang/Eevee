@@ -456,7 +456,7 @@ export function MessageComposer({
         {showReferences && (
           <fieldset
             className="suggestions"
-            aria-label={t("References")}
+            aria-label={t("Mention")}
             ref={popup}
             id={suggestionsId}
           >
@@ -683,15 +683,15 @@ export function MessageComposer({
             <button
               type="button"
               className="icon"
-              aria-label={t("References")}
-              title={`@ · ${t("References")}`}
+              aria-label={t("Mention")}
+              title={`@ · ${t("Mention")}`}
               aria-expanded={showReferences}
               aria-controls={showReferences ? suggestionsId : undefined}
               disabled={picker.busy || locked}
               onClick={startReference}
             >
               <AtSign />
-              <span>{t("References")}</span>
+              <span>{t("Mention")}</span>
             </button>
             <button
               type="button"

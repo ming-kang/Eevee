@@ -21,7 +21,7 @@ const workerId = WorkerId.from(42);
 const inspector: Place = { ...START, surface: "inspector" };
 
 test("every main place has a short address that leads back to it", () => {
-  const files: Place = { ...inspector, tab: "document" };
+  const files: Place = { ...START, center: "document" };
   const places: readonly (readonly [string, Place])[] = [
     ["", START],
     ["/m-27", { ...START, message: { kind: "message", entryId: 27 } }],
@@ -77,7 +77,7 @@ test("the address follows what the reader is looking at", () => {
   const beside: Place = { ...inspector, selection: { id } };
   assert.equal(formatAddress(project, { ...beside, surface: "center" }), `#/${project}`);
   assert.equal(
-    formatAddress(project, { ...beside, surface: "center", expanded: true }),
+    formatAddress(project, { ...beside, surface: "center", center: "ticket" }),
     `#/${project}/t-17`,
   );
   const message = { kind: "message", conversationId: 9, key: "27:0" } as const;
@@ -122,8 +122,7 @@ test("workspaces are named only when there are several, never by absolute path",
   assert.equal(
     formatAddress(project, {
       ...START,
-      surface: "inspector",
-      tab: "document",
+      center: "document",
       folder: { path: "docs", workspace: "1" },
     }),
     `#/${project}/files/docs?in=1`,

@@ -1,5 +1,5 @@
 export type PreviewRange = { start: number; end: number };
-export type DocumentFocus = PreviewRange & { source: string };
+export type DocumentView = { source: string; focus?: PreviewRange };
 
 export function intersects(range: PreviewRange, focus?: PreviewRange) {
   return !!focus && range.start <= focus.end && range.end >= focus.start;

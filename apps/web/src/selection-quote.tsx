@@ -1,9 +1,9 @@
-import { FileText, Quote as QuoteIcon } from "lucide-react";
+import { FileText, MessageSquareText, Plus } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { composedSelectionRange } from "./document-quote.ts";
 import { useI18n } from "./i18n.tsx";
-import { type Quote, type QuoteAnchor, quoteAnchorLabel } from "./quote.ts";
+import { type Quote, type QuoteAnchor, type QuoteIntent, quoteAnchorLabel } from "./quote.ts";
 
 export function SelectionQuote({
   scope,
@@ -76,22 +76,32 @@ export function SelectionQuote({
     };
   }, [scope]);
   if (!selected) return null;
+  const { text, range, x, y } = selected;
+  const choose = (intent: QuoteIntent) => {
+    const item = format ? format(range, text) : { text };
+    if (item) quote(item.text, item.source, { x, y }, intent);
+    window.getSelection()?.removeAllRanges();
+    hasSelection.current = false;
+    setSelected(undefined);
+  };
   return createPortal(
-    <button
-      className="quote-selection"
-      type="button"
-      style={{ left: selected.x, top: selected.y }}
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={() => {
-        const item = format ? format(selected.range, selected.text) : { text: selected.text };
-        if (item) quote(item.text, item.source, { x: selected.x, y: selected.y });
-        window.getSelection()?.removeAllRanges();
-        hasSelection.current = false;
-        setSelected(undefined);
-      }}
-    >
-      <QuoteIcon /> {t("Quote")}
-    </button>,
+    <div className="quote-selection" style={{ left: x, top: y }}>
+      {(
+        [
+          ["ask", "Ask Router", MessageSquareText],
+          ["draft", "Add to draft", Plus],
+        ] as const
+      ).map(([intent, label, Icon]) => (
+        <button
+          key={intent}
+          type="button"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => choose(intent)}
+        >
+          <Icon /> {t(label)}
+        </button>
+      ))}
+    </div>,
     document.body,
   );
 }

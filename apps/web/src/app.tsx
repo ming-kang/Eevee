@@ -28,6 +28,7 @@ import {
   notifyAttention,
 } from "./attention.ts";
 import type { BoardSelection } from "./board.ts";
+import { openTabsKey, parseOpenTabs, rememberedPlace } from "./document-tabs.ts";
 import { CommandPalette, ShortcutsDialog } from "./global-commands.tsx";
 import { type Command, settingsCommands } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
@@ -51,6 +52,9 @@ const ProjectEditor = lazyPart(() =>
 const Settings = lazyPart(() => import("./settings.tsx").then((m) => ({ default: m.Settings })));
 
 const projectKey = "eevee:selected-project";
+
+const rememberedProject = ({ id, workspaces }: ProjectSummary) =>
+  rememberedPlace(parseOpenTabs(readStorage(openTabsKey(id))), workspaces);
 
 type AppDialog =
   | { kind: "new" }
@@ -86,6 +90,8 @@ export function App() {
       return undefined;
     }, []),
   );
+  const shownActivity = useRef(activity);
+  shownActivity.current = activity;
   const visit = useVisit();
   const listed = projects.length > 0;
   const project = projects.find(({ id }) => projectSlug(id) === visit.project);
@@ -110,7 +116,7 @@ export function App() {
       showToast("This project no longer exists", "");
     const last = readStorage(projectKey);
     const next = projects.find(({ id }) => id === last) ?? projects[0];
-    if (next) navigation.leave(START, { project: projectSlug(next.id) });
+    if (next) navigation.leave(rememberedProject(next), { project: projectSlug(next.id) });
   }, [listed, project, projects, visit]);
   const [composerFocus, setComposerFocus] = useState<ProjectId>();
   useEffect(() => {
@@ -298,7 +304,11 @@ export function App() {
     }
     const slug = projectSlug(id);
     if (selection) navigation.go({ selection, surface: "inspector" }, slug);
-    else if (slug !== navigation.current.project) navigation.go(START, slug);
+    else if (slug !== navigation.current.project) {
+      const target = shownProjects.current.find((item) => item.id === id);
+      const asked = shownActivity.current[id]?.pendingQuestionCount;
+      navigation.go(target && !asked ? rememberedProject(target) : START, slug);
+    }
   }, []);
   function saveProject(saved: ProjectSummary, icon: string) {
     const created = !projects.some(({ id }) => id === saved.id);

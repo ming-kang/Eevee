@@ -14,6 +14,11 @@ import {
   SendRouterMessageResponseSchema,
 } from "../schemas/conversation.ts";
 import {
+  type FileThreadsQuery,
+  type FileThreadsResponse,
+  FileThreadsResponseSchema,
+} from "../schemas/threads.ts";
+import {
   type MarkRequest,
   type TreePage,
   TreePageSchema,
@@ -105,6 +110,18 @@ export function createRouterClient(transport: HttpTransport) {
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/router/tree${buildQuery(query)}`,
         TreePageSchema,
+        signal,
+      );
+    },
+
+    listFileThreads(
+      projectId: ProjectId,
+      query: FileThreadsQuery,
+      signal?: AbortSignal,
+    ): Promise<FileThreadsResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/router/threads${buildQuery(query)}`,
+        FileThreadsResponseSchema,
         signal,
       );
     },

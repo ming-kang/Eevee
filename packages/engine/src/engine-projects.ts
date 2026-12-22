@@ -29,6 +29,9 @@ import {
   EntriesQuerySchema,
   type EntryModelMessagePayload,
   type EntryRecordPayload,
+  type FileThreadsQuery,
+  FileThreadsQuerySchema,
+  type FileThreadsResponse,
   type GetProjectResponse,
   type ListEntriesResponse,
   type ListProjectFilesResponse,
@@ -178,6 +181,7 @@ export type ProjectsHandle = {
     input?: CompactConversationRequest,
   ): Promise<CompactConversationResponse>;
   getRouterTree(projectId: ProjectId, query?: TreeQuery): Promise<TreePage>;
+  listFileThreads(projectId: ProjectId, query: FileThreadsQuery): Promise<FileThreadsResponse>;
   markRouterMessage(projectId: ProjectId, input: MarkRequest): Promise<OkResponse>;
   listRouterEntries(projectId: ProjectId, params?: ListEntriesParams): Promise<ListEntriesResponse>;
 
@@ -531,6 +535,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     getRouterTree: guardAsync(assertOpen, async (projectId, query = {}) => {
       const validated = parseQueryParams(TreeQuerySchema, query);
       return inProject(deps, projectId, (handle) => handle.router.tree(validated));
+    }),
+
+    listFileThreads: guardAsync(assertOpen, async (projectId, query) => {
+      const validated = parseQueryParams(FileThreadsQuerySchema, query);
+      return inProject(deps, projectId, (handle) => handle.router.fileThreads(validated));
     }),
 
     markRouterMessage: async (projectId, input) => {
