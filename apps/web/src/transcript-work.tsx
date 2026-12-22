@@ -1,4 +1,13 @@
-import { Bookmark, Check, ChevronRight, Copy, Reply, RotateCcw, Wrench } from "lucide-react";
+import {
+  Bookmark,
+  Check,
+  ChevronRight,
+  Copy,
+  Pencil,
+  Reply,
+  RotateCcw,
+  Wrench,
+} from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { clock, duration } from "./duration.ts";
 import { useI18n } from "./i18n.tsx";
@@ -41,6 +50,7 @@ export const MessageActions = memo(function MessageActions({
   text,
   quote,
   mark,
+  edit,
   retry,
   time,
   own,
@@ -49,13 +59,18 @@ export const MessageActions = memo(function MessageActions({
   own?: boolean;
   quote?: (text: string) => void;
   mark?: () => void;
+  edit?: () => void;
   retry?: { run: () => void; busy: boolean };
   time?: string;
 }) {
   const { t } = useI18n();
   const { feedback, copy } = useCopyFeedback(own ? "Message copied" : "Reply copied");
   return (
-    <div className="message-actions" data-retry={Boolean(retry) || undefined}>
+    <div
+      className="message-actions"
+      data-edit={Boolean(edit) || undefined}
+      data-retry={Boolean(retry) || undefined}
+    >
       {quote && text.trim() && (
         <button
           type="button"
@@ -88,6 +103,17 @@ export const MessageActions = memo(function MessageActions({
           onClick={mark}
         >
           <Bookmark />
+        </button>
+      )}
+      {edit && (
+        <button
+          className="footer-icon-action"
+          type="button"
+          title={t("Edit message")}
+          aria-label={t("Edit message")}
+          onClick={edit}
+        >
+          <Pencil />
         </button>
       )}
       {retry && (

@@ -81,7 +81,13 @@ import {
   createRouterQuestion,
 } from "./question-ops.ts";
 import { retryRouter } from "./router-retry.ts";
-import { type RouterInput, type RouterSendOptions, restoreRouterInputs } from "./submissions.ts";
+import {
+  type RouterDraft,
+  type RouterInput,
+  type RouterSendOptions,
+  readRouterMessage,
+  restoreRouterInputs,
+} from "./submissions.ts";
 import {
   killTask,
   listProjectTasks,
@@ -147,6 +153,7 @@ type ProjectRouterHandle = {
     context?: Context,
   ): Promise<WorkspacePath | undefined>;
   restoreInputs(id?: number, context?: Context): Promise<RestoreRouterInputsResponse>;
+  message(entryId: number, context?: Context): Promise<RouterDraft>;
   retry(context?: Context): Promise<void>;
   startCompaction(
     instructions?: string,
@@ -327,6 +334,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       runtime.routerFileTarget(entryId, ref, context),
     restoreInputs: (id, context = BACKGROUND_CONTEXT) =>
       restoreRouterInputs(harness, root, id, context),
+    message: (entryId, context = BACKGROUND_CONTEXT) =>
+      readRouterMessage(harness, root, entryId, context),
     retry: (context = BACKGROUND_CONTEXT) => retryRouter(harness, root, context),
     startCompaction,
     compact: async (instructions, context) => (await startCompaction(instructions, context))(),

@@ -6,7 +6,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
 import { extractContentText } from "@eevee/protocol";
-import { withTestEngine } from "./helpers.ts";
+import { apiError, withTestEngine } from "./helpers.ts";
 
 function holdPreparation(handle: ProjectHandle) {
   const entered = Promise.withResolvers<void>();
@@ -158,4 +158,55 @@ test("late preparation cannot start work after project deletion or Engine shutdo
       assert.equal(engine.isProjectOpen(id), false);
     }
   }, options);
+});
+
+test("an edited message replaces the sent one, keeping its attachments and dropping it from search", async () => {
+  const requests: string[] = [];
+  await withTestEngine(
+    async ({ engine, client, dir }) => {
+      await mkdir(join(engine.layout.root, "prompts"), { recursive: true });
+      await writeFile(join(engine.layout.root, "prompts", "tidy.md"), "Tidy up: $1");
+      await writeFile(join(dir, "note.txt"), "note");
+      const { project } = await client.createProject({ workspaces: [dir] });
+      const { root } = await engine.openProject(project.id);
+      const original = {
+        text: "/tidy hedaer",
+        attachments: [
+          { kind: "workspace" as const, workspace: 0, path: "note.txt" },
+          { kind: "inline" as const, name: "a.csv", mimeType: "text/csv", data: "YSxi" },
+        ],
+      };
+      await client.sendRouterMessage(project.id, { ...original, requestId: "sent" });
+      await root.waitForIdle(BACKGROUND_CONTEXT);
+      const sent = (await client.listRouterEntries(project.id)).entries.find(
+        (entry) => entry.kind === "pi.user",
+      );
+      assert.ok(sent);
+      assert.deepEqual(await client.getRouterMessage(project.id, sent.id), original);
+
+      const edit = { ...original, text: "/tidy header", requestId: "edit", replaces: sent.id };
+      await client.sendRouterMessage(project.id, edit);
+      await root.waitForIdle(BACKGROUND_CONTEXT);
+      assert.match(requests.at(-1) ?? "", /Tidy up: header/);
+      assert.doesNotMatch(requests.at(-1) ?? "", /hedaer/);
+      const rows = async (query: string) =>
+        (await client.getRouterTree(project.id, { query })).rows.length;
+      assert.deepEqual([await rows("hedaer"), await rows("Tidy up: header")], [0, 1]);
+
+      const { replaces: _, ...retried } = edit;
+      assert.equal((await client.sendRouterMessage(project.id, retried)).deduplicated, true);
+      await assert.rejects(
+        client.sendRouterMessage(project.id, { text: "Again", replaces: sent.id }),
+        apiError(409, "message_not_editable"),
+      );
+      await assert.rejects(client.getRouterMessage(project.id, 0), apiError(400));
+    },
+    {
+      userHomeDir: null,
+      responseFactory: (context) => {
+        requests.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage("ok");
+      },
+    },
+  );
 });

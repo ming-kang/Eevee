@@ -9,6 +9,7 @@ import {
   type QueuedConversationInput,
   type RestoreRouterInputsResponse,
   type RouterQuestion,
+  replaceableMessage,
   type TicketSummary as Ticket,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
@@ -35,7 +36,7 @@ import { api, useAction } from "./api.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { pendingUserInputs } from "./composer-queue.ts";
 import { Transcript } from "./conversation.tsx";
-import { type QueuedContent, restoreInputs, routerDraftKey } from "./drafts.ts";
+import { editSentDraft, type QueuedContent, restoreInputs, routerDraftKey } from "./drafts.ts";
 import { type RouterFocus, resolveRouterFocus } from "./eevee-links.ts";
 import { type Problem, toActionProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
@@ -111,6 +112,7 @@ const RouterComposer = memo(function RouterComposer({
   resend,
   stop,
   stopping,
+  replaceable,
   ...context
 }: ComposerContext & {
   queued: readonly QueuedConversationInput[];
@@ -119,13 +121,19 @@ const RouterComposer = memo(function RouterComposer({
   resend: ComponentProps<typeof QueueTray>["resend"];
   stop?: () => void;
   stopping: boolean;
+  replaceable?: number;
 }) {
   const { t } = useI18n();
   const input = useDraft(routerDraftKey(context.projectId));
+  const { replaces } = input.draft;
+  const replacing =
+    replaces !== undefined &&
+    (input.busy || input.error?.offline || !context.entries || replaces === replaceable);
   return (
     <MessageComposer
       {...context}
       input={input}
+      replacing={replacing}
       disabled={stopping || queueBusy}
       actions={
         stop && (
@@ -146,6 +154,7 @@ const RouterComposer = memo(function RouterComposer({
         queued={queued}
         input={input}
         locked={input.busy || queueBusy}
+        replacing={replacing}
         textarea={context.textarea}
         withdraw={withdraw}
         resend={resend}
@@ -314,6 +323,31 @@ export const Router = memo(function Router({
       }),
     [run, projectId, t],
   );
+  const replaceable = useMemo(
+    () =>
+      enabled && !running && !liveBusy && !parsed.live.compacting && !queued.length
+        ? replaceableMessage(view?.entries ?? [])
+        : undefined,
+    [enabled, running, liveBusy, parsed.live.compacting, queued.length, view?.entries],
+  );
+  const editMessage = useCallback(
+    (entryId: number) => {
+      const store = getDraftStore(draftKey);
+      const { draft, busy: sending } = store.snapshot();
+      if (draft.paused && draft.replaces !== entryId)
+        showToast("Finish or cancel the current edit first.");
+      if (draft.paused || sending) {
+        textarea.current?.focus();
+        return;
+      }
+      void run(async () => {
+        const sent = await api.getRouterMessage(projectId, entryId);
+        store.swap((current) => editSentDraft(current, sent, entryId));
+        textarea.current?.focus();
+      });
+    },
+    [draftKey, projectId, run],
+  );
   const [taskFocus, setTaskFocus] = useState<{ taskId: BackgroundTaskId; at: number }>();
   const openRouterTask = useCallback(
     (taskId: BackgroundTaskId) => setTaskFocus({ taskId, at: Date.now() }),
@@ -390,6 +424,8 @@ export const Router = memo(function Router({
             retry={enabled && failed ? retryAction : undefined}
             retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
             continueTurn={busy ? undefined : continueTurn}
+            editable={replaceable}
+            editMessage={editMessage}
             questions={questions}
             ensureQuestion={ensureQuestion}
             questionStatus={questionStatus}
@@ -444,6 +480,7 @@ export const Router = memo(function Router({
           openQuoteAnchor={openQuoteAnchor}
           showLatest={showLatest}
           stop={running ? stopRouter : undefined}
+          replaceable={replaceable}
         />
       </div>
     </section>

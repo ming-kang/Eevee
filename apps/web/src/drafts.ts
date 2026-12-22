@@ -15,6 +15,7 @@ export type Draft = DraftContent & {
   paused?: DraftContent;
   detached?: DraftContent[];
   withdrawn?: Withdrawn;
+  replaces?: number;
 };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -96,11 +97,16 @@ export function readDraft(storage: Storage | undefined, key: string): Draft {
       ? saved.detached.flatMap((item) => parseContent(item) ?? [])
       : [];
   const withdrawn = "withdrawn" in saved ? parseWithdrawn(saved.withdrawn) : undefined;
+  const replaces =
+    "replaces" in saved && Number.isSafeInteger(saved.replaces)
+      ? Number(saved.replaces)
+      : undefined;
   return {
     ...draft,
     ...(paused && { paused }),
     ...(detached.length && { detached }),
     ...(paused && withdrawn && { withdrawn }),
+    ...(paused && replaces !== undefined && { replaces }),
   };
 }
 
@@ -121,8 +127,19 @@ export function editQueuedDraft(
   };
 }
 
+export function editSentDraft(draft: Draft, sent: QueuedContent, replaces: number): Draft {
+  if (draft.paused) return draft;
+  const { detached, ...paused } = draft;
+  return {
+    ...restoreInputs(emptyDraft(), [sent]),
+    paused,
+    replaces,
+    ...(detached && { detached }),
+  };
+}
+
 export function leaveDraft(
-  { paused, detached = [], withdrawn: _withdrawn, ...current }: Draft,
+  { paused, detached = [], withdrawn: _withdrawn, replaces: _replaces, ...current }: Draft,
   keep = false,
 ): Draft {
   const rows = keep && hasDraft(current) ? [...detached, current] : detached;

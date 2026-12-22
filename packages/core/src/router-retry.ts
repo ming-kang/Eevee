@@ -15,7 +15,7 @@ import {
   type Tx,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { REPLY_RECOVERY_ENTRY_KIND } from "@eevee/protocol";
+import { REPLY_RECOVERY_ENTRY_KIND, replaceableMessage } from "@eevee/protocol";
 import { DATE_ANCHOR_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 
@@ -77,21 +77,45 @@ async function regenerationEdits(tx: Tx, id: ConversationId, view: ContextView) 
   return edits;
 }
 
+async function requireSettled(tx: Tx, root: Conversation, view: ContextView) {
+  const live = await tx.doc(LiveDoc, root.id);
+  if (live.run !== undefined) throw new ProjectError("router_busy", "Router is currently running.");
+  const last = view.entries.at(-1)?.id;
+  const tail = view.head && (last === undefined || view.head.id > last) ? view.head.id : last;
+  if (tail !== (await tx.latestEntryId(root.id)))
+    throw new ProjectError("revision_conflict", "Router history changed; try again.");
+  return live;
+}
+
+export async function replacementEdits(
+  tx: Tx,
+  root: Conversation,
+  view: ContextView,
+  entryId: number,
+): Promise<ContextEdit[]> {
+  const live = await requireSettled(tx, root, view);
+  if (live.compactions?.length)
+    throw new ProjectError("router_busy", "Router is compacting its context.");
+  if (replaceableMessage(view.entries) !== entryId)
+    throw new ProjectError("message_not_editable", "This message can no longer be edited.");
+  return view.entries.flatMap(({ id, kind, model }): ContextEdit[] =>
+    id === entryId ||
+    (id > entryId &&
+      (kind === REPLY_RECOVERY_ENTRY_KIND ||
+        model?.some(({ role }) => role === "assistant" || role === "toolResult")))
+      ? [{ target: id, action: "omit" }]
+      : [],
+  );
+}
+
 export async function retryRouter(
   harness: Harness,
   root: Conversation,
   context: Context,
 ): Promise<void> {
   const view = await root.context(context);
-  const last = view.entries.at(-1)?.id;
-  const tail = view.head && (last === undefined || view.head.id > last) ? view.head.id : last;
   await harness.commit(async (tx) => {
-    const live = await tx.doc(LiveDoc, root.id);
-    if (live.run !== undefined)
-      throw new ProjectError("router_busy", "Router is currently running.");
-    if (tail !== (await tx.latestEntryId(root.id))) {
-      throw new ProjectError("revision_conflict", "Router history changed; try again.");
-    }
+    const live = await requireSettled(tx, root, view);
     const reason = live.runFailure?.reason;
     const edits =
       reason === undefined || reason === "nothing_to_answer" || reason === "reset"

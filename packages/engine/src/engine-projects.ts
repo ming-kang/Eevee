@@ -65,6 +65,7 @@ import {
   ResolveProjectFileQuerySchema,
   type ResolveProjectFileResponse,
   type RestoreRouterInputsResponse,
+  type RouterMessageResponse,
   type RouterQuestionResponse,
   type ScanOrder,
   type SearchTicketsQuery,
@@ -178,6 +179,7 @@ export type ProjectsHandle = {
     projectId: ProjectId,
     input: SendMessageRequest,
   ): Promise<SendRouterMessageResponse>;
+  getRouterMessage(projectId: ProjectId, entryId: number): Promise<RouterMessageResponse>;
   listPromptTemplates(projectId: ProjectId): Promise<ListPromptTemplatesResponse>;
   stopRouter(projectId: ProjectId): Promise<RestoreRouterInputsResponse>;
   withdrawRouterInput(projectId: ProjectId, id: number): Promise<RestoreRouterInputsResponse>;
@@ -298,13 +300,14 @@ function validateTaskReadOptions(options?: OutputReadOptions): void {
 }
 
 function routerSendOptions(input: SendMessageRequest) {
-  const { text = "", attachments = [], mode = "steer", requestId } = input;
+  const { text = "", attachments = [], mode = "steer", requestId, replaces } = input;
   const original = { text, ...(attachments.length && { attachments }) };
-  if (requestId === undefined) return { mode, original };
+  const options = { mode, original, ...(replaces !== undefined && { replaces }) };
+  if (requestId === undefined) return options;
   const fingerprint = createHash("sha256")
     .update(canonicalJson({ text, attachments, mode }))
     .digest("hex");
-  return { mode, original, request: { requestId, fingerprint } };
+  return { ...options, request: { requestId, fingerprint } };
 }
 
 async function prepareMessageContent(
@@ -509,6 +512,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
           ),
         ),
       ),
+
+    getRouterMessage: guardAsync(assertOpen, (projectId, entryId) =>
+      inProject(deps, projectId, (handle) => handle.router.message(entryId)),
+    ),
 
     listPromptTemplates: guardAsync(assertOpen, async (projectId) => {
       const project = deps.requireProject(projectId);

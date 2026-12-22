@@ -18,6 +18,7 @@ export function QueueTray({
   queued,
   input,
   locked,
+  replacing,
   textarea,
   withdraw,
   resend,
@@ -25,6 +26,7 @@ export function QueueTray({
   queued: readonly QueuedConversationInput[];
   input: ReturnType<typeof useDraft>;
   locked: boolean;
+  replacing: boolean;
   textarea: RefObject<HTMLTextAreaElement | null>;
   withdraw: (id: number) => Promise<QueuedContent | undefined>;
   resend: (content: QueuedContent, mode: InputMode) => Promise<void>;
@@ -66,8 +68,8 @@ export function QueueTray({
   }
 
   function cancelEdit() {
-    const { withdrawn } = draft;
-    store.swap((current) => leaveDraft(current, !withdrawn));
+    const { withdrawn, replaces } = draft;
+    store.swap((current) => leaveDraft(current, !withdrawn && replaces === undefined));
     if (withdrawn) void resend(draftMessage(withdrawn.content), withdrawn.mode);
     textarea.current?.focus();
   }
@@ -211,7 +213,17 @@ export function QueueTray({
       )}
       {editing && (
         <div className="queue-editing">
-          <span>{t(draft.withdrawn ? "Editing a queued message" : "Editing a draft")}</span>
+          <span role="status">
+            {t(
+              replacing
+                ? "Editing your last message. Sending replaces it and the reply."
+                : draft.replaces !== undefined
+                  ? "The conversation has moved on, so this will be sent as a new message."
+                  : draft.withdrawn
+                    ? "Editing a queued message"
+                    : "Editing a draft",
+            )}
+          </span>
           <button type="button" className="button" disabled={locked} onClick={cancelEdit}>
             {t("Cancel edit")}
           </button>

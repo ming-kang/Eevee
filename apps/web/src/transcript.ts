@@ -10,6 +10,7 @@ import {
   parseTaskNotification,
   QuestionId,
   REPLY_RECOVERY_ENTRY_KIND,
+  ROUTER_RETRY_ENTRY_KIND,
   type RouterQuestion,
   stripRouterInputFraming,
   TASK_NOTIFICATION_ENTRY_KIND,
@@ -132,7 +133,15 @@ export type QuestionRow = {
   toolAnchor?: string;
 };
 export type HistoryGap = { kind: "gap"; key: string; after: number; before: number };
-export type TranscriptItem = Worked | Prose | Compaction | DateAnchor | QuestionRow | HistoryGap;
+export type ReplacedTurn = { kind: "replaced"; key: string; items: readonly TranscriptItem[] };
+export type TranscriptItem =
+  | Worked
+  | Prose
+  | Compaction
+  | DateAnchor
+  | QuestionRow
+  | HistoryGap
+  | ReplacedTurn;
 type Live = Pick<
   ParsedConversationLive,
   "busy" | "partialText" | "partialToolCalls" | "activeTools"
@@ -194,6 +203,7 @@ type FlatMessage = {
   compaction: boolean;
   first: boolean;
   data: unknown;
+  replaced?: readonly EntryRecordPayload[];
 };
 
 const isResultRole = (role: string) => role === "toolResult";
@@ -345,6 +355,21 @@ function reduceMessagesSlice(
     currentMsgTurnStartedAt = turnStartedAt;
     currentMsgLastActivityAt = lastActivityAt;
 
+    if (entry.replaced) {
+      finishGroup(false);
+      const previous = items.at(-1);
+      const older = previous?.kind === "replaced" ? previous : undefined;
+      if (older) items.pop();
+      items.push({
+        kind: "replaced",
+        key: older?.key ?? key,
+        items: [
+          ...(older?.items ?? []),
+          ...reduceSettledTranscript(entry.replaced, new Set()).finalItems,
+        ],
+      });
+      continue;
+    }
     const text = extractContentText(message.content);
     const at = message.timestamp;
     if (kind === "eevee.date-anchor") {
@@ -667,7 +692,7 @@ export function retriedEntries(pages: readonly { entries: readonly EntryRecordPa
   const hidden = new Set<number>();
   for (const { entries } of pages) {
     for (const entry of entries) {
-      if (entry.kind !== "eevee.router-retry") continue;
+      if (entry.kind !== ROUTER_RETRY_ENTRY_KIND) continue;
       for (const edit of entry.edits ?? []) {
         const { target } = asRecord(edit);
         if (typeof target === "number") hidden.add(target);
@@ -684,9 +709,28 @@ export function reduceSettledTranscript(
   const messages: FlatMessage[] = [];
   const results = new Map<string, FlatMessage["message"]>();
   const pairedResults = new Set<string>();
+  let replaced: EntryRecordPayload[] | undefined;
 
   for (const entry of entries) {
     if (entry.kind === REPLY_RECOVERY_ENTRY_KIND) continue;
+    if (entry.kind === "pi.user") {
+      replaced = retried.has(entry.id) ? [] : undefined;
+      if (replaced)
+        messages.push({
+          message: { role: "" },
+          key: `${entry.id}:0`,
+          kind: entry.kind,
+          notice: false,
+          compaction: false,
+          first: true,
+          data: undefined,
+          replaced,
+        });
+    }
+    if (replaced && retried.has(entry.id)) {
+      replaced.push(entry);
+      continue;
+    }
     const notice = entry.kind === "eevee.notice" || entry.kind === TASK_NOTIFICATION_ENTRY_KIND;
     const compaction = entry.kind === "pi.compaction";
     const list = entry.model?.length ? entry.model : [{ role: "" }];

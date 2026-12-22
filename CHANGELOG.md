@@ -130,6 +130,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - PDFs open in Eevee’s own viewer. Select text to ask about it, search every page, jump to a page and zoom; quotes keep their page number and lead back to the passage. Files it can’t open fall back to the browser’s viewer.
 - Word documents open in the document panel with their headings, tables, links and pictures. Select text to ask about it, search it or use the outline.
 - Mermaid code blocks in replies and documents are drawn as diagrams that follow the theme. Click one to enlarge or download it, or switch back to its source.
+- Edit your last message and send it again: it replaces the old message and its reply, which stay one click away. Not offered once that message has created Tickets, started Workers or changed anything else.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed

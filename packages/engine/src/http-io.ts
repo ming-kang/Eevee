@@ -2,7 +2,7 @@ import { isUtf8 } from "node:buffer";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
-import { bool, obj, opt, type Schema, type Static } from "@earendil-works/pi-schema";
+import { bool, int, obj, opt, type Schema, type Static } from "@earendil-works/pi-schema";
 import { errorMessage, isRecord } from "@eevee/agent";
 import type { OutputReadOptions } from "@eevee/core";
 import {
@@ -442,6 +442,7 @@ type PathParams = {
   readonly serverName: string;
   readonly taskId: BackgroundTaskId;
   readonly blobId: string;
+  readonly entryId: number;
 };
 
 const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => PathParams[K] } = {
@@ -456,6 +457,8 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   sessionId: (raw) => parseNonEmptySegment(raw, "sessionId"),
   serverName: (raw) => parseNonEmptySegment(raw, "serverName"),
   taskId: (raw) => parseWithSchema(BackgroundTaskId.schema, raw, "taskId"),
+  entryId: (raw) =>
+    parseWithSchema(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), Number(raw), "entryId"),
   blobId: (raw) => {
     if (!isBlobId(raw)) throw new EngineError("invalid_request", "Invalid blob ID");
     return raw;

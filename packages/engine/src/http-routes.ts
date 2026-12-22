@@ -567,6 +567,9 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       const result = await projects.sendRouterMessage(params.projectId, input);
       sendJson(res, result.deduplicated ? 200 : 202, result);
     }),
+    route("GET", "/projects/:projectId/router/messages/:entryId", async ({ res, params }) => {
+      sendJson(res, 200, await projects.getRouterMessage(params.projectId, params.entryId));
+    }),
     route("POST", "/projects/:projectId/router/stop", async ({ res, params }) => {
       sendJson(res, 200, await projects.stopRouter(params.projectId));
     }),

@@ -25,17 +25,16 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
-import type { MessageReceipt, RouterDraft } from "./submissions.ts";
+import type { MessageReceipt, StoredDraft } from "./submissions.ts";
 
 export type { QuestionId, QuestionItem, RouterQuestion } from "@eevee/protocol";
+export { DATE_ANCHOR_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
 
 export const NOTICE_ENTRY_KIND = "eevee.notice";
-export const DATE_ANCHOR_ENTRY_KIND = "eevee.date-anchor";
 export const RouterMessageEntry = defineEntry<{
   from: "router";
   assignmentStart?: number;
 }>("eevee.router-message");
-export const ROUTER_RETRY_ENTRY_KIND = "eevee.router-retry";
 export const RouterDispatchEntry = defineEntry<{
   callId: string;
   ticketId: TicketId;
@@ -113,7 +112,7 @@ export type RouterSubmissionReceipt = MessageReceipt & {
 
 export const RouterSubmissionsDoc = defineDoc<{
   receipts: RouterSubmissionReceipt[];
-  originals?: Record<string, RouterDraft>;
+  originals?: Record<string, StoredDraft>;
 }>({
   kind: "eevee.router-submissions",
   version: 1,

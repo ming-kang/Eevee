@@ -9,6 +9,8 @@ import {
   ListPromptTemplatesResponseSchema,
   type RestoreRouterInputsResponse,
   RestoreRouterInputsResponseSchema,
+  type RouterMessageResponse,
+  RouterMessageResponseSchema,
   type SendMessageRequest,
   type SendRouterMessageResponse,
   SendRouterMessageResponseSchema,
@@ -54,6 +56,18 @@ export function createRouterClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(projectId)}/router/messages`,
         SendRouterMessageResponseSchema,
         input,
+        signal,
+      );
+    },
+
+    getRouterMessage(
+      projectId: ProjectId,
+      entryId: number,
+      signal?: AbortSignal,
+    ): Promise<RouterMessageResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/router/messages/${entryId}`,
+        RouterMessageResponseSchema,
         signal,
       );
     },

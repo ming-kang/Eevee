@@ -103,3 +103,29 @@ test("a passage in code follows its text when the lines move", () => {
   assert.deepEqual(passageLines(moved, quoted), { start: 4, end: 4 });
   assert.equal(passageLines("const c = 3;\n", quoted), undefined);
 });
+
+test("an edited question takes the place of the one it replaced", () => {
+  const edited: Annotation = { ...root, feedback: "What is DHCP?" };
+  const recorded = [{ entryId: 10, at: 1, text: annotationBlock([root]), replies: [] }];
+  const live = view([
+    entry(10, "pi.user", annotationBlock([root])),
+    entry(11, "pi.assistant", "Old"),
+    entry(12, "pi.user", annotationBlock([edited])),
+    {
+      id: 13,
+      conversationId: 1,
+      kind: "eevee.router-retry",
+      edits: [
+        { target: 10, action: "omit" },
+        { target: 11, action: "omit" },
+      ],
+    },
+    entry(14, "pi.assistant", "New"),
+  ]);
+  assert.deepEqual(
+    threadsOf(recorded, live, []).flatMap(({ turns }) =>
+      turns.map(({ question, replies }) => [question, ...replies.map(({ text }) => text)]),
+    ),
+    [["What is DHCP?", "New"]],
+  );
+});

@@ -47,7 +47,8 @@ function liveExchanges(view: ConversationViewPayload): Exchange[] {
   let open: (typeof exchanges)[number] | undefined;
   for (const { id, kind, model } of view.entries) {
     const text = () => (model ?? []).map(({ content }) => extractContentText(content)).join("\n");
-    if (kind === "pi.user") {
+    if (kind === "pi.user" && retried.has(id)) open = undefined;
+    else if (kind === "pi.user") {
       open = { entryId: id, text: text(), replies: [], state: "settled" };
       exchanges.push(open);
     } else if (kind === "eevee.notice") open = undefined;
@@ -97,6 +98,7 @@ export function mergeExchanges(
 ): Exchange[] {
   const live = view ? liveExchanges(view) : [];
   const shown = new Set(live.map(({ entryId }) => entryId));
+  for (const id of retriedEntries(view ? [view] : [])) shown.add(id);
   return [...recorded.filter(({ entryId }) => !shown.has(entryId)).map(settledExchange), ...live]
     .sort((a, b) => (a.entryId ?? 0) - (b.entryId ?? 0))
     .concat(

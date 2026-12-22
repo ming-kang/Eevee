@@ -62,6 +62,7 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   idempotency_mismatch: "This message was already sent with different content. Edit it, then send.",
   router_busy: "The Router is replying. Wait for it to finish or stop it first.",
   nothing_to_regenerate: "There is no reply to regenerate yet.",
+  message_not_editable: "This message can no longer be edited. Send a new one instead.",
   revision_conflict: "This changed while you were looking at it. Check the latest and try again.",
   ticket_not_found: "This ticket no longer exists.",
   ticket_busy: "This ticket still has work running. Stop it first.",

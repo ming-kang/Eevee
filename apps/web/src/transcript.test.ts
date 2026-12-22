@@ -26,7 +26,11 @@ import {
   turnAfter,
   workedOpen,
 } from "./transcript.ts";
-import { findMatches, buildQuotedTargets as quotedTargets } from "./transcript-targets.ts";
+import {
+  findMatches,
+  focusRowKey,
+  buildQuotedTargets as quotedTargets,
+} from "./transcript-targets.ts";
 import { diffStats, toolAction, toolSummary } from "./transcript-tools.ts";
 import { BREAK, visibleText } from "./visible-text.ts";
 import { lastLine, stepChanges, stepHeading, stepStatus, summarizeWork } from "./work-summary.ts";
@@ -1209,4 +1213,40 @@ test("a command's result is its last line, and writing a file counts as added li
     removed: 1,
   });
   assert.deepEqual(stepChanges(step("bash", { command: "ls" })), { added: 0, removed: 0 });
+});
+
+test("messages replaced by an edit fold into one row that links to them still reach", () => {
+  const omit = (id: number, ...targets: number[]) => ({
+    ...e(id, [], "eevee.router-retry"),
+    edits: targets.map((target) => ({ target, action: "omit" })),
+  });
+  const rows = reduce([
+    e(1, [u("Fix the tpyo")], "pi.user"),
+    e(2, [a([c("look", "read")])], "pi.assistant"),
+    e(3, [r("look", "file")], "pi.tool-result"),
+    e(4, [a("First answer")], "pi.assistant"),
+    e(5, [u("Fix a typo")], "pi.user"),
+    omit(6, 1, 2, 3, 4),
+    e(7, [a("Second answer")], "pi.assistant"),
+    e(8, [u("Fix the typo")], "pi.user"),
+    omit(9, 5, 7),
+    e(10, [a("Final answer")], "pi.assistant"),
+  ]);
+  assert.deepEqual(
+    rows.map((item) => [item.kind, item.key]),
+    [
+      ["replaced", "1:0"],
+      ["user", "8:0"],
+      ["assistant", "10:0"],
+    ],
+  );
+  const [replaced] = rows;
+  assert.ok(replaced?.kind === "replaced");
+  assert.deepEqual(
+    replaced.items.map((item) => item.kind),
+    ["user", "worked", "assistant", "user", "assistant"],
+  );
+  assert.equal(focusRowKey(rows, "5:0"), "1:0");
+  assert.equal(findMatches(rows, "answer").length, 1);
+  assert.equal(readableCount(rows, true), 2);
 });

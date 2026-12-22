@@ -5,10 +5,11 @@ import { stepContent } from "./work-summary.ts";
 
 export type TranscriptTarget = { key: string; questionIndex?: number };
 export type FindMatch = TranscriptTarget & { groupKey?: string; occurrence: number };
-export function focusRowKey(items: readonly TranscriptItem[], key: string) {
+export function focusRowKey(items: readonly TranscriptItem[], key: string): string | undefined {
   return items.find(
     (item) =>
       item.key === key ||
+      (item.kind === "replaced" && focusRowKey(item.items, key) !== undefined) ||
       (item.kind === "question" && item.toolAnchor === key) ||
       (item.kind === "worked" &&
         key.startsWith("tool:") &&
@@ -18,7 +19,9 @@ export function focusRowKey(items: readonly TranscriptItem[], key: string) {
 
 type Section = { text: string; target: TranscriptTarget };
 
-function sections(row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" }>): Section[] {
+function sections(
+  row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" | "replaced" }>,
+): Section[] {
   const { key } = row;
   if (row.kind === "user" && row.annotations?.length) {
     return [
@@ -56,7 +59,7 @@ export function findMatches(
     }
   }
   for (const item of items) {
-    if (item.kind === "date" || item.kind === "gap") continue;
+    if (item.kind === "date" || item.kind === "gap" || item.kind === "replaced") continue;
     if (item.kind !== "worked") {
       for (const { text, target } of sections(item))
         collect(item.kind === "user" ? text : visibleText(text), target);
@@ -99,6 +102,7 @@ export function buildQuotedTargets(
       item.kind === "worked" ||
       item.kind === "compaction" ||
       item.kind === "date" ||
+      item.kind === "replaced" ||
       item.kind === "error"
     ) {
       continue;

@@ -1113,6 +1113,15 @@ export const zhCN = {
   "Draft removed": "已移除草稿",
   "Editing a queued message": "正在编辑排队中的消息",
   "Editing a draft": "正在编辑未发送的草稿",
+  "Edit message": "修改消息",
+  "Editing your last message. Sending replaces it and the reply.":
+    "正在修改上一条消息，发送后会替换它和它的回复",
+  "The conversation has moved on, so this will be sent as a new message.":
+    "对话已经有了新进展，这会作为新消息发送",
+  "Replace and resend": "替换并重发",
+  "Finish or cancel the current edit first.": "请先完成或取消当前的编辑。",
+  Edited: "已修改",
+  "Show the earlier version": "查看原来的内容",
   Undo: "撤销",
   "Save and keep in the queue": "保存并继续排队",
   "Save and send at the next step": "保存并在下一步送达",
@@ -1318,6 +1327,8 @@ export const zhCN = {
   "The Router is replying. Wait for it to finish or stop it first.":
     "Router 正在回复，请等它结束或先停止它。",
   "There is no reply to regenerate yet.": "还没有可以重新生成的回复。",
+  "This message can no longer be edited. Send a new one instead.":
+    "这条消息已经不能修改了，请另发一条。",
   "This changed while you were looking at it. Check the latest and try again.":
     "内容刚刚有更新，请查看最新状态后重试。",
   "This ticket no longer exists.": "这张工单已不存在。",

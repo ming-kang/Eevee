@@ -61,6 +61,7 @@ import {
   latestRouterRetryKey,
   messageSpeaker,
   type Prose,
+  type ReplacedTurn,
   readableCount,
   splitLiveTranscript,
   type TicketSource,
@@ -238,6 +239,7 @@ const Message = memo(function Message({
   source,
   openQuoteAnchor,
   speed,
+  edit,
   retry,
   continueReply,
 }: {
@@ -255,6 +257,7 @@ const Message = memo(function Message({
   source: (key: string) => MessageFocus | undefined;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
+  edit?: () => void;
   retry?: RetryAction;
   continueReply?: () => void;
 }) {
@@ -304,11 +307,12 @@ const Message = memo(function Message({
             references.map(({ label }) => label).join(", ");
           return (
             <>
-              {chat && (copyText.trim() || mark || retry || time) && (
+              {chat && (copyText.trim() || mark || edit || retry || time) && (
                 <MessageActions
                   text={copyText}
                   quote={quote}
                   mark={mark}
+                  edit={edit}
                   retry={retry}
                   time={time}
                   own
@@ -441,6 +445,39 @@ const Message = memo(function Message({
   );
 });
 
+function ReplacedRow({ item }: { item: ReplacedTurn }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="replaced-turn"
+      data-transcript-key={item.key}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        {t("Edited")} · {t("Show the earlier version")}
+      </summary>
+      {open &&
+        item.items.map((row) =>
+          row.kind === "user" ? (
+            <div key={row.key} className="message user-message">
+              {row.images && <MessageImages images={row.images} />}
+              {row.annotations && <SentAnnotations items={row.annotations} />}
+              {row.text && <SentText text={row.text} reveal={false} />}
+              {row.references?.map((reference) => (
+                <span key={userReferenceKey(reference)} title={reference.detail}>
+                  {reference.label}
+                </span>
+              ))}
+            </div>
+          ) : (
+            row.kind === "assistant" && row.text && <Markdown key={row.key} source={row.text} />
+          ),
+        )}
+    </details>
+  );
+}
+
 function HistoryButton({
   gap = false,
   pending,
@@ -555,6 +592,8 @@ export const Transcript = memo(function Transcript({
   retry,
   retryTurn,
   continueTurn,
+  editable,
+  editMessage,
   quote,
   markMessage,
   openQuoteAnchor,
@@ -579,6 +618,8 @@ export const Transcript = memo(function Transcript({
   retry?: RetryAction;
   retryTurn?: RetryAction;
   continueTurn?: () => void;
+  editable?: number;
+  editMessage?: (entryId: number) => void;
   quote?: Quote;
   markMessage?: (entryId: number) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
@@ -795,6 +836,8 @@ export const Transcript = memo(function Transcript({
           </summary>
           {item.text && <Markdown source={item.text} />}
         </details>
+      ) : item.kind === "replaced" ? (
+        <ReplacedRow item={item} />
       ) : item.kind === "error" && item.text === failureDetail ? null : (
         <Message
           item={item}
@@ -811,6 +854,11 @@ export const Transcript = memo(function Transcript({
           source={source}
           openQuoteAnchor={openQuoteAnchor}
           speed={settled.get(item.key)}
+          edit={
+            editMessage && editable !== undefined && item.key === `${editable}:0`
+              ? () => editMessage(editable)
+              : undefined
+          }
           retry={retryKey === item.key ? retryTurn : undefined}
           continueReply={retryKey === item.key ? continueTurn : undefined}
         />
@@ -844,6 +892,8 @@ export const Transcript = memo(function Transcript({
       retryKey,
       retryTurn,
       continueTurn,
+      editable,
+      editMessage,
       questionStatus,
       ensureQuestion,
     ],
