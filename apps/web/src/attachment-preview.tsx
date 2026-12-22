@@ -1,7 +1,8 @@
-import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, PencilLine, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
+import { ImageMarkup, type MarkedImage } from "./image-markup.tsx";
 import { ImagePreview } from "./image-preview.tsx";
 import { isConversationBlobUrl } from "./preview.ts";
 
@@ -26,11 +27,13 @@ export function AttachmentPreview({
   content,
   images = [],
   edit,
+  mark,
   close,
 }: {
   content: AttachmentPreviewContent;
   images?: readonly AttachmentPreviewContent[];
   edit?: { change: (text: string) => void; inline: () => void };
+  mark?: (content: AttachmentPreviewContent) => MarkedImage | undefined;
   close: () => void;
 }) {
   const { t } = useI18n();
@@ -38,8 +41,10 @@ export function AttachmentPreview({
   const [at, setAt] = useState(() => images.findIndex(({ src }) => src === content.src));
   const shown = (content.src !== undefined && images[at]) || content;
   const many = content.src !== undefined && images.length > 1 && at >= 0;
+  const markable = mark?.(shown);
+  const [marking, setMarking] = useState<MarkedImage>();
   const turn = (step: number) => setAt((at + step + images.length) % images.length);
-  useOverlay(true, () => ref.current?.close());
+  useOverlay(!marking, () => ref.current?.close());
   useLayoutEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -52,88 +57,100 @@ export function AttachmentPreview({
       )}
       onClose={close}
       onPointerDown={(event) => {
-        if (event.target === event.currentTarget) event.currentTarget.close();
+        if (event.target === event.currentTarget && !marking) event.currentTarget.close();
       }}
       onKeyDown={(event) => {
-        if (!many || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+        if (!many || marking || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
         event.preventDefault();
         turn(event.key === "ArrowLeft" ? -1 : 1);
       }}
     >
-      <div className="attachment-preview-panel">
-        <header>
-          <span className="truncate">{shown.name}</span>
-          {many && (
-            <>
+      {marking ? (
+        <div className="attachment-preview-panel">
+          <ImageMarkup file={marking} leave={() => setMarking(undefined)} />
+        </div>
+      ) : (
+        <div className="attachment-preview-panel">
+          <header>
+            <span className="truncate">{shown.name}</span>
+            {many && (
+              <>
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label={t("Previous image")}
+                  title={t("Previous image")}
+                  onClick={() => turn(-1)}
+                >
+                  <ChevronLeft />
+                </button>
+                <span className="text-xs text-muted tabular-nums">
+                  {at + 1} / {images.length}
+                </span>
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label={t("Next image")}
+                  title={t("Next image")}
+                  onClick={() => turn(1)}
+                >
+                  <ChevronRight />
+                </button>
+              </>
+            )}
+            {edit && (
               <button
                 type="button"
-                className="icon"
-                aria-label={t("Previous image")}
-                title={t("Previous image")}
-                onClick={() => turn(-1)}
+                className="button"
+                onClick={() => {
+                  edit.inline();
+                  ref.current?.close();
+                }}
               >
-                <ChevronLeft />
+                {t("Put back in the message")}
               </button>
-              <span className="text-xs text-muted tabular-nums">
-                {at + 1} / {images.length}
-              </span>
-              <button
-                type="button"
+            )}
+            {markable && (
+              <button type="button" className="button" onClick={() => setMarking(markable)}>
+                <PencilLine />
+                {t("Mark up")}
+              </button>
+            )}
+            {shown.src && (
+              <a
                 className="icon"
-                aria-label={t("Next image")}
-                title={t("Next image")}
-                onClick={() => turn(1)}
+                href={shown.src}
+                download={shown.name}
+                aria-label={t("Download image")}
+                title={t("Download image")}
               >
-                <ChevronRight />
-              </button>
-            </>
-          )}
-          {edit && (
+                <Download />
+              </a>
+            )}
             <button
               type="button"
-              className="button"
-              onClick={() => {
-                edit.inline();
-                ref.current?.close();
-              }}
-            >
-              {t("Put back in the message")}
-            </button>
-          )}
-          {shown.src && (
-            <a
               className="icon"
-              href={shown.src}
-              download={shown.name}
-              aria-label={t("Download image")}
-              title={t("Download image")}
+              aria-label={t("Close preview")}
+              title={t("Close preview")}
+              onClick={() => ref.current?.close()}
             >
-              <Download />
-            </a>
+              <X />
+            </button>
+          </header>
+          {shown.src ? (
+            <ImagePreview key={shown.src} url={shown.src} name={shown.name} />
+          ) : edit ? (
+            <textarea
+              className="scroll"
+              aria-label={t("Edit pasted text")}
+              value={shown.text}
+              onChange={(event) => edit.change(event.target.value)}
+            />
+          ) : (
+            <pre className="scroll">{shown.text}</pre>
           )}
-          <button
-            type="button"
-            className="icon"
-            aria-label={t("Close preview")}
-            title={t("Close preview")}
-            onClick={() => ref.current?.close()}
-          >
-            <X />
-          </button>
-        </header>
-        {shown.src ? (
-          <ImagePreview key={shown.src} url={shown.src} name={shown.name} />
-        ) : edit ? (
-          <textarea
-            className="scroll"
-            aria-label={t("Edit pasted text")}
-            value={shown.text}
-            onChange={(event) => edit.change(event.target.value)}
-          />
-        ) : (
-          <pre className="scroll">{shown.text}</pre>
-        )}
-      </div>
+        </div>
+      )}
     </dialog>
   );
 }

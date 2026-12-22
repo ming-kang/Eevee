@@ -126,6 +126,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - When choosing a model, type part of its name and press Enter to take the first match. Confirming text in an input method no longer picks an option in searchable lists.
 - Right-click a tab or a project file, or press the menu key, to close tabs, copy the path, view the diff, or show the file in its folder.
 - The list of keyboard shortcuts is complete, including `Alt+2` for the Board. On layouts such as Dvorak, shortcuts follow the letter you type instead of the position of the key.
+- Mark up an attached picture before sending it: open it and choose “Mark up” to add boxes, arrows and numbers. Until you reload the page, the marks can still be changed.
 - PDFs open in Eevee’s own viewer. Select text to ask about it, search every page, jump to a page and zoom; quotes keep their page number and lead back to the passage. Files it can’t open fall back to the browser’s viewer.
 - Word documents open in the document panel with their headings, tables, links and pictures. Select text to ask about it, search it or use the outline.
 - Mermaid code blocks in replies and documents are drawn as diagrams that follow the theme. Click one to enlarge or download it, or switch back to its source.

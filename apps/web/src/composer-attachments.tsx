@@ -20,6 +20,13 @@ import { workspaceUrl } from "./preview.ts";
 import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
 
+const MARKABLE: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/bmp",
+  "image/avif",
+]);
 const PHOTO_EDGE = 2560;
 const PHOTO_QUALITY = 0.85;
 
@@ -172,6 +179,27 @@ export function DraftAttachments({
   const images = items.flatMap(({ content }) => (content?.src ? [content] : []));
   const shown = preview === undefined ? undefined : items[preview]?.content;
 
+  const markable = (image: AttachmentPreviewContent) => {
+    const index = items.findIndex(({ content }) => content === image);
+    const target = attachments[index];
+    if (locked || image.src === undefined || !target || target.kind === "paste") return;
+    const mimeType = target.mimeType ?? "";
+    if (!MARKABLE.has(mimeType)) return;
+    return {
+      src: image.src,
+      name: image.name,
+      mimeType,
+      save: async (file: globalThis.File) => {
+        const marked = await encodeFile(file);
+        store.change((current) => ({
+          ...current,
+          attachments: current.attachments.map((item) => (item === target ? marked : item)),
+        }));
+        return marked.kind === "inline" ? `data:${marked.mimeType};base64,${marked.data}` : "";
+      },
+    };
+  };
+
   const remove = (index: number) =>
     store.change((current) => ({
       ...current,
@@ -216,6 +244,7 @@ export function DraftAttachments({
         <AttachmentPreview
           content={shown}
           images={images}
+          mark={markable}
           edit={
             shown.text === undefined || locked
               ? undefined
