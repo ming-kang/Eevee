@@ -82,6 +82,16 @@ export function failureLabels(reason?: string, detail?: string): readonly [Local
   return failureCopy[classifyFailure(reason, detail)];
 }
 
+export function failureSection(
+  reason?: string,
+  detail?: string,
+): "providers" | "models" | undefined {
+  if (reason === "truncated_reply" || reason === "empty_reply") return undefined;
+  const kind = classifyFailure(reason, detail);
+  if (kind === "auth") return "providers";
+  return kind === "noModel" || kind === "context" ? "models" : undefined;
+}
+
 const REASON_CODE = /^(?:[a-z]+(?:_[a-z]+)+|aborted|interrupted|reset)$/;
 
 export function failureTitle({ reason, detail }: RunFailureSummary, t: Translate) {

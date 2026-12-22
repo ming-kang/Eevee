@@ -3,6 +3,14 @@ import { test } from "node:test";
 import { utils, write } from "@e965/xlsx";
 import type { SpanScrollRequest } from "@pierre/diffs";
 import {
+  createDocumentDrafts,
+  isDirty,
+  type LeaveRequest,
+  requestLeave,
+  settleLeave,
+} from "./document-drafts.ts";
+import { previewLimit, responseProblem } from "./document-problem.ts";
+import {
   diffQuotePath,
   extractSelectedDiffLines,
   extractSelectedFileLines,
@@ -577,4 +585,65 @@ test("syncPreviewRevision advances on draft-free visits and stays at zero on ini
   assert.equal(syncPreviewRevision(next, 2, false), next);
   const withDraft = syncPreviewRevision(next, 3, true);
   assert.deepEqual(withDraft, { visit: 3, revision: 1 });
+});
+
+test("unsaved edits survive switching projects and stay scoped to their project", () => {
+  const drafts = createDocumentDrafts();
+  let notified = 0;
+  const unsubscribe = drafts.subscribe(() => notified++);
+  drafts.set(projectA, "a.md", { content: "old", saved: "old", mtimeMs: 1 });
+  assert.deepEqual(drafts.dirtyProjects(), []);
+  drafts.set(projectA, "a.md", { content: "new", saved: "old", mtimeMs: 1 });
+  const dirty = drafts.dirty(projectA);
+  assert.deepEqual([...dirty], ["a.md"]);
+  drafts.set(projectA, "a.md", { content: "newer", saved: "old", mtimeMs: 1 });
+  assert.equal(drafts.dirty(projectA), dirty);
+  assert.equal(drafts.get(projectA, "a.md")?.content, "newer");
+  assert.equal(drafts.get(projectB, "a.md"), undefined);
+  assert.deepEqual(drafts.dirtyProjects(), [projectA]);
+  assert.equal(notified, 3);
+  unsubscribe();
+  drafts.set(projectA, "a.md", undefined);
+  assert.deepEqual(drafts.dirtyProjects(), []);
+  assert.equal(notified, 3);
+});
+
+test("a finished save keeps later edits and never revives a closed document", () => {
+  const drafts = createDocumentDrafts();
+  drafts.set(projectA, "a.md", { content: "sent plus more", saved: "old", mtimeMs: 1 });
+  drafts.saved(projectA, "a.md", "sent", 2);
+  assert.deepEqual(drafts.get(projectA, "a.md"), {
+    content: "sent plus more",
+    saved: "sent",
+    mtimeMs: 2,
+  });
+  assert.equal(isDirty(drafts.get(projectA, "a.md")), true);
+  drafts.saved(projectA, "a.md", "sent plus more", 3);
+  assert.deepEqual([...drafts.dirty(projectA)], []);
+  drafts.set(projectA, "a.md", undefined);
+  drafts.saved(projectA, "a.md", "late", 4);
+  assert.equal(drafts.get(projectA, "a.md"), undefined);
+});
+
+test("leaving asks once for unsaved edits and settles when the document changes underneath", () => {
+  const pending: LeaveRequest = { id: "a.md", name: "a.md", proceed: () => {} };
+  const dirty = new Set(["a.md"]);
+  assert.equal(requestLeave(undefined, "a.md", dirty), "confirm");
+  assert.equal(requestLeave(undefined, "b.md", dirty), "proceed");
+  assert.equal(requestLeave(pending, "a.md", dirty), "ignore");
+  assert.equal(requestLeave(pending, "b.md", dirty), "ignore");
+  assert.equal(settleLeave(pending, new Set(["a.md"]), dirty), "wait");
+  assert.equal(settleLeave(pending, new Set(["a.md"]), new Set()), "proceed");
+  assert.equal(settleLeave(pending, new Set(["b.md"]), dirty), "drop");
+});
+
+test("file responses explain missing, unreadable and oversized files by kind", () => {
+  const response = (status: number, size = 0) =>
+    new Response(null, { status, headers: { "Content-Length": String(size) } });
+  const large = 2 * 1024 * 1024;
+  assert.equal(responseProblem(response(404), previewLimit("text")), "missing");
+  assert.equal(responseProblem(response(422), previewLimit("text")), "unreadable");
+  assert.equal(responseProblem(response(200, large), previewLimit("markdown")), "too-large");
+  assert.equal(responseProblem(response(200, large), previewLimit("spreadsheet")), undefined);
+  assert.equal(responseProblem(response(200, 64 * large), previewLimit("pdf")), undefined);
 });

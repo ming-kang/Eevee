@@ -1,20 +1,22 @@
-import { useCallback, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { readSpreadsheet } from "./spreadsheet-model.ts";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { Empty } from "./ui.tsx";
 
 export default function Spreadsheet({
   load,
+  failed,
 }: {
   load: (signal: AbortSignal) => Promise<ArrayBuffer>;
+  failed: ReactNode;
 }) {
   const { t } = useI18n();
   const [active, setActive] = useState(0);
   const read = useCallback((signal: AbortSignal) => load(signal).then(readSpreadsheet), [load]);
   const sheets = useQuery(read);
   const sheet = sheets.data?.[active];
-  if (sheets.error) return <ErrorLine message={sheets.error} />;
+  if (sheets.error) return failed;
   if (!sheet) return <Empty>{t("Loading…")}</Empty>;
   return (
     <>

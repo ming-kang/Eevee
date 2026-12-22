@@ -22,17 +22,10 @@ import {
   workedOpen,
 } from "./transcript.ts";
 import { Thoughts } from "./transcript-awareness.tsx";
-import {
-  asRecord,
-  diffStats,
-  toolAction,
-  toolDiff,
-  toolInProgress,
-  toolSummary,
-} from "./transcript-tools.ts";
+import { diffStats, toolAction, toolDiff, toolSummary } from "./transcript-tools.ts";
 import { useCopyFeedback } from "./ui.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
-import { failedSteps, stepHeading, summarizeWork } from "./work-summary.ts";
+import { failedSteps, stepHeading, stepStatus, summarizeWork } from "./work-summary.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
 
 function duration(ms: number) {
@@ -244,13 +237,6 @@ function Diff({ source }: { source: string }) {
 
 const RUNNING_STATUSES = new Set<ToolStep["status"]>(["preparing", "pending", "running"]);
 
-function stepStatusLabel(step: ToolStep, exit: unknown): string | undefined {
-  if (typeof exit === "number") return exit === 0 ? undefined : `Exit ${exit}`;
-  if (step.status === "done" || RUNNING_STATUSES.has(step.status)) return undefined;
-  if (step.status === "unpaired") return "No result";
-  return step.status.charAt(0).toUpperCase() + step.status.slice(1);
-}
-
 const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; matchKey?: string }) {
   const { locale } = useI18n();
   const reveal = matchKey === step.key;
@@ -259,7 +245,6 @@ const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; ma
   const { label, detail, mono } = stepHeading(step, locale);
   const diff = step.name === "edit" ? toolDiff(step) : "";
   const stat = diff ? diffStats(diff) : undefined;
-  const exit = step.name === "bash" ? asRecord(step.details).exitCode : undefined;
   const failedWithOutput = step.status === "failed" && Boolean(step.output);
   const code = step.runsCode && typeof step.args?.code === "string" ? step.args.code : "";
   const argumentsText = !action && summary ? summary : "";
@@ -268,13 +253,11 @@ const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; ma
   const [expanded, setExpanded] = useState(false);
   const [outcomeOpen, setOutcomeOpen] = useState(false);
   const open = expandable && (reveal || expanded);
-  const status = failedWithOutput ? undefined : stepStatusLabel(step, exit);
+  const status = stepStatus(step, locale);
   const heading = (
     <>
       <span className="tool-name" title={step.name}>
-        {step.runsCode
-          ? `${toolInProgress(step.status) ? "Running" : "Ran"} code · ${step.children?.length ?? 0} tool ${step.children?.length === 1 ? "call" : "calls"}`
-          : label}
+        {label}
       </span>
       {action && detail && (
         <code className="tool-summary" data-mono={mono || undefined}>
@@ -291,7 +274,7 @@ const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; ma
         {step.durationMs !== undefined && step.durationMs >= 1000 && (
           <span className="tool-duration tabular-nums">{duration(step.durationMs)}</span>
         )}
-        {status && (
+        {status && !failedWithOutput && (
           <span className="status tool-status" data-failed={step.status === "failed" || undefined}>
             {status}
           </span>
@@ -340,7 +323,7 @@ const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; ma
           onClick={() => setOutcomeOpen(!outcomeOpen)}
         >
           <OctagonAlert aria-hidden="true" />
-          <strong>{typeof exit === "number" ? `Exit ${exit}` : "Failed"}</strong>
+          <strong>{status}</strong>
           <span>{formatRunError(step.output).message}</span>
         </button>
       )}
@@ -467,7 +450,9 @@ export const WorkedGroup = memo(function WorkedGroup({
             <span data-added>+{diff.added}</span> <span data-removed>−{diff.removed}</span>
           </span>
         )}
-        {failed > 0 && <span className="worked-failed">{failed} failed</span>}
+        {failed > 0 && (
+          <span className="worked-failed">{t("{count} failed", { count: failed })}</span>
+        )}
         <span className="row-time" aria-hidden="true">
           {formatMessageTime(item.startedAt)}
         </span>

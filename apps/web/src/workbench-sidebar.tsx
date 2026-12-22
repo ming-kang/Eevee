@@ -1,37 +1,34 @@
-import {
-  Command as CommandIcon,
-  ListTree,
-  MessageSquare,
-  PanelLeftClose,
-  Settings as SettingsIcon,
-  SlidersHorizontal,
-} from "lucide-react";
-import type { ReactNode } from "react";
+import type { ProjectId, ProjectSummary } from "@eevee/protocol";
+import { PanelLeftClose, Plus, Search, Settings as SettingsIcon } from "lucide-react";
 import { ThemeToggle } from "./appearance.tsx";
 import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
+import type { ProjectActivity } from "./project-activity.ts";
+import { ProjectList } from "./project-list.tsx";
 import type { ReadinessAttention } from "./readiness-core.ts";
 import { ErrorLine } from "./ui.tsx";
 
 export function WorkbenchSidebar({
-  projectMenu,
+  project,
+  projects,
+  activity,
+  select,
+  create,
   hidden,
   collapse,
-  routerCurrent,
-  showRouter,
-  openTree,
   error,
   editProject,
   attention,
   openSettings,
   openPalette,
 }: {
-  projectMenu: ReactNode;
+  project: ProjectSummary;
+  projects: readonly ProjectSummary[];
+  activity: ProjectActivity;
+  select: (id: ProjectId) => void;
+  create: () => void;
   hidden: boolean;
   collapse?: () => void;
-  routerCurrent: boolean;
-  showRouter: () => void;
-  openTree?: () => void;
   error?: string;
   editProject: () => void;
   attention?: ReadinessAttention;
@@ -48,7 +45,16 @@ export function WorkbenchSidebar({
       inert={hidden}
     >
       <header className="bar sidebar-header">
-        {projectMenu}
+        <h2>{t("Projects")}</h2>
+        <button
+          type="button"
+          className="icon"
+          aria-label={t("New project")}
+          title={t("New project")}
+          onClick={create}
+        >
+          <Plus />
+        </button>
         {collapse && (
           <button
             type="button"
@@ -63,53 +69,26 @@ export function WorkbenchSidebar({
           </button>
         )}
       </header>
-      <div className="sidebar-content scroll">
-        <nav className="side-nav" aria-label={t("Conversation")}>
-          <button
-            className="row"
-            type="button"
-            aria-current={routerCurrent}
-            title={shortcutHint(t("Open Router"), "Alt+1")}
-            onClick={showRouter}
-          >
-            <MessageSquare /> {t("Router")}
-          </button>
-          <button
-            className="row"
-            type="button"
-            aria-haspopup="dialog"
-            aria-keyshortcuts="Alt+3"
-            title={shortcutHint(t("Open history tree"), "Alt+3")}
-            disabled={!openTree}
-            onClick={openTree}
-          >
-            <ListTree /> {t("Tree")}
-          </button>
-        </nav>
-        <ErrorLine message={error} />
-      </div>
+      <ProjectList
+        projects={projects}
+        activeId={project.id}
+        activity={activity}
+        select={select}
+        edit={editProject}
+      />
+      <ErrorLine message={error} />
       <div className="sidebar-footer">
+        <SettingsButton attention={attention} open={openSettings} />
         <button
-          className="row"
           type="button"
-          title={shortcutHint(t("Open project settings"), "Mod+Shift+,")}
-          onClick={editProject}
+          className="icon"
+          aria-label={t("Open command palette")}
+          title={shortcutHint(t("Open command palette"), "Mod+K")}
+          onClick={openPalette}
         >
-          <SlidersHorizontal /> {t("Project settings")}
+          <Search />
         </button>
-        <div className="flex items-center gap-1">
-          <SettingsButton attention={attention} open={openSettings} />
-          <button
-            type="button"
-            className="icon"
-            aria-label={t("Open command palette")}
-            title={shortcutHint(t("Open command palette"), "Mod+K")}
-            onClick={openPalette}
-          >
-            <CommandIcon />
-          </button>
-          <ThemeToggle />
-        </div>
+        <ThemeToggle />
       </div>
     </aside>
   );

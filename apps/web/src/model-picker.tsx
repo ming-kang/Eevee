@@ -45,6 +45,8 @@ export function ModelCascader({
   emptyLabel,
   manage,
   disabled,
+  label: field,
+  error,
 }: {
   models: readonly ModelInfo[];
   value: ModelChoice | null;
@@ -53,6 +55,8 @@ export function ModelCascader({
   emptyLabel?: LocaleKey;
   manage?: () => void;
   disabled?: boolean;
+  label?: string;
+  error?: string;
 }) {
   const { t } = useI18n();
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover("down", 276);
@@ -317,6 +321,8 @@ export function ModelCascader({
         aria-controls={open ? id : undefined}
         aria-haspopup="dialog"
         title={label}
+        aria-label={field || error ? [field, label, error].filter(Boolean).join(" · ") : undefined}
+        data-invalid={error ? true : undefined}
         aria-disabled={disabled}
         onClick={() => {
           if (disabled) return;

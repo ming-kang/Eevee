@@ -70,41 +70,93 @@ function question(
   };
 }
 
-test("board groups keep every ticket once and list the latest closed work under recent", () => {
+const unordered = { order: [], pinned: [] };
+const ids = (...serials: number[]) => serials.map((serial) => TicketId.from(serial));
+
+function groupIds(...args: Parameters<typeof boardTicketGroups>) {
+  const { zones: _, ...groups } = boardTicketGroups(...args);
+  return Object.fromEntries(
+    Object.entries(groups).map(([name, tickets]) => [name, tickets.map(({ id }) => id)]),
+  );
+}
+
+test("board groups lead with what needs the user and keep every ticket once", () => {
   const tickets = [
     ticket(1, "draft", "draft", 100),
-    ticket(2, "blocked", "blocked", 10),
+    ticket(2, "blocked", "blocked", 900),
     ticket(3, "failed", "failed", 400),
     ticket(4, "review", "review", 20),
     ticket(5, "running", "running", 300),
-    accepted(6, "d1", 110),
-    accepted(7, "d2", 120),
-    accepted(8, "d3", 130),
-    accepted(9, "d4", 140),
-    accepted(10, "d5", 150),
-    accepted(11, "d6", 160),
-    ticket(12, "manual", "done", 450),
-    ticket(13, "stopped", "stopped", 500),
+    ticket(6, "stopping", "stopping", 310),
+    ticket(7, "asks", "draft", 1),
+    ticket(8, "runs and asks", "running", 2),
+    accepted(9, "d1", 110),
+    accepted(10, "d2", 120),
+    accepted(11, "d3", 130),
+    accepted(12, "d4", 140),
+    ticket(13, "manual", "done", 450),
+    ticket(14, "stopped", "stopped", 500),
+    accepted(15, "done and asks", 105),
   ];
-  const groups = boardTicketGroups(tickets, {
-    order: [TicketId.from(4)],
-    pinned: [TicketId.from(2)],
+  const questions = [
+    question(1, TicketId.from(7), "Which one?"),
+    question(2, TicketId.from(8), "Allowed?"),
+    question(3, TicketId.from(15), "Ship it?"),
+    question(4, TicketId.from(1), "Old?", 1, "answered"),
+  ];
+  const groups = groupIds(tickets, questions, unordered);
+  assert.deepEqual(groups, {
+    attention: ids(15, 8, 7, 3, 2),
+    active: ids(6, 5, 4),
+    drafts: ids(1),
+    recent: ids(14, 13, 12, 11, 10),
+    earlier: ids(9),
   });
-  assert.deepEqual(
-    groups.ongoing.map(({ id }) => id),
-    [TicketId.from(2), TicketId.from(4), TicketId.from(3), TicketId.from(5), TicketId.from(1)],
-  );
-  assert.deepEqual(
-    groups.recent.map(({ id }) => id),
-    [TicketId.from(13), TicketId.from(12), TicketId.from(11), TicketId.from(10), TicketId.from(9)],
-  );
-  assert.deepEqual(
-    groups.earlier.map(({ id }) => id),
-    [TicketId.from(8), TicketId.from(7), TicketId.from(6)],
-  );
-  const grouped = [...groups.ongoing, ...groups.recent, ...groups.earlier].map(({ id }) => id);
-  assert.equal(new Set(grouped).size, tickets.length);
-  assert.deepEqual([...grouped].sort(), tickets.map(({ id }) => id).sort());
+  assert.equal(Object.values(groups).flat().length, tickets.length);
+});
+
+test("groups without tickets stay empty", () => {
+  assert.deepEqual(groupIds([ticket(1, "only", "running")], [], unordered), {
+    attention: [],
+    active: ids(1),
+    drafts: [],
+    recent: [],
+    earlier: [],
+  });
+});
+
+test("pins and manual order apply inside a group and never outrank a question", () => {
+  const tickets = [
+    ticket(1, "a", "running", 100),
+    ticket(2, "b", "running", 200),
+    ticket(3, "new", "running", 300),
+    ticket(4, "pinned", "running", 1),
+    ticket(5, "failed", "failed", 900),
+    ticket(6, "asks", "draft", 1),
+  ];
+  const groups = groupIds(tickets, [question(1, TicketId.from(6), "Which?")], {
+    order: ids(1, 5, 2),
+    pinned: ids(5, 4),
+  });
+  assert.deepEqual(groups.active, ids(4, 3, 1, 2));
+  assert.deepEqual(groups.attention, ids(6, 5));
+});
+
+test("tickets can only trade places where the move would show", () => {
+  const tickets = [
+    ticket(1, "a", "running", 5),
+    ticket(2, "b", "review", 4),
+    ticket(3, "pinned", "running", 3),
+    ticket(4, "draft", "draft", 2),
+    ticket(5, "failed", "failed", 1),
+    ticket(6, "blocked", "blocked", 1),
+    ticket(7, "done", "done", 1),
+  ];
+  const { zones } = boardTicketGroups(tickets, [], { order: [], pinned: ids(3) });
+  assert.deepEqual(zones.get(TicketId.from(1)), ids(1, 2));
+  assert.deepEqual(zones.get(TicketId.from(2)), ids(1, 2));
+  for (const id of ids(3, 4, 5, 6)) assert.deepEqual(zones.get(id), [id]);
+  assert.equal(zones.has(TicketId.from(7)), false);
 });
 
 test("board search finds the pending question shown on the ticket, not past decisions", () => {
@@ -287,8 +339,15 @@ test("a failed run is not presented as a report or an outcome link", () => {
     },
   };
   const content = boardListContent(failed, []);
-  assert.deepEqual(content.message, { kind: "failure", failure: { reason: "Browser crashed" } });
+  assert.deepEqual(content.message, { kind: "stuck", failure: { reason: "Browser crashed" } });
   assert.deepEqual(content.actions, []);
+});
+
+test("failed and blocked tickets never pass off their requirements as the reason", () => {
+  for (const status of ["failed", "blocked"] as const) {
+    const stuck = { ...ticket(3, "stuck", status), preview: "Original requirements." };
+    assert.deepEqual(boardListContent(stuck, []).message, { kind: "stuck" });
+  }
 });
 
 test("running work shows a Worker title, progress, other Workers, services, and a safe result link", () => {

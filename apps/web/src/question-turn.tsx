@@ -19,9 +19,9 @@ import { missingQuestion, questionRows, questionsNeedingDetails } from "./questi
 import {
   type QuestionRow,
   silenceBackgroundCoordination,
+  startTurn,
   type TranscriptItem,
-  type TurnOrigin,
-  turnOriginAfter,
+  turnAfter,
 } from "./transcript.ts";
 import type { TranscriptTarget } from "./transcript-targets.ts";
 import { ErrorLine } from "./ui.tsx";
@@ -73,24 +73,21 @@ export function useQuestionRows({
     const fallback = missingQuestion(index, tail.seen, selected, locating);
     return fallback ? [fallback, ...prefix.rows] : prefix.rows;
   }, [index, prefix.rows, tail.seen, selected, locating]);
-  const initialOrigin: TurnOrigin | undefined = canLoadEarlier ? "unknown" : undefined;
-  const settled = useMemo(
-    () => ({
-      rows: chat
-        ? silenceBackgroundCoordination(withFallback, initialOrigin, reveal)
-        : withFallback,
-      origin: turnOriginAfter(withFallback) ?? initialOrigin,
-    }),
-    [chat, withFallback, initialOrigin, reveal],
-  );
+  const settled = useMemo(() => {
+    const initial = startTurn(canLoadEarlier ? "unknown" : "user");
+    return {
+      rows: chat ? silenceBackgroundCoordination(withFallback, initial, reveal) : withFallback,
+      turn: turnAfter(withFallback, initial),
+    };
+  }, [chat, withFallback, canLoadEarlier, reveal]);
   const visibleTail = useMemo(
-    () => (chat ? silenceBackgroundCoordination(tail.rows, settled.origin, reveal) : tail.rows),
-    [chat, tail.rows, settled.origin, reveal],
+    () => (chat ? silenceBackgroundCoordination(tail.rows, settled.turn, reveal) : tail.rows),
+    [chat, tail.rows, settled.turn, reveal],
   );
   return {
     prefix: settled.rows,
     tail: visibleTail,
-    background: chat && (turnOriginAfter(rows.tail) ?? settled.origin) === "background",
+    background: chat && turnAfter(tail.rows, settled.turn).origin === "background",
   };
 }
 

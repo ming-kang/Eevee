@@ -3,8 +3,10 @@ import {
   McpServerEntryInputSchema,
   parseWithSchema,
 } from "@eevee/protocol";
-import { Plus, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { EnvEditor } from "../env-editor.tsx";
+import { FieldErrors } from "../form-errors.ts";
+import { FieldError, useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { HeadersEditor } from "../providers/fields.tsx";
 import { SettingsForm } from "../settings-form.tsx";
@@ -27,17 +29,19 @@ export function McpConnection({
 }) {
   const { t } = useI18n();
   const [name, setName] = useState(savedName ?? "");
-  const [form, setForm] = useState<McpFormState>(() => mcpFormFromConfig(config));
-  const nextEnvId = useRef(form.envRows.reduce((max, row) => Math.max(max, row.id + 1), 0));
-  const update = (patch: Partial<McpFormState>) => setForm((current) => ({ ...current, ...patch }));
+  const [fields, setFields] = useState<McpFormState>(() => mcpFormFromConfig(config));
+  const form = useFormAction();
+  const update = (patch: Partial<McpFormState>) =>
+    setFields((current) => ({ ...current, ...patch }));
   return (
     <SettingsForm
       label="Save server"
-      values={form}
+      form={form}
+      values={fields}
       save={async () => {
         const id = name.trim();
-        if (!id) throw new Error(t("Server name is required."));
-        const built = mcpConfigFromForm({ ...form, rest: mcpFormFromConfig(config).rest }, t);
+        if (!id) throw new FieldErrors({ name: t("Server name is required.") });
+        const built = mcpConfigFromForm({ ...fields, rest: mcpFormFromConfig(config).rest }, t);
         let parsed: McpServerEntryInput;
         try {
           parsed = parseWithSchema(McpServerEntryInputSchema, built, "MCP configuration");
@@ -53,11 +57,12 @@ export function McpConnection({
           {t("Server name")}
           <input
             name="mcpServerName"
-            required
+            {...form.field("name")}
             spellCheck={false}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
+          <FieldError id={form.errorId("name")} message={form.issues.name} />
         </label>
       )}
       <fieldset className="segments w-fit" aria-label={t("Transport")}>
@@ -66,25 +71,26 @@ export function McpConnection({
             key={transport}
             type="button"
             className="tab"
-            aria-pressed={form.transport === transport}
+            aria-pressed={fields.transport === transport}
             onClick={() => update({ transport })}
           >
             {t(transport === "http" ? "HTTP" : "stdio")}
           </button>
         ))}
       </fieldset>
-      {form.transport === "stdio" ? (
+      {fields.transport === "stdio" ? (
         <>
           <label>
             {t("Command")}
             <input
               name="mcpCommand"
+              {...form.field("command")}
               className="font-mono"
               spellCheck={false}
-              value={form.commandLine}
+              value={fields.commandLine}
               onChange={(event) => update({ commandLine: event.target.value })}
-              required
             />
+            <FieldError id={form.errorId("command")} message={form.issues.command} />
           </label>
           <label>
             {t("Working directory")}
@@ -92,68 +98,13 @@ export function McpConnection({
               name="mcpCwd"
               className="font-mono"
               spellCheck={false}
-              value={form.cwd}
+              value={fields.cwd}
               onChange={(event) => update({ cwd: event.target.value })}
             />
           </label>
           <div className="grid gap-2">
             <span className="font-medium">{t("Environment variables")}</span>
-            {form.envRows.map((row, index) => (
-              <div key={row.id} className="flex items-center gap-2">
-                <input
-                  name={`mcpEnvName-${row.id}`}
-                  aria-label={t("Variable name {count}", { count: index + 1 })}
-                  placeholder={t("Name")}
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="font-mono"
-                  value={row.name}
-                  onChange={(event) =>
-                    update({
-                      envRows: form.envRows.map((item) =>
-                        item.id === row.id ? { ...item, name: event.target.value } : item,
-                      ),
-                    })
-                  }
-                />
-                <input
-                  name={`mcpEnvValue-${row.id}`}
-                  aria-label={t("Variable value {count}", { count: index + 1 })}
-                  placeholder={t("Value")}
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="font-mono"
-                  value={row.value}
-                  onChange={(event) =>
-                    update({
-                      envRows: form.envRows.map((item) =>
-                        item.id === row.id ? { ...item, value: event.target.value } : item,
-                      ),
-                    })
-                  }
-                />
-                <button
-                  type="button"
-                  className="icon"
-                  aria-label={t("Remove variable {count}", { count: index + 1 })}
-                  onClick={() =>
-                    update({ envRows: form.envRows.filter((item) => item.id !== row.id) })
-                  }
-                >
-                  <Trash2 />
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="button justify-self-start"
-              onClick={() => {
-                const id = nextEnvId.current++;
-                update({ envRows: [...form.envRows, { id, name: "", value: "" }] });
-              }}
-            >
-              <Plus /> {t("Add variable")}
-            </button>
+            <EnvEditor rows={fields.envRows} change={(envRows) => update({ envRows })} />
           </div>
         </>
       ) : (
@@ -163,16 +114,17 @@ export function McpConnection({
             <input
               type="url"
               name="mcpUrl"
+              {...form.field("url")}
               className="font-mono"
               spellCheck={false}
-              value={form.url}
+              value={fields.url}
               onChange={(event) => update({ url: event.target.value })}
-              required
             />
+            <FieldError id={form.errorId("url")} message={form.issues.url} />
           </label>
           <div className="grid gap-2">
             <span className="font-medium">{t("Headers")}</span>
-            <HeadersEditor rows={[...form.headers]} change={(headers) => update({ headers })} />
+            <HeadersEditor rows={[...fields.headers]} change={(headers) => update({ headers })} />
           </div>
         </>
       )}
@@ -180,7 +132,7 @@ export function McpConnection({
         {t("Description")}
         <input
           name="mcpDescription"
-          value={form.description}
+          value={fields.description}
           onChange={(event) => update({ description: event.target.value })}
         />
       </label>
@@ -191,8 +143,10 @@ export function McpConnection({
 export function McpImport({ saved }: { saved: (name: string) => void }) {
   const { t } = useI18n();
   const [text, setText] = useState("");
+  const form = useFormAction();
   return (
     <SettingsForm
+      form={form}
       label="Add servers"
       values={text}
       save={async () => {
@@ -207,6 +161,7 @@ export function McpImport({ saved }: { saved: (name: string) => void }) {
     >
       <textarea
         name="mcpJson"
+        {...form.field("json")}
         className="font-mono"
         rows={12}
         spellCheck={false}
@@ -215,6 +170,7 @@ export function McpImport({ saved }: { saved: (name: string) => void }) {
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
+      <FieldError id={form.errorId("json")} message={form.issues.json} />
     </SettingsForm>
   );
 }

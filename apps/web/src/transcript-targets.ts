@@ -1,3 +1,4 @@
+import type { Locale } from "./i18n-core.ts";
 import { isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
 import {
   toolAction,
@@ -41,7 +42,11 @@ function sections(row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap"
   }));
 }
 
-export function findMatches(items: readonly TranscriptItem[], query: string): FindMatch[] {
+export function findMatches(
+  items: readonly TranscriptItem[],
+  query: string,
+  locale: Locale = "en",
+): FindMatch[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   const matches: FindMatch[] = [];
@@ -66,7 +71,7 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
           continue;
         }
         for (const part of [step, ...(step.children ?? [])]) {
-          const action = toolAction(part.name, part);
+          const action = toolAction(part.name, part, locale);
           const operand =
             action !== undefined &&
             toolOperandVerb(part.name, part, toolInProgress(part.status)) !== undefined;

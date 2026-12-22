@@ -1,6 +1,6 @@
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { isThoughtStep, isToolStep, type ToolStep, type WorkedStep } from "./transcript.ts";
-import { toolAction, toolInProgress, toolSummary } from "./transcript-tools.ts";
+import { asRecord, toolAction, toolInProgress, toolSummary } from "./transcript-tools.ts";
 
 type Activity = { label: LocaleKey; single?: LocaleKey; subject?: string };
 
@@ -112,12 +112,43 @@ export function failedSteps(steps: readonly WorkedStep[]): number {
   return steps.filter((step) => isToolStep(step) && step.status === "failed").length;
 }
 
+const stepStatuses: Partial<Record<ToolStep["status"], LocaleKey>> = {
+  sleeping: "Sleeping",
+  waiting: "Waiting",
+  failed: "Failed",
+  unpaired: "No result",
+};
+
+export function stepStatus(
+  { status, name, details }: Pick<ToolStep, "status" | "name" | "details">,
+  locale: Locale = "en",
+): string | undefined {
+  const code = name === "bash" ? asRecord(details).exitCode : undefined;
+  if (typeof code === "number" && code !== 0) {
+    return translate(locale, "Exit code {code}", { code });
+  }
+  const label = stepStatuses[status];
+  return label && translate(locale, label);
+}
+
 export function stepHeading(
   step: ToolStep,
   locale: Locale = "en",
 ): { label: string; detail: string; mono: boolean } {
   const inProgress = toolInProgress(step.status);
   const path = text(step.args, "path");
+  if (step.runsCode) {
+    const count = step.children?.length ?? 0;
+    const calls = count === 1 ? "1 tool call" : "{count} tool calls";
+    return {
+      label: [
+        translate(locale, inProgress ? "Running code" : "Ran code"),
+        translate(locale, calls, { count }),
+      ].join(" · "),
+      detail: "",
+      mono: false,
+    };
+  }
   if (step.name === "bash") {
     return {
       label: translate(locale, inProgress ? "Running" : "Ran"),
@@ -136,9 +167,9 @@ export function stepHeading(
       step.name !== "read"
         ? ""
         : typeof limit === "number"
-          ? `lines ${start}–${start + limit - 1}`
+          ? translate(locale, "lines {start}–{end}", { start, end: start + limit - 1 })
           : typeof offset === "number"
-            ? `from line ${start}`
+            ? translate(locale, "from line {start}", { start })
             : "";
     return { label, detail: [folder, range].filter(Boolean).join(" · "), mono: false };
   }

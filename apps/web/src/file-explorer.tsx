@@ -3,6 +3,7 @@ import { ChevronsDownUp, Folder, FolderOpen, LocateFixed, RefreshCw, Search } fr
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
+import { type DocumentPlacement, PlacementButton } from "./document-toolbar.tsx";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
@@ -23,6 +24,9 @@ export const FileExplorer = memo(function FileExplorer({
   gitByWorkspace,
   onRefreshGit,
   open,
+  introduce,
+  expanded,
+  toggleExpanded,
 }: {
   project: ProjectSummary;
   hidden: boolean;
@@ -31,7 +35,8 @@ export const FileExplorer = memo(function FileExplorer({
   gitByWorkspace: ReadonlyMap<number, WorkspaceGitInfo>;
   onRefreshGit: () => void;
   open: (file: WorkspaceFile) => void;
-}) {
+  introduce: boolean;
+} & DocumentPlacement) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
@@ -320,8 +325,16 @@ export const FileExplorer = memo(function FileExplorer({
         >
           <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} />
         </button>
+        {expanded && <PlacementButton expanded toggleExpanded={toggleExpanded} />}
       </div>
-      <ErrorLine message={treeQuery.error} />
+      {introduce && treePaths.length > 0 && !needle && (
+        <p className="file-explorer-intro">
+          {t(
+            "Open a file to preview it here: code, Markdown, tables, images, PDFs and web pages. File links in the conversation open here too.",
+          )}
+        </p>
+      )}
+      {treePaths.length > 0 && <ErrorLine message={treeQuery.error} />}
       {searching && <ErrorLine message={searchResult.error} />}
       <div className="file-tree-viewport">
         {rankedFiles ? (
@@ -344,11 +357,20 @@ export const FileExplorer = memo(function FileExplorer({
           </ul>
         ) : (!treeQuery.data && !treeQuery.error) || (pendingSearch && noSearchMatches) ? (
           <Empty>{t("Loading…")}</Empty>
-        ) : !treePaths.length && !needle && !filterChanged && !treeQuery.error ? (
+        ) : !treePaths.length && !needle && !filterChanged ? (
           <div className="inspector-empty scroll">
             <FolderOpen aria-hidden="true" />
-            <h2>{t("No files to show")}</h2>
-            <p>{t("Add files to your workspace, then refresh to see them here.")}</p>
+            <h2>{t(treeQuery.error ? "Couldn’t load the file list" : "No files to show")}</h2>
+            <p>
+              {t(
+                treeQuery.error
+                  ? "Make sure Eevee is still running, then try again."
+                  : "Add files to your workspace, then refresh to see them here.",
+              )}
+            </p>
+            <button type="button" className="button" onClick={handleRefresh}>
+              {t(treeQuery.error ? "Retry" : "Refresh files")}
+            </button>
           </div>
         ) : treePaths.length === 0 ? (
           <Empty>{t("No files found.")}</Empty>

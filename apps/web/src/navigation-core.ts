@@ -12,6 +12,18 @@ export type Place = {
   readonly fileFocus?: FileFocus;
 };
 
+export type MobileView = "conversation" | InspectorTab | "projects";
+
+export function showsDocuments({ expanded, selection, tab }: Place) {
+  return expanded && !selection && tab === "document";
+}
+
+export function mobileView({ surface, expanded, selection, tab }: Place): MobileView {
+  if (surface === "sidebar") return "projects";
+  if (surface === "inspector") return tab;
+  return expanded && selection ? "board" : "conversation";
+}
+
 export type ReadingEntry<Frame> = {
   readonly views: Map<string, unknown>;
   frame?: Frame;

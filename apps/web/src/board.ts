@@ -13,9 +13,17 @@ import type { ReportTranscript } from "./ticket-results-core.ts";
 
 export type TicketPanel = TimelineTarget | ReportTranscript;
 
+export const TICKET_TABS = {
+  overview: "Overview",
+  workers: "Workers and reports",
+  timeline: "Timeline",
+} as const satisfies Record<string, LocaleKey>;
+
+export type TicketTab = keyof typeof TICKET_TABS;
+
 export type BoardSelection = {
   id: TicketId;
-  section?: "requirements" | "reports" | "history" | "workers" | "timeline" | "mentions";
+  section?: Exclude<TicketTab, "overview">;
   resultFocus?: { workerId: WorkerId; view: "report" | "result" };
   delivery?: { revision: number; item?: number };
   todoId?: TodoId;
@@ -23,6 +31,23 @@ export type BoardSelection = {
   panel?: TicketPanel;
   services?: true;
 };
+
+export function nextTicketTab(key: string, current: TicketTab): TicketTab | undefined {
+  const tabs = Object.keys(TICKET_TABS) as TicketTab[];
+  const index = tabs.indexOf(current);
+  switch (key) {
+    case "ArrowRight":
+      return tabs[(index + 1) % tabs.length];
+    case "ArrowLeft":
+      return tabs.at(index - 1);
+    case "Home":
+      return tabs[0];
+    case "End":
+      return tabs.at(-1);
+    default:
+      return undefined;
+  }
+}
 
 export function deliveryItems(record: TicketAcceptance) {
   return (

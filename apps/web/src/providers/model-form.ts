@@ -9,6 +9,7 @@ import {
   type ThinkingLevelConfig,
   type UpsertProviderModelRequest,
 } from "@eevee/protocol";
+import { FieldErrors } from "../form-errors.ts";
 import { type Translate, translate } from "../i18n-core.ts";
 import {
   headerRows,
@@ -159,11 +160,18 @@ export function matchModelFields(
 
 const COST_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "imageOutput"] as const;
 
-function parseCost(text: string, label: string, t: Translate): number {
+function parseCost(
+  text: string,
+  key: (typeof COST_FIELDS)[number],
+  label: string,
+  t: Translate,
+): number {
   if (!text.trim()) return 0;
   const value = Number(text);
   if (!Number.isFinite(value) || value < 0)
-    throw new Error(t("{label} must be a valid number.", { label }));
+    throw new FieldErrors({
+      [`cost-${key}`]: t("{label} must be a valid number.", { label: `${label} · ${key}` }),
+    });
   return value;
 }
 
@@ -177,7 +185,7 @@ export function modelPatch(
   } = {},
 ): UpsertProviderModelRequest {
   const t = context.t ?? translate.bind(undefined, "en");
-  if (!model && !fields.id.trim()) throw new Error(t("Model ID is required."));
+  if (!model && !fields.id.trim()) throw new FieldErrors({ modelId: t("Model ID is required.") });
   const initial = modelFields(model, context.provider);
   const isCustom = !model || model.isCustom;
   const request: UpsertProviderModelRequest = model ? {} : { id: fields.id.trim() };
@@ -186,7 +194,7 @@ export function modelPatch(
     if (fields[key] !== initial[key]) {
       const value = fields[key] === "" ? null : Number(fields[key]);
       if (value !== null && (!Number.isSafeInteger(value) || value <= 0))
-        throw new Error(t("Token counts must be positive integers."));
+        throw new FieldErrors({ [key]: t("Token counts must be positive integers.") });
       request[key] = value;
     }
   }
@@ -195,12 +203,13 @@ export function modelPatch(
     if (fields.api.trim() !== initial.api) request.api = fields.api.trim() || null;
     if (fields.baseUrl.trim() !== initial.baseUrl) {
       const error = providerBaseUrlError(fields.baseUrl, !defaults.baseUrl, t);
-      if (error) throw new Error(error);
+      if (error) throw new FieldErrors({ baseUrl: error });
       request.baseUrl = fields.baseUrl.trim() || null;
     }
   }
   if (!deepEqualJson(fields.input, initial.input)) {
-    if (!fields.input.length) throw new Error(t("Select at least one input type."));
+    if (!fields.input.length)
+      throw new FieldErrors({ input: t("Select at least one input type.") });
     request.input = fields.input;
   }
   if (fields.reasoning !== initial.reasoning) request.reasoning = fields.reasoning;
@@ -212,7 +221,7 @@ export function modelPatch(
     const cost: PartialModelCostPayload = {};
     for (const key of COST_FIELDS) {
       if (onlyChanged && source[key] === initial.cost[key]) continue;
-      cost[key] = parseCost(source[key], `${costLabel} · ${key}`, t);
+      cost[key] = parseCost(source[key], key, costLabel, t);
     }
     return cost;
   };

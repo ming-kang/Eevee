@@ -220,32 +220,42 @@ function shortOperand(value: string, max = 32): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
+const fileActions = {
+  read: { doing: "Reading {name}", done: "Read {name}" },
+  edit: { doing: "Editing {name}", done: "Edited {name}" },
+  write: { doing: "Creating {name}", done: "Created {name}" },
+} satisfies Record<string, ToolActionLabel>;
+
 export function toolOperandVerb(
   name: string,
   step: Pick<ToolStep, "args" | "details"> & { status?: ToolStep["status"] },
   inProgress: boolean,
+  locale: Locale = "en",
 ): string | undefined {
   const args = step.args ?? {};
   const text = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
   const path = text("path");
   const base = path?.split(/[\\/]/).pop();
   if (base && (name === "read" || name === "edit" || name === "write")) {
-    const verbs =
-      name === "read"
-        ? ["Reading", "Read"]
-        : name === "edit"
-          ? ["Editing", "Edited"]
-          : ["Creating", "Created"];
-    return `${inProgress ? verbs[0] : verbs[1]} ${shortOperand(base)}`;
+    const { doing, done } = fileActions[name];
+    return translate(locale, inProgress ? doing : done, { name: shortOperand(base) });
   }
   if (name === "grep") {
     const pattern = text("pattern");
-    if (pattern) return `${inProgress ? "Searching" : "Searched"} ${shortOperand(pattern)}`;
+    if (pattern)
+      return translate(locale, inProgress ? "Searching {name}" : "Searched {name}", {
+        name: shortOperand(pattern),
+      });
   }
   if (name.startsWith("mcp__")) {
     const [server, ...rest] = name.slice(5).split("__");
     const tool = rest.join("__");
-    if (server && tool) return `${inProgress ? "Calling" : "Called"} ${tool} on ${server}`;
+    if (server && tool)
+      return translate(
+        locale,
+        inProgress ? "Calling {tool} on {server}" : "Called {tool} on {server}",
+        { tool, server },
+      );
   }
   return undefined;
 }
@@ -266,7 +276,7 @@ export function toolAction(
       return actionLabel(manage[action as keyof typeof manage]);
   }
   if (step) {
-    const operand = toolOperandVerb(name, step, inProgress);
+    const operand = toolOperandVerb(name, step, inProgress, locale);
     if (operand) return operand;
   }
   const label: ToolActionLabel | undefined = Object.hasOwn(toolActions, name)

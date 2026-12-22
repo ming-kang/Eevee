@@ -6,7 +6,9 @@ import {
   providerBaseUrlPlaceholder,
 } from "@eevee/protocol";
 import { useState } from "react";
-import { api, invalidateModelCatalog, useAction } from "../api.ts";
+import { api, invalidateModelCatalog } from "../api.ts";
+import { checkFields } from "../form-errors.ts";
+import { FieldError, useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import {
   connectionDefaults,
@@ -45,7 +47,7 @@ export function ProviderConfig({
   const { t } = useI18n();
   const [fields, setFields] = useState(() => configDraft(provider.config));
   const [saved, setSaved] = useState(false);
-  const action = useAction();
+  const form = useFormAction();
 
   const builtin = catalog?.providers.find((item) => item.id === provider.id);
   const defaults = connectionDefaults(provider, builtin);
@@ -64,10 +66,10 @@ export function ProviderConfig({
     fields.baseUrl.trim() || defaults.baseUrl,
     effectiveApi || undefined,
   );
-  const valid =
-    !baseUrlError &&
-    (!requiresApi || !!fields.api) &&
-    !compatDraftError(fields.compat, compatFields, t);
+  const baseUrlNote = baseUrlError ?? (connectionNote?.warning ? connectionNote.text : undefined);
+  const apiError = requiresApi && !fields.api ? t("Choose an API type.") : undefined;
+  const compatError = compatDraftError(fields.compat, compatFields, t);
+  const valid = !baseUrlError && !apiError && !compatError;
   const patch =
     valid && parsed.headers
       ? providerConfigPatch(
@@ -84,19 +86,26 @@ export function ProviderConfig({
   function edit(next: Partial<typeof fields>) {
     setFields({ ...fields, ...next });
     setSaved(false);
-    action.clear();
+    form.reset();
   }
 
   return (
     <section className="settings-section">
       <h4>{t("Configuration")}</h4>
       <form
+        {...form.props}
         className="grid gap-3"
-        noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (!patch || !dirty || action.busy) return;
-          void action.run(async () => {
+          if (!dirty || form.busy) return;
+          void form.run(async () => {
+            checkFields({
+              baseUrl: baseUrlError,
+              api: apiError,
+              compat: compatError,
+              ...parsed.issues,
+            });
+            if (!patch) return;
             const response = await api.updateProvider(provider.id, patch);
             invalidateModelCatalog();
             setFields(configDraft(response.provider.config));
@@ -106,20 +115,22 @@ export function ProviderConfig({
           });
         }}
       >
-        <fieldset className="grid gap-3" disabled={action.busy}>
+        <fieldset className="grid gap-3" disabled={form.busy}>
           <div className="provider-fields">
             <label>
               {t("Base URL")}
               <input
                 type="url"
                 name="baseUrl"
-                aria-invalid={baseUrlError !== undefined || undefined}
+                {...form.field("baseUrl", baseUrlError)}
+                aria-describedby={baseUrlNote ? form.errorId("baseUrl") : undefined}
                 placeholder={
                   defaults.baseUrl ?? providerBaseUrlPlaceholder(effectiveApi || undefined)
                 }
                 value={fields.baseUrl}
                 onChange={(event) => edit({ baseUrl: event.target.value })}
               />
+              <FieldError id={form.errorId("baseUrl")} message={baseUrlNote} />
             </label>
             <ApiSelect
               apis={catalog?.supportedApis ?? []}
@@ -131,6 +142,7 @@ export function ProviderConfig({
                     ? `${t("Default")} · ${defaults.api}`
                     : t("Use model default")
               }
+              error={form.issues.api}
               change={(api) => edit({ api })}
             />
             <label>
@@ -157,25 +169,19 @@ export function ProviderConfig({
               />
             </div>
           </div>
-          {(baseUrlError || connectionNote?.warning) && (
-            <p className="field-error" role="alert">
-              {baseUrlError ?? connectionNote?.text}
-            </p>
-          )}
           <CompatEditor
             compatFields={compatFields}
             draft={fields.compat}
             change={(compat) => edit({ compat })}
           />
           <p className="font-medium">{t("Custom headers")}</p>
-          <HeadersEditor rows={fields.headers} change={(headers) => edit({ headers })} />
-          {parsed.error && (
-            <p className="field-error" role="alert">
-              {parsed.error}
-            </p>
-          )}
+          <HeadersEditor
+            rows={fields.headers}
+            previous={provider.config?.headers}
+            change={(headers) => edit({ headers })}
+          />
         </fieldset>
-        <ErrorLine message={action.error} />
+        <ErrorLine message={form.error} />
         <div className="settings-actions">
           {dirty ? (
             <span className="status" role="status" data-status="degraded">
@@ -188,7 +194,7 @@ export function ProviderConfig({
               </span>
             )
           )}
-          <button type="submit" className="primary" disabled={action.busy || !dirty || !patch}>
+          <button type="submit" className="primary" disabled={form.busy || !dirty}>
             {t("Save configuration")}
           </button>
         </div>

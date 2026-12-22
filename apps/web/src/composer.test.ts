@@ -203,10 +203,11 @@ test("mention groups rank exact/prefix/substring, skip closed tickets, and inser
   );
 });
 
-test("a blocked draft shows the Router issue before checking image compatibility", () => {
+test("the Router issue shows before anything is typed and ahead of image compatibility", () => {
   const readiness = { summary: "Choose a default Router model.", section: "models" } as const;
   const draft = { text: "Check this", attachments: [photo] };
-  assert.equal(sendGate(emptyDraft(), { readiness }).kind, "empty");
+  assert.deepEqual(sendGate(emptyDraft(), { readiness }), { kind: "blocked", ...readiness });
+  assert.equal(sendGate(emptyDraft(), {}).kind, "empty");
   assert.equal(sendGate(draft, {}).kind, "message");
   assert.deepEqual(sendGate(draft, { readiness, model: { input: ["text"] } }), {
     kind: "blocked",

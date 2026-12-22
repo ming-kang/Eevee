@@ -13,6 +13,8 @@ import {
 import { BarChart3, Cpu, Plug, Plus, Settings2, Sparkles, Trash2, Workflow, X } from "lucide-react";
 import { useId, useState } from "react";
 import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
+import { checkFields } from "./form-errors.ts";
+import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { McpTab } from "./mcp/workspace.tsx";
@@ -113,6 +115,7 @@ function ProfileEditor({
     { key: number; id: string; model: ModelChoice | null; description: string }[]
   >(() => persistedCustom.map((profile, key) => ({ ...profile, key })));
   const [nextKey, setNextKey] = useState(persistedCustom.length);
+  const form = useFormAction();
 
   function saveBuiltin(id: BuiltinProfileId, model: ModelChoice | null) {
     const previous = persisted;
@@ -167,6 +170,7 @@ function ProfileEditor({
       <div className="settings-custom-profiles">
         {showCustomForm && (
           <SettingsForm
+            form={form}
             label="Save profiles"
             values={custom}
             disabled={builtinAction.busy}
@@ -177,7 +181,12 @@ function ProfileEditor({
               setPersisted(saved);
             }}
           >
-            {custom.map((profile) => {
+            {custom.map((profile, index) => {
+              const errorId = form.errorId(`${index}`);
+              const error =
+                form.issues[`${index}-id`] ??
+                form.issues[`${index}-description`] ??
+                form.issues[`${index}-model`];
               const update = (fields: Partial<typeof profile>) =>
                 setCustom((current) =>
                   current.map((item) => (item.key === profile.key ? { ...item, ...fields } : item)),
@@ -186,17 +195,19 @@ function ProfileEditor({
                 <section key={profile.key} className="settings-profile">
                   <input
                     name={`customProfileId-${profile.key}`}
+                    {...form.field(`${index}-id`)}
+                    aria-describedby={form.issues[`${index}-id`] ? errorId : undefined}
                     aria-label={t("Profile name")}
                     placeholder={t("Profile name")}
-                    required
                     value={profile.id}
                     onChange={(event) => update({ id: event.target.value })}
                   />
                   <input
                     name={`customProfileDescription-${profile.key}`}
+                    {...form.field(`${index}-description`)}
+                    aria-describedby={form.issues[`${index}-description`] ? errorId : undefined}
                     aria-label={t("Description")}
                     placeholder={t("Description")}
-                    required
                     value={profile.description}
                     onChange={(event) => update({ description: event.target.value })}
                   />
@@ -205,7 +216,11 @@ function ProfileEditor({
                       value={profile.model}
                       models={models}
                       manage={manage}
-                      onChange={(model) => update({ model })}
+                      error={form.issues[`${index}-model`]}
+                      onChange={(model) => {
+                        update({ model });
+                        form.clear(`${index}-model`);
+                      }}
                     />
                   </div>
                   <button
@@ -213,10 +228,14 @@ function ProfileEditor({
                     type="button"
                     aria-label={t("Remove profile")}
                     title={t("Remove profile")}
-                    onClick={() => setCustom(custom.filter((item) => item.key !== profile.key))}
+                    onClick={() => {
+                      setCustom(custom.filter((item) => item.key !== profile.key));
+                      form.reset();
+                    }}
                   >
                     <Trash2 />
                   </button>
+                  <FieldError id={errorId} message={error} />
                 </section>
               );
             })}
@@ -264,46 +283,53 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
   };
   const [saved, setSaved] = useState(initial);
   const [values, setValues] = useState(initial);
+  const form = useFormAction();
   const dirty = contextBudgetFields.some(({ field }) => values[field] !== saved[field]);
-
-  function parseTokens(value: string) {
-    const text = value.trim();
-    if (!text) return null;
-    const count = Number(text);
-    if (!/^\d+$/.test(text) || !Number.isSafeInteger(count) || count <= 0) {
-      throw new Error(t("Enter a positive whole number of tokens."));
-    }
-    return count;
-  }
+  const isTokenCount = (text: string) =>
+    /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) > 0;
 
   return (
     <section>
       <h3>{t("Context budget")}</h3>
       <SettingsForm
+        form={form}
         disabled={!dirty}
         values={values}
         save={async () => {
+          const changed = contextBudgetFields
+            .filter(({ field }) => values[field] !== saved[field])
+            .map(({ field }) => [field, values[field].trim()] as const);
+          checkFields(
+            Object.fromEntries(
+              changed.map(([field, text]) => [
+                field,
+                !text || isTokenCount(text)
+                  ? undefined
+                  : t("Enter a positive whole number of tokens."),
+              ]),
+            ),
+          );
           const patch = Object.fromEntries(
-            contextBudgetFields
-              .filter(({ field }) => values[field] !== saved[field])
-              .map(({ field }) => [field, parseTokens(values[field])]),
+            changed.map(([field, text]) => [field, text ? Number(text) : null]),
           );
           await api.patchSettings(patch);
           setSaved(values);
         }}
       >
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid items-start gap-3 sm:grid-cols-2">
           {contextBudgetFields.map(({ field, label, placeholder }) => {
             return (
               <label key={field}>
                 {t(label)}
                 <input
                   name={field}
+                  {...form.field(field)}
                   inputMode="numeric"
                   placeholder={placeholder}
                   value={values[field]}
                   onChange={(event) => setValues({ ...values, [field]: event.target.value })}
                 />
+                <FieldError id={form.errorId(field)} message={form.issues[field]} />
               </label>
             );
           })}

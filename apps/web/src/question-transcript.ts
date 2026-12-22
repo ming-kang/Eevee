@@ -1,4 +1,4 @@
-import { QuestionId, type RouterQuestion } from "@eevee/protocol";
+import { QuestionId, type RouterQuestion, type TicketId } from "@eevee/protocol";
 import {
   isThoughtStep,
   isToolStep,
@@ -23,6 +23,14 @@ export function questionReminders(
   const active = questions.filter((item) => item.status === "pending");
   const pending = active.filter((item) => !visible.has(item.id));
   return { pending, count: pending.length + Math.max(0, (total ?? active.length) - active.length) };
+}
+
+export function ticketsWaitingForUser(questions: readonly RouterQuestion[]): ReadonlySet<TicketId> {
+  return new Set(
+    questions.flatMap(({ status, ticketId }) =>
+      status === "pending" && ticketId ? [ticketId] : [],
+    ),
+  );
 }
 
 function questionText(item: RouterQuestion) {

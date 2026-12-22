@@ -8,8 +8,10 @@ import {
 import { Plus, ScanSearch, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { api, invalidateModelCatalog, useAction } from "../api.ts";
+import { checkFields } from "../form-errors.ts";
+import { FieldError, useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
-import { isJsonObject, providerBaseUrlError } from "../provider-form.ts";
+import { isJsonObject, parseHeaders, providerBaseUrlError } from "../provider-form.ts";
 import { showToast } from "../toast.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
 import { compatDraftError } from "./compat-draft.ts";
@@ -60,9 +62,9 @@ export function ModelEditor({
   const [matchQuery, setMatchQuery] = useState("");
   const [candidates, setCandidates] = useState<BuiltinModelCandidate[]>();
   const [confirm, setConfirm] = useState(false);
-  const action = useAction();
+  const form = useFormAction();
   const match = useAction();
-  const busy = action.busy || match.busy;
+  const busy = form.busy || match.busy;
   const isCustom = !model || model.isCustom;
   const thinking = fields.thinkingLevels ?? emptyThinkingLevels();
   const query = matchQuery.trim() || fields.id.trim();
@@ -75,16 +77,15 @@ export function ModelEditor({
   const availableAdvanced = ADVANCED_JSON_FIELDS.filter(
     (key) => !fields.advanced[key].trim() && !openAdvanced.includes(key),
   );
-  const baseUrlError = isCustom
-    ? providerBaseUrlError(fields.baseUrl, model !== undefined && !defaults.baseUrl, t)
-    : undefined;
-  const missingEndpoint =
-    isCustom &&
-    ((!defaults.api && !fields.api.trim()) || (!defaults.baseUrl && !fields.baseUrl.trim()));
+  const baseUrlError =
+    (isCustom
+      ? providerBaseUrlError(fields.baseUrl, model !== undefined && !defaults.baseUrl, t)
+      : undefined) ?? form.issues.baseUrl;
   const compatError = compatDraftError(fields.compat, compatFields, t);
-  const advancedInvalid = activeAdvanced.some(
-    (key) => fields.advanced[key].trim() !== "" && !isJsonObject(fields.advanced[key]),
-  );
+  const advancedError = (key: (typeof ADVANCED_JSON_FIELDS)[number]) =>
+    fields.advanced[key].trim() && !isJsonObject(fields.advanced[key])
+      ? t("{label} must be a JSON object.", { label: t(ADVANCED_LABELS[key]) })
+      : undefined;
   return (
     <Dialog
       title={model ? t("Edit {name}", { name: model.name }) : t("Add model")}
@@ -92,11 +93,24 @@ export function ModelEditor({
       onClose={close}
     >
       <form
+        {...form.props}
         className="provider-modal-body"
-        noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          void action.run(async () => {
+          void form.run(async () => {
+            checkFields({
+              modelId: fields.id.trim() ? undefined : t("Model ID is required."),
+              api:
+                isCustom && !defaults.api && !fields.api.trim()
+                  ? t("Choose an API type.")
+                  : undefined,
+              baseUrl: isCustom
+                ? providerBaseUrlError(fields.baseUrl, !defaults.baseUrl, t)
+                : undefined,
+              compat: compatError,
+              ...parseHeaders(fields.headers, t, model?.headers).issues,
+              ...Object.fromEntries(activeAdvanced.map((key) => [key, advancedError(key)])),
+            });
             const input = modelPatch(fields, model, { provider, compatFields, t });
             const response = model
               ? await api.updateProviderModel(provider.id, model.id, input)
@@ -113,6 +127,7 @@ export function ModelEditor({
               {t("Model ID")}
               <input
                 name="modelId"
+                {...form.field("modelId")}
                 value={fields.id}
                 readOnly={!!model}
                 required
@@ -121,6 +136,7 @@ export function ModelEditor({
                   setCandidates(undefined);
                 }}
               />
+              <FieldError id={form.errorId("modelId")} message={form.issues.modelId} />
             </label>
             <label>
               {t("Display name")}
@@ -172,6 +188,7 @@ export function ModelEditor({
             {candidates?.length === 0 && (
               <span className="text-xs text-muted">{t("No matches found")}</span>
             )}
+            <ErrorLine message={match.error} />
           </div>
           {!!candidates?.length && (
             <div className="provider-discovery-list">
@@ -206,13 +223,17 @@ export function ModelEditor({
                 apis={catalog?.supportedApis ?? []}
                 value={fields.api}
                 fallback={defaults.api ? t("Inherit: {value}", { value: defaults.api }) : undefined}
-                change={(value) => setFields({ ...fields, api: value })}
+                error={form.issues.api}
+                change={(value) => {
+                  setFields({ ...fields, api: value });
+                  form.clear("api");
+                }}
               />
               <label>
                 {t("Base URL")}
                 <input
                   name="modelBaseUrl"
-                  aria-invalid={baseUrlError !== undefined || undefined}
+                  {...form.field("baseUrl", baseUrlError)}
                   value={fields.baseUrl}
                   placeholder={
                     defaults.baseUrl
@@ -221,12 +242,8 @@ export function ModelEditor({
                   }
                   onChange={(event) => setFields({ ...fields, baseUrl: event.target.value })}
                 />
+                <FieldError id={form.errorId("baseUrl")} message={baseUrlError} />
               </label>
-              {baseUrlError && (
-                <p className="field-error" role="alert">
-                  {baseUrlError}
-                </p>
-              )}
             </div>
           )}
           <div className="provider-fields">
@@ -235,24 +252,28 @@ export function ModelEditor({
               <input
                 type="number"
                 name="contextWindow"
+                {...form.field("contextWindow")}
                 min="1"
                 step="1"
                 value={fields.contextWindow}
                 placeholder="200000"
                 onChange={(event) => setFields({ ...fields, contextWindow: event.target.value })}
               />
+              <FieldError id={form.errorId("contextWindow")} message={form.issues.contextWindow} />
             </label>
             <label>
               {t("Max output tokens")}
               <input
                 type="number"
                 name="maxTokens"
+                {...form.field("maxTokens")}
                 min="1"
                 step="1"
                 value={fields.maxTokens}
                 placeholder="64000"
                 onChange={(event) => setFields({ ...fields, maxTokens: event.target.value })}
               />
+              <FieldError id={form.errorId("maxTokens")} message={form.issues.maxTokens} />
             </label>
           </div>
           <div className="provider-fields">
@@ -264,6 +285,7 @@ export function ModelEditor({
                     <input
                       type="checkbox"
                       name={`inputType-${type}`}
+                      {...form.field("input")}
                       checked={fields.input.includes(type)}
                       onChange={(event) =>
                         setFields({
@@ -278,6 +300,7 @@ export function ModelEditor({
                   </label>
                 ))}
               </div>
+              <FieldError id={form.errorId("input")} message={form.issues.input} />
             </fieldset>
             <fieldset>
               <legend>{t("Capabilities")}</legend>
@@ -309,6 +332,7 @@ export function ModelEditor({
                   <input
                     type="number"
                     name={`cost-${key}`}
+                    {...form.field(`cost-${key}`)}
                     min="0"
                     step="any"
                     value={fields.cost[key]}
@@ -320,6 +344,10 @@ export function ModelEditor({
                         cost: { ...fields.cost, [key]: event.target.value },
                       })
                     }
+                  />
+                  <FieldError
+                    id={form.errorId(`cost-${key}`)}
+                    message={form.issues[`cost-${key}`]}
                   />
                 </label>
               ))}
@@ -344,12 +372,12 @@ export function ModelEditor({
             <span>{t("Custom headers")}</span>
             <HeadersEditor
               rows={fields.headers}
+              previous={model?.headers}
               change={(rows) => setFields({ ...fields, headers: rows })}
             />
           </div>
           {activeAdvanced.map((key) => {
-            const invalid =
-              fields.advanced[key].trim() !== "" && !isJsonObject(fields.advanced[key]);
+            const error = advancedError(key);
             return (
               <div className="field" key={key}>
                 <div className="compat-head">
@@ -371,7 +399,8 @@ export function ModelEditor({
                   name={key}
                   className="font-mono"
                   rows={3}
-                  aria-invalid={invalid || undefined}
+                  aria-label={t(ADVANCED_LABELS[key])}
+                  {...form.field(key, error)}
                   value={fields.advanced[key]}
                   placeholder="{}"
                   onChange={(event) =>
@@ -381,6 +410,7 @@ export function ModelEditor({
                     })
                   }
                 />
+                <FieldError id={form.errorId(key)} message={error} />
               </div>
             );
           })}
@@ -408,7 +438,7 @@ export function ModelEditor({
             )}
           </p>
         )}
-        <ErrorLine message={action.error || match.error} />
+        <ErrorLine message={form.error} />
         <div className="settings-actions">
           {(model?.isCustom || model?.hasOverride) && (
             <button
@@ -417,7 +447,7 @@ export function ModelEditor({
               disabled={busy}
               onClick={() => {
                 if (!confirm) return setConfirm(true);
-                void action.run(async () => {
+                void form.run(async () => {
                   const response = await api.deleteProviderModel(provider.id, model.id);
                   invalidateModelCatalog();
                   changed(response);
@@ -437,18 +467,7 @@ export function ModelEditor({
           >
             {t("Cancel")}
           </button>
-          <button
-            className="primary"
-            type="submit"
-            disabled={
-              busy ||
-              confirm ||
-              missingEndpoint ||
-              baseUrlError !== undefined ||
-              compatError !== undefined ||
-              advancedInvalid
-            }
-          >
+          <button className="primary" type="submit" disabled={busy || confirm}>
             {t(model ? "Save model" : "Add model")}
           </button>
         </div>

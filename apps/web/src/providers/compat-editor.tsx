@@ -1,6 +1,7 @@
 import type { CompatFieldInfo } from "@eevee/protocol";
 import { Plus, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { FieldError } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { Select } from "../select.tsx";
 import {
@@ -45,6 +46,7 @@ function Row({
     }
   }
   const invalid = errorText !== undefined;
+  const errorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const didFocus = useRef(false);
@@ -83,6 +85,7 @@ function Row({
         className="compat-input"
         aria-label={key}
         aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
         ref={inputRef}
         value={pending ?? (value === undefined ? "" : String(value))}
         onChange={(event) => change(setCompatText(draft, key, event.target.value))}
@@ -93,6 +96,7 @@ function Row({
         rows={2}
         aria-label={key}
         aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
         ref={areaRef}
         value={pending ?? compatFieldText(kind, value)}
         placeholder={kind === "stringMap" ? "key=value" : "{}"}
@@ -135,11 +139,7 @@ function Row({
           </button>
         </>
       )}
-      {errorText && (
-        <p className="field-error" role="alert">
-          {errorText}
-        </p>
-      )}
+      <FieldError id={errorId} message={errorText} />
     </div>
   );
 }

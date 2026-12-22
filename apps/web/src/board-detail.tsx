@@ -1,11 +1,11 @@
 import {
   formatEeveeRef,
-  isClosedTicket,
   type ProjectId,
   type QuestionId,
   type RouterQuestion,
   type Ticket,
   type TicketSummary,
+  type TicketWorker,
   type TodoId,
 } from "@eevee/protocol";
 import {
@@ -17,9 +17,24 @@ import {
   Quote as QuoteIcon,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { api, useAction, useQuery } from "./api.ts";
-import { type BoardSelection, type TicketPanel, workerStatusLabel } from "./board.ts";
+import {
+  type BoardSelection,
+  nextTicketTab,
+  TICKET_TABS,
+  type TicketPanel,
+  type TicketTab,
+  workerStatusLabel,
+} from "./board.ts";
 import { ticketTodoProgress } from "./board-list-core.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -30,55 +45,51 @@ import { mergeTicketDetail } from "./project-events-core.ts";
 import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
 import { failureLabels, failureSummary } from "./run-feedback.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
+import type { SettingsSection } from "./settings.tsx";
 import {
   AcceptanceHistory,
   AcceptedWork,
   type DeliveryActions,
   useDelivery,
 } from "./ticket-acceptance.tsx";
+import { TicketFold } from "./ticket-fold.tsx";
 import { TicketMentions } from "./ticket-mentions.tsx";
-import { ReportActions, TicketReports, TicketResultDetails } from "./ticket-results.tsx";
+import { ReportActions, TicketResultDetails, useTicketResultIndex } from "./ticket-results.tsx";
+import { reportReason } from "./ticket-results-core.ts";
 import { TicketStopDialog, TicketTasks } from "./ticket-tasks.tsx";
 import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
+import { TicketWorkers } from "./ticket-workers.tsx";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, CopyButton, ErrorLine } from "./ui.tsx";
 import { TicketSession } from "./worker-site.tsx";
 import {
   canContinueTicket,
   ticketAttentionWorkers,
-  ticketHasReport,
   ticketProgressRows,
   ticketStopRequest,
   workerDisplayName,
+  workerFailureSettings,
+  workerHasReport,
 } from "./worker-targets.ts";
 
 type BoardDetailProps = {
   projectId: ProjectId;
   ticket: TicketSummary;
   selection: BoardSelection;
-  navigate: (next?: BoardSelection) => void;
+  navigate: (next?: BoardSelection, expand?: boolean, push?: boolean) => void;
   questions: readonly RouterQuestion[];
   openQuestion: (id: QuestionId) => void;
   openSource: DeliveryActions["openSource"];
   quote: Quote;
   continueWork: (item: Annotation) => void;
-  paired: boolean;
+  openSettings: (section?: SettingsSection, provider?: string) => void;
   expanded: boolean;
   inactive: boolean;
   start?: ReactNode;
   close: () => void;
   togglePlacement: () => void;
 };
-
-const sections = {
-  requirements: "Requirements",
-  reports: "Reports",
-  workers: "All Workers",
-  timeline: "Timeline",
-  history: "Acceptance history",
-  mentions: "Related conversations",
-} as const;
 
 function ticketSource(ticket: Ticket, todoId?: TodoId): QuoteAnchor {
   return {
@@ -240,21 +251,124 @@ function TicketControls({
   );
 }
 
+function TicketTabs({
+  id,
+  current,
+  select,
+}: {
+  id: string;
+  current: TicketTab;
+  select: (tab: TicketTab) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="ticket-tabs" role="tablist" aria-label={t("Board detail")}>
+      {(Object.keys(TICKET_TABS) as TicketTab[]).map((tab) => (
+        <button
+          key={tab}
+          type="button"
+          role="tab"
+          id={`${id}-${tab}`}
+          aria-controls={`${id}-panel`}
+          aria-selected={tab === current}
+          tabIndex={tab === current ? 0 : -1}
+          onClick={() => select(tab)}
+          onKeyDown={(event) => {
+            const next = nextTicketTab(event.key, tab);
+            if (!next) return;
+            event.preventDefault();
+            document.getElementById(`${id}-${next}`)?.focus();
+            select(next);
+          }}
+        >
+          {t(TICKET_TABS[tab])}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function TicketAttention({
+  projectId,
+  ticket,
+  workers,
+  open,
+  report,
+  openSettings,
+  resume,
+}: {
+  projectId: ProjectId;
+  ticket: Ticket;
+  workers: TicketWorker[];
+  open: (panel: TicketPanel) => void;
+  report: DeliveryActions["report"];
+  openSettings: BoardDetailProps["openSettings"];
+  resume: ReactNode;
+}) {
+  const { t } = useI18n();
+  const { results } = useTicketResultIndex(
+    projectId,
+    ticket.id,
+    workers.some(({ failure }) => !failure),
+  );
+  return (
+    <section className="ticket-attention" data-status={ticket.status}>
+      <h3>{t("Needs attention")}</h3>
+      {workers.map((worker) => {
+        const { failure } = worker;
+        const hint = failure && failureLabels(failure.reason, failure.detail)[1];
+        return (
+          <button
+            type="button"
+            className="ticket-progress-worker"
+            key={worker.id}
+            onClick={() =>
+              !failure && workerHasReport(worker)
+                ? report(worker.id)
+                : open({ kind: "run", workerId: worker.id })
+            }
+          >
+            <span className="ticket-progress-heading">
+              {workerDisplayName(worker)}
+              <ChevronRight />
+            </span>
+            <span className="ticket-attention-reason">
+              {failure
+                ? failureSummary(failure, t)
+                : (reportReason(results, worker.id) ?? t(workerStatusLabel(worker)))}
+            </span>
+            {hint && <span className="ticket-progress-text">{t(hint)}</span>}
+          </button>
+        );
+      })}
+      <div className="ticket-attention-actions">
+        {workerFailureSettings(workers).map(({ section, provider }) => (
+          <button
+            type="button"
+            className="button"
+            key={`${section}:${provider}`}
+            onClick={() => openSettings(section, provider)}
+          >
+            {t(section === "providers" ? "Open provider settings" : "Open model settings")}
+          </button>
+        ))}
+        {resume}
+      </div>
+    </section>
+  );
+}
+
 function TicketOverview({
   ticket,
   projectId,
   progress,
-  questions,
-  openQuestion,
   selection,
-  navigate,
   open,
   actions,
   quote,
-}: Pick<
-  BoardDetailProps,
-  "projectId" | "quote" | "questions" | "openQuestion" | "selection" | "navigate"
-> & {
+  continueWork,
+  openSettings,
+}: Pick<BoardDetailProps, "projectId" | "quote" | "selection" | "continueWork" | "openSettings"> & {
   ticket: Ticket;
   progress: TicketSummary["workerProgress"];
   open: (panel: TicketPanel) => void;
@@ -269,53 +383,37 @@ function TicketOverview({
     tasks.current?.focus({ preventScroll: true });
     tasks.current?.scrollIntoView({ block: "nearest" });
   }, [selection.services]);
-  const available: (keyof typeof sections)[] = isClosedTicket(ticket) ? ["requirements"] : [];
-  if (ticketHasReport(ticket)) available.push("reports");
-  if (ticket.workers.length) available.push("workers", "timeline");
-  if (ticket.closedThrough || ticket.acceptance) available.push("history");
-  available.push("mentions");
+  const requirements = (
+    <TicketRequirements ticket={ticket} quote={quote} todoId={selection.todoId} />
+  );
+  const resume = canContinueTicket(ticket) && (
+    <button
+      type="button"
+      className="button justify-self-start"
+      onClick={() => continueWork({ source: ticketSource(ticket), excerpt: ticket.title })}
+    >
+      {t("Continue this work")}
+    </button>
+  );
   return (
     <>
-      {questions
-        .filter((item) => item.ticketId === ticket.id && item.status === "pending")
-        .map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="ticket-link"
-            onClick={() => openQuestion(item.id)}
-          >
-            {t("Waiting for you")} · {item.items[0]?.question}
-            <ChevronRight />
-          </button>
-        ))}
-      {ticket.acceptance && <AcceptedWork overview record={ticket.acceptance} actions={actions} />}
-      {!!attention.length && (
-        <section className="ticket-attention" data-status={ticket.status}>
-          <h3>{t("Needs attention")}</h3>
-          {attention.map((worker) => {
-            const { failure } = worker;
-            const hint = failure && failureLabels(failure.reason, failure.detail)[1];
-            return (
-              <button
-                type="button"
-                className="ticket-progress-worker"
-                key={worker.id}
-                onClick={() => open({ kind: "run", workerId: worker.id })}
-              >
-                <span className="ticket-progress-heading">
-                  {workerDisplayName(worker)}
-                  <ChevronRight />
-                </span>
-                <span className="ticket-attention-reason">
-                  {failure ? failureSummary(failure, t) : t(workerStatusLabel(worker))}
-                </span>
-                {hint && <span className="ticket-progress-text">{t(hint)}</span>}
-              </button>
-            );
-          })}
-        </section>
+      {attention.length ? (
+        <TicketAttention
+          projectId={projectId}
+          ticket={ticket}
+          workers={attention}
+          open={open}
+          report={actions.report}
+          openSettings={openSettings}
+          resume={resume}
+        />
+      ) : (
+        ticket.status !== "done" && resume
       )}
+      {ticket.acceptance && (
+        <AcceptedWork ticket={ticket} record={ticket.acceptance} actions={actions} />
+      )}
+      {ticket.status === "done" && resume}
       {!!workers.length && (
         <section className="ticket-progress">
           <h3>{t("Progress")}</h3>
@@ -347,22 +445,29 @@ function TicketOverview({
           )}
         </div>
       )}
-      {!isClosedTicket(ticket) && <TicketRequirements ticket={ticket} quote={quote} />}
-      <div className="ticket-sections">
-        {available.map(
-          (section) =>
-            section && (
-              <button
-                key={section}
-                type="button"
-                className="ticket-worker-link"
-                onClick={() => navigate({ id: ticket.id, section })}
-              >
-                {t(sections[section])}
-                <ChevronRight />
-              </button>
-            ),
+      {ticket.status !== "done" && requirements}
+      <div className="ticket-folds">
+        {ticket.status === "done" && (ticket.body || ticket.todos.length > 0) && (
+          <TicketFold
+            id={`requirements:${ticket.id}`}
+            title={t("Requirements")}
+            initiallyOpen={!!selection.todoId}
+          >
+            {requirements}
+          </TicketFold>
         )}
+        {(ticket.closedThrough || ticket.acceptance) && (
+          <AcceptanceHistory projectId={projectId} ticket={ticket} actions={actions} />
+        )}
+        <TicketFold id={`mentions:${ticket.id}`} title={t("Related conversations")}>
+          <TicketMentions
+            projectId={projectId}
+            ticket={ticket}
+            openMessage={(conversationId, key) =>
+              actions.openSource({ kind: "message", conversationId, key })
+            }
+          />
+        </TicketFold>
       </div>
     </>
   );
@@ -374,10 +479,11 @@ export function BoardDetail(props: BoardDetailProps) {
     ticket: summary,
     selection,
     navigate,
+    questions,
+    openQuestion,
     quote,
     openSource,
-    continueWork,
-    paired,
+    openSettings,
     expanded,
     inactive,
     start,
@@ -385,12 +491,17 @@ export function BoardDetail(props: BoardDetailProps) {
     togglePlacement,
   } = props;
   const { t } = useI18n();
+  const id = useId();
   const { ticket, error, retry } = useTicketDetail(projectId, summary);
   const { panel, section, delivery, resultFocus } = selection;
   const { record, error: deliveryError } = useDelivery(projectId, ticket, delivery);
-  const overview = !section && !delivery && !resultFocus;
-  const artifact = delivery?.item ? record?.artifacts?.[delivery.item - 1] : undefined;
+  const tabbed = !delivery && !resultFocus;
+  const tab: TicketTab = section ?? "overview";
   const usage = useTicketUsage(projectId)[summary.id];
+  const pending = questions.filter(
+    (item) => item.ticketId === summary.id && item.status === "pending",
+  );
+  const waitingForUser = pending.length > 0;
   const scope = useRef<HTMLDivElement>(null);
   const reader = useReadingMemory<HTMLDivElement>("ticket-sheet");
   const sheet = useCallback(
@@ -407,8 +518,13 @@ export function BoardDetail(props: BoardDetailProps) {
     report: (workerId) => navigate({ ...root, resultFocus: { workerId, view: "report" } }),
     openSource,
   };
-  function open(panel: TicketPanel) {
-    navigate({ ...selection, panel, messageFocus: undefined });
+  function open(next: TicketPanel) {
+    navigate({ ...selection, panel: next, messageFocus: undefined }, undefined, !panel);
+  }
+  function selectTab(next: TicketTab) {
+    if (next === tab) return;
+    scope.current?.scrollTo({ top: 0 });
+    navigate({ ...root, section: next === "overview" ? undefined : next, panel }, undefined, false);
   }
   const failed = summary.failedTasks;
   useEffect(() => {
@@ -418,65 +534,41 @@ export function BoardDetail(props: BoardDetailProps) {
     return () => controller.abort();
   }, [projectId, summary.id, failed, inactive]);
   useLayoutEffect(() => {
-    if (inactive || panel) return;
-    if (scope.current && !selection.todoId && !selection.services) scope.current.scrollTop = 0;
-    if (!selection.services && !selection.todoId) back.current?.focus({ preventScroll: true });
+    if (inactive || panel || selection.todoId || selection.services) return;
+    const active = document.activeElement;
+    if (active?.role === "tab" && scope.current?.contains(active)) return;
+    if (scope.current) scope.current.scrollTop = 0;
+    back.current?.focus({ preventScroll: true });
   }, [selection, panel, inactive]);
   const placementLabel = t(expanded ? "Dock to right" : "Expand to center");
-  const crumbs: { name: string; target?: BoardSelection }[] = [
-    { name: t("Board") },
-    { name: ticket?.title ?? summary.title, target: root },
-  ];
-  if (delivery) {
-    crumbs.push({
-      name: t("Delivery"),
-      target: { ...root, delivery: { revision: delivery.revision } },
-    });
-    if (delivery.item)
-      crumbs.push({ name: artifact?.title ?? t("Delivery item"), target: { ...root, delivery } });
-  } else if (resultFocus) {
-    crumbs.push(
-      resultFocus.view === "report"
-        ? { name: t("Reports"), target: { ...root, section: "reports" } }
-        : { name: t("Timeline"), target: { ...root, section: "timeline" } },
-      { name: resultFocus.workerId, target: { ...root, resultFocus } },
-    );
-  } else if (section) {
-    crumbs.push({ name: t(sections[section]), target: { ...root, section } });
-  }
-  const heading = crumbs.at(-1)?.name;
-  if (panel) {
-    if (!section && !resultFocus)
-      crumbs.push({ name: t("All Workers"), target: { ...root, section: "workers" } });
-    crumbs.push({
-      name: panel.kind === "record" ? t("Execution record") : panel.workerId,
-    });
-  }
-  const path = (
-    <nav className="ticket-path" aria-label={t("Board detail")}>
-      {crumbs.map(({ name, target }, index) => (
-        <span key={JSON.stringify([target, name])}>
-          {index > 0 && <ChevronRight />}
-          {index === crumbs.length - 1 ? (
-            <span aria-current="page" title={name}>
-              {name}
-            </span>
-          ) : (
-            <button type="button" title={name} onClick={() => navigate(target)}>
-              {name}
-            </button>
-          )}
-        </span>
-      ))}
-    </nav>
+  const placement = (
+    <button
+      type="button"
+      className="icon ticket-placement"
+      aria-label={placementLabel}
+      title={placementLabel}
+      onClick={togglePlacement}
+    >
+      {expanded ? <Minimize2 /> : <Maximize2 />}
+    </button>
   );
+  const title = ticket?.title ?? summary.title;
+  const reported = ticket?.workers.find((worker) => worker.id === resultFocus?.workerId);
+  const heading = delivery
+    ? ((delivery.item && record?.artifacts?.[delivery.item - 1]?.title) ??
+      t(delivery.item ? "Delivery item" : "Delivery"))
+    : resultFocus
+      ? reported
+        ? workerDisplayName(reported)
+        : resultFocus.workerId
+      : title;
 
   function content(ticket: Ticket) {
     if (delivery) {
       if (deliveryError || record === null)
         return <ErrorLine message={deliveryError || t("This delivery item is unavailable.")} />;
       return record ? (
-        <AcceptedWork record={record} item={delivery.item} actions={actions} />
+        <AcceptedWork ticket={ticket} record={record} item={delivery.item} actions={actions} />
       ) : (
         <p className="ticket-result-loading">{t("Loading…")}</p>
       );
@@ -492,40 +584,18 @@ export function BoardDetail(props: BoardDetailProps) {
         />
       );
     switch (section) {
-      case "requirements":
-        return <TicketRequirements ticket={ticket} quote={quote} todoId={selection.todoId} />;
-      case "reports":
-        return <TicketReports projectId={projectId} ticketId={ticket.id} />;
-      case "history":
-        return <AcceptanceHistory projectId={projectId} ticket={ticket} actions={actions} />;
-      case "timeline":
-        return <TicketTimeline projectId={projectId} ticket={ticket} open={open} />;
-      case "mentions":
-        return (
-          <TicketMentions
-            projectId={projectId}
-            ticket={ticket}
-            openMessage={(conversationId, key) =>
-              openSource({ kind: "message", conversationId, key })
-            }
-          />
-        );
       case "workers":
         return (
-          <div>
-            {ticket.workers.map((worker) => (
-              <button
-                key={worker.id}
-                className="ticket-worker-link"
-                type="button"
-                onClick={() => open({ kind: "run", workerId: worker.id })}
-              >
-                <span className="truncate">{workerDisplayName(worker)}</span>
-                <span className="ticket-status">{t(workerStatusLabel(worker))}</span>
-              </button>
-            ))}
-          </div>
+          <TicketWorkers
+            projectId={projectId}
+            ticket={ticket}
+            current={panel?.workerId}
+            open={open}
+            report={actions.report}
+          />
         );
+      case "timeline":
+        return <TicketTimeline projectId={projectId} ticket={ticket} open={open} />;
       default:
         return (
           <TicketOverview
@@ -543,14 +613,13 @@ export function BoardDetail(props: BoardDetailProps) {
     <section
       className="pane board-detail"
       data-expanded={expanded}
-      data-paired={paired || undefined}
       data-panel={ticket && panel?.kind}
       aria-label={t("Board detail")}
       aria-hidden={inactive || undefined}
       inert={inactive}
     >
-      <div className="pane ticket-sheet" inert={!!ticket && !!panel && !paired}>
-        <header className={expanded || paired ? "bar board-detail-tools" : "board-detail-tools"}>
+      <div className="pane ticket-sheet">
+        <header className={expanded ? "bar board-detail-tools" : "board-detail-tools"}>
           {start}
           <button
             ref={back}
@@ -562,30 +631,35 @@ export function BoardDetail(props: BoardDetailProps) {
           >
             <ArrowLeft />
           </button>
-          {path}
-          {ticket && !resultFocus && (
+          {tabbed ? (
+            <span className="ticket-origin">{summary.id}</span>
+          ) : (
+            <button
+              type="button"
+              className="ticket-origin"
+              title={title}
+              onClick={() => navigate(root)}
+            >
+              {title}
+            </button>
+          )}
+          {ticket && (
             <CopyButton
               label="Copy link"
               successToast="Link copied"
               getText={() =>
-                formatEeveeRef({ kind: "ticket", projectId, ticketId: ticket.id, ...delivery })
+                formatEeveeRef(
+                  resultFocus
+                    ? { kind: "worker", projectId, ...resultFocus }
+                    : { kind: "ticket", projectId, ticketId: ticket.id, ...delivery },
+                )
               }
             />
           )}
-          {ticket && overview && (
+          {ticket && tabbed && (
             <TicketControls ticket={ticket} projectId={projectId} close={close} />
           )}
-          {!paired && (
-            <button
-              type="button"
-              className="icon"
-              aria-label={placementLabel}
-              title={placementLabel}
-              onClick={togglePlacement}
-            >
-              {expanded ? <Minimize2 /> : <Maximize2 />}
-            </button>
-          )}
+          {placement}
         </header>
         <ErrorLine message={error} />
         {error && (
@@ -595,12 +669,12 @@ export function BoardDetail(props: BoardDetailProps) {
         )}
         <div ref={sheet} className="ticket-sheet-scroll scroll">
           <div className="board-detail-title">
-            {overview && <TicketStateIcon status={summary.status} />}
+            {tabbed && <TicketStateIcon status={summary.status} waitingForUser={waitingForUser} />}
             <div className="board-detail-heading">
               <h2>{heading}</h2>
-              {overview && (
+              {tabbed && (
                 <div className="board-detail-meta">
-                  <TicketStatus status={summary.status} />
+                  <TicketStatus status={summary.status} waitingForUser={waitingForUser} />
                   <TicketUsageBadge usage={usage} detailed />
                   {ticket && (
                     <button
@@ -616,7 +690,28 @@ export function BoardDetail(props: BoardDetailProps) {
               )}
             </div>
           </div>
-          <div className="board-context">
+          {tabbed && waitingForUser && (
+            <div className="ticket-questions">
+              {pending.map((item) => (
+                <button key={item.id} type="button" onClick={() => openQuestion(item.id)}>
+                  <span>{item.items[0]?.question}</span>
+                  <span className="ticket-question-answer">
+                    {t("Answer")}
+                    <ChevronRight />
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {tabbed && <TicketTabs id={id} current={tab} select={selectTab} />}
+          <div
+            className="board-context"
+            {...(tabbed && {
+              role: "tabpanel",
+              id: `${id}-panel`,
+              "aria-labelledby": `${id}-${tab}`,
+            })}
+          >
             {ticket ? (
               <ReportActions
                 value={{
@@ -635,17 +730,6 @@ export function BoardDetail(props: BoardDetailProps) {
                 }}
               >
                 {content(ticket)}
-                {canContinueTicket(ticket) && overview && (
-                  <button
-                    type="button"
-                    className="button justify-self-start"
-                    onClick={() =>
-                      continueWork({ source: ticketSource(ticket), excerpt: ticket.title })
-                    }
-                  >
-                    {t("Continue this work")}
-                  </button>
-                )}
               </ReportActions>
             ) : (
               !error && <p className="ticket-result-loading">{t("Loading…")}</p>
@@ -696,9 +780,13 @@ export function BoardDetail(props: BoardDetailProps) {
           projectId={projectId}
           ticket={ticket}
           panel={panel}
-          path={paired ? undefined : path}
+          start={start}
+          placement={placement}
           messageFocus={selection.messageFocus}
-          setPanel={(next) => (next ? open(next) : close())}
+          setPanel={open}
+          openTicket={() => navigate(root)}
+          openSettings={openSettings}
+          close={close}
           inactive={inactive}
           quote={quote}
         />

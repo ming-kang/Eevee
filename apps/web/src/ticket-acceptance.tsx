@@ -13,7 +13,10 @@ import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useViewState } from "./navigation.ts";
 import type { QuoteAnchor } from "./quote.ts";
+import { TicketFold } from "./ticket-fold.tsx";
+import { earlierSpecVersion } from "./ticket-results-core.ts";
 import { ErrorLine } from "./ui.tsx";
+import { workerDisplayName } from "./worker-targets.ts";
 
 export type DeliveryActions = {
   delivery: (revision: number, item?: number) => void;
@@ -91,15 +94,15 @@ function FileLink({
 }
 
 export function AcceptedWork({
+  ticket,
   record,
   item,
   actions,
-  overview = false,
 }: {
+  ticket: Ticket;
   record: TicketAcceptance;
   item?: number;
   actions: DeliveryActions;
-  overview?: boolean;
 }) {
   const { t, locale } = useI18n();
   const at = new Date(record.at);
@@ -108,7 +111,7 @@ export function AcceptedWork({
   if (item !== undefined && !selected)
     return <ErrorLine message={t("This delivery item is unavailable.")} />;
   const evidence = selected?.workerId ? [selected.workerId] : record.reportWorkers;
-  const hasOutcome = Boolean(record.conclusion?.trim() || items.length);
+  const earlierVersion = earlierSpecVersion(record.specVersion, ticket.specVersion);
   return (
     <article className="ticket-acceptance">
       <div className="ticket-result-meta">
@@ -116,7 +119,11 @@ export function AcceptedWork({
         <time dateTime={at.toISOString()}>
           {at.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
         </time>
-        <span>{t("Requirements v{version}", { version: record.specVersion })}</span>
+        {earlierVersion !== undefined && (
+          <span className="requirements-note">
+            {t("Based on earlier requirements (v{version})", { version: earlierVersion })}
+          </span>
+        )}
       </div>
       {selected ? (
         <div className="delivery-item">
@@ -130,14 +137,18 @@ export function AcceptedWork({
             <ul className="delivery-items">
               {items.map(({ artifact, revision, item }) => (
                 <li key={`${revision}:${item}`}>
-                  <button
-                    type="button"
-                    className="ticket-worker-link"
-                    onClick={() => actions.delivery(revision, item)}
-                  >
-                    {artifact.title}
-                    <ChevronRight />
-                  </button>
+                  {artifact.detail ? (
+                    <button
+                      type="button"
+                      className="ticket-worker-link"
+                      onClick={() => actions.delivery(revision, item)}
+                    >
+                      {artifact.title}
+                      <ChevronRight />
+                    </button>
+                  ) : (
+                    <span className="delivery-title">{artifact.title}</span>
+                  )}
                   <FileLink item={artifact} actions={actions} at={record.at} />
                 </li>
               ))}
@@ -145,29 +156,23 @@ export function AcceptedWork({
           )}
         </>
       )}
-      {overview && hasOutcome ? (
-        <button
-          type="button"
-          className="ticket-link"
-          onClick={() => actions.delivery(record.revision)}
-        >
-          {t("View delivery")}
-          <ChevronRight />
-        </button>
-      ) : (
+      {!!evidence.length && (
         <div className="acceptance-evidence">
           <h3>{t("Evidence")}</h3>
-          {evidence.map((workerId) => (
-            <button
-              className="ticket-link"
-              key={workerId}
-              type="button"
-              onClick={() => actions.report(workerId)}
-            >
-              {workerId}
-              <ChevronRight />
-            </button>
-          ))}
+          {evidence.map((workerId) => {
+            const worker = ticket.workers.find(({ id }) => id === workerId);
+            return (
+              <button
+                className="ticket-link"
+                key={workerId}
+                type="button"
+                onClick={() => actions.report(workerId)}
+              >
+                {worker ? workerDisplayName(worker) : workerId}
+                <ChevronRight />
+              </button>
+            );
+          })}
         </div>
       )}
     </article>
@@ -195,17 +200,19 @@ export function AcceptanceHistory({
     attempt + (before ? 0 : (ticket.acceptance?.revision ?? 0)),
   );
   const next = data?.more ? data.acceptances.at(-1)?.revision : undefined;
-  if (!error && !data?.acceptances.length && !before)
-    return <p className="ticket-result-loading">{t(data ? "No acceptances yet." : "Loading…")}</p>;
+  const earlier = data?.acceptances.filter(
+    ({ revision }) => revision !== ticket.acceptance?.revision,
+  );
+  if (!error && !earlier?.length && before === undefined) return null;
   return (
-    <section className="acceptance-history" aria-label={t("Acceptance history")}>
+    <TicketFold id={`history:${ticket.id}`} title={t("Acceptance history")}>
       <ErrorLine message={error} />
       {error && (
         <button type="button" className="button" onClick={() => setAttempt((n) => n + 1)}>
           {t("Retry")}
         </button>
       )}
-      {data?.acceptances.map((record) => (
+      {earlier?.map((record) => (
         <button
           type="button"
           className="ticket-worker-link"
@@ -237,6 +244,6 @@ export function AcceptanceHistory({
           {t("Earlier acceptances")}
         </button>
       )}
-    </section>
+    </TicketFold>
   );
 }

@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
+import { useViewState } from "./navigation.ts";
 import { useNow, useProjectSignal } from "./project-events.tsx";
 import {
   applyTimelineEarlierPage,
@@ -24,6 +25,7 @@ import {
 import { TicketResultHistory, TicketResultLink } from "./ticket-results.tsx";
 import { ticketResultWorker } from "./ticket-results-core.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
+import { workerDisplayName } from "./worker-targets.ts";
 
 const PAGE_SIZE = 100;
 const RELATIVE_TIME_TICK_MS = 30_000;
@@ -40,31 +42,31 @@ function itemAt(item: TimelineItem): number {
 
 function TimelineGroup({
   group,
+  title,
+  viewKey,
   initiallyOpen,
   open,
   now,
 }: {
   group: TimelineRun;
+  title: string;
+  viewKey: string;
   initiallyOpen: boolean;
   now: number;
   open: (target: TimelineTarget) => void;
 }) {
   const { t, locale } = useI18n();
-  const [isOpen, setOpen] = useState(initiallyOpen);
+  const [isOpen, setOpen] = useViewState(viewKey, initiallyOpen);
   return (
-    <section
-      className="timeline-run"
-      data-failed={group.failed || undefined}
-      aria-label={group.workerId ?? t("Ticket")}
-    >
+    <section className="timeline-run" data-failed={group.failed || undefined} aria-label={title}>
       <button
         type="button"
         className="ticket-disclosure timeline-run-head"
         aria-expanded={isOpen}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => setOpen(!isOpen)}
       >
         <ChevronRight />
-        <span>{group.workerId ?? t("Ticket")}</span>
+        <span className="truncate">{title}</span>
         <span className="timeline-time">
           {relativeTime(group.at, Math.max(now, group.at), locale)}
         </span>
@@ -224,9 +226,14 @@ export function TicketTimeline({
       });
   };
 
+  const groupTitle = ({ workerId }: TimelineRun) => {
+    const worker = ticket.workers.find(({ id }) => id === workerId);
+    return worker ? workerDisplayName(worker) : (workerId ?? t("Ticket"));
+  };
+
   if (!loaded && !error) return null;
   return (
-    <div className="ticket-timeline scroll">
+    <div className="ticket-timeline">
       <ErrorLine message={error} />
       {error && (
         <button
@@ -245,6 +252,8 @@ export function TicketTimeline({
         <TimelineGroup
           key={group.workerId ?? 0}
           group={group}
+          title={groupTitle(group)}
+          viewKey={`timeline:${ticketId}:${group.workerId ?? "ticket"}`}
           initiallyOpen={index === 0}
           now={now}
           open={open}

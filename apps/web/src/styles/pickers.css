@@ -75,7 +75,6 @@
   .picker-hover-bridge { @apply absolute w-2 bg-transparent; }
   .worker-profile-pill {
     @apply max-w-[9rem] truncate rounded-full px-2 py-0.5 text-xs text-muted;
-    corner-shape: round;
     background: var(--ev-hover);
   }
 }

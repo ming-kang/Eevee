@@ -15,7 +15,13 @@ import {
   type Visit,
 } from "./navigation-core.ts";
 
-export type { InspectorTab, Place } from "./navigation-core.ts";
+export {
+  type InspectorTab,
+  type MobileView,
+  mobileView,
+  type Place,
+  showsDocuments,
+} from "./navigation-core.ts";
 
 type FocusSpot = { readonly index: number; readonly label: string };
 

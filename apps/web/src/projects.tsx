@@ -6,9 +6,13 @@ import {
 } from "@eevee/protocol";
 import { FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import { api, deleteProject, useAction } from "./api.ts";
+import { api, deleteProject } from "./api.ts";
 import { characters } from "./characters.ts";
-import { DirectoryBrowser } from "./directory-browser.tsx";
+import { DirectoryBrowser, unreachableDirectories } from "./directory-browser.tsx";
+import { resolveProjectTitle } from "./directory-browser-core.ts";
+import { EnvEditor } from "./env-editor.tsx";
+import { checkFields } from "./form-errors.ts";
+import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import { type EnvRow, envRowsFromRecord, projectEnvFromRows } from "./project-env.ts";
 import { Dialog, ErrorLine } from "./ui.tsx";
@@ -27,7 +31,7 @@ export function ProjectEditor({
   deleted: (id: ProjectId) => void;
 }) {
   const { t } = useI18n();
-  const [title, setTitle] = useState(project?.title ?? "");
+  const [typedTitle, setTypedTitle] = useState(project?.title);
   const [sharedInstructions, setSharedInstructions] = useState(project?.sharedInstructions ?? "");
   const [selected, setSelected] = useState(icon ?? "eevee");
   const [picking, setPicking] = useState(false);
@@ -43,16 +47,13 @@ export function ProjectEditor({
   );
   const [loadedEnv, setLoadedEnv] = useState<ProjectEnv>({});
   const [envRows, setEnvRows] = useState<EnvRow[]>([]);
-  const [nextEnvId, setNextEnvId] = useState(0);
   useEffect(() => {
     if (!projectId) return;
     const controller = new AbortController();
     api.getProject(projectId, controller.signal).then(
       ({ project: detail }) => {
-        const rows = envRowsFromRecord(detail.env);
         setLoadedEnv(detail.env ?? {});
-        setEnvRows(rows);
-        setNextEnvId(rows.length);
+        setEnvRows(envRowsFromRecord(detail.env));
         setEnvLoad("ready");
       },
       () => {
@@ -61,16 +62,17 @@ export function ProjectEditor({
     );
     return () => controller.abort();
   }, [projectId]);
-  const action = useAction();
+  const form = useFormAction();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [browsing, setBrowsing] = useState<{ id: number; value: string }>();
-  const setPath = (id: number, value: string) =>
+  const setPath = (id: number, value: string) => {
     setPaths((current) => current.map((item) => (item.id === id ? { id, value } : item)));
+    form.clear(`workspace-${id}`);
+    if (!project) form.clear("title");
+  };
   const workspaces = [...new Set(paths.map(({ value }) => value.trim()).filter(Boolean))];
-  const setEnvRow = (id: number, patch: Partial<EnvRow>) =>
-    setEnvRows((current) => current.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  const defaultTitle = project ? "" : resolveProjectTitle(undefined, workspaces[0] ?? "");
   const envResult = projectEnvFromRows(envRows);
-  const envIssue = "issue" in envResult ? envResult.issue : undefined;
   const env = envLoad === "ready" && "env" in envResult ? envResult.env : undefined;
   const hasEnv = env !== undefined && Object.keys(env).length > 0;
   return (
@@ -81,32 +83,106 @@ export function ProjectEditor({
         onClose={close}
       >
         <form
+          {...form.props}
           className="project-form"
-          noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            if (confirmDelete || action.busy) return;
-            void action.run(async () => {
-              if (!title.trim()) throw new Error(t("Project title is required."));
-              const fields = { title: title.trim(), workspaces };
-              const result = project
-                ? await api.updateProject(project.id, {
-                    ...fields,
-                    sharedInstructions: sharedInstructions || null,
-                    ...(env === undefined || deepEqualJson(env, loadedEnv)
-                      ? {}
-                      : { env: hasEnv ? env : null }),
-                  })
-                : await api.createProject({
-                    ...fields,
-                    sharedInstructions,
-                    ...(hasEnv ? { env } : {}),
-                  });
-              saved(result.project, selected);
+            if (confirmDelete || form.busy) return;
+            void form.run(async () => {
+              const title = typedTitle?.trim() || defaultTitle;
+              checkFields({
+                [`workspace-${paths[0]?.id}`]: workspaces.length
+                  ? undefined
+                  : t("Choose a directory."),
+                title:
+                  title || (!project && !workspaces.length)
+                    ? undefined
+                    : t("Project title is required."),
+                env:
+                  "issue" in envResult
+                    ? t(envResult.issue.message, envResult.issue.params)
+                    : undefined,
+              });
+              const fields = { title, workspaces };
+              try {
+                const result = project
+                  ? await api.updateProject(project.id, {
+                      ...fields,
+                      sharedInstructions: sharedInstructions || null,
+                      ...(env === undefined || deepEqualJson(env, loadedEnv)
+                        ? {}
+                        : { env: hasEnv ? env : null }),
+                    })
+                  : await api.createProject({
+                      ...fields,
+                      sharedInstructions,
+                      ...(hasEnv ? { env } : {}),
+                    });
+                saved(result.project, selected);
+              } catch (error) {
+                const unreachable = await unreachableDirectories(error, workspaces);
+                checkFields(
+                  Object.fromEntries(
+                    paths
+                      .filter(({ value }) => unreachable.has(value.trim()))
+                      .map(({ id }) => [`workspace-${id}`, t("Can't find this directory.")]),
+                  ),
+                );
+                throw error;
+              }
             });
           }}
         >
           <div className="stack project-form-body">
+            <fieldset className="stack">
+              <legend>{t("Workspace directories")}</legend>
+              {paths.map(({ id, value }, index) => (
+                <div key={id} className="grid gap-1">
+                  <div className="flex items-center gap-2">
+                    <input
+                      name={`workspace-${id}`}
+                      {...form.field(`workspace-${id}`)}
+                      aria-label={t("Directory {count}", { count: index + 1 })}
+                      value={value}
+                      onChange={(event) => setPath(id, event.target.value)}
+                      placeholder={t("Absolute path")}
+                    />
+                    <button
+                      type="button"
+                      className="icon"
+                      aria-label={t("Browse for directory {count}", { count: index + 1 })}
+                      onClick={() => setBrowsing({ id, value })}
+                    >
+                      <FolderOpen />
+                    </button>
+                    {paths.length > 1 && (
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label={t("Remove directory {count}", { count: index + 1 })}
+                        onClick={() => setPaths(paths.filter((item) => item.id !== id))}
+                      >
+                        <Trash2 />
+                      </button>
+                    )}
+                  </div>
+                  <FieldError
+                    id={form.errorId(`workspace-${id}`)}
+                    message={form.issues[`workspace-${id}`]}
+                  />
+                </div>
+              ))}
+              <button
+                type="button"
+                className="button self-start"
+                onClick={() => {
+                  setPaths([...paths, { id: nextId, value: "" }]);
+                  setNextId(nextId + 1);
+                }}
+              >
+                <Plus /> {t("Add directory")}
+              </button>
+            </fieldset>
             <div className="field">
               <label htmlFor={nameId}>{t("Project name")}</label>
               <div className="project-name-row">
@@ -122,12 +198,14 @@ export function ProjectEditor({
                 <input
                   id={nameId}
                   name="projectTitle"
-                  data-autofocus={!project || undefined}
-                  value={title}
-                  onChange={(event) => setTitle(event.target.value)}
+                  {...form.field("title")}
+                  value={typedTitle ?? defaultTitle}
+                  placeholder={defaultTitle}
+                  onChange={(event) => setTypedTitle(event.target.value)}
                   required
                 />
               </div>
+              <FieldError id={form.errorId("title")} message={form.issues.title} />
               {picking && (
                 <fieldset className="project-characters" aria-label={t("Character")}>
                   {characters.map((item) => (
@@ -150,48 +228,6 @@ export function ProjectEditor({
               )}
             </div>
             <fieldset className="stack">
-              <legend>{t("Workspace directories")}</legend>
-              {paths.map(({ id, value }, index) => (
-                <div key={id} className="flex items-center gap-2">
-                  <input
-                    name={`workspace-${id}`}
-                    aria-label={t("Directory {count}", { count: index + 1 })}
-                    value={value}
-                    onChange={(event) => setPath(id, event.target.value)}
-                    placeholder={t("Absolute path")}
-                  />
-                  <button
-                    type="button"
-                    className="icon"
-                    aria-label={t("Browse for directory {count}", { count: index + 1 })}
-                    onClick={() => setBrowsing({ id, value })}
-                  >
-                    <FolderOpen />
-                  </button>
-                  {paths.length > 1 && (
-                    <button
-                      type="button"
-                      className="icon"
-                      aria-label={t("Remove directory {count}", { count: index + 1 })}
-                      onClick={() => setPaths(paths.filter((item) => item.id !== id))}
-                    >
-                      <Trash2 />
-                    </button>
-                  )}
-                </div>
-              ))}
-              <button
-                type="button"
-                className="button self-start"
-                onClick={() => {
-                  setPaths([...paths, { id: nextId, value: "" }]);
-                  setNextId(nextId + 1);
-                }}
-              >
-                <Plus /> {t("Add directory")}
-              </button>
-            </fieldset>
-            <fieldset className="stack">
               <legend>{t("Environment variables")}</legend>
               {envLoad === "loading" && (
                 <p className="text-sm text-muted" role="status">
@@ -203,58 +239,7 @@ export function ProjectEditor({
                   message={t("Couldn't load environment variables. Saving keeps them unchanged.")}
                 />
               )}
-              {envLoad === "ready" && (
-                <>
-                  {envRows.map(({ id, name, value }, index) => (
-                    <div key={id} className="flex items-center gap-2">
-                      <input
-                        name={`env-name-${id}`}
-                        aria-label={t("Variable name {count}", { count: index + 1 })}
-                        aria-invalid={envIssue?.rowId === id || undefined}
-                        className="font-mono"
-                        value={name}
-                        onChange={(event) => setEnvRow(id, { name: event.target.value })}
-                        placeholder={t("Name")}
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                      <input
-                        name={`env-value-${id}`}
-                        aria-label={t("Variable value {count}", { count: index + 1 })}
-                        className="font-mono"
-                        value={value}
-                        onChange={(event) => setEnvRow(id, { value: event.target.value })}
-                        placeholder={t("Value")}
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                      <button
-                        type="button"
-                        className="icon"
-                        aria-label={
-                          name.trim()
-                            ? t("Remove environment variable {name}", { name: name.trim() })
-                            : t("Remove variable {count}", { count: index + 1 })
-                        }
-                        onClick={() => setEnvRows(envRows.filter((row) => row.id !== id))}
-                      >
-                        <Trash2 />
-                      </button>
-                    </div>
-                  ))}
-                  <ErrorLine message={envIssue && t(envIssue.message, envIssue.params)} />
-                  <button
-                    type="button"
-                    className="button self-start"
-                    onClick={() => {
-                      setEnvRows([...envRows, { id: nextEnvId, name: "", value: "" }]);
-                      setNextEnvId(nextEnvId + 1);
-                    }}
-                  >
-                    <Plus /> {t("Add variable")}
-                  </button>
-                </>
-              )}
+              {envLoad === "ready" && <EnvEditor rows={envRows} change={setEnvRows} />}
             </fieldset>
             <label>
               {t("Shared project instructions")}
@@ -265,7 +250,7 @@ export function ProjectEditor({
                 onChange={(event) => setSharedInstructions(event.target.value)}
               />
             </label>
-            <ErrorLine message={action.error} />
+            <ErrorLine message={form.error} />
           </div>
           <footer className="project-form-footer">
             {project && (
@@ -273,13 +258,13 @@ export function ProjectEditor({
                 <button
                   type="button"
                   className="button text-[var(--ev-danger)]"
-                  disabled={action.busy}
+                  disabled={form.busy}
                   onClick={() => {
                     if (!confirmDelete) {
                       setConfirmDelete(true);
                       return;
                     }
-                    void action.run(async () => {
+                    void form.run(async () => {
                       await deleteProject(project.id);
                       deleted(project.id);
                     });
@@ -291,7 +276,7 @@ export function ProjectEditor({
                   <button
                     type="button"
                     className="button"
-                    disabled={action.busy}
+                    disabled={form.busy}
                     onClick={() => setConfirmDelete(false)}
                   >
                     {t("Cancel")}
@@ -299,13 +284,7 @@ export function ProjectEditor({
                 )}
               </>
             )}
-            <button
-              type="submit"
-              className="primary ml-auto"
-              disabled={
-                action.busy || confirmDelete || !workspaces.length || envIssue !== undefined
-              }
-            >
+            <button type="submit" className="primary ml-auto" disabled={form.busy || confirmDelete}>
               {t(project ? "Save project" : "Create project")}
             </button>
           </footer>

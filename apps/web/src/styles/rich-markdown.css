@@ -35,7 +35,8 @@
     color: var(--ev-warning-fg);
   }
   .eevee-card-icon[data-kind="delivery"],
-  .eevee-card-icon[data-kind="report"] {
+  .eevee-card-icon[data-kind="report"],
+  .eevee-card[data-status="question"] .eevee-card-icon {
     background: var(--ev-accent-soft);
     color: var(--ev-accent);
   }

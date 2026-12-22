@@ -1,56 +1,55 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { TicketId, type TicketSummary } from "@eevee/protocol";
 import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
 import { createEscapeStack } from "./escape-stack.ts";
+import { ticketCommands } from "./global-commands-core.ts";
 import {
   clampWidth,
-  computeNavMinWidth,
   parseStoredCollapsed,
   parseStoredWidth,
   resolveEffectivePanelWidths,
 } from "./layout.ts";
 
-test("navigation minimum includes header chrome, rounds up, and respects viewport caps", () => {
-  assert.equal(computeNavMinWidth(0, 1440), 212);
-  assert.equal(computeNavMinWidth(197.2, 1440), 326);
-  assert.equal(computeNavMinWidth(1000, 1440), 400);
-  assert.equal(computeNavMinWidth(1000, 881), 299);
-  assert.equal(computeNavMinWidth(1000, 450), 212);
-});
-
 const base = {
   viewportWidth: 1440,
-  titleWidth: 190,
-  navWidth: 252,
+  navWidth: 240,
   inspectorWidth: 380,
   navCollapsed: false,
   inspectorCollapsed: false,
 };
 
-test("effective widths preserve measured defaults, trim inspector first, and honor collapsed panes", () => {
+test("effective widths keep preferences, trim inspector first, and honor collapsed panes", () => {
   const { nav, inspector } = resolveEffectivePanelWidths(base);
-  assert.equal(nav, 318);
+  assert.equal(nav, 240);
   assert.equal(inspector, 380);
-  const prefs = { ...base, viewportWidth: 1201, navWidth: 400, inspectorWidth: 640 };
+  const prefs = { ...base, viewportWidth: 1201, navWidth: 400, inspectorWidth: 900 };
   const trimmed = resolveEffectivePanelWidths(prefs);
-  assert.equal(trimmed.nav, 400);
-  assert.equal(trimmed.inspector, 361);
-  assert.equal(trimmed.inspectorMax, 361);
-  assert.equal(resolveEffectivePanelWidths({ ...prefs, viewportWidth: 1600 }).inspector, 640);
+  assert.equal(trimmed.nav, 360);
+  assert.equal(trimmed.inspector, 401);
+  assert.equal(trimmed.inspectorMax, 401);
+  assert.equal(resolveEffectivePanelWidths({ ...prefs, viewportWidth: 1920 }).inspector, 800);
+  const collapsed = resolveEffectivePanelWidths({
+    ...prefs,
+    navCollapsed: true,
+    inspectorCollapsed: true,
+  });
+  assert.equal(collapsed.nav, 0);
+  assert.equal(collapsed.inspector, 0);
 });
 
 test("overlay/mobile panes claim no docked width; widths clamp and malformed prefs use defaults", () => {
   const mobile = resolveEffectivePanelWidths({ ...base, viewportWidth: 880 });
   assert.equal(mobile.nav, 0);
   assert.equal(mobile.inspector, 0);
-  assert.equal(clampWidth(152, 212, 400), 212);
-  assert.equal(clampWidth(271.7, 212, 400), 272);
-  assert.equal(clampWidth(812, 212, 400), 400);
+  assert.equal(clampWidth(152, 200, 360), 200);
+  assert.equal(clampWidth(271.7, 200, 360), 272);
+  assert.equal(clampWidth(812, 200, 360), 360);
   for (const value of [null, "", "  ", "bad", "Infinity", "-42", "0"])
-    assert.equal(parseStoredWidth(value, 380, 300, 640), 380);
-  assert.equal(parseStoredWidth("280", 380, 300, 640), 300);
-  assert.equal(parseStoredWidth("900", 380, 300, 640), 640);
-  assert.equal(parseStoredWidth("406.5", 380, 300, 640), 407);
+    assert.equal(parseStoredWidth(value, 380, 300, 800), 380);
+  assert.equal(parseStoredWidth("280", 380, 300, 800), 300);
+  assert.equal(parseStoredWidth("900", 380, 300, 800), 800);
+  assert.equal(parseStoredWidth("406.5", 380, 300, 800), 407);
   assert.equal(parseStoredCollapsed("1"), true);
   for (const value of [null, "", "0", "true"]) assert.equal(parseStoredCollapsed(value), false);
 });
@@ -77,6 +76,42 @@ test("command palette preserves order on blank, groups once, and matches fuzzy/g
   assert.deepEqual(filterCommands(commands, "nav dcmnts"), [commands[1]]);
   assert.deepEqual(filterCommands(commands, "tnemucod"), []);
   assert.deepEqual(filterCommands(commands, "board"), [commands[2]]);
+});
+
+const ticket = (id: number, title: string, updatedAt: number, status = "draft") =>
+  ({ id: TicketId.from(id), title, updatedAt, status }) as TicketSummary;
+
+test("the palette lists recent open tickets and finds the rest by title or exact number", () => {
+  const opened: string[] = [];
+  const tickets = [
+    ticket(1, "Export CSV", 90, "done"),
+    ...Array.from({ length: 12 }, (_, i) => ticket(i + 2, `Chore ${i + 2}`, i)),
+  ];
+  const items = ticketCommands(
+    (key) => key,
+    tickets,
+    () => null,
+    (id) => opened.push(id),
+  );
+  assert.deepEqual(
+    filterCommands(items, "").map((item) => item.detail),
+    ["t-13", "t-12", "t-11", "t-10", "t-9"],
+  );
+  assert.equal(filterCommands(items, "T-1")[0]?.label, "Export CSV");
+  filterCommands(items, "csv")[0]?.run();
+  assert.deepEqual(opened, ["t-1"]);
+});
+
+test("a better match moves its group ahead of loosely matching commands", () => {
+  const items = [
+    { group: "Navigate", label: "Compact board" },
+    { group: "Tickets", label: "Board export", detail: "t-3" },
+    { group: "Navigate", label: "Open documents" },
+  ];
+  assert.deepEqual(
+    filterCommands(items, "board").map((item) => item.label),
+    ["Board export", "Compact board"],
+  );
 });
 
 const quickOpenItems: QuickOpenCandidate[] = [

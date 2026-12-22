@@ -2,6 +2,8 @@ type SearchableCommand = {
   label: string;
   group: string;
   keywords?: string;
+  detail?: string;
+  searchOnly?: boolean;
 };
 
 export type QuickOpenCandidate = {
@@ -17,15 +19,6 @@ function fuzzyWord(haystack: string, word: string) {
     position = index + char.length;
   }
   return true;
-}
-
-export function filterCommands<T extends SearchableCommand>(items: readonly T[], query: string) {
-  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const matches = items.filter(({ label, group, keywords }) => {
-    const fields = [label.toLowerCase(), group.toLowerCase(), keywords?.toLowerCase() ?? ""];
-    return words.every((word) => fields.some((field) => fuzzyWord(field, word)));
-  });
-  return [...Map.groupBy(matches, (item) => item.group).values()].flat();
 }
 
 function isSegmentPrefix(haystack: string, word: string): boolean {
@@ -47,6 +40,30 @@ function tokenRank(name: string, path: string, word: string): number | undefined
   if (fuzzyWord(name, word)) return 6;
   if (path && fuzzyWord(path, word)) return 7;
   return undefined;
+}
+
+function commandRank({ label, group, keywords, detail }: SearchableCommand, word: string) {
+  if (detail?.toLowerCase() === word) return 0;
+  const aliases = `${detail ?? ""} ${keywords ?? ""}`.toLowerCase();
+  return (
+    tokenRank(label.toLowerCase(), aliases, word) ??
+    (fuzzyWord(group.toLowerCase(), word) ? 8 : undefined)
+  );
+}
+
+export function filterCommands<T extends SearchableCommand>(items: readonly T[], query: string) {
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const matches: Array<{ item: T; score: number }> = [];
+  for (const item of items) {
+    if (!words.length && item.searchOnly) continue;
+    let score = 0;
+    for (const word of words) score += commandRank(item, word) ?? Number.POSITIVE_INFINITY;
+    if (Number.isFinite(score)) matches.push({ item, score });
+  }
+  matches.sort((a, b) => a.score - b.score);
+  return [...Map.groupBy(matches, ({ item }) => item.group).values()]
+    .flat()
+    .map(({ item }) => item);
 }
 
 export function filterQuickOpen<T extends QuickOpenCandidate>(

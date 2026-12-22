@@ -16,7 +16,7 @@ Eevee 是一个面向长期工作的 Personal Agent：
 | 项目 | `Project` | 独立工作单元，可绑定多个本地目录 |
 | 协作者 | `Router` | 项目对话入口，负责沟通与协作 |
 | 历史 | `History` | 对话与执行过程的原始记录 |
-| 任务单 | `Ticket` | 可以独立验收的工作目标 |
+| 工单 | `Ticket` | 可以独立验收的工作目标 |
 | 委派 | `Assignment` | 某个 Worker 在 Ticket 中承担的具体职责 |
 | 执行者 | `Worker` | 负责一次委派的执行会话 |
 | 报告 | `Report` | Worker 就本次委派交付的最终回复 |

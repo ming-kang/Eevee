@@ -1,3 +1,4 @@
+import { isClosedTicket, type TicketSummary } from "@eevee/protocol";
 import type { ReactNode } from "react";
 import type { Translate } from "./i18n-core.ts";
 import type { SettingsSection } from "./settings.tsx";
@@ -9,6 +10,8 @@ export type Command = {
   keywords?: string;
   icon?: ReactNode;
   keys?: string;
+  detail?: string;
+  searchOnly?: boolean;
   run: () => void;
 };
 
@@ -21,6 +24,29 @@ export function shortcutLabel(keys: string, mac = apple) {
 
 export function shortcutHint(label: string, keys: string) {
   return `${label} · ${shortcutLabel(keys)}`;
+}
+
+const LISTED_TICKETS = 5;
+
+export function ticketCommands(
+  t: Translate,
+  tickets: readonly TicketSummary[],
+  icon: (ticket: TicketSummary) => ReactNode,
+  open: (id: TicketSummary["id"]) => void,
+): Command[] {
+  return [...tickets]
+    .sort(
+      (a, b) => Number(isClosedTicket(a)) - Number(isClosedTicket(b)) || b.updatedAt - a.updatedAt,
+    )
+    .map((ticket, index) => ({
+      id: `ticket:${ticket.id}`,
+      group: t("Tickets"),
+      label: ticket.title,
+      detail: ticket.id,
+      icon: icon(ticket),
+      searchOnly: index >= LISTED_TICKETS,
+      run: () => open(ticket.id),
+    }));
 }
 
 export function compactConversationCommand(t: Translate, run: () => void): Command {

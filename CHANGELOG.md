@@ -24,7 +24,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Router messages render workspace files, line ranges, Git diffs, workspace images, Tickets, deliveries, reports and preview links as native cards and inline chips. Historical file and image links stay tied to the workspace they resolved to at reply time across workspace reordering or removal.
 - Quote passages from documents, diffs, Tickets, reports and conversation history. Add feedback without leaving the page, then edit and send the annotations together from the project’s Router draft.
 - Answer questions where the Router asked them. Choose an option, write your own answer or come back later. Pending questions link back to the same place, with your choices and current step saved. Withdrawn questions are not recorded as decisions.
-- The Board groups ongoing, recent and earlier work with search and each Ticket’s related conversations. See which Workers are queued, executing or waiting for the Router, inspect individual runs, and stop a Worker, an entire Ticket or a background service.
+- The Board opens by default and puts what needs you first: pending questions, then failed and blocked Tickets, followed by work in progress, not started, recently finished and earlier. Manual order applies within a group, and new Tickets no longer sink to the bottom. Search it, open a Ticket’s related conversations, see which Workers are queued, executing or waiting for the Router, inspect individual runs, and stop a Worker, an entire Ticket or a background service.
 - Each Worker takes one assignment. Several Workers can contribute to the same Ticket. The Router reviews each report separately and accepts the whole Ticket against approved evidence. Reopening requires new evidence before the next acceptance.
 - Open a file, finding or link from a delivery and follow its evidence to the original report and execution record. Old links still open the same acceptance after a Ticket is reopened. Delivered files must exist when the Router accepts the Ticket and stay tied to the workspace that held them. Workspace files show their current contents, not a snapshot.
 - Back returns to where you were reading, including the page of acceptance or report history, scroll position and focus. If you open something else while a source is still loading, your latest choice wins.
@@ -49,10 +49,18 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Custom Router instructions, from the project or Settings, now add to Eevee's built-in Router guidance instead of replacing it. Remove any copied default guidance from your instructions.
 - The Router can inspect a Worker's recent turns, tool calls and errors without interrupting it, and checks why a Worker failed before replacing it. If the replacement misses the same way, the Router stops retrying and tells you.
 
-- Failed and blocked Tickets show which Worker had the problem, why, and what to check. **Continue this work** is now available for failed, blocked and stopped Tickets too.
+- Failed and blocked Tickets show which Worker had the problem, why, and what to check, next to **Continue this work** and the relevant provider or model settings. **Continue this work** is now available for stopped Tickets too.
 - Questions show what each option means before you choose, and link to their Ticket.
 - If projects fail to load, retry from the welcome screen instead of reloading the page.
-- The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, the command palette lists only projects you can switch to, and history previews no longer show Markdown syntax.
+- First-time setup walks you through connecting a model, choosing a directory and starting, and resumes where you left off. New projects take their name from the directory.
+- The sidebar lists every project with its running Tickets and pending questions. On phones, a bottom bar switches between the conversation, Board, documents and projects.
+- A Ticket opens on one page with Overview, Workers and reports, and Timeline tabs. Expand it to read a Worker beside it.
+- Router replies prompted by a Worker name the Ticket they came from.
+- The command palette finds Tickets by title or ID.
+- Documents use one toolbar for every file type and can expand over the conversation. Files that cannot be shown explain why and what to do next.
+- Unsaved document edits survive switching projects, and Eevee asks before discarding them.
+- Forms show each error beside its field. If no model is ready, the composer says so before you type.
+- The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed
 - **Breaking:** Removed Today and its tools and API.
@@ -80,6 +88,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Code Mode file changes now appear in Worker reports and handoffs. The Router also remembers messages dispatched through Code Mode.
 - Embedded workspace images and previews now resolve to the same file across multiple workspaces without prefix guessing or flashing back to loading when a reply finishes streaming.
 - File line links now scroll to and highlight exact physical lines in Markdown, CSV/TSV and Git diffs; explicit links switch cleanly between source and Diff without discarding unsaved edits, resetting background Diff tabs or firing duplicate aborted requests.
+- Small text meets a 4.5:1 contrast ratio on the page and panels in every theme, and radio buttons, switches and status dots are now true circles.
+- The remaining English labels in tool activity and document previews are now translated.
 - Ticket related conversations now index long project histories beyond 2,000 entries, ignore links inside code blocks, and refresh live on new Router turns without interrupting earlier pages.
 
 ## [0.0.4] - 2026-12-13

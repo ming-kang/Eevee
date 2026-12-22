@@ -13,7 +13,7 @@ import { configuredProviders } from "../provider-form.ts";
 import { refreshReadiness } from "../readiness.tsx";
 import { showToast } from "../toast.tsx";
 import { Empty, ErrorLine } from "../ui.tsx";
-import { AddProvider } from "./add-provider.tsx";
+import { AddProvider, AddProviderDialog } from "./add-provider.tsx";
 import { ProviderAuth } from "./auth.tsx";
 import { ProviderConfig } from "./config.tsx";
 import { ProviderModels } from "./models.tsx";
@@ -22,7 +22,7 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
   const { t } = useI18n();
   const [selection, setSelection] = useState(initialProvider);
   const [created, setCreated] = useState<ProviderDetail>();
-  const [added, setAdded] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
   const [latest, setLatest] = useState<ListProvidersResponse>();
   const initial = useQuery(api.listProviders);
@@ -32,10 +32,28 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
   const items = configuredProviders(providers, search, initialProvider);
   const id = selection ?? items[0]?.id;
   const reloadList = async () => setLatest(await api.listProviders());
+  const taken = new Set(providers.map(({ id }) => id));
+  function added(provider: ProviderDetail) {
+    invalidateModelCatalog();
+    refreshReadiness();
+    showToast("Provider saved");
+    setCreated(provider);
+    setSelection(provider.id);
+    setSearch("");
+    setAdding(false);
+    void reloadList().catch(() => {});
+  }
+  if (data && !data.diagnostics?.length && !id && !search.trim())
+    return (
+      <div className="provider-first scroll">
+        <p className="text-sm text-muted">{t("Connect a provider so Eevee can use its models.")}</p>
+        <AddProvider catalog={catalog.data} taken={taken} added={added} error={catalog.error} />
+      </div>
+    );
   return (
     <div className="settings-split">
       <aside className="settings-split-list" aria-label={t("Providers")}>
-        <button type="button" className="button" onClick={() => setAdded(true)}>
+        <button type="button" className="button" onClick={() => setAdding(true)}>
           <Plus /> {t("Add provider")}
         </button>
         <div className="settings-search">
@@ -128,21 +146,12 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
           />
         )}
       </div>
-      {added && (
-        <AddProvider
+      {adding && (
+        <AddProviderDialog
           catalog={catalog.data}
-          taken={new Set(providers.map(({ id }) => id))}
-          close={() => setAdded(false)}
-          added={(provider) => {
-            invalidateModelCatalog();
-            refreshReadiness();
-            showToast("Provider saved");
-            setCreated(provider);
-            setSelection(provider.id);
-            setSearch("");
-            setAdded(false);
-            void reloadList().catch(() => {});
-          }}
+          taken={taken}
+          close={() => setAdding(false)}
+          added={added}
         />
       )}
     </div>

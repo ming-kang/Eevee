@@ -16,6 +16,7 @@ import {
   Clock,
   FolderSearch,
   ListChecks,
+  ListTree,
   Map as MapIcon,
   MessageSquareText,
   Pencil,
@@ -282,6 +283,7 @@ export const Router = memo(function Router({
   activity,
   readiness,
   openModels,
+  openTree,
   connectionError,
   start,
   end,
@@ -306,6 +308,7 @@ export const Router = memo(function Router({
   activity?: ReactNode;
   readiness?: ReadinessNotice;
   openModels: ComposerContext["openModels"];
+  openTree?: () => void;
   connectionError?: string;
   start?: ReactNode;
   end?: ReactNode;
@@ -470,6 +473,19 @@ export const Router = memo(function Router({
           >
             <Search />
           </button>
+          {openTree && (
+            <button
+              type="button"
+              className="icon"
+              aria-haspopup="dialog"
+              aria-keyshortcuts="Alt+3"
+              aria-label={t("Open history tree")}
+              title={shortcutHint(t("Open history tree"), "Alt+3")}
+              onClick={openTree}
+            >
+              <ListTree />
+            </button>
+          )}
           {end}
         </div>
       </header>
@@ -495,6 +511,7 @@ export const Router = memo(function Router({
             onOpenTask={openRouterTask}
             empty={emptySurface}
             readEntries={readEntries}
+            openSettings={openModels}
           />
         </PanelBoundary>
       </QuestionVisibility>

@@ -34,7 +34,7 @@ const parseNav = (value: string | null) => parseStoredWidth(value, NAV_DEFAULT, 
 const parseInspector = (value: string | null) =>
   parseStoredWidth(value, INSPECTOR_DEFAULT, INSPECTOR_MIN, INSPECTOR_MAX);
 
-export function useWorkbenchLayout(titleWidth: number) {
+export function useWorkbenchLayout() {
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [navWidth, setNavWidth] = usePreference("eevee:nav-width", parseNav, widthString);
   const [inspectorWidth, setInspectorWidth] = usePreference(
@@ -60,7 +60,6 @@ export function useWorkbenchLayout(titleWidth: number) {
   const inspectorClosed = !mobile && (drawer ? !drawerOpen : inspectorCollapsed);
   const widths = resolveEffectivePanelWidths({
     viewportWidth,
-    titleWidth,
     navWidth: drag?.side === "left" ? drag.width : navWidth,
     inspectorWidth: drag?.side === "right" ? drag.width : inspectorWidth,
     navCollapsed,
@@ -114,7 +113,7 @@ export function useWorkbenchLayout(titleWidth: number) {
     previewInspector,
     commitNav: (width: number, dragged: boolean) => {
       if (dragged && collapsesOnDrag("left", width)) setNavCollapsed(true);
-      else setNavWidth(clampWidth(width, widths.navMin, widths.navMax));
+      else setNavWidth(clampWidth(width, NAV_MIN, widths.navMax));
     },
     commitInspector: (width: number, dragged: boolean) => {
       if (dragged && collapsesOnDrag("right", width)) setInspectorCollapsed(true);

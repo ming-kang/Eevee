@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { failureLabels, formatRunError, retryCountdown } from "./run-feedback.ts";
+import { failureLabels, failureSection, formatRunError, retryCountdown } from "./run-feedback.ts";
 import { settledTps, TpsTracker } from "./tps.ts";
 import { useShineGate } from "./use-shine-gate.ts";
 
@@ -217,28 +217,40 @@ export const RunFeedback = memo(function RunFeedback({
   retryAt,
   attempt,
   retry,
+  openSettings,
 }: {
   reason?: string;
   detail?: string;
   retryAt?: number;
   attempt?: number;
   retry?: { run: () => void; busy: boolean };
+  openSettings?: (section: "providers" | "models") => void;
 }) {
   const { t } = useI18n();
   const [label, hint] = failureLabels(reason, detail);
+  const section = openSettings && failureSection(reason, detail);
   return (
     <aside className="run-feedback">
       <div>
         <strong>{t(label)}</strong>
         {retryAt !== undefined && <Countdown at={retryAt} attempt={attempt} />}
-        {retry && (
-          <button className="button" type="button" disabled={retry.busy} onClick={retry.run}>
-            {t("Retry")}
-          </button>
-        )}
       </div>
       {hint && <p>{t(hint)}</p>}
       {detail && <RunError detail={detail} standalone={false} />}
+      {(retry || section) && (
+        <div className="run-feedback-actions">
+          {retry && (
+            <button className="button" type="button" disabled={retry.busy} onClick={retry.run}>
+              {t("Retry")}
+            </button>
+          )}
+          {section && (
+            <button className="primary" type="button" onClick={() => openSettings(section)}>
+              {t(section === "providers" ? "Open provider settings" : "Open model settings")}
+            </button>
+          )}
+        </div>
+      )}
     </aside>
   );
 });

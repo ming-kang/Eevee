@@ -7,6 +7,7 @@ import {
   type UpsertProviderRequest,
   validateProviderBaseUrlCode,
 } from "@eevee/protocol";
+import { FieldErrors, type FieldIssues } from "./form-errors.ts";
 import { type Translate, translate } from "./i18n-core.ts";
 
 type ProviderFormSource = Pick<ProviderDetail, "kind" | "baseUrl" | "api" | "config">;
@@ -118,16 +119,17 @@ export function headerValues(
   );
   const entries = new Map<string, string>();
   const usedNames = new Set<string>();
-  for (const { name, value } of rows) {
+  for (const { id, name, value } of rows) {
+    const reject = (message: string) => new FieldErrors({ [`header-${id}`]: message });
     const key = name.trim();
     const trimmed = value.trim();
     if (!key && !trimmed) continue;
     if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key))
-      throw new Error(t("Enter a valid HTTP header name."));
+      throw reject(t("Enter a valid HTTP header name."));
     if (usedNames.has(key.toLowerCase()))
-      throw new Error(t("Duplicate HTTP header: {name}", { name: key }));
+      throw reject(t("Duplicate HTTP header: {name}", { name: key }));
     if (trimmed === REDACTED_SECRET && !preservedRedacted.has(key.toLowerCase()))
-      throw new Error(t("Enter the real value for header {name}.", { name: key }));
+      throw reject(t("Enter the real value for header {name}.", { name: key }));
     usedNames.add(key.toLowerCase());
     entries.set(key, trimmed);
   }
@@ -138,11 +140,12 @@ export function parseHeaders(
   rows: HeaderRow[],
   t: Translate,
   previous?: Readonly<Record<string, string>>,
-) {
+): { headers?: Record<string, string>; issues: FieldIssues } {
   try {
-    return { headers: headerValues(rows, t, previous) };
+    return { headers: headerValues(rows, t, previous), issues: {} };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    if (!(error instanceof FieldErrors)) throw error;
+    return { issues: error.fields };
   }
 }
 

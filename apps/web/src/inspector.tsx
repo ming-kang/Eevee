@@ -7,7 +7,7 @@ import {
   type WorkspaceFile,
 } from "@eevee/protocol";
 import { ArrowLeft, FileText, KanbanSquare, PanelRightClose } from "lucide-react";
-import { type Dispatch, memo, type SetStateAction } from "react";
+import { type Dispatch, memo, type ReactNode, type SetStateAction } from "react";
 import type { BoardSelection } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
 import type { FileFocus } from "./document-quote.ts";
@@ -42,6 +42,10 @@ export const Inspector = memo(function Inspector({
   openDocument,
   closed,
   closePane,
+  mobile,
+  expanded,
+  toggleExpanded,
+  start,
   quote,
   fileFocus,
   clearFileFocus,
@@ -63,6 +67,10 @@ export const Inspector = memo(function Inspector({
   openDocument: (file: WorkspaceFile) => boolean;
   closed: boolean;
   closePane?: () => void;
+  mobile: boolean;
+  expanded: boolean;
+  toggleExpanded?: () => void;
+  start?: ReactNode;
   quote?: Quote;
   fileFocus?: FileFocus;
   clearFileFocus?: () => void;
@@ -77,9 +85,11 @@ export const Inspector = memo(function Inspector({
       aria-label={t("Inspector")}
       aria-hidden={closed || undefined}
       inert={closed}
+      data-expanded={expanded}
     >
-      <nav className="bar tabs" aria-label={t("Inspector views")}>
-        <div className="inspector-views">
+      <header className="bar tabs" hidden={mobile && !backFromFile}>
+        {start}
+        <nav className="inspector-views" aria-label={t("Inspector views")} hidden={mobile}>
           {tabs.map(([id, label, Icon, keys]) => (
             <button
               type="button"
@@ -98,16 +108,17 @@ export const Inspector = memo(function Inspector({
               )}
             </button>
           ))}
-        </div>
+        </nav>
         {backFromFile && (
           <button
             type="button"
-            className="icon"
+            className={mobile ? "button" : "icon"}
             aria-label={t("Back")}
             title={t("Back")}
             onClick={backFromFile}
           >
             <ArrowLeft />
+            {mobile && t("Back")}
           </button>
         )}
         {closePane && (
@@ -123,7 +134,7 @@ export const Inspector = memo(function Inspector({
             <PanelRightClose />
           </button>
         )}
-      </nav>
+      </header>
       <div className="pane" hidden={tab !== "document"}>
         <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
           <Documents
@@ -135,6 +146,8 @@ export const Inspector = memo(function Inspector({
             fileFocus={fileFocus}
             clearFileFocus={clearFileFocus}
             openDocument={openDocument}
+            expanded={expanded}
+            toggleExpanded={toggleExpanded}
           />
         </PanelBoundary>
       </div>

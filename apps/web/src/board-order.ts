@@ -1,9 +1,4 @@
-import {
-  isClosedTicket,
-  type ProjectId,
-  type TicketSummary as Ticket,
-  TicketId,
-} from "@eevee/protocol";
+import { type ProjectId, type TicketSummary as Ticket, TicketId } from "@eevee/protocol";
 import { readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
 export type BoardOrder = {
@@ -52,56 +47,44 @@ export function clearBoardOrder(projectId: ProjectId, storage?: Pick<Storage, "r
   removeStorage(boardOrderKey(projectId), storage);
 }
 
-function rank(ids: readonly TicketId[], id: TicketId): number {
-  const index = ids.indexOf(id);
-  return index >= 0 ? index : Number.MAX_SAFE_INTEGER;
+const byRecency = (a: Ticket, b: Ticket) =>
+  b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || b.id.localeCompare(a.id);
+
+export function sortByRecency(tickets: readonly Ticket[]): Ticket[] {
+  return tickets.toSorted(byRecency);
 }
 
-export function sortOpenTickets(
+export function sortByPlacement(
   tickets: readonly Ticket[],
   { order, pinned }: BoardOrder,
 ): Ticket[] {
-  return tickets
-    .filter((ticket) => !isClosedTicket(ticket))
-    .sort((a, b) => {
-      const pinA = rank(pinned, a.id);
-      const pinB = rank(pinned, b.id);
-      if (pinA !== pinB) return pinA - pinB;
-      const orderA = rank(order, a.id);
-      const orderB = rank(order, b.id);
-      if (orderA !== orderB) return orderA - orderB;
-      return b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || b.id.localeCompare(a.id);
-    });
+  const pinRank = (id: TicketId) => (pinned.includes(id) ? pinned.indexOf(id) : pinned.length);
+  return tickets.toSorted(
+    (a, b) =>
+      pinRank(a.id) - pinRank(b.id) || order.indexOf(a.id) - order.indexOf(b.id) || byRecency(a, b),
+  );
 }
 
-export function sortDoneTickets(tickets: readonly Ticket[]): Ticket[] {
-  return tickets
-    .filter(isClosedTicket)
-    .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
+function placeSequence(ids: readonly TicketId[], sequence: readonly TicketId[]): TicketId[] {
+  const unplaced = sequence.filter((id) => !ids.includes(id));
+  const next = sequence.values();
+  return [...unplaced, ...ids].map((id) =>
+    sequence.includes(id) ? (next.next().value ?? id) : id,
+  );
 }
 
-export function moveTicket(order: readonly TicketId[], id: TicketId, toIndex: number): TicketId[] {
-  const rest = order.filter((item) => item !== id);
-  const index = Math.max(0, Math.min(toIndex, rest.length));
-  return [...rest.slice(0, index), id, ...rest.slice(index)];
-}
-
-export function stepTicket(
+export function moveTicket(
   boardOrder: BoardOrder,
-  visibleIds: readonly TicketId[],
+  zone: readonly TicketId[],
   id: TicketId,
-  step: -1 | 1,
+  toIndex: number,
 ): BoardOrder {
-  const pinned = boardOrder.pinned.includes(id);
-  const zone = visibleIds.filter((item) => boardOrder.pinned.includes(item) === pinned);
-  const index = zone.indexOf(id);
-  const neighbor = index < 0 ? undefined : zone[index + step];
-  if (neighbor === undefined) return boardOrder;
-  const swap = (ids: readonly TicketId[]) =>
-    ids.map((item) => (item === id ? neighbor : item === neighbor ? id : item));
-  return pinned
-    ? { order: boardOrder.order, pinned: swap(boardOrder.pinned) }
-    : { order: swap(visibleIds), pinned: boardOrder.pinned };
+  const from = zone.indexOf(id);
+  if (from < 0 || toIndex < 0 || toIndex >= zone.length || toIndex === from) return boardOrder;
+  const sequence = zone.filter((item) => item !== id).toSpliced(toIndex, 0, id);
+  return boardOrder.pinned.includes(id)
+    ? { ...boardOrder, pinned: placeSequence(boardOrder.pinned, sequence) }
+    : { ...boardOrder, order: placeSequence(boardOrder.order, sequence) };
 }
 
 export function togglePin(pinned: readonly TicketId[], id: TicketId): TicketId[] {

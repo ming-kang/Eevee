@@ -1,19 +1,18 @@
 import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { FieldError } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
-import type { HeaderRow } from "../provider-form.ts";
+import { type HeaderRow, parseHeaders } from "../provider-form.ts";
 import { Select } from "../select.tsx";
 
 export function SecretInput({
   value,
   change,
   placeholder,
-  name = "apiKey",
 }: {
   value: string;
   change: (value: string) => void;
   placeholder?: string;
-  name?: string;
 }) {
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
@@ -22,7 +21,7 @@ export function SecretInput({
     <div className="provider-secret">
       <input
         type="text"
-        name={name}
+        name="apiKey"
         aria-label={t("API key")}
         value={value}
         placeholder={placeholder}
@@ -60,11 +59,13 @@ export function ApiSelect({
   value,
   change,
   fallback,
+  error,
 }: {
   apis: string[];
   value: string;
   change: (value: string) => void;
   fallback?: string;
+  error?: string;
 }) {
   const { t } = useI18n();
   const placeholder = fallback ?? t("Select API type");
@@ -76,16 +77,17 @@ export function ApiSelect({
     })),
   ];
   return (
-    <div className="field">
+    <div className="field" data-invalid={error ? true : undefined}>
       <span>{t("API type")}</span>
       <Select
         variant="field"
-        ariaLabel={t("API type")}
+        ariaLabel={[t("API type"), error].filter(Boolean).join(" · ")}
         value={value}
         placeholder={fallback === undefined ? placeholder : undefined}
         options={options}
         onChange={change}
       />
+      <FieldError message={error} />
     </div>
   );
 }
@@ -93,11 +95,15 @@ export function ApiSelect({
 export function HeadersEditor({
   rows,
   change,
+  previous,
 }: {
   rows: HeaderRow[];
   change: (rows: HeaderRow[]) => void;
+  previous?: Readonly<Record<string, string>>;
 }) {
   const { t } = useI18n();
+  const errorId = useId();
+  const { issues } = parseHeaders(rows, t, previous);
   const next = useRef(rows.length);
   return (
     <div className="grid gap-2">
@@ -106,6 +112,8 @@ export function HeadersEditor({
           <input
             name={`headerName-${row.id}`}
             aria-label={t("Header {count} name", { count: index + 1 })}
+            aria-invalid={issues[`header-${row.id}`] ? true : undefined}
+            aria-describedby={issues[`header-${row.id}`] ? errorId : undefined}
             placeholder={t("Header name")}
             value={row.name}
             onChange={(event) =>
@@ -137,6 +145,7 @@ export function HeadersEditor({
           >
             <Trash2 />
           </button>
+          <FieldError id={errorId} message={issues[`header-${row.id}`]} />
         </div>
       ))}
       <button

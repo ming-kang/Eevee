@@ -4,6 +4,7 @@ import {
   type McpServerEntryInput,
   type McpServerRoles,
 } from "@eevee/protocol";
+import { FieldErrors } from "../form-errors.ts";
 import type { Translate } from "../i18n-core.ts";
 import { type EnvRow, envRowsFromRecord, projectEnvFromRows } from "../project-env.ts";
 import { type HeaderRow, headerRows, headerValues } from "../provider-form.ts";
@@ -122,8 +123,8 @@ export function mcpConfigFromForm(form: McpFormState, t: Translate): McpServerEn
   };
   if (form.transport === "http") {
     const url = form.url.trim();
-    if (!url) throw new Error(t("Server URL is required."));
-    if (!URL.canParse(url)) throw new Error(t("Enter a valid server URL."));
+    if (!url) throw new FieldErrors({ url: t("Server URL is required.") });
+    if (!URL.canParse(url)) throw new FieldErrors({ url: t("Enter a valid server URL.") });
     const headers = headerValues([...form.headers], t);
     return {
       ...base,
@@ -133,9 +134,10 @@ export function mcpConfigFromForm(form: McpFormState, t: Translate): McpServerEn
     } as McpServerEntryInput;
   }
   const [command, ...args] = splitCommandLine(form.commandLine);
-  if (!command) throw new Error(t("Command is required."));
+  if (!command) throw new FieldErrors({ command: t("Command is required.") });
   const envResult = projectEnvFromRows([...form.envRows]);
-  if ("issue" in envResult) throw new Error(t(envResult.issue.message, envResult.issue.params));
+  if ("issue" in envResult)
+    throw new FieldErrors({ env: t(envResult.issue.message, envResult.issue.params) });
   return {
     ...base,
     type: "stdio",
@@ -212,7 +214,7 @@ export function parseMcpServersJson(text: string, t: Translate): Record<string, 
   try {
     root = JSON.parse(text);
   } catch {
-    throw new Error(t("Invalid JSON."));
+    throw new FieldErrors({ json: t("Invalid JSON.") });
   }
   const servers = isRecord(root)
     ? isRecord(root.mcpServers)
@@ -224,6 +226,6 @@ export function parseMcpServersJson(text: string, t: Translate): Record<string, 
   const entries = Object.entries(servers).filter(
     (entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]),
   );
-  if (!entries.length) throw new Error(t("No servers found in JSON."));
+  if (!entries.length) throw new FieldErrors({ json: t("No servers found in JSON.") });
   return Object.fromEntries(entries.map(([name, value]) => [name, importedEntry(value)]));
 }

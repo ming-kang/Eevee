@@ -61,6 +61,27 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
 }
 
+const TEXT_FIELD =
+  ':is(input:not([type="checkbox"], [type="radio"], [type="file"]), textarea):enabled:read-write';
+const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
+
+function focusFirst(candidates: Iterable<HTMLElement>) {
+  for (const element of candidates) {
+    element.focus();
+    if (document.activeElement === element) return true;
+  }
+  return false;
+}
+
+function focusDialog(dialog: HTMLDialogElement) {
+  const marked = dialog.querySelector<HTMLElement>("[data-autofocus]");
+  const body = dialog.querySelector<HTMLElement>(".dialog-body");
+  if (marked && focusFirst([marked, ...marked.querySelectorAll<HTMLElement>(FOCUSABLE)])) return;
+  if (body && focusFirst(body.querySelectorAll<HTMLElement>(TEXT_FIELD))) return;
+  if (body && focusFirst(body.querySelectorAll<HTMLElement>(FOCUSABLE))) return;
+  dialog.focus();
+}
+
 export function Dialog({
   title,
   onClose,
@@ -82,7 +103,7 @@ export function Dialog({
     const opener = document.activeElement;
     const dialog = ref.current;
     dialog?.showModal();
-    dialog?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    if (dialog) focusDialog(dialog);
     return () => {
       dialog?.close();
       if (document.activeElement === document.body && opener instanceof HTMLElement) {
@@ -93,6 +114,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
+      tabIndex={-1}
       className={`modal ${wide ? "settings-modal" : ""} ${className}`}
       onCancel={onClose}
       aria-labelledby={titleId}
@@ -127,7 +149,7 @@ export function ConfirmDialog({
     <Dialog title={title} onClose={onClose} className="confirm-dialog">
       <p>{message}</p>
       <div className="dialog-actions">
-        <button type="button" className="button" onClick={onClose}>
+        <button type="button" className="button" data-autofocus onClick={onClose}>
           {t("Cancel")}
         </button>
         <button type="button" className="button danger" onClick={onConfirm}>

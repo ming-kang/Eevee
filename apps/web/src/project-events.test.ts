@@ -986,7 +986,7 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
   );
   assert.deepEqual(resolved, {
     kind: "board",
-    selection: { id: OTHER_TICKET, section: "requirements", todoId: undefined },
+    selection: { id: OTHER_TICKET, todoId: undefined },
     changed: true,
   });
 

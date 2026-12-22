@@ -3,13 +3,13 @@ import { test } from "node:test";
 import { type Ticket, TicketId, WorkerId } from "@eevee/protocol";
 import { activeBoardWork, workerProgressSummary } from "./board.ts";
 import {
+  type BoardOrder,
   clearBoardOrder,
   loadBoardOrder,
   moveTicket,
   saveBoardOrder,
-  sortDoneTickets,
-  sortOpenTickets,
-  stepTicket,
+  sortByPlacement,
+  sortByRecency,
   togglePin,
 } from "./board-order.ts";
 import { projectA, projectB } from "./test-projects.ts";
@@ -34,60 +34,80 @@ const ticket = (
   revision: 1,
 });
 
+const ids = (...serials: number[]) => serials.map((serial) => TicketId.from(serial));
+const placedIds = (tickets: readonly Ticket[], order: BoardOrder) =>
+  sortByPlacement(tickets, order).map(({ id }) => id);
+
 test("activity never reorders tickets the user placed", () => {
-  const tickets = [ticket(1, 300), ticket(2, 200), ticket(3, 100)];
-  const custom = { order: [TicketId.from(3), TicketId.from(1), TicketId.from(2)], pinned: [] };
+  const custom = { order: ids(3, 1, 2), pinned: [] };
   assert.deepEqual(
-    sortOpenTickets(tickets, custom).map(({ id }) => id),
-    [TicketId.from(3), TicketId.from(1), TicketId.from(2)],
+    placedIds([ticket(1, 300), ticket(2, 200), ticket(3, 100)], custom),
+    ids(3, 1, 2),
   );
-  const busier = [ticket(1, 900), ticket(2, 800), ticket(3, 100)];
   assert.deepEqual(
-    sortOpenTickets(busier, custom).map(({ id }) => id),
-    [TicketId.from(3), TicketId.from(1), TicketId.from(2)],
+    placedIds([ticket(1, 900), ticket(2, 800), ticket(3, 100)], custom),
+    ids(3, 1, 2),
   );
 });
 
-test("pinned tickets lead, unordered tickets fall back to recency", () => {
-  const tickets = [ticket(1, 300), ticket(2, 200), ticket(3, 100), ticket(4, 400)];
+test("tickets created after a manual reorder lead their group instead of sinking", () => {
+  const tickets = [ticket(1, 100), ticket(2, 200), ticket(3, 300), ticket(4, 400)];
+  assert.deepEqual(placedIds(tickets, { order: ids(2, 1), pinned: [] }), ids(4, 3, 2, 1));
+});
+
+test("pinned tickets lead, then new ones by recency, then the placed ones", () => {
+  const tickets = [ticket(1, 300), ticket(2, 200), ticket(3, 100), ticket(4, 400), ticket(5, 50)];
+  assert.deepEqual(placedIds(tickets, { order: ids(2), pinned: ids(5, 3) }), ids(5, 3, 4, 1, 2));
+});
+
+test("recency sorting puts the latest work first", () => {
   assert.deepEqual(
-    sortOpenTickets(tickets, { order: [TicketId.from(2)], pinned: [TicketId.from(3)] }).map(
-      ({ id }) => id,
-    ),
-    [TicketId.from(3), TicketId.from(2), TicketId.from(4), TicketId.from(1)],
+    sortByRecency([ticket(3, 200, "done"), ticket(2, 300, "done")]).map(({ id }) => id),
+    ids(2, 3),
   );
 });
 
-test("done tickets stay out of the open order and sort by recency", () => {
-  const tickets = [ticket(1, 100), ticket(2, 300, "done"), ticket(3, 200, "done")];
-  assert.deepEqual(
-    sortOpenTickets(tickets, { order: [TicketId.from(2), TicketId.from(3)], pinned: [] }).map(
-      ({ id }) => id,
-    ),
-    [TicketId.from(1)],
-  );
-  assert.deepEqual(
-    sortDoneTickets(tickets).map(({ id }) => id),
-    [TicketId.from(2), TicketId.from(3)],
-  );
+test("moving a ticket only reorders its zone and keeps every other placement", () => {
+  const saved = { order: ids(1, 9, 2, 8, 3), pinned: ids(7) };
+  assert.deepEqual(moveTicket(saved, ids(1, 2, 3), TicketId.from(3), 0), {
+    order: ids(3, 9, 1, 8, 2),
+    pinned: ids(7),
+  });
+  assert.deepEqual(moveTicket(saved, ids(5, 1, 2, 3), TicketId.from(5), 1), {
+    order: ids(1, 5, 9, 2, 8, 3),
+    pinned: ids(7),
+  });
+  assert.deepEqual(moveTicket({ order: [], pinned: [] }, ids(1, 2), TicketId.from(1), 1), {
+    order: ids(2, 1),
+    pinned: [],
+  });
 });
 
-test("move and pin helpers keep a stable sequence", () => {
-  assert.deepEqual(
-    moveTicket([TicketId.from(1), TicketId.from(2), TicketId.from(3)], TicketId.from(1), 2),
-    [TicketId.from(2), TicketId.from(3), TicketId.from(1)],
-  );
-  assert.deepEqual(
-    moveTicket([TicketId.from(1), TicketId.from(2), TicketId.from(3)], TicketId.from(3), -5),
-    [TicketId.from(3), TicketId.from(1), TicketId.from(2)],
-  );
-  assert.deepEqual(togglePin([TicketId.from(2)], TicketId.from(1)), [
-    TicketId.from(1),
-    TicketId.from(2),
-  ]);
-  assert.deepEqual(togglePin([TicketId.from(1), TicketId.from(2)], TicketId.from(1)), [
-    TicketId.from(2),
-  ]);
+test("moving a pinned ticket changes the pinned sequence, so the drop takes effect", () => {
+  const saved = { order: ids(3, 4), pinned: ids(2, 9, 1) };
+  const moved = moveTicket(saved, ids(2, 1), TicketId.from(2), 1);
+  assert.deepEqual(moved, { order: ids(3, 4), pinned: ids(1, 9, 2) });
+  assert.deepEqual(placedIds([ticket(1, 1), ticket(2, 2)], moved), ids(1, 2));
+});
+
+test("moves outside the zone leave the saved order untouched", () => {
+  const saved = { order: ids(1, 2, 3), pinned: [] };
+  assert.equal(moveTicket(saved, ids(1, 2), TicketId.from(3), 0), saved);
+  assert.equal(moveTicket(saved, ids(1, 2), TicketId.from(1), -1), saved);
+  assert.equal(moveTicket(saved, ids(1, 2), TicketId.from(2), 2), saved);
+  assert.equal(moveTicket(saved, ids(1, 2), TicketId.from(2), 1), saved);
+});
+
+test("the newest pin goes first and unpinning keeps the rest", () => {
+  assert.deepEqual(togglePin(ids(2), TicketId.from(1)), ids(1, 2));
+  assert.deepEqual(togglePin(ids(1, 2), TicketId.from(1)), ids(2));
+});
+
+test("board orders saved by earlier versions keep their pins and sequence", () => {
+  const storage = { getItem: () => '{"order":["t-3","t-1","t-2"],"pinned":["t-2"]}' };
+  const order = loadBoardOrder(projectA, storage);
+  const tickets = [ticket(1, 100), ticket(2, 200), ticket(3, 300), ticket(4, 50)];
+  assert.deepEqual(placedIds(tickets, order), ids(2, 4, 3, 1));
 });
 
 test("order persists per project and prunes removed tickets", () => {
@@ -149,27 +169,4 @@ test("active board work counts running/stopping tickets and summarizes active Wo
     ]),
     "Found it",
   );
-});
-
-test("keyboard move stays inside the pinned and unpinned zones", () => {
-  const tickets = [ticket(1, 400), ticket(2, 300), ticket(3, 200), ticket(4, 100)];
-  const boardOrder = {
-    order: [TicketId.from(3), TicketId.from(4)],
-    pinned: [TicketId.from(2), TicketId.from(1)],
-  };
-  const visible = sortOpenTickets(tickets, boardOrder).map(({ id }) => id);
-  assert.deepEqual(visible, [
-    TicketId.from(2),
-    TicketId.from(1),
-    TicketId.from(3),
-    TicketId.from(4),
-  ]);
-  const pinnedMoved = stepTicket(boardOrder, visible, TicketId.from(2), 1);
-  assert.deepEqual(pinnedMoved.pinned, [TicketId.from(1), TicketId.from(2)]);
-  assert.deepEqual(
-    sortOpenTickets(tickets, pinnedMoved).map(({ id }) => id),
-    [TicketId.from(1), TicketId.from(2), TicketId.from(3), TicketId.from(4)],
-  );
-  assert.equal(stepTicket(boardOrder, visible, TicketId.from(1), 1), boardOrder);
-  assert.equal(stepTicket(boardOrder, visible, TicketId.from(3), -1), boardOrder);
 });

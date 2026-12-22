@@ -16,7 +16,7 @@ function treeRow(entry: TreeEntry, query?: string): TreeRow {
     entryId: entry.entryId,
     at: entry.at,
     source: entry.source,
-    preview: centeredExcerpt(entry.text, query, 240).replace(/\s+/g, " ").trim(),
+    preview: centeredExcerpt(entry.text, query, 240).trim(),
     marks: entry.marks ?? [],
     ...("ticketId" in entry && { ticketId: entry.ticketId }),
     ...("questionId" in entry && { questionId: entry.questionId }),

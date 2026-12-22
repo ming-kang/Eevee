@@ -49,8 +49,8 @@ export function sendGate(
 ): SendGate {
   const { readiness, model, attaching } = options;
   if (attaching) return { kind: "blocked", summary: "Adding attachments…" };
-  if (!hasDraft(draft)) return { kind: "empty" };
   if (readiness) return { kind: "blocked", ...readiness };
+  if (!hasDraft(draft)) return { kind: "empty" };
   const { text, attachments, annotations } = draft;
   const compact = compactInvocation(text);
   if (compact) {

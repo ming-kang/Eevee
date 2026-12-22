@@ -10,6 +10,8 @@ import { api, invalidateModelCatalog, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import { notificationsEnabled, setNotificationsEnabled } from "./attention.ts";
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
+import { checkFields } from "./form-errors.ts";
+import { FieldError, useFormAction } from "./form-fields.tsx";
 import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { normalizeProxyInput } from "./network-proxy-core.ts";
@@ -35,29 +37,28 @@ function NotificationsToggle() {
     setBlocked(false);
   }
   return (
-    <>
-      <div className="settings-inline-row">
-        <h3 id="browser-notifications">{t("System notifications")}</h3>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-checked={enabled}
-          className="switch"
-          name="browserNotifications"
-          aria-labelledby="browser-notifications"
-          checked={enabled}
-          disabled={!supported}
-          onChange={(event) => void toggle(event.target.checked)}
-        />
-      </div>
-      <ErrorLine
-        message={
-          blocked
-            ? t("Notifications are blocked. Allow them in your browser’s site settings.")
-            : undefined
-        }
+    <div className="settings-inline-row">
+      <h3 id="browser-notifications">{t("System notifications")}</h3>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-checked={enabled}
+        className="switch"
+        name="browserNotifications"
+        aria-labelledby="browser-notifications"
+        aria-describedby={blocked ? "browser-notifications-blocked" : undefined}
+        checked={enabled}
+        disabled={!supported}
+        onChange={(event) => void toggle(event.target.checked)}
       />
-    </>
+      {blocked && (
+        <p id="browser-notifications-blocked" className="settings-row-note" role="status">
+          {t(
+            "Your browser is blocking notifications. Click the icon to the left of the address bar, allow Notifications for this site, then turn this on again.",
+          )}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -99,20 +100,26 @@ function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
   const [saved, setSaved] = useState(initial);
   const [values, setValues] = useState(initial);
   const url = normalizeProxyInput(values.url);
-  const invalid = url !== "" && !isValidProxyUrl(url);
+  const form = useFormAction();
+  const urlError =
+    url !== "" && !isValidProxyUrl(url)
+      ? t("Enter an http:// or https:// proxy URL without a path.")
+      : undefined;
   const dirty = values.url !== saved.url || values.noProxy !== saved.noProxy;
   return (
     <SettingsForm
-      disabled={!dirty || invalid}
+      form={form}
+      disabled={!dirty}
       values={values}
       save={async () => {
+        checkFields({ url: urlError });
         await api.patchSettings({
           proxy: url === "" ? null : { url, noProxy: values.noProxy },
         });
         setSaved(values);
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid items-start gap-3 sm:grid-cols-2">
         <label>
           {t("Proxy URL")}
           <input
@@ -121,11 +128,12 @@ function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
             autoComplete="off"
             spellCheck={false}
             placeholder="http://127.0.0.1:7890"
-            aria-invalid={invalid || undefined}
+            {...form.field("url", urlError)}
             value={values.url}
             onChange={(event) => setValues({ ...values, url: event.target.value })}
             onBlur={() => setValues({ ...values, url })}
           />
+          <FieldError id={form.errorId("url")} message={urlError} />
         </label>
         <label>
           {t("Bypass proxy for")}
@@ -139,9 +147,6 @@ function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
           />
         </label>
       </div>
-      <ErrorLine
-        message={invalid ? t("Enter an http:// or https:// proxy URL without a path.") : undefined}
-      />
     </SettingsForm>
   );
 }

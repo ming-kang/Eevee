@@ -12,60 +12,60 @@
   .board-group[aria-expanded="false"] > svg { @apply -rotate-90; }
 
   .ticket-row {
-    @apply relative grid grid-cols-1 rounded-xl border border-line bg-surface transition-colors;
+    @apply relative grid items-start gap-x-2 gap-y-0.5 rounded-xl border border-line bg-surface px-3 py-2.5 transition-colors;
+    grid-template-columns: 1rem minmax(0, 1fr) auto;
   }
   .ticket-row:is(:hover, :focus-within) { @apply border-line-strong; }
   .ticket-row:has(.ticket-open[aria-current="true"]) { @apply border-accent; }
   .ticket-row[data-dragging="true"] { @apply opacity-50; }
-  .ticket-row[data-drop-target="true"] { box-shadow: inset 0 2px 0 var(--ev-accent); }
-  .ticket-open { @apply grid w-full min-w-0 grid-cols-1 gap-1 rounded-xl px-3 pt-2.5 pb-1 text-left; }
-  .ticket-head { @apply flex min-w-0 items-start gap-1.5; }
-  .ticket-title { @apply line-clamp-2 min-w-0 flex-1 text-sm leading-5 font-medium text-ink wrap-anywhere; }
-  .ticket-pinned-mark { @apply mt-1 size-3 shrink-0 text-accent; }
-  .ticket-age { @apply shrink-0 text-xs leading-5 text-subtle tabular-nums; }
-  .ticket-preview { @apply line-clamp-2 text-[13px] leading-5 text-muted wrap-anywhere; }
-  .ticket-preview strong { @apply font-medium; }
-  .ticket-row[data-kind="question"] .ticket-preview { @apply text-ink; }
-  .ticket-row[data-kind="failure"] .ticket-preview { color: var(--ev-danger); }
-
-  .ticket-line {
-    @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-0.5 pb-2 text-xs text-subtle;
-  }
-  .board-list-state, .ticket-todo-count { @apply inline-flex min-h-6 items-center gap-1.5; }
-  .board-list-state .ticket-state { @apply size-3.5; }
-  .ticket-row[data-status="done"] :is(.ticket-status, .ticket-toggle) { color: var(--ev-positive); }
-  .ticket-todo-count { @apply tabular-nums; }
+  .ticket-row[data-drop="before"] { box-shadow: 0 -2px 0 var(--ev-accent); }
+  .ticket-row[data-drop="after"] { box-shadow: 0 2px 0 var(--ev-accent); }
+  .ticket-open { @apply min-w-0 text-left; }
+  .ticket-open::after { @apply absolute inset-0 rounded-xl; content: ""; }
+  .ticket-open:focus-visible { @apply outline-none; }
+  .ticket-open:focus-visible::after { @apply outline-2 outline-offset-2 outline-accent; }
+  .ticket-row > .ticket-toggle { @apply flex h-5 items-center; }
+  .ticket-row .ticket-state { @apply size-4; }
+  .ticket-title { @apply line-clamp-2 text-sm leading-5 font-medium text-ink wrap-anywhere; }
+  .ticket-age { @apply flex items-center gap-1 text-xs leading-5 text-subtle tabular-nums; }
+  .ticket-age > svg { @apply size-3 text-accent; }
+  .ticket-summary { @apply col-start-2 col-end-4 flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1; }
+  .ticket-preview { @apply line-clamp-2 min-w-0 grow basis-44 text-[13px] leading-5 text-muted wrap-anywhere; }
+  .ticket-preview .ticket-status { @apply mr-1; }
+  .ticket-side { @apply ml-auto flex min-h-5 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-subtle; }
+  .ticket-row [data-status="done"]:is(.ticket-status, .ticket-toggle) { color: var(--ev-positive); }
+  .ticket-todo-count { @apply inline-flex shrink-0 items-center gap-1.5 tabular-nums; }
   .ticket-todo-count progress { @apply h-1 w-9 appearance-none overflow-hidden rounded-full border-0 bg-fill; }
   .ticket-todo-count progress::-webkit-progress-bar { background: var(--ev-fill); }
   .ticket-todo-count progress::-webkit-progress-value { background: var(--ev-accent); }
   .ticket-todo-count progress::-moz-progress-bar { background: var(--ev-accent); }
-  .board-list-item-actions { @apply ml-auto flex items-center gap-1; }
+  .board-list-item-actions { @apply relative z-1 flex items-center gap-1; }
   .board-list-action {
     @apply inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-accent transition-colors;
     background: var(--ev-accent-soft);
   }
   .board-list-action > svg { @apply size-3.5; }
-  .board-list-action:hover, [data-kind="question"] .board-list-action {
+  .board-list-action:hover, .board-list-action[data-primary] {
     @apply bg-accent;
     color: var(--ev-accent-fg);
   }
-  [data-kind="question"] .board-list-action:hover { background: var(--ev-accent-hover); }
+  .board-list-action[data-primary]:hover { background: var(--ev-accent-hover); }
 
   .ticket-row .ticket-grip {
-    @apply absolute top-1.5 -left-3 h-7 w-4 cursor-grab text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink active:cursor-grabbing;
+    @apply absolute top-1.5 -left-3 z-1 h-7 w-4 cursor-grab text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink active:cursor-grabbing;
   }
   .ticket-grip > svg { @apply size-3.5; }
   .ticket-row:hover .ticket-grip, .ticket-grip:focus-visible { @apply opacity-100; }
   .ticket-row .ticket-pin {
-    @apply pointer-events-none absolute top-1.5 right-1.5 size-7 text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink;
+    @apply pointer-events-none absolute top-1.5 right-1.5 z-1 size-7 text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink;
   }
   .ticket-row .ticket-pin[data-pinned] { @apply text-accent; }
   .ticket-row:hover .ticket-pin, .ticket-pin:focus-visible { @apply pointer-events-auto opacity-100; }
   .ticket-row:has(.ticket-pin):hover .ticket-age, .ticket-row:has(.ticket-pin:focus-visible) .ticket-age { @apply invisible; }
   @media (hover: none), (max-width: 880px) {
     .ticket-row .ticket-pin { @apply pointer-events-auto opacity-100; }
-    .ticket-row:has(.ticket-pin) .ticket-head { @apply pr-7; }
-    .ticket-row:has(.ticket-pin) .ticket-pinned-mark { @apply hidden; }
+    .ticket-row:has(.ticket-pin) .ticket-age { @apply pr-7; }
+    .ticket-row:has(.ticket-pin) .ticket-age > svg { @apply hidden; }
     .ticket-row:has(.ticket-pin):hover .ticket-age { @apply visible; }
     .board-list-action { @apply min-h-7 px-2; }
   }

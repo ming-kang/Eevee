@@ -109,5 +109,21 @@ test("previews drop Markdown syntax from messages but keep commands verbatim", (
     treePreview({ source: "assistant", preview: "**RSS** is done, see [feed](eevee:t-1)." }),
     "RSS is done, see feed.",
   );
+  assert.equal(
+    treePreview({
+      source: "assistant",
+      preview:
+        "Two paths.\n\n| Format | State |\n| --- | :-: |\n| CSV | slow |\n\n---\n\n### Next\n\n- Fix CSV\n- [ ] Add tests\n\nSee [csv.ts](eevee:file/src/c…",
+    }),
+    "Two paths. Format State CSV slow Next: Fix CSV Add tests See csv.ts…",
+  );
+  assert.equal(
+    treePreview({ source: "assistant", preview: "…### Next\n1. Fix CSV\n| --- | -…" }),
+    "…Next Fix CSV",
+  );
+  assert.equal(
+    treePreview({ source: "assistant", preview: "See [csv.ts, lines…" }),
+    "See csv.ts, lines…",
+  );
   assert.equal(treePreview({ source: "tool", preview: "ls *.ts | wc -l" }), "ls *.ts | wc -l");
 });

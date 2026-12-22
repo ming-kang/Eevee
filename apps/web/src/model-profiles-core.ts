@@ -1,4 +1,5 @@
 import type { ModelChoice, ModelProfile, ModelProfilesDocument } from "@eevee/protocol";
+import { FieldErrors } from "./form-errors.ts";
 import type { Translate } from "./i18n-core.ts";
 
 export const BUILTIN_MODEL_PROFILES = [
@@ -93,17 +94,26 @@ export function validateCustomProfiles(
   t: Translate,
 ): ModelProfile[] {
   const seen = new Set<string>();
-  return drafts.map(({ id, description, model }): ModelProfile => {
+  return drafts.map(({ id, description, model }, index): ModelProfile => {
     const trimmedId = id.trim();
     const trimmedDescription = description.trim();
     if (!model || !trimmedId || !trimmedDescription) {
-      throw new Error(t("Each profile needs a name, description and model."));
+      const message = t("Each profile needs a name, description and model.");
+      throw new FieldErrors({
+        ...(!trimmedId && { [`${index}-id`]: message }),
+        ...(!trimmedDescription && { [`${index}-description`]: message }),
+        ...(!model && { [`${index}-model`]: message }),
+      });
     }
     if (isBuiltinProfileId(trimmedId)) {
-      throw new Error(t("Profile name conflicts with a built-in profile."));
+      throw new FieldErrors({
+        [`${index}-id`]: t("Profile name conflicts with a built-in profile."),
+      });
     }
     if (seen.has(trimmedId)) {
-      throw new Error(t("Duplicate profile name: {name}", { name: trimmedId }));
+      throw new FieldErrors({
+        [`${index}-id`]: t("Duplicate profile name: {name}", { name: trimmedId }),
+      });
     }
     seen.add(trimmedId);
     return { id: trimmedId, description: trimmedDescription, model };

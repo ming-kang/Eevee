@@ -5,6 +5,9 @@ import {
   type TicketWorker,
   type TicketWorkerProgress,
 } from "@eevee/protocol";
+import { workerStatusLabel } from "./board.ts";
+import type { LocaleKey } from "./i18n-core.ts";
+import { failureSection } from "./run-feedback.ts";
 
 export function workerStopRequest(
   ticket: Ticket,
@@ -51,11 +54,32 @@ export function ticketAttentionWorkers(ticket: Ticket) {
   );
 }
 
-export function ticketHasReport(ticket: Ticket) {
-  return ticket.workers.some(
-    ({ status, reportSpecVersion }) =>
-      reportSpecVersion !== undefined || status === "review" || status === "blocked",
-  );
+export function workerHasReport({ status, reportSpecVersion }: TicketWorker) {
+  return reportSpecVersion !== undefined || status === "review" || status === "blocked";
+}
+
+export function workerOutcome(
+  ticket: Pick<Ticket, "closedThrough">,
+  worker: TicketWorker,
+): { status: Ticket["status"]; label: LocaleKey } {
+  const settled = worker.status === "review" && worker.dispatchNo <= (ticket.closedThrough ?? 0);
+  return settled
+    ? { status: "done", label: "Done" }
+    : { status: worker.status, label: workerStatusLabel(worker) };
+}
+
+export function workerFailureSettings(workers: readonly TicketWorker[]) {
+  const targets = new Map<
+    string,
+    { section: "providers" | "models"; provider: string | undefined }
+  >();
+  for (const { failure, model } of workers) {
+    const section = failure && failureSection(failure.reason, failure.detail);
+    if (!section) continue;
+    const provider = section === "providers" ? model?.provider : undefined;
+    targets.set(`${section}:${provider}`, { section, provider });
+  }
+  return [...targets.values()];
 }
 
 export function workerDisplayName(

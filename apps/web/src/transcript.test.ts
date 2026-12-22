@@ -21,11 +21,12 @@ import {
   splitLiveTranscript,
   type ToolStep,
   type TranscriptItem,
+  turnAfter,
   workedOpen,
 } from "./transcript.ts";
 import { findMatches, buildQuotedTargets as quotedTargets } from "./transcript-targets.ts";
 import { diffStats, toolAction, toolSummary } from "./transcript-tools.ts";
-import { stepHeading, summarizeWork } from "./work-summary.ts";
+import { stepHeading, stepStatus, summarizeWork } from "./work-summary.ts";
 
 type Live = NonNullable<Parameters<typeof reduce>[1]>;
 type Msg = EntryModelMessagePayload;
@@ -197,6 +198,65 @@ test("background coordination is silent in chat while user turns and real replie
     visible.flatMap((item) => (item.kind === "worked" ? item.steps.map((s) => s.key) : [])),
     ["start"],
   );
+});
+
+test("a reply to Worker reports names their tickets once, also while it streams in after them", () => {
+  const report = (id: number, ...reports: [string, string][]) => ({
+    ...e(id, [u("Worker report")], "eevee.notice"),
+    data: {
+      type: "ticket_reports",
+      reports: reports.map(([ticketId, title]) => ({
+        ticketId,
+        title,
+        body: "Done.",
+        dispatchNo: 1,
+        status: "review",
+        workerId: "w-1",
+        editedPaths: [],
+      })),
+    },
+  });
+  const question = {
+    ...e(3, [u("Which model?")], "eevee.notice"),
+    data: {
+      type: "ticket_message",
+      body: "Which model?",
+      ticketId: "t-5",
+      workerId: "w-5",
+      dispatchNo: 1,
+    },
+  };
+  const origins = (items: ReturnType<typeof silenceBackgroundCoordination>) =>
+    items.flatMap((item) =>
+      item.kind === "assistant" ? [item.sources?.map(({ ticketId }) => ticketId)] : [],
+    );
+  const silent = [e(4, [a([c("end", "end_turn")])]), e(5, [r("end", "ok")])];
+  const settled = reduce([
+    e(1, [u0, reply]),
+    report(2, ["t-1", "CSV"], ["t-1", "CSV"], ["t-2", "Tests"]),
+    question,
+    e(6, [a([{ type: "text", text: "Checking." }, c("read", "report")]), r("read", "ok")]),
+    e(7, [a("Both are ready.")]),
+    e(8, [u("Thanks"), a("Anytime.")]),
+  ]);
+  const visible = silenceBackgroundCoordination(settled);
+  assert.deepEqual(origins(visible), [undefined, ["t-1", "t-2", "t-5"], undefined, undefined]);
+  const labelled = visible.find((item) => item.kind === "assistant" && item.sources);
+  assert.equal(labelled?.kind === "assistant" && labelled.sources?.[0]?.title, "CSV");
+  assert.equal(isGroupedMessage(visible[1], labelled), false);
+
+  assert.deepEqual(
+    origins(
+      silenceBackgroundCoordination(
+        reduce([report(2, ["t-1", "CSV"]), ...silent, question, e(9, [a("I will ask.")])]),
+      ),
+    ),
+    [["t-5"]],
+  );
+
+  const before = reduce([e(1, [u0, reply]), report(2, ["t-1", "CSV"])]);
+  const streaming = reduce([], live({ partialText: "Ready" }));
+  assert.deepEqual(origins(silenceBackgroundCoordination(streaming, turnAfter(before))), [["t-1"]]);
 });
 
 test("silent coordination is not readable in chat, so the Router transcript needs earlier history", () => {
@@ -547,6 +607,33 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
   }
 });
 
+test("step headings and outcomes are localized, including file names and nested tool calls", () => {
+  const step = (name: string, extra = {}) => ({
+    key: "1",
+    name,
+    output: "",
+    status: "done" as const,
+    ...extra,
+  });
+  assert.deepEqual(
+    stepHeading(step("read", { args: { path: "src/csv.ts", offset: 3, limit: 4 } }), "zh-CN"),
+    { label: "已读取 csv.ts", detail: "src · 第 3–6 行", mono: false },
+  );
+  assert.equal(toolAction("mcp__docs__find", {}, "zh-CN"), "已调用 docs 的 find");
+  const code = step("codemode", { runsCode: true, children: [step("read")] });
+  assert.equal(stepHeading(code).label, "Ran code · 1 tool call");
+  assert.equal(
+    stepHeading({ ...code, status: "running", children: [] }, "zh-CN").label,
+    "正在运行代码 · 0 次工具调用",
+  );
+  const failed = step("bash", { status: "failed", details: { exitCode: 2 } });
+  assert.equal(stepStatus(failed), "Exit code 2");
+  assert.equal(stepStatus(failed, "zh-CN"), "退出码 2");
+  assert.equal(stepStatus(step("read", { status: "failed" }), "zh-CN"), "失败");
+  assert.equal(stepStatus(step("read", { status: "unpaired" }), "zh-CN"), "无结果");
+  assert.equal(stepStatus(step("bash", { details: { exitCode: 0 } })), undefined);
+});
+
 test("the transcript renders live actions, finished steps and grouped work in Chinese", () => {
   const review = {
     key: "1",
@@ -571,7 +658,7 @@ test("the transcript renders live actions, finished steps and grouped work in Ch
       3,
       "zh-CN",
     ),
-    "已批准 2 份报告，已验收 1 项任务，已向 Router 提问",
+    "已批准 2 份报告，已验收 1 张工单，已向 Router 提问",
   );
 });
 

@@ -2,9 +2,9 @@ import {
   type BackgroundTaskId,
   formatEeveeRef,
   type ProjectId,
+  parseConversationView,
   type Ticket,
   type TicketWorker,
-  WorkerId,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
 import { ArrowLeft, Ellipsis, Square } from "lucide-react";
@@ -18,7 +18,7 @@ import {
   useState,
 } from "react";
 import { api, useQuery } from "./api.ts";
-import { type TicketPanel, workerStatusLabel } from "./board.ts";
+import type { TicketPanel } from "./board.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -26,20 +26,26 @@ import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import type { MessageFocus, Quote } from "./quote.ts";
 import { failureSummary } from "./run-feedback.ts";
+import { Select } from "./select.tsx";
+import type { SettingsSection } from "./settings.tsx";
 import { useTaskList } from "./task-list.ts";
 import { RunProfile } from "./ticket-profile.tsx";
 import { reportRecordView } from "./ticket-results-core.ts";
 import { TicketStopDialog } from "./ticket-tasks.tsx";
 import { CopyButton, ErrorLine } from "./ui.tsx";
-import { workerDisplayName } from "./worker-targets.ts";
+import { workerDisplayName, workerOutcome } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 type SessionProps = {
-  path?: ReactNode;
+  start?: ReactNode;
+  placement: ReactNode;
   projectId: ProjectId;
   ticket: Ticket;
   panel: TicketPanel;
-  setPanel: (panel?: TicketPanel) => void;
+  setPanel: (panel: TicketPanel) => void;
+  openTicket: () => void;
+  openSettings: (section?: SettingsSection, provider?: string) => void;
+  close: () => void;
   quote: Quote;
   messageFocus?: MessageFocus;
   inactive: boolean;
@@ -53,6 +59,7 @@ function Execution({
   messageFocus,
   quote,
   inactive,
+  openSettings,
 }: {
   projectId: ProjectId;
   ticket: Ticket;
@@ -61,6 +68,7 @@ function Execution({
   quote: Quote;
   messageFocus?: MessageFocus;
   inactive: boolean;
+  openSettings: SessionProps["openSettings"];
 }) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState(0);
@@ -97,12 +105,19 @@ function Execution({
   const saved = useQuery(readRecord, attempt, !!record);
   const view = record ? saved.data : live.view;
   const error = record ? saved.error : live.error;
+  const failure = useMemo(
+    () =>
+      worker.failure && view && !parseConversationView(view).live.runFailure
+        ? failureSummary(worker.failure, t)
+        : undefined,
+    [view, worker.failure, t],
+  );
   useEffect(() => {
     setTask(panel.kind === "task" ? panel : undefined);
   }, [panel]);
   return (
     <div className="pane worker-execution">
-      <ErrorLine message={error || (worker.failure && failureSummary(worker.failure, t))} />
+      <ErrorLine message={error || failure} />
       {error && (
         <button
           type="button"
@@ -135,6 +150,7 @@ function Execution({
           view={view}
           hidden={inactive}
           quote={quote}
+          openSettings={openSettings}
           empty={t("No run messages yet.")}
           readEntries={entries}
           onOpenTask={record ? undefined : (taskId) => setTask({ taskId })}
@@ -199,7 +215,7 @@ function WorkerMoreMenu({ worker, onStop }: { worker: TicketWorker; onStop: () =
 }
 
 export function TicketSession(props: SessionProps) {
-  const { projectId, ticket, panel, setPanel, inactive, quote } = props;
+  const { projectId, ticket, panel, setPanel, inactive, quote, close } = props;
   const { t } = useI18n();
   const [confirmingStop, setConfirmingStop] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
@@ -207,6 +223,7 @@ export function TicketSession(props: SessionProps) {
     back.current?.focus({ preventScroll: true });
   }, []);
   const worker = ticket.workers.find((item) => item.id === panel.workerId);
+  const outcome = worker && workerOutcome(ticket, worker);
   const canStop = worker?.status === "running" && ticket.status === "running";
   useEffect(() => {
     if (inactive || !canStop) return;
@@ -226,38 +243,42 @@ export function TicketSession(props: SessionProps) {
       aria-label={worker ? workerDisplayName(worker) : t("Unavailable Worker")}
     >
       <header className="worker-site-header">
-        <button
-          ref={back}
-          className="icon"
-          type="button"
-          title={t("Back")}
-          aria-label={t("Back")}
-          onClick={() => setPanel()}
-        >
-          <ArrowLeft />
-        </button>
-        {props.path ??
-          (record ? (
-            <h3 className="truncate">
-              {panel.workerId} · {t("Execution record")}
-            </h3>
-          ) : (
-            <select
-              className="worker-target-picker"
-              aria-label={t("Worker")}
-              value={panel.workerId}
-              onChange={(event) =>
-                setPanel({ kind: "run", workerId: WorkerId.parse(event.target.value) })
-              }
-            >
-              {ticket.workers.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {workerDisplayName(item)} · {t(workerStatusLabel(item))}
-                </option>
-              ))}
-              {!worker && <option value={panel.workerId}>{t("Unavailable Worker")}</option>}
-            </select>
-          ))}
+        <span className="worker-site-single">
+          {props.start}
+          <button
+            ref={back}
+            className="icon"
+            type="button"
+            title={t("Back")}
+            aria-label={t("Back")}
+            onClick={close}
+          >
+            <ArrowLeft />
+          </button>
+        </span>
+        {!record && ticket.workers.length > 1 ? (
+          <Select
+            className="worker-target-picker"
+            ariaLabel={t("Worker")}
+            value={panel.workerId}
+            placeholder={t("Unavailable Worker")}
+            minWidth={300}
+            onChange={(workerId) => setPanel({ kind: "run", workerId })}
+            options={ticket.workers.map((item) => ({
+              value: item.id,
+              label: workerDisplayName(item),
+              hint: t(workerOutcome(ticket, item).label),
+            }))}
+          />
+        ) : (
+          <h3 className="truncate">
+            {record
+              ? t("Execution record")
+              : worker
+                ? workerDisplayName(worker)
+                : t("Unavailable Worker")}
+          </h3>
+        )}
         {worker && (
           <CopyButton
             label="Copy link"
@@ -268,6 +289,7 @@ export function TicketSession(props: SessionProps) {
         {worker && canStop && (
           <WorkerMoreMenu worker={worker} onStop={() => setConfirmingStop(true)} />
         )}
+        <span className="worker-site-single">{props.placement}</span>
       </header>
       {worker && confirmingStop && (
         <TicketStopDialog
@@ -277,16 +299,28 @@ export function TicketSession(props: SessionProps) {
           onClose={() => setConfirmingStop(false)}
         />
       )}
-      {worker && (
-        <div className="worker-site-meta">
-          {record ? workerDisplayName(worker) : <RunProfile worker={worker} />}
-          {worker.status === "running" && worker.progress && (
-            <span className="truncate" title={worker.progress}>
-              {worker.progress}
+      <div className="worker-site-meta">
+        {worker && record && <span>{workerDisplayName(worker)}</span>}
+        {outcome && !record && (
+          <>
+            <span className="ticket-status" data-status={outcome.status}>
+              {t(outcome.label)}
             </span>
-          )}
-        </div>
-      )}
+            <RunProfile worker={worker} />
+          </>
+        )}
+        <button
+          type="button"
+          className="ticket-origin worker-site-single"
+          title={ticket.title}
+          onClick={props.openTicket}
+        >
+          {ticket.title}
+        </button>
+        {!record && worker?.status === "running" && worker.progress && (
+          <p title={worker.progress}>{worker.progress}</p>
+        )}
+      </div>
       {worker ? (
         <PanelBoundary resetKeys={[worker.id, record]}>
           <Execution
@@ -298,6 +332,7 @@ export function TicketSession(props: SessionProps) {
             messageFocus={props.messageFocus}
             quote={quote}
             inactive={inactive}
+            openSettings={props.openSettings}
           />
         </PanelBoundary>
       ) : (

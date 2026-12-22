@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type EntryRecordPayload, QuestionId, type RouterQuestion } from "@eevee/protocol";
+import {
+  type EntryRecordPayload,
+  QuestionId,
+  type RouterQuestion,
+  TicketId,
+} from "@eevee/protocol";
 import {
   missingQuestion,
   questionReminders,
   questionRows,
   questionsNeedingDetails,
   referencedQuestionIds,
+  ticketsWaitingForUser,
 } from "./question-transcript.ts";
 import {
   reduceSettledTranscript,
   reduceTranscript,
   silenceBackgroundCoordination,
   splitLiveTranscript,
+  startTurn,
 } from "./transcript.ts";
 import { buildQuotedTargets, findMatches, focusRowKey } from "./transcript-targets.ts";
 
@@ -259,15 +266,30 @@ test("paginated chat slices hide leading worked blocks whose turn origin is abov
     model: [{ role: "assistant", content: "All clear." }],
   };
   const raw = reduceTranscript([bgStep, userTurn, replyTurn]);
-  const paginated = silenceBackgroundCoordination(raw, "unknown");
+  const paginated = silenceBackgroundCoordination(raw, startTurn("unknown"));
   assert.deepEqual(
     paginated.map((item) => item.kind),
     ["user", "assistant"],
   );
-  const fromStart = silenceBackgroundCoordination(raw, "user");
+  const fromStart = silenceBackgroundCoordination(raw);
   assert.deepEqual(
     fromStart.map((item) => item.kind),
     ["worked", "user", "assistant"],
+  );
+});
+
+test("only pending questions leave their ticket waiting for the user", () => {
+  const [open, closed] = [TicketId.from(4), TicketId.from(5)];
+  assert.deepEqual(
+    [
+      ...ticketsWaitingForUser([
+        question,
+        { ...question, ticketId: open },
+        { ...answered, ticketId: closed },
+        { ...withdrawn, ticketId: closed },
+      ]),
+    ],
+    [open],
   );
 });
 

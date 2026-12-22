@@ -6,7 +6,7 @@ import {
   reduceTranscript,
   silenceBackgroundCoordination,
   toolAnchor,
-  turnOriginAfter,
+  turnAfter,
 } from "./transcript.ts";
 import {
   entryIdFromKey,
@@ -191,7 +191,7 @@ test("a gap cuts off tool pairing, origin, reply previews and unaddressed text q
   const step = work.steps[0];
   assert.ok(step && isToolStep(step));
   assert.equal(step.status, "unpaired");
-  assert.equal(turnOriginAfter(past), "unknown");
+  assert.equal(turnAfter(past).origin, "unknown");
   const rows = [...past, ...current.finalItems];
   assert.equal(
     silenceBackgroundCoordination(rows).filter((item) => item.kind === "worked").length,

@@ -5,12 +5,14 @@ import {
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
+  type NoticeData,
   type ParsedConversationLive,
   parseNoticeData,
   QuestionId,
   REPLY_RECOVERY_ENTRY_KIND,
   type RouterQuestion,
   stripRouterInputFraming,
+  type TicketId,
   type WorkerId,
 } from "@eevee/protocol";
 import { parseUserReferences, type UserReference } from "./message-references.ts";
@@ -73,6 +75,8 @@ export type Worked = {
   durationMs?: number;
 };
 
+export type TicketSource = { ticketId: TicketId; title?: string };
+
 export type Prose = {
   markEntryId?: number;
   kind: "user" | "assistant" | "notice" | "error";
@@ -88,6 +92,7 @@ export type Prose = {
   questionId?: QuestionId;
   taskId?: BackgroundTaskId;
   from?: "router" | WorkerId;
+  sources?: readonly TicketSource[];
   thinking?: string;
   thinkingActive?: boolean;
   interim?: boolean;
@@ -177,6 +182,12 @@ type LoopState = {
   turnStartedAt?: number;
   lastActivityAt?: number;
 };
+
+function noticeSources(notice?: NoticeData): readonly TicketSource[] {
+  if (notice?.type === "ticket_message") return [{ ticketId: notice.ticketId }];
+  if (notice?.type !== "ticket_reports") return [];
+  return notice.reports.map(({ ticketId, title }) => ({ ticketId, title }));
+}
 
 export function streamingThought(thinking: string, thinkingActive: boolean): Prose {
   return {
@@ -364,6 +375,7 @@ function reduceMessagesSlice(
       if (text.trim()) {
         const raw = asRecord(data);
         const noticeData = kind === "eevee.notice" ? parseNoticeData(data) : undefined;
+        const sources = noticeSources(noticeData);
         const questionId =
           raw.type === "question_answered" && QuestionId.is(raw.questionId)
             ? raw.questionId
@@ -374,6 +386,7 @@ function reduceMessagesSlice(
             key,
             from: noticeData.workerId,
             text: noticeData.body,
+            sources,
             ...(at !== undefined ? { at } : {}),
           });
         } else {
@@ -384,6 +397,7 @@ function reduceMessagesSlice(
             text,
             ...(at !== undefined ? { at } : {}),
             ...(questionId ? { questionId } : {}),
+            ...(sources.length ? { sources } : {}),
             ...(kind === "eevee.task-notification" && BackgroundTaskId.is(taskId)
               ? { taskId }
               : {}),
@@ -805,23 +819,63 @@ export function reduceTranscript(entries: readonly EntryRecordPayload[], live?: 
   return tail.length ? [...prefix, ...tail] : prefix;
 }
 
-export type TurnOrigin = "user" | "background" | "unknown";
+type TurnOrigin = "user" | "background" | "unknown";
+
+export type Turn = {
+  origin: TurnOrigin;
+  sources: readonly TicketSource[];
+  started: boolean;
+};
+
+export function startTurn(origin: TurnOrigin = "user"): Turn {
+  return { origin, sources: [], started: false };
+}
+
+function nextTurn(turn: Turn, item: TranscriptItem): Turn {
+  switch (item.kind) {
+    case "user":
+      return startTurn();
+    case "gap":
+      return startTurn("unknown");
+    case "notice": {
+      const waiting = turn.started ? [] : turn.sources;
+      const added = item.sources?.filter(
+        ({ ticketId }, index, all) =>
+          !waiting.some((source) => source.ticketId === ticketId) &&
+          all.findIndex((source) => source.ticketId === ticketId) === index,
+      );
+      return { origin: "background", sources: [...waiting, ...(added ?? [])], started: false };
+    }
+    case "worked":
+      return { ...turn, started: true };
+    case "assistant":
+      return item.text.trim() ? { ...turn, sources: [], started: true } : turn;
+    default:
+      return turn;
+  }
+}
+
+export function turnAfter(items: readonly TranscriptItem[], initial = startTurn()): Turn {
+  return items.reduce(nextTurn, initial);
+}
 
 export function silenceBackgroundCoordination(
   items: readonly TranscriptItem[],
-  initial?: TurnOrigin,
+  initial = startTurn(),
   reveal?: string,
 ): readonly TranscriptItem[] {
-  let origin: TurnOrigin = initial ?? "user";
+  let turn = initial;
   const result: TranscriptItem[] = [];
+  const attributed = (reply: Prose, { sources }: Turn): Prose =>
+    sources.length ? { ...reply, sources } : reply;
   for (const item of items) {
+    const before = turn;
+    turn = nextTurn(turn, item);
+    const { origin } = turn;
     if (item.kind === "notice") {
       if (reveal === item.key) result.push(item);
-      origin = "background";
       continue;
     }
-    if (item.kind === "gap") origin = "unknown";
-    if (item.kind === "user") origin = "user";
     if (item.kind === "worked") {
       if (origin === "user" || reveal?.startsWith("tool:")) {
         const steps = item.steps.filter(
@@ -833,12 +887,17 @@ export function silenceBackgroundCoordination(
         if (steps.some((step) => isToolStep(step)))
           result.push({ ...item, steps, autoOpen: false, liveThinking: undefined });
       }
-      if (item.liveThinking) result.push(streamingThought(item.liveThinking, item.live));
+      if (item.liveThinking)
+        result.push(attributed(streamingThought(item.liveThinking, item.live), before));
       continue;
     }
     if (origin !== "user" && item.kind === "assistant" && !item.text.trim() && !item.streaming)
       continue;
-    result.push(item);
+    result.push(
+      item.kind === "assistant" && (item.text.trim() || item.streaming)
+        ? attributed(item, before)
+        : item,
+    );
   }
   return result;
 }
@@ -852,16 +911,6 @@ export function readableCount(items: readonly TranscriptItem[], chat: boolean) {
   return items.filter((item) =>
     chat ? isConversationMessage(item) : item.kind !== "date" && item.kind !== "gap",
   ).length;
-}
-
-export function turnOriginAfter(items: readonly TranscriptItem[]): TurnOrigin | undefined {
-  let origin: TurnOrigin | undefined;
-  for (const item of items) {
-    if (item.kind === "user") origin = "user";
-    else if (item.kind === "notice") origin = "background";
-    else if (item.kind === "gap") origin = "unknown";
-  }
-  return origin;
 }
 
 function usageTokens(
@@ -902,7 +951,8 @@ export function isGroupedMessage(
   if (!previous || !current) return false;
   if (
     (previous.kind !== "user" && previous.kind !== "assistant") ||
-    previous.kind !== current.kind
+    previous.kind !== current.kind ||
+    current.sources
   ) {
     return false;
   }

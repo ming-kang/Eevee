@@ -86,7 +86,7 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
           aria-controls={listId}
           aria-activedescendant={selected >= 0 ? `${listId}-${selected}` : undefined}
           aria-label={t("Search commands")}
-          placeholder={t("Search projects or commands…")}
+          placeholder={t("Search tickets, projects, or commands…")}
           autoComplete="off"
           value={query}
           onChange={(event) => {
@@ -114,6 +114,7 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
             >
               {item.icon}
               <span className="grow truncate">{item.label}</span>
+              {item.detail && <span className="palette-detail">{item.detail}</span>}
               {item.keys && <kbd>{shortcutLabel(item.keys)}</kbd>}
             </button>
           </div>

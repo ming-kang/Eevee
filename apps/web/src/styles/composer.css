@@ -90,7 +90,7 @@
   @container (max-width: 539px) {
     .composer-tools .icon > span { display: none; }
   }
-  .composer-actions > .icon { @apply size-8 shrink-0 rounded-full; corner-shape: round; }
+  .composer-actions > .icon { @apply size-8 shrink-0 rounded-full; }
   .composer-send.primary.icon { background: var(--ev-accent); color: var(--ev-accent-fg); }
   .composer-send.primary.icon:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--ev-accent-hover); color: var(--ev-accent-fg); }
   .composer-send.primary.icon:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }
@@ -105,7 +105,7 @@
   @media (pointer: coarse) {
     .composer-notice .button { @apply min-h-11; }
   }
-  .context-meter { @apply inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs whitespace-nowrap text-subtle tabular-nums; corner-shape: round; }
+  .context-meter { @apply inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs whitespace-nowrap text-subtle tabular-nums; }
   button.context-meter { @apply bg-transparent; }
   button.context-meter:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   .context-meter-track { stroke: currentColor; opacity: 0.24; }

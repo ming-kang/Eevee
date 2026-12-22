@@ -1,6 +1,5 @@
 import { ProjectId, type ProjectSummary } from "@eevee/protocol";
 import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
-import { Plus, RotateCw } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -23,16 +22,14 @@ import { type Command, settingsCommands } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { type ProjectActivity, updateProjectActivity } from "./project-activity.ts";
-import { ProjectAvatar } from "./project-avatar.tsx";
 import { cleanupProjectClientState, getProjectIcon, setProjectIcon } from "./project-client.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { Welcome } from "./welcome.tsx";
 import { CommandPalette, type Overlay, Workbench } from "./workbench.tsx";
-import { SettingsButton } from "./workbench-sidebar.tsx";
 
 const ShortcutsDialog = lazy(() =>
   import("./global-commands.tsx").then((m) => ({ default: m.ShortcutsDialog })),
@@ -75,6 +72,12 @@ export function App() {
     const id = readStorage(projectKey);
     return ProjectId.is(id) ? id : null;
   });
+  const [composerFocus, setComposerFocus] = useState<ProjectId>();
+  useEffect(() => {
+    if (!composerFocus) return;
+    setComposerFocus(undefined);
+    document.getElementById("routerMessage")?.focus();
+  }, [composerFocus]);
   const [incoming, setIncoming] = useState<{ projectId: ProjectId; selection: BoardSelection }>();
   const previousActivity = useRef<ProjectActivity>({});
   useEffect(() => {
@@ -252,6 +255,21 @@ export function App() {
     writeStorage(projectKey, id);
     setSelected(id);
   }, []);
+  function saveProject(saved: ProjectSummary, icon: string) {
+    const created = !projects.some(({ id }) => id === saved.id);
+    invalidateWorkspaceFiles(saved.id);
+    setProjectIcon(saved.id, icon);
+    setProjects((current) =>
+      current.some((item) => item.id === saved.id)
+        ? current.map((item) => (item.id === saved.id ? saved : item))
+        : [...current, saved],
+    );
+    select(saved.id);
+    closeDialog();
+    refreshReadiness();
+    showToast("Project saved");
+    if (created) setComposerFocus(saved.id);
+  }
   return (
     <>
       {project ? (
@@ -271,31 +289,14 @@ export function App() {
           appearance={appearance}
         />
       ) : (
-        <main className="welcome">
-          <ProjectAvatar logo />
-          <h1>Eevee</h1>
-          <ErrorLine message={loaded.error} />
-          {loaded.error ? (
-            <button
-              type="button"
-              className="primary"
-              onClick={() => setProjectsRevision((current) => current + 1)}
-            >
-              <RotateCw /> {t("Retry")}
-            </button>
-          ) : loaded.data || projectsRevision > 0 ? (
-            <button type="button" className="primary" onClick={newProject}>
-              <Plus /> {t("New project")}
-            </button>
-          ) : (
-            <Empty>{t("Connecting…")}</Empty>
-          )}
-          <SettingsButton
-            className="button"
-            attention={attention}
-            open={() => openSettings(attention?.section, attention?.provider)}
-          />
-        </main>
+        <Welcome
+          ready={!!loaded.data && loaded.data.projects.every(({ id }) => isRetiredProject(id))}
+          error={loaded.error}
+          retry={() => setProjectsRevision((current) => current + 1)}
+          covered={dialog !== undefined || overlay !== undefined}
+          openSettings={openSettings}
+          created={saveProject}
+        />
       )}
       {(dialog?.kind === "new" || dialog?.kind === "project") && (
         <Suspense fallback={null}>
@@ -320,19 +321,7 @@ export function App() {
               setProjectsRevision((current) => current + 1);
               refreshReadiness();
             }}
-            saved={(saved, icon) => {
-              invalidateWorkspaceFiles(saved.id);
-              setProjectIcon(saved.id, icon);
-              setProjects((current) =>
-                current.some((item) => item.id === saved.id)
-                  ? current.map((item) => (item.id === saved.id ? saved : item))
-                  : [...current, saved],
-              );
-              select(saved.id);
-              closeDialog();
-              refreshReadiness();
-              showToast("Project saved");
-            }}
+            saved={saveProject}
           />
         </Suspense>
       )}

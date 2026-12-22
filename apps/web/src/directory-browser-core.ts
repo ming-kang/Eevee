@@ -28,3 +28,16 @@ export function filterDirectories(
   const needle = query.trim().toLowerCase();
   return entries.filter(({ name }) => name.toLowerCase().includes(needle));
 }
+
+export function directoryName(path: string): string {
+  const trimmed = path.trim();
+  if (/^[/\\]{2}[^/\\]*[/\\]?$/.test(trimmed)) return "";
+  const crumbs = directoryBreadcrumbs(trimmed);
+  const name = crumbs.at(-1)?.name ?? "";
+  if (/^(?:\.{1,2}|~)$/.test(name)) return "";
+  return crumbs.length === 1 ? (name.split(/[/\\]+/).findLast(Boolean) ?? "") : name;
+}
+
+export function resolveProjectTitle(typed: string | undefined, directory: string): string {
+  return typed?.trim() || directoryName(directory);
+}

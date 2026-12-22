@@ -8,6 +8,9 @@
   .palette-results { @apply max-h-[min(27rem,65dvh)] overflow-y-auto overscroll-contain p-2; }
   .palette-results h3 { @apply px-2.5 pt-2 pb-1 text-xs font-normal text-caption; }
   .palette-results .row[aria-selected="true"] { background: var(--ev-selected); }
+  .palette-results .ticket-state { @apply size-4; }
+  .palette-results .project-avatar { @apply size-5 rounded-md; }
+  .palette-detail { @apply shrink-0 text-xs text-subtle tabular-nums; }
   .palette-path { @apply min-w-0 flex-1 text-xs text-subtle; }
   .command-palette kbd, .shortcut-sheet kbd {
     @apply shrink-0 rounded-md border border-line-strong px-1.5 py-0.5 font-sans text-xs whitespace-nowrap text-muted;
@@ -22,9 +25,6 @@
   }
   @media (max-width: 1200px) {
     .toast-stack[data-in-dialog="false"] { bottom: auto; top: calc(var(--ev-header-h) + 0.5rem); }
-  }
-  @media (max-width: 880px) {
-    .toast-stack[data-in-dialog="false"] { @apply mt-12; }
   }
   body:has(dialog[open] .toast-stack) .toast-stack[data-in-dialog="false"],
   dialog:has(dialog[open] .toast-stack) > .toast-stack,

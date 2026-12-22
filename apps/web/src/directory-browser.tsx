@@ -1,11 +1,29 @@
+import { EeveeApiError } from "@eevee/protocol/client";
 import { ArrowUp, ChevronRight, Folder, FolderPlus, GitBranch, Search } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { directoryBreadcrumbs, filterDirectories } from "./directory-browser-core.ts";
+import { FieldError } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 
 const LIMIT = 200;
+
+export async function unreachableDirectories(
+  error: unknown,
+  paths: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (!(error instanceof EeveeApiError) || error.error.code !== "not_ready") return new Set();
+  const checked = await Promise.all(
+    paths.map((path) =>
+      api.listDirectories({ path, limit: 1 }).then(
+        ({ exactDirectory }) => exactDirectory === null,
+        () => true,
+      ),
+    ),
+  );
+  return new Set(paths.filter((_, index) => checked[index]));
+}
 
 export function DirectoryBrowser({
   initialPath,
@@ -39,9 +57,14 @@ function DirectoryPanel({
   const { t } = useI18n();
   const [filter, setFilter] = useState("");
   const [settled, setSettled] = useState("");
-  const [folderName, setFolderName] = useState<string>();
+  const [creating, setCreating] = useState(false);
   const breadcrumb = useRef<HTMLElement>(null);
-  const action = useAction();
+  const contents = useRef<HTMLElement>(null);
+  const newFolder = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body || document.activeElement?.tagName === "DIALOG")
+      contents.current?.focus({ preventScroll: true });
+  }, []);
   const load = useCallback(
     (signal: AbortSignal) => api.listDirectories({ path, limit: LIMIT }, signal),
     [path],
@@ -125,52 +148,27 @@ function DirectoryPanel({
           />
         </label>
         <button
+          ref={newFolder}
           type="button"
           className="button"
-          disabled={!location || folderName !== undefined}
-          onClick={() => setFolderName("")}
+          disabled={!location}
+          aria-expanded={creating}
+          onClick={() => setCreating(!creating)}
         >
           <FolderPlus /> {t("New folder")}
         </button>
       </div>
-      {folderName !== undefined && (
-        <form
-          className="directory-controls"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (location && folderName.trim())
-              void action.run(async () => {
-                const created = await api.createDirectory({
-                  parent: location,
-                  name: folderName.trim(),
-                });
-                navigate(created.path);
-              });
+      {creating && location && (
+        <NewFolder
+          parent={location}
+          created={navigate}
+          cancel={() => {
+            newFolder.current?.focus();
+            setCreating(false);
           }}
-        >
-          <input
-            className="input"
-            aria-label={t("Folder name")}
-            placeholder={t("Folder name")}
-            value={folderName}
-            onChange={(event) => setFolderName(event.target.value)}
-          />
-          <button type="submit" className="button" disabled={!folderName.trim() || action.busy}>
-            {t("Create folder")}
-          </button>
-          <button
-            type="button"
-            className="button"
-            disabled={action.busy}
-            onClick={() => setFolderName(undefined)}
-          >
-            {t("Cancel")}
-          </button>
-        </form>
+        />
       )}
-      <ErrorLine
-        message={error || filtered.error || (folderName !== undefined ? action.error : undefined)}
-      />
+      <ErrorLine message={error || filtered.error} />
       <div className="directory-contents">
         <aside className="directory-shortcuts scroll" aria-label={t("Directory shortcuts")}>
           {roots.map((entry) => (
@@ -200,7 +198,12 @@ function DirectoryPanel({
             </button>
           ))}
         </aside>
-        <div className="directory-entries scroll">
+        <section
+          ref={contents}
+          className="directory-entries scroll"
+          aria-label={t("Subdirectories")}
+          tabIndex={-1}
+        >
           {!data && !error && <Empty>{t("Loading…")}</Empty>}
           {data && !entries.length && <Empty>{t("No directories found.")}</Empty>}
           {entries.map((entry) => (
@@ -220,7 +223,7 @@ function DirectoryPanel({
               <ChevronRight />
             </button>
           ))}
-        </div>
+        </section>
       </div>
       <div className="dialog-actions">
         <button type="button" className="button" onClick={close}>
@@ -229,12 +232,66 @@ function DirectoryPanel({
         <button
           type="button"
           className="primary"
-          disabled={!location || action.busy}
+          disabled={!location}
           onClick={() => location && select(location)}
         >
           {t("Use this directory")}
         </button>
       </div>
     </div>
+  );
+}
+
+function NewFolder({
+  parent,
+  created,
+  cancel,
+}: {
+  parent: string;
+  created: (path: string) => void;
+  cancel: () => void;
+}) {
+  const { t } = useI18n();
+  const [name, setName] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const errorId = useId();
+  const action = useAction();
+  useEffect(() => {
+    if (!action.busy) input.current?.focus();
+  }, [action.busy]);
+  return (
+    <form
+      className="grid gap-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!name.trim() || action.busy) return;
+        void action.run(async () =>
+          created((await api.createDirectory({ parent, name: name.trim() })).path),
+        );
+      }}
+    >
+      <div className="directory-controls">
+        <input
+          ref={input}
+          className="input"
+          aria-label={t("Folder name")}
+          aria-invalid={action.error ? true : undefined}
+          aria-describedby={action.error ? errorId : undefined}
+          placeholder={t("Folder name")}
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            action.clear();
+          }}
+        />
+        <button type="submit" className="button" disabled={!name.trim() || action.busy}>
+          {t("Create folder")}
+        </button>
+        <button type="button" className="button" disabled={action.busy} onClick={cancel}>
+          {t("Cancel")}
+        </button>
+      </div>
+      <FieldError id={errorId} message={action.error} />
+    </form>
   );
 }

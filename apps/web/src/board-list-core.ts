@@ -1,13 +1,14 @@
-import type {
-  QuestionId,
-  RouterQuestion,
-  RunFailureSummary,
-  TicketSummary as Ticket,
-  TicketId,
-  TicketWorkerProgress,
+import {
+  isClosedTicket,
+  type QuestionId,
+  type RouterQuestion,
+  type RunFailureSummary,
+  type TicketSummary as Ticket,
+  type TicketId,
+  type TicketWorkerProgress,
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
-import { type BoardOrder, sortDoneTickets, sortOpenTickets } from "./board-order.ts";
+import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.ts";
 import { plainText } from "./markdown-text.ts";
 
 const RECENT_CLOSED_LIMIT = 5;
@@ -30,7 +31,7 @@ export type BoardListMessage =
       readonly more: number;
     }
   | { readonly kind: "services"; readonly text?: string }
-  | { readonly kind: "failure"; readonly failure?: RunFailureSummary; readonly text?: string }
+  | { readonly kind: "stuck"; readonly failure?: RunFailureSummary }
   | { readonly kind: "preview"; readonly text?: string };
 
 type BoardListContent = {
@@ -38,17 +39,46 @@ type BoardListContent = {
   readonly actions: readonly BoardListAction[];
 };
 
+type BoardStanding = "question" | "failed" | "blocked" | "active" | "draft" | "closed";
+
+const ACTIVE_STANDINGS: ReadonlySet<Ticket["status"]> = new Set(["running", "stopping", "review"]);
+
+function boardStanding(ticket: Ticket, waiting: ReadonlySet<TicketId | undefined>): BoardStanding {
+  if (waiting.has(ticket.id)) return "question";
+  if (isClosedTicket(ticket)) return "closed";
+  if (ticket.status === "failed" || ticket.status === "blocked") return ticket.status;
+  return ACTIVE_STANDINGS.has(ticket.status) ? "active" : "draft";
+}
+
 export function boardTicketGroups(
   tickets: readonly Ticket[],
+  questions: readonly RouterQuestion[],
   order: BoardOrder,
   recentLimit = RECENT_CLOSED_LIMIT,
 ) {
-  const closed = sortDoneTickets(tickets);
+  const waiting = new Set(
+    questions.filter(({ status }) => status === "pending").map(({ ticketId }) => ticketId),
+  );
+  const standings = Map.groupBy(tickets, (ticket) => boardStanding(ticket, waiting));
+  const zones = new Map<TicketId, readonly TicketId[]>();
+  const placed = (standing: BoardStanding) => {
+    const sorted = sortByPlacement(standings.get(standing) ?? [], order);
+    const ids = Map.groupBy(
+      sorted.map(({ id }) => id),
+      (id) => order.pinned.includes(id),
+    );
+    for (const zone of ids.values()) for (const id of zone) zones.set(id, zone);
+    return sorted;
+  };
+  const closed = sortByRecency(standings.get("closed") ?? []);
   const limit = Math.max(0, recentLimit);
   return {
-    ongoing: sortOpenTickets(tickets, order),
+    attention: [...placed("question"), ...placed("failed"), ...placed("blocked")],
+    active: placed("active"),
+    drafts: placed("draft"),
     recent: closed.slice(0, limit),
     earlier: closed.slice(limit),
+    zones,
   };
 }
 
@@ -214,14 +244,9 @@ export function boardListContent(
   }
 
   const actions = withServiceAndLinkActions(ticket, undefined);
-  if (ticket.status === "failed") {
+  if (ticket.status === "failed" || ticket.status === "blocked") {
     const failure = ticket.lastDispatch?.failure;
-    return {
-      message: failure
-        ? { kind: "failure", failure }
-        : { kind: "failure", text: plainText(ticket.preview ?? "") || undefined },
-      actions,
-    };
+    return { message: { kind: "stuck", ...(failure && { failure }) }, actions };
   }
   if (actions.some((action) => action.kind === "services")) {
     return {

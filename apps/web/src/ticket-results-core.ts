@@ -10,6 +10,7 @@ import {
   type TicketResultsResponse,
   WorkerId,
 } from "@eevee/protocol";
+import { plainText } from "./markdown-text.ts";
 import type { ProjectFeedSignal, TimelineItem } from "./project-events-core.ts";
 
 export type ReportTranscript = {
@@ -114,15 +115,26 @@ export function reportSummaryText(
   return result.preview?.trim() || result.failure?.reason;
 }
 
-export function reportIndexLabel(
-  result: Pick<
-    TicketResultSummary,
-    "workerId" | "description" | "workerTitle" | "preview" | "failure"
-  >,
-): string {
-  const id = result.workerId;
-  const summary = reportSummaryText(result);
-  return summary ? `${id} · ${summary}` : id;
+const REASON_LIMIT = 160;
+
+export function reportReason(
+  results: readonly TicketResultSummary[],
+  workerId: WorkerId,
+): string | undefined {
+  const result = results.find((item) => item.workerId === workerId);
+  const text = result?.description?.trim() || plainText(result?.preview ?? "");
+  const characters = [...text];
+  return characters.length > REASON_LIMIT
+    ? `${characters.slice(0, REASON_LIMIT).join("")}…`
+    : text || undefined;
+}
+
+export function hasEarlierResults(index: {
+  readonly visible: number;
+  readonly more: boolean;
+  readonly error: string;
+}) {
+  return index.visible > 0 || index.more || !!index.error;
 }
 
 export async function loadTicketResultRange(

@@ -13,6 +13,7 @@ import {
   ArrowRight,
   ChevronsUpDown,
   ChevronUp,
+  KanbanSquare,
   LoaderCircle,
   Reply,
   X,
@@ -47,6 +48,7 @@ import {
   type QuoteAnchor,
   splitLeadingQuote,
 } from "./quote.ts";
+import { useRichMarkdown } from "./rich-markdown.tsx";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
 import {
@@ -56,6 +58,7 @@ import {
   type Prose,
   readableCount,
   splitLiveTranscript,
+  type TicketSource,
   type TranscriptItem,
 } from "./transcript.ts";
 import {
@@ -150,6 +153,40 @@ export function useConversation(connect: Connection, enabled = true) {
   return { view, error: failed || error };
 }
 
+const SHOWN_SOURCES = 2;
+
+function MessageOrigin({ sources }: { sources: readonly TicketSource[] }) {
+  const { t } = useI18n();
+  const rich = useRichMarkdown();
+  if (!rich) return null;
+  const titled = sources.map(({ ticketId, title }) => ({
+    ticketId,
+    title: rich.tickets.get(ticketId)?.title ?? title ?? ticketId,
+  }));
+  const rest = titled.slice(SHOWN_SOURCES);
+  return (
+    <div className="message-origin">
+      <KanbanSquare aria-hidden="true" />
+      <span>{t("From ticket")}</span>
+      {titled.slice(0, SHOWN_SOURCES).map(({ ticketId, title }) => (
+        <button
+          key={ticketId}
+          type="button"
+          title={title}
+          onClick={() =>
+            rich.openBoardRef({ kind: "ticket", ticketId, selection: { id: ticketId } })
+          }
+        >
+          {title}
+        </button>
+      ))}
+      {rest.length > 0 && (
+        <span title={rest.map(({ title }) => title).join("\n")}>+{rest.length}</span>
+      )}
+    </div>
+  );
+}
+
 const Message = memo(function Message({
   item,
   mode,
@@ -241,7 +278,9 @@ const Message = memo(function Message({
                 <div className="message-images">
                   {item.images.map(({ mimeType, data, blobUrl, index }) => {
                     const source = data ?? (blobUrl ? { blobUrl } : undefined);
-                    const image = source && imagePreview(mimeType, source, `Image ${index + 1}`);
+                    const image =
+                      source &&
+                      imagePreview(mimeType, source, t("Image {number}", { number: index + 1 }));
                     return (
                       image && (
                         <button
@@ -306,6 +345,7 @@ const Message = memo(function Message({
           ) : (
             sender
           )}
+          {item.kind === "assistant" && item.sources && <MessageOrigin sources={item.sources} />}
           {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
           {item.text && (
             <Markdown
@@ -473,6 +513,7 @@ export const Transcript = memo(function Transcript({
   quote,
   markMessage,
   openQuoteAnchor,
+  openSettings,
 }: {
   view?: ConversationViewPayload;
   projectId: ProjectId;
@@ -493,6 +534,7 @@ export const Transcript = memo(function Transcript({
   quote?: Quote;
   markMessage?: (entryId: number) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
+  openSettings?: (section: "providers" | "models", provider?: string) => void;
 }) {
   const { t, locale } = useI18n();
   const conversationId = view?.conversation.id;
@@ -512,7 +554,18 @@ export const Transcript = memo(function Transcript({
       ? questionIdFromKey(target.key)
       : undefined;
   const history = useTranscriptHistory(projectId, view, readEntries, hidden, target);
-  const live = useMemo(() => view && parseConversationView(view).live, [view]);
+  const { live, agent } = useMemo(
+    () => (view ? parseConversationView(view) : { live: undefined, agent: undefined }),
+    [view],
+  );
+  const provider = agent?.model?.provider;
+  const openFailureSettings = useMemo(
+    () =>
+      openSettings &&
+      ((section: "providers" | "models") =>
+        openSettings(section, section === "providers" ? provider : undefined)),
+    [openSettings, provider],
+  );
   const { speed, settled } = useTranscriptTps(view, live);
   const failure =
     live?.busy || live?.runFailure?.reason === "aborted" || live?.runFailure?.reason === "reset"
@@ -842,6 +895,7 @@ export const Transcript = memo(function Transcript({
               retryAt={live?.retryAt}
               attempt={live?.attempt}
               retry={retry}
+              openSettings={openFailureSettings}
             />
           )}
         </div>

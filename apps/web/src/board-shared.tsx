@@ -8,6 +8,7 @@ import {
   CircleX,
   LoaderCircle,
   type LucideIcon,
+  MessageCircleQuestionMark,
 } from "lucide-react";
 import { TICKET_STATUS_LABELS } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
@@ -23,20 +24,29 @@ const statusIcons = {
   done: CircleCheck,
 } satisfies Record<TicketSummary["status"], LucideIcon>;
 
-export function TicketStatus({ status }: { status: TicketSummary["status"] }) {
+type TicketStatusProps = {
+  status: TicketSummary["status"];
+  waitingForUser?: boolean;
+};
+
+export function TicketStatus({ status, waitingForUser }: TicketStatusProps) {
   const { t } = useI18n();
   return (
-    <span className="ticket-status" data-status={status}>
-      {t(TICKET_STATUS_LABELS[status])}
+    <span className="ticket-status" data-status={waitingForUser ? "question" : status}>
+      {t(waitingForUser ? "Waiting for you" : TICKET_STATUS_LABELS[status])}
     </span>
   );
 }
 
-export function TicketStateIcon({ status }: { status: TicketSummary["status"] }) {
+export function TicketStateIcon({ status, waitingForUser }: TicketStatusProps) {
   const { t } = useI18n();
-  const StatusIcon = statusIcons[status];
+  const StatusIcon = waitingForUser ? MessageCircleQuestionMark : statusIcons[status];
   return (
-    <span className="ticket-toggle" data-status={status} title={t(TICKET_STATUS_LABELS[status])}>
+    <span
+      className="ticket-toggle"
+      data-status={waitingForUser ? "question" : status}
+      title={t(waitingForUser ? "Waiting for you" : TICKET_STATUS_LABELS[status])}
+    >
       <StatusIcon className="ticket-state" aria-hidden="true" />
     </span>
   );

@@ -54,11 +54,7 @@ export async function resolveSource(
       if (!current) return { kind: "unavailable" };
       const target: SourceTarget = {
         kind: "board",
-        selection: {
-          id: anchor.ticketId,
-          section: "requirements",
-          todoId: anchor.todoId,
-        },
+        selection: { id: anchor.ticketId, todoId: anchor.todoId },
       };
       return current.specVersion !== anchor.specVersion ? { ...target, changed: true } : target;
     }

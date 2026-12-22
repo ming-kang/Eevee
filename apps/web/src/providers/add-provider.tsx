@@ -8,6 +8,8 @@ import {
 import { ScanSearch } from "lucide-react";
 import { useState } from "react";
 import { api, useAction } from "../api.ts";
+import { checkFields } from "../form-errors.ts";
+import { FieldError, useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { headerRows, parseHeaders, providerBaseUrlError } from "../provider-form.ts";
 import { Select } from "../select.tsx";
@@ -16,47 +18,52 @@ import { type DiscoveredModels, Discovery } from "./discovery.tsx";
 import { ApiSelect, HeadersEditor, SecretInput } from "./fields.tsx";
 import { providerPresetForUrl, providerSlug, providerSlugFromUrl } from "./provider-presets.ts";
 
-export function AddProvider({
-  catalog,
-  taken,
-  close,
-  added,
-}: {
+type AddProviderProps = {
   catalog?: ProviderCatalogResponse;
   taken: ReadonlySet<string>;
-  close: () => void;
   added: (provider: ProviderDetail) => void;
-}) {
+  error?: string;
+};
+
+export function AddProviderDialog({ close, ...props }: AddProviderProps & { close: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Dialog title={t("Add provider")} className="provider-modal" onClose={close}>
+      <AddProvider {...props} />
+    </Dialog>
+  );
+}
+
+export function AddProvider({ catalog, taken, added, error }: AddProviderProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<"builtin" | "custom">("builtin");
   return (
-    <Dialog title={t("Add provider")} className="provider-modal" onClose={close}>
-      <div className="provider-modal-body">
-        <fieldset className="segments provider-mode" aria-label={t("Provider source")}>
-          <button
-            className="tab"
-            type="button"
-            aria-pressed={mode === "builtin"}
-            onClick={() => setMode("builtin")}
-          >
-            {t("Built-in")}
-          </button>
-          <button
-            className="tab"
-            type="button"
-            aria-pressed={mode === "custom"}
-            onClick={() => setMode("custom")}
-          >
-            {t("Custom")}
-          </button>
-        </fieldset>
-        {mode === "builtin" ? (
-          <Builtin catalog={catalog} added={added} />
-        ) : (
-          <Custom catalog={catalog} taken={taken} added={added} />
-        )}
-      </div>
-    </Dialog>
+    <div className="provider-modal-body">
+      <fieldset className="segments provider-mode" aria-label={t("Provider source")}>
+        <button
+          className="tab"
+          type="button"
+          aria-pressed={mode === "builtin"}
+          onClick={() => setMode("builtin")}
+        >
+          {t("Built-in")}
+        </button>
+        <button
+          className="tab"
+          type="button"
+          aria-pressed={mode === "custom"}
+          onClick={() => setMode("custom")}
+        >
+          {t("Custom")}
+        </button>
+      </fieldset>
+      <ErrorLine message={error} />
+      {mode === "builtin" ? (
+        <Builtin catalog={catalog} added={added} />
+      ) : (
+        <Custom catalog={catalog} taken={taken} added={added} />
+      )}
+    </div>
   );
 }
 
@@ -70,32 +77,34 @@ function Builtin({
   const { t } = useI18n();
   const [id, setId] = useState("");
   const [key, setKey] = useState("");
-  const action = useAction();
+  const form = useFormAction();
   const candidates = [...(catalog?.providers ?? [])].sort(
     (a, b) => Number(a.configured) - Number(b.configured) || a.name.localeCompare(b.name),
   );
   const provider = candidates.find((item) => item.id === id);
   return (
     <form
+      {...form.props}
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!provider) return;
-        void action.run(async () => {
+        if (form.busy) return;
+        void form.run(async () => {
+          checkFields({ provider: provider ? undefined : t("Choose a provider.") });
           if (key.trim()) await api.setProviderApiKey(id, { key: key.trim() });
           added((await api.getProviderDetail(id)).provider);
         });
       }}
     >
-      <div className="field">
+      <div className="field" data-autofocus data-invalid={form.issues.provider ? true : undefined}>
         <span>{t("Provider")}</span>
         <Select
           variant="field"
           searchable
           searchPlaceholder={t("Search providers")}
-          ariaLabel={t("Provider")}
-          placeholder={t("Select from catalog")}
-          disabled={action.busy}
+          ariaLabel={[t("Provider"), form.issues.provider].filter(Boolean).join(" · ")}
+          placeholder={t("Choose a provider")}
+          disabled={form.busy}
           value={id}
           options={candidates.map((item) => ({
             value: item.id,
@@ -105,8 +114,10 @@ function Builtin({
           onChange={(next) => {
             setId(next);
             setKey("");
+            form.reset();
           }}
         />
+        <FieldError message={form.issues.provider} />
       </div>
       {provider && (
         <>
@@ -130,13 +141,9 @@ function Builtin({
           )}
         </>
       )}
-      <ErrorLine message={action.error} />
-      <button
-        type="submit"
-        className="primary justify-self-end"
-        disabled={!provider || action.busy}
-      >
-        {t(key.trim() ? "Save and open" : "Open provider")}
+      <ErrorLine message={form.error} />
+      <button type="submit" className="primary justify-self-end" disabled={form.busy}>
+        {t(provider && !key.trim() ? "Open provider" : "Add provider")}
       </button>
     </form>
   );
@@ -161,18 +168,25 @@ function Custom({
   const [headers, setHeaders] = useState(headerRows);
   const [result, setResult] = useState<ProbeProviderResponse>();
   const [selected, setSelected] = useState<DiscoveredModels>([]);
-  const action = useAction();
+  const form = useFormAction();
   const probe = useAction();
   const preset = providerPresetForUrl(baseUrl, catalog?.supportedApis, taken);
   const name = customName ?? preset?.name ?? "";
   const id = customId ?? preset?.slug ?? "";
   const apiType = customApi ?? preset?.api ?? "";
   const resolvedId = id.trim() || providerSlug(name) || providerSlugFromUrl(baseUrl);
-  const duplicate = taken.has(resolvedId);
+  const duplicate = taken.has(resolvedId) ? t("Provider ID is already in use.") : undefined;
   const urlError = providerBaseUrlError(baseUrl, false, t);
   const connectionNote = describeProviderConnectionNote(baseUrl.trim(), apiType);
+  const urlNote =
+    urlError ?? form.issues.baseUrl ?? (connectionNote?.warning ? connectionNote.text : undefined);
   const parsed = parseHeaders(headers, t);
-  const busy = action.busy || probe.busy;
+  const busy = form.busy || probe.busy;
+  const connectionIssues = {
+    baseUrl: providerBaseUrlError(baseUrl, true, t),
+    api: apiType ? undefined : t("Choose an API type."),
+    ...parsed.issues,
+  };
   const connection =
     baseUrl.trim() && apiType && !urlError && parsed.headers
       ? {
@@ -186,18 +200,24 @@ function Custom({
   function resetProbe() {
     setResult(undefined);
     setSelected([]);
-    action.clear();
+    form.reset();
     probe.clear();
   }
   return (
     <form
+      {...form.props}
       className="grid gap-4"
-      noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (!connection || busy || duplicate) return;
-        void action.run(async () => {
-          if (!resolvedId) throw new Error(t("Provider ID is required."));
+        if (busy) return;
+        void form.run(async () => {
+          checkFields({
+            ...connectionIssues,
+            id:
+              duplicate ??
+              (resolvedId || !baseUrl.trim() ? undefined : t("Provider ID is required.")),
+          });
+          if (!connection) return;
           const response = await api.createProvider({
             ...connection,
             id: resolvedId,
@@ -212,18 +232,43 @@ function Custom({
       <fieldset className="grid gap-3" disabled={busy}>
         <div className="provider-fields">
           <label>
+            {t("Base URL")}
+            <input
+              type="url"
+              name="baseUrl"
+              required
+              {...form.field("baseUrl", urlError ?? form.issues.baseUrl)}
+              aria-describedby={urlNote ? form.errorId("baseUrl") : undefined}
+              value={baseUrl}
+              placeholder={providerBaseUrlPlaceholder(apiType || undefined)}
+              onChange={(event) => {
+                setBaseUrl(event.target.value);
+                resetProbe();
+              }}
+            />
+            <FieldError id={form.errorId("baseUrl")} message={urlNote} />
+          </label>
+          <ApiSelect
+            apis={catalog?.supportedApis ?? []}
+            value={apiType}
+            error={form.issues.api}
+            change={(next) => {
+              setApiType(next);
+              resetProbe();
+            }}
+          />
+          <label>
             {t("Provider ID")}
             <input
               name="providerId"
               value={id}
-              aria-invalid={duplicate || undefined}
-              required
-              placeholder="example-provider"
+              {...form.field("id", duplicate ?? form.issues.id)}
+              placeholder={resolvedId || "example-provider"}
               onChange={(event) => {
-                action.clear();
                 setId(event.target.value);
               }}
             />
+            <FieldError id={form.errorId("id")} message={duplicate ?? form.issues.id} />
           </label>
           <label>
             {t("Display name")}
@@ -232,45 +277,11 @@ function Custom({
               value={name}
               placeholder={t("Provider name")}
               onChange={(event) => {
-                action.clear();
                 setName(event.target.value);
               }}
             />
           </label>
-          <label>
-            {t("Base URL")}
-            <input
-              type="url"
-              name="baseUrl"
-              required
-              aria-invalid={urlError !== undefined || undefined}
-              value={baseUrl}
-              placeholder={providerBaseUrlPlaceholder(apiType || undefined)}
-              onChange={(event) => {
-                setBaseUrl(event.target.value);
-                resetProbe();
-              }}
-            />
-          </label>
-          <ApiSelect
-            apis={catalog?.supportedApis ?? []}
-            value={apiType}
-            change={(next) => {
-              setApiType(next);
-              resetProbe();
-            }}
-          />
         </div>
-        {duplicate && (
-          <p className="field-error" role="alert">
-            {t("Provider ID is already in use.")}
-          </p>
-        )}
-        {(urlError || connectionNote?.warning) && (
-          <p className="field-error" role="alert">
-            {urlError ?? connectionNote?.text}
-          </p>
-        )}
         <div className="grid gap-1.5">
           <p className="font-medium">{t("API key")}</p>
           <SecretInput
@@ -307,22 +318,22 @@ function Custom({
               resetProbe();
             }}
           />
-          {parsed.error && (
-            <p className="field-error" role="alert">
-              {parsed.error}
-            </p>
-          )}
         </details>
       </fieldset>
-      <ErrorLine message={probe.error || action.error} />
+      <ErrorLine message={probe.error || form.error} />
       {result && <Discovery result={result} selected={selected} change={setSelected} />}
       <div className="settings-actions">
         <button
           type="button"
           className="button"
-          disabled={!connection || busy}
+          disabled={form.busy}
+          aria-disabled={probe.busy || undefined}
           onClick={() => {
-            if (!connection) return;
+            if (busy) return;
+            if (!connection) {
+              void form.run(async () => checkFields(connectionIssues));
+              return;
+            }
             void probe.run(async () => {
               resetProbe();
               setResult(
@@ -333,7 +344,7 @@ function Custom({
         >
           <ScanSearch /> {t(probe.busy ? "Probing…" : "Probe draft")}
         </button>
-        <button type="submit" className="primary" disabled={!connection || busy || duplicate}>
+        <button type="submit" className="primary" disabled={busy}>
           {t("Add provider")}
           {selected.length > 0 &&
             ` + ${selected.length === 1 ? t("1 model") : t("{count} models", { count: selected.length })}`}

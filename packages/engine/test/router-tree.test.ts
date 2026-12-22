@@ -242,3 +242,20 @@ test("Tree pages can change precision around the same entry, search outside a pa
     { responseFactory: () => reply("Acknowledged.") },
   );
 });
+
+test("Tree previews keep line breaks so clients can recognize Markdown blocks", async () => {
+  const answer =
+    "Two paths.\n\n| Format | State |\n| --- | --- |\n| CSV | slow |\n\n### Next\n\n- Fix CSV";
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const { id } = (await client.createProject({ workspaces: [dir] })).project;
+      await talk(await engine.openProject(id), "Which path first?");
+      assert.equal((await client.getRouterTree(id)).rows[0]?.preview, answer);
+      assert.match(
+        (await client.getRouterTree(id, { query: "fix csv" })).rows[0]?.preview ?? "",
+        /\n- Fix CSV$/,
+      );
+    },
+    { responseFactory: () => reply(answer) },
+  );
+});

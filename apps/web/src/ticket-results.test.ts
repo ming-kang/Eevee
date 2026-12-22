@@ -13,9 +13,10 @@ import { buildTimeline } from "./project-events-core.ts";
 import { projectA } from "./test-projects.ts";
 import {
   earlierSpecVersion,
+  hasEarlierResults,
   loadTicketResultRange,
   mergeTicketResultPage,
-  reportIndexLabel,
+  reportReason,
   reportRecordView,
   reportSummaryText,
   reportTranscript,
@@ -45,6 +46,14 @@ const summary = (run: number): TicketResultSummary => ({
   outcome: "review",
   preview: `Report ${run}`,
   editedCount: 0,
+});
+
+test("the timeline mentions earlier results only when there are some to show", () => {
+  const idle = { visible: 0, more: false, error: "" };
+  assert.equal(hasEarlierResults(idle), false);
+  assert.equal(hasEarlierResults({ ...idle, visible: 1 }), true);
+  assert.equal(hasEarlierResults({ ...idle, more: true }), true);
+  assert.equal(hasEarlierResults({ ...idle, error: "offline" }), true);
 });
 
 test("failed results remain readable, but missing text or a different Worker never yields a report", () => {
@@ -174,6 +183,19 @@ test("reports recorded against different requirements are flagged including vers
   assert.equal(earlierSpecVersion(2, undefined), undefined);
 });
 
+test("a Worker's report explains itself in one line, preferring the Router's description", () => {
+  const workerId = WorkerId.from(3);
+  const preview = "## Blocked\n\n- Need the **signing key**\n- See [docs](https://a.b)";
+  const reason = (result: Partial<TicketResultSummary>) =>
+    reportReason([summary(2), { ...summary(3), ...result }], workerId);
+  assert.equal(reason({ description: " Needs a signing key ", preview }), "Needs a signing key");
+  assert.equal(reason({ description: "  ", preview }), "Blocked: Need the signing key See docs");
+  assert.equal(reason({ preview: "字".repeat(400) }), `${"字".repeat(160)}…`);
+  assert.equal(reason({ preview: undefined }), undefined);
+  assert.equal(reason({ preview: " \n " }), undefined);
+  assert.equal(reportReason([summary(2)], workerId), undefined);
+});
+
 test("missing historical text has an explicit reason without treating empty text as unknown", () => {
   assert.equal(ticketResultUnavailable({ outcome: "review" }), "missing");
   assert.equal(ticketResultUnavailable({ outcome: "failed" }), "failed");
@@ -204,18 +226,6 @@ test("report descriptions prefer Router text and fall back to Worker titles or p
     }),
     "boom",
   );
-});
-
-test("report index labels use stable report IDs and description fallbacks", () => {
-  assert.equal(
-    reportIndexLabel({ ...summary(3), description: "Fix input", workerTitle: "Input" }),
-    "w-3 · Fix input",
-  );
-  assert.equal(
-    reportIndexLabel({ ...summary(2), description: "  ", workerTitle: "Search" }),
-    "w-2 · Search",
-  );
-  assert.equal(reportIndexLabel({ ...summary(1), preview: undefined }), "w-1");
 });
 
 test("ticket result views refresh only on snapshots and changes affecting their ticket results", () => {

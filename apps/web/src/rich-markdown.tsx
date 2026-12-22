@@ -41,6 +41,7 @@ export type RichMarkdownEnv = {
   readonly projectId: ProjectId;
   readonly workspaces: readonly string[];
   readonly tickets: ReadonlyMap<string, TicketSummary>;
+  readonly waitingTickets?: ReadonlySet<string>;
   readonly openBoardRef: (ref: BoardRef) => void;
   readonly openMessageRef: (ref: EeveeMessageRef) => void;
   readonly openFileRef: (ref: EeveeFileRef) => void;
@@ -192,20 +193,25 @@ function TicketRefCard({
 
   const title = label.trim() === refData.ticketId && ticket ? ticket.title : label;
   const subtitle = ticketCardSubtitle(ticket);
+  const waitingForUser = ticket !== undefined && env.waitingTickets?.has(ticket.id);
   return (
     <button
       type="button"
       className="eevee-card eevee-card-ticket"
-      data-status={ticket?.status}
+      data-status={waitingForUser ? "question" : ticket?.status}
       onClick={() => env.openBoardRef(refData)}
     >
       <span className="eevee-card-icon" data-kind="ticket">
-        {ticket ? <TicketStateIcon status={ticket.status} /> : <FileText aria-hidden="true" />}
+        {ticket ? (
+          <TicketStateIcon status={ticket.status} waitingForUser={waitingForUser} />
+        ) : (
+          <FileText aria-hidden="true" />
+        )}
       </span>
       <span className="eevee-card-body">
         <span className="eevee-card-title-row">
           <span className="eevee-card-title">{title}</span>
-          {ticket && <TicketStatus status={ticket.status} />}
+          {ticket && <TicketStatus status={ticket.status} waitingForUser={waitingForUser} />}
         </span>
         {subtitle && <span className="eevee-card-subtitle">{subtitle}</span>}
       </span>

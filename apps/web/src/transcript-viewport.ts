@@ -24,7 +24,7 @@ function highlightMatch(target: HTMLElement, query: string, occurrence: number) 
   const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       node.parentElement?.closest(
-        "button, .question-reply > summary, .question-head, .assistant-footer, .tool-status, .fence-toolbar, .row-time",
+        "button, .question-reply > summary, .question-head, .message-origin, .assistant-footer, .tool-status, .fence-toolbar, .row-time",
       ) && !node.parentElement?.closest(".tool-heading")
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT,

@@ -4,10 +4,12 @@ import { type Ticket, TicketId, type TicketWorker, WorkerId } from "@eevee/proto
 import {
   canContinueTicket,
   ticketAttentionWorkers,
-  ticketHasReport,
   ticketProgressRows,
   ticketStopRequest,
   workerDisplayName,
+  workerFailureSettings,
+  workerHasReport,
+  workerOutcome,
   workerStopRequest,
 } from "./worker-targets.ts";
 
@@ -59,11 +61,38 @@ test("work that ended without a delivery can be continued, active work cannot", 
     assert.equal(canContinueTicket(ticket([], status)), false, status);
 });
 
-test("Reports are offered only once a Worker has delivered one", () => {
-  assert.equal(ticketHasReport(ticket([worker(11, "Deploy", "failed")], "failed")), false);
-  assert.equal(ticketHasReport(ticket([worker(11, "Deploy", "review")], "review")), true);
-  const superseded = { ...worker(11, "Deploy", "stopped"), reportSpecVersion: 1 };
-  assert.equal(ticketHasReport(ticket([superseded], "stopped")), true);
+test("Reports are offered only for Workers that have delivered one", () => {
+  assert.equal(workerHasReport(worker(11, "Deploy", "failed")), false);
+  assert.equal(workerHasReport(worker(11, "Deploy", "review")), true);
+  assert.equal(workerHasReport(worker(11, "Deploy", "blocked")), true);
+  assert.equal(workerHasReport({ ...worker(11, "Deploy", "stopped"), reportSpecVersion: 1 }), true);
+});
+
+test("Workers of an accepted round no longer wait for review", () => {
+  const accepted = worker(11, "Deploy", "review", 1);
+  const next = worker(22, "Verify", "review", 2);
+  const closed = { closedThrough: 1 };
+  assert.deepEqual(workerOutcome(closed, accepted), { status: "done", label: "Done" });
+  assert.equal(workerOutcome(closed, next).label, "Router review");
+  assert.equal(workerOutcome({}, accepted).label, "Router review");
+  assert.equal(workerOutcome(closed, worker(11, "Deploy", "failed", 1)).label, "Failed");
+});
+
+test("failed Workers lead to each settings page that can fix them, once", () => {
+  const model = (provider: string) => ({ provider, modelId: "m" });
+  const auth = { reason: "provider_response", detail: "401 Invalid API key" };
+  const a = { ...worker(11, "A", "failed"), model: model("anthropic"), failure: auth };
+  const b = { ...worker(22, "B", "failed"), model: model("anthropic"), failure: auth };
+  const c = { ...worker(33, "C", "failed"), model: model("openai"), failure: auth };
+  const d = { ...worker(44, "D", "failed"), failure: { reason: "no_model" } };
+  const timeout = { ...worker(55, "E", "failed"), failure: { reason: "timeout" } };
+  const blocked = worker(66, "F", "blocked");
+  assert.deepEqual(workerFailureSettings([a, b, c, d, timeout, blocked]), [
+    { section: "providers", provider: "anthropic" },
+    { section: "providers", provider: "openai" },
+    { section: "models", provider: undefined },
+  ]);
+  assert.deepEqual(workerFailureSettings([timeout, blocked]), []);
 });
 
 test("individual Worker stops target only the reviewed running run", () => {

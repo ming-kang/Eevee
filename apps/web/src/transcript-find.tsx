@@ -21,7 +21,7 @@ export function useTranscriptFind(
   prefix: readonly TranscriptItem[],
   tail: readonly TranscriptItem[],
 ) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const frame = useRef<HTMLDivElement>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -30,12 +30,12 @@ export function useTranscriptFind(
   const previousFocus = useRef<HTMLElement | null>(null);
 
   const prefixMatches = useMemo(
-    () => (findOpen ? findMatches(prefix, query) : []),
-    [findOpen, prefix, query],
+    () => (findOpen ? findMatches(prefix, query, locale) : []),
+    [findOpen, prefix, query, locale],
   );
   const tailMatches = useMemo(
-    () => (findOpen ? findMatches(tail, query) : []),
-    [findOpen, tail, query],
+    () => (findOpen ? findMatches(tail, query, locale) : []),
+    [findOpen, tail, query, locale],
   );
 
   const matches = useMemo(
