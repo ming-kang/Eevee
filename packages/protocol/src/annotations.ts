@@ -10,6 +10,7 @@ export type QuoteAnchor =
       workspace?: string;
       start?: number;
       end?: number;
+      page?: number;
       revision?: "HEAD";
       diff?: true;
       context?: QuoteContext;
@@ -66,6 +67,7 @@ function validSource(value: unknown): value is QuoteAnchor {
         (a.workspace === undefined || typeof a.workspace === "string") &&
         (a.start === undefined || positive(a.start)) &&
         (a.end === undefined || positive(a.end)) &&
+        (a.page === undefined || positive(a.page)) &&
         (a.revision === undefined || a.revision === "HEAD") &&
         (a.diff === undefined || a.diff === true) &&
         (a.context === undefined || validContext(a.context))

@@ -230,6 +230,7 @@ export type FileFocus = {
   workspace: number;
   start?: number;
   end?: number;
+  page?: number;
   heading?: string;
   excerpt?: string;
   context?: QuoteContext;

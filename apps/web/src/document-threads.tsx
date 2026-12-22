@@ -137,7 +137,7 @@ export function DocumentThreads({
   workspace: string;
   visit?: number;
   active: boolean;
-  kind: "prose" | "code" | "whole";
+  kind: "prose" | "code" | "pages" | "whole";
   content?: string;
   focus?: FileFocus;
   draft: (item: Annotation) => boolean;
@@ -185,8 +185,8 @@ export function DocumentThreads({
         if (lines) passages.push({ id, tone, lines });
         else changed.add(id);
       } else {
-        const { start, end, context } = source;
-        passages.push({ id, tone, quote: { excerpt, start, end, context } });
+        const { page, start = page, end = page, context } = source;
+        passages.push({ id, tone, page, quote: { excerpt, start, end, context } });
       }
     };
     for (const { key, root } of threads) add(key, key === shown?.key ? "open" : "thread", root);
@@ -196,7 +196,14 @@ export function DocumentThreads({
     if (focus?.context && focus.excerpt)
       add(FOCUS, "focus", {
         excerpt: focus.excerpt,
-        source: { kind: "file", path, start: focus.start, end: focus.end, context: focus.context },
+        source: {
+          kind: "file",
+          path,
+          start: focus.start,
+          end: focus.end,
+          page: focus.page,
+          context: focus.context,
+        },
       });
     return { passages, changed };
   }, [threads, shown?.key, asking, drafted, focus, kind, content, path, workspace]);

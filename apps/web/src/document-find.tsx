@@ -9,6 +9,7 @@ import { useI18n } from "./i18n.tsx";
 const ALL = "eevee-find";
 const CURRENT = "eevee-find-current";
 const SCROLLER = ".document-view .scroll";
+const PDF_PAGE = ".pdf-page";
 
 export type FindSource = "rendered" | "part" | (() => readonly FindLine[]) | undefined;
 
@@ -28,15 +29,19 @@ function clearPaint() {
 function lineRanges(scope: HTMLElement, query: string, match: LineMatch | undefined) {
   const all: Range[] = [];
   let current: Range | undefined;
-  for (const host of scope.querySelectorAll("diffs-container")) {
-    for (const row of host.shadowRoot?.querySelectorAll<HTMLElement>("[data-line]") ?? []) {
-      const ranges = findRanges(row, query);
-      all.push(...ranges);
-      const removed =
-        row.dataset.lineType === "change-deletion" || row.closest("[data-deletions]") !== null;
-      if (match && Number(row.dataset.line) === match.line && removed === !!match.removed)
-        current ??= ranges[match.occurrence];
-    }
+  const rows = [
+    ...scope.querySelectorAll<HTMLElement>(PDF_PAGE),
+    ...Array.from(scope.querySelectorAll("diffs-container"), ({ shadowRoot }) => [
+      ...(shadowRoot?.querySelectorAll<HTMLElement>("[data-line]") ?? []),
+    ]).flat(),
+  ];
+  for (const row of rows) {
+    const ranges = findRanges(row, query);
+    all.push(...ranges);
+    const removed =
+      row.dataset.lineType === "change-deletion" || row.closest("[data-deletions]") !== null;
+    if (match && Number(row.dataset.line) === match.line && removed === !!match.removed)
+      current ??= ranges[match.occurrence];
   }
   return { all, current };
 }
@@ -148,6 +153,7 @@ export function useDocumentFind({
     const root = scope.current;
     if (!shown || rendered || !root || !query.trim()) return;
     let frame: number | undefined;
+    let revealed = false;
     const watched = new Set<ShadowRoot>();
     const schedule = () => {
       frame ??= requestAnimationFrame(draw);
@@ -163,6 +169,10 @@ export function useDocumentFind({
       }
       const { all, current } = lineRanges(root, query, match);
       paint(all, current);
+      const pages = current?.startContainer.parentElement?.closest(PDF_PAGE)?.closest(SCROLLER);
+      if (!current || !pages || revealed) return;
+      revealed = true;
+      bringIntoView(current, pages);
     }
     observer.observe(root, { childList: true, subtree: true });
     draw();

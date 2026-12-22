@@ -40,7 +40,7 @@ import { DocumentConflict } from "./document-conflict.tsx";
 import { type DocumentDraft, isDirty } from "./document-drafts.ts";
 import { DocumentEncoding } from "./document-encoding.tsx";
 import { type FindSource, useDocumentFind } from "./document-find.tsx";
-import { sourceLines } from "./document-find-core.ts";
+import { type FindLine, sourceLines } from "./document-find-core.ts";
 import { documentDrafts, type LeaveDocument } from "./document-leave.tsx";
 import { DocumentNotice } from "./document-notice.tsx";
 import { DocumentOutline } from "./document-outline.tsx";
@@ -76,6 +76,7 @@ import { DocumentMarkdown } from "./markdown.tsx";
 import { MediaPreview } from "./media-preview.tsx";
 import { openNatively } from "./open-natively.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
+import { linkedPage, selectedLines } from "./pdf-text.ts";
 import type { DiffSummary } from "./pierre-diff-view.tsx";
 import {
   htmlPreviewAttributes,
@@ -99,6 +100,7 @@ import { workspacePath } from "./workspace-path.ts";
 
 const CodeEditor = lazyPart(() => import("./code-editor.tsx"));
 const Spreadsheet = lazyPart(() => import("./spreadsheet.tsx"));
+const PdfView = lazyPart(() => import("./pdf-view.tsx").then((m) => ({ default: m.PdfView })));
 const PierreDiffView = lazyPart(() =>
   import("./pierre-diff-view.tsx").then((m) => ({ default: m.PierreDiffView })),
 );
@@ -335,6 +337,7 @@ const FilePreview = memo(function FilePreview({
   );
   const [loadedMedia, setLoadedMedia] = useState(-1);
   const [failedMedia, setFailedMedia] = useState(-1);
+  const [pdfPages, setPdfPages] = useState<readonly FindLine[]>([]);
   const [conflict, setConflict] = useState(false);
   const [comparing, setComparing] = useState(false);
   const seenVisit = useRef(visit);
@@ -404,12 +407,15 @@ const FilePreview = memo(function FilePreview({
         ? "media"
         : kind === "image" && failedMedia === revision
           ? "image"
-          : kind === "pdf" && navigator.pdfViewerEnabled === false
+          : kind === "pdf" && failedMedia === revision && navigator.pdfViewerEnabled === false
             ? "pdf"
             : kind === "download" && result.data
               ? "unsupported"
               : undefined));
   const paged = problem === "too-large" && readsText;
+  const readsPdf =
+    showFile && kind === "pdf" && !problem && !!result.data && failedMedia !== revision;
+  const pdfLines = useCallback(() => pdfPages, [pdfPages]);
   const lines = useMemo(
     () => (content === undefined ? undefined : () => sourceLines(content)),
     [content],
@@ -420,11 +426,13 @@ const FilePreview = memo(function FilePreview({
       ? diffSummary?.lines
       : paged
         ? "part"
-        : problem || content === undefined
-          ? undefined
-          : kind === "markdown" || kind === "table"
-            ? "rendered"
-            : lines;
+        : readsPdf
+          ? pdfLines
+          : problem || content === undefined
+            ? undefined
+            : kind === "markdown" || kind === "table"
+              ? "rendered"
+              : lines;
   const find = useDocumentFind({ scope, active, source: findSource });
   const focusContent = draft ? draft.content : content;
   const focusResolution = useMemo(() => {
@@ -448,6 +456,11 @@ const FilePreview = memo(function FilePreview({
     () => (heading === undefined ? undefined : { heading, visit: visitFocus }),
     [heading, visitFocus],
   );
+  const pdfFocus = useMemo(() => {
+    const page = visitFocus?.page ?? linkedPage(visitFocus?.heading);
+    if (!page) return;
+    return { page, excerpt: visitFocus?.excerpt, context: visitFocus?.context };
+  }, [visitFocus]);
   const focusHasTarget =
     focus !== undefined &&
     (focus.start !== undefined || focus.end !== undefined || (focus.excerpt?.trim() ?? "") !== "");
@@ -482,7 +495,7 @@ const FilePreview = memo(function FilePreview({
           ? undefined
           : focusResolution?.kind === "changed" || focusMissing
             ? t("The quoted text has changed. Showing the current file.")
-            : focusHasTarget && problem !== "missing" && (paged || !textKind)
+            : focusHasTarget && problem !== "missing" && !readsPdf && (paged || !textKind)
               ? t("This preview can’t point to the quoted place.")
               : undefined);
   const refreshing =
@@ -514,7 +527,7 @@ const FilePreview = memo(function FilePreview({
     scope,
     `${projectId}:${id}:${showDiff ? "diff" : sourceMode ? "source" : "file"}`,
     {
-      ready: !draft && (showDiff || content !== undefined),
+      ready: !draft && (showDiff || content !== undefined || (readsPdf && loadedMedia >= 0)),
       restore: visitFocus === undefined,
     },
   );
@@ -814,13 +827,15 @@ const FilePreview = memo(function FilePreview({
           visit={visit}
           active={active}
           kind={
-            !showFile || content === undefined || problem
-              ? "whole"
-              : kind === "markdown" || kind === "table"
-                ? "prose"
-                : "code"
+            readsPdf
+              ? "pages"
+              : !showFile || content === undefined || problem
+                ? "whole"
+                : kind === "markdown" || kind === "table"
+                  ? "prose"
+                  : "code"
           }
-          content={content}
+          content={readsPdf ? "" : content}
           focus={visitFocus}
           draft={addDraft}
           reportMissing={setFocusMissing}
@@ -854,6 +869,20 @@ const FilePreview = memo(function FilePreview({
             notice(problem)
           ) : pendingDiff || result.data === undefined ? (
             <Loading />
+          ) : readsPdf ? (
+            <PreviewBoundary resetOn={revision} fallback={notice("code")}>
+              <Suspense fallback={<Loading />}>
+                <PdfView
+                  url={mediaUrl}
+                  focus={pdfFocus}
+                  searching={find.open}
+                  found={find.target}
+                  publish={setPdfPages}
+                  ready={() => setLoadedMedia(revision)}
+                  failed={() => setFailedMedia(revision)}
+                />
+              </Suspense>
+            </PreviewBoundary>
           ) : kind === "pdf" || htmlPreview ? (
             <iframe
               key={mediaUrl}
@@ -928,14 +957,15 @@ const FilePreview = memo(function FilePreview({
           scope={scope}
           quote={showFile && !draft ? askOrQuote : quote}
           format={(range, text) => {
-            const { text: source, start, end, context } = selectedSource(range, text);
+            const picked = selectedSource(range, readsPdf ? selectedLines(range) : text);
+            const { text: source, start, end, context } = picked;
             return {
               text: source,
               source: {
                 kind: "file",
                 workspace: directory,
                 path: file.path,
-                ...(start === undefined ? {} : { start, end }),
+                ...(start !== undefined && (readsPdf ? { page: start } : { start, end })),
                 ...(context && { context }),
               },
             };

@@ -1,4 +1,5 @@
 import { showDiagramSource } from "./diagrams.ts";
+import { lineGap } from "./pdf-text.ts";
 import { BREAK, searchable } from "./visible-text.ts";
 
 const SKIPPED = [
@@ -33,6 +34,7 @@ function readText(root: Element) {
     const within = parent.closest(BLOCK);
     const broken = node.previousSibling?.nodeName === "BR";
     if (broken || (block !== undefined && within !== block)) text += BREAK;
+    else if (parent.matches(".pdf-text > br + *")) text += lineGap(text, node.data);
     block = within;
     pieces.push({ node, start: text.length });
     text += node.data;

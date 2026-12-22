@@ -9,6 +9,7 @@ export type Passage = {
   readonly tone: PassageTone;
   readonly quote?: LocatedQuote;
   readonly lines?: PreviewRange;
+  readonly page?: number;
 };
 
 export type Spot = { readonly top: number; readonly bottom: number };
@@ -37,6 +38,9 @@ function lineRange(root: ShadowRoot, { start, end }: PreviewRange) {
   range.setEnd(last, last.childNodes.length);
   return range;
 }
+
+const isUnread = (view: HTMLElement, page: number) =>
+  !view.querySelector(`.pdf-page[data-line="${page}"] > .pdf-text[data-ready]`);
 
 function paint(ranges: ReadonlyMap<string, Range>, passages: readonly Passage[]) {
   if (typeof Highlight === "undefined") return;
@@ -93,7 +97,8 @@ export function usePassageSpots({
       stale = false;
       ranges.clear();
       const text = passages.some(({ quote }) => quote) ? readDocumentText(page) : undefined;
-      for (const { id, quote, lines } of passages) {
+      for (const { id, quote, lines, page: number } of passages) {
+        if (number && isUnread(page, number)) continue;
         const range = lines ? root && lineRange(root, lines) : quote && text?.find(quote);
         if (range) ranges.set(id, range);
       }
@@ -106,10 +111,10 @@ export function usePassageSpots({
       const { top, height } = box.getBoundingClientRect();
       const spots = new Map<string, Spot>();
       const missing = new Set<string>();
-      for (const { id, lines } of passages) {
+      for (const { id, lines, page: number } of passages) {
         const rect = ranges.get(id)?.getBoundingClientRect();
         if (!rect) {
-          if (!lines) missing.add(id);
+          if (!lines && !(number && isUnread(page, number))) missing.add(id);
         } else if (rect.bottom > top && rect.top < top + height)
           spots.set(id, {
             top: Math.round(rect.top - top),

@@ -46,6 +46,7 @@ export function quoteAnchorLabel(anchor: QuoteAnchor) {
     return `${worker} · ${anchor.key}`;
   }
   const revision = anchor.revision ? ` (${anchor.revision})` : "";
+  if (anchor.page !== undefined) return `${anchor.path} · p. ${anchor.page}`;
   if (anchor.start === undefined) return anchor.path + revision;
   const end = anchor.end !== undefined && anchor.end > anchor.start ? `-${anchor.end}` : "";
   return `${anchor.path}:${anchor.start}${end}${revision}`;

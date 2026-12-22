@@ -1,0 +1,50 @@
+@layer components {
+  .pdf-view { @apply relative flex min-h-0 flex-1; }
+  .pdf-pages { @apply min-h-0 min-w-0 flex-1; overflow-anchor: none; }
+  .pdf-page {
+    @apply relative mx-auto overflow-hidden rounded-sm bg-white select-text;
+    --scale-round-x: 1px;
+    --scale-round-y: 1px;
+    box-shadow: var(--ev-shadow-panel);
+  }
+  .pdf-picture > canvas { @apply absolute inset-0 size-full; }
+
+  .pdf-text {
+    @apply absolute inset-0 text-left tracking-normal;
+    --min-font-size: 1;
+    overflow: clip;
+    color-scheme: only light;
+    line-height: 1;
+    word-spacing: normal;
+    text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+    mix-blend-mode: multiply;
+  }
+  .pdf-text[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+  .pdf-text[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+  .pdf-text[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+  .pdf-text > :is(span, br) {
+    @apply absolute cursor-text whitespace-pre text-transparent;
+    z-index: 1;
+    transform-origin: 0 0;
+  }
+  .pdf-text > span {
+    font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0));
+    transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+  }
+  .pdf-text ::selection { color: transparent; background: rgb(70 120 220 / 0.35); }
+  .pdf-text > br::selection { background: transparent; }
+  .pdf-end { @apply absolute z-0 cursor-default select-none; inset: 100% 0 0; }
+  .pdf-pages[data-selecting] .pdf-end { top: 0; }
+
+  .pdf-link { @apply absolute z-[2] block min-h-0 min-w-0 cursor-pointer rounded-xs; }
+  .pdf-link:is(:hover, :focus-visible) { background: rgb(70 120 220 / 0.16); }
+  .pdf-pages[data-selecting] .pdf-link { @apply pointer-events-none; }
+
+  .pdf-place {
+    @apply absolute bottom-3 left-3 flex h-9 items-center gap-1 rounded-lg border border-line bg-surface px-2 text-xs text-muted tabular-nums;
+    box-shadow: var(--ev-shadow-panel);
+  }
+  .pdf-place > input { @apply h-6 min-h-0 rounded-md border-0 bg-transparent px-0.5 text-right text-xs text-ink tabular-nums; }
+}

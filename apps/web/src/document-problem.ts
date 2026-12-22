@@ -54,8 +54,8 @@ export const problemCopy = {
     actions: ["native", "retry", "download"],
   },
   pdf: {
-    title: "This browser doesn’t show PDFs",
-    detail: "Its built-in PDF viewer is off or missing. Open the file in another app.",
+    title: "Couldn’t open this PDF",
+    detail: "The file may be damaged or password-protected. Open it in another app.",
     actions: ["native", "download"],
   },
   workbook: {

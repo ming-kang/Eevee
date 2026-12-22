@@ -62,7 +62,7 @@ export default defineConfig({
   },
   build: {
     assetsInlineLimit(filePath) {
-      return filePath.endsWith(".woff2") ? false : undefined;
+      return filePath.endsWith(".woff2") || filePath.includes("pdfjs-dist") ? false : undefined;
     },
     outDir: "dist",
     emptyOutDir: true,

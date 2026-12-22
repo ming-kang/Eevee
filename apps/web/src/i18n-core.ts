@@ -282,9 +282,9 @@ export const zhCN = {
   "This browser can’t play this file": "当前浏览器无法播放这个文件",
   "The format may not be supported. Open it in another app.":
     "格式可能不受支持。请用其他应用打开。",
-  "This browser doesn’t show PDFs": "当前浏览器不能显示 PDF",
-  "Its built-in PDF viewer is off or missing. Open the file in another app.":
-    "浏览器没有自带的 PDF 查看器，或者已被关闭。请用其他应用打开。",
+  "Couldn’t open this PDF": "打不开这份 PDF",
+  "The file may be damaged or password-protected. Open it in another app.":
+    "文件可能已损坏，或者设有密码。请用其他应用打开。",
   "Download file": "下载文件",
   "Close {name}": "关闭 {name}",
   "This file is no longer here": "这个文件已经不在了",
@@ -336,6 +336,11 @@ export const zhCN = {
   "Zoom in": "放大",
   "Zoom out": "缩小",
   "Fit image": "适应窗口",
+  "Page zoom": "页面缩放",
+  "Fit page": "适应宽度",
+  "Page {page}": "第 {page} 页",
+  "Go to page": "跳到第几页",
+  "Go to the linked place": "跳到链接指向的位置",
   "Search workspace files": "搜索工作区文件",
   "Search files…": "搜索文件…",
   Changes: "变更",
