@@ -66,7 +66,7 @@ function regenerationPlan({ entries, contributions, messages, head }: ContextVie
 async function regenerationEdits(tx: Tx, id: ConversationId, view: ContextView) {
   const plan = regenerationPlan(view);
   const missing = () =>
-    new ProjectError("invalid_action", "No completed Router turn to regenerate.");
+    new ProjectError("nothing_to_regenerate", "No completed Router turn to regenerate.");
   if (!plan) throw missing();
   const { firstKept, edits } = plan;
   if (firstKept !== undefined) {
@@ -88,9 +88,9 @@ export async function retryRouter(
   await harness.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, root.id);
     if (live.run !== undefined)
-      throw new ProjectError("invalid_action", "Router is currently running.");
+      throw new ProjectError("router_busy", "Router is currently running.");
     if (tail !== (await tx.latestEntryId(root.id))) {
-      throw new ProjectError("invalid_action", "Router history changed; try again.");
+      throw new ProjectError("revision_conflict", "Router history changed; try again.");
     }
     const reason = live.runFailure?.reason;
     const edits =
@@ -101,7 +101,7 @@ export async function retryRouter(
       await root.admit(tx, { type: "continue" });
     } catch (error) {
       if (error instanceof ConversationBusy)
-        throw new ProjectError("invalid_action", "Router is currently running.");
+        throw new ProjectError("router_busy", "Router is currently running.");
       throw error;
     }
     if (edits.length) await tx.appendEntry(root.id, { kind: ROUTER_RETRY_ENTRY_KIND, edits });

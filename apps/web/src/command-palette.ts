@@ -1,3 +1,6 @@
+import type { TicketId } from "@eevee/protocol";
+import { appendMatches } from "./ticket-search-core.ts";
+
 type SearchableCommand = {
   label: string;
   group: string;
@@ -45,10 +48,9 @@ function tokenRank(name: string, path: string, word: string): number | undefined
 function commandRank({ label, group, keywords, detail }: SearchableCommand, word: string) {
   if (detail?.toLowerCase() === word) return 0;
   const aliases = `${detail ?? ""} ${keywords ?? ""}`.toLowerCase();
-  return (
-    tokenRank(label.toLowerCase(), aliases, word) ??
-    (fuzzyWord(group.toLowerCase(), word) ? 8 : undefined)
-  );
+  const rank = tokenRank(label.toLowerCase(), aliases, word);
+  if (rank !== undefined && rank !== 7) return rank;
+  return fuzzyWord(group.toLowerCase(), word) ? 8 : undefined;
 }
 
 export function filterCommands<T extends SearchableCommand>(items: readonly T[], query: string) {
@@ -64,6 +66,16 @@ export function filterCommands<T extends SearchableCommand>(items: readonly T[],
   return [...Map.groupBy(matches, ({ item }) => item.group).values()]
     .flat()
     .map(({ item }) => item);
+}
+
+export function withFoundTickets<T extends { ticketId?: TicketId }>(
+  shown: readonly T[],
+  found: readonly T[],
+  query: string,
+): T[] {
+  const lastTicket = shown.findLastIndex(({ ticketId }) => ticketId);
+  const at = lastTicket < 0 ? shown.length : lastTicket + 1;
+  return appendMatches(shown, found, query, ({ ticketId }) => ticketId, at);
 }
 
 export function filterQuickOpen<T extends QuickOpenCandidate>(

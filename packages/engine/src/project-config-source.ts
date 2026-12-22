@@ -23,7 +23,7 @@ function readProjectConfig(
 ): ProjectConfig {
   const [primary, ...rest] = project.workspaces;
   if (primary === undefined) {
-    throw new EngineError(500, "invalid_project", `Project ${project.id} has no workspaces`);
+    throw new Error(`Project ${project.id} has no workspaces`);
   }
   const { modelSlots, limits, tools, routerInstructions } = knobs.current();
   return {
@@ -78,7 +78,7 @@ export function createProjectConfigSource(
       const project = store.getProject(projectId);
       if (project !== undefined) latest = readEngineProjectSnapshot(store, knobs, project);
       if (latest === undefined) {
-        throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+        throw new EngineError("project_not_found", `Unknown project ${projectId}`);
       }
       stale = false;
     }

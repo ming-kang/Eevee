@@ -1,7 +1,7 @@
 import { mkdir, opendir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { errorCode } from "@eevee/agent";
+import { errorCode, errorMessage } from "@eevee/agent";
 import type {
   CreateDirectoryRequest,
   DirectoryEntry,
@@ -94,41 +94,39 @@ export async function createDirectory({
     [...name].some((char) => (char.codePointAt(0) ?? 32) < 32 || '<>:"/\\|?*'.includes(char)) ||
     /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\s*\.|$)/i.test(name)
   ) {
-    throw new EngineError(400, "invalid_directory_name", "Enter a single valid folder name.");
+    throw new EngineError("directory_name_invalid", "Enter a single valid folder name.", {
+      params: { name },
+    });
   }
   const target = driveRoot(parent);
   if (!isAbsolute(target) || target.includes("\0")) {
-    throw new EngineError(400, "invalid_directory_parent", "Choose an absolute parent directory.");
+    throw new EngineError("directory_unavailable", "Choose an absolute parent directory.", {
+      params: { path: parent },
+    });
   }
-  const canonical = await realpath(target).catch(() => undefined);
-  if (canonical === undefined) {
-    throw new EngineError(
-      400,
-      "invalid_directory_parent",
-      "The parent directory is not browsable.",
-    );
-  }
+  let canonical: string;
   try {
-    const directory = await opendir(canonical);
-    await directory.close();
-  } catch {
-    throw new EngineError(
-      400,
-      "invalid_directory_parent",
-      "The parent directory is not browsable.",
-    );
+    canonical = await realpath(target);
+    await (await opendir(canonical)).close();
+  } catch (error) {
+    throw new EngineError("directory_unavailable", "The parent directory is not browsable.", {
+      params: { path: parent },
+      detail: errorMessage(error),
+    });
   }
   const path = join(canonical, name);
   try {
     await mkdir(path);
   } catch (error) {
     if (errorCode(error) === "EEXIST") {
-      throw new EngineError(409, "directory_exists", "A file or folder already has this name.");
+      throw new EngineError("directory_exists", "A file or folder already has this name.", {
+        params: { name },
+      });
     }
     throw new EngineError(
-      400,
       "directory_create_failed",
       "Could not create a folder in this directory.",
+      { params: { path: canonical }, detail: errorMessage(error) },
     );
   }
   return { name, path };
@@ -178,7 +176,6 @@ export async function listDirectories(
 
   let resolvedDir = defaultStartDir;
   let exactDirectory: string | null = null;
-  let filterPrefix = "";
 
   if (rawPath.length === 0) {
     if (await isDirectoryPath(defaultStartDir)) {
@@ -192,16 +189,10 @@ export async function listDirectories(
       resolvedDir = candidate;
     } else {
       const parentCandidate = dirname(candidate);
-      const base = basename(candidate);
-      if (await isDirectoryPath(parentCandidate)) {
-        resolvedDir = parentCandidate;
-        filterPrefix = base.toLowerCase();
-      } else {
-        resolvedDir = defaultStartDir;
-      }
+      if (await isDirectoryPath(parentCandidate)) resolvedDir = parentCandidate;
     }
   }
-  const filter = input?.q?.trim().toLowerCase() || filterPrefix;
+  const filter = input?.q?.trim().toLowerCase() ?? "";
 
   const matchedNames: string[] = [];
   try {

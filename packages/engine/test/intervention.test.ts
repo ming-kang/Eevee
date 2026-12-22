@@ -169,7 +169,6 @@ test("router, ticket, question, and task routes enforce representative 405 Allow
         `/projects/${projectId}/router/entries?order=sideways`,
         `/projects/${projectId}/router/entries?cursor=not!valid`,
         `/projects/${projectId}/tickets/t-1/workers/w-0/entries`,
-        `/projects/${projectId}/tickets/t-1/workers/w-01/stream`,
         `/projects/${projectId}/tickets/t-1/workers/w-9007199254740992/tasks`,
         `/projects/${projectId}/tickets/t-1/workers/w-1/tasks?status=bogus`,
         `/projects/${projectId}/tickets/t-1/workers/w-1/tasks?limit=101`,
@@ -254,7 +253,7 @@ test("listRouterEntries paginates ascending/descending, enforces min/max bounds,
           (error: unknown) =>
             error instanceof EeveeApiError &&
             error.status === 400 &&
-            error.error.code === "invalid_query",
+            error.error.code === "invalid_request",
         );
       }
       await assert.rejects(
@@ -265,7 +264,7 @@ test("listRouterEntries paginates ascending/descending, enforces min/max bounds,
         (error: unknown) =>
           error instanceof EeveeApiError &&
           error.status === 400 &&
-          error.error.code === "invalid_query",
+          error.error.code === "invalid_request",
       );
     }
   });
@@ -531,7 +530,7 @@ test("readTask supports head/tail/sinceBytes and killTask cancels task and wakes
   });
 });
 
-test("Worker tasks support paging, filtered reads and SSE with exact task IDs over HTTP", async () => {
+test("Worker tasks support paging, filtered reads and live output with exact task IDs over HTTP", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
@@ -618,7 +617,6 @@ test("Worker tasks support paging, filtered reads and SSE with exact task IDs ov
       for (const [suffix, method] of [
         ["", "GET"],
         ["/kill", "POST"],
-        ["/stream", "GET"],
       ] as const) {
         assert.equal((await fetch(`${base}${suffix}`, { method })).status, 400);
       }
@@ -762,7 +760,7 @@ test("Router checks image support before admission, but not when replaying a rec
       const request = { attachments: [image], requestId: "photo" };
       await assert.rejects(
         client.sendRouterMessage(project.id, request),
-        apiError(400, "invalid_request"),
+        apiError(400, "images_unsupported"),
       );
       await client.patchSettings({ models: { router: vision } });
       const sent = await client.sendRouterMessage(project.id, request);
@@ -892,7 +890,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
             text: "look",
             attachments: [{ kind: "workspace", workspace: 5, path: "notes.md" }],
           }),
-          apiError(400),
+          apiError(404, "workspace_not_found"),
         );
         assert.equal((await client.getTicket(id, other.id)).ticket.workers.length, 0);
       },

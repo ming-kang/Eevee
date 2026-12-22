@@ -6,8 +6,8 @@ import { bool, obj, opt, type Schema, type Static } from "@earendil-works/pi-sch
 import { errorMessage, isRecord } from "@eevee/agent";
 import type { OutputReadOptions } from "@eevee/core";
 import {
-  type ApiError,
   BackgroundTaskId,
+  type CodedError,
   EntriesQuerySchema,
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
@@ -18,14 +18,16 @@ import {
   ProjectFilesQuerySchema,
   type ProjectFileTreeQuery,
   ProjectFileTreeQuerySchema,
-  type ProjectHistoryCursors,
-  ProjectHistoryCursorsSchema,
+  type ProjectHistoryCursor,
+  ProjectHistoryCursorSchema,
   ProjectId,
   parseWithSchema,
   QuestionId,
   ReadTaskQuerySchema,
   type ResolveProjectFileQuery,
   ResolveProjectFileQuerySchema,
+  type SearchTicketsQuery,
+  SearchTicketsQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
   type TicketAcceptancesQuery,
@@ -45,6 +47,7 @@ import {
 import { isBlobId } from "./conversation-blobs.ts";
 import type { ListEntriesParams } from "./engine.ts";
 import { EngineError, parseQueryParams } from "./engine-error.ts";
+import type { LiveStream } from "./live-stream.ts";
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_MESSAGE_BODY_BYTES = 24 * 1024 * 1024;
@@ -77,20 +80,16 @@ export function sendJson(
 
 export function sendApiError(
   res: ServerResponse,
-  status: number,
-  error: ApiError,
+  error: CodedError,
   extraHeaders?: Record<string, string>,
 ): void {
-  sendJson(res, status, error, extraHeaders);
+  sendJson(res, error.status, error.toApiError(), extraHeaders);
 }
 
-export function sendMethodNotAllowed(res: ServerResponse, method: string, allow: string): void {
-  sendApiError(
-    res,
-    405,
-    { code: "method_not_allowed", message: `Method ${method} not allowed` },
-    { Allow: allow },
-  );
+function requestTooLarge(maxBytes: number): EngineError {
+  return new EngineError("request_too_large", `Request body exceeds ${maxBytes} bytes`, {
+    params: { limitMb: Math.floor(maxBytes / (1024 * 1024)) },
+  });
 }
 
 async function readRawBody(req: IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES): Promise<Buffer> {
@@ -99,7 +98,7 @@ async function readRawBody(req: IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES)
     const contentLength = Number(contentLengthHeader);
     if (Number.isFinite(contentLength) && contentLength > maxBytes) {
       req.resume();
-      throw new EngineError(413, "payload_too_large", `Request body exceeds ${maxBytes} bytes`);
+      throw requestTooLarge(maxBytes);
     }
   }
 
@@ -118,9 +117,7 @@ async function readRawBody(req: IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES)
     if (!tooLarge) chunks.push(buffer);
   }
 
-  if (tooLarge) {
-    throw new EngineError(413, "payload_too_large", `Request body exceeds ${maxBytes} bytes`);
-  }
+  if (tooLarge) throw requestTooLarge(maxBytes);
 
   return Buffer.concat(chunks);
 }
@@ -132,30 +129,32 @@ async function readRawBodyText(req: IncomingMessage, maxBytes?: number): Promise
 export async function readUtf8Body(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const body = await readRawBody(req, maxBytes);
   if (!isUtf8(body)) {
-    throw new EngineError(400, "invalid_request", "Workspace file body must be UTF-8");
+    throw new EngineError("invalid_request", "Workspace file body must be UTF-8");
   }
   return body;
 }
-export async function readJsonBody(req: IncomingMessage, maxBytes?: number): Promise<unknown> {
-  const text = await readRawBodyText(req, maxBytes);
-  if (text.length === 0) {
-    throw new EngineError(400, "invalid_json", "Request body must not be empty");
-  }
+
+function parseJsonBody(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch (error) {
-    throw new EngineError(400, "invalid_json", "Malformed JSON request body", errorMessage(error));
+    throw new EngineError("invalid_request", "Malformed JSON request body", {
+      detail: errorMessage(error),
+    });
   }
+}
+
+export async function readJsonBody(req: IncomingMessage, maxBytes?: number): Promise<unknown> {
+  const text = await readRawBodyText(req, maxBytes);
+  if (text.length === 0) {
+    throw new EngineError("invalid_request", "Request body must not be empty");
+  }
+  return parseJsonBody(text);
 }
 
 export async function readOptionalJsonBody(req: IncomingMessage): Promise<unknown> {
   const text = await readRawBodyText(req);
-  if (text.length === 0) return {};
-  try {
-    return JSON.parse(text) as unknown;
-  } catch (error) {
-    throw new EngineError(400, "invalid_json", "Malformed JSON request body", errorMessage(error));
-  }
+  return text.length === 0 ? {} : parseJsonBody(text);
 }
 
 export async function readBody<S extends Schema>(
@@ -187,9 +186,9 @@ export async function readRevisionBody<S extends Schema>(
     const match = /^(?:W\/)?"r([1-9][0-9]{0,15})"$/.exec(header);
     const revision = Number(match?.[1]);
     if (!Number.isSafeInteger(revision))
-      throw new EngineError(400, "invalid_request", 'If-Match must be an ETag like "r3"');
+      throw new EngineError("invalid_request", 'If-Match must be an ETag like "r3"');
     if (body.expectedRevision !== undefined && body.expectedRevision !== revision)
-      throw new EngineError(400, "invalid_request", "If-Match and expectedRevision disagree");
+      throw new EngineError("invalid_request", "If-Match and expectedRevision disagree");
     body.expectedRevision = revision;
   }
   return parseWithSchema(schema, body, label);
@@ -199,11 +198,11 @@ type QueryCoercer = (raw: string, key: string) => unknown;
 
 function queryInt(raw: string, key: string): number {
   if (!/^-?(?:0|[1-9][0-9]*)$/.test(raw)) {
-    throw new EngineError(400, "invalid_query", `Query parameter ${key} must be an integer`);
+    throw new EngineError("invalid_request", `Query parameter ${key} must be an integer`);
   }
   const value = Number(raw);
   if (!Number.isSafeInteger(value)) {
-    throw new EngineError(400, "invalid_query", `Query parameter ${key} must be a safe integer`);
+    throw new EngineError("invalid_request", `Query parameter ${key} must be a safe integer`);
   }
   return value;
 }
@@ -211,7 +210,7 @@ function queryInt(raw: string, key: string): number {
 function queryBool(raw: string, key: string): boolean {
   if (raw === "true") return true;
   if (raw === "false") return false;
-  throw new EngineError(400, "invalid_query", `Query parameter ${key} must be true or false`);
+  throw new EngineError("invalid_request", `Query parameter ${key} must be true or false`);
 }
 
 const queryString: QueryCoercer = (raw) => raw;
@@ -230,17 +229,6 @@ function parseQueryWithSchema<S extends Schema>(
     if (parsed !== undefined) candidate[key] = parsed;
   }
   return parseQueryParams(schema, candidate);
-}
-
-function parsePositiveInt(raw: string, label: string): number {
-  if (!/^[1-9][0-9]*$/.test(raw)) {
-    throw new EngineError(400, "invalid_query", `${label} must be a positive integer`);
-  }
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new EngineError(400, "invalid_query", `${label} must be a positive safe integer`);
-  }
-  return value;
 }
 
 export type { StreamTaskQuery };
@@ -263,7 +251,7 @@ export function parseListTasksQuery(url: URL) {
 
 export function parseListProjectTasksQuery(url: URL) {
   if (url.searchParams.getAll("ticketId").length > 1) {
-    throw new EngineError(400, "invalid_query", "Duplicate ticketId");
+    throw new EngineError("invalid_request", "Duplicate ticketId");
   }
   return parseQueryWithSchema(url, ListProjectTasksQuerySchema, {
     ...TASK_LIST_FIELDS,
@@ -276,6 +264,10 @@ export function parseTicketEventsQuery(url: URL): TicketEventsQuery {
     before: queryInt,
     limit: queryInt,
   });
+}
+
+export function parseSearchTicketsQuery(url: URL): SearchTicketsQuery {
+  return parseQueryWithSchema(url, SearchTicketsQuerySchema, { q: queryString, limit: queryInt });
 }
 
 export function parseTicketAcceptancesQuery(url: URL): TicketAcceptancesQuery {
@@ -355,7 +347,7 @@ export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {
 export function validateQueryKeys(url: URL, fields: Readonly<Record<string, QueryCoercer>>): void {
   for (const key of url.searchParams.keys()) {
     if (!Object.hasOwn(fields, key) || url.searchParams.getAll(key).length > 1) {
-      throw new EngineError(400, "invalid_query", `Unknown or duplicate query parameter ${key}`);
+      throw new EngineError("invalid_request", `Unknown or duplicate query parameter ${key}`);
     }
   }
 }
@@ -374,10 +366,10 @@ export function parseTreeQuery(url: URL): TreeQuery {
   return parseQueryWithSchema(url, TreeQuerySchema, fields);
 }
 
-export function parseProjectHistoryQuery(url: URL): ProjectHistoryCursors {
-  const fields = { tickets: queryInt, questions: queryInt };
+export function parseProjectHistoryQuery(url: URL): ProjectHistoryCursor {
+  const fields = { tickets: queryInt };
   validateQueryKeys(url, fields);
-  return parseQueryWithSchema(url, ProjectHistoryCursorsSchema, fields);
+  return parseQueryWithSchema(url, ProjectHistoryCursorSchema, fields);
 }
 
 export function parseListDirectoriesQuery(url: URL): ListDirectoriesQuery {
@@ -399,26 +391,17 @@ export function parseExportConfigQuery(url: URL): { readonly includeSecrets: boo
   return { includeSecrets: parsed.includeSecrets === true };
 }
 
-export function parseWindowParams(url: URL, req: IncomingMessage): ConversationWindow | undefined {
+export function parseWindowParams(url: URL): ConversationWindow | undefined {
   const query = parseQueryWithSchema(url, WindowQuerySchema, {
     from: queryInt,
     min: queryInt,
     max: queryInt,
   });
-  const lastEventIdRaw = req.headers["last-event-id"];
-  const lastEventId = typeof lastEventIdRaw === "string" ? lastEventIdRaw.trim() : undefined;
-
-  let from = query.from as EntryId | undefined;
-  if (from === undefined && lastEventId !== undefined && lastEventId.length > 0) {
-    const parsedId = parsePositiveInt(lastEventId, "Header Last-Event-ID");
-    from = (parsedId + 1) as EntryId;
-  }
-
+  const from = query.from as EntryId | undefined;
   const effectiveMin = query.min ?? 50;
   if (query.max !== undefined && query.max < effectiveMin) {
     throw new EngineError(
-      400,
-      "invalid_query",
+      "invalid_request",
       `Query parameter max (${query.max}) must be >= min (${effectiveMin})`,
     );
   }
@@ -433,7 +416,7 @@ export function parseWindowParams(url: URL, req: IncomingMessage): ConversationW
 
 function parseNonEmptySegment(raw: string, label: string): string {
   if (raw.trim().length === 0) {
-    throw new EngineError(400, "invalid_request", `${label} must not be empty`);
+    throw new EngineError("invalid_request", `${label} must not be empty`);
   }
   return raw;
 }
@@ -466,7 +449,7 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   serverName: (raw) => parseNonEmptySegment(raw, "serverName"),
   taskId: (raw) => parseWithSchema(BackgroundTaskId.schema, raw, "taskId"),
   blobId: (raw) => {
-    if (!isBlobId(raw)) throw new EngineError(400, "invalid_request", "Invalid blob ID");
+    if (!isBlobId(raw)) throw new EngineError("invalid_request", "Invalid blob ID");
     return raw;
   },
 };
@@ -481,6 +464,10 @@ export type PathParamsFor<Path extends string> = Path extends string
   ? Pick<PathParams, ParamName<Path> & keyof PathParams>
   : never;
 
+export function pathSegments(path: string): string[] {
+  return path.split("/").filter((part) => part.length > 0);
+}
+
 type RouteContext<Path extends string> = {
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
@@ -488,9 +475,12 @@ type RouteContext<Path extends string> = {
   readonly params: PathParamsFor<Path>;
 };
 
-export type Route = {
+type RouteKey = {
   readonly method: string;
   readonly pattern: readonly string[];
+};
+
+export type Route = RouteKey & {
   readonly handle: (context: RouteContext<string>) => Promise<void> | void;
 };
 
@@ -499,11 +489,24 @@ export function route<Path extends string>(
   path: Path,
   handle: (context: RouteContext<Path>) => Promise<void> | void,
 ): Route {
-  return {
-    method,
-    pattern: path.split("/").filter((part) => part.length > 0),
-    handle: handle as Route["handle"],
-  };
+  return { method, pattern: pathSegments(path), handle: handle as Route["handle"] };
+}
+
+type StreamContext<Path extends string> = {
+  readonly stream: LiveStream;
+  readonly url: URL;
+  readonly params: PathParamsFor<Path>;
+};
+
+export type StreamRoute = RouteKey & {
+  readonly open: (context: StreamContext<string>) => Promise<void> | void;
+};
+
+export function streamRoute<Path extends string>(
+  path: Path,
+  open: (context: StreamContext<Path>) => Promise<void> | void,
+): StreamRoute {
+  return { method: "GET", pattern: pathSegments(path), open: open as StreamRoute["open"] };
 }
 
 export function prefixedRoutes<Prefix extends string>(prefix: Prefix) {
@@ -514,32 +517,32 @@ export function prefixedRoutes<Prefix extends string>(prefix: Prefix) {
   ): Route => route(method, `${prefix}${suffix}`, handle);
 }
 
-type TrieNode = {
-  readonly children: Map<string, TrieNode>;
-  paramChild?: { readonly name: string; readonly node: TrieNode };
-  wildcardChild?: TrieNode;
-  readonly routes: Map<string, Route>;
+type TrieNode<R> = {
+  readonly children: Map<string, TrieNode<R>>;
+  paramChild?: { readonly name: string; readonly node: TrieNode<R> };
+  wildcardChild?: TrieNode<R>;
+  readonly routes: Map<string, R>;
 };
 
-type RouteTrieMatch = {
-  readonly methods: ReadonlyMap<string, Route>;
+type RouteTrieMatch<R> = {
+  readonly methods: ReadonlyMap<string, R>;
   readonly allowHeader: string;
 };
 
-function createTrieNode(): TrieNode {
+function createTrieNode<R>(): TrieNode<R> {
   return { children: new Map(), routes: new Map() };
 }
 
-export class RouteTrie {
-  readonly #root: TrieNode = createTrieNode();
+export class RouteTrie<R extends RouteKey> {
+  readonly #root = createTrieNode<R>();
 
-  constructor(routes: readonly Route[] = []) {
+  constructor(routes: readonly R[]) {
     for (const entry of routes) {
       this.add(entry);
     }
   }
 
-  add(entry: Route): void {
+  add(entry: R): void {
     let node = this.#root;
     for (const [index, part] of entry.pattern.entries()) {
       if (part.startsWith("*")) {
@@ -571,7 +574,7 @@ export class RouteTrie {
     node.routes.set(entry.method, entry);
   }
 
-  matchPath(segments: readonly string[]): RouteTrieMatch | undefined {
+  matchPath(segments: readonly string[]): RouteTrieMatch<R> | undefined {
     const node = this.#matchNode(this.#root, segments, 0);
     if (node === undefined || node.routes.size === 0) return undefined;
     return {
@@ -582,7 +585,11 @@ export class RouteTrie {
     };
   }
 
-  #matchNode(node: TrieNode, segments: readonly string[], index: number): TrieNode | undefined {
+  #matchNode(
+    node: TrieNode<R>,
+    segments: readonly string[],
+    index: number,
+  ): TrieNode<R> | undefined {
     if (index === segments.length) {
       return node.routes.size > 0 ? node : undefined;
     }
@@ -613,7 +620,9 @@ export function parsePathParams(
     if (part.startsWith("*")) {
       const tail = segments.slice(index);
       if (tail.some((segment) => /[\\/]/.test(segment) || segment === "." || segment === "..")) {
-        throw new EngineError(400, "invalid_path", "Invalid workspace file path");
+        throw new EngineError("path_outside_workspace", "Invalid workspace file path", {
+          params: { path: tail.join("/") },
+        });
       }
       params[part.slice(1)] = tail.join("/");
       return;

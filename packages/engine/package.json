@@ -2,7 +2,7 @@
   "name": "@eevee/engine",
   "version": "0.0.4",
   "private": true,
-  "description": "Local Eevee daemon: multi-project hosting, MCP connections, auth/models store, and HTTP/SSE API.",
+  "description": "Local Eevee daemon: multi-project hosting, MCP connections, auth/models store, and HTTP/WebSocket API.",
   "type": "module",
   "exports": {
     ".": {
@@ -29,6 +29,7 @@
     "@eevee/agent": "0.0.4",
     "@eevee/core": "0.0.4",
     "@eevee/mcp": "0.0.4",
-    "@eevee/protocol": "0.0.4"
+    "@eevee/protocol": "0.0.4",
+    "ws": "8.23.2"
   }
 }

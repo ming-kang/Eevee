@@ -57,7 +57,7 @@ async function resolvedEvents(harness: Harness) {
 async function addTicket(harness: Harness, id: TicketId) {
   await harness.commit(async (tx) => {
     const index = await tx.doc(TicketIndexDoc);
-    if (!index.ids.includes(id)) index.ids.push(id);
+    if (!index.openIds.includes(id)) index.openIds.push(id);
     const doc = await tx.doc(TicketDoc, id, null);
     doc.ticket ??= {
       id,
@@ -189,11 +189,11 @@ test("unknown, malformed and miscounted answers fail without side effects", asyn
   assert.throws(() => QuestionId.parse("inb-1"), TypeError);
   await assert.rejects(
     answerRouterQuestion(harness, question.id, { answers: ["One"] }, BACKGROUND_CONTEXT),
-    { code: "invalid_answer" },
+    { code: "invalid_request" },
   );
   await assert.rejects(
     answerRouterQuestion(harness, question.id, { answers: ["", "  \n"] }, BACKGROUND_CONTEXT),
-    { code: "invalid_answer" },
+    { code: "invalid_request" },
   );
   assert.deepEqual(await pendingIndex(harness), [question.id]);
   assert.equal(
@@ -310,11 +310,11 @@ test("creating a question validates its items and Ticket without side effects", 
   const eventsBefore = (await projectEvents(harness)).length;
 
   await assert.rejects(createRouterQuestion(harness, { items: [] }, BACKGROUND_CONTEXT), {
-    code: "invalid_message",
+    code: "invalid_request",
   });
   await assert.rejects(
     createRouterQuestion(harness, { items: [{ question: "  " }] }, BACKGROUND_CONTEXT),
-    { code: "invalid_message" },
+    { code: "invalid_request" },
   );
   await assert.rejects(
     createRouterQuestion(
@@ -330,7 +330,7 @@ test("creating a question validates its items and Ticket without side effects", 
       },
       BACKGROUND_CONTEXT,
     ),
-    { code: "invalid_message" },
+    { code: "invalid_request" },
   );
   await assert.rejects(
     createRouterQuestion(

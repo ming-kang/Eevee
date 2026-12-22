@@ -18,11 +18,8 @@ export const questionKey = (id: QuestionId) => `question:${id}`;
 export function questionReminders(
   questions: readonly RouterQuestion[],
   visible: ReadonlySet<QuestionId>,
-  total?: number,
 ) {
-  const active = questions.filter((item) => item.status === "pending");
-  const pending = active.filter((item) => !visible.has(item.id));
-  return { pending, count: pending.length + Math.max(0, (total ?? active.length) - active.length) };
+  return questions.filter(({ id, status }) => status === "pending" && !visible.has(id));
 }
 
 export function ticketsWaitingForUser(questions: readonly RouterQuestion[]): ReadonlySet<TicketId> {

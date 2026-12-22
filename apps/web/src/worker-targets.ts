@@ -1,5 +1,6 @@
 import {
   isClosedTicket,
+  isStuckTicket,
   type StopTicketRequest,
   type Ticket,
   type TicketWorker,
@@ -43,15 +44,7 @@ export function ticketProgressRows(
 }
 
 export function canContinueTicket(ticket: Ticket) {
-  return isClosedTicket(ticket) || ["failed", "blocked", "stopped"].includes(ticket.status);
-}
-
-export function ticketAttentionWorkers(ticket: Ticket) {
-  if (ticket.status !== "failed" && ticket.status !== "blocked") return [];
-  return ticket.workers.filter(
-    ({ status, dispatchNo }) =>
-      status === ticket.status && dispatchNo > (ticket.closedThrough ?? 0),
-  );
+  return isClosedTicket(ticket) || isStuckTicket(ticket);
 }
 
 export function workerHasReport({ status, reportSpecVersion }: TicketWorker) {

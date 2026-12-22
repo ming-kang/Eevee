@@ -8,8 +8,8 @@ import { FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { api, deleteProject } from "./api.ts";
 import { characters } from "./characters.ts";
-import { DirectoryBrowser, unreachableDirectories } from "./directory-browser.tsx";
-import { resolveProjectTitle } from "./directory-browser-core.ts";
+import { DirectoryBrowser } from "./directory-browser.tsx";
+import { directoryProblems, resolveProjectTitle } from "./directory-browser-core.ts";
 import { EnvEditor } from "./env-editor.tsx";
 import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
@@ -120,12 +120,10 @@ export function ProjectEditor({
                     });
                 saved(result.project, selected);
               } catch (error) {
-                const unreachable = await unreachableDirectories(error, workspaces);
+                const problems = directoryProblems(error);
                 checkFields(
                   Object.fromEntries(
-                    paths
-                      .filter(({ value }) => unreachable.has(value.trim()))
-                      .map(({ id }) => [`workspace-${id}`, t("Can't find this directory.")]),
+                    paths.map(({ id, value }) => [`workspace-${id}`, problems.get(value.trim())]),
                   ),
                 );
                 throw error;

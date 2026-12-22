@@ -23,7 +23,7 @@ import { workerConversationId } from "./ticket-workers.ts";
 
 export function ticketTitle(title: string): string {
   const trimmed = title.trim();
-  if (trimmed === "") throw new ProjectError("invalid_message", "Ticket title must not be empty.");
+  if (trimmed === "") throw new ProjectError("invalid_request", "Ticket title must not be empty.");
   return trimmed;
 }
 
@@ -37,14 +37,14 @@ export function applyTodoList(
   let last = lastSerialCounter(lastTodo, "To-do");
   const todos = input.map((item): TicketTodo => {
     const text = item.text.trim();
-    if (text === "") throw new ProjectError("invalid_message", "To-do text must not be empty.");
+    if (text === "") throw new ProjectError("invalid_request", "To-do text must not be empty.");
     if (item.id !== undefined) {
       const previous = existing.get(item.id);
       if (previous === undefined) {
-        throw new ProjectError("invalid_message", `Unknown to-do ${item.id}.`);
+        throw new ProjectError("invalid_request", `Unknown to-do ${item.id}.`);
       }
       if (seen.has(item.id)) {
-        throw new ProjectError("invalid_message", `To-do ${item.id} is listed twice.`);
+        throw new ProjectError("invalid_request", `To-do ${item.id} is listed twice.`);
       }
       seen.add(item.id);
       return { id: item.id, text, done: item.done ?? previous.done };
@@ -52,7 +52,7 @@ export function applyTodoList(
     last = nextSerialCounter(last, "To-do");
     const id = TodoId.from(last);
     if (existing.has(id)) {
-      throw new ProjectError("invalid_action", `To-do ${id} already exists on this Ticket.`);
+      throw new ProjectError("internal_error", `To-do ${id} already exists on this Ticket.`);
     }
     return { id, text, done: item.done ?? false };
   });
@@ -78,7 +78,7 @@ function checkTodos(ticket: StoredTicket, input: TicketEdit): TicketRevisionEven
   for (const id of input.check ?? []) desired.set(id, true);
   for (const id of input.uncheck ?? []) {
     if (desired.get(id) === true)
-      throw new ProjectError("invalid_message", `Cannot both check and uncheck ${id}.`);
+      throw new ProjectError("invalid_request", `Cannot both check and uncheck ${id}.`);
     desired.set(id, false);
   }
   const events: TicketRevisionEvent[] = [];
@@ -86,7 +86,7 @@ function checkTodos(ticket: StoredTicket, input: TicketEdit): TicketRevisionEven
     const todo = ticket.todos.find((t) => t.id === id);
     if (!todo)
       throw new ProjectError(
-        "invalid_message",
+        "invalid_request",
         `Unknown to-do ${id}. Known to-dos: ${ticket.todos.map((t) => t.id).join(", ") || "none"}.`,
       );
     if (todo.done === done) continue;
@@ -111,10 +111,10 @@ function editTodos(
 ): TicketRevisionEvent[] {
   if (input.todos === undefined) return checkTodos(ticket, input);
   if (input.check !== undefined || input.uncheck !== undefined)
-    throw new ProjectError("invalid_message", "Use check/uncheck or replace todos, not both.");
+    throw new ProjectError("invalid_request", "Use check/uncheck or replace todos, not both.");
   if (ticket.todos.length && input.expectedRevision === undefined)
     throw new ProjectError(
-      "invalid_message",
+      "invalid_request",
       "Read the Ticket and supply expectedRevision to replace existing to-dos, or use check/uncheck with their IDs.",
     );
   const previous = ticket.todos;
@@ -169,7 +169,7 @@ export async function editTicketInTx(
   if (fields.some((field) => field !== "profile")) {
     if (isClosedTicket(ticket))
       throw new ProjectError(
-        "invalid_message",
+        "invalid_request",
         "Reopen the Ticket before changing its requirements.",
       );
     ticket.specVersion++;

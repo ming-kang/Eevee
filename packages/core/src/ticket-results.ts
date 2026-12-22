@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   clipText,
+  plainText,
   REPORT_DESCRIPTION_CHARS,
   REPORT_PREVIEW_CHARS,
   ReportDescriptionSchema,
@@ -43,6 +44,18 @@ import {
 } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
+
+const REPORT_SUMMARY_CHARS = 160;
+const SUMMARY_SOURCE_CHARS = 4000;
+
+function reportSummary(text: string): string | undefined {
+  const line = [...plainText(clipText(text, SUMMARY_SOURCE_CHARS))];
+  if (line.length <= REPORT_SUMMARY_CHARS) return line.join("") || undefined;
+  return `${line
+    .slice(0, REPORT_SUMMARY_CHARS - 1)
+    .join("")
+    .trimEnd()}…`;
+}
 
 type StoredResult = Omit<TicketResult, "text" | "editedCount">;
 
@@ -82,6 +95,8 @@ export async function settleTicketRunInTx(
     if (state.specVersionRead === undefined)
       throw new Error("A Worker cannot report before receiving a Ticket brief.");
     worker.reportSpecVersion = state.specVersionRead;
+    const summary = reportSummary(result.text);
+    if (summary) worker.reportSummary = summary;
   }
   if (outcome === "failed") worker.failure = { ...result.failure };
   const entryRef = delivered ? { conversationId, entryId: result.entryId } : undefined;
@@ -240,16 +255,18 @@ export async function describeReportInTx(
   const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
   const row = results.find((result) => result.workerId === workerId);
   if (!row || !visibleReport(row))
-    throw new ProjectError("invalid_message", `Report for Worker ${workerId} is unavailable.`);
+    throw new ProjectError("invalid_request", `Report for Worker ${workerId} is unavailable.`);
   const text = description.trim();
   if (!validateWithSchema(ReportDescriptionSchema, description).ok)
     throw new ProjectError(
-      "invalid_message",
+      "invalid_request",
       `Write a single line of up to ${REPORT_DESCRIPTION_CHARS} characters.`,
     );
   if (row.description === text && (accepted === undefined || row.accepted === accepted)) return;
   assertTicketRevision(ticket, expectedRevision);
   row.description = text;
+  const worker = ticket.workers.find(({ id }) => id === workerId);
+  if (worker) worker.reportSummary = plainText(text) || text;
   if (accepted !== undefined) row.accepted = accepted;
   await recordTicketRevision(tx, ticket, [
     {

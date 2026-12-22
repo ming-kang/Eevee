@@ -64,6 +64,15 @@ export function readingAnchor(panel: HTMLElement): ReadingAnchor | undefined {
   return;
 }
 
+export function rowOnScreen(pane: Element, key: string) {
+  const panel = pane.querySelector(".transcript");
+  const row = panel?.querySelector(`[data-transcript-key="${CSS.escape(key)}"]`);
+  if (!panel || !row) return false;
+  const view = panel.getBoundingClientRect();
+  const { top, bottom, height } = row.getBoundingClientRect();
+  return height > 0 && top >= view.top && Math.min(bottom, top + 48) <= view.bottom;
+}
+
 export function placeAnchor(panel: HTMLElement, anchor: ReadingAnchor) {
   const key = CSS.escape(anchor.key);
   const row = panel.querySelector<HTMLElement>(

@@ -84,7 +84,11 @@ export function McpTab() {
                   ))}
                 </fieldset>
               </header>
-              {mode === "form" ? <McpConnection saved={added} /> : <McpImport saved={added} />}
+              {mode === "form" ? (
+                <McpConnection taken={names} saved={added} />
+              ) : (
+                <McpImport taken={names} saved={added} />
+              )}
             </>
           ) : (
             <McpServerPane

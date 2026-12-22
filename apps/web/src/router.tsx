@@ -3,6 +3,7 @@ import {
   isClosedTicket,
   type ProjectSummary,
   parseConversationView,
+  plainText,
   type QuestionId,
   type QueuedConversationInput,
   type RestoreRouterInputsResponse,
@@ -37,13 +38,13 @@ import {
   routerDraftKey,
 } from "./drafts.ts";
 import { type RouterFocus, resolveRouterFocus } from "./eevee-links.ts";
+import { type Problem, toActionProblem } from "./error-messages.ts";
 import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import { plainText } from "./markdown-text.ts";
 import { type ComposerContext, MessageComposer } from "./message-composer.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
-import type { ProjectHistoryLoader, QuestionLoadState } from "./project-events.tsx";
+import type { QuestionLoadState } from "./project-events.tsx";
 import { questionReminders } from "./question-transcript.ts";
 import { QuestionVisibility } from "./question-turn.tsx";
 import type { Quote, QuoteAnchor } from "./quote.ts";
@@ -271,8 +272,6 @@ export const Router = memo(function Router({
   failed,
   questions,
   focus,
-  pendingQuestionCount,
-  questionsHistory,
   ensureQuestion,
   questionStatus,
   openQuestion,
@@ -296,8 +295,6 @@ export const Router = memo(function Router({
   failed: boolean;
   questions: readonly RouterQuestion[];
   focus?: RouterFocus;
-  pendingQuestionCount?: number;
-  questionsHistory?: ProjectHistoryLoader;
   ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
   questionStatus?: ReadonlyMap<QuestionId, QuestionLoadState>;
   openQuestion: (id: QuestionId) => void;
@@ -309,7 +306,7 @@ export const Router = memo(function Router({
   readiness?: ReadinessNotice;
   openModels: ComposerContext["openModels"];
   openTree?: () => void;
-  connectionError?: string;
+  connectionError?: Problem;
   start?: ReactNode;
   end?: ReactNode;
 }) {
@@ -356,10 +353,7 @@ export const Router = memo(function Router({
         const { restored } = await api.withdrawRouterInput(projectId, id);
         return restored;
       } catch (withdrawError) {
-        showToast(
-          "Action failed: {message}",
-          withdrawError instanceof Error ? withdrawError.message : String(withdrawError),
-        );
+        showToast("Action failed: {message}", toActionProblem(withdrawError));
         return undefined;
       } finally {
         setQueueBusy(false);
@@ -414,7 +408,8 @@ export const Router = memo(function Router({
       return next;
     });
   }, []);
-  const { pending, count } = questionReminders(questions, visibleQuestions, pendingQuestionCount);
+  const reminders = questionReminders(questions, visibleQuestions);
+  const count = reminders.length;
   const readEntries = useCallback(
     (options: ListEntriesOptions) => api.listRouterEntries(projectId, options),
     [projectId],
@@ -526,21 +521,7 @@ export const Router = memo(function Router({
               {count === 1 ? t("1 pending question") : t("{count} pending questions", { count })}
             </span>
             <div className="min-w-0 flex-1 overflow-auto">
-              {questionsHistory?.hasMore && count > pending.length && (
-                <button
-                  type="button"
-                  title={questionsHistory.error}
-                  disabled={questionsHistory.loading}
-                  onClick={() => void questionsHistory.loadMore()}
-                >
-                  {questionsHistory.loading
-                    ? t("Loading…")
-                    : questionsHistory.error
-                      ? t("Retry")
-                      : t("Load earlier questions")}
-                </button>
-              )}
-              {pending.map((item) => (
+              {reminders.map((item) => (
                 <button type="button" key={item.id} onClick={() => openQuestion(item.id)}>
                   <span className="truncate">{plainText(item.items[0]?.question ?? "")}</span>
                   <ChevronRight />

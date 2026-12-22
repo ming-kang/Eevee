@@ -5,11 +5,18 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { TicketId, type TicketStatus, WorkerId } from "@eevee/protocol";
+import {
+  isClosedTicket,
+  isStuckTicket,
+  TicketId,
+  type TicketStatus,
+  WorkerId,
+} from "@eevee/protocol";
 import {
   type StoredTicket,
   TicketDoc,
   TicketIndexDoc,
+  type TicketIndexState,
   WorkerBindingDoc,
   WorkQueueDoc,
 } from "./docs.ts";
@@ -19,12 +26,6 @@ import { assertExpectedRevision, nextRevision } from "./revision.ts";
 import { toTicket } from "./views.ts";
 
 export const ACTIVE_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set(["running", "stopping"]);
-const OPEN_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set([
-  ...ACTIVE_TICKET_STATUSES,
-  "review",
-  "blocked",
-  "failed",
-]);
 
 export type TicketRevisionEvent =
   | EventBody<"ticket.created" | "ticket.edited" | "todo.checked">
@@ -87,14 +88,16 @@ export async function setTicketStatus(
     if (ACTIVE_TICKET_STATUSES.has(next)) ticketIds.push(id);
     else remove(ticketIds, id);
   }
-  if (OPEN_TICKET_STATUSES.has(status) !== OPEN_TICKET_STATUSES.has(next)) {
-    const { openIds } = await tx.doc(TicketIndexDoc);
-    if (OPEN_TICKET_STATUSES.has(next)) openIds.push(id);
-    else remove(openIds, id);
+  const closed = isClosedTicket(ticket);
+  const closes = isClosedTicket({ status: next });
+  if (closed !== closes) {
+    const { openIds, closedIds } = await tx.doc(TicketIndexDoc);
+    remove(closed ? closedIds : openIds, id);
+    (closes ? closedIds : openIds).push(id);
   }
-  if (status === "failed" || next === "failed") {
-    (await tx.doc(TicketIndexDoc)).failedCount += next === "failed" ? 1 : -1;
-  }
+  const stuck = isStuckTicket(ticket);
+  if (stuck !== isStuckTicket({ status: next }))
+    (await tx.doc(TicketIndexDoc)).stuckCount += stuck ? -1 : 1;
   ticket.status = next;
 }
 
@@ -111,9 +114,8 @@ export async function trackTicketTasks(
 
 export async function retireTicket(tx: Tx, ticket: StoredTicket): Promise<void> {
   const index = await tx.doc(TicketIndexDoc);
-  remove(index.ids, ticket.id);
-  remove(index.openIds, ticket.id);
-  if (ticket.status === "failed") index.failedCount--;
+  remove(isClosedTicket(ticket) ? index.closedIds : index.openIds, ticket.id);
+  if (isStuckTicket(ticket)) index.stuckCount--;
   for (const worker of ticket.workers) {
     await tx.retireDoc(WorkerBindingDoc, worker.id);
   }
@@ -129,12 +131,19 @@ export async function readTicketsById(
   return docs.flatMap((doc) => doc?.ticket ?? []);
 }
 
+export function indexedTicketIds({
+  openIds,
+  closedIds,
+}: Pick<TicketIndexState, "openIds" | "closedIds">): TicketId[] {
+  return [...openIds, ...closedIds].sort((a, b) => TicketId.number(a) - TicketId.number(b));
+}
+
 export async function listStoredTickets(
   reader: DocumentReader,
   context: Context,
 ): Promise<StoredTicket[]> {
   const index = await reader.snapshot(TicketIndexDoc, context);
-  return readTicketsById(reader, index?.ids ?? [], context);
+  return readTicketsById(reader, index ? indexedTicketIds(index) : [], context);
 }
 
 export async function activeTickets(

@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TicketId, type TicketSummary } from "@eevee/protocol";
-import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
+import {
+  filterCommands,
+  filterQuickOpen,
+  type QuickOpenCandidate,
+  withFoundTickets,
+} from "./command-palette.ts";
 import { createEscapeStack } from "./escape-stack.ts";
-import { ticketCommands } from "./global-commands-core.ts";
+import { type Command, ticketCommands } from "./global-commands-core.ts";
 import {
   clampWidth,
   parseStoredCollapsed,
@@ -76,10 +81,32 @@ test("command palette preserves order on blank, groups once, and matches fuzzy/g
   assert.deepEqual(filterCommands(commands, "nav dcmnts"), [commands[1]]);
   assert.deepEqual(filterCommands(commands, "tnemucod"), []);
   assert.deepEqual(filterCommands(commands, "board"), [commands[2]]);
+  const settings = {
+    group: "设置",
+    label: "打开供应商设置",
+    keywords: "Open provider settings group",
+  };
+  assert.deepEqual(filterCommands([settings], "provider"), [settings]);
+  assert.deepEqual(
+    filterCommands([settings], "opsngr"),
+    [],
+    "hidden words match whole, not scattered",
+  );
 });
 
 const ticket = (id: number, title: string, updatedAt: number, status = "draft") =>
   ({ id: TicketId.from(id), title, updatedAt, status }) as TicketSummary;
+
+const ticketCommand =
+  (open: (id: string) => void) =>
+  ({ id, title }: TicketSummary) => ({
+    id: `ticket:${id}`,
+    ticketId: id,
+    group: "Tickets",
+    label: title,
+    detail: id,
+    run: () => open(id),
+  });
 
 test("the palette lists recent open tickets and finds the rest by title or exact number", () => {
   const opened: string[] = [];
@@ -88,10 +115,8 @@ test("the palette lists recent open tickets and finds the rest by title or exact
     ...Array.from({ length: 12 }, (_, i) => ticket(i + 2, `Chore ${i + 2}`, i)),
   ];
   const items = ticketCommands(
-    (key) => key,
     tickets,
-    () => null,
-    (id) => opened.push(id),
+    ticketCommand((id) => opened.push(id)),
   );
   assert.deepEqual(
     filterCommands(items, "").map((item) => item.detail),
@@ -100,6 +125,19 @@ test("the palette lists recent open tickets and finds the rest by title or exact
   assert.equal(filterCommands(items, "T-1")[0]?.label, "Export CSV");
   filterCommands(items, "csv")[0]?.run();
   assert.deepEqual(opened, ["t-1"]);
+});
+
+test("Tickets found by the server join the palette without moving what is already shown", () => {
+  const command = ticketCommand(() => {});
+  const board = { id: "board", group: "Navigate", label: "Export board", run: () => {} };
+  const shown = [command(ticket(12, "Export CSV", 1)), board];
+  const found = [ticket(12, "Export CSV", 1), ticket(3, "Import", 1)].map(command);
+  const labels = (query: string, items: Command[] = shown, extra = found) =>
+    withFoundTickets(items, extra, query).map(({ label }) => label);
+  assert.deepEqual(labels("export"), ["Export CSV", "Import", "Export board"]);
+  assert.deepEqual(labels("t-3"), ["Import", "Export CSV", "Export board"]);
+  assert.deepEqual(labels("export", [board]), ["Export board", "Export CSV", "Import"]);
+  assert.deepEqual(labels("export", shown, []), ["Export CSV", "Export board"]);
 });
 
 test("a better match moves its group ahead of loosely matching commands", () => {

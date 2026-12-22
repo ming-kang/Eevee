@@ -1,4 +1,11 @@
-import { API_PREFIX, BLOB_ID_PATTERN, ProjectId, type WorkspaceFile } from "@eevee/protocol";
+import {
+  API_PREFIX,
+  BLOB_ID_PATTERN,
+  formatEeveeRef,
+  ProjectId,
+  parseFileLink,
+  type WorkspaceFile,
+} from "@eevee/protocol";
 import { type PreviewRange, sourceSelection } from "./preview-focus.ts";
 
 const extMime: Record<string, string> = {
@@ -187,6 +194,14 @@ export function workspaceImageUrl(
     url.pathname.startsWith(workspaceServeRoot(projectId, file.workspace))
     ? url.pathname + url.search + url.hash
     : undefined;
+}
+
+export function workspaceLink(
+  { workspace, path }: Pick<WorkspaceFile, "workspace" | "path">,
+  href: string,
+) {
+  const ref = parseFileLink(href, path);
+  return ref && formatEeveeRef({ ...ref, workspace: String(workspace) });
 }
 
 export function parseTable(source: string, delimiter: "," | "\t", limit = 250) {

@@ -248,7 +248,7 @@ export function modelPatch(
     samplingParamsByThinkingLevel: t("Sampling params by thinking level"),
   } as const;
   for (const key of Object.keys(advancedLabels) as (keyof typeof advancedLabels)[]) {
-    const parsed = jsonObject(fields.advanced[key], advancedLabels[key], t);
+    const parsed = jsonObject(fields.advanced[key], advancedLabels[key]);
     if (!deepEqualJson(parsed ?? undefined, model?.[key])) request[key] = parsed;
   }
   return request;

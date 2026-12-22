@@ -1,5 +1,7 @@
 import {
   isClosedTicket,
+  isStuckTicket,
+  plainText,
   type QuestionId,
   type RouterQuestion,
   type RunFailureSummary,
@@ -9,7 +11,6 @@ import {
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.ts";
-import { plainText } from "./markdown-text.ts";
 
 const RECENT_CLOSED_LIMIT = 5;
 const QUESTION_SUBJECT_CHARACTERS = 160;
@@ -31,7 +32,7 @@ export type BoardListMessage =
       readonly more: number;
     }
   | { readonly kind: "services"; readonly text?: string }
-  | { readonly kind: "stuck"; readonly failure?: RunFailureSummary }
+  | { readonly kind: "stuck"; readonly failure?: RunFailureSummary; readonly text?: string }
   | { readonly kind: "preview"; readonly text?: string };
 
 type BoardListContent = {
@@ -80,40 +81,6 @@ export function boardTicketGroups(
     earlier: closed.slice(limit),
     zones,
   };
-}
-
-export function filterBoardTickets(
-  tickets: readonly Ticket[],
-  query: string,
-  questions: readonly RouterQuestion[] = [],
-): readonly Ticket[] | undefined {
-  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!tokens.length) return undefined;
-  return tickets
-    .filter((ticket) => {
-      const pending = pendingBoardQuestion(ticket.id, questions);
-      const haystack = [
-        pending && questionSubject(pending),
-        ticket.id,
-        ticket.title,
-        ticket.preview,
-        ticket.acceptance?.conclusion,
-        ...(ticket.acceptance?.artifacts?.flatMap((item) => [item.title, item.path, item.detail]) ??
-          []),
-        ticket.lastDispatch?.workerId,
-        ...(ticket.acceptance?.reportWorkers ?? []),
-        ...(ticket.workerProgress?.flatMap((worker) => [
-          worker.workerId,
-          worker.title,
-          worker.progress,
-        ]) ?? []),
-      ]
-        .filter(Boolean)
-        .join("\n")
-        .toLowerCase();
-      return tokens.every((token) => haystack.includes(token));
-    })
-    .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id));
 }
 
 function pendingBoardQuestion(
@@ -244,9 +211,12 @@ export function boardListContent(
   }
 
   const actions = withServiceAndLinkActions(ticket, undefined);
-  if (ticket.status === "failed" || ticket.status === "blocked") {
-    const failure = ticket.lastDispatch?.failure;
-    return { message: { kind: "stuck", ...(failure && { failure }) }, actions };
+  if (isStuckTicket(ticket)) {
+    const { failure, reason, title } = ticket.stuck ?? {};
+    return {
+      message: { kind: "stuck", ...(failure ? { failure } : { text: reason ?? title }) },
+      actions,
+    };
   }
   if (actions.some((action) => action.kind === "services")) {
     return {

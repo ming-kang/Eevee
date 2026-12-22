@@ -89,7 +89,7 @@ test("concurrent readers share a failed open and a later request can retry", asy
   });
   await Promise.all([
     assert.rejects(engine.projects.getState(id), /storage offline/),
-    assert.rejects(engine.projects.listTickets(id), /storage offline/),
+    assert.rejects(engine.projects.searchTickets(id, { q: "any" }), /storage offline/),
     assert.rejects(engine.openProject(id), /storage offline/),
   ]);
   assert.equal(attempts, 1);
@@ -199,7 +199,7 @@ for (const phase of ["marked", "renamed"] as const) {
       assert.equal(await readFile(join(oldPaths.dir, ".owner"), "utf8"), project.id);
       const work = await createRouterWork(engine, project.id);
       await work.create({ title: "Old project data" });
-      assert.equal((await engine.projects.listTickets(project.id)).tickets.length, 1);
+      assert.equal((await engine.projects.getState(project.id)).tickets.length, 1);
       const deletion = engine.store.markProjectDeleting(project.id);
       assert.ok(deletion);
       assert.deepEqual(engine.projects.list(), []);
@@ -220,7 +220,7 @@ for (const phase of ["marked", "renamed"] as const) {
       await assert.rejects(readdir(layout.trashDir), { code: "ENOENT" });
       const recreated = await reopened.projects.create(input);
       assert.notEqual(recreated.id, oldId);
-      assert.deepEqual(await reopened.projects.listTickets(recreated.id), { tickets: [] });
+      assert.deepEqual((await reopened.projects.getState(recreated.id)).tickets, []);
     } finally {
       await reopened.close();
     }
@@ -274,7 +274,7 @@ test("unreadable project documents are isolated from listing, recovery and readi
     assert.deepEqual(engine.projects.list(), [healthy]);
     await engine.recoverProjects();
     assert.deepEqual(await engine.ready(), { ready: true, issues: [] });
-    assert.deepEqual(await engine.projects.listTickets(healthy.id), { tickets: [] });
+    assert.deepEqual((await engine.projects.getState(healthy.id)).tickets, []);
     await assert.rejects(engine.openProject(unknownField), isNotFound);
   } finally {
     await engine.close();

@@ -1,9 +1,11 @@
-import { X } from "lucide-react";
+import { LoaderCircle, X } from "lucide-react";
 import { useSyncExternalStore } from "react";
+import { isOffline, watchConnection } from "./connection.ts";
+import { type Problem, problemText } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 
-type Toast = { id: number; key: LocaleKey; message?: string };
+type Toast = { id: number; key: LocaleKey; message?: string | Problem };
 const listeners = new Set<() => void>();
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 let toasts: Toast[] = [];
@@ -23,7 +25,7 @@ function dismiss(id: number) {
   for (const listener of listeners) listener();
 }
 
-export function showToast(key: LocaleKey, message?: string) {
+export function showToast(key: LocaleKey, message?: string | Problem) {
   if (toasts.some((toast) => toast.key === key && toast.message === message)) return;
   if (toasts.length === 4 && toasts[0]) dismiss(toasts[0].id);
   const id = ++nextId;
@@ -37,6 +39,7 @@ export function showToast(key: LocaleKey, message?: string) {
 
 export function ToastHost({ inDialog = false }: { inDialog?: boolean }) {
   const items = useSyncExternalStore(subscribe, () => toasts);
+  const offline = useSyncExternalStore(watchConnection, isOffline);
   const { t } = useI18n();
   return (
     <div
@@ -46,9 +49,22 @@ export function ToastHost({ inDialog = false }: { inDialog?: boolean }) {
       aria-live="polite"
       aria-label={t("Notifications")}
     >
+      {offline && (
+        <div className="toast connection-toast">
+          <div>
+            <p>
+              <LoaderCircle aria-hidden="true" />
+              {t("Eevee isn’t responding. Reconnecting…")}
+            </p>
+            <p>{t("Everything saved is safe. If this takes long, run ev start in a terminal.")}</p>
+          </div>
+        </div>
+      )}
       {items.map(({ id, key, message }) => (
         <div className="toast" data-error={message !== undefined} key={id}>
-          <span>{t(key, message === undefined ? undefined : { message })}</span>
+          <span>
+            {t(key, message === undefined ? undefined : { message: problemText(message, t) })}
+          </span>
           <button
             type="button"
             className="icon"

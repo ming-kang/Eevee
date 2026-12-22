@@ -299,7 +299,7 @@ test("completion checks the exact revision and readable evidence before touching
   ];
   for (const input of invalid)
     await assert.rejects(routerUpdateTicket(p, id, input as UpdateTicketRequest), {
-      code: "invalid_message",
+      code: "invalid_request",
     });
   assert.deepEqual(await p.tickets.get(id), before);
   const second = await routerSendTicket(
@@ -385,7 +385,7 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
       status: "done",
       expectedRevision: failed.revision,
     } as UpdateTicketRequest),
-    { code: "invalid_message" },
+    { code: "invalid_request" },
   );
   assert.equal((await p.tickets.get(id)).status, "failed");
   assert.deepEqual((await p.tickets.acceptances(id)).acceptances, [first.acceptance]);
@@ -413,7 +413,7 @@ test("completion without verified reports is rejected; blocked, failed and stopp
       status: "done",
       expectedRevision: (await p.tickets.get(draft.id)).revision,
     } as UpdateTicketRequest);
-  await assert.rejects(close(), { code: "invalid_message" });
+  await assert.rejects(close(), { code: "invalid_request" });
   assert.equal((await p.tickets.get(draft.id)).status, "draft");
   const first = await routerSendTicket(
     p,
@@ -444,7 +444,7 @@ test("completion without verified reports is rejected; blocked, failed and stopp
       }),
       /not a delivery|review report/i,
     );
-  await assert.rejects(close(), { code: "invalid_message" });
+  await assert.rejects(close(), { code: "invalid_request" });
   assert.equal((await p.tickets.get(ticket.id)).status, "blocked");
   assert.deepEqual((await p.tickets.acceptances(ticket.id)).acceptances, []);
 });

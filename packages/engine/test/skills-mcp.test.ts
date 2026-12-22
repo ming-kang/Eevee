@@ -14,7 +14,7 @@ import {
 import type { TransportSpec } from "@eevee/mcp";
 import type { ProjectId } from "@eevee/protocol";
 import { REDACTED_SECRET } from "@eevee/protocol";
-import { EeveeApiError } from "@eevee/protocol/client";
+import { EeveeApiError, isApiError } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { readEngineSettings } from "../src/engine-config.ts";
 import { getMcpServersRecord, KV_MCP_SERVERS } from "../src/mcp-config.ts";
@@ -417,7 +417,11 @@ test("global MCP config changes propagate live to multiple open projects and sup
         client.mcp().putConfig({
           servers: { "foo-bar": { command: "one" }, foo_bar: { command: "two" } },
         }),
-        apiError(400),
+        apiError(400, "mcp_config_invalid"),
+      );
+      await assert.rejects(
+        client.mcp().upsertServer("my server", { config: { command: "one" } }),
+        apiError(400, "mcp_server_name_invalid"),
       );
       assert.deepEqual((await client.mcp().getState()).servers, {});
 
@@ -425,6 +429,18 @@ test("global MCP config changes propagate live to multiple open projects and sup
         config: { command: "alpha-cmd", exposure: "direct" },
       });
       assert.equal(added.status[0]?.status, "connected");
+      await client.mcp().upsertServer("foo-bar", { config: { command: "one", enabled: false } });
+      for (const upsert of [
+        client.mcp().upsertServer("foo_bar", { config: { command: "two" } }),
+        client.mcp(p1).upsertServer("foo_bar", { config: { command: "two" } }),
+      ]) {
+        await assert.rejects(upsert, (error) => {
+          assert.ok(isApiError(error, "mcp_server_name_conflict"));
+          assert.deepEqual(error.error.params, { server: "foo_bar", other: "foo-bar" });
+          return true;
+        });
+      }
+      await client.mcp().deleteServer("foo-bar");
       await sendAndWait(p1, "call-alpha-p1");
       await sendAndWait(p2, "call-alpha-p2");
       assert.equal(alphaServer.calls.length, 2);
@@ -730,7 +746,7 @@ test("global MCP mutations serialize with overlapping project MCP mutations", as
       deleteGate.resolve();
 
       await deleteGlobalPromise;
-      await assert.rejects(upsertRemovedOverridePromise, /invalid_mcp_config|command|url/i);
+      await assert.rejects(upsertRemovedOverridePromise, { code: "mcp_config_invalid" });
       const afterUpsert = await upsertProjectServerPromise;
       assert.deepEqual(afterUpsert.projectServers, {
         projonly: { command: "proj-cmd", exposure: "direct" },

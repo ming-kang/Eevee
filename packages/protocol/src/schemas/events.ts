@@ -196,10 +196,11 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "router.notified": 1,
 };
 
-const LastDispatchSchema = obj({
-  dispatchNo: int({ minimum: 1 }),
+const StuckWorkerSchema = obj({
   workerId: WorkerId.schema,
+  title: WorkerTitleSchema,
   failure: opt(RunFailureSummarySchema),
+  reason: opt(str()),
 });
 
 export const TicketWorkerProgressSchema = obj({
@@ -221,7 +222,7 @@ export const TicketSummarySchema = obj({
   workerProgress: opt(arr(TicketWorkerProgressSchema)),
   preview: opt(str()),
   todos: arr(TicketTodoSchema),
-  lastDispatch: opt(LastDispatchSchema),
+  stuck: opt(StuckWorkerSchema),
   acceptance: opt(TicketAcceptanceSchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),
@@ -230,6 +231,12 @@ export const TicketSummarySchema = obj({
   revision: int({ minimum: 1 }),
 });
 export type TicketSummary = Static<typeof TicketSummarySchema>;
+
+export const SearchTicketsResponseSchema = obj({
+  tickets: arr(TicketSummarySchema),
+  more: bool(),
+});
+export type SearchTicketsResponse = Static<typeof SearchTicketsResponseSchema>;
 
 export const TicketEventsResponseSchema = obj({
   events: arr(EeveeEventSchema),

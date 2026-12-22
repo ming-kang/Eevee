@@ -269,7 +269,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
     },
   );
   await assert.rejects(routerUpdateTicket(project, id, { status: "stopped" } as never), {
-    code: "invalid_message",
+    code: "invalid_request",
   });
   await assert.rejects(
     project.tickets.stop(other.id, { status: "stopped", workerId: b.workerId }),
@@ -475,7 +475,7 @@ test("stopping the whole Ticket cancels active and queued Workers without losing
   const c = await dispatch("C");
   const stop = { status: "stopped", allWorkers: true } as const;
   await assert.rejects(project.tickets.stop(id, { ...stop, workerId: c.workerId } as never), {
-    code: "invalid_message",
+    code: "invalid_request",
   });
   const stopping = await project.tickets.stop(id, stop);
   assert.equal(stopping.status, "stopping");

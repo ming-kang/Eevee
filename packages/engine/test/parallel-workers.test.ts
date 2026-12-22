@@ -102,10 +102,10 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
       if (frame.type === "change" && state) state = applyProjectChange(state, frame.change);
     }
   })();
-  await waitFor(() => !!state, "initial Project SSE snapshot");
+  await waitFor(() => !!state, "initial live Project snapshot");
   async function checkProjection() {
     const current = await client.getProjectState(projectId);
-    await waitFor(() => (state?.seq ?? -1) >= current.seq, "Project SSE catches up");
+    await waitFor(() => (state?.seq ?? -1) >= current.seq, "live Project catches up");
     assert.deepEqual(state?.tickets[0], current.tickets[0]);
   }
   return {
@@ -137,7 +137,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
   };
 }
 
-test("HTTP stops only the targeted concurrent Worker; SSE attributes both runs and matches the snapshot", async (t) => {
+test("HTTP stops only the targeted concurrent Worker; live events attribute both runs and matches the snapshot", async (t) => {
   const p = await parallelTicket(t, 2);
   const a = await p.dispatch("A");
   await waitFor(() => p.entered.has("A"), "A active");
@@ -203,7 +203,7 @@ test("HTTP stops only the targeted concurrent Worker; SSE attributes both runs a
   );
 });
 
-test("the SDK merges concurrent to-do checks, and SSE keeps Worker progress until requirements change", async (t) => {
+test("the SDK merges concurrent to-do checks, and live events keep Worker progress until requirements change", async (t) => {
   const p = await parallelTicket(t, 2);
   const brief = await p.update({
     todos: [{ text: "Review" }, { text: "Verify" }],
@@ -233,7 +233,7 @@ test("the SDK merges concurrent to-do checks, and SSE keeps Worker progress unti
   await assert.rejects(p.update({ todos: brief.todos, expectedRevision: brief.revision }), {
     code: "revision_conflict",
   });
-  await assert.rejects(p.update({ todos: brief.todos }), { code: "invalid_message" });
+  await assert.rejects(p.update({ todos: brief.todos }), { code: "invalid_request" });
   const correction = await p.update({ uncheck: [TodoId.from(1)] });
   assert.deepEqual(
     correction.todos.map((todo) => todo.done),
@@ -297,7 +297,7 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   await assert.rejects(p.stop({ ...stop, workerId: c.workerId }), apiError(400, "invalid_request"));
   await assert.rejects(
     p.stop({ ...stop, expectedRevision: before.revision - 1 }),
-    apiError(409, "conflict"),
+    apiError(409, "revision_conflict"),
   );
   const stopping = await p.stop({ ...stop, expectedRevision: before.revision });
   assert.equal(stopping.status, "stopping");
@@ -333,7 +333,7 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   );
 });
 
-test("Router acceptance adopts chosen Worker reports, projects through SSE and keeps history across reopen", async (t) => {
+test("Router acceptance adopts chosen Worker reports, reaches live events and keeps history across reopen", async (t) => {
   const p = await parallelTicket(t, 2);
   const a = await p.dispatch("A");
   const b = await p.dispatch("B");
@@ -356,7 +356,7 @@ test("Router acceptance adopts chosen Worker reports, projects through SSE and k
   await assert.rejects(
     p.update({ status: "done", expectedRevision: ready.revision, acceptance: chosen }),
     {
-      code: "invalid_message",
+      code: "invalid_request",
     },
   );
   await p.client.sendRouterMessage(p.projectId, { text: `Review ${a.workerId}` });
@@ -367,7 +367,7 @@ test("Router acceptance adopts chosen Worker reports, projects through SSE and k
       expectedRevision: (await p.ticket()).revision,
       acceptance: { reportWorkers: [b.workerId] },
     }),
-    { code: "invalid_message" },
+    { code: "invalid_request" },
   );
   const first = await p.update({
     status: "done",

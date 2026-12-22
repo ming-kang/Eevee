@@ -5,6 +5,7 @@ import {
   type RouterQuestion,
   type Ticket,
   TicketId,
+  type TicketSummary,
   TodoId,
   WorkerId,
 } from "@eevee/protocol";
@@ -13,10 +14,10 @@ import {
   boardListActionSelection,
   boardListContent,
   boardTicketGroups,
-  filterBoardTickets,
   outcomeHttpUrl,
   ticketTodoProgress,
 } from "./board-list-core.ts";
+import { localTicketMatches } from "./ticket-search-core.ts";
 
 function ticket(
   serial: number,
@@ -166,9 +167,9 @@ test("board search finds the pending question shown on the ticket, not past deci
     question(2, item.id, "Use **Figure 6**?"),
     question(3, TicketId.from(20), "Different chart?"),
   ];
-  assert.deepEqual(filterBoardTickets([item], "paper figure 6", questions), [item]);
-  assert.deepEqual(filterBoardTickets([item], "old draft", questions), []);
-  assert.deepEqual(filterBoardTickets([item], "chart", questions), []);
+  assert.deepEqual(localTicketMatches([item], "paper figure 6", questions), [item]);
+  assert.deepEqual(localTicketMatches([item], "old draft", questions), []);
+  assert.deepEqual(localTicketMatches([item], "chart", questions), []);
 });
 
 test("internal accepted tickets without conclusion or artifacts do not fall back to requirements or fake deliveries", () => {
@@ -257,18 +258,17 @@ test("board search matches across title, id, conclusion, artifacts and active wo
       },
     ],
   };
-  assert.equal(filterBoardTickets([first, second], "   "), undefined);
-  assert.deepEqual(filterBoardTickets([first, second], "w-2"), [second]);
+  assert.deepEqual(localTicketMatches([first, second], "w-2", []), [second]);
   assert.deepEqual(
-    filterBoardTickets([first, second], "fig6")?.map((item) => item.id),
+    localTicketMatches([first, second], "fig6", []).map((item) => item.id),
     [TicketId.from(14)],
   );
   assert.deepEqual(
-    filterBoardTickets([first, second], "pdflatex latex")?.map((item) => item.id),
+    localTicketMatches([first, second], "pdflatex latex", []).map((item) => item.id),
     [TicketId.from(15)],
   );
   assert.deepEqual(
-    filterBoardTickets([first, second], TicketId.from(14))?.map((item) => item.id),
+    localTicketMatches([first, second], TicketId.from(14), []).map((item) => item.id),
     [TicketId.from(14)],
   );
 });
@@ -332,9 +332,9 @@ test("a failed run is not presented as a report or an outcome link", () => {
   const failed = {
     ...ticket(3, "failed", "failed", 10),
     preview: "Assignment mentions https://example.com/not-a-result",
-    lastDispatch: {
-      dispatchNo: 12,
+    stuck: {
       workerId: WorkerId.from(20),
+      title: "Try it",
       failure: { reason: "Browser crashed" },
     },
   };
@@ -343,11 +343,19 @@ test("a failed run is not presented as a report or an outcome link", () => {
   assert.deepEqual(content.actions, []);
 });
 
-test("failed and blocked tickets never pass off their requirements as the reason", () => {
-  for (const status of ["failed", "blocked"] as const) {
-    const stuck = { ...ticket(3, "stuck", status), preview: "Original requirements." };
-    assert.deepEqual(boardListContent(stuck, []).message, { kind: "stuck" });
-  }
+test("a blocked ticket shows its Worker's reason, never the requirements", () => {
+  const worker = { workerId: WorkerId.from(20), title: "Sign the build" };
+  const blocked = { ...ticket(3, "stuck", "blocked"), preview: "Original requirements." };
+  const text = (stuck: TicketSummary["stuck"]) => {
+    const { message } = boardListContent({ ...blocked, stuck }, []);
+    assert.equal(message.kind, "stuck");
+    return message.text;
+  };
+  assert.equal(
+    text({ ...worker, reason: "The certificate is missing." }),
+    "The certificate is missing.",
+  );
+  assert.equal(text(worker), "Sign the build");
 });
 
 test("running work shows a Worker title, progress, other Workers, services, and a safe result link", () => {

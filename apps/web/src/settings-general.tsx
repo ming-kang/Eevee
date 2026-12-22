@@ -10,6 +10,7 @@ import { api, invalidateModelCatalog, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import { notificationsEnabled, setNotificationsEnabled } from "./attention.ts";
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
+import { ProblemError } from "./error-messages.ts";
 import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { shortcutLabel } from "./global-commands-core.ts";
@@ -100,7 +101,7 @@ function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
   const [saved, setSaved] = useState(initial);
   const [values, setValues] = useState(initial);
   const url = normalizeProxyInput(values.url);
-  const form = useFormAction();
+  const form = useFormAction({ invalid_proxy: "url" });
   const urlError =
     url !== "" && !isValidProxyUrl(url)
       ? t("Enter an http:// or https:// proxy URL without a path.")
@@ -128,12 +129,12 @@ function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
             autoComplete="off"
             spellCheck={false}
             placeholder="http://127.0.0.1:7890"
-            {...form.field("url", urlError)}
+            {...form.field("url", urlError ?? form.issueText("url"))}
             value={values.url}
             onChange={(event) => setValues({ ...values, url: event.target.value })}
             onBlur={() => setValues({ ...values, url })}
           />
-          <FieldError id={form.errorId("url")} message={urlError} />
+          <FieldError id={form.errorId("url")} message={urlError ?? form.issues.url} />
         </label>
         <label>
           {t("Bypass proxy for")}
@@ -237,7 +238,10 @@ function ConfigBackup() {
                 const bundle = parseConfigBackup(data);
                 setPending({ fileName: file.name, bundle });
               } catch (cause) {
-                throw new Error(t("Invalid config backup."), { cause });
+                throw new ProblemError({
+                  text: "This file isn’t an Eevee config backup, or it has errors.",
+                  detail: cause instanceof Error ? cause.message : String(cause),
+                });
               }
             });
           }}

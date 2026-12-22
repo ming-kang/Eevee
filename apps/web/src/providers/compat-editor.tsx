@@ -1,6 +1,7 @@
 import type { CompatFieldInfo } from "@eevee/protocol";
 import { Plus, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { problemText, toProblem } from "../error-messages.ts";
 import { FieldError } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { Select } from "../select.tsx";
@@ -40,9 +41,9 @@ function Row({
   let errorText: string | undefined;
   if (pending?.trim()) {
     try {
-      parseCompatText(kind, pending, key, t);
+      parseCompatText(kind, pending, key);
     } catch (error) {
-      errorText = error instanceof Error ? error.message : String(error);
+      errorText = problemText(toProblem(error), t);
     }
   }
   const invalid = errorText !== undefined;

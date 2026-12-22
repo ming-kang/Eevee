@@ -1,6 +1,7 @@
 import type { ProjectId, ProjectSummary } from "@eevee/protocol";
 import { PanelLeftClose, Plus, Search, Settings as SettingsIcon } from "lucide-react";
 import { ThemeToggle } from "./appearance.tsx";
+import type { Problem } from "./error-messages.ts";
 import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { ProjectActivity } from "./project-activity.ts";
@@ -29,7 +30,7 @@ export function WorkbenchSidebar({
   create: () => void;
   hidden: boolean;
   collapse?: () => void;
-  error?: string;
+  error?: string | Problem;
   editProject: () => void;
   attention?: ReadinessAttention;
   openSettings: () => void;

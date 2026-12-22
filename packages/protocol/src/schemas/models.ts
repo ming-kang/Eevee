@@ -13,7 +13,7 @@ import {
   str,
   unknown,
 } from "@earendil-works/pi-schema";
-import { ModelChoiceSchema, ThinkingLevelSchema } from "./common.ts";
+import { ApiProblemSchema, ModelChoiceSchema, ThinkingLevelSchema } from "./common.ts";
 
 export const InputModalitiesSchema = arr(oneOf(["text", "image"]));
 type ModelInputModalityPayload = Static<typeof InputModalitiesSchema>[number];
@@ -279,7 +279,7 @@ export type RefreshModelsRequest = Static<typeof RefreshModelsRequestSchema>;
 
 export const RefreshModelsResponseSchema = obj({
   refreshed: lit(true),
-  errors: map(str()),
+  errors: map(ApiProblemSchema),
 });
 export type RefreshModelsResponse = Static<typeof RefreshModelsResponseSchema>;
 

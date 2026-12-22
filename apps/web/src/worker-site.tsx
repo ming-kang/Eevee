@@ -1,6 +1,5 @@
 import {
   type BackgroundTaskId,
-  formatEeveeRef,
   type ProjectId,
   parseConversationView,
   type Ticket,
@@ -17,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ticketAddress, webLink } from "./address.ts";
 import { api, useQuery } from "./api.ts";
 import type { TicketPanel } from "./board.ts";
 import { isStopShortcut } from "./composer-gates.ts";
@@ -283,7 +283,14 @@ export function TicketSession(props: SessionProps) {
           <CopyButton
             label="Copy link"
             successToast="Link copied"
-            getText={() => formatEeveeRef({ kind: "worker", projectId, workerId: worker.id })}
+            getText={() =>
+              webLink(
+                ticketAddress(projectId, {
+                  id: ticket.id,
+                  panel: { kind: "run", workerId: worker.id },
+                }),
+              )
+            }
           />
         )}
         {worker && canStop && (

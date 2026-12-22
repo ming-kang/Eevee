@@ -106,8 +106,8 @@
   .message-origin { @apply mb-1 flex min-w-0 items-center gap-1.5 text-xs text-subtle select-none; }
   .message-origin > svg { @apply size-3.5; }
   .message-origin > :is(span, svg) { @apply shrink-0; }
-  .message-origin > button { @apply min-w-0 truncate rounded-sm leading-5 text-muted underline decoration-dotted decoration-faint transition-colors can-hover-or-open:text-ink; text-underline-offset: 3px; }
-  @media (pointer: coarse) { .message-origin > button { @apply -my-1.5 min-h-8; } }
+  .message-origin > a { @apply min-w-0 truncate rounded-sm leading-5 text-muted underline decoration-dotted decoration-faint transition-colors can-hover-or-open:text-ink; text-underline-offset: 3px; }
+  @media (pointer: coarse) { .message-origin > a { @apply -my-1.5 inline-block leading-8; } }
   .message-references { @apply mt-1 flex flex-wrap gap-1.5 text-xs; }
   .message-references li { @apply max-w-full rounded-lg border border-line bg-canvas px-2 py-1 wrap-anywhere; }
   .message-references li > span { @apply mr-0.5 text-muted; }
@@ -382,7 +382,6 @@
   .transcript-find > svg { @apply mx-1 size-4 shrink-0; }
   .transcript-find > input { @apply min-w-0 flex-1 rounded-none border-0 bg-transparent p-1 text-sm text-ink outline-none; }
   .transcript-find > input:focus-visible { box-shadow: none; }
-  .transcript-find > input::-webkit-search-cancel-button { display: none; }
   .transcript-find:focus-within { @apply border-accent/50; }
   .transcript-find > span { @apply min-w-9 whitespace-nowrap text-right font-mono text-xs tabular-nums; }
   .transcript-frame [data-match="true"] { outline: 1px solid color-mix(in oklab, var(--ev-accent) 55%, transparent); outline-offset: 4px; border-radius: 10px; }

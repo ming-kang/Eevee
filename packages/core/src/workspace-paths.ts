@@ -71,7 +71,7 @@ export async function pinWorkspaceFile(
     if (file?.isFile()) return candidate;
   }
   throw new ProjectError(
-    "invalid_message",
+    "invalid_request",
     `Delivered file ${path} was not found in the project workspaces. Use a path relative to ${workspaces[0]} or an absolute path inside a workspace.`,
   );
 }

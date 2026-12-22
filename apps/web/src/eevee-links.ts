@@ -4,6 +4,7 @@ import {
   type EeveeFileRef as FileRef,
   type ProjectId,
   parseEeveeRef as parseRef,
+  plainText,
   type QuestionId,
   type QuoteAnchor,
   type ResolveProjectFileQuery,
@@ -16,7 +17,6 @@ import {
 } from "@eevee/protocol";
 import { Marked, type Token, type Tokens } from "marked";
 import type { BoardSelection } from "./board.ts";
-import { plainText } from "./markdown-text.ts";
 import { isPlaceholderImageUrl, workspaceUrl } from "./preview.ts";
 import { questionKey } from "./question-transcript.ts";
 import type { MessageFocus } from "./quote.ts";
@@ -26,12 +26,17 @@ export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
 type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
 
 export type BoardRef = EeveeTicketRef | EeveeWorkerRef;
-type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef;
+export type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef;
 
 export type RouterFocus =
   | MessageFocus
   | EeveeMessageRef
   | { readonly kind: "question"; readonly id: QuestionId };
+
+export function routerFocusKey(focus: RouterFocus): string {
+  if ("key" in focus) return focus.key;
+  return focus.kind === "question" ? questionKey(focus.id) : `${focus.entryId}:0`;
+}
 
 export function resolveRouterFocus(
   focus: RouterFocus | undefined,
@@ -39,9 +44,7 @@ export function resolveRouterFocus(
 ): MessageFocus | undefined {
   if (!focus || "key" in focus) return focus;
   if (conversationId === undefined) return;
-  if (focus.kind === "question")
-    return { kind: "message", conversationId, key: questionKey(focus.id) };
-  return { kind: "message", conversationId, key: `${focus.entryId}:0` };
+  return { kind: "message", conversationId, key: routerFocusKey(focus) };
 }
 
 export async function resolveBoardRef(
@@ -91,7 +94,7 @@ type RichMarkdownSegment =
 
 const SAFE_EXTERNAL_URL = /^https?:\/\//i;
 const REF_DEF_PATTERN = /^\s*\[[^\]]+\]:/m;
-const HAS_RICH_CANDIDATE = /(?:eevee:|https?:\/\/)/i;
+const HAS_RICH_CANDIDATE = /eevee:|https?:\/\/|\]\(/i;
 
 export function parseEeveeRef(href: string, routerEntryId?: number): EeveeRef | undefined {
   const ref = parseRef(href);
@@ -314,11 +317,11 @@ export function extractRichBlocks(
     return [{ key: "md:0", kind: "markdown", raw: cleaned }];
   }
   const tokens = blockLexer.lexer(cleaned);
-  if (onImage && cleaned.includes("eevee:file/") && cleaned.includes("![")) {
+  if (onImage && cleaned.includes("![")) {
     blockLexer.walkTokens(tokens, (token) => {
       if (
         token.type === "image" &&
-        token.href.startsWith("eevee:file/") &&
+        parseRef(token.href)?.kind === "file" &&
         !isPlaceholderImageUrl(token.href)
       )
         onImage(token.href);

@@ -10,7 +10,7 @@ import {
   type TicketResultsResponse,
   WorkerId,
 } from "@eevee/protocol";
-import { plainText } from "./markdown-text.ts";
+import type { Problem } from "./error-messages.ts";
 import type { ProjectFeedSignal, TimelineItem } from "./project-events-core.ts";
 
 export type ReportTranscript = {
@@ -115,24 +115,10 @@ export function reportSummaryText(
   return result.preview?.trim() || result.failure?.reason;
 }
 
-const REASON_LIMIT = 160;
-
-export function reportReason(
-  results: readonly TicketResultSummary[],
-  workerId: WorkerId,
-): string | undefined {
-  const result = results.find((item) => item.workerId === workerId);
-  const text = result?.description?.trim() || plainText(result?.preview ?? "");
-  const characters = [...text];
-  return characters.length > REASON_LIMIT
-    ? `${characters.slice(0, REASON_LIMIT).join("")}…`
-    : text || undefined;
-}
-
 export function hasEarlierResults(index: {
   readonly visible: number;
   readonly more: boolean;
-  readonly error: string;
+  readonly error?: Problem;
 }) {
   return index.visible > 0 || index.more || !!index.error;
 }

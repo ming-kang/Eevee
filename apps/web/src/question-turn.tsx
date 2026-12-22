@@ -1,4 +1,4 @@
-import type { ProjectId, QuestionId, RouterQuestion } from "@eevee/protocol";
+import { type ProjectId, plainText, type QuestionId, type RouterQuestion } from "@eevee/protocol";
 import { Check, ChevronRight, Minus } from "lucide-react";
 import {
   createContext,
@@ -11,7 +11,6 @@ import {
 } from "react";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
-import { plainText } from "./markdown-text.ts";
 import type { QuestionLoadState } from "./project-events.tsx";
 import { QuestionDecision } from "./question-decision.tsx";
 import { clearQuestionDraft } from "./question-draft.ts";

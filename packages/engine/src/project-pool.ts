@@ -196,7 +196,7 @@ export class ProjectPool {
     await this.#openOnce(projectId);
     this.#deps.requireProject(projectId);
     const current = this.#open.get(projectId);
-    if (!current) throw new EngineError(503, "project_closed", "Project closed while opening");
+    if (!current) throw new EngineError("project_closed", "Project closed while opening");
     return lease(current);
   }
 
@@ -210,7 +210,7 @@ export class ProjectPool {
     remove: (deletion: ProjectDeletion) => Promise<T>,
   ): Promise<T> {
     const deletion = this.#deps.store.markProjectDeleting(projectId);
-    if (!deletion) throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+    if (!deletion) throw new EngineError("project_not_found", `Unknown project ${projectId}`);
     const open = this.#retire(projectId);
     this.#frames.detach(projectId, "removed");
     notify(this.#activityListeners, { type: "removed", projectId });
@@ -251,10 +251,10 @@ export class ProjectPool {
       if (this.#open.get(id) !== open) {
         if (projectId === undefined) return;
         this.#deps.requireProject(id);
-        throw new EngineError(503, "project_closed", "Project closed while applying settings");
+        throw new EngineError("project_closed", "Project closed while applying settings");
       }
       if (handle.configStatus.appliedGeneration < target)
-        throw new EngineError(503, "config_pending", "Project settings have not been applied");
+        throw new EngineError("config_pending", "Project settings have not been applied");
     };
     if (projectId !== undefined) return wait(projectId, this.#open.get(projectId));
     await Promise.all([...this.#open].map(([id, open]) => wait(id, open)));

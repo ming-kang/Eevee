@@ -6,6 +6,7 @@ import {
   joinCommandLine,
   mcpConfigFromForm,
   mcpFormFromConfig,
+  mcpNameIssue,
   parseMcpServersJson,
   roleEnabled,
   splitCommandLine,
@@ -147,4 +148,14 @@ test("pasted JSON from other MCP clients becomes servers keyed by name", () => {
   });
   assert.throws(() => parseMcpServersJson("{", t), /Invalid JSON/);
   assert.throws(() => parseMcpServersJson('{"command":"npx"}', t), /No servers/);
+});
+
+test("a server name must be usable and new before it is saved", () => {
+  assert.equal(mcpNameIssue("", []), "Server name is required.");
+  assert.equal(mcpNameIssue("my server", []), "Use only letters, digits, hyphens and underscores.");
+  assert.equal(
+    mcpNameIssue("docs", ["docs"]),
+    "This name is already used by another server. Choose another name.",
+  );
+  assert.equal(mcpNameIssue("docs-2", ["docs"]), undefined);
 });

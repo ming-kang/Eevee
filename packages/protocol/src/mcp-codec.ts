@@ -3,6 +3,10 @@ import { type McpExposure, McpExposureSchema } from "./schemas/mcp.ts";
 
 export const DEFAULT_MCP_EXPOSURE: McpExposure = "direct";
 
+export function isMcpServerName(name: string): boolean {
+  return /^[A-Za-z0-9_-]+$/.test(name);
+}
+
 export function parseMcpExposure(value: unknown): McpExposure | undefined {
   const parsed = validateWithSchema(McpExposureSchema, value);
   return parsed.ok ? parsed.value : undefined;

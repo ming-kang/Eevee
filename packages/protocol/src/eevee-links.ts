@@ -32,6 +32,8 @@ export type EeveeMessageRef = {
 export type EeveeRef = EeveeTicketRef | EeveeWorkerRef | EeveeFileRef | EeveeMessageRef;
 
 const LINE_HASH = /^L([1-9]\d*)(?:-L?([1-9]\d*))?$/;
+const LINE_SUFFIX = /:([1-9]\d*)(?:-([1-9]\d*)|:\d+)?$/;
+const URL_SCHEME = /^[a-z][a-z\d+.-]*:/i;
 
 function safePositiveInt(raw: string): number | undefined {
   const value = Number(raw);
@@ -68,7 +70,18 @@ function parseResource(path: string): EeveeTicketRef | EeveeWorkerRef | undefine
   }
 }
 
-export function formatEeveeRef(ref: EeveeTicketRef | EeveeWorkerRef | EeveeMessageRef): string {
+function formatFileRef({ path, workspace, start, end, diff }: EeveeFileRef): string {
+  const query = [
+    ...(workspace === undefined ? [] : [`workspace=${encodeURIComponent(workspace)}`]),
+    ...(diff ? ["diff"] : []),
+  ].join("&");
+  const lines = start === undefined ? "" : `#L${start}${end === undefined ? "" : `-L${end}`}`;
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  return `eevee:file/${encoded}${query && `?${query}`}${lines}`;
+}
+
+export function formatEeveeRef(ref: EeveeRef): string {
+  if (ref.kind === "file") return formatFileRef(ref);
   if (ref.kind === "message") {
     if (safePositiveInt(String(ref.entryId)) !== ref.entryId)
       throw new RangeError("Invalid Router message ID");
@@ -91,10 +104,10 @@ export function formatEeveeRef(ref: EeveeTicketRef | EeveeWorkerRef | EeveeMessa
   return ref.item === undefined ? delivery : `${delivery}/item/${ref.item}`;
 }
 
-function normalizeRelativeFilePath(raw: string): string | undefined {
+function normalizeRelativeFilePath(raw: string, base?: readonly string[]): string | undefined {
   if (!raw || raw.startsWith("/") || raw.startsWith("\\")) return undefined;
   const parts = raw.replaceAll("\\", "/").split("/");
-  const clean: string[] = [];
+  const clean = [...(base ?? [])];
   for (const part of parts) {
     let decoded: string;
     try {
@@ -103,6 +116,7 @@ function normalizeRelativeFilePath(raw: string): string | undefined {
       return undefined;
     }
     if (!decoded || decoded === ".") continue;
+    if (decoded === ".." && base && clean.pop() !== undefined) continue;
     if (
       decoded === ".." ||
       decoded.includes("\0") ||
@@ -117,23 +131,27 @@ function normalizeRelativeFilePath(raw: string): string | undefined {
   return clean.length ? clean.join("/") : undefined;
 }
 
+type LineRange = Pick<EeveeFileRef, "start" | "end">;
+
+function parseLines(match: RegExpExecArray | null): LineRange | undefined {
+  if (!match?.[1]) return undefined;
+  const start = safePositiveInt(match[1]);
+  if (start === undefined) return undefined;
+  if (match[2] === undefined) return { start };
+  const end = safePositiveInt(match[2]);
+  if (end === undefined || end < start) return undefined;
+  return end > start ? { start, end } : { start };
+}
+
 function parseFileRef(href: string): EeveeFileRef | undefined {
   if (!href.startsWith("eevee:file/")) return undefined;
   let rest = href.slice("eevee:file/".length);
-  let start: number | undefined;
-  let end: number | undefined;
+  let lines: LineRange | undefined;
   const hashIndex = rest.indexOf("#");
   if (hashIndex >= 0) {
-    const hash = rest.slice(hashIndex + 1);
+    lines = parseLines(LINE_HASH.exec(rest.slice(hashIndex + 1)));
+    if (!lines) return undefined;
     rest = rest.slice(0, hashIndex);
-    const match = LINE_HASH.exec(hash);
-    if (!match?.[1]) return undefined;
-    start = safePositiveInt(match[1]);
-    if (start === undefined) return undefined;
-    if (match[2] !== undefined) {
-      end = safePositiveInt(match[2]);
-      if (end === undefined || end < start) return undefined;
-    }
   }
   let workspace: string | undefined;
   let diff: true | undefined;
@@ -160,14 +178,32 @@ function parseFileRef(href: string): EeveeFileRef | undefined {
     kind: "file",
     path,
     ...(workspace !== undefined && { workspace }),
-    ...(start !== undefined && { start }),
-    ...(start !== undefined && end !== undefined && end > start && { end }),
+    ...lines,
     ...(diff && { diff }),
   };
 }
 
+export function parseFileLink(href: string, from?: string): EeveeFileRef | undefined {
+  const [target = "", hash = ""] = href.split("#", 2);
+  const location = target.split("?", 1)[0] ?? "";
+  const suffix = LINE_SUFFIX.exec(location);
+  const raw = suffix ? location.slice(0, suffix.index) : location;
+  if (
+    URL_SCHEME.test(raw) ||
+    raw.startsWith("//") ||
+    raw.endsWith("/") ||
+    (suffix && !/[./\\]/.test(raw))
+  )
+    return undefined;
+  const rooted = from !== undefined && raw.startsWith("/");
+  const base = rooted ? [] : from?.split("/").slice(0, -1);
+  const path = normalizeRelativeFilePath(rooted ? raw.slice(1) : raw, base);
+  if (!path) return undefined;
+  return { kind: "file", path, ...parseLines(suffix ?? LINE_HASH.exec(hash)) };
+}
+
 export function parseEeveeRef(href: string): EeveeRef | undefined {
-  if (!href.startsWith("eevee:")) return undefined;
+  if (!href.startsWith("eevee:")) return parseFileLink(href);
   const path = href.slice("eevee:".length);
   const message = /^eevee:m-([1-9]\d*)$/.exec(href);
   if (message?.[1]) {

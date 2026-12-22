@@ -25,7 +25,7 @@ test("stopping and deleting a Ticket enforce the same revision preconditions", a
       (error: unknown) => {
         assert.ok(error instanceof EeveeApiError);
         assert.equal(error.status, 409);
-        assert.equal(error.error.code, "conflict");
+        assert.equal(error.error.code, "revision_conflict");
         assert.equal(error.error.currentRevision, current.revision);
         assert.deepEqual(error.error.current, current);
         return true;

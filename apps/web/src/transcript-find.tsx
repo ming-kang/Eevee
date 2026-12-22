@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useEscapeLayer } from "./escape-stack.ts";
+import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TranscriptItem } from "./transcript.ts";
 import { type FindMatch, findMatches } from "./transcript-targets.ts";
@@ -78,7 +78,7 @@ export function useTranscriptFind(
     setFindOpen(false);
     previousFocus.current?.focus({ preventScroll: true });
   }
-  useEscapeLayer(findOpen && !hidden, closeFind);
+  useOverlay(findOpen && !hidden, closeFind);
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {

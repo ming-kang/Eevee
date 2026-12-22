@@ -1,7 +1,9 @@
 import type { LoginAuthEvent, LoginPromptEvent, ProviderDetail } from "@eevee/protocol";
 import { ExternalLink } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { api, errorMessage, useAction } from "../api.ts";
+import { api, useAction } from "../api.ts";
+import { describeApiProblem, type Problem, ProblemError, toProblem } from "../error-messages.ts";
+import { useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { credentialSource } from "../provider-form.ts";
 import { Select } from "../select.tsx";
@@ -75,7 +77,7 @@ export function OAuthPanel({
   const [events, setEvents] = useState<Array<{ id: number; event: LoginAuthEvent }>>([]);
   const [prompt, setPrompt] = useState<LoginPromptEvent>();
   const [input, setInput] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Problem>();
   const submit = useAction();
   const promptId = useId();
 
@@ -93,7 +95,7 @@ export function OAuthPanel({
     const session: NonNullable<typeof active.current> = { controller: new AbortController() };
     active.current = session;
     setStatus("active");
-    setError("");
+    setError(undefined);
     setEvents([]);
     setPrompt(undefined);
     try {
@@ -122,13 +124,13 @@ export function OAuthPanel({
           onComplete?.();
           return;
         } else {
-          throw new Error(event.error.message);
+          throw new ProblemError(describeApiProblem(event.error));
         }
       }
-      throw new Error(t("The login connection closed before completion."));
+      throw new ProblemError({ text: "The login connection closed before completion." });
     } catch (err) {
       if (active.current === session) {
-        setError(errorMessage(err));
+        setError(toProblem(err));
         setPrompt(undefined);
         setStatus("idle");
         if (session.id) void client.cancelLoginSession(providerId, session.id).catch(() => {});
@@ -148,7 +150,7 @@ export function OAuthPanel({
     if (session?.id)
       void client
         .cancelLoginSession(providerId, session.id)
-        .catch((err) => setError(errorMessage(err)));
+        .catch((err) => setError(toProblem(err)));
   }
 
   return (
@@ -247,9 +249,10 @@ export function ProviderAuth({
 }) {
   const { t } = useI18n();
   const [key, setKey] = useState("");
-  const [saved, setSaved] = useState<"Key saved" | "Signed out">();
-  const action = useAction();
+  const [saved, setSaved] = useState<"Key saved" | "Key removed" | "Signed out">();
+  const action = useFormAction({ api_key_required: "key" });
   const source = credentialSource(provider);
+  const usesKey = provider.authType === "api_key";
   return (
     <section className="settings-section">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -271,6 +274,7 @@ export function ProviderAuth({
       )}
       {provider.authMethods.apiKey && (
         <form
+          {...action.props}
           className="provider-key-form"
           onSubmit={(event) => {
             event.preventDefault();
@@ -288,9 +292,10 @@ export function ProviderAuth({
             change={(value) => {
               setKey(value);
               setSaved(undefined);
-              action.clear();
+              action.reset();
             }}
             placeholder={provider.authPreview ?? t("Enter API key")}
+            error={action.issues.key}
           />
           <button type="submit" className="button" disabled={action.busy || !key.trim()}>
             {t("Save key")}
@@ -319,11 +324,11 @@ export function ProviderAuth({
             void action.run(async () => {
               await api.logoutProvider(provider.id);
               await refresh();
-              setSaved("Signed out");
+              setSaved(usesKey ? "Key removed" : "Signed out");
             })
           }
         >
-          {t("Sign out")}
+          {t(usesKey ? "Remove key" : "Sign out")}
         </button>
       )}
       {saved && (

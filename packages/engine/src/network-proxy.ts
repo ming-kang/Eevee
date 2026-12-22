@@ -22,7 +22,6 @@ export function normalizeNetworkProxy(proxy: NetworkProxy): NetworkProxy {
   const url = proxy.url.trim();
   if (!isValidProxyUrl(url)) {
     throw new EngineError(
-      400,
       "invalid_proxy",
       "Proxy URL must be an http:// or https:// URL with a host and no path",
     );

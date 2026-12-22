@@ -1,5 +1,5 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
-import { useEscapeLayer } from "./escape-stack.ts";
+import { useOverlay } from "./escape-stack.ts";
 
 export function usePickerPopover<
   Panel extends HTMLElement = HTMLDivElement,
@@ -18,7 +18,7 @@ export function usePickerPopover<
     setOpen(false);
     if (restoreFocus) trigger.current?.focus({ preventScroll: true });
   }
-  useEscapeLayer(open, () => close(true));
+  useOverlay(open, () => close(true));
   useLayoutEffect(() => {
     const panel = popover.current;
     const button = trigger.current;

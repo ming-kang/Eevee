@@ -1,8 +1,19 @@
-import { ProjectId, type ProjectSummary } from "@eevee/protocol";
+import type { ProjectId, ProjectSummary } from "@eevee/protocol";
 import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
+import { projectSlug } from "./address.ts";
 import {
   api,
+  deletedInThisWindow,
   invalidateWorkspaceFiles,
   isRetiredProject,
   retireProject,
@@ -11,16 +22,19 @@ import {
 } from "./api.ts";
 import { THEME_PRESET_LABELS } from "./appearance.tsx";
 import {
-  attentionBadge,
   attentionEvents,
   attentionTitle,
   notificationsEnabled,
   notifyAttention,
 } from "./attention.ts";
 import type { BoardSelection } from "./board.ts";
+import { CommandPalette, ShortcutsDialog } from "./global-commands.tsx";
 import { type Command, settingsCommands } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
+import { lazyPart } from "./lazy-part.ts";
+import { navigation, useVisit } from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
+import { START } from "./place.ts";
 import { type ProjectActivity, updateProjectActivity } from "./project-activity.ts";
 import { cleanupProjectClientState, getProjectIcon, setProjectIcon } from "./project-client.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
@@ -29,15 +43,12 @@ import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
 import { Welcome } from "./welcome.tsx";
-import { CommandPalette, type Overlay, Workbench } from "./workbench.tsx";
+import { type Overlay, Workbench } from "./workbench.tsx";
 
-const ShortcutsDialog = lazy(() =>
-  import("./global-commands.tsx").then((m) => ({ default: m.ShortcutsDialog })),
-);
-const ProjectEditor = lazy(() =>
+const ProjectEditor = lazyPart(() =>
   import("./projects.tsx").then((m) => ({ default: m.ProjectEditor })),
 );
-const Settings = lazy(() => import("./settings.tsx").then((m) => ({ default: m.Settings })));
+const Settings = lazyPart(() => import("./settings.tsx").then((m) => ({ default: m.Settings })));
 
 const projectKey = "eevee:selected-project";
 
@@ -56,11 +67,18 @@ export function App() {
   const loaded = useQuery(api.listProjects, projectsRevision);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const previousProjectList = useRef<readonly ProjectSummary[]>([]);
+  const shownProjects = useRef<readonly ProjectSummary[]>([]);
+  const announcedRemovals = useRef<ReadonlySet<string>>(new Set());
   const [activity, setActivity] = useState<ProjectActivity>({});
   useStream(
     connectProjectSummaries,
     useCallback((event: ProjectSummariesStreamEvent) => {
-      if (event.type === "removed") {
+      if (event.type === "snapshot") {
+        const known = new Set<string>(shownProjects.current.map(({ id }) => id));
+        const ids = Object.keys(event.summaries);
+        if (known.size && (ids.length !== known.size || ids.some((id) => !known.has(id))))
+          setProjectsRevision((current) => current + 1);
+      } else if (event.type === "removed") {
         cleanupProjectClientState(event.projectId);
         setProjects((current) => current.filter(({ id }) => id !== event.projectId));
       }
@@ -68,20 +86,40 @@ export function App() {
       return undefined;
     }, []),
   );
-  const [selected, setSelected] = useState(() => {
-    const id = readStorage(projectKey);
-    return ProjectId.is(id) ? id : null;
-  });
+  const visit = useVisit();
+  const listed = projects.length > 0;
+  const project = projects.find(({ id }) => projectSlug(id) === visit.project);
+  useLayoutEffect(() => {
+    const ids = new Set(projects.map(({ id }) => id));
+    const gone = shownProjects.current.filter(({ id }) => !ids.has(id));
+    shownProjects.current = projects;
+    announcedRemovals.current = new Set(gone.map(({ id }) => projectSlug(id)));
+    for (const { id, title } of gone)
+      if (!deletedInThisWindow(id)) showToast("“{message}” was deleted elsewhere.", title);
+  }, [projects]);
+  useLayoutEffect(() => {
+    const announced = announcedRemovals.current;
+    announcedRemovals.current = new Set();
+    if (visit.lost) {
+      showToast("This link leads nowhere", "");
+      navigation.update({});
+      return;
+    }
+    if (!listed || project) return;
+    if (visit.project && !announced.has(visit.project))
+      showToast("This project no longer exists", "");
+    const last = readStorage(projectKey);
+    const next = projects.find(({ id }) => id === last) ?? projects[0];
+    if (next) navigation.leave(START, { project: projectSlug(next.id) });
+  }, [listed, project, projects, visit]);
   const [composerFocus, setComposerFocus] = useState<ProjectId>();
   useEffect(() => {
     if (!composerFocus) return;
     setComposerFocus(undefined);
     document.getElementById("routerMessage")?.focus();
   }, [composerFocus]);
-  const [incoming, setIncoming] = useState<{ projectId: ProjectId; selection: BoardSelection }>();
   const previousActivity = useRef<ProjectActivity>({});
   useEffect(() => {
-    document.title = attentionTitle(attentionBadge(activity));
     const events = attentionEvents(previousActivity.current, activity);
     previousActivity.current = activity;
     if (!events.length || !notificationsEnabled() || document.visibilityState !== "hidden") return;
@@ -129,10 +167,13 @@ export function App() {
     previousProjectList.current = next;
     setProjects(next.filter(({ id }) => !isRetiredProject(id)));
   }, [loaded.data]);
-  const project = projects.find((item) => item.id === selected) ?? projects[0];
   const editingProject =
     dialog?.kind === "project" ? projects.find(({ id }) => id === dialog.id) : undefined;
   const closeDialog = useCallback(() => setDialog(undefined), []);
+  const editedProjectGone = dialog?.kind === "project" && !editingProject;
+  useEffect(() => {
+    if (editedProjectGone) closeDialog();
+  }, [editedProjectGone, closeDialog]);
   const openSettings = useCallback(
     (tab: SettingsSection = "general", provider?: string) =>
       setDialog({ kind: "settings", tab, provider }),
@@ -140,6 +181,10 @@ export function App() {
   );
   const newProject = useCallback(() => setDialog({ kind: "new" }), []);
   const activeProjectId = project?.id;
+  useEffect(() => {
+    if (activeProjectId) writeStorage(projectKey, activeProjectId);
+    else document.title = attentionTitle(0);
+  }, [activeProjectId]);
   const editProject = useCallback(
     (id = activeProjectId) => {
       if (id) setDialog({ kind: "project", id });
@@ -251,18 +296,20 @@ export function App() {
       showToast("Quoted source is unavailable", id);
       return;
     }
-    setIncoming(selection ? { projectId: id, selection } : undefined);
-    writeStorage(projectKey, id);
-    setSelected(id);
+    const slug = projectSlug(id);
+    if (selection) navigation.go({ selection, surface: "inspector" }, slug);
+    else if (slug !== navigation.current.project) navigation.go(START, slug);
   }, []);
   function saveProject(saved: ProjectSummary, icon: string) {
     const created = !projects.some(({ id }) => id === saved.id);
     invalidateWorkspaceFiles(saved.id);
     setProjectIcon(saved.id, icon);
-    setProjects((current) =>
-      current.some((item) => item.id === saved.id)
-        ? current.map((item) => (item.id === saved.id ? saved : item))
-        : [...current, saved],
+    flushSync(() =>
+      setProjects((current) =>
+        current.some((item) => item.id === saved.id)
+          ? current.map((item) => (item.id === saved.id ? saved : item))
+          : [...current, saved],
+      ),
     );
     select(saved.id);
     closeDialog();
@@ -275,7 +322,6 @@ export function App() {
       {project ? (
         <Workbench
           key={project.id}
-          initialSelection={incoming?.projectId === project.id ? incoming.selection : undefined}
           project={project}
           projects={projects}
           activity={activity}
@@ -298,7 +344,7 @@ export function App() {
           created={saveProject}
         />
       )}
-      {(dialog?.kind === "new" || dialog?.kind === "project") && (
+      {(dialog?.kind === "new" || editingProject) && (
         <Suspense fallback={null}>
           <ProjectEditor
             key={`project-editor:${editingProject?.id ?? "new"}`}
@@ -311,10 +357,10 @@ export function App() {
               setProjects((current) => current.filter((item) => item.id !== id));
               cleanupProjectClientState(id);
               if (project?.id === id) {
-                if (adjacent) select(adjacent.id);
+                if (adjacent) navigation.leave(START, { project: projectSlug(adjacent.id) });
                 else {
                   removeStorage(projectKey);
-                  setSelected(null);
+                  navigation.reset();
                 }
               }
               closeDialog();
@@ -340,36 +386,30 @@ export function App() {
         </PanelBoundary>
       )}
       {!project && overlay === "palette" && (
-        <Suspense fallback={null}>
-          <CommandPalette
-            close={() => setOverlay(undefined)}
-            items={[
-              {
-                id: "project",
-                group: t("Create"),
-                label: t("New project"),
-                keywords: "New project",
-                run: newProject,
-              },
-              ...appearance,
-              ...settingsCommands(t, openSettings),
-              {
-                id: "shortcuts",
-                group: t("Settings"),
-                label: t("Keyboard shortcuts"),
-                keys: "?",
-                keywords: "Keyboard shortcuts",
-                run: () => setOverlay("shortcuts"),
-              },
-            ]}
-          />
-        </Suspense>
+        <CommandPalette
+          close={() => setOverlay(undefined)}
+          items={[
+            {
+              id: "project",
+              group: t("Create"),
+              label: t("New project"),
+              keywords: "New project",
+              run: newProject,
+            },
+            ...appearance,
+            ...settingsCommands(t, openSettings),
+            {
+              id: "shortcuts",
+              group: t("Settings"),
+              label: t("Keyboard shortcuts"),
+              keys: "?",
+              keywords: "Keyboard shortcuts",
+              run: () => setOverlay("shortcuts"),
+            },
+          ]}
+        />
       )}
-      {overlay === "shortcuts" && (
-        <Suspense fallback={null}>
-          <ShortcutsDialog close={() => setOverlay(undefined)} />
-        </Suspense>
-      )}
+      {overlay === "shortcuts" && <ShortcutsDialog close={() => setOverlay(undefined)} />}
     </>
   );
 }

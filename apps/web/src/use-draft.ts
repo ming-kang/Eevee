@@ -1,6 +1,5 @@
 import type { InputMode, ProjectId } from "@eevee/protocol";
 import { useSyncExternalStore } from "react";
-import { errorMessage } from "./api.ts";
 import { loadOverflow, storeOverflow } from "./draft-overflow.ts";
 import {
   type Draft,
@@ -15,9 +14,11 @@ import {
   writeDraft,
   writeDraftOverflow,
 } from "./drafts.ts";
+import { type Problem, toProblem } from "./error-messages.ts";
+import type { LocaleKey } from "./i18n-core.ts";
 import { removeStorage } from "./storage.ts";
 
-const unsaved = "Draft is kept for this visit but could not be saved for reload.";
+const unsaved: LocaleKey = "Draft is kept for this visit but could not be saved for reload.";
 const PERSIST_DEBOUNCE_MS = 250;
 
 const flushers = new Set<() => void>();
@@ -38,7 +39,12 @@ function ensureFlushHooks() {
 function openDraft(key: string) {
   const draft = readDraft(undefined, key);
   let overflow = readDraftOverflow(undefined, key);
-  let state = { draft, busy: overflow, error: "", storageError: "" };
+  let state: {
+    draft: Draft;
+    busy: boolean;
+    error?: Problem;
+    storageError?: LocaleKey;
+  } = { draft, busy: overflow };
   const listeners = new Set<() => void>();
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
@@ -59,13 +65,13 @@ function openDraft(key: string) {
         overflow = false;
         void storeOverflow(key).catch(() => undefined);
       }
-      if (state.draft === target && state.storageError !== "") {
-        update({ storageError: "" });
+      if (state.draft === target && state.storageError) {
+        update({ storageError: undefined });
       }
     } else if (writeDraftOverflow(undefined, key, target.text)) {
       overflow = true;
-      if (state.draft === target && state.storageError !== "") {
-        update({ storageError: "" });
+      if (state.draft === target && state.storageError) {
+        update({ storageError: undefined });
       }
       void storeOverflow(key, target).catch(() => {
         if (state.draft === target) update({ storageError: unsaved });
@@ -88,7 +94,10 @@ function openDraft(key: string) {
       persistTimer = undefined;
       if (dirty) persistNow(state.draft);
     }, PERSIST_DEBOUNCE_MS);
-    update({ draft: target, error: target.requestId === state.draft.requestId ? state.error : "" });
+    update({
+      draft: target,
+      error: target.requestId === state.draft.requestId ? state.error : undefined,
+    });
   }
 
   let restored = !overflow;
@@ -118,7 +127,7 @@ function openDraft(key: string) {
       if (state.busy || !hasDraft(state.draft)) return;
       const submitted = withRequestId(state.draft, () => crypto.randomUUID(), mode);
       const firstAttempt = submitted !== state.draft;
-      update({ draft: submitted, busy: true, error: "" });
+      update({ draft: submitted, busy: true, error: undefined });
       if (firstAttempt) persistNow(submitted);
       try {
         await send(submitted);
@@ -127,7 +136,7 @@ function openDraft(key: string) {
         update({ draft: cleared, busy: false });
         persistNow(cleared);
       } catch (error) {
-        if (state.draft === submitted) update({ error: errorMessage(error), busy: false });
+        if (state.draft === submitted) update({ error: toProblem(error), busy: false });
       }
     },
     discard() {
@@ -138,7 +147,12 @@ function openDraft(key: string) {
       dirty = false;
       flushers.delete(flush);
       overflow = false;
-      update({ draft: emptyDraft(), busy: false, error: "", storageError: "" });
+      update({
+        draft: emptyDraft(),
+        busy: false,
+        error: undefined,
+        storageError: undefined,
+      });
       removeStorage(key);
       void storeOverflow(key).catch(() => undefined);
     },

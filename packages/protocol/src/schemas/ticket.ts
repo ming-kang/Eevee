@@ -192,6 +192,7 @@ export const TicketWorkerSchema = obj({
   phase: opt(oneOf(["queued", "waiting"])),
   progress: opt(str()),
   reportSpecVersion: opt(int({ minimum: 1 })),
+  reportSummary: opt(str()),
   status: oneOf(["running", "stopping", "review", "blocked", "failed", "stopped"]),
 });
 export type TicketWorker = Static<typeof TicketWorkerSchema>;
@@ -227,6 +228,18 @@ export type Ticket = Static<typeof TicketSchema>;
 
 export function isClosedTicket(ticket: Pick<Ticket, "status">) {
   return ticket.status === "done" || ticket.status === "stopped";
+}
+
+export function isStuckTicket(ticket: Pick<Ticket, "status">) {
+  return ticket.status === "failed" || ticket.status === "blocked";
+}
+
+export function stuckWorkers(ticket: Ticket): TicketWorker[] {
+  if (!isStuckTicket(ticket)) return [];
+  return ticket.workers.filter(
+    ({ status, dispatchNo }) =>
+      status === ticket.status && dispatchNo > (ticket.closedThrough ?? 0),
+  );
 }
 
 const CreateTicketRequestSchema = obj({
@@ -284,7 +297,5 @@ export type SendTicketResponse = Static<typeof SendTicketResponseSchema>;
 
 export const TicketResponseSchema = obj({ ticket: TicketSchema });
 export type TicketResponse = Static<typeof TicketResponseSchema>;
-export const ListTicketsResponseSchema = obj({ tickets: arr(TicketSchema) });
-export type ListTicketsResponse = Static<typeof ListTicketsResponseSchema>;
 export const DeleteTicketResponseSchema = obj({ ok: lit(true), id: TicketId.schema });
 export type DeleteTicketResponse = Static<typeof DeleteTicketResponseSchema>;

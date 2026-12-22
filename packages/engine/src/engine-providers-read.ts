@@ -51,12 +51,6 @@ type ProviderSummaryContext = {
   readonly config?: ModelsConfig;
 };
 
-export type AffectedRoleAction =
-  | "provider_deleted"
-  | "provider_updated"
-  | "model_deleted"
-  | "model_updated";
-
 async function summarizeProvider(
   deps: ProviderDeps,
   provider: Provider,
@@ -331,7 +325,7 @@ export async function matchBuiltinModel(
 export function findAffectedModelRoles(
   deps: ProviderDeps,
   providerId: string,
-  action: AffectedRoleAction,
+  impact: AffectedModelReference["impact"],
   modelId?: string,
 ): AffectedModelReference[] {
   const store = deps.store?.();
@@ -344,38 +338,24 @@ export function findAffectedModelRoles(
   const inspect = (
     role: AffectedModelRole,
     target: string,
-    label: string,
     choice: ModelChoice | undefined,
   ): void => {
     if (choice === undefined || choice.provider !== providerId) return;
     if (modelId !== undefined && choice.modelId !== modelId) return;
-    const ref = `${choice.provider}/${choice.modelId}`;
-    const stillExists = models.getModel(choice.provider, choice.modelId) !== undefined;
-    let message: string;
-    if (!stillExists) {
-      message = `${label} references ${ref}, which is no longer available`;
-    } else if (action === "provider_deleted") {
-      message = `${label} references ${ref}, whose provider override was removed`;
-    } else if (action === "model_deleted") {
-      message = `${label} references ${ref}, whose model override was removed`;
-    } else if (action === "provider_updated") {
-      message = `${label} uses updated provider "${providerId}" (${ref})`;
-    } else {
-      message = `${label} uses updated model ${ref}`;
-    }
+    const available = models.getModel(choice.provider, choice.modelId) !== undefined;
     affected.push({
       role,
       target,
       provider: choice.provider,
       modelId: choice.modelId,
-      message,
+      impact: available ? impact : "missing",
     });
   };
 
-  inspect("router", "settings.models.router", "Router model", settingsModels?.router);
-  inspect("worker", "settings.models.worker", "Worker model", settingsModels?.worker);
+  inspect("router", "settings.models.router", settingsModels?.router);
+  inspect("worker", "settings.models.worker", settingsModels?.worker);
   for (const profile of profiles) {
-    inspect("profile", `profile:${profile.id}`, `Profile "${profile.id}"`, profile.model);
+    inspect("profile", `profile:${profile.id}`, profile.model);
   }
   return affected;
 }

@@ -3,34 +3,56 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
-import {
-  createReadingHistory,
-  type Place,
-  type PlacePatch,
-  type ReadingEntry,
-  type Visit,
-} from "./navigation-core.ts";
+import { isPinnedToBottom } from "./conversation-scroll.ts";
+import { overlays } from "./escape-stack.ts";
+import { createNavigation, type ReadingEntry } from "./navigation-core.ts";
+import { placeAnchor, type ReadingAnchor, readingAnchor } from "./transcript-position.ts";
 
-export {
-  type InspectorTab,
-  type MobileView,
-  mobileView,
-  type Place,
-  showsDocuments,
-} from "./navigation-core.ts";
+export type ReadingFrame = { readonly inspectorClosed: boolean };
+
+export const navigation = createNavigation<ReadingFrame>(
+  {
+    get state() {
+      return history.state;
+    },
+    get hash() {
+      return location.hash;
+    },
+    push: (state, hash) => history.pushState(state, "", hash || location.pathname),
+    replace: (state, hash) => history.replaceState(state, "", hash || location.pathname),
+    go(delta, stranded) {
+      const timer = setTimeout(stranded, 1000);
+      window.addEventListener("popstate", () => clearTimeout(timer), { once: true });
+      history.go(delta);
+    },
+    later: (run) => void setTimeout(run),
+    listen: (moved) => window.addEventListener("popstate", moved),
+  },
+  overlays,
+);
+
+export const useVisit = () => useSyncExternalStore(navigation.subscribe, () => navigation.current);
 
 type FocusSpot = { readonly index: number; readonly label: string };
 
-type ReadingSpot = { readonly top: number; readonly focus?: FocusSpot };
+type ScrollMemory = "position" | "transcript" | "none";
 
-type Reader = { readonly key: string; readonly node: HTMLElement; readonly scroll: boolean };
+type ReadingSpot = {
+  readonly top?: number;
+  readonly anchor?: ReadingAnchor;
+  readonly focus?: FocusSpot;
+};
+
+type Reader = { readonly key: string; readonly node: HTMLElement; readonly scroll: ScrollMemory };
 
 type ReadingScope = {
-  readonly entry: ReadingEntry<unknown>;
+  readonly entry: ReadingEntry<ReadingFrame>;
   readonly readers: Set<Reader>;
 };
 
@@ -59,57 +81,50 @@ function findFocus(node: HTMLElement, spot: FocusSpot) {
   return best;
 }
 
-function capture<Frame>(leaving: ReadingEntry<Frame>, readers: Iterable<Reader>, frame: Frame) {
-  const active = document.activeElement;
-  leaving.frame = frame;
-  leaving.focus = active instanceof HTMLElement && active !== document.body ? active : undefined;
+function scrollSpot(node: HTMLElement, scroll: ScrollMemory): Omit<ReadingSpot, "focus"> {
+  if (scroll === "none") return {};
+  if (scroll === "position") return { top: node.scrollTop };
+  const anchor = isPinnedToBottom(node) ? undefined : readingAnchor(node);
+  return anchor ? { anchor } : { top: Number.POSITIVE_INFINITY };
+}
+
+function focusedElement() {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active;
+}
+
+function capture(entry: ReadingEntry<ReadingFrame>, readers: Iterable<Reader>) {
+  const active = focusedElement();
+  entry.focus = active instanceof HTMLElement && active !== document.body ? active : undefined;
   for (const { key, node, scroll } of readers) {
     if (!node.isConnected || !node.clientHeight) continue;
     const index = active instanceof HTMLElement ? focusables(node).indexOf(active) : -1;
-    leaving.views.set(`reading:${key}`, {
-      top: scroll ? node.scrollTop : -1,
+    entry.views.set(`reading:${key}`, {
+      ...scrollSpot(node, scroll),
       ...(index >= 0 && active && { focus: { index, label: labelOf(active) } }),
     } satisfies ReadingSpot);
   }
 }
 
-export function useNavigation<Frame>(initial: Place, frame: () => Frame) {
-  const [history] = useState(() => createReadingHistory<Frame>(initial));
-  const [current, setCurrent] = useState<Visit<Frame>>(history.current);
-  const readers = useRef(new Set<Reader>());
-  const frameOf = useRef(frame);
-  frameOf.current = frame;
-
-  const update = useCallback((patch: PlacePatch) => setCurrent(history.update(patch)), [history]);
-  const go = useCallback(
-    (place: Partial<Place>, mode: "push" | "reset" = "push") =>
-      setCurrent(
-        history.go(place, mode, (entry) => capture(entry, readers.current, frameOf.current())),
-      ),
-    [history],
+export function useReading(frame: ReadingFrame) {
+  const { entry } = useVisit();
+  const latest = useRef(frame);
+  useLayoutEffect(() => {
+    latest.current = frame;
+  }, [frame]);
+  const [readers] = useState(() => new Set<Reader>());
+  useLayoutEffect(
+    () =>
+      navigation.onLeave((leaving) => {
+        leaving.frame = latest.current;
+        capture(leaving, readers);
+      }),
+    [readers],
   );
-  const back = useCallback(() => {
-    const previous = history.back();
-    if (previous) setCurrent(previous);
-    return previous?.entry;
-  }, [history]);
-  const latest = useCallback(() => history.current.place, [history]);
-
-  const scope = useMemo<ReadingScope>(
-    () => ({ entry: current.entry as ReadingEntry<unknown>, readers: readers.current }),
-    [current.entry],
-  );
-
-  return {
-    place: current.place,
-    canGoBack: history.canGoBack,
-    scope,
-    latest,
-    update,
-    go,
-    back,
-    pending: history.pending,
-  };
+  const scope = useMemo<ReadingScope>(() => ({ entry, readers }), [entry, readers]);
+  useReturnFocus(scope);
+  return scope;
 }
 
 export function useViewState<T>(key: string, initial: T): [T, (next: T) => void] {
@@ -133,10 +148,9 @@ export function useViewState<T>(key: string, initial: T): [T, (next: T) => void]
 
 export function useReadingMemory<T extends HTMLElement>(
   key: string,
-  options: { readonly scroll?: boolean } = {},
+  scroll: ScrollMemory = "position",
 ) {
   const scope = useContext(ReadingContext);
-  const scroll = options.scroll ?? true;
   const [node, setNode] = useState<T | null>(null);
   useEffect(() => {
     if (!node || !scope) return;
@@ -160,10 +174,14 @@ export function useReadingMemory<T extends HTMLElement>(
       stopped = true;
     };
     const scrolled = () => {
-      if (spot.top < 0 || Math.abs(node.scrollTop - spot.top) <= 1) return true;
-      if (!node.clientHeight || node.scrollHeight - node.clientHeight < spot.top) return false;
-      node.scrollTop = spot.top;
-      return Math.abs(node.scrollTop - spot.top) <= 1;
+      const { top, anchor } = spot;
+      if (anchor) return node.clientHeight > 0 && placeAnchor(node, anchor);
+      if (top === undefined || Math.abs(node.scrollTop - top) <= 1) return true;
+      if (!node.clientHeight) return false;
+      const end = node.scrollHeight - node.clientHeight;
+      if (Number.isFinite(top) && end < top) return false;
+      node.scrollTop = Math.min(top, end);
+      return true;
     };
     const focused = () => {
       if (!ownsFocus || spot.focus === undefined) return true;
@@ -192,13 +210,21 @@ export function useReadingMemory<T extends HTMLElement>(
   return setNode;
 }
 
-export function useReturnFocus(scope: ReadingScope) {
+function redrawn(element: HTMLElement) {
+  if (element.isConnected) return element;
+  if (!(element instanceof HTMLAnchorElement)) return;
+  return Array.from(document.querySelectorAll<HTMLAnchorElement>("a[data-place-link]")).find(
+    ({ href }) => href === element.href,
+  );
+}
+
+function useReturnFocus(scope: ReadingScope) {
   useEffect(() => {
     const { entry } = scope;
     if (!entry.returning) return;
     const target = entry.focus;
     entry.focus = undefined;
-    if (target instanceof HTMLElement && target.isConnected)
-      requestAnimationFrame(() => target.focus({ preventScroll: true }));
+    if (!(target instanceof HTMLElement)) return;
+    requestAnimationFrame(() => redrawn(target)?.focus({ preventScroll: true }));
   }, [scope]);
 }

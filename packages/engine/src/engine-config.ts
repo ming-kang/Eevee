@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { clampThinkingLevel, type Models } from "@earendil-works/pi-ai";
 import { obj, str } from "@earendil-works/pi-schema";
 import { isEnoent } from "@eevee/agent";
-import { type ModelRuntime, ModelsConfigError, parseModelsConfig } from "@eevee/agent/models";
+import { type ModelRuntime, parseModelsConfig } from "@eevee/agent/models";
 import { type ProjectLimits, resolveProjectLimits } from "@eevee/core";
 import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
@@ -36,9 +36,10 @@ import {
   toModelsConfigInput,
 } from "./config-redaction.ts";
 import type { DataDirLayout } from "./data-dir.ts";
-import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
+import { guardAsync, guardSync } from "./engine-error.ts";
 import {
   getMcpServersRecord,
+  invalidMcpConfig,
   KV_MCP_SERVERS,
   McpServersMapSchema,
   pruneOrphanProjectMcpOverrides,
@@ -326,7 +327,7 @@ async function importEngineConfig(
     const mcpServers = restoreMcpServerMap(config.mcpServers, getMcpServersRecord(store));
     const parsedMcp = parseMcpConfig({ mcpServers });
     if (parsedMcp.errors.length > 0) {
-      throw new EngineError(400, "invalid_mcp_config", parsedMcp.errors.join("; "));
+      throw invalidMcpConfig(parsedMcp.errors);
     }
     config.mcpServers = parseWithSchema(
       McpServersMapSchema,
@@ -346,11 +347,8 @@ async function importEngineConfig(
             commit: () => commitImport(store, config),
           },
         );
-      } catch (error) {
+      } finally {
         store.deleteKv(KV_PENDING_IMPORT);
-        if (error instanceof ModelsConfigError)
-          throw new EngineError(400, "invalid_models_config", error.message);
-        throw error;
       }
     }
     await deps.configApplied();

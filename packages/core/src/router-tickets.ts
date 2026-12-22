@@ -103,13 +103,13 @@ export async function routerDeliveryViewInTx(
   const record = acceptances.find((entry) => entry.revision === revision);
   if (!record)
     throw new ProjectError(
-      "invalid_message",
+      "invalid_request",
       `${ticket.id} has no acceptance at revision ${revision}. Use the revision from an eevee:${ticket.id}/delivery/<revision> link.`,
     );
   const artifacts = record.artifacts ?? [];
   if (item !== undefined && (!Number.isInteger(item) || item < 1 || item > artifacts.length))
     throw new ProjectError(
-      "invalid_message",
+      "invalid_request",
       `Delivery ${deliveryLink(ticket.id, record)} has no item ${item}.`,
     );
   const selected =

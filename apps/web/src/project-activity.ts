@@ -1,5 +1,6 @@
 import type { ProjectActivitySummary, ProjectId } from "@eevee/protocol";
 import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
+import type { LocaleKey } from "./i18n-core.ts";
 
 export type ProjectActivity = Readonly<Record<string, ProjectActivitySummary>>;
 
@@ -17,12 +18,22 @@ export function updateProjectActivity(
   return current;
 }
 
-export function hasOtherPendingQuestions(
+export type OtherProjectsAttention = {
+  readonly tone: "question" | "stuck";
+  readonly labels: readonly LocaleKey[];
+};
+
+export function otherProjectsAttention(
   activity: ProjectActivity,
   projects: readonly { id: ProjectId }[],
   activeId: ProjectId,
-) {
-  return projects.some(
-    ({ id }) => id !== activeId && (activity[id]?.pendingQuestionCount ?? 0) > 0,
-  );
+): OtherProjectsAttention | undefined {
+  const others = projects.flatMap(({ id }) => (id === activeId ? [] : (activity[id] ?? [])));
+  const asked = others.some(({ pendingQuestionCount }) => pendingQuestionCount > 0);
+  const stuck = others.some(({ stuckTicketCount }) => stuckTicketCount > 0);
+  if (!asked && !stuck) return undefined;
+  const labels: LocaleKey[] = [];
+  if (asked) labels.push("Pending question in another project");
+  if (stuck) labels.push("Failed or blocked ticket in another project");
+  return { tone: asked ? "question" : "stuck", labels };
 }

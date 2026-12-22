@@ -1,4 +1,9 @@
-import { type ProjectId, type StreamEndEvent, StreamEndEventSchema } from "../schemas/common.ts";
+import {
+  type ProjectId,
+  parseWithSchema,
+  type StreamEndEvent,
+  StreamEndEventSchema,
+} from "../schemas/common.ts";
 import { type EventsResetFrame, EventsResetFrameSchema } from "../schemas/events.ts";
 import {
   type CreateProjectRequest,
@@ -41,7 +46,7 @@ import {
   type WriteWorkspaceFileResponse,
   WriteWorkspaceFileResponseSchema,
 } from "../schemas/project.ts";
-import type { ProjectHistoryCursors, ResolveProjectFileQuery } from "../schemas/queries.ts";
+import type { ProjectHistoryCursor, ResolveProjectFileQuery } from "../schemas/queries.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export type ProjectEventsStreamEvent =
@@ -138,13 +143,10 @@ export function createProjectsClient(transport: HttpTransport) {
 
     getProjectHistory(
       projectId: ProjectId,
-      cursors: ProjectHistoryCursors,
+      { tickets }: ProjectHistoryCursor,
       signal?: AbortSignal,
     ): Promise<ProjectHistoryPage> {
-      const query = buildQuery({
-        tickets: cursors.tickets,
-        questions: cursors.questions,
-      });
+      const query = buildQuery({ tickets });
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/history${query}`,
         ProjectHistoryPageSchema,
@@ -157,55 +159,42 @@ export function createProjectsClient(transport: HttpTransport) {
       opts?: StreamProjectEventsOptions,
     ): AsyncGenerator<ProjectEventsStreamEvent> {
       const path = `/projects/${encodeURIComponent(projectId)}/events`;
-      return transport.streamDecodedSse<ProjectEventsStreamEvent>(
+      return transport.stream<ProjectEventsStreamEvent>(
         path,
         {
           signal: opts?.signal,
-          isTerminal: (event) =>
-            event.type === "end" || event.type === "removed" || event.type === "reset",
+          isTerminal: ({ type }) => type === "end" || type === "removed" || type === "reset",
         },
-        (sse) => {
-          if (sse.event === "change") {
-            const change = transport.decodeSseEvent(sse, ProjectChangeSchema, "project change");
-            return { type: "change", change };
+        (event, data) => {
+          switch (event) {
+            case "snapshot":
+              return {
+                type: "snapshot",
+                ...parseWithSchema(ProjectSnapshotFrameSchema, data, "project snapshot"),
+              };
+            case "change":
+              return {
+                type: "change",
+                change: parseWithSchema(ProjectChangeSchema, data, "project change"),
+              };
+            case "reset":
+              return {
+                type: "reset",
+                reason: parseWithSchema(EventsResetFrameSchema, data, "project reset").reason,
+              };
+            case "removed":
+              return {
+                type: "removed",
+                ...parseWithSchema(ProjectStateRemovedEventSchema, data, "project removal"),
+              };
+            case "end":
+              return {
+                type: "end",
+                ...parseWithSchema(StreamEndEventSchema, data, "project events end"),
+              };
+            default:
+              return undefined;
           }
-          if (sse.event === "snapshot") {
-            const frame = transport.decodeSseEvent(
-              sse,
-              ProjectSnapshotFrameSchema,
-              "project snapshot SSE payload",
-            );
-            return { type: "snapshot", seq: frame.seq, state: frame.state };
-          }
-          if (sse.event === "reset") {
-            const frame = transport.decodeSseEvent(
-              sse,
-              EventsResetFrameSchema,
-              "project reset SSE payload",
-            );
-            return { type: "reset", reason: frame.reason };
-          }
-          if (sse.event === "removed") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              ProjectStateRemovedEventSchema,
-              "project removed SSE payload",
-            );
-            return { type: "removed", projectId: parsed.projectId };
-          }
-          if (sse.event === "end") {
-            const end = transport.decodeSseEvent(
-              sse,
-              StreamEndEventSchema,
-              "project events end SSE payload",
-            );
-            return {
-              type: "end",
-              reason: end.reason,
-              ...(end.message === undefined ? {} : { message: end.message }),
-            };
-          }
-          return undefined;
         },
       );
     },
@@ -213,48 +202,34 @@ export function createProjectsClient(transport: HttpTransport) {
     streamProjectSummaries(
       opts?: StreamProjectSummariesOptions,
     ): AsyncGenerator<ProjectSummariesStreamEvent> {
-      const path = "/projects/summary/stream";
-      return transport.streamDecodedSse<ProjectSummariesStreamEvent>(
-        path,
-        { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
-        (sse) => {
-          if (sse.event === "snapshot") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              ProjectSummariesSnapshotEventSchema,
-              "project summaries snapshot SSE payload",
-            );
-            return { type: "snapshot", summaries: parsed.summaries };
+      return transport.stream<ProjectSummariesStreamEvent>(
+        "/projects/summary/stream",
+        { signal: opts?.signal, isTerminal: ({ type }) => type === "end" },
+        (event, data) => {
+          switch (event) {
+            case "snapshot":
+              return {
+                type: "snapshot",
+                ...parseWithSchema(ProjectSummariesSnapshotEventSchema, data, "project summaries"),
+              };
+            case "summary":
+              return {
+                type: "summary",
+                ...parseWithSchema(ProjectSummaryUpdateEventSchema, data, "project summary"),
+              };
+            case "removed":
+              return {
+                type: "removed",
+                ...parseWithSchema(ProjectSummaryRemovedEventSchema, data, "project removal"),
+              };
+            case "end":
+              return {
+                type: "end",
+                ...parseWithSchema(StreamEndEventSchema, data, "project summaries end"),
+              };
+            default:
+              return undefined;
           }
-          if (sse.event === "summary") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              ProjectSummaryUpdateEventSchema,
-              "project summary update SSE payload",
-            );
-            return { type: "summary", projectId: parsed.projectId, summary: parsed.summary };
-          }
-          if (sse.event === "removed") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              ProjectSummaryRemovedEventSchema,
-              "project summary removed SSE payload",
-            );
-            return { type: "removed", projectId: parsed.projectId };
-          }
-          if (sse.event === "end") {
-            const end = transport.decodeSseEvent(
-              sse,
-              StreamEndEventSchema,
-              "project summaries end SSE payload",
-            );
-            return {
-              type: "end",
-              reason: end.reason,
-              ...(end.message === undefined ? {} : { message: end.message }),
-            };
-          }
-          return undefined;
         },
       );
     },

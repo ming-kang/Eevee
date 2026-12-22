@@ -28,12 +28,7 @@ export function extractMarkdownRefs(
   role: "assistant" | "user" = "assistant",
 ): EeveeRef[] {
   const user = role === "user";
-  if (
-    !source.includes("eevee:") &&
-    !source.includes("@t-") &&
-    !(user && source.includes("<ticket "))
-  )
-    return [];
+  if (!/\]\(|\]:|@t-|<eevee:/.test(source) && !(user && source.includes("<ticket "))) return [];
   const lexer = user ? userMarkdown : markdown;
   const refs: EeveeRef[] = [];
   lexer.walkTokens(lexer.lexer(source), (token) => {

@@ -17,6 +17,13 @@ export const KV_MCP_SERVERS = "mcp_servers";
 export const McpServersMapSchema = map(McpServerConfigSchema);
 const McpServerEntryMapSchema = map(McpServerEntryInputSchema);
 
+export function invalidMcpConfig(errors: readonly string[]): EngineError {
+  const detail = errors.join("; ");
+  return new EngineError("mcp_config_invalid", `Invalid MCP server configuration: ${detail}`, {
+    detail,
+  });
+}
+
 export function getMcpServersRecord(store: EngineStore): Record<string, McpServerConfigPayload> {
   return store.getKvParsed(KV_MCP_SERVERS, McpServersMapSchema) ?? {};
 }
@@ -36,7 +43,7 @@ export function resolveEffectiveProjectMcp(
 } {
   const resolved = resolveEffectiveMcpServers(globalServers, projectServers);
   if (strict && resolved.errors.length > 0) {
-    throw new EngineError(400, "invalid_mcp_config", resolved.errors.join("; "));
+    throw invalidMcpConfig(resolved.errors);
   }
   return {
     entries: resolved.entries,

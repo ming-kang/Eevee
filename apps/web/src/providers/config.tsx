@@ -1,10 +1,10 @@
 import {
   type AffectedModelReference,
-  describeProviderConnectionNote,
   type ProviderCatalogResponse,
   type ProviderDetail,
   providerBaseUrlPlaceholder,
 } from "@eevee/protocol";
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { api, invalidateModelCatalog } from "../api.ts";
 import { checkFields } from "../form-errors.ts";
@@ -16,6 +16,7 @@ import {
   parseHeaders,
   providerBaseUrlError,
   providerConfigPatch,
+  repeatedVersionNote,
 } from "../provider-form.ts";
 import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
@@ -47,7 +48,7 @@ export function ProviderConfig({
   const { t } = useI18n();
   const [fields, setFields] = useState(() => configDraft(provider.config));
   const [saved, setSaved] = useState(false);
-  const form = useFormAction();
+  const form = useFormAction({ base_url_invalid: "baseUrl", base_url_required: "baseUrl" });
 
   const builtin = catalog?.providers.find((item) => item.id === provider.id);
   const defaults = connectionDefaults(provider, builtin);
@@ -62,11 +63,10 @@ export function ProviderConfig({
   const compatFields = catalog?.compatSchemas[effectiveApi] ?? [];
   const parsed = parseHeaders(fields.headers, t, provider.config?.headers);
   const baseUrlError = providerBaseUrlError(fields.baseUrl, requiresBaseUrl, t);
-  const connectionNote = describeProviderConnectionNote(
-    fields.baseUrl.trim() || defaults.baseUrl,
-    effectiveApi || undefined,
-  );
-  const baseUrlNote = baseUrlError ?? (connectionNote?.warning ? connectionNote.text : undefined);
+  const baseUrlNote =
+    baseUrlError ??
+    form.issues.baseUrl ??
+    repeatedVersionNote(fields.baseUrl.trim() || defaults.baseUrl, effectiveApi || undefined);
   const apiError = requiresApi && !fields.api ? t("Choose an API type.") : undefined;
   const compatError = compatDraftError(fields.compat, compatFields, t);
   const valid = !baseUrlError && !apiError && !compatError;
@@ -90,8 +90,13 @@ export function ProviderConfig({
   }
 
   return (
-    <section className="settings-section">
-      <h4>{t("Configuration")}</h4>
+    <details className="group settings-section" open={isCustom || provider.hasConfigOverride}>
+      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+        <h4>
+          <ChevronRight className="size-4 text-muted group-open:rotate-90" />{" "}
+          {t("Advanced configuration")}
+        </h4>
+      </summary>
       <form
         {...form.props}
         className="grid gap-3"
@@ -122,7 +127,7 @@ export function ProviderConfig({
               <input
                 type="url"
                 name="baseUrl"
-                {...form.field("baseUrl", baseUrlError)}
+                {...form.field("baseUrl", baseUrlError ?? form.issueText("baseUrl"))}
                 aria-describedby={baseUrlNote ? form.errorId("baseUrl") : undefined}
                 placeholder={
                   defaults.baseUrl ?? providerBaseUrlPlaceholder(effectiveApi || undefined)
@@ -142,7 +147,7 @@ export function ProviderConfig({
                     ? `${t("Default")} · ${defaults.api}`
                     : t("Use model default")
               }
-              error={form.issues.api}
+              error={form.issueText("api")}
               change={(api) => edit({ api })}
             />
             <label>
@@ -199,6 +204,6 @@ export function ProviderConfig({
           </button>
         </div>
       </form>
-    </section>
+    </details>
   );
 }

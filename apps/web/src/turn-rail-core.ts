@@ -1,4 +1,4 @@
-import { plainText } from "./markdown-text.ts";
+import { plainText } from "@eevee/protocol";
 import type { TranscriptItem } from "./transcript.ts";
 
 type TurnPreview = { key: string; question: string; answer: string };

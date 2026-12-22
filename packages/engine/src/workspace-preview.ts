@@ -6,7 +6,12 @@ import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { ProjectId, WriteWorkspaceFileResponse } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import { mimeForPath, resolveInsideWorkspace } from "./workspace-files.ts";
+import {
+  fileNotFound,
+  mimeForPath,
+  outsideWorkspace,
+  resolveInsideWorkspace,
+} from "./workspace-files.ts";
 
 const PREVIEW_TYPES = new Set([
   "text/plain",
@@ -35,24 +40,26 @@ async function openWorkspaceFile(
   relPath: string | null,
 ) {
   if (workspace === null || !/^\d+$/.test(workspace) || relPath === null) {
-    throw new EngineError(400, "invalid_request", "workspace index and relPath are required");
+    throw new EngineError("invalid_request", "workspace index and relPath are required");
   }
   if (relPath.split(/[/\\]/).includes("..")) {
-    throw new EngineError(400, "invalid_path", "Invalid workspace file path");
+    throw outsideWorkspace("Invalid workspace file path", relPath);
   }
   const root = workspaces[Number(workspace)];
-  if (root === undefined)
-    throw new EngineError(400, "invalid_workspace", "Unknown workspace index");
+  if (root === undefined) throw new EngineError("workspace_not_found", "Unknown workspace index");
   const path = await resolveInsideWorkspace(root, relPath);
   const file = await open(
     path,
     constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
   ).catch(() => {
-    throw new EngineError(404, "file_not_found", "Workspace file is unavailable");
+    throw fileNotFound(relPath);
   });
   try {
     const stat = await file.stat();
-    if (!stat.isFile()) throw new EngineError(400, "invalid_path", "Workspace path is not a file");
+    if (!stat.isFile())
+      throw new EngineError("not_a_file", "Workspace path is not a file", {
+        params: { path: relPath },
+      });
     return { root, path, stat, file };
   } catch (error) {
     await file.close();
@@ -77,7 +84,7 @@ export async function serveWorkspaceFile(
   asset?: { scope: string; authorized: boolean; crossSite: boolean },
 ): Promise<void> {
   if (asset?.crossSite && !asset.authorized) {
-    throw new EngineError(403, "cross_origin", "Cross-origin request rejected");
+    throw new EngineError("cross_origin", "Cross-origin request rejected");
   }
   const { file, path, stat } = await openWorkspaceFile(workspaces, workspace, relPath);
   try {
@@ -157,13 +164,16 @@ export async function writeWorkspaceFile(
     expected !== undefined &&
     (!expected.trim() || !Number.isFinite(Number(expected)))
   ) {
-    throw new EngineError(400, "invalid_request", "expectedMtime must be a number");
+    throw new EngineError("invalid_request", "expectedMtime must be a number");
   }
   const workspace = query.get("workspace");
   const relPath = query.get("relPath");
   const { file, root, path, stat } = await openWorkspaceFile(workspaces, workspace, relPath);
   await file.close();
-  const conflict = () => new EngineError(409, "file_conflict", "Workspace file changed on disk");
+  const conflict = () =>
+    new EngineError("file_conflict", "Workspace file changed on disk", {
+      params: { path: relPath ?? "" },
+    });
   const guarded = expected !== undefined && expected !== null;
   if (guarded && Number(expected) !== stat.mtimeMs) throw conflict();
   const temporary = join(dirname(path), `.eevee-write-${randomUUID()}.tmp`);

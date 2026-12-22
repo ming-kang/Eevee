@@ -1,8 +1,10 @@
 import { Check, Copy, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { useEscapeLayer } from "./escape-stack.ts";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type Problem, problemDetail, problemText } from "./error-messages.ts";
+import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import { ProblemDetails } from "./problem-details.tsx";
 import { showToast, ToastHost } from "./toast.tsx";
 
 export function CopyButton({
@@ -49,11 +51,13 @@ export function useCopyFeedback(successToast: LocaleKey) {
   return { feedback, copy };
 }
 
-export function ErrorLine({ message }: { message?: string }) {
+export function ErrorLine({ message }: { message?: string | Problem }) {
+  const { t } = useI18n();
   return message ? (
-    <p role="alert" className="error">
-      {message}
-    </p>
+    <div role="alert" className="error">
+      {problemText(message, t)}
+      <ProblemDetails detail={problemDetail(message)} />
+    </div>
   ) : null;
 }
 
@@ -82,6 +86,25 @@ function focusDialog(dialog: HTMLDialogElement) {
   dialog.focus();
 }
 
+export function useModal(
+  ref: RefObject<HTMLDialogElement | null>,
+  arrive?: (dialog: HTMLDialogElement) => void,
+) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a modal opens once, when it mounts.
+  useEffect(() => {
+    const opener = document.activeElement;
+    const dialog = ref.current;
+    dialog?.showModal();
+    if (dialog) arrive?.(dialog);
+    return () => {
+      dialog?.close();
+      if (document.activeElement === document.body && opener instanceof HTMLElement) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+}
+
 export function Dialog({
   title,
   onClose,
@@ -98,19 +121,8 @@ export function Dialog({
   const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  useEscapeLayer(true, onClose);
-  useEffect(() => {
-    const opener = document.activeElement;
-    const dialog = ref.current;
-    dialog?.showModal();
-    if (dialog) focusDialog(dialog);
-    return () => {
-      dialog?.close();
-      if (document.activeElement === document.body && opener instanceof HTMLElement) {
-        opener.focus({ preventScroll: true });
-      }
-    };
-  }, []);
+  useOverlay(true, onClose);
+  useModal(ref, focusDialog);
   return (
     <dialog
       ref={ref}

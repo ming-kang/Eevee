@@ -1,5 +1,6 @@
 import {
   deepEqualJson,
+  describeProviderConnectionNote,
   type ProviderCatalogResponse,
   type ProviderDetail,
   type ProviderSummary,
@@ -7,6 +8,7 @@ import {
   type UpsertProviderRequest,
   validateProviderBaseUrlCode,
 } from "@eevee/protocol";
+import { type Problem, ProblemError } from "./error-messages.ts";
 import { FieldErrors, type FieldIssues } from "./form-errors.ts";
 import { type Translate, translate } from "./i18n-core.ts";
 
@@ -83,6 +85,21 @@ export function credentialSource(provider: Pick<ProviderDetail, "authSource" | "
     : provider.authSource;
 }
 
+export function repeatedVersionNote(
+  baseUrl: string | undefined,
+  api?: string,
+): Problem | undefined {
+  const note = describeProviderConnectionNote(baseUrl, api);
+  return note?.warning
+    ? {
+        text: "This URL repeats /v1, so models would be requested from {url}.",
+        params: { url: note.text },
+      }
+    : undefined;
+}
+
+export const SEARCH_THRESHOLD = 8;
+
 export function configuredProviders(
   providers: ProviderSummary[],
   search: string,
@@ -153,20 +170,16 @@ export function jsonText(value: Readonly<Record<string, unknown>> | undefined): 
   return value === undefined ? "" : JSON.stringify(value, null, 2);
 }
 
-export function jsonObject(
-  text: string,
-  label: string,
-  t: Translate = translate.bind(undefined, "en"),
-): Record<string, unknown> | null {
+export function jsonObject(text: string, label: string): Record<string, unknown> | null {
   if (!text.trim()) return null;
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch (cause) {
-    throw new Error(t("{label} must be valid JSON.", { label }), { cause });
+    throw new ProblemError({ text: "{label} must be valid JSON.", params: { label } }, { cause });
   }
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error(t("{label} must be a JSON object.", { label }));
+    throw new ProblemError({ text: "{label} must be a JSON object.", params: { label } });
   return value as Record<string, unknown>;
 }
 

@@ -1,4 +1,5 @@
 import type { CompatFieldInfo } from "@eevee/protocol";
+import { ProblemError, problemText, toProblem } from "../error-messages.ts";
 import { type Translate, translate } from "../i18n-core.ts";
 
 export type CompatDraft = {
@@ -42,12 +43,12 @@ export function parseCompatText(
   kind: CompatFieldInfo["kind"],
   text: string,
   label: string,
-  t: Translate = translate.bind(undefined, "en"),
 ): unknown {
   const trimmed = text.trim();
   if (kind === "number") {
     const value = Number(trimmed);
-    if (!Number.isFinite(value)) throw new Error(t("{label} must be a valid number.", { label }));
+    if (!Number.isFinite(value))
+      throw new ProblemError({ text: "{label} must be a valid number.", params: { label } });
     return value;
   }
   if (kind === "stringMap") {
@@ -56,7 +57,8 @@ export function parseCompatText(
       const entry = line.trim();
       if (!entry) continue;
       const split = entry.indexOf("=");
-      if (split < 1) throw new Error(t("{label} must use key=value lines.", { label }));
+      if (split < 1)
+        throw new ProblemError({ text: "{label} must use key=value lines.", params: { label } });
       out[entry.slice(0, split).trim()] = entry.slice(split + 1).trim();
     }
     return out;
@@ -64,7 +66,7 @@ export function parseCompatText(
   try {
     return JSON.parse(trimmed);
   } catch (cause) {
-    throw new Error(t("{label} must be valid JSON.", { label }), { cause });
+    throw new ProblemError({ text: "{label} must be valid JSON.", params: { label } }, { cause });
   }
 }
 
@@ -76,9 +78,9 @@ export function compatDraftError(
   for (const [key, text] of Object.entries(draft.pending)) {
     if (!text.trim()) continue;
     try {
-      parseCompatText(compatKind(compatFields, key), text, key, t);
+      parseCompatText(compatKind(compatFields, key), text, key);
     } catch (error) {
-      return error instanceof Error ? error.message : String(error);
+      return problemText(toProblem(error), t);
     }
   }
   return undefined;
@@ -109,7 +111,7 @@ export function buildCompatPayload(
     const text = draft.pending[key];
     if (text !== undefined) {
       if (!text.trim()) continue;
-      out[key] = parseCompatText(compatKind(compatFields, key), text, `${section} · ${key}`, t);
+      out[key] = parseCompatText(compatKind(compatFields, key), text, `${section} · ${key}`);
       continue;
     }
     const value = draft.values[key];

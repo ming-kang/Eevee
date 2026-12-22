@@ -94,14 +94,30 @@ export function failureSection(
 
 const REASON_CODE = /^(?:[a-z]+(?:_[a-z]+)+|aborted|interrupted|reset)$/;
 
+const EXPLAINED_REASONS = new Set([
+  "truncated_reply",
+  "empty_reply",
+  "turn_limit",
+  "no_model",
+  "restart_limit",
+  "aborted",
+  "reset",
+  "interrupted",
+]);
+
+export function failureDetail({ reason, detail }: Partial<RunFailureSummary>): string | undefined {
+  if (!detail || (reason !== undefined && EXPLAINED_REASONS.has(reason))) return undefined;
+  return formatRunError(detail).message;
+}
+
 export function failureTitle({ reason, detail }: RunFailureSummary, t: Translate) {
   return REASON_CODE.test(reason) ? t(failureLabels(reason, detail)[0]) : reason;
 }
 
 export function failureSummary(failure: RunFailureSummary, t: Translate) {
   const title = failureTitle(failure, t);
-  const message = failure.detail && formatRunError(failure.detail).message;
-  return message && message !== title ? `${title} · ${message}` : title;
+  const detail = failureDetail(failure);
+  return detail && detail !== title ? `${title} · ${detail}` : title;
 }
 
 export function retryCountdown(at: number, attempt: number | undefined, now: number) {

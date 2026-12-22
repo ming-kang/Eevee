@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { plainText } from "@eevee/protocol";
 import { parseEeveeRef } from "./eevee-links.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
-import { plainText } from "./markdown-text.ts";
+import { workspaceLink } from "./preview.ts";
 import {
   loadHighlighter,
   loadKatex,
@@ -24,9 +25,11 @@ test("internal links can only navigate to an exact Ticket, acceptance revision a
   assert.deepEqual(ticketLink(`${ticket}/delivery/13`), { ...root, delivery: { revision: 13 } });
   assert.deepEqual(ticketLink(item), { ...root, delivery: { revision: 13, item: id } });
   assert.match(
-    renderMarkdown(`[图 **6**](${item})`),
+    renderMarkdown(`[图 **6**](${item})`, "en", undefined, undefined, {
+      address: () => "#/p-1/t-17",
+    }),
     new RegExp(
-      `<button type="button" class="ticket-link" data-ticket-link="${item}">图 <strong>6</strong></button>`,
+      `<a class="ticket-link" data-place-link="${item}" href="#/p-1/t-17">图 <strong>6</strong></a>`,
     ),
   );
   for (const href of [
@@ -46,10 +49,7 @@ test("internal links can only navigate to an exact Ticket, acceptance revision a
     assert.equal(ticketLink(href), undefined);
     assert.doesNotMatch(renderMarkdown(`[not a destination](${href})`), /<button|<a /);
   }
-  assert.doesNotMatch(
-    renderMarkdown(`<button data-ticket-link="${item}">fake</button>`),
-    /<button/,
-  );
+  assert.doesNotMatch(renderMarkdown(`<a data-place-link="${item}">fake</a>`), /<a/);
 });
 
 test("strips a UTF-8 BOM before parsing the first heading", () => {
@@ -183,6 +183,27 @@ test("plainText drops Markdown syntax/code, reads headings as lead-ins, keeps id
     ["## Plan\n\n```js\nconst x = 1;\n```\nMerge **env** first.", "Plan: Merge env first."],
     ["## Notes\n\nChecked the tests.", "Notes: Checked the tests."],
     ["Here:\n```ts\nconst partial", "Here:"],
+    [
+      "## Stuck\n\n- No **key**\n- Windows is fine.\n1. Ask",
+      "Stuck: No key · Windows is fine. Ask",
+    ],
   ];
   for (const [input, expected] of cases) assert.equal(plainText(input), expected, input);
+});
+
+test("a document's own links open workspace files from its directory", () => {
+  const file = { workspace: 1, path: "docs/guide/start.md" };
+  const html = renderMarkdown(
+    "[api](../api.md#L3) [home](/README.md) [up](../../../secret.md) [site](https://example.org) [ticket](eevee:t-4) [install](#install)",
+    "en",
+    undefined,
+    undefined,
+    { address: () => "#/p-1", resolve: (href) => workspaceLink(file, href) },
+  );
+  assert.deepEqual(
+    [...html.matchAll(/data-place-link="([^"]+)"/g)].map(([, link]) => link),
+    ["eevee:file/docs/api.md?workspace=1#L3", "eevee:file/README.md?workspace=1", "eevee:t-4"],
+  );
+  assert.match(html, /<a data-heading-link href="#install">install<\/a>/);
+  assert.match(html, /up <a href="https:\/\/example\.org"/);
 });

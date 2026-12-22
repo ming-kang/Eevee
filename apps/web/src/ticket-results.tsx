@@ -7,7 +7,7 @@ import type {
   TicketResultsResponse,
   WorkerId,
 } from "@eevee/protocol";
-import { EeveeApiError } from "@eevee/protocol/client";
+import { isApiError } from "@eevee/protocol/client";
 import { ChevronRight } from "lucide-react";
 import {
   createContext,
@@ -18,8 +18,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, errorMessage, useQuery } from "./api.ts";
+import { api, useQuery } from "./api.ts";
 import type { TicketPanel } from "./board.ts";
+import { type Problem, toProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey, Translate } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
@@ -27,7 +28,7 @@ import { useViewState } from "./navigation.ts";
 import { useProjectSignal } from "./project-events.tsx";
 import { relativeTime } from "./project-events-core.ts";
 import type { Quote } from "./quote.ts";
-import { failureTitle } from "./run-feedback.ts";
+import { failureDetail, failureTitle } from "./run-feedback.ts";
 import {
   earlierSpecVersion,
   hasEarlierResults,
@@ -98,7 +99,7 @@ function ResultTime({ at, now, locale }: { at: number; now: number; locale: stri
   );
 }
 
-export function useTicketResultIndex(projectId: ProjectId, ticketId: TicketId, enabled = true) {
+export function useTicketResultIndex(projectId: ProjectId, ticketId: TicketId) {
   const [page, setPage] = useState<TicketResultsResponse>({ results: [], more: false });
   const [floor, setFloor] = useViewState<number | undefined>(`results:${ticketId}`, undefined);
   const [request, setRequest] = useState<{ before?: number; floor?: number }>(() =>
@@ -110,14 +111,13 @@ export function useTicketResultIndex(projectId: ProjectId, ticketId: TicketId, e
     if (extended.current && oldest !== undefined) setFloor(oldest);
   }, [oldest, setFloor]);
   const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Problem>();
 
   useEffect(() => {
-    if (!enabled) return;
     const controller = new AbortController();
     const { signal } = controller;
     setBusy(true);
-    setError("");
+    setError(undefined);
     loadTicketResultRange(
       (query) => api.listTicketResults(projectId, ticketId, { ...query, signal }),
       request,
@@ -129,12 +129,14 @@ export function useTicketResultIndex(projectId: ProjectId, ticketId: TicketId, e
       },
       (cause) => {
         if (signal.aborted) return;
-        setError(errorMessage(cause));
+        const problem = toProblem(cause);
+        if (problem.offline) return;
+        setError(problem);
         setBusy(false);
       },
     );
     return () => controller.abort();
-  }, [projectId, ticketId, enabled, request]);
+  }, [projectId, ticketId, request]);
 
   useProjectSignal((signal) => {
     if (!ticketResultsStale(signal, ticketId)) return;
@@ -223,7 +225,7 @@ export function TicketResultDetails({
         const { result } = await api.getTicketResult(projectId, ticketId, workerId, signal);
         return resolveTicketResult(result, workerId, view);
       } catch (error) {
-        if (error instanceof EeveeApiError && error.status === 404) return null;
+        if (isApiError(error, "ticket_not_found")) return null;
         throw error;
       }
     },
@@ -279,7 +281,7 @@ export function TicketResultDetails({
             <div className="ticket-result-failure">
               <strong>{t("Failure reason")}</strong>
               <p>{failureTitle(result.failure, t)}</p>
-              {result.failure.detail && <p>{result.failure.detail}</p>}
+              {failureDetail(result.failure) && <p>{failureDetail(result.failure)}</p>}
             </div>
           )}
           {record && result.text !== undefined ? (

@@ -163,7 +163,12 @@ export type CompactConversationRequest = Static<typeof CompactConversationReques
 
 export const CompactConversationResponseSchema = union([
   obj({ ok: lit(true), compacted: lit(true) }),
-  obj({ ok: lit(true), compacted: lit(false), reason: str({ minLength: 1 }) }),
+  obj({
+    ok: lit(true),
+    compacted: lit(false),
+    reason: oneOf(["too_short", "failed", "stopped"]),
+    detail: opt(str()),
+  }),
 ]);
 export type CompactConversationResponse = Static<typeof CompactConversationResponseSchema>;
 

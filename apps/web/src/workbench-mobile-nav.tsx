@@ -1,7 +1,8 @@
 import { FileText, FolderKanban, KanbanSquare, MessageSquare } from "lucide-react";
 import type { ReactNode } from "react";
 import { useI18n } from "./i18n.tsx";
-import type { MobileView } from "./navigation-core.ts";
+import type { MobileView } from "./place.ts";
+import type { OtherProjectsAttention } from "./project-activity.ts";
 
 const views = [
   ["conversation", "Conversation", MessageSquare],
@@ -16,19 +17,19 @@ export function MobileNav({
   pendingQuestions,
   routerRunning,
   runningTickets,
-  otherProjectWaiting,
+  otherProjects,
 }: {
   view: MobileView;
   open: (view: MobileView) => void;
   pendingQuestions: number;
   routerRunning: boolean;
   runningTickets: number;
-  otherProjectWaiting: boolean;
+  otherProjects?: OtherProjectsAttention;
 }) {
   const { t } = useI18n();
-  const waiting = (label: string, count?: number) => (
+  const waiting = (label: string, tone: OtherProjectsAttention["tone"], count?: number) => (
     <>
-      <span className="mobile-nav-mark" data-waiting="true" aria-hidden="true">
+      <span className="mobile-nav-mark" data-tone={tone} aria-hidden="true">
         {count}
       </span>
       <span className="sr-only">{label}</span>
@@ -46,12 +47,15 @@ export function MobileNav({
           pendingQuestions === 1
             ? t("1 pending question")
             : t("{count} pending questions", { count: pendingQuestions }),
+          "question",
           pendingQuestions,
         )
       : routerRunning && running(t("Running")),
     board: runningTickets > 0 && running(t("{count} tickets running", { count: runningTickets })),
     document: null,
-    projects: otherProjectWaiting && waiting(t("Pending question in another project")),
+    projects:
+      otherProjects &&
+      waiting(otherProjects.labels.map((label) => t(label)).join(" · "), otherProjects.tone),
   };
   return (
     <nav className="mobile-nav" aria-label={t("Workbench columns")}>

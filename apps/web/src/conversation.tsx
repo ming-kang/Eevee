@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ticketAddress } from "./address.ts";
 import { SentAnnotations } from "./annotations.tsx";
 import { useStream } from "./api.ts";
 import {
@@ -35,10 +36,12 @@ import {
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
+import { type Problem, problemText } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { userReferenceKey } from "./message-references.ts";
 import { useReadingMemory } from "./navigation.ts";
+import { PlaceLink } from "./place-link.tsx";
 import type { QuestionLoadState } from "./project-events.tsx";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
 import {
@@ -93,7 +96,7 @@ import { useEarlierMessages, useTranscriptHistory } from "./use-transcript-histo
 type Connection = (signal: AbortSignal) => AsyncIterable<ConversationStreamEvent>;
 export function useConversation(connect: Connection, enabled = true) {
   const [view, setView] = useState<ConversationViewPayload>();
-  const [failed, setFailed] = useState("");
+  const [failed, setFailed] = useState<Problem>();
   const pendingView = useRef<ConversationViewPayload | undefined>(undefined);
   const rafId = useRef<number | undefined>(undefined);
 
@@ -112,7 +115,7 @@ export function useConversation(connect: Connection, enabled = true) {
         cancelRaf();
         pendingView.current = undefined;
         setView(event.view);
-        setFailed("");
+        setFailed(undefined);
       } else if (event.type === "patch") {
         pendingView.current = event.view;
         if (rafId.current === undefined) {
@@ -122,7 +125,7 @@ export function useConversation(connect: Connection, enabled = true) {
             pendingView.current = undefined;
             if (next) {
               setView(next);
-              setFailed("");
+              setFailed(undefined);
             }
           });
         }
@@ -132,7 +135,7 @@ export function useConversation(connect: Connection, enabled = true) {
           setView(pendingView.current);
           pendingView.current = undefined;
         }
-        setFailed(event.message);
+        setFailed(conversationProblem(event.message));
       } else if (event.type === "reset") {
         return undefined;
       } else if (event.reason === "terminal" || event.reason === "completed") {
@@ -141,7 +144,7 @@ export function useConversation(connect: Connection, enabled = true) {
           setView(pendingView.current);
           pendingView.current = undefined;
         }
-        if (event.message) setFailed(event.message);
+        if (event.message) setFailed(conversationProblem(event.message));
         return true;
       }
       return undefined;
@@ -152,6 +155,11 @@ export function useConversation(connect: Connection, enabled = true) {
   const error = useStream(connect, receive, enabled);
   return { view, error: failed || error };
 }
+
+const conversationProblem = (detail: string): Problem => ({
+  text: "This conversation stopped updating. Reload the page to continue.",
+  detail,
+});
 
 const SHOWN_SOURCES = 2;
 
@@ -169,16 +177,14 @@ function MessageOrigin({ sources }: { sources: readonly TicketSource[] }) {
       <KanbanSquare aria-hidden="true" />
       <span>{t("From ticket")}</span>
       {titled.slice(0, SHOWN_SOURCES).map(({ ticketId, title }) => (
-        <button
+        <PlaceLink
           key={ticketId}
-          type="button"
+          href={ticketAddress(rich.projectId, { id: ticketId })}
           title={title}
-          onClick={() =>
-            rich.openBoardRef({ kind: "ticket", ticketId, selection: { id: ticketId } })
-          }
+          open={() => rich.openBoardRef({ kind: "ticket", ticketId, selection: { id: ticketId } })}
         >
           {title}
-        </button>
+        </PlaceLink>
       ))}
       {rest.length > 0 && (
         <span title={rest.map(({ title }) => title).join("\n")}>+{rest.length}</span>
@@ -426,7 +432,7 @@ function HistoryButton({
   gap?: boolean;
   pending: boolean;
   disabled: boolean;
-  error?: string;
+  error?: Problem;
   onClick: () => void;
 }) {
   const { t } = useI18n();
@@ -436,7 +442,7 @@ function HistoryButton({
       type="button"
       disabled={disabled}
       aria-busy={pending || undefined}
-      title={error}
+      title={error && problemText(error, t)}
       data-error={!!error || undefined}
       onClick={onClick}
     >
@@ -661,9 +667,10 @@ export const Transcript = memo(function Transcript({
     jumpTo,
     jump,
   } = viewport;
-  const reader = useReadingMemory<HTMLDivElement>(chat ? "router" : `worker:${conversationId}`, {
-    scroll: false,
-  });
+  const reader = useReadingMemory<HTMLDivElement>(
+    chat ? "router" : `worker:${conversationId}`,
+    chat ? "transcript" : "none",
+  );
   const transcriptRef = useCallback(
     (node: HTMLDivElement | null) => {
       ref.current = node;
@@ -689,7 +696,7 @@ export const Transcript = memo(function Transcript({
             pending={request?.kind === "gap" && request.key === item.key}
             error={
               loadError?.request.kind === "gap" && loadError.request.key === item.key
-                ? loadError.message
+                ? loadError.problem
                 : undefined
             }
             disabled={!!request}
@@ -826,7 +833,11 @@ export const Transcript = memo(function Transcript({
       {request?.kind === "reveal" || loadError?.request.kind === "reveal" ? (
         <div className="history-progress" role="status">
           {loadError ? (
-            <button type="button" title={loadError.message} onClick={() => load(loadError.request)}>
+            <button
+              type="button"
+              title={problemText(loadError.problem, t)}
+              onClick={() => load(loadError.request)}
+            >
               {t("Couldn’t load the message.")} <strong>{t("Retry")}</strong>
             </button>
           ) : (
@@ -861,7 +872,7 @@ export const Transcript = memo(function Transcript({
             <HistoryButton
               pending={request?.kind === "earlier"}
               disabled={!!request}
-              error={loadError?.request.kind === "earlier" ? loadError.message : undefined}
+              error={loadError?.request.kind === "earlier" ? loadError.problem : undefined}
               onClick={showEarlier}
             />
           )}

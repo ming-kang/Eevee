@@ -1,4 +1,4 @@
-import { type OkResponse, OkResponseSchema } from "../schemas/common.ts";
+import { type OkResponse, OkResponseSchema, parseWithSchema } from "../schemas/common.ts";
 import {
   type BuiltinModelMatchRequest,
   type BuiltinModelMatchResponse,
@@ -89,46 +89,37 @@ export function createLoginClient(transport: HttpTransport, serverPath: (id: str
       opts?: StreamLoginOptions,
     ): AsyncGenerator<LoginStreamEvent> {
       const path = `${serverPath(providerId)}/auth/login/${encodeURIComponent(sessionId)}/stream`;
-      return transport.streamDecodedSse<LoginStreamEvent>(
+      return transport.stream<LoginStreamEvent>(
         path,
         {
           signal: opts?.signal,
-          isTerminal: (event) => event.type === "complete" || event.type === "error",
+          isTerminal: ({ type }) => type === "complete" || type === "error",
         },
-        (sse) => {
-          if (sse.event === "auth") {
-            const event = transport.decodeSseEvent(
-              sse,
-              LoginAuthEventSchema,
-              "login auth SSE payload",
-            );
-            return { type: "auth", event };
+        (event, data) => {
+          switch (event) {
+            case "auth":
+              return {
+                type: "auth",
+                event: parseWithSchema(LoginAuthEventSchema, data, "login step"),
+              };
+            case "prompt":
+              return {
+                type: "prompt",
+                prompt: parseWithSchema(LoginPromptEventSchema, data, "login prompt"),
+              };
+            case "complete":
+              return {
+                type: "complete",
+                complete: parseWithSchema(LoginCompleteEventSchema, data, "login result"),
+              };
+            case "error":
+              return {
+                type: "error",
+                error: parseWithSchema(LoginErrorEventSchema, data, "login error"),
+              };
+            default:
+              return undefined;
           }
-          if (sse.event === "prompt") {
-            const prompt = transport.decodeSseEvent(
-              sse,
-              LoginPromptEventSchema,
-              "login prompt SSE payload",
-            );
-            return { type: "prompt", prompt };
-          }
-          if (sse.event === "complete") {
-            const complete = transport.decodeSseEvent(
-              sse,
-              LoginCompleteEventSchema,
-              "login complete SSE payload",
-            );
-            return { type: "complete", complete };
-          }
-          if (sse.event === "error") {
-            const error = transport.decodeSseEvent(
-              sse,
-              LoginErrorEventSchema,
-              "login error SSE payload",
-            );
-            return { type: "error", error };
-          }
-          return undefined;
         },
       );
     },

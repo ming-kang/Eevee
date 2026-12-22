@@ -140,7 +140,9 @@ export async function expandMessageSkills(
   const expanded = await expandSkillReferences(text, skills, { policy });
   if (expanded.blocked.length > 0) {
     const names = expanded.blocked.map((entry) => entry.name).join(", ");
-    throw new EngineError(400, "skill_disabled", `Disabled skill(s): ${names}`);
+    throw new EngineError("skill_disabled", `Disabled skill(s): ${names}`, {
+      params: { skills: names },
+    });
   }
   return expanded.text;
 }

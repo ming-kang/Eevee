@@ -206,7 +206,7 @@ test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized s
     registry.require(
       s1.sessionId,
       (entry) => entry.scope === "scope-a",
-      () => new EngineError(404, "not_found", "missing"),
+      () => new EngineError("ticket_not_found", "missing"),
     ),
     s1,
   );
@@ -215,9 +215,9 @@ test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized s
       registry.require(
         s1.sessionId,
         (entry) => entry.scope === "wrong",
-        () => new EngineError(404, "custom_not_found", "wrong scope"),
+        () => new EngineError("login_session_ended", "wrong scope"),
       ),
-    (err: unknown) => err instanceof EngineError && err.code === "custom_not_found",
+    (err: unknown) => err instanceof EngineError && err.code === "login_session_ended",
   );
 
   const expiring = await registry.start("key-exp", () =>
@@ -230,7 +230,7 @@ test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized s
       registry.require(
         expiring.sessionId,
         () => true,
-        () => new EngineError(404, "expired", "expired"),
+        () => new EngineError("login_session_ended", "expired"),
       ),
     /expired/,
   );

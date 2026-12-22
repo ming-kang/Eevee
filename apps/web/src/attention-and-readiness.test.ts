@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type ProjectActivitySummary, ProjectId, type ReadinessIssue } from "@eevee/protocol";
 import { attentionBadge, attentionEvents, attentionTitle } from "./attention.ts";
+import { otherProjectsAttention } from "./project-activity.ts";
 import { readinessAttention } from "./readiness-core.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
@@ -11,13 +12,13 @@ const summary = (
   projectId: ProjectId,
   pendingQuestionCount = 0,
   runningTicketCount = 0,
-  failedCount = 0,
+  stuckTicketCount = 0,
 ): ProjectActivitySummary => ({
   projectId,
   routerActivity: "idle",
   runningTicketCount,
   pendingQuestionCount,
-  failedCount,
+  stuckTicketCount,
 });
 
 test("badge totals pending questions across projects and titles the document", () => {
@@ -32,6 +33,8 @@ test("badge totals pending questions across projects and titles the document", (
   );
   assert.equal(attentionTitle(0), "Eevee");
   assert.equal(attentionTitle(2), "(2) Eevee");
+  assert.equal(attentionTitle(0, undefined, "Aurora"), "Aurora · Eevee");
+  assert.equal(attentionTitle(2, "Fix export", "Aurora"), "(2) Fix export · Aurora");
 });
 
 test("events fire on new questions, Router replies and failures, never for a first snapshot", () => {
@@ -115,7 +118,7 @@ test("readiness ignores a ready report and transient engine recovery", () => {
 test("Settings and a blocked draft point to providers only after confirming an empty catalog", () => {
   const issue: ReadinessIssue = {
     area: "router_model",
-    code: "router_model_unconfigured",
+    code: "model_unconfigured",
     message: "No Router model.",
   };
   const report = { ready: false, issues: [issue] };
@@ -130,9 +133,9 @@ test("Settings and a blocked draft point to providers only after confirming an e
 
 test("the Router setup action distinguishes missing models from missing providers", () => {
   for (const [code, section] of [
-    ["router_model_unconfigured", "models"],
-    ["router_model_missing", "models"],
-    ["router_provider_missing", "providers"],
+    ["model_unconfigured", "models"],
+    ["model_unavailable", "models"],
+    ["model_provider_missing", "providers"],
   ] as const) {
     const attention = readinessAttention({
       ready: false,
@@ -143,4 +146,23 @@ test("the Router setup action distinguishes missing models from missing provider
     });
     assert.equal(attention?.router?.section, section);
   }
+});
+
+test("other projects report pending questions and stuck tickets apart, never the current project", () => {
+  const projects = [{ id: projectA }, { id: projectB }, { id: projectC }];
+  const attention = (...summaries: ProjectActivitySummary[]) =>
+    otherProjectsAttention(
+      Object.fromEntries(summaries.map((item) => [item.projectId, item])),
+      projects,
+      projectA,
+    );
+  const question = "Pending question in another project";
+  const stuck = "Failed or blocked ticket in another project";
+  assert.equal(attention(summary(projectA, 1, 0, 1), summary(projectB, 0, 3)), undefined);
+  assert.deepEqual(attention(summary(projectB, 1)), { tone: "question", labels: [question] });
+  assert.deepEqual(attention(summary(projectC, 0, 0, 2)), { tone: "stuck", labels: [stuck] });
+  assert.deepEqual(attention(summary(projectB, 0, 0, 1), summary(projectC, 1)), {
+    tone: "question",
+    labels: [question, stuck],
+  });
 });

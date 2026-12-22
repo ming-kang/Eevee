@@ -108,13 +108,26 @@ export function McpServerPane({
           {t(MCP_STATUS_LABELS[server.status])}
         </p>
       )}
-      {server?.error && <p className="mcp-error">{server.error}</p>}
+      {server?.error && (
+        <ErrorLine
+          message={{
+            text:
+              server.status === "auth_required"
+                ? "Sign in to use this server."
+                : "Couldn’t connect to this server.",
+            detail: server.error,
+          }}
+        />
+      )}
       <ErrorLine message={action.error} />
       {server?.status === "auth_required" && server.transport === "http" && (
         <OAuthPanel
           providerId={name}
           label={t("Authenticate MCP server")}
           client={globalMcp}
+          promptLabel={t(
+            "Paste the redirect URL if your browser can’t open the page after signing in.",
+          )}
           refresh={refresh}
         />
       )}

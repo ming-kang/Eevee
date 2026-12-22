@@ -1,11 +1,11 @@
 import {
   isHistoryMessage,
   MARK_REFERENCE_LIMIT,
+  plainText,
   type TreePage,
   type TreeQuery,
   type TreeRow,
 } from "@eevee/protocol";
-import { plainText } from "./markdown-text.ts";
 import type { MessageFocus } from "./quote.ts";
 
 export type MarkDraft = {

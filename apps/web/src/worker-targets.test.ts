@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Ticket, TicketId, type TicketWorker, WorkerId } from "@eevee/protocol";
+import { stuckWorkers, type Ticket, TicketId, type TicketWorker, WorkerId } from "@eevee/protocol";
 import {
   canContinueTicket,
-  ticketAttentionWorkers,
   ticketProgressRows,
   ticketStopRequest,
   workerDisplayName,
@@ -48,10 +47,8 @@ test("a failed Ticket surfaces the failed Workers of its current round, not earl
   const failed = worker(22, "Deploy", "failed", 2);
   const stopped = worker(33, "Verify", "stopped", 3);
   const workers = [before, failed, stopped];
-  assert.deepEqual(ticketAttentionWorkers({ ...ticket(workers, "failed"), closedThrough: 1 }), [
-    failed,
-  ]);
-  assert.deepEqual(ticketAttentionWorkers(ticket(workers, "running")), []);
+  assert.deepEqual(stuckWorkers({ ...ticket(workers, "failed"), closedThrough: 1 }), [failed]);
+  assert.deepEqual(stuckWorkers(ticket(workers, "running")), []);
 });
 
 test("work that ended without a delivery can be continued, active work cannot", () => {

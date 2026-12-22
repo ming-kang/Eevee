@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { API_PREFIX, ApiErrorSchema, parseWithSchema } from "@eevee/protocol";
-import { createRouterWork, withTestEngine } from "./helpers.ts";
+import {
+  API_PREFIX,
+  ApiErrorSchema,
+  type BackgroundTaskId,
+  parseWithSchema,
+  type WorkerId,
+} from "@eevee/protocol";
+import { apiError, createRouterWork, withTestEngine } from "./helpers.ts";
 
 test("project task routes accept and validate the Ticket scope", async () => {
   await withTestEngine(async ({ client, dir, engine, url }) => {
@@ -18,20 +24,23 @@ test("project task routes accept and validate the Ticket scope", async () => {
     for (const value of ["not-a-ticket", "w-1", "t-01", "t-1&ticketId=t-2"]) {
       const response = await fetch(`${base}/tasks?ticketId=${value}`);
       assert.equal(response.status, 400);
-      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_query");
+      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_request");
     }
     for (const path of [
       `${projects}/missing`,
       `${base}/tickets/t-0`,
       `${base}/workers/1`,
       `${base}/tickets/${ticketId}/workers/1/entries`,
-      `${base}/tickets/${ticketId}/workers/t-1/stream`,
       `${base}/questions/q-01`,
       `${base}/router/tasks/task-01`,
-      `${base}/router/tasks/w-1/stream`,
       `${base}/tickets/${ticketId}/workers/w-1/tasks/task-1x`,
     ])
       assert.equal((await fetch(path)).status, 400, path);
+    for (const error of [
+      client.streamWorker(projectId, ticketId, "w-01" as WorkerId).next(),
+      client.streamTask(projectId, { kind: "router" }, "w-1" as BackgroundTaskId).next(),
+    ])
+      await assert.rejects(error, apiError(400, "invalid_request"));
     assert.equal((await fetch(`${base}/router/tasks/1/kill`, { method: "POST" })).status, 400);
     assert.equal((await fetch(`${base}/tickets/${ticketId}/results/1`)).status, 404);
   });

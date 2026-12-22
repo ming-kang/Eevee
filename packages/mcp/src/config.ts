@@ -64,6 +64,14 @@ type ParsedMcpConfig = {
   readonly errors: string[];
 };
 
+export function conflictingMcpServer(name: string, names: Iterable<string>): string | undefined {
+  const namespace = mcpNamespace(name);
+  for (const other of names) {
+    if (other !== name && mcpNamespace(other) === namespace) return other;
+  }
+  return undefined;
+}
+
 export function collectUniqueMcpNamespaces(entries: readonly McpServerEntry[]): {
   readonly entries: McpServerEntry[];
   readonly errors: string[];

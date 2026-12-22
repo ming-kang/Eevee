@@ -1,10 +1,10 @@
 import type { ProjectId, TicketId, WorkerId } from "../ids.ts";
 import type { DeleteRequest } from "../schemas/common.ts";
 import type { ListEntriesResponse } from "../schemas/conversation.ts";
-import { TicketEventsResponseSchema } from "../schemas/events.ts";
+import { SearchTicketsResponseSchema, TicketEventsResponseSchema } from "../schemas/events.ts";
+import type { SearchTicketsQuery } from "../schemas/queries.ts";
 import {
   DeleteTicketResponseSchema,
-  ListTicketsResponseSchema,
   type StopTicketRequest,
   TicketAcceptancesResponseSchema,
   TicketMentionsResponseSchema,
@@ -29,8 +29,12 @@ export function createTicketsClient(transport: HttpTransport) {
   const workerPath = (projectId: ProjectId, ticketId: TicketId, workerId: WorkerId) =>
     `${path(projectId, ticketId)}/workers/${encodeURIComponent(workerId)}`;
   return {
-    listTickets: (projectId: ProjectId, signal?: AbortSignal) =>
-      transport.get(base(projectId), ListTicketsResponseSchema, signal),
+    searchTickets: (projectId: ProjectId, query: SearchTicketsQuery, signal?: AbortSignal) =>
+      transport.get(
+        `${base(projectId)}${buildQuery({ q: query.q, limit: query.limit })}`,
+        SearchTicketsResponseSchema,
+        signal,
+      ),
     getTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
       transport.get(path(projectId, ticketId), TicketResponseSchema, signal),
     stopTicket: (

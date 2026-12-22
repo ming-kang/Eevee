@@ -18,8 +18,8 @@ function keyOf(ref: WorkspaceFileRef): string {
   return JSON.stringify([ref.path, ref.workspace]);
 }
 
-function fileTexts(entry: EntryRecord): string[] {
-  const texts: string[] = [];
+function fileRefs(entry: EntryRecord): Map<string, WorkspaceFileRef> {
+  const refs = new Map<string, WorkspaceFileRef>();
   for (const message of entry.model ?? []) {
     if (
       message.role !== "assistant" ||
@@ -27,16 +27,7 @@ function fileTexts(entry: EntryRecord): string[] {
       message.stopReason === "aborted"
     )
       continue;
-    const text = extractContentText(message.content);
-    if (text.includes("eevee:file/")) texts.push(text);
-  }
-  return texts;
-}
-
-function fileRefs(texts: string[]): Map<string, WorkspaceFileRef> {
-  const refs = new Map<string, WorkspaceFileRef>();
-  for (const text of texts) {
-    for (const ref of extractMarkdownRefs(text)) {
+    for (const ref of extractMarkdownRefs(extractContentText(message.content))) {
       if (ref.kind === "file") refs.set(keyOf(ref), ref);
     }
   }
@@ -56,7 +47,11 @@ async function resolveRef(
   return pinWorkspaceFile(workspaces, ref.path).catch(() => undefined);
 }
 
-type Pending = { id: number; texts: string[]; workspaces: readonly string[] };
+type Pending = {
+  id: number;
+  refs: ReadonlyMap<string, WorkspaceFileRef>;
+  workspaces: readonly string[];
+};
 
 export class RouterFiles {
   readonly #harness: Harness;
@@ -83,9 +78,9 @@ export class RouterFiles {
   }
 
   capture(entry: EntryRecord): void {
-    const texts = fileTexts(entry);
-    if (!texts.length) return;
-    this.#pending.push({ id: entry.id, texts, workspaces: [...this.#workspaces()] });
+    const refs = fileRefs(entry);
+    if (!refs.size) return;
+    this.#pending.push({ id: entry.id, refs, workspaces: [...this.#workspaces()] });
     this.#pass.request();
   }
 
@@ -97,9 +92,7 @@ export class RouterFiles {
     return this.#pass.idle();
   }
 
-  async #persist({ id, texts, workspaces }: Pending): Promise<void> {
-    const refs = fileRefs(texts);
-    if (!refs.size) return;
+  async #persist({ id, refs, workspaces }: Pending): Promise<void> {
     const targets: Record<string, WorkspacePath | null> = {};
     for (const [key, ref] of refs) targets[key] = (await resolveRef(workspaces, ref)) ?? null;
     await this.#harness.commit(async (tx) => {

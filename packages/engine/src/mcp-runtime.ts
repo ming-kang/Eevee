@@ -77,7 +77,7 @@ export class EngineMcpRuntime {
 
   projectContext(projectId: ProjectId, config: ProjectConfig): McpScopeContext {
     if (!this.#store.getProject(projectId)) {
-      throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+      throw new EngineError("project_not_found", `Unknown project ${projectId}`);
     }
     const { logsDir } = prepareProjectDirectory(this.#layout, projectId, "open");
     return {

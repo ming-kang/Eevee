@@ -16,7 +16,6 @@ import {
   hasEarlierResults,
   loadTicketResultRange,
   mergeTicketResultPage,
-  reportReason,
   reportRecordView,
   reportSummaryText,
   reportTranscript,
@@ -49,11 +48,14 @@ const summary = (run: number): TicketResultSummary => ({
 });
 
 test("the timeline mentions earlier results only when there are some to show", () => {
-  const idle = { visible: 0, more: false, error: "" };
+  const idle = { visible: 0, more: false };
   assert.equal(hasEarlierResults(idle), false);
   assert.equal(hasEarlierResults({ ...idle, visible: 1 }), true);
   assert.equal(hasEarlierResults({ ...idle, more: true }), true);
-  assert.equal(hasEarlierResults({ ...idle, error: "offline" }), true);
+  assert.equal(
+    hasEarlierResults({ ...idle, error: { text: "Can’t reach Eevee.", offline: true } }),
+    true,
+  );
 });
 
 test("failed results remain readable, but missing text or a different Worker never yields a report", () => {
@@ -183,19 +185,6 @@ test("reports recorded against different requirements are flagged including vers
   assert.equal(earlierSpecVersion(2, undefined), undefined);
 });
 
-test("a Worker's report explains itself in one line, preferring the Router's description", () => {
-  const workerId = WorkerId.from(3);
-  const preview = "## Blocked\n\n- Need the **signing key**\n- See [docs](https://a.b)";
-  const reason = (result: Partial<TicketResultSummary>) =>
-    reportReason([summary(2), { ...summary(3), ...result }], workerId);
-  assert.equal(reason({ description: " Needs a signing key ", preview }), "Needs a signing key");
-  assert.equal(reason({ description: "  ", preview }), "Blocked: Need the signing key See docs");
-  assert.equal(reason({ preview: "字".repeat(400) }), `${"字".repeat(160)}…`);
-  assert.equal(reason({ preview: undefined }), undefined);
-  assert.equal(reason({ preview: " \n " }), undefined);
-  assert.equal(reportReason([summary(2)], workerId), undefined);
-});
-
 test("missing historical text has an explicit reason without treating empty text as unknown", () => {
   assert.equal(ticketResultUnavailable({ outcome: "review" }), "missing");
   assert.equal(ticketResultUnavailable({ outcome: "failed" }), "failed");
@@ -238,7 +227,8 @@ test("ticket result views refresh only on snapshots and changes affecting their 
       totalTickets: 0,
       pendingQuestions: 0,
       totalQuestions: 0,
-      failedTickets: 0,
+      stuckTickets: 0,
+      openTickets: 0,
     },
     tickets: [],
     questions: [],

@@ -29,6 +29,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { quoteWebLinks } from "./address.ts";
 import { DraftAnnotations } from "./annotations.tsx";
 import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
 import {
@@ -49,28 +50,40 @@ import { filterSlashCommands, type SlashCommand, slashQuery } from "./composer-s
 import { createCompositionGuard } from "./composition-guard.ts";
 import { ContextUsageMeter } from "./context-usage.tsx";
 import { draftMessage, isLongPaste } from "./drafts.ts";
+import { ProblemError, problemText } from "./error-messages.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
+import type { LocaleKey } from "./i18n-core.ts";
 import { workspaceUrl } from "./preview.ts";
+import { ProblemDetails } from "./problem-details.tsx";
 import type { QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
+import { useRichMarkdown } from "./rich-markdown.tsx";
 import { showToast } from "./toast.tsx";
 import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
 
+const COMPACTION_SKIPPED = {
+  too_short: "There is too little conversation to compact.",
+  failed: "Couldn’t compact the context. Try again.",
+  stopped: "Compaction was stopped.",
+} as const satisfies Record<string, LocaleKey>;
+
 export async function compactRouter(projectId: ProjectId, request?: CompactConversationRequest) {
   const result = await api.compactRouter(projectId, request);
   if (result.compacted) showToast("Context compacted");
-  else showToast("Compaction: {message}", result.reason);
+  else showToast(COMPACTION_SKIPPED[result.reason]);
 }
 
 function encodeFile(file: File): Promise<MessageAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
+    const fail = (text: LocaleKey) =>
+      reject(new ProblemError({ text, params: { name: file.name } }));
+    reader.onerror = () => fail("“{name}” couldn’t be read. Attach it again.");
     reader.onload = () => {
       const data = String(reader.result).split(",")[1];
-      if (!data) reject(new Error(`${file.name} is empty.`));
+      if (!data) fail("“{name}” is empty.");
       else
         resolve({
           kind: "inline",
@@ -259,6 +272,7 @@ export function MessageComposer({
           ],
           slash,
         );
+  const rich = useRichMarkdown();
   const query = reference?.query;
   const load = useCallback(
     async (signal: AbortSignal) =>
@@ -339,10 +353,10 @@ export function MessageComposer({
       (attachments.length >= MAX_MESSAGE_ATTACHMENTS || file.size > MAX_ATTACHMENT_BYTES)
     ) {
       void picker.run(async () => {
-        throw new Error(
+        throw new ProblemError(
           file.size > MAX_ATTACHMENT_BYTES
-            ? t("{name} exceeds 4 MiB.", { name: file.name })
-            : t("Remove an attachment before adding another file."),
+            ? { text: "{name} exceeds 4 MiB.", params: { name: file.name } }
+            : { text: "Remove an attachment before adding another file." },
         );
       });
       return;
@@ -372,9 +386,13 @@ export function MessageComposer({
     if (locked || picker.busy || !chosen.length) return;
     void picker.run(async () => {
       if (chosen.length + attachments.length > MAX_MESSAGE_ATTACHMENTS)
-        throw new Error(t("Attach up to four files."));
+        throw new ProblemError({ text: "Attach up to four files." });
       const oversized = chosen.find((file) => file.size > MAX_ATTACHMENT_BYTES);
-      if (oversized) throw new Error(t("{name} exceeds 4 MiB.", { name: oversized.name }));
+      if (oversized)
+        throw new ProblemError({
+          text: "{name} exceeds 4 MiB.",
+          params: { name: oversized.name },
+        });
       const encoded = await Promise.all(chosen.map(encodeFile));
       store.change((current) => ({
         ...current,
@@ -519,7 +537,9 @@ export function MessageComposer({
         ) : error ? (
           <div className="composer-notice" role="alert" id={noticeId}>
             <span>
-              {t("Send not confirmed. Your draft is still here.")} {error}
+              {t("Send not confirmed. Your draft is still here.")}{" "}
+              {!error.offline && problemText(error, t)}
+              <ProblemDetails detail={error.detail} />
             </span>
             <button type="button" className="button" disabled={sendDisabled} onClick={() => send()}>
               {t("Retry")}
@@ -527,7 +547,11 @@ export function MessageComposer({
           </div>
         ) : null}
         <ErrorLine
-          message={picker.error || storageError || (reference ? matches.error : undefined)}
+          message={
+            picker.error ||
+            (storageError && t(storageError)) ||
+            (reference ? matches.error : undefined)
+          }
         />
         <div className="composer-row">
           <input
@@ -567,15 +591,26 @@ export function MessageComposer({
                 setSlash(undefined);
                 return;
               }
-              const pasted = event.clipboardData.getData("text/plain");
-              if (!isLongPaste(pasted)) return;
+              const copied = event.clipboardData.getData("text/plain");
+              const pasted = quoteWebLinks(copied, projectId, rich?.projects);
+              if (!isLongPaste(pasted)) {
+                if (pasted === copied) return;
+                event.preventDefault();
+                const { selectionStart, selectionEnd } = event.currentTarget;
+                const before = text.slice(0, selectionStart) + pasted;
+                updateText(before + text.slice(selectionEnd), before.length);
+                focusAt(before.length);
+                return;
+              }
               event.preventDefault();
               setReference(undefined);
               setSlash(undefined);
               if (picker.busy) return;
               if (attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
                 void picker.run(async () => {
-                  throw new Error(t("Remove an attachment before pasting long text."));
+                  throw new ProblemError({
+                    text: "Remove an attachment before pasting long text.",
+                  });
                 });
                 return;
               }

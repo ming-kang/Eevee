@@ -4,7 +4,6 @@ import type { TicketPanel } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import { failureSummary } from "./run-feedback.ts";
 import { resultReviewLabel, useTicketResultIndex } from "./ticket-results.tsx";
-import { reportReason } from "./ticket-results-core.ts";
 import { Empty } from "./ui.tsx";
 import { workerDisplayName, workerHasReport, workerOutcome } from "./worker-targets.ts";
 
@@ -36,7 +35,6 @@ export function TicketWorkers({
             : worker.status === "running" && worker.progress;
           const outcome = workerOutcome(ticket, worker);
           const review = result?.accepted === undefined ? undefined : resultReviewLabel(result, t);
-          const summary = reportReason(results, worker.id);
           return (
             <li key={worker.id} data-status={worker.status}>
               <button
@@ -56,7 +54,9 @@ export function TicketWorkers({
                   <FileText />
                   <span className="ticket-worker-report">
                     <span>{t("Report")}</span>
-                    {summary && <span className="ticket-worker-summary">{summary}</span>}
+                    {worker.reportSummary && (
+                      <span className="ticket-worker-summary">{worker.reportSummary}</span>
+                    )}
                   </span>
                   <ChevronRight />
                 </button>

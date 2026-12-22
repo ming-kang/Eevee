@@ -8,11 +8,13 @@ import {
   type ModelSlotsPatch,
   type ProjectId,
   type ProjectSummary,
+  type SkillsListResponse,
   type SkillTriggerMode,
 } from "@eevee/protocol";
 import { BarChart3, Cpu, Plug, Plus, Settings2, Sparkles, Trash2, Workflow, X } from "lucide-react";
 import { useId, useState } from "react";
 import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
+import type { Problem } from "./error-messages.ts";
 import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -216,7 +218,7 @@ function ProfileEditor({
                       value={profile.model}
                       models={models}
                       manage={manage}
-                      error={form.issues[`${index}-model`]}
+                      error={form.issueText(`${index}-model`)}
                       onChange={(model) => {
                         update({ model });
                         form.clear(`${index}-model`);
@@ -371,6 +373,21 @@ function ModelsTab({ manage }: { manage: () => void }) {
   );
 }
 
+const SKILL_PROBLEMS = {
+  error: "The skill {name} can’t be used until its file is fixed.",
+  warning: "The skill {name} works, but its file needs fixing.",
+  collision: "More than one skill is called {name}. Only one is used.",
+} as const satisfies Record<SkillsListResponse["diagnostics"][number]["type"], LocaleKey>;
+
+function skillProblem(diagnostic: SkillsListResponse["diagnostics"][number]): Problem {
+  const { type, path, message, skillName } = diagnostic;
+  return {
+    text: SKILL_PROBLEMS[type],
+    params: { name: skillName ?? path },
+    detail: `${message}\n${path}`,
+  };
+}
+
 const skillModes = [
   ["model", "Auto"],
   ["user", "Manual"],
@@ -423,7 +440,7 @@ function SkillsTab() {
         </div>
       ))}
       {data?.diagnostics.map((diagnostic) => (
-        <ErrorLine key={diagnostic.path + diagnostic.message} message={diagnostic.message} />
+        <ErrorLine key={diagnostic.path + diagnostic.message} message={skillProblem(diagnostic)} />
       ))}
     </div>
   );

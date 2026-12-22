@@ -116,12 +116,12 @@
     @apply truncate text-[11px] text-subtle;
   }
 
-  .markdown .eevee-file-link {
+  .markdown:not(.document-prose *) .eevee-file-link {
     @apply inline rounded-md px-1.5 py-0.5 align-baseline font-medium text-accent transition-colors;
     background: var(--ev-accent-soft);
     font-size: 0.93em;
   }
-  .markdown .eevee-file-link:is(:hover, :focus-visible) {
+  .markdown:not(.document-prose *) .eevee-file-link:is(:hover, :focus-visible) {
     background: color-mix(in oklab, var(--ev-accent) 18%, transparent);
     text-decoration: underline;
     text-decoration-style: dotted;

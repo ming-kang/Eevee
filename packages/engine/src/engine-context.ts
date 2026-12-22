@@ -145,7 +145,7 @@ export async function openEngineContext(
 
     const assertOpen = () => {
       if (state.closed) {
-        throw new EngineError(503, "engine_closed", "Engine is closing");
+        throw new EngineError("engine_closed", "Engine is closing");
       }
     };
 
@@ -156,7 +156,7 @@ export async function openEngineContext(
     const requireProject = (projectId: ProjectId): ProjectDetail => {
       assertOpen();
       const project = store.getProject(projectId);
-      if (!project) throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+      if (!project) throw new EngineError("project_not_found", `Unknown project ${projectId}`);
       return project;
     };
     const pool = new ProjectPool({

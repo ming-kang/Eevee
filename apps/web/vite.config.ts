@@ -1,3 +1,4 @@
+import type { ClientRequest, IncomingMessage } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
@@ -5,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const localHost = /^(?:localhost|127\.0\.0\.1):\d+$/;
 const engineTarget = process.env.EEVEE_ENGINE_URL ?? "http://127.0.0.1:13300";
 
 export default defineConfig({
@@ -28,11 +30,17 @@ export default defineConfig({
       "/api": {
         target: engineTarget,
         changeOrigin: true,
+        ws: true,
         configure(proxy) {
-          proxy.on("proxyReq", (request, incoming) => {
-            if (incoming.headers.origin === `http://${incoming.headers.host}`) {
+          const presentAsEngine = (request: ClientRequest, { headers }: IncomingMessage) => {
+            if (headers.origin === `http://${headers.host}`) {
               request.setHeader("origin", engineTarget);
             }
+          };
+          proxy.on("proxyReq", presentAsEngine);
+          proxy.on("proxyReqWs", (request, incoming) => {
+            // Vite checks the Host of HTTP requests but not of WebSocket upgrades.
+            if (localHost.test(incoming.headers.host ?? "")) presentAsEngine(request, incoming);
           });
           proxy.on("proxyRes", (response, request) => {
             const policy = response.headers["content-security-policy"];

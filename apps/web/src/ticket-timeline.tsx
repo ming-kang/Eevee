@@ -1,7 +1,8 @@
 import type { ProjectId, Ticket } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, errorMessage } from "./api.ts";
+import { api } from "./api.ts";
+import { type Problem, toActionProblem, toProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { useViewState } from "./navigation.ts";
 import { useNow, useProjectSignal } from "./project-events.tsx";
@@ -141,7 +142,7 @@ export function TicketTimeline({
   windowRef.current = windowState;
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Problem>();
   const [failedAction, setFailedAction] = useState<"earlier" | "refresh">();
   const refreshController = useRef<AbortController | undefined>(undefined);
   const earlierController = useRef<AbortController | undefined>(undefined);
@@ -167,11 +168,13 @@ export function TicketTimeline({
       if (signal.aborted) return;
       setWindowState((current) => applyTimelineRefresh(current, result));
       setLoaded(true);
-      setError("");
+      setError(undefined);
       setFailedAction(undefined);
     } catch (cause) {
       if (!signal.aborted) {
-        setError(errorMessage(cause));
+        const problem = toProblem(cause);
+        if (problem.offline) return;
+        setError(problem);
         setFailedAction("refresh");
       }
     }
@@ -182,7 +185,7 @@ export function TicketTimeline({
     windowRef.current = EMPTY_TIMELINE_WINDOW;
     setLoaded(false);
     setBusy(false);
-    setError("");
+    setError(undefined);
     setFailedAction(undefined);
     void refresh();
     return () => {
@@ -211,12 +214,12 @@ export function TicketTimeline({
           if (controller.signal.aborted) return;
           setWindowState((current) => applyTimelineEarlierPage(current, page));
           setLoaded(true);
-          setError("");
+          setError(undefined);
           setFailedAction(undefined);
         },
         (cause) => {
           if (!controller.signal.aborted) {
-            setError(errorMessage(cause));
+            setError(toActionProblem(cause));
             setFailedAction("earlier");
           }
         },

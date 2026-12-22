@@ -8,6 +8,7 @@ import {
 import { Plus, ScanSearch, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { api, invalidateModelCatalog, useAction } from "../api.ts";
+import { ProblemError } from "../error-messages.ts";
 import { checkFields } from "../form-errors.ts";
 import { FieldError, useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
@@ -62,7 +63,11 @@ export function ModelEditor({
   const [matchQuery, setMatchQuery] = useState("");
   const [candidates, setCandidates] = useState<BuiltinModelCandidate[]>();
   const [confirm, setConfirm] = useState(false);
-  const form = useFormAction();
+  const form = useFormAction({
+    model_exists: "modelId",
+    base_url_invalid: "baseUrl",
+    base_url_required: "baseUrl",
+  });
   const match = useAction();
   const busy = form.busy || match.busy;
   const isCustom = !model || model.isCustom;
@@ -173,7 +178,8 @@ export function ModelEditor({
                       const { models } = await api.listModels();
                       anchor = models.find((item) => item.api === provider.api) ?? models[0];
                     }
-                    if (!anchor) throw new Error(t("No catalog models available to match."));
+                    if (!anchor)
+                      throw new ProblemError({ text: "No catalog models available to match." });
                     setCandidates(
                       (await api.matchBuiltinModel(anchor.provider, anchor.id, { query, limit: 6 }))
                         .candidates,
@@ -223,7 +229,7 @@ export function ModelEditor({
                 apis={catalog?.supportedApis ?? []}
                 value={fields.api}
                 fallback={defaults.api ? t("Inherit: {value}", { value: defaults.api }) : undefined}
-                error={form.issues.api}
+                error={form.issueText("api")}
                 change={(value) => {
                   setFields({ ...fields, api: value });
                   form.clear("api");

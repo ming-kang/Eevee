@@ -1,8 +1,10 @@
 import type { ProjectId, ProjectSummary } from "@eevee/protocol";
 import { Settings2 } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
+import { projectAddress } from "./address.ts";
 import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
+import { PlaceLink } from "./place-link.tsx";
 import type { ProjectActivity } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { getProjectIcon } from "./project-client.ts";
@@ -13,24 +15,29 @@ function ProjectBadges({ summary }: { summary: ProjectActivity[string] | undefin
   const { t } = useI18n();
   const running = summary?.runningTicketCount ?? 0;
   const pending = summary?.pendingQuestionCount ?? 0;
-  const runningLabel = t("{count} tickets running", { count: running });
-  const pendingLabel =
-    pending === 1 ? t("1 pending question") : t("{count} pending questions", { count: pending });
+  const stuck = summary?.stuckTicketCount ?? 0;
+  const notes: string[] = [];
+  if (pending)
+    notes.push(
+      pending === 1 ? t("1 pending question") : t("{count} pending questions", { count: pending }),
+    );
+  if (stuck)
+    notes.push(
+      stuck === 1
+        ? t("1 ticket failed or blocked")
+        : t("{count} tickets failed or blocked", { count: stuck }),
+    );
+  if (running) notes.push(t("{count} tickets running", { count: running }));
+  if (!notes.length) return null;
   return (
-    <span className="project-badges">
-      {running > 0 && (
-        <span className="project-running" title={runningLabel}>
-          <span className="ev-dot" aria-hidden="true" />
-          <span aria-hidden="true">{running}</span>
-          <span className="sr-only">{runningLabel}</span>
+    <span className="project-badges" title={notes.join("\n")}>
+      {running > 0 && <span className="project-running ev-dot" aria-hidden="true" />}
+      {pending + stuck > 0 && (
+        <span className={pending ? "project-pending" : "project-stuck"} aria-hidden="true">
+          {pending + stuck}
         </span>
       )}
-      {pending > 0 && (
-        <span className="project-pending" title={pendingLabel}>
-          <span aria-hidden="true">{pending}</span>
-          <span className="sr-only">{pendingLabel}</span>
-        </span>
-      )}
+      <span className="sr-only">{notes.join(" · ")}</span>
     </span>
   );
 }
@@ -50,7 +57,7 @@ export function ProjectList({
 }) {
   const { t } = useI18n();
   const list = useRef<HTMLElement>(null);
-  const active = useRef<HTMLButtonElement>(null);
+  const active = useRef<HTMLAnchorElement>(null);
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = memory.top;
     active.current?.scrollIntoView({ block: "nearest" });
@@ -71,13 +78,13 @@ export function ProjectList({
           const current = id === activeId;
           return (
             <li key={id} className="project-item" data-current={current || undefined}>
-              <button
+              <PlaceLink
                 ref={current ? active : undefined}
                 className="row"
-                type="button"
+                href={projectAddress(id)}
                 aria-current={current || undefined}
                 title={title}
-                onClick={(event) => {
+                open={(event) => {
                   if (event.detail === 0) memory.focus = id;
                   select(id);
                 }}
@@ -85,7 +92,7 @@ export function ProjectList({
                 <ProjectAvatar icon={getProjectIcon(id)} />
                 <span className="truncate">{title}</span>
                 <ProjectBadges summary={activity[id]} />
-              </button>
+              </PlaceLink>
               {current && (
                 <button
                   type="button"

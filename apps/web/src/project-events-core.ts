@@ -7,7 +7,7 @@ import {
   FAILED_TASK_STATUSES,
   isActiveTaskStatus,
   type ProjectChange,
-  type ProjectHistoryCursors,
+  type ProjectHistoryCursor,
   type ProjectHistoryPage,
   type ProjectState,
   progressSummary,
@@ -395,36 +395,24 @@ export function foldProjectHistoryFrame(
   return { current: { state, deletedTicketIds }, signal };
 }
 
-function appendMissing<T>(rows: T[], extra: T[], key: (row: T) => string) {
-  if (!extra.length) return rows;
-  const present = new Set(rows.map(key));
-  const added = extra.filter((row) => !present.has(key(row)));
-  return added.length ? [...rows, ...added] : rows;
-}
-
 export function mergeProjectHistoryPage(
   current: ProjectHistoryState,
-  requested: ProjectHistoryCursors,
+  requested: ProjectHistoryCursor,
   page: ProjectHistoryPage,
 ): ProjectHistoryState {
-  if (!current.state) return current;
-  const { history: old, ...state } = current.state;
-  const history = { ...old };
-  for (const key of Object.keys(requested) as (keyof ProjectHistoryCursors)[]) {
-    if (old?.[key] !== requested[key]) return current;
-    delete history[key];
-    const next = page.history?.[key];
-    if (next !== undefined && next !== requested[key]) Object.assign(history, { [key]: next });
-  }
-  const tickets = appendMissing(
-    state.tickets,
-    page.tickets.filter((t) => !current.deletedTicketIds.has(t.id)),
-    (t) => t.id,
+  if (current.state?.history?.tickets !== requested.tickets) return current;
+  const { history: _, ...state } = current.state;
+  const present = new Set(state.tickets.map(({ id }) => id));
+  const older = page.tickets.filter(
+    ({ id }) => !present.has(id) && !current.deletedTicketIds.has(id),
   );
-  const questions = appendMissing(state.questions, page.questions, (q) => q.id);
   return {
     ...current,
-    state: { ...state, tickets, questions, ...(Object.keys(history).length && { history }) },
+    state: {
+      ...state,
+      tickets: [...state.tickets, ...older],
+      ...(page.history && { history: page.history }),
+    },
   };
 }
 

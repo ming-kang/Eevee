@@ -192,6 +192,53 @@ test("Google pagination follows opaque tokens without publishing them, and norma
   assert.deepEqual(other.models, [{ id: "chat" }]);
 });
 
+test("probe failures say which of address, key, provider or network to fix", async () => {
+  const probe = (fetchCatalog: typeof fetch, timeoutMs?: number) =>
+    probeProviderModels({
+      baseUrl: "https://x.test/v1",
+      fetch: fetchCatalog,
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    });
+  const url = "https://x.test/v1/models";
+  const text =
+    (body: string, status = 200) =>
+    async () =>
+      new Response(body, { status });
+
+  await assert.rejects(probe(text("bad key", 401)), {
+    code: "probe_unauthorized",
+    params: { status: 401 },
+    detail: "bad key",
+  });
+  await assert.rejects(probe(text("", 404)), { code: "probe_not_found", params: { url } });
+  await assert.rejects(probe(text("busy", 503)), {
+    code: "probe_http_error",
+    params: { status: 503 },
+    detail: "busy",
+  });
+  for (const body of ["<html>", "[]", '{"ok":true}']) {
+    await assert.rejects(probe(text(body)), { code: "probe_response_invalid", params: { url } });
+  }
+  const refused = new TypeError("fetch failed", {
+    cause: new Error("connect ECONNREFUSED 127.0.0.1:1"),
+  });
+  await assert.rejects(
+    probe(async () => {
+      throw refused;
+    }),
+    {
+      code: "probe_unreachable",
+      params: { url },
+      detail: "fetch failed (connect ECONNREFUSED 127.0.0.1:1)",
+    },
+  );
+  const stalled: typeof fetch = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    });
+  await assert.rejects(probe(stalled, 500), { code: "probe_timeout", params: { seconds: 0.5 } });
+});
+
 test("probeProviderModels honors timeout and cancellation and redacts secrets including Google keys", async () => {
   const pendingFetch: typeof fetch = async (_input, init) =>
     new Promise<Response>((_resolve, reject) => {

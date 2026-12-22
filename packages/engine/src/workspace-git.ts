@@ -10,7 +10,12 @@ import type {
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import { terminateProcessTree } from "./process-tree.ts";
-import { isContainedIn, resolveInsideWorkspace } from "./workspace-files.ts";
+import {
+  fileNotFound,
+  isContainedIn,
+  outsideWorkspace,
+  resolveInsideWorkspace,
+} from "./workspace-files.ts";
 
 const GIT_TIMEOUT_MS = 5_000;
 const GIT_PIPE_RELEASE_MS = 2_000;
@@ -238,16 +243,16 @@ async function resolveWorkspaceGitTarget(
     isAbsolute(relPath) ||
     (sep === "\\" ? relPath.split(/[/\\]/) : relPath.split("/")).includes("..")
   ) {
-    throw new EngineError(400, "invalid_path", `Invalid workspace file path: ${relPath}`);
+    throw outsideWorkspace(`Invalid workspace file path: ${relPath}`, relPath);
   }
   const resolvedRoot = resolve(root);
   const candidate = resolve(resolvedRoot, relPath);
   if (!isContainedIn(resolvedRoot, candidate)) {
-    throw new EngineError(400, "invalid_path", `Path escapes workspace: ${relPath}`);
+    throw outsideWorkspace(`Path escapes workspace: ${relPath}`, relPath);
   }
   const posixRelPath = relative(resolvedRoot, candidate).split(sep).join("/");
   if (!posixRelPath) {
-    throw new EngineError(400, "invalid_path", `Invalid workspace file path: ${relPath}`);
+    throw outsideWorkspace(`Invalid workspace file path: ${relPath}`, relPath);
   }
 
   try {
@@ -258,21 +263,23 @@ async function resolveWorkspaceGitTarget(
       throw error;
     }
     const realRoot = await realpath(resolvedRoot).catch(() => {
-      throw new EngineError(422, "workspace_unreadable", `Workspace path is unreadable: ${root}`);
+      throw new EngineError("workspace_unreadable", `Workspace path is unreadable: ${root}`, {
+        params: { path: root },
+      });
     });
     let ancestor = dirname(candidate);
     while (true) {
       try {
         const realAncestor = await realpath(ancestor);
         if (!isContainedIn(realRoot, realAncestor)) {
-          throw new EngineError(400, "invalid_path", `Symlink escapes workspace: ${relPath}`);
+          throw outsideWorkspace(`Symlink escapes workspace: ${relPath}`, relPath);
         }
         break;
       } catch (ancestorError) {
         if (ancestorError instanceof EngineError) throw ancestorError;
         const parent = dirname(ancestor);
         if (parent === ancestor || !isContainedIn(resolvedRoot, parent)) {
-          throw new EngineError(400, "invalid_path", `Invalid workspace file path: ${relPath}`);
+          throw outsideWorkspace(`Invalid workspace file path: ${relPath}`, relPath);
         }
         ancestor = parent;
       }
@@ -391,7 +398,7 @@ async function readUntrackedFileDiff(
   truncated: boolean;
 }> {
   const handle = await open(realPath, "r").catch(() => {
-    throw new EngineError(404, "file_not_found", `Workspace file not found: ${relPath}`);
+    throw fileNotFound(relPath);
   });
   try {
     const info = await handle.stat();
@@ -437,12 +444,12 @@ export async function getWorkspaceGitDiff(
   relPathParam: string | null,
 ): Promise<WorkspaceGitDiffResponse> {
   if (workspaceParam === null || !/^\d+$/.test(workspaceParam) || relPathParam === null) {
-    throw new EngineError(400, "invalid_request", "workspace index and relPath are required");
+    throw new EngineError("invalid_request", "workspace index and relPath are required");
   }
   const workspace = Number(workspaceParam);
   const root = workspaces[workspace];
   if (root === undefined) {
-    throw new EngineError(400, "invalid_workspace", "Unknown workspace index");
+    throw new EngineError("workspace_not_found", "Unknown workspace index");
   }
 
   const resolvedRoot = resolve(root);

@@ -327,14 +327,14 @@ export class ProjectRuntime {
     }
     const content = typeof input === "function" ? await input() : input;
     if (typeof content === "string" ? content.trim() === "" : content.length === 0) {
-      throw new ProjectError("invalid_message", "Message content must not be empty.");
+      throw new ProjectError("message_empty", "Message content must not be empty.");
     }
     await this.#deps.assertReady?.("router");
     if (typeof content !== "string" && content.some((part) => part.type === "image")) {
       const choice = this.#config().modelSlots?.router;
       const model = choice && this.#deps.models().getModel(choice.provider, choice.modelId);
       if (model && !model.input.includes("image")) {
-        throw new ProjectError("invalid_message", "This model cannot read images.");
+        throw new ProjectError("images_unsupported", "This model cannot read images.");
       }
     }
     return admitRouterMessage(harness, this.#requireRoot(), content, options, context);

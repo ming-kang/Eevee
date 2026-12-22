@@ -14,6 +14,7 @@ import {
   type Schema,
   type Static,
   str,
+  union,
   unknown,
   type ValidationError,
   Validator,
@@ -154,13 +155,21 @@ export const TOGGLEABLE_TOOLS = [
 ] as const;
 export const DEFAULT_DISABLED_TOOLS = ["powershell", "ls", "find", "grep"] as const;
 
-export const ApiErrorSchema = obj({
+const API_PROBLEM_FIELDS = {
   code: str({ minLength: 1 }),
   message: str({ minLength: 1 }),
-  retryable: opt(bool()),
+  params: opt(map(union([str(), num()]))),
   detail: opt(str()),
+};
+
+export const ApiProblemSchema = obj(API_PROBLEM_FIELDS);
+export type ApiProblem = Static<typeof ApiProblemSchema>;
+
+export const ApiErrorSchema = obj({
+  ...API_PROBLEM_FIELDS,
   currentRevision: opt(RevisionSchema),
   current: opt(unknown()),
+  others: opt(arr(ApiProblemSchema)),
 });
 export type ApiError = Static<typeof ApiErrorSchema>;
 
@@ -168,8 +177,7 @@ const ReadinessAreaSchema = oneOf(["workspace", "router_model", "worker_model", 
 export type ReadinessArea = Static<typeof ReadinessAreaSchema>;
 
 const ReadinessIssueSchema = obj({
-  code: str({ minLength: 1 }),
-  message: str({ minLength: 1 }),
+  ...API_PROBLEM_FIELDS,
   area: ReadinessAreaSchema,
   role: opt(oneOf(AGENT_ROLES)),
   provider: opt(str({ minLength: 1 })),
@@ -203,6 +211,12 @@ export const OkResponseSchema = obj({
   ok: lit(true),
 });
 export type OkResponse = Static<typeof OkResponseSchema>;
+
+export const LiveFrameSchema = union([
+  obj({ event: str(), data: unknown() }),
+  obj({ status: int(), error: ApiErrorSchema }),
+]);
+export type LiveFrame = Static<typeof LiveFrameSchema>;
 
 export const StreamEndEventSchema = obj({
   reason: oneOf(["ended", "aborted", "closed", "failed", "terminal", "completed"]),

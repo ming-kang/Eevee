@@ -1,9 +1,11 @@
-import type {
-  EeveeMessageRef,
-  ProjectId,
-  ResolveProjectFileQuery,
-  TicketSummary,
-  WorkspaceFile,
+import {
+  type EeveeMessageRef,
+  type ProjectId,
+  type ProjectSummary,
+  plainText,
+  type ResolveProjectFileQuery,
+  type TicketSummary,
+  type WorkspaceFile,
 } from "@eevee/protocol";
 import {
   ArrowUpRight,
@@ -20,6 +22,7 @@ import {
   PackageCheck,
 } from "lucide-react";
 import { createContext, memo, useContext, useState } from "react";
+import { addressOf } from "./address.ts";
 import { workerProgressSummary } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import {
@@ -34,11 +37,12 @@ import {
   type WorkspaceImage,
 } from "./eevee-links.ts";
 import { useI18n } from "./i18n.tsx";
-import { plainText } from "./markdown-text.ts";
+import { PlaceLink } from "./place-link.tsx";
 import { mimeForFilename, previewKind } from "./preview.ts";
 
 export type RichMarkdownEnv = {
   readonly projectId: ProjectId;
+  readonly projects: readonly ProjectSummary[];
   readonly workspaces: readonly string[];
   readonly tickets: ReadonlyMap<string, TicketSummary>;
   readonly waitingTickets?: ReadonlySet<string>;
@@ -86,11 +90,11 @@ function FileCard({
   const lineBadge = formatFileLineBadge(refData);
   const subtitle = label.trim() === name ? dir : refData.path;
   return (
-    <button
-      type="button"
+    <PlaceLink
       className="eevee-card eevee-card-file"
+      href={addressOf(refData, env.projectId, env.workspaces)}
       title={formatFileRefLocation(refData)}
-      onClick={() => env.openFileRef(refData)}
+      open={() => env.openFileRef(refData)}
     >
       <span className="eevee-card-icon" data-kind={refData.diff ? "diff" : "file"}>
         <FileIcon path={refData.path} diff={refData.diff} />
@@ -107,7 +111,7 @@ function FileCard({
         {t(refData.diff ? "Diff" : "Preview")}
         <ChevronRight aria-hidden="true" />
       </span>
-    </button>
+    </PlaceLink>
   );
 }
 
@@ -136,13 +140,14 @@ function TicketRefCard({
   env: RichMarkdownEnv;
 }) {
   const { t } = useI18n();
+  const href = addressOf(refData, env.projectId);
 
   if (refData.kind === "worker") {
     return (
-      <button
-        type="button"
+      <PlaceLink
+        href={href}
         className="eevee-card eevee-card-report"
-        onClick={() => env.openBoardRef(refData)}
+        open={() => env.openBoardRef(refData)}
       >
         <span className="eevee-card-icon" data-kind="report">
           <ClipboardCheck aria-hidden="true" />
@@ -159,7 +164,7 @@ function TicketRefCard({
         <span className="eevee-card-action">
           <ChevronRight aria-hidden="true" />
         </span>
-      </button>
+      </PlaceLink>
     );
   }
 
@@ -169,10 +174,10 @@ function TicketRefCard({
       : undefined;
   if (refData.revision !== undefined) {
     return (
-      <button
-        type="button"
+      <PlaceLink
+        href={href}
         className="eevee-card eevee-card-delivery"
-        onClick={() => env.openBoardRef(refData)}
+        open={() => env.openBoardRef(refData)}
       >
         <span className="eevee-card-icon" data-kind="delivery">
           <PackageCheck aria-hidden="true" />
@@ -187,7 +192,7 @@ function TicketRefCard({
         <span className="eevee-card-action">
           <ChevronRight aria-hidden="true" />
         </span>
-      </button>
+      </PlaceLink>
     );
   }
 
@@ -195,11 +200,11 @@ function TicketRefCard({
   const subtitle = ticketCardSubtitle(ticket);
   const waitingForUser = ticket !== undefined && env.waitingTickets?.has(ticket.id);
   return (
-    <button
-      type="button"
+    <PlaceLink
+      href={href}
       className="eevee-card eevee-card-ticket"
       data-status={waitingForUser ? "question" : ticket?.status}
-      onClick={() => env.openBoardRef(refData)}
+      open={() => env.openBoardRef(refData)}
     >
       <span className="eevee-card-icon" data-kind="ticket">
         {ticket ? (
@@ -218,7 +223,7 @@ function TicketRefCard({
       <span className="eevee-card-action">
         <ChevronRight aria-hidden="true" />
       </span>
-    </button>
+    </PlaceLink>
   );
 }
 

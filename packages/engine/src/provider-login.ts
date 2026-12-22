@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AuthEvent, AuthPrompt, Models, ProviderAuthInteraction } from "@earendil-works/pi-ai";
+import { errorMessage } from "@eevee/agent";
 import type {
   AuthType,
   LoginAuthEvent,
@@ -10,11 +11,11 @@ import type {
   OkResponse,
   StartLoginResponse,
 } from "@eevee/protocol";
-import { EngineError } from "./engine-error.ts";
+import { authInProgress, EngineError, unknownProvider } from "./engine-error.ts";
 import { KeyedSessionRegistry } from "./session-registry.ts";
 import type { BufferedSessionStream } from "./session-stream.ts";
 
-export type LoginSseFrame =
+export type LoginFrame =
   | { readonly event: "auth"; readonly data: LoginAuthEvent }
   | { readonly event: "prompt"; readonly data: LoginPromptEvent }
   | { readonly event: "complete"; readonly data: LoginCompleteEvent }
@@ -31,7 +32,7 @@ type LoginSession = {
   readonly providerId: string;
   readonly type: AuthType;
   readonly abortController: AbortController;
-  readonly stream: BufferedSessionStream<LoginSseFrame>;
+  readonly stream: BufferedSessionStream<LoginFrame>;
   pendingPrompt?: PendingPrompt;
   cancelled: boolean;
 };
@@ -109,7 +110,7 @@ function cancelLoginSession(session: LoginSession, reason: string): void {
 }
 
 export class LoginSessionManager {
-  readonly #registry = new KeyedSessionRegistry<LoginSession, LoginSseFrame>();
+  readonly #registry = new KeyedSessionRegistry<LoginSession, LoginFrame>();
 
   hasActiveForProvider(providerId: string): boolean {
     return this.#registry.hasActive((session) => session.providerId === providerId);
@@ -118,14 +119,14 @@ export class LoginSessionManager {
   async start(models: Models, providerId: string, type: AuthType): Promise<StartLoginResponse> {
     const provider = models.getProvider(providerId);
     if (provider === undefined) {
-      throw new EngineError(404, "provider_not_found", `Unknown provider ${providerId}`);
+      throw unknownProvider(providerId);
     }
     const method = type === "oauth" ? provider.auth.oauth : provider.auth.apiKey;
     if (!method?.login) {
       throw new EngineError(
-        400,
         "auth_unsupported",
         `Provider ${providerId} does not support ${type} login`,
+        { params: { provider: providerId } },
       );
     }
     return this.startInteraction(providerId, type, async (interaction) => {
@@ -140,13 +141,7 @@ export class LoginSessionManager {
     providerId = key,
   ): Promise<StartLoginResponse> {
     const session = await this.#registry.start(key, () => {
-      if (this.hasActiveForProvider(key)) {
-        throw new EngineError(
-          409,
-          "auth_in_progress",
-          `Authentication is already in progress for ${providerId}`,
-        );
-      }
+      if (this.hasActiveForProvider(key)) throw authInProgress(providerId);
       const sessionId = randomUUID();
       const abortController = new AbortController();
       const stream = this.#registry.createStream(() => sessionId);
@@ -219,13 +214,12 @@ export class LoginSessionManager {
             const pending = entry.pendingPrompt;
             entry.pendingPrompt = undefined;
             pending?.reject(error instanceof Error ? error : new Error(String(error)));
-            const code = entry.cancelled ? "login_cancelled" : "login_failed";
-            const message = entry.cancelled
-              ? "Login cancelled"
-              : error instanceof Error
-                ? error.message
-                : String(error);
-            stream.complete({ event: "error", data: { code, message } });
+            const failure = entry.cancelled
+              ? new EngineError("login_cancelled", "Login cancelled")
+              : error instanceof EngineError
+                ? error
+                : new EngineError("login_failed", "Login failed", { detail: errorMessage(error) });
+            stream.complete({ event: "error", data: failure.toProblem() });
           }
         })(),
       );
@@ -239,7 +233,7 @@ export class LoginSessionManager {
   subscribe(
     providerId: string,
     sessionId: string,
-    onFrame: (frame: LoginSseFrame) => void,
+    onFrame: (frame: LoginFrame) => void,
   ): () => void {
     return this.#requireSession(providerId, sessionId).stream.subscribe(onFrame);
   }
@@ -247,12 +241,11 @@ export class LoginSessionManager {
   submitInput(providerId: string, sessionId: string, input: LoginInputRequest): OkResponse {
     const session = this.#requireSession(providerId, sessionId);
     if (session.stream.terminal) {
-      throw new EngineError(409, "login_session_closed", `Login session ${sessionId} has ended`);
+      throw new EngineError("login_session_ended", `Login session ${sessionId} has ended`);
     }
     if (session.pendingPrompt === undefined || session.pendingPrompt.promptId !== input.promptId) {
       throw new EngineError(
-        409,
-        "prompt_not_pending",
+        "login_session_ended",
         `No pending login prompt matches ${input.promptId}`,
       );
     }
@@ -276,7 +269,7 @@ export class LoginSessionManager {
     return this.#registry.require(
       sessionId,
       (session) => session.providerId === providerId,
-      () => new EngineError(404, "login_session_not_found", `Unknown login session ${sessionId}`),
+      () => new EngineError("login_session_ended", `Unknown login session ${sessionId}`),
     );
   }
 }

@@ -578,7 +578,9 @@ test("Linked questions update the timeline and project feed without starting or 
     }
     assert.equal(expectedSeq, after.seq);
     assert.ok(changes.some((change) => change.timelines.includes(ticket.id)));
-    assert.ok(changes.every((change) => change.tickets.length === 0));
+    const [shown] = before.tickets;
+    for (const row of changes.flatMap((change) => change.tickets))
+      assert.deepEqual({ ...row, updatedAt: shown?.updatedAt }, shown);
     const folded = changes.reduce(applyProjectChange, before);
     assert.deepEqual(folded, after);
     const ticketEvents = (await project.tickets.events(ticket.id)).events.slice(beforeEventCount);
@@ -713,7 +715,7 @@ test("the Owner handle only stops, deletes and reads Tickets; Router work owns t
       status: "done",
       expectedRevision: (await project.tickets.get(finished.id)).revision,
     } as UpdateTicketRequest),
-    { code: "invalid_message" },
+    { code: "invalid_request" },
   );
   assert.equal((await project.tickets.get(finished.id)).status, "review");
 

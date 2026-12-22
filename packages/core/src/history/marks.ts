@@ -16,7 +16,7 @@ export const MarkEntry = defineEntry<MarkRequest & { author: Actor }>("eevee.his
 export function messageId(uri: string) {
   const ref = parseEeveeRef(uri);
   if (ref?.kind !== "message")
-    throw new ProjectError("invalid_message", "Use a message URI such as eevee:m-42.");
+    throw new ProjectError("invalid_request", "Use a message URI such as eevee:m-42.");
   return ref.entryId;
 }
 
@@ -33,7 +33,7 @@ export async function setMark(
     "MarkRequest",
   );
   if (remove && (text !== undefined || references !== undefined))
-    throw new ProjectError("invalid_message", "Remove a mark without text or references.");
+    throw new ProjectError("invalid_request", "Remove a mark without text or references.");
   const related = [...new Set(references)].filter((id) => id !== entryId);
   const data = remove
     ? { entryId, author, remove: true }

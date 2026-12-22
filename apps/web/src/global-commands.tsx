@@ -1,4 +1,4 @@
-import type { ProjectId, WorkspaceFile } from "@eevee/protocol";
+import type { ProjectId, TicketSummary, WorkspaceFile } from "@eevee/protocol";
 import { File, FileText, Search } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -10,14 +10,21 @@ import {
   useState,
 } from "react";
 import { api, useQuery } from "./api.ts";
-import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
-import { useEscapeLayer } from "./escape-stack.ts";
+import {
+  filterCommands,
+  filterQuickOpen,
+  type QuickOpenCandidate,
+  withFoundTickets,
+} from "./command-palette.ts";
+import { problemText } from "./error-messages.ts";
+import { useOverlay } from "./escape-stack.ts";
 import { type Command, shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { previewKind } from "./preview.ts";
+import { useTicketSearch } from "./ticket-search.ts";
 import { ToastHost } from "./toast.tsx";
-import { Dialog } from "./ui.tsx";
+import { Dialog, useModal } from "./ui.tsx";
 
 export {
   type Command,
@@ -25,23 +32,29 @@ export {
   settingsCommands,
 } from "./global-commands-core.ts";
 
-export function CommandPalette({ items, close }: { items: readonly Command[]; close: () => void }) {
+export function CommandPalette({
+  items,
+  tickets,
+  close,
+}: {
+  items: readonly Command[];
+  tickets?: { projectId: ProjectId; command: (ticket: TicketSummary) => Command };
+  close: () => void;
+}) {
   const { t } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const activeRow = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const [query, setQuery] = useState("");
-  const [index, setIndex] = useState(0);
-  const filtered = filterCommands(items, query);
-  const selected = Math.min(index, filtered.length - 1);
+  const [selectedId, setSelectedId] = useState<string>();
+  const search = useTicketSearch(tickets?.projectId, query);
+  const found = tickets ? search.tickets.map(tickets.command) : [];
+  const filtered = withFoundTickets(filterCommands(items, query), found, query);
+  const chosen = filtered.findIndex(({ id }) => id === selectedId);
+  const selected = chosen < 0 ? Math.min(0, filtered.length - 1) : chosen;
   const scrollSelected = useRef(false);
-  useEscapeLayer(true, close);
-
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
+  useOverlay(true, close);
+  useModal(dialog);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll only when keyboard selection changes.
   useEffect(() => {
     if (!scrollSelected.current) return;
@@ -63,9 +76,8 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
     } else if (filtered.length > 1 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       scrollSelected.current = true;
-      setIndex(
-        (selected + (event.key === "ArrowDown" ? 1 : -1) + filtered.length) % filtered.length,
-      );
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setSelectedId(filtered[(selected + step + filtered.length) % filtered.length]?.id);
     }
   }
 
@@ -91,13 +103,17 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setIndex(0);
+            setSelectedId(undefined);
           }}
         />
         <kbd>Esc</kbd>
       </div>
       <div className="palette-results" role="listbox" id={listId} aria-label={t("Command palette")}>
-        {!filtered.length && <p className="empty">{t("No matching commands.")}</p>}
+        {!filtered.length && !search.error && (
+          <p className="empty" data-pending={search.pending || undefined}>
+            {t(search.pending ? "Searching…" : "No matching commands.")}
+          </p>
+        )}
         {filtered.map((item, row) => (
           <div key={item.id} role="presentation">
             {filtered[row - 1]?.group !== item.group && <h3>{item.group}</h3>}
@@ -109,7 +125,7 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
               tabIndex={-1}
               id={`${listId}-${row}`}
               aria-selected={row === selected}
-              onMouseMove={() => setIndex(row)}
+              onMouseMove={() => setSelectedId(item.id)}
               onClick={() => choose(item)}
             >
               {item.icon}
@@ -119,6 +135,16 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
             </button>
           </div>
         ))}
+        {search.more && (
+          <p className="palette-note">
+            {t("More tickets match. Add a word to narrow the search.")}
+          </p>
+        )}
+        {search.error && (
+          <p className="palette-note" role="alert">
+            {t("Couldn’t search older tickets.")} {problemText(search.error, t)}
+          </p>
+        )}
       </div>
       <ToastHost inDialog />
     </dialog>
@@ -146,13 +172,8 @@ export function QuickOpen({
   const [settledQuery, setSettledQuery] = useState("");
   const [index, setIndex] = useState(0);
   const scrollSelected = useRef(false);
-  useEscapeLayer(true, close);
-
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
+  useOverlay(true, close);
+  useModal(dialog);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -253,7 +274,7 @@ export function QuickOpen({
         <kbd>Esc</kbd>
       </div>
       <div className="palette-results" role="listbox" id={listId} aria-label={t("Quick open")}>
-        {error && <p className="empty">{error}</p>}
+        {error && <p className="empty">{problemText(error, t)}</p>}
         {!error && !items.length && (
           <p className="empty">{loading ? t("Loading…") : t("No matching files.")}</p>
         )}

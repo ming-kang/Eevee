@@ -33,7 +33,7 @@ export type { ScopedMcpHandle } from "./engine-mcp.ts";
 export type { ListEntriesParams } from "./engine-projects.ts";
 export type { ProjectActivityEvent, ProjectFrame } from "./event-hub.ts";
 export type { OpenProjectStorage } from "./project-pool.ts";
-export type { LoginSseFrame } from "./provider-login.ts";
+export type { LoginFrame } from "./provider-login.ts";
 
 function summarizeDiagnosticCounts(state: ProjectState): {
   readonly runningTickets: number;

@@ -172,18 +172,18 @@ test("subscribeTaskStream reports onEnd('failed', message) when terminal drain t
   manager.killAll();
 });
 
-test("handleTaskStream forwards end reason='failed' and message over SSE", async () => {
+test("the task stream forwards end reason='failed' and message to the client", async () => {
   const manager = new TaskManager();
   const convId = 2 as ConversationId;
   const runningTask: BackgroundTaskRecord = {
     id: TASK_ID,
-    command: "echo sse",
+    command: "echo live",
     status: "running",
     startedAt: 1,
   };
   const running: RunningCommand = {
     shell: "bash",
-    command: "echo sse",
+    command: "echo live",
     rewrittenNul: false,
     settled: false,
     ready: Promise.resolve(),

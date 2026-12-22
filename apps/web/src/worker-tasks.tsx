@@ -3,6 +3,7 @@ import type { TaskOwner, TaskStreamEvent } from "@eevee/protocol/client";
 import { ArrowUpRight, ChevronRight, Copy, Square, Terminal } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, useAction, useStream } from "./api.ts";
+import type { Problem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TaskList } from "./task-list.ts";
 import { showToast } from "./toast.tsx";
@@ -12,6 +13,7 @@ import {
   appendTaskOutput,
   isActiveTask,
   isFailedTask,
+  isOutputFinished,
   lastOutputLine,
   orderTasks,
   TASK_LAST_LINE_BYTES,
@@ -37,7 +39,7 @@ function TaskTail({
   const { t } = useI18n();
   const [output, setOutput] = useState("");
   const [ready, setReady] = useState(false);
-  const [endError, setEndError] = useState("");
+  const [endError, setEndError] = useState<Problem>();
   const viewport = useRef<HTMLPreElement>(null);
   const pinned = useRef(true);
   const connect = useCallback(
@@ -64,8 +66,12 @@ function TaskTail({
           setOutput((previous) => appendTaskOutput(previous, event.text));
           break;
         case "end":
-          if (event.reason === "failed") setEndError(event.message ?? "");
-          return true;
+          if (event.reason === "failed")
+            setEndError({
+              text: "The output of this task stopped before it finished.",
+              ...(event.message && { detail: event.message }),
+            });
+          return isOutputFinished(event);
       }
       return undefined;
     },
@@ -131,7 +137,7 @@ function TaskLastLine({
           setOutput((previous) => (previous + event.text).slice(-TASK_LAST_LINE_BYTES));
           break;
         case "end":
-          return true;
+          return isOutputFinished(event);
       }
       return undefined;
     },

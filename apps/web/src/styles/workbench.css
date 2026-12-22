@@ -24,6 +24,7 @@
     @apply w-full min-w-0 rounded-lg border border-line-strong px-3 py-2 text-sm font-normal text-ink transition-shadow;
     background: var(--ev-control-bg);
   }
+  input::-webkit-search-cancel-button { display: none; }
   select { appearance: auto; }
   input::placeholder, textarea::placeholder { @apply text-caption; }
   input:not([type="file"], [type="checkbox"], [type="radio"]):focus-visible, select:focus-visible, textarea:focus-visible {
@@ -179,9 +180,13 @@
   .status:is([data-status="timed_out"], [data-status="interrupted"]) { color: var(--ev-danger); }
   .badge { @apply ml-auto text-xs font-normal text-subtle tabular-nums; }
   .attention-dot { @apply size-1.5 shrink-0 rounded-full; background: var(--ev-warning); }
+  .attention-dot[data-tone="stuck"] { background: var(--ev-danger); }
   .row > .attention-dot { @apply -ml-0.5 self-start mt-1.5; }
   .empty { @apply px-2 py-6 text-center text-sm text-subtle; }
   .error { @apply mx-2 my-1 rounded-xl px-3 py-2 text-sm break-words; background: var(--ev-danger-soft); color: var(--ev-danger); }
+  .problem-details { @apply mt-1 text-xs text-muted; }
+  .problem-details > summary { @apply w-fit cursor-pointer can-hover-or-open:text-ink; }
+  .problem-details > pre { @apply mt-1 max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere; }
 
   .workbench {
     @apply relative grid h-[calc(100dvh-env(safe-area-inset-bottom))] min-h-0 overflow-clip bg-canvas;
@@ -208,17 +213,16 @@
   .project-item:hover { background: var(--ev-hover); }
   .project-item[data-current] { background: var(--ev-selected); }
   .project-item > .row { @apply min-h-9 flex-1 bg-transparent px-2; }
-  .project-item > button:focus-visible { @apply -outline-offset-2; }
+  .project-item > :focus-visible { @apply -outline-offset-2; }
   .project-item > .icon { @apply mr-1 size-7; }
   .project-item .project-avatar { @apply size-6; }
   .project-badges { @apply ml-auto flex shrink-0 items-center gap-2 text-xs font-normal tabular-nums empty:hidden; }
-  .project-running { @apply flex items-center gap-1 text-muted; }
-  .project-running > .ev-dot { @apply text-accent; }
-  .project-pending {
+  .project-running { @apply text-accent; }
+  :is(.project-pending, .project-stuck) {
     @apply inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-md px-1 font-medium;
-    background: var(--ev-warning-soft);
-    color: var(--ev-warning-fg);
   }
+  .project-pending { background: var(--ev-warning-soft); color: var(--ev-warning-fg); }
+  .project-stuck { background: var(--ev-danger-soft); color: var(--ev-danger); }
   .sidebar-footer { @apply flex items-center gap-1 p-2 text-muted; }
   .center { @apply bg-canvas; }
   .inspector { @apply overflow-clip border-l border-line bg-canvas; }

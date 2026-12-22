@@ -1,5 +1,4 @@
 import {
-  type ProjectHistoryCursors,
   type ProjectId,
   type ProjectState,
   type QuestionId,
@@ -7,9 +6,10 @@ import {
   type TicketId,
   type TicketSummary,
 } from "@eevee/protocol";
-import { EeveeApiError } from "@eevee/protocol/client";
+import { isApiError } from "@eevee/protocol/client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { api, errorMessage } from "./api.ts";
+import { api, keepStreaming } from "./api.ts";
+import { type Problem, toProblem } from "./error-messages.ts";
 import {
   EMPTY_PROJECT_HISTORY_STATE,
   foldProjectHistoryFrame,
@@ -26,32 +26,31 @@ type Subscribe = (listener: SignalListener) => () => void;
 export type ProjectHistoryLoader = {
   readonly hasMore: boolean;
   readonly loading: boolean;
-  readonly error: string;
+  readonly error?: Problem;
   readonly loadMore: () => Promise<boolean>;
 };
 
 export type QuestionLoadState = {
   readonly loading: boolean;
-  readonly error: string;
+  readonly error?: Problem;
 };
 
 type ProjectFeed = {
   readonly state: ProjectState | undefined;
-  readonly error: string;
+  readonly error: Problem | undefined;
   readonly removed: boolean;
   readonly subscribe: Subscribe;
   readonly ticketsHistory: ProjectHistoryLoader;
-  readonly questionsHistory: ProjectHistoryLoader;
   readonly ensureTicket: (ticketId: TicketId) => Promise<TicketSummary | undefined>;
   readonly ensureQuestion: (
     questionId: QuestionId,
     opts?: { readonly force?: boolean },
   ) => Promise<void>;
   readonly questionStatus: ReadonlyMap<QuestionId, QuestionLoadState>;
-  readonly isTicketDeleted: (ticketId: TicketId) => boolean;
+  readonly isTicketGone: (ticketId: TicketId) => boolean;
 };
 
-const RECONNECT_MS = 2000;
+const IDLE: QuestionLoadState = { loading: false };
 const EMPTY_QUESTION_STATUS: ReadonlyMap<QuestionId, QuestionLoadState> = new Map();
 
 const ProjectSignals = createContext<Subscribe>(() => () => {});
@@ -64,11 +63,10 @@ export function useProjectSignal(listener: SignalListener) {
   useEffect(() => subscribe((signal) => latest.current(signal)), [subscribe]);
 }
 
-type Section = keyof ProjectHistoryCursors;
 function projectReads() {
   return {
     controller: new AbortController(),
-    loading: new Set<Section>(),
+    loadingHistory: false,
     tickets: new Map<TicketId, Promise<TicketSummary | undefined>>(),
     missing: new Set<TicketId>(),
     questions: new Map<QuestionId, string>(),
@@ -77,11 +75,9 @@ function projectReads() {
 
 export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): ProjectFeed {
   const [state, setState] = useState<ProjectState>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Problem>();
   const [removed, setRemoved] = useState(false);
-  const [historyStatus, setHistoryStatus] = useState<Partial<Record<Section, QuestionLoadState>>>(
-    {},
-  );
+  const [historyStatus, setHistoryStatus] = useState(IDLE);
   const [questionStatus, setQuestionStatus] =
     useState<ReadonlyMap<QuestionId, QuestionLoadState>>(EMPTY_QUESTION_STATUS);
 
@@ -105,19 +101,16 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
   const resetAsyncCaches = useCallback(() => {
     reads.current?.controller.abort();
     reads.current = projectReads();
-    setHistoryStatus({});
+    setHistoryStatus(IDLE);
     setQuestionStatus(EMPTY_QUESTION_STATUS);
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    let retry: ReturnType<typeof setTimeout> | undefined;
     modelRef.current = EMPTY_PROJECT_HISTORY_STATE;
     resetAsyncCaches();
     setState(undefined);
     setRemoved(false);
-    setError("");
+    setError(undefined);
 
     const emit = (next: ProjectFeedSignal) => {
       for (const listener of [...listeners.current]) {
@@ -129,31 +122,22 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
       }
     };
 
-    window.addEventListener(
-      "online",
-      () => {
-        if (modelRef.current.state) emit({ type: "snapshot", state: modelRef.current.state });
-      },
-      { signal },
-    );
+    const leave = () => {
+      setRemoved(true);
+      removedCallback.current();
+      return "done" as const;
+    };
 
-    async function run() {
-      let restart = false;
+    const stop = keepStreaming(async ({ signal, alive }) => {
       let sawSnapshot = false;
+      const restart = () => (sawSnapshot ? "restart" : "dropped");
       try {
         for await (const frame of api.streamProjectEvents(projectId, { signal })) {
-          if (signal.aborted) return;
-          setError("");
-          if (frame.type === "removed") {
-            setRemoved(true);
-            removedCallback.current();
-            return;
-          }
-          if (frame.type === "reset") {
-            restart = true;
-            break;
-          }
-          if (frame.type === "end") break;
+          if (signal.aborted) return "done";
+          alive();
+          if (frame.type === "removed") return leave();
+          if (frame.type === "reset") return restart();
+          if (frame.type === "end") return "dropped";
           if (frame.type === "snapshot") {
             if (frame.state.projectId !== projectId)
               throw new Error("Project snapshot identity mismatch");
@@ -161,57 +145,47 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
             resetAsyncCaches();
           }
           const step = foldProjectHistoryFrame(modelRef.current, frame);
-          if (step.gap) {
-            restart = true;
-            break;
-          }
+          if (step.gap) return restart();
           if (step.current !== modelRef.current) update(step.current);
           if (step.signal !== undefined) emit(step.signal);
         }
-        if (!signal.aborted && !restart) setError("Disconnected. Reconnecting…");
+        return "dropped";
       } catch (cause) {
-        if (!signal.aborted) setError(errorMessage(cause));
+        if (!signal.aborted && isApiError(cause, "project_not_found")) return leave();
+        throw cause;
       }
-      if (!signal.aborted) retry = setTimeout(run, restart && sawSnapshot ? 0 : RECONNECT_MS);
-    }
+    }, setError);
 
-    void run();
     return () => {
-      controller.abort();
+      stop();
       reads.current?.controller.abort();
-      clearTimeout(retry);
     };
   }, [projectId, resetAsyncCaches, update]);
 
-  const historyLoader = (key: Section): ProjectHistoryLoader => {
-    const cursor = state?.history?.[key];
-    return {
-      hasMore: cursor !== undefined,
-      loading: historyStatus[key]?.loading ?? false,
-      error: historyStatus[key]?.error ?? "",
-      async loadMore() {
-        const session = reads.current;
-        if (!session || cursor === undefined || session.loading.has(key)) return false;
-        const { signal } = session.controller;
-        const requested: ProjectHistoryCursors = { [key]: cursor };
-        session.loading.add(key);
-        setHistoryStatus((prev) => ({ ...prev, [key]: { loading: true, error: "" } }));
-        let failure = "";
-        try {
-          const page = await api.getProjectHistory(projectId, requested, signal);
-          if (signal.aborted) return false;
-          update(mergeProjectHistoryPage(modelRef.current, requested, page));
-          return true;
-        } catch (error) {
-          failure = errorMessage(error);
-          return false;
-        } finally {
-          session.loading.delete(key);
-          if (!signal.aborted)
-            setHistoryStatus((prev) => ({ ...prev, [key]: { loading: false, error: failure } }));
-        }
-      },
-    };
+  const cursor = state?.history;
+  const ticketsHistory: ProjectHistoryLoader = {
+    hasMore: cursor !== undefined,
+    ...historyStatus,
+    async loadMore() {
+      const session = reads.current;
+      if (!session || !cursor || session.loadingHistory) return false;
+      const { signal } = session.controller;
+      session.loadingHistory = true;
+      setHistoryStatus({ loading: true });
+      let failure: Problem | undefined;
+      try {
+        const page = await api.getProjectHistory(projectId, cursor, signal);
+        if (signal.aborted) return false;
+        update(mergeProjectHistoryPage(modelRef.current, cursor, page));
+        return true;
+      } catch (error) {
+        failure = toProblem(error);
+        return false;
+      } finally {
+        session.loadingHistory = false;
+        if (!signal.aborted) setHistoryStatus({ loading: false, error: failure });
+      }
+    },
   };
 
   const ensureTicket = useCallback(
@@ -234,7 +208,7 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
           return next.state?.tickets.find((item) => item.id === id);
         })
         .catch((cause) => {
-          if (cause instanceof EeveeApiError && cause.status === 404) session.missing.add(id);
+          if (isApiError(cause, "ticket_not_found")) session.missing.add(id);
           return undefined;
         })
         .finally(() => session.tickets.delete(id));
@@ -255,14 +229,14 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
       if (!opts?.force && session.questions.get(id) === version) return;
       session.questions.set(id, version);
       const { signal } = session.controller;
-      setQuestionStatus((prev) => new Map(prev).set(id, { loading: true, error: "" }));
-      let failure = "";
+      setQuestionStatus((prev) => new Map(prev).set(id, { loading: true }));
+      let failure: Problem | undefined;
       try {
         const { item } = await api.getQuestion(projectId, id, signal);
         if (!signal.aborted && session.questions.get(id) === version)
           update(mergeFetchedQuestion(modelRef.current, item));
       } catch (error) {
-        failure = errorMessage(error);
+        failure = toProblem(error);
       } finally {
         if (!signal.aborted && session.questions.get(id) === version) {
           setQuestionStatus((prev) => {
@@ -277,8 +251,10 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
     [projectId, update],
   );
 
-  const isTicketDeleted = useCallback(
-    (ticketId: TicketId) => modelRef.current.deletedTicketIds.has(ticketId),
+  const isTicketGone = useCallback(
+    (ticketId: TicketId) =>
+      modelRef.current.deletedTicketIds.has(ticketId) ||
+      reads.current?.missing.has(ticketId) === true,
     [],
   );
 
@@ -287,12 +263,11 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
     error,
     removed,
     subscribe,
-    ticketsHistory: historyLoader("tickets"),
-    questionsHistory: historyLoader("questions"),
+    ticketsHistory,
     ensureTicket,
     ensureQuestion,
     questionStatus,
-    isTicketDeleted,
+    isTicketGone,
   };
 }
 

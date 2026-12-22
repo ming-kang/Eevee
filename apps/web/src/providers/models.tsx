@@ -8,7 +8,10 @@ import type {
 import { FlaskConical, Pencil, Plus, ScanSearch, Search } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, invalidateModelCatalog, useAction, useQuery } from "../api.ts";
+import type { Problem } from "../error-messages.ts";
 import { useI18n } from "../i18n.tsx";
+import { SEARCH_THRESHOLD } from "../provider-form.ts";
+import { failureLabels } from "../run-feedback.ts";
 import { showToast } from "../toast.tsx";
 import { Dialog, Empty, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
@@ -105,6 +108,12 @@ function ProbeModels({
   );
 }
 
+function smokeTestProblem({ ok, error }: SmokeTestModelResponse): Problem | undefined {
+  if (ok) return undefined;
+  const [text] = failureLabels(undefined, error);
+  return { text, ...(error && { detail: error }) };
+}
+
 function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
   const { t, locale } = useI18n();
   const [result, setResult] = useState<SmokeTestModelResponse>();
@@ -166,7 +175,7 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
         </button>
       </div>
       <div className="col-span-full empty:hidden">
-        <ErrorLine message={action.error || result?.error} />
+        <ErrorLine message={action.error || (result && smokeTestProblem(result))} />
       </div>
     </li>
   );
@@ -204,17 +213,19 @@ export function ProviderModels({
           </button>
         </div>
       </div>
-      <div className="settings-search">
-        <Search />
-        <input
-          type="search"
-          name="providerModelSearch"
-          aria-label={t("Search models…")}
-          placeholder={t("Search models…")}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      </div>
+      {provider.models.length > SEARCH_THRESHOLD && (
+        <div className="settings-search">
+          <Search />
+          <input
+            type="search"
+            name="providerModelSearch"
+            aria-label={t("Search models…")}
+            placeholder={t("Search models…")}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+      )}
       {matches.length ? (
         <ul className="provider-model-list scroll">
           {matches.map((model) => (

@@ -1,8 +1,8 @@
 import {
-  formatEeveeRef,
   type ProjectId,
   type QuestionId,
   type RouterQuestion,
+  stuckWorkers,
   type Ticket,
   type TicketSummary,
   type TicketWorker,
@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ticketAddress, webLink } from "./address.ts";
 import { api, useAction, useQuery } from "./api.ts";
 import {
   type BoardSelection,
@@ -54,8 +55,7 @@ import {
 } from "./ticket-acceptance.tsx";
 import { TicketFold } from "./ticket-fold.tsx";
 import { TicketMentions } from "./ticket-mentions.tsx";
-import { ReportActions, TicketResultDetails, useTicketResultIndex } from "./ticket-results.tsx";
-import { reportReason } from "./ticket-results-core.ts";
+import { ReportActions, TicketResultDetails } from "./ticket-results.tsx";
 import { TicketStopDialog, TicketTasks } from "./ticket-tasks.tsx";
 import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
@@ -65,7 +65,6 @@ import { ConfirmDialog, CopyButton, ErrorLine } from "./ui.tsx";
 import { TicketSession } from "./worker-site.tsx";
 import {
   canContinueTicket,
-  ticketAttentionWorkers,
   ticketProgressRows,
   ticketStopRequest,
   workerDisplayName,
@@ -88,6 +87,7 @@ type BoardDetailProps = {
   inactive: boolean;
   start?: ReactNode;
   close: () => void;
+  forget: () => void;
   togglePlacement: () => void;
 };
 
@@ -185,11 +185,11 @@ function useTicketDetail(projectId: ProjectId, summary: TicketSummary) {
 function TicketControls({
   ticket,
   projectId,
-  close,
+  deleted,
 }: {
   ticket: Ticket;
   projectId: ProjectId;
-  close: () => void;
+  deleted: () => void;
 }) {
   const { t } = useI18n();
   const action = useAction();
@@ -242,7 +242,7 @@ function TicketControls({
                 expectedRevision: ticket.revision,
               });
               showToast("Ticket deleted");
-              close();
+              deleted();
             });
           }}
         />
@@ -289,7 +289,6 @@ function TicketTabs({
 }
 
 function TicketAttention({
-  projectId,
   ticket,
   workers,
   open,
@@ -297,7 +296,6 @@ function TicketAttention({
   openSettings,
   resume,
 }: {
-  projectId: ProjectId;
   ticket: Ticket;
   workers: TicketWorker[];
   open: (panel: TicketPanel) => void;
@@ -306,11 +304,6 @@ function TicketAttention({
   resume: ReactNode;
 }) {
   const { t } = useI18n();
-  const { results } = useTicketResultIndex(
-    projectId,
-    ticket.id,
-    workers.some(({ failure }) => !failure),
-  );
   return (
     <section className="ticket-attention" data-status={ticket.status}>
       <h3>{t("Needs attention")}</h3>
@@ -335,7 +328,7 @@ function TicketAttention({
             <span className="ticket-attention-reason">
               {failure
                 ? failureSummary(failure, t)
-                : (reportReason(results, worker.id) ?? t(workerStatusLabel(worker)))}
+                : (worker.reportSummary ?? t(workerStatusLabel(worker)))}
             </span>
             {hint && <span className="ticket-progress-text">{t(hint)}</span>}
           </button>
@@ -376,7 +369,7 @@ function TicketOverview({
 }) {
   const { t } = useI18n();
   const workers = ticketProgressRows(ticket, progress);
-  const attention = ticketAttentionWorkers(ticket);
+  const attention = stuckWorkers(ticket);
   const tasks = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!selection.services) return;
@@ -399,7 +392,6 @@ function TicketOverview({
     <>
       {attention.length ? (
         <TicketAttention
-          projectId={projectId}
           ticket={ticket}
           workers={attention}
           open={open}
@@ -488,6 +480,7 @@ export function BoardDetail(props: BoardDetailProps) {
     inactive,
     start,
     close,
+    forget,
     togglePlacement,
   } = props;
   const { t } = useI18n();
@@ -648,16 +641,12 @@ export function BoardDetail(props: BoardDetailProps) {
               label="Copy link"
               successToast="Link copied"
               getText={() =>
-                formatEeveeRef(
-                  resultFocus
-                    ? { kind: "worker", projectId, ...resultFocus }
-                    : { kind: "ticket", projectId, ticketId: ticket.id, ...delivery },
-                )
+                webLink(ticketAddress(projectId, { id: ticket.id, delivery, resultFocus }))
               }
             />
           )}
           {ticket && tabbed && (
-            <TicketControls ticket={ticket} projectId={projectId} close={close} />
+            <TicketControls ticket={ticket} projectId={projectId} deleted={forget} />
           )}
           {placement}
         </header>

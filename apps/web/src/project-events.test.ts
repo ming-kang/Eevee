@@ -53,6 +53,7 @@ import {
   appendTaskOutput,
   isActiveTask,
   isFailedTask,
+  isOutputFinished,
   lastOutputLine,
   orderTasks,
   replaceTaskList,
@@ -69,7 +70,6 @@ const baseTicket: TicketSummary = {
   title: "Fix login",
   todos: [],
   status: "running",
-  lastDispatch: { dispatchNo: 1, workerId: WorkerId.from(11) },
   activeTasks: 0,
   failedTasks: 0,
   createdAt: 1,
@@ -85,7 +85,8 @@ const base: ProjectState = {
     totalTickets: 1,
     pendingQuestions: 0,
     totalQuestions: 0,
-    failedTickets: 0,
+    stuckTickets: 0,
+    openTickets: 1,
   },
   tickets: [baseTicket],
   questions: [],
@@ -125,7 +126,7 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
     ...baseTicket,
     specVersion: 2,
     title: "New login",
-    lastDispatch: { dispatchNo: 2, workerId: WorkerId.from(22) },
+    stuck: { workerId: WorkerId.from(22), title: "Login", reason: "No access" },
     activeTasks: 1,
     revision: 2,
     updatedAt: 5000,
@@ -140,7 +141,7 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
   assert.equal(step.state?.seq, 7);
   assert.equal(step.state?.tickets[0]?.specVersion, 2);
   assert.equal(step.state?.tickets[0]?.title, "New login");
-  assert.equal(step.state?.tickets[0]?.lastDispatch?.dispatchNo, 2);
+  assert.equal(step.state?.tickets[0]?.stuck?.reason, "No access");
   assert.equal(step.state?.router.activity, "running");
   assert.deepEqual(step.signal, { type: "change", change });
 
@@ -684,6 +685,13 @@ test("timeline task and run targets retain their actual Worker identity", () => 
   assert.equal(timelineItemTarget({ kind: "event", event: withoutWorker }), undefined);
 });
 
+test("task output resumes after the Engine shuts down but stops when the task ends", () => {
+  assert.equal(isOutputFinished({ reason: "closed" }), false);
+  assert.equal(isOutputFinished({ reason: "completed" }), true);
+  assert.equal(isOutputFinished({ reason: "terminal" }), true);
+  assert.equal(isOutputFinished({ reason: "failed" }), true);
+});
+
 test("running task rows show the last non-empty output line", () => {
   assert.equal(lastOutputLine("line-one\nlast-line\n\n"), "last-line");
   assert.equal(lastOutputLine("building\r 40%\r 80%  "), "80%");
@@ -767,14 +775,14 @@ test("project history merging never overwrites live patches, never resurrects de
   const initialSnapshot: ProjectState = {
     ...base,
     seq: 10,
-    history: { tickets: 200, questions: 300 },
+    history: { tickets: 200 },
   };
   let model = foldProjectHistoryFrame(EMPTY_PROJECT_HISTORY_STATE, {
     type: "snapshot",
     seq: 10,
     state: initialSnapshot,
   }).current;
-  assert.deepEqual(model.state?.history, { tickets: 200, questions: 300 });
+  assert.deepEqual(model.state?.history, { tickets: 200 });
 
   model = foldProjectHistoryFrame(model, {
     type: "change",
@@ -790,7 +798,6 @@ test("project history merging never overwrites live patches, never resurrects de
       deletedTicket,
       oldTicket,
     ],
-    questions: [],
     history: { tickets: 150 },
   };
   model = mergeProjectHistoryPage(model, { tickets: 200 }, ticketPage);
@@ -801,7 +808,7 @@ test("project history merging never overwrites live patches, never resurrects de
       [OTHER_TICKET, "Old ticket v1"],
     ],
   );
-  assert.deepEqual(model.state?.history, { tickets: 150, questions: 300 });
+  assert.deepEqual(model.state?.history, { tickets: 150 });
 
   model = foldProjectHistoryFrame(model, {
     type: "change",
@@ -814,14 +821,9 @@ test("project history merging never overwrites live patches, never resurrects de
     "Old ticket reopened",
   );
 
-  const stalledPage: ProjectHistoryPage = {
-    tickets: [],
-    questions: [],
-    history: { tickets: 150 },
-  };
-  model = mergeProjectHistoryPage(model, { tickets: 150 }, stalledPage);
-  assert.equal(model.state?.history?.tickets, undefined);
-  assert.equal(model.state?.history?.questions, 300);
+  assert.equal(mergeProjectHistoryPage(model, { tickets: 200 }, ticketPage), model);
+  model = mergeProjectHistoryPage(model, { tickets: 150 }, { tickets: [] });
+  assert.equal(model.state?.history, undefined);
 
   assert.equal(mergeFetchedTicket(model, deletedTicket), model);
 

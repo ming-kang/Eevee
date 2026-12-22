@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TicketId } from "@eevee/protocol";
+import { EeveeConnectionError } from "@eevee/protocol/client";
 import {
   readSendShortcut,
   resolveEnterAction,
@@ -102,10 +103,10 @@ test("retry sends exactly the same message and timing, then resumes the previous
   const attempts: ReturnType<typeof draftMessage>[] = [];
   await store.send(async (draft) => {
     attempts.push(draftMessage(draft));
-    throw new Error("Lost response");
+    throw new EeveeConnectionError();
   }, "followUp");
   const failed = store.snapshot();
-  assert.equal(failed.error, "Lost response");
+  assert.equal(failed.error?.offline, true);
   assert.ok(failed.draft.requestId);
   assert.equal(failed.draft.mode, "followUp");
   assert.deepEqual(failed.draft.attachments, [photo, paste]);
@@ -114,7 +115,7 @@ test("retry sends exactly the same message and timing, then resumes the previous
   });
   assert.deepEqual(attempts, [draftMessage(failed.draft), draftMessage(failed.draft)]);
   assert.deepEqual(store.snapshot().draft, paused);
-  assert.equal(store.snapshot().error, "");
+  assert.equal(store.snapshot().error, undefined);
 });
 
 test("a failed submission no longer offers a retry after editing the draft", async (t) => {
@@ -122,11 +123,11 @@ test("a failed submission no longer offers a retry after editing the draft", asy
   const store = getDraftStore(routerDraftKey(projectA));
   store.change((draft) => ({ ...draft, text: "First" }));
   await store.send(async () => {
-    throw new Error("Offline");
+    throw new EeveeConnectionError();
   });
-  assert.equal(store.snapshot().error, "Offline");
+  assert.equal(store.snapshot().error?.offline, true);
   store.change((draft) => ({ ...draft, text: "Second" }));
-  assert.equal(store.snapshot().error, "");
+  assert.equal(store.snapshot().error, undefined);
   assert.equal(store.snapshot().draft.requestId, undefined);
 });
 

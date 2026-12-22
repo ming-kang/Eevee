@@ -82,7 +82,7 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
       }
       if (doc === TicketIndexDoc) {
         reads.push("ticket-index");
-        return { ids: tickets.map((item) => item.id) };
+        return { openIds: tickets.map((item) => item.id), closedIds: [] };
       }
       if (doc === TicketDoc) {
         const ticketId = TicketId.parse(arg1);
@@ -161,7 +161,7 @@ test("Router opening limits old Workers without hiding active work or reading cl
   const reader = {
     async snapshot(doc: unknown, id: string) {
       if (doc === TicketIndexDoc) {
-        return { ids: [current.id, b], openIds: [current.id], failedCount: 0 };
+        return { openIds: [current.id], closedIds: [b], stuckCount: 0 };
       }
       if (doc === TicketDoc) {
         ticketReads.push(id);

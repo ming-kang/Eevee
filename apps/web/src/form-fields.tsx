@@ -1,12 +1,17 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useAction } from "./api.ts";
-import { FieldErrors, type FieldIssues } from "./form-errors.ts";
+import { type Problem, problemDetail, problemText } from "./error-messages.ts";
+import { type FieldIssues, type FieldsByCode, fieldIssues } from "./form-errors.ts";
+import { useI18n } from "./i18n.tsx";
+import { ProblemDetails } from "./problem-details.tsx";
 
-export function FieldError({ id, message }: { id?: string; message?: string }) {
+export function FieldError({ id, message }: { id?: string; message?: string | Problem }) {
+  const { t } = useI18n();
   return message ? (
-    <p id={id} className="field-error" role="alert">
-      {message}
-    </p>
+    <div id={id} className="field-error" role="alert">
+      {problemText(message, t)}
+      <ProblemDetails detail={problemDetail(message)} />
+    </div>
   ) : null;
 }
 
@@ -24,7 +29,8 @@ function focusFirstInvalid(form: HTMLElement | null) {
   field.focus();
 }
 
-export function useFormAction() {
+export function useFormAction(fieldsByCode: FieldsByCode = {}) {
+  const { t } = useI18n();
   const action = useAction();
   const id = useId();
   const ref = useRef<HTMLFormElement>(null);
@@ -60,13 +66,18 @@ export function useFormAction() {
         try {
           await task();
         } catch (error) {
-          if (!(error instanceof FieldErrors)) throw error;
+          const fields = fieldIssues(error, fieldsByCode);
+          if (!fields) throw error;
           invalid.current = true;
-          setIssues(error.fields);
+          setIssues(fields);
         } finally {
           submitter.current = active;
         }
       });
+    },
+    issueText(field: string) {
+      const issue = issues[field];
+      return issue && problemText(issue, t);
     },
     errorId: (field: string) => `${id}-${field}`,
     field(field: string, message = issues[field]) {

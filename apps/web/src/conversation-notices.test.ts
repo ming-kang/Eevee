@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { contextMeterState } from "./context-meter.ts";
 import { type Translate, translate } from "./i18n-core.ts";
-import { classifyFailure, failureSummary, formatRunError, retryCountdown } from "./run-feedback.ts";
+import {
+  classifyFailure,
+  failureDetail,
+  failureSummary,
+  formatRunError,
+  retryCountdown,
+} from "./run-feedback.ts";
 import { estimateTokens, settledTps, TpsTracker } from "./tps.ts";
 import type { ToolStep, TranscriptItem, WorkedStep } from "./transcript.ts";
 import { turnPreviews } from "./turn-rail-core.ts";
@@ -98,7 +104,21 @@ test("failures read as plain language, keep provider detail, and leave written r
     "身份验证失败 · 401 invalid api key",
   );
   assert.equal(failureSummary({ reason: "restart_limit" }, zh), "运行已中断");
-  assert.equal(failureSummary({ reason: "empty_reply" }, zh), "模型返回了空回复。");
+  for (const [reason, detail, text] of [
+    ["empty_reply", "The Worker returned no report text.", "模型返回了空回复。"],
+    [
+      "truncated_reply",
+      "The Worker response reached its output limit.",
+      zh("Response truncated (reached output length limit)"),
+    ],
+  ] as const) {
+    assert.equal(failureSummary({ reason, detail }, zh), text);
+    assert.equal(failureDetail({ reason, detail }), undefined);
+  }
+  assert.equal(
+    failureDetail({ reason: "provider_response", detail: "502 upstream" }),
+    "502 upstream",
+  );
   assert.equal(failureSummary({ reason: "Browser crashed" }, zh), "Browser crashed");
 });
 

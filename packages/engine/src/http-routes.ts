@@ -57,13 +57,12 @@ import {
   parseProjectHistoryQuery,
   parseReadTaskQuery,
   parseResolveProjectFileQuery,
-  parseStreamTaskQuery,
+  parseSearchTicketsQuery,
   parseTicketAcceptancesQuery,
   parseTicketEventsQuery,
   parseTicketMentionsQuery,
   parseTicketResultsQuery,
   parseTreeQuery,
-  parseWindowParams,
   prefixedRoutes,
   type Route,
   readBody,
@@ -76,7 +75,6 @@ import {
   sendJson,
   validateQueryKeys,
 } from "./http-io.ts";
-import type { SseStreamHandlers } from "./http-sse.ts";
 import { ENGINE_VERSION } from "./runtime.ts";
 import { getProjectGitStatus, getWorkspaceGitDiff } from "./workspace-git.ts";
 import {
@@ -120,7 +118,6 @@ function createScopedMcpRoutes<
     readonly upsertServerLabel: string;
   },
   getHandle: (projectId?: ProjectId) => ScopedMcpHandle<TState, TPutInput, TUpsertInput>,
-  streams: SseStreamHandlers,
 ): readonly Route[] {
   const mcpRoute = prefixedRoutes(prefix);
   const mcp = (params: PathParamsFor<ScopedMcpPrefix>) =>
@@ -151,13 +148,8 @@ function createScopedMcpRoutes<
     mcpRoute("POST", "/servers/:serverName/auth/login", async ({ req, res, params }) => {
       const input = await readOptionalBody(req, StartLoginRequestSchema, "StartLoginRequest");
       if (input?.type === "api_key")
-        throw new EngineError(400, "auth_unsupported", "MCP sign-in requires OAuth");
+        throw new EngineError("invalid_request", "MCP sign-in requires OAuth");
       sendJson(res, 201, await mcp(params).startLogin(params.serverName));
-    }),
-    mcpRoute("GET", "/servers/:serverName/auth/login/:sessionId/stream", ({ req, res, params }) => {
-      streams.handleLoginStream(req, res, params.serverName, params.sessionId, (onFrame) =>
-        mcp(params).subscribeLogin(params.serverName, params.sessionId, onFrame),
-      );
     }),
     mcpRoute(
       "POST",
@@ -180,21 +172,16 @@ function createScopedMcpRoutes<
   ];
 }
 
-const WORKER_PATH = "/projects/:projectId/tickets/:ticketId/workers/:workerId";
-const TASK_PREFIXES = ["/projects/:projectId/router/tasks", `${WORKER_PATH}/tasks`] as const;
+export const WORKER_PATH = "/projects/:projectId/tickets/:ticketId/workers/:workerId";
+export const TASK_PREFIXES = ["/projects/:projectId/router/tasks", `${WORKER_PATH}/tasks`] as const;
 
-function taskOwner(params: PathParamsFor<(typeof TASK_PREFIXES)[number]>): TaskOwner {
+export function taskOwner(params: PathParamsFor<(typeof TASK_PREFIXES)[number]>): TaskOwner {
   return "ticketId" in params
     ? { kind: "ticket", ticketId: params.ticketId, workerId: params.workerId }
     : { kind: "router" };
 }
 
-type EngineRoutesOptions = {
-  readonly streams: SseStreamHandlers;
-};
-
-export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions): readonly Route[] {
-  const { streams } = options;
+export function createEngineRoutes(engine: Engine): readonly Route[] {
   const { providers, settings, skills, projects } = engine;
 
   const systemRoutes: readonly Route[] = [
@@ -327,9 +314,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const input = await readBody(req, StartLoginRequestSchema, "StartLoginRequest");
       sendJson(res, 201, await providers.startLogin(params.providerId, input));
     }),
-    route("GET", "/providers/:providerId/auth/login/:sessionId/stream", ({ req, res, params }) => {
-      streams.handleLoginStream(req, res, params.providerId, params.sessionId);
-    }),
     route(
       "POST",
       "/providers/:providerId/auth/login/:sessionId/input",
@@ -388,7 +372,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       upsertServerLabel: "UpsertGlobalMcpServerRequest",
     },
     () => engine.mcp(),
-    streams,
   );
 
   const settingsRoutes: readonly Route[] = [
@@ -416,9 +399,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
   ];
 
   const projectRoutes: readonly Route[] = [
-    route("GET", "/projects/summary/stream", async ({ req, res }) => {
-      await streams.handleProjectSummariesStream(req, res);
-    }),
     route("GET", "/projects", ({ res }) => {
       sendJson(res, 200, { projects: projects.list() });
     }),
@@ -442,9 +422,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("GET", "/projects/:projectId/history", async ({ res, url, params }) => {
       const query = parseProjectHistoryQuery(url);
       sendJson(res, 200, await projects.getHistory(params.projectId, query));
-    }),
-    route("GET", "/projects/:projectId/events", async ({ req, res, params }) => {
-      await streams.handleProjectEventsStream(req, res, params.projectId);
     }),
     route("GET", "/projects/:projectId/usage", async ({ res, params }) => {
       sendJson(res, 200, await projects.getUsage(params.projectId));
@@ -503,7 +480,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         const workspaces = projects.get(projectId).workspaces;
         const root = /^\d+$/.test(workspace) ? workspaces[Number(workspace)] : undefined;
         if (root === undefined)
-          throw new EngineError(400, "invalid_workspace", "Unknown workspace index");
+          throw new EngineError("workspace_not_found", "Unknown workspace index");
         const capability = workspaceServeCapability(projectId, workspace, root);
         const authorized = filePath.startsWith(`${capability}/`);
         const fetchSite = req.headers["sec-fetch-site"];
@@ -555,11 +532,9 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         upsertServerLabel: "UpsertMcpServerRequest",
       },
       (projectId) => {
-        if (projectId === undefined)
-          throw new EngineError(400, "invalid_request", "Missing projectId");
+        if (projectId === undefined) throw new EngineError("invalid_request", "Missing projectId");
         return engine.mcp(projectId);
       },
-      streams,
     ),
   ];
 
@@ -611,15 +586,12 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const query = parseEntriesQuery(url);
       sendJson(res, 200, await projects.listRouterEntries(params.projectId, query));
     }),
-    route("GET", "/projects/:projectId/router/stream", async ({ req, res, url, params }) => {
-      const window = parseWindowParams(url, req);
-      await streams.handleRouterStream(req, res, params.projectId, window);
-    }),
   ];
 
   const ticketRoutes: readonly Route[] = [
-    route("GET", "/projects/:projectId/tickets", async ({ res, params }) => {
-      sendJson(res, 200, await projects.listTickets(params.projectId));
+    route("GET", "/projects/:projectId/tickets", async ({ res, url, params }) => {
+      const query = parseSearchTicketsQuery(url);
+      sendJson(res, 200, await projects.searchTickets(params.projectId, query));
     }),
     route("GET", "/projects/:projectId/tickets/:ticketId/events", async ({ res, url, params }) => {
       const query = parseTicketEventsQuery(url);
@@ -706,17 +678,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         await projects.listWorkerEntries(params.projectId, params.ticketId, params.workerId, query),
       );
     }),
-    route("GET", `${WORKER_PATH}/stream`, async ({ req, res, url, params }) => {
-      const window = parseWindowParams(url, req);
-      await streams.handleWorkerStream(
-        req,
-        res,
-        params.projectId,
-        params.ticketId,
-        params.workerId,
-        window,
-      );
-    }),
     ...TASK_PREFIXES.flatMap((prefix) => {
       const taskRoute = prefixedRoutes(prefix);
       return [
@@ -730,17 +691,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
             res,
             200,
             await projects.readTask(params.projectId, taskOwner(params), params.taskId, query),
-          );
-        }),
-        taskRoute("GET", "/:taskId/stream", async ({ req, res, url, params }) => {
-          const query = parseStreamTaskQuery(url);
-          await streams.handleTaskStream(
-            req,
-            res,
-            params.projectId,
-            taskOwner(params),
-            params.taskId,
-            query,
           );
         }),
         taskRoute("POST", "/:taskId/kill", async ({ res, params }) => {

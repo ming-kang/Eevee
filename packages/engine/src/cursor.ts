@@ -17,35 +17,31 @@ export function encodeCursor(cursor: Cursor, scope: string): string {
 
 export function decodeCursor(raw: string, expectedScope: string): Cursor {
   if (raw.length === 0 || !/^[A-Za-z0-9_-]+$/.test(raw)) {
-    throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
+    throw new EngineError("invalid_request", "Invalid pagination cursor");
   }
   try {
     const json = Buffer.from(raw, "base64url").toString("utf8");
     const parsed: unknown = JSON.parse(json);
     if (!isPlainObject(parsed)) {
-      throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
+      throw new EngineError("invalid_request", "Invalid pagination cursor");
     }
     const keys = Object.keys(parsed);
     if (keys.some((key) => key !== "after" && key !== "order" && key !== "scope")) {
-      throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
+      throw new EngineError("invalid_request", "Invalid pagination cursor");
     }
     const { after, order, scope } = parsed;
     if (scope !== expectedScope) {
-      throw new EngineError(
-        400,
-        "invalid_query",
-        "Pagination cursor belongs to another conversation",
-      );
+      throw new EngineError("invalid_request", "Pagination cursor belongs to another conversation");
     }
     if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
-      throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
+      throw new EngineError("invalid_request", "Invalid pagination cursor");
     }
     if (order !== undefined && !isScanOrder(order)) {
-      throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
+      throw new EngineError("invalid_request", "Invalid pagination cursor");
     }
     return order === undefined ? { after } : { after, order };
   } catch (error) {
     if (error instanceof EngineError) throw error;
-    throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
+    throw new EngineError("invalid_request", "Invalid pagination cursor");
   }
 }

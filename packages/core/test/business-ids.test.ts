@@ -23,7 +23,7 @@ import {
 
 function assertInvalidCounter(error: unknown): boolean {
   assert.ok(error instanceof ProjectError);
-  assert.equal(error.code, "invalid_action");
+  assert.equal(error.code, "internal_error");
   return true;
 }
 
@@ -246,7 +246,7 @@ test("rolled-back transactions do not burn candidate serials", async (t) => {
   const { project } = f;
 
   await assert.rejects(routerCreateTicket(project, { title: "Invalid", todos: [{ text: "  " }] }), {
-    code: "invalid_message",
+    code: "invalid_request",
   });
   await assert.rejects(
     project.questions.create({
@@ -270,7 +270,7 @@ test("rolled-back transactions do not burn candidate serials", async (t) => {
       todos: [{ text: "Would be todo-2" }, { text: " " }],
       expectedRevision: ticket.revision,
     }),
-    { code: "invalid_message" },
+    { code: "invalid_request" },
   );
   const valid = await routerUpdateTicket(project, ticket.id, {
     todos: [{ id: TodoId.from(1), text: "First" }, { text: "Actually todo-2" }],
@@ -372,7 +372,7 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
   assert.equal((await project.tickets.acceptances(started.id)).acceptances.length, 1);
 });
 
-test("question history and reverse cursors stay contiguous across withdrawals and restart", async (t) => {
+test("every pending question and the recent closed ones stay loaded across withdrawals and restart", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
   const { project } = f;
@@ -390,26 +390,10 @@ test("question history and reverse cursors stay contiguous across withdrawals an
     state.questions.map((question) => QuestionId.number(question.id)),
     Array.from({ length: 35 }, (_, i) => i + 2),
   );
-  assert.equal(state.history?.questions, 4);
-
-  const older = await project.history({ questions: 4 });
-  assert.deepEqual(
-    older.questions.map((question) => [question.id, question.status]),
-    [
-      ["q-1", "withdrawn"],
-      ["q-2", "pending"],
-      ["q-3", "pending"],
-      ["q-4", "pending"],
-    ],
-  );
-  assert.equal(older.history, undefined);
-
   const reopened = await f.restart();
   const restored = await reopened.snapshot();
   assert.deepEqual(restored.counts, state.counts);
   assert.deepEqual(restored.questions, state.questions);
-  assert.deepEqual(restored.history, state.history);
-  assert.deepEqual(await reopened.history({ questions: 4 }), older);
 });
 
 test("business handles reject malformed raw IDs at the boundary", async (t) => {
@@ -428,7 +412,7 @@ test("business handles reject malformed raw IDs at the boundary", async (t) => {
   await assert.rejects(
     routerUpdateTicket(project, ticket.id, JSON.parse('{"check":[" todo-1 "]}')),
     {
-      code: "invalid_message",
+      code: "invalid_request",
     },
   );
   assert.equal((await project.tickets.get(ticket.id)).todos[0]?.done, false);

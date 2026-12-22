@@ -24,7 +24,8 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
   const [open, pending, tasks] = await Promise.all([
     reader
       .snapshot(TicketIndexDoc, context)
-      .then((index) => readTicketsById(reader, index?.openIds ?? [], context)),
+      .then((index) => readTicketsById(reader, index?.openIds ?? [], context))
+      .then((tickets) => tickets.filter(({ status }) => status !== "draft")),
     readRouterQuestions(reader, context, "pending"),
     runningTasksNote(reader, ROOT_CONVERSATION_ID, context),
   ]);

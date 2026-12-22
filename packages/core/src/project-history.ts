@@ -3,13 +3,13 @@ import type { DocumentReader } from "@earendil-works/pi-durable";
 import {
   clipText,
   type ProjectCounts,
-  type ProjectHistoryCursors,
+  type ProjectHistoryCursor,
   type ProjectHistoryPage,
   type ProjectState,
   QuestionId,
   type RouterQuestion,
   summarizeTicket,
-  type TicketId,
+  TicketId,
   type TicketSummary,
 } from "@eevee/protocol";
 import {
@@ -18,15 +18,24 @@ import {
   RouterQuestionDoc,
   type StoredTicket,
   TicketIndexDoc,
+  type TicketIndexState,
   WorkQueueDoc,
 } from "./docs.ts";
 import { readTicketsById } from "./ticket-store.ts";
 
 const PAGE_SIZE = 32;
 const MAX_ROW_BYTES = 16 * 1024;
+const MAX_VIEW_BYTES = 2 * 1024 * 1024;
+const COMPACT_TEXT_CHARS = 256;
+const COMPACT_DETAIL_CHARS = 512;
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 export function questionRow(item: RouterQuestion): RouterQuestion {
-  if (Buffer.byteLength(JSON.stringify(item)) <= MAX_ROW_BYTES) return item;
+  return jsonBytes(item) <= MAX_ROW_BYTES ? item : compactQuestion(item);
+}
+
+function compactQuestion(item: RouterQuestion): RouterQuestion {
   const { id, ticketId, status, createdAt, updatedAt } = item;
   return {
     id,
@@ -35,13 +44,31 @@ export function questionRow(item: RouterQuestion): RouterQuestion {
     updatedAt,
     partial: true,
     ...(ticketId && { ticketId }),
-    items: [{ question: clipText(item.items[0]?.question ?? id, 512) }],
+    items: [{ question: clipText(item.items[0]?.question ?? id, COMPACT_TEXT_CHARS) }],
   };
 }
 
 export function ticketRow(ticket: StoredTicket): TicketSummary {
   const row = summarizeTicket(ticket);
-  if (Buffer.byteLength(JSON.stringify(row)) <= MAX_ROW_BYTES) return row;
+  return jsonBytes(row) <= MAX_ROW_BYTES ? row : compactTicket(row);
+}
+
+function compactStuck({ workerId, title, failure, reason }: NonNullable<TicketSummary["stuck"]>) {
+  const { detail } = failure ?? {};
+  return {
+    workerId,
+    title,
+    ...(reason && { reason }),
+    ...(failure && {
+      failure: {
+        reason: clipText(failure.reason, COMPACT_TEXT_CHARS),
+        ...(detail && detail.length <= COMPACT_DETAIL_CHARS && { detail }),
+      },
+    }),
+  };
+}
+
+function compactTicket(row: TicketSummary): TicketSummary {
   const { id, specVersion, status, activeTasks, failedTasks, createdAt, updatedAt, revision } = row;
   return {
     id,
@@ -53,32 +80,21 @@ export function ticketRow(ticket: StoredTicket): TicketSummary {
     updatedAt,
     revision,
     partial: true,
-    title: clipText(row.title, 256),
+    title: clipText(row.title, COMPACT_TEXT_CHARS),
     todos: [],
-    ...(row.preview && { preview: clipText(row.preview, 256) }),
-    ...(row.lastDispatch && {
-      lastDispatch: {
-        workerId: row.lastDispatch.workerId,
-        dispatchNo: row.lastDispatch.dispatchNo,
-      },
-    }),
+    ...(row.stuck
+      ? { stuck: compactStuck(row.stuck) }
+      : row.preview && { preview: clipText(row.preview, COMPACT_TEXT_CHARS) }),
   };
 }
 
-async function loadRows(
+async function readQuestions(
   reader: DocumentReader,
+  ids: readonly QuestionId[],
   context: Context,
-  ticketIds: readonly TicketId[],
-  questionIds: readonly QuestionId[],
-): Promise<ProjectHistoryPage> {
-  const [tickets, questions] = await Promise.all([
-    readTicketsById(reader, ticketIds, context),
-    Promise.all(questionIds.map((id) => reader.snapshot(RouterQuestionDoc, id, context))),
-  ]);
-  return {
-    tickets: tickets.map(ticketRow),
-    questions: questions.flatMap((item) => (item ? [questionRow(item)] : [])),
-  };
+): Promise<RouterQuestion[]> {
+  const items = await Promise.all(ids.map((id) => reader.snapshot(RouterQuestionDoc, id, context)));
+  return items.flatMap((item) => (item ? [questionRow(item)] : []));
 }
 
 function questionIds(end: number): QuestionId[] {
@@ -86,98 +102,109 @@ function questionIds(end: number): QuestionId[] {
   return Array.from({ length: count }, (_, i) => QuestionId.from(end - count + i + 1));
 }
 
-function recentWithActive<T>(recent: T[], active: readonly T[]): T[] {
-  const seen = new Set(recent);
-  const previous = active
-    .slice(-2 * PAGE_SIZE)
-    .filter((id) => !seen.has(id))
-    .slice(-PAGE_SIZE);
-  return [...previous, ...recent];
+type BoardWindow = {
+  readonly open: ReadonlySet<TicketId>;
+  readonly recent: readonly TicketId[];
+  readonly closed: number;
+};
+
+export function boardWindow({
+  openIds,
+  closedIds,
+}: Pick<TicketIndexState, "openIds" | "closedIds">): BoardWindow {
+  return {
+    open: new Set(openIds),
+    recent: closedIds.slice(-PAGE_SIZE),
+    closed: closedIds.length,
+  };
+}
+
+export function boardCounts({ openIds, closedIds, stuckCount }: TicketIndexState) {
+  return {
+    totalTickets: openIds.length + closedIds.length,
+    openTickets: openIds.length,
+    stuckTickets: stuckCount,
+  };
 }
 
 export async function readProjectHistory(
   reader: DocumentReader,
-  cursors: ProjectHistoryCursors,
+  cursor: ProjectHistoryCursor,
   context: Context,
 ): Promise<ProjectHistoryPage> {
-  const [board, project] = await Promise.all([
-    cursors.tickets ? reader.snapshot(TicketIndexDoc, context) : undefined,
-    cursors.questions ? reader.snapshot(ProjectIndexDoc, context) : undefined,
-  ]);
-  const ids = board?.ids ?? [];
-  const end = Math.min(ids.length, cursors.tickets ?? 0);
-  const questions = Math.min(
-    project ? lastSerialCounter(project.lastQuestion, "Question") : 0,
-    cursors.questions ?? 0,
-  );
-  const page = await loadRows(
-    reader,
-    context,
-    ids.slice(Math.max(0, end - PAGE_SIZE), end),
-    questionIds(questions),
-  );
-  const history: ProjectHistoryCursors = {};
-  if (end > PAGE_SIZE) history.tickets = end - PAGE_SIZE;
-  if (questions > PAGE_SIZE) history.questions = questions - PAGE_SIZE;
-  if (Object.keys(history).length) page.history = history;
-  return page;
-}
-
-export function recentTicketIds(ids: readonly TicketId[]) {
-  return ids.slice(-PAGE_SIZE);
+  const ids = (await reader.snapshot(TicketIndexDoc, context))?.closedIds ?? [];
+  const end = Math.min(ids.length, cursor.tickets);
+  const start = Math.max(0, end - PAGE_SIZE);
+  const tickets = await readTicketsById(reader, ids.slice(start, end), context);
+  return { tickets: tickets.map(ticketRow), ...(start > 0 && { history: { tickets: start } }) };
 }
 
 export async function loadProjectRows(reader: DocumentReader, context: Context) {
-  const [board, project, work] = await Promise.all([
+  const [board = TicketIndexDoc.definition.initial(), project, work] = await Promise.all([
     reader.snapshot(TicketIndexDoc, context),
     reader.snapshot(ProjectIndexDoc, context),
     reader.snapshot(WorkQueueDoc, context),
   ]);
-  const ids = board?.ids ?? [];
   const pending = project?.pendingQuestionIds ?? [];
+  const totalQuestions = project ? lastSerialCounter(project.lastQuestion, "Question") : 0;
   const counts: ProjectCounts = {
-    totalTickets: ids.length,
+    ...boardCounts(board),
     runningTickets: work?.ticketIds.length ?? 0,
-    failedTickets: board?.failedCount ?? 0,
     pendingQuestions: pending.length,
-    totalQuestions: project ? lastSerialCounter(project.lastQuestion, "Question") : 0,
+    totalQuestions,
   };
-  const page = await loadRows(
+  const window = boardWindow(board);
+  const asked = new Set([...pending, ...questionIds(totalQuestions)]);
+  const questions = await readQuestions(
     reader,
+    [...asked].sort((a, b) => QuestionId.number(a) - QuestionId.number(b)),
     context,
-    recentWithActive(ids.slice(-PAGE_SIZE), work?.ticketIds ?? []),
-    recentWithActive(questionIds(counts.totalQuestions), pending),
   );
-  return { page, counts, ids: recentTicketIds(ids) };
+  const shown = new Set([...window.open, ...window.recent, ...waitingTicketIds(questions)]);
+  const tickets = await readTicketsById(
+    reader,
+    [...shown].sort((a, b) => TicketId.number(a) - TicketId.number(b)),
+    context,
+  );
+  return { page: { tickets: tickets.map(ticketRow), questions }, counts, window };
 }
 
-export function boundProjectView(state: ProjectState, ids: readonly TicketId[]): ProjectState {
-  const history: ProjectHistoryCursors = {};
-  const { counts } = state;
-  const recent = new Set(ids);
-  const tickets = state.tickets.filter((t) => recent.has(t.id));
-  const earlier = state.tickets
-    .filter((t) => !recent.has(t.id) && (t.status === "running" || t.status === "stopping"))
-    .slice(-PAGE_SIZE);
-  const present = new Set(tickets.map((t) => t.id));
-  let end = counts.totalTickets;
-  for (let i = ids.length - 1; i >= 0; i--) {
-    const id = ids[i];
-    if (!id || !present.has(id)) break;
-    end--;
-  }
-  if (end) history.tickets = end;
-  const floor = counts.totalQuestions - PAGE_SIZE;
-  const currentQuestions = state.questions.filter((q) => QuestionId.number(q.id) > floor);
-  const pending = state.questions
-    .filter((q) => QuestionId.number(q.id) <= floor && q.status === "pending")
-    .slice(-PAGE_SIZE);
-  if (floor > 0) history.questions = floor;
+function waitingTicketIds(questions: readonly RouterQuestion[]): TicketId[] {
+  return questions.flatMap(({ status, ticketId }) =>
+    status === "pending" && ticketId ? [ticketId] : [],
+  );
+}
+
+export function boundProjectView(state: ProjectState, window: BoardWindow): ProjectState {
   const { history: _previous, ...rest } = state;
-  return {
-    ...rest,
-    tickets: [...earlier, ...tickets],
-    questions: [...pending, ...currentQuestions],
-    ...(Object.keys(history).length && { history }),
-  };
+  const floor = state.counts.totalQuestions - PAGE_SIZE;
+  const questions = state.questions.filter(
+    ({ id, status }) => status === "pending" || QuestionId.number(id) > floor,
+  );
+  const kept = new Set([...window.recent, ...waitingTicketIds(questions)]);
+  const tickets = state.tickets.filter(({ id }) => window.open.has(id) || kept.has(id));
+  const present = new Set(tickets.map(({ id }) => id));
+  const missing = window.recent.findLastIndex((id) => !present.has(id));
+  const older = window.closed - (window.recent.length - missing - 1);
+  return { ...rest, tickets, questions, ...(older > 0 && { history: { tickets: older } }) };
+}
+
+export function fitProjectView(state: ProjectState): ProjectState {
+  let excess = jsonBytes(state) - MAX_VIEW_BYTES;
+  if (excess <= 0) return state;
+  const compacted = new Map<TicketSummary | RouterQuestion, TicketSummary | RouterQuestion>();
+  const candidates = [
+    ...state.tickets.map((row) => [row, compactTicket(row)] as const),
+    ...state.questions.map((row) => [row, compactQuestion(row)] as const),
+  ]
+    .map(([row, compact]) => ({ row, compact, saved: jsonBytes(row) - jsonBytes(compact) }))
+    .sort((a, b) => b.saved - a.saved);
+  for (const { row, compact, saved } of candidates) {
+    if (excess <= 0 || saved <= 0) break;
+    compacted.set(row, compact);
+    excess -= saved;
+  }
+  const fit = <T extends TicketSummary | RouterQuestion>(row: T) =>
+    (compacted.get(row) as T | undefined) ?? row;
+  return { ...state, tickets: state.tickets.map(fit), questions: state.questions.map(fit) };
 }

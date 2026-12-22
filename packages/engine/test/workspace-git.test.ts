@@ -4,7 +4,7 @@ import { mkdir, readFile, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { EeveeApiError } from "@eevee/protocol/client";
+import { isApiError } from "@eevee/protocol/client";
 import {
   getProjectGitStatus,
   getWorkspaceGitDiff,
@@ -129,16 +129,16 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
 
         await assert.rejects(
           () => client.getWorkspaceGitDiff(project.id, { workspace: 1, relPath: "../outside.txt" }),
-          (err) => err instanceof EeveeApiError && err.status === 400,
+          (err) => isApiError(err, "path_outside_workspace"),
         );
         await assert.rejects(
           () => client.getWorkspaceGitDiff(project.id, { workspace: 9, relPath: "src/tracked.ts" }),
-          (err) => err instanceof EeveeApiError && err.status === 400,
+          (err) => isApiError(err, "workspace_not_found"),
         );
         if (process.platform !== "win32") {
           await assert.rejects(
             () => client.getWorkspaceGitDiff(project.id, { workspace: 1, relPath: "escape.txt" }),
-            (err) => err instanceof EeveeApiError && err.status === 400,
+            (err) => isApiError(err, "path_outside_workspace"),
           );
         }
       },

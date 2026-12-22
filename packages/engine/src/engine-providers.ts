@@ -9,6 +9,7 @@ import {
   withConfigHeaders,
 } from "@eevee/agent/models";
 import {
+  assertProviderBaseUrl,
   type BuiltinModelMatchRequest,
   type BuiltinModelMatchResponse,
   type CreateProviderRequest,
@@ -37,10 +38,9 @@ import {
   type StartLoginResponse,
   type UpsertProviderModelRequest,
   type UpsertProviderRequest,
-  validateProviderBaseUrl,
 } from "@eevee/protocol";
-import { EngineError } from "./engine-error.ts";
-import type { LoginSseFrame } from "./provider-login.ts";
+import { EngineError, toCodedError, unknownProvider } from "./engine-error.ts";
+import type { LoginFrame } from "./provider-login.ts";
 import type { EngineStore } from "./store.ts";
 
 export type ProvidersHandle = {
@@ -87,7 +87,7 @@ export type ProvidersHandle = {
   subscribeLogin(
     providerId: string,
     sessionId: string,
-    onFrame: (frame: LoginSseFrame) => void,
+    onFrame: (frame: LoginFrame) => void,
   ): () => void;
   submitLoginInput(providerId: string, sessionId: string, input: LoginInputRequest): OkResponse;
   cancelLogin(providerId: string, sessionId: string): OkResponse;
@@ -112,7 +112,7 @@ export type ProviderDeps = {
 export function requireModelRuntime(deps: ProviderDeps): ModelRuntime {
   const value = deps.runtime?.();
   if (value === undefined) {
-    throw new EngineError(503, "models_runtime_unavailable", "Models runtime is unavailable");
+    throw new EngineError("internal_error", "Models runtime is unavailable");
   }
   return value;
 }
@@ -120,7 +120,7 @@ export function requireModelRuntime(deps: ProviderDeps): ModelRuntime {
 export function providerOrThrow(models: Models, providerId: string): Provider {
   const provider = models.getProvider(providerId);
   if (provider === undefined) {
-    throw new EngineError(404, "provider_not_found", `Unknown provider ${providerId}`);
+    throw unknownProvider(providerId);
   }
   return provider;
 }
@@ -129,11 +129,9 @@ export function modelOrThrow(deps: ProviderDeps, providerId: string, modelId: st
   providerOrThrow(deps.models(), providerId);
   const model = deps.models().getModel(providerId, modelId);
   if (model === undefined) {
-    throw new EngineError(
-      404,
-      "model_not_found",
-      `Unknown model ${modelId} on provider ${providerId}`,
-    );
+    throw new EngineError("model_not_found", `Unknown model ${modelId} on provider ${providerId}`, {
+      params: { model: modelId },
+    });
   }
   return model;
 }
@@ -177,13 +175,13 @@ export async function setProviderApiKey(
   const provider = providerOrThrow(models, providerId);
   if (provider.auth.apiKey === undefined) {
     throw new EngineError(
-      400,
       "auth_unsupported",
       `Provider ${providerId} does not support API key authentication`,
+      { params: { provider: providerId } },
     );
   }
   if (!input.key && input.env === undefined) {
-    throw new EngineError(400, "invalid_request", "API key request must provide key or env");
+    throw new EngineError("api_key_required", "API key request must provide key or env");
   }
 
   if (credentials !== undefined) {
@@ -204,8 +202,7 @@ export async function setProviderApiKey(
   }
 
   throw new EngineError(
-    500,
-    "credentials_unavailable",
+    "internal_error",
     `Credential store is unavailable for provider ${providerId}`,
   );
 }
@@ -224,11 +221,37 @@ export async function refreshModels(
     ...(input.force === undefined ? {} : { force: input.force }),
   });
   if (models === deps.models()) deps.onModelsRefreshed?.();
-  const errors: Record<string, string> = {};
-  for (const [providerId, error] of result.errors) {
-    errors[providerId] = error.message;
+  const errors: RefreshModelsResponse["errors"] = {};
+  for (const [provider, error] of result.errors) {
+    errors[provider] = new EngineError(
+      "provider_refresh_failed",
+      `Could not refresh models from ${provider}`,
+      { params: { provider }, detail: error.message },
+    ).toProblem();
   }
   return { refreshed: true, errors };
+}
+
+async function probeAuth(
+  deps: ProviderDeps,
+  providerId: string | undefined,
+  overrides: Parameters<ModelRuntime["getProbeAuth"]>[1],
+  signal: AbortSignal | undefined,
+) {
+  try {
+    if (providerId === undefined) {
+      return withConfigHeaders({ apiKey: overrides.apiKey }, overrides, deps.env);
+    }
+    return await requireModelRuntime(deps).getProbeAuth(providerId, overrides, signal);
+  } catch (error) {
+    if (error instanceof EngineError || signal?.aborted) throw error;
+    const detail = errorMessage(error);
+    throw new EngineError(
+      "provider_credentials_unresolved",
+      `Provider credentials could not be resolved: ${detail}`,
+      { detail },
+    );
+  }
 }
 
 export async function probeProviderCatalog(
@@ -246,16 +269,8 @@ export async function probeProviderCatalog(
   const baseUrl = input.baseUrl ?? endpoint.baseUrl;
   const api = input.api ?? endpoint.api;
   const connectionNote = describeProviderConnectionNote(baseUrl, api);
-  if (baseUrl === undefined || !connectionNote) {
-    return {
-      ok: false,
-      models: [],
-      truncated: false,
-      error:
-        baseUrl === undefined ? "Provider base URL is required" : validateProviderBaseUrl(baseUrl),
-    };
-  }
   try {
+    assertProviderBaseUrl(baseUrl);
     const apiKey = input.apiKey === REDACTED_SECRET ? undefined : input.apiKey;
     const overrides = {
       ...(input.headers === undefined
@@ -263,14 +278,7 @@ export async function probeProviderCatalog(
         : { headers: mergeRedactedHeaders(input.headers, config?.headers) }),
       ...(input.authHeader === undefined ? {} : { authHeader: input.authHeader }),
     };
-    const auth =
-      providerId === undefined
-        ? withConfigHeaders({ apiKey }, overrides, deps.env)
-        : await requireModelRuntime(deps).getProbeAuth(
-            providerId,
-            { apiKey, ...overrides },
-            signal,
-          );
+    const auth = await probeAuth(deps, providerId, { apiKey, ...overrides }, signal);
     const result = await probeProviderModels({
       baseUrl,
       ...(api === undefined ? {} : { api }),
@@ -282,7 +290,7 @@ export async function probeProviderCatalog(
     return {
       ok: true,
       catalogUrl: result.url,
-      connectionNote,
+      ...(connectionNote && { connectionNote }),
       models: result.models.map((model) => ({
         id: model.id,
         ...(model.name === undefined ? {} : { name: model.name }),
@@ -297,11 +305,10 @@ export async function probeProviderCatalog(
   } catch (error) {
     return {
       ok: false,
-      catalogUrl: connectionNote.text,
-      connectionNote,
+      ...(connectionNote && { catalogUrl: connectionNote.text, connectionNote }),
       models: [],
       truncated: false,
-      error: errorMessage(error),
+      error: toCodedError(error).toProblem(),
     };
   }
 }

@@ -1,76 +1,261 @@
-import type { BoardSelection } from "./board.ts";
-import type { FileFocus } from "./document-quote.ts";
-
-type Surface = "sidebar" | "center" | "inspector";
-export type InspectorTab = "document" | "board";
-
-export type Place = {
-  readonly selection?: BoardSelection;
-  readonly expanded: boolean;
-  readonly surface: Surface;
-  readonly tab: InspectorTab;
-  readonly fileFocus?: FileFocus;
-};
-
-export type MobileView = "conversation" | InspectorTab | "projects";
-
-export function showsDocuments({ expanded, selection, tab }: Place) {
-  return expanded && !selection && tab === "document";
-}
-
-export function mobileView({ surface, expanded, selection, tab }: Place): MobileView {
-  if (surface === "sidebar") return "projects";
-  if (surface === "inspector") return tab;
-  return expanded && selection ? "board" : "conversation";
-}
+import { formatAddress, isAddress, parseAddress } from "./address.ts";
+import type { OverlayStack } from "./escape-stack.ts";
+import { type Place, START } from "./place.ts";
 
 export type ReadingEntry<Frame> = {
   readonly views: Map<string, unknown>;
   frame?: Frame;
   focus?: Element;
   returning?: boolean;
+  landing?: boolean;
 };
 
-export type Visit<Frame> = { readonly entry: ReadingEntry<Frame>; readonly place: Place };
+export type Visit<Frame> = {
+  readonly entry: ReadingEntry<Frame>;
+  readonly project?: string;
+  readonly place: Place;
+  readonly lost?: true;
+};
 
 export type PlacePatch = Partial<Place> | ((place: Place) => Partial<Place>);
 
-export function createReadingHistory<Frame>(initial: Place) {
-  let current: Visit<Frame> = { entry: { views: new Map() }, place: initial };
-  let trail: Visit<Frame>[] = [];
+export type HistoryPort = {
+  readonly state: unknown;
+  readonly hash: string;
+  push(state: unknown, hash: string): void;
+  replace(state: unknown, hash: string): void;
+  go(delta: number, stranded: () => void): void;
+  later(run: () => void): void;
+  listen(moved: () => void): void;
+};
+
+type Mark = {
+  readonly index: number;
+  readonly depth: number;
+  readonly project?: string;
+  readonly place: Place;
+  readonly lost?: true;
+};
+
+function readMark(state: unknown, hash: string): Mark | undefined {
+  if (!state || typeof state !== "object") return;
+  const { index, depth, project, place } = state as Partial<Mark>;
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(depth)) return;
+  const position = { index: Number(index), depth: Number(depth) };
+  try {
+    if (place && formatAddress(project, place) === hash) return { ...position, project, place };
+  } catch {}
+  return { ...position, ...parseAddress(hash) };
+}
+
+export type LeaveOptions = {
+  readonly same?: (a: Place, b: Place) => boolean;
+  readonly inside?: (place: Place) => boolean;
+  readonly project?: string;
+};
+
+// Browser entries are numbered by `index`; `depth` counts guard entries on top of the first one, so
+// that going back closes an overlay there instead of leaving. Traversal is asynchronous: visits
+// change at once and `sync` brings the browser in line whenever it is not moving. Browsers drop the
+// oldest entries of a long trail, so a traversal can find nothing below `floor`.
+export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStack) {
+  const listeners = new Set<() => void>();
+  const visits: Visit<Frame>[] = [];
+  const opened: Mark = readMark(port.state, port.hash) ?? {
+    index: 0,
+    depth: 0,
+    ...parseAddress(port.hash),
+  };
+  let at = { index: opened.index, depth: opened.depth };
+  let { index } = opened;
+  let current = arrival(opened);
+  let unsent = Number.POSITIVE_INFINITY;
+  let wanted: number | undefined;
+  let moving: "settle" | "visit" | undefined;
+  let written = "";
+  let floor = 0;
   let epoch = 0;
+  let leaving: (entry: ReadingEntry<Frame>) => void = () => {};
+
+  function arrival({ project, place, lost }: Mark): Visit<Frame> {
+    return { entry: { views: new Map(), landing: true }, project, place, ...(lost && { lost }) };
+  }
+
+  function show(visit: Visit<Frame>) {
+    current = visit;
+    visits[index] = visit;
+    for (const listener of listeners) listener();
+  }
+
+  function put(step: "push" | "replace", target: number, depth: number) {
+    const visit = visits[target];
+    if (!visit) return;
+    const { fileFocus: _, ...place } = visit.place;
+    const mark = { index: target, depth, project: visit.project, place };
+    const hash = formatAddress(visit.project, place);
+    const next = JSON.stringify([mark, hash]);
+    if (step === "push" || next !== written) port[step](mark, hash);
+    written = next;
+    at = { index: target, depth };
+  }
+
+  function travel(target: number, depth: number, kind: "settle" | "visit") {
+    moving = kind;
+    port.go(target + depth - at.index - at.depth, () => {
+      if (!moving) return;
+      moving = undefined;
+      written = "";
+      floor = index;
+      at = { index, depth: 0 };
+      unsent = Number.POSITIVE_INFINITY;
+      sync();
+    });
+  }
+
+  function sync() {
+    if (moving) return;
+    if (unsent <= index) {
+      const base = unsent - 1;
+      if (at.index !== base) return travel(base, 0, "settle");
+      if (at.depth > 1) return travel(base, 1, "settle");
+      for (; unsent <= index; unsent += 1) put(at.depth ? "replace" : "push", unsent, 0);
+      unsent = Number.POSITIVE_INFINITY;
+    }
+    if (wanted !== undefined) {
+      const target = wanted;
+      wanted = undefined;
+      return travel(target, 0, "visit");
+    }
+    if (at.index !== index) return travel(index, 0, "settle");
+    const depth = index > floor ? 0 : overlays.count;
+    if (at.depth > depth) return travel(index, depth, "settle");
+    put("replace", index, at.depth);
+    while (at.depth < depth) put("push", index, at.depth + 1);
+  }
+
+  function arrive(mark: Mark) {
+    leaving(current.entry);
+    index = mark.index;
+    epoch += 1;
+    const known = visits[index];
+    if (known) known.entry.returning = true;
+    show(known ?? arrival(mark));
+    sync();
+  }
+
+  function moved() {
+    const was = moving;
+    moving = undefined;
+    written = "";
+    const mark = readMark(port.state, port.hash);
+    if (!mark) {
+      if (port.hash && !isAddress(port.hash)) {
+        at = { index: at.index, depth: at.depth + 1 };
+        return sync();
+      }
+      const typed = parseAddress(port.hash);
+      const { index: from } = at;
+      if (formatAddress(current.project, current.place) === port.hash) return sync();
+      visits.length = from + 1;
+      at = { index: from + 1, depth: 0 };
+      return arrive({ ...at, ...typed });
+    }
+    at = { index: mark.index, depth: mark.depth };
+    floor = Math.min(floor, mark.index);
+    if (was === "settle") return sync();
+    if (was === "visit") return arrive(mark);
+    if (mark.index === index) {
+      if (overlays.count > mark.depth) overlays.closeTop();
+      port.later(sync);
+    } else if (overlays.count) {
+      overlays.closeTop();
+      port.later(sync);
+    } else arrive(mark);
+  }
+
+  visits[index] = current;
+  port.listen(moved);
+  overlays.subscribe(() => port.later(sync));
+  sync();
+
+  function update(patch: PlacePatch) {
+    const { entry, project, place } = current;
+    const changes = typeof patch === "function" ? patch(place) : patch;
+    show({ entry, project, place: { ...place, ...changes } });
+    sync();
+  }
+
+  const across = (project: string | undefined, patch: Partial<Place>): Visit<Frame> => ({
+    entry: { views: new Map(), landing: true },
+    project,
+    place: { ...START, ...patch },
+  });
+
   return {
     get current() {
       return current;
     },
-    get canGoBack() {
-      return trail.length > 0;
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
-    update(patch: PlacePatch) {
-      const changes = typeof patch === "function" ? patch(current.place) : patch;
-      current = { entry: current.entry, place: { ...current.place, ...changes } };
-      return current;
+    onLeave(capture: (entry: ReadingEntry<Frame>) => void) {
+      leaving = capture;
+      return () => {
+        if (leaving === capture) leaving = () => {};
+      };
     },
-    go(
-      place: Partial<Place>,
-      mode: "push" | "reset",
-      leave: (entry: ReadingEntry<Frame>) => void = () => {},
-    ) {
-      if (mode === "push") {
-        leave(current.entry);
-        trail.push(current);
-      } else trail = [];
+    update,
+    go(patch: Partial<Place>, project = current.project) {
+      leaving(current.entry);
       epoch += 1;
-      current = { entry: { views: new Map() }, place: { ...current.place, ...place } };
-      return current;
+      wanted = undefined;
+      if (moving) moving = "settle";
+      const visit: Visit<Frame> =
+        project === current.project
+          ? {
+              entry: { views: new Map() },
+              project,
+              place: { ...current.place, fileFocus: undefined, message: undefined, ...patch },
+            }
+          : across(project, patch);
+      index += 1;
+      visits.length = index;
+      unsent = Math.min(unsent, index);
+      show(visit);
+      sync();
     },
     back() {
-      const previous = trail.pop();
-      if (!previous) return undefined;
-      epoch += 1;
-      previous.entry.returning = true;
-      current = previous;
-      return current;
+      if (index <= floor) return false;
+      if (moving !== "visit" && wanted === undefined) {
+        wanted = index - 1;
+        sync();
+      }
+      return true;
+    },
+    leave(patch: Partial<Place>, options: LeaveOptions = {}) {
+      if (moving === "visit" || wanted !== undefined) return;
+      const { inside, project = current.project } = options;
+      const same =
+        options.same ?? ((a, b) => formatAddress(project, a) === formatAddress(project, b));
+      const stays = project === current.project;
+      const place = { ...(stays ? current.place : START), ...patch };
+      let target = index - 1;
+      while (inside && visits[target]?.project === project) {
+        const place = visits[target]?.place;
+        if (!place || !inside(place)) break;
+        target -= 1;
+      }
+      const prior = visits[target];
+      if (prior && prior.project === project && same(prior.place, place)) wanted = target;
+      else show(stays ? { ...current, place } : across(project, patch));
+      sync();
+    },
+    reset() {
+      show(across(undefined, START));
+      sync();
     },
     pending() {
       epoch += 1;

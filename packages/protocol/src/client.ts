@@ -20,7 +20,12 @@ export type { ConversationStreamEvent, ListEntriesOptions } from "./client/conve
 export type { ProjectEventsStreamEvent, ProjectSummariesStreamEvent } from "./client/projects.ts";
 export type { LoginStreamEvent } from "./client/providers.ts";
 export type { TaskOwner, TaskStreamEvent } from "./client/tasks.ts";
-export { EeveeApiError, HttpTransport } from "./client/transport.ts";
+export {
+  EeveeApiError,
+  EeveeConnectionError,
+  HttpTransport,
+  isApiError,
+} from "./client/transport.ts";
 
 export type EeveeClient = ReturnType<typeof createEeveeClient>;
 

@@ -1,17 +1,18 @@
 import type { ProjectSummary, WorkspaceFile } from "@eevee/protocol";
 import { ChevronsDownUp, Folder, FolderOpen, LocateFixed, RefreshCw, Search } from "lucide-react";
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import { type DocumentPlacement, PlacementButton } from "./document-toolbar.tsx";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
+import { lazyPart } from "./lazy-part.ts";
 import type { PierreFileTreeHandle } from "./pierre-file-tree.tsx";
 import { Select } from "./select.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
-const PierreFileTree = lazy(() => import("./pierre-file-tree.tsx"));
+const PierreFileTree = lazyPart(() => import("./pierre-file-tree.tsx"));
 
 const directoryName = (directory: string) =>
   directoryBreadcrumbs(directory).at(-1)?.name ?? directory;

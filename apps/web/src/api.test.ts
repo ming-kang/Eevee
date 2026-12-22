@@ -108,7 +108,7 @@ test("manual compaction distinguishes a completed summary from a skipped request
       Response.json(
         paths.length === 1
           ? { ok: true, compacted: true }
-          : { ok: true, compacted: false, reason: "No context yet" },
+          : { ok: true, compacted: false, reason: "too_short" },
       ),
     );
   });
@@ -116,7 +116,7 @@ test("manual compaction distinguishes a completed summary from a skipped request
   assert.deepEqual(await api.compactRouter(projectA, { instructions: "focus" }), {
     ok: true,
     compacted: false,
-    reason: "No context yet",
+    reason: "too_short",
   });
   assert.equal(paths[1], `/api/v2/projects/${projectA}/router/compact`);
 });

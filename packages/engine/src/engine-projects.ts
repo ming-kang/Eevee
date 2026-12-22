@@ -39,7 +39,6 @@ import {
   type ListTasksQuery,
   ListTasksQuerySchema,
   type ListTasksResponse,
-  type ListTicketsResponse,
   type MarkRequest,
   type OkResponse,
   type ProjectDetail,
@@ -48,8 +47,8 @@ import {
   type ProjectFileTreeQuery,
   ProjectFileTreeQuerySchema,
   type ProjectFileTreeResponse,
-  type ProjectHistoryCursors,
-  ProjectHistoryCursorsSchema,
+  type ProjectHistoryCursor,
+  ProjectHistoryCursorSchema,
   type ProjectHistoryPage,
   type ProjectId,
   type ProjectState,
@@ -65,6 +64,9 @@ import {
   type RestoreRouterInputsResponse,
   type RouterQuestionResponse,
   type ScanOrder,
+  type SearchTicketsQuery,
+  SearchTicketsQuerySchema,
+  type SearchTicketsResponse,
   type SendMessageRequest,
   type SendRouterMessageResponse,
   type StopTicketRequest,
@@ -99,13 +101,7 @@ import {
   trashProjectDirectory,
 } from "./data-dir.ts";
 import { commitConfig } from "./engine-config.ts";
-import {
-  EngineError,
-  guardAsync,
-  guardSync,
-  parseQueryParams,
-  toEngineError,
-} from "./engine-error.ts";
+import { EngineError, guardAsync, guardSync, parseQueryParams } from "./engine-error.ts";
 import { expandMessageSkills } from "./engine-skills.ts";
 import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
 import { assertWorkspacesReady } from "./readiness.ts";
@@ -129,7 +125,7 @@ export type ProjectsHandle = {
   update(projectId: ProjectId, patch: UpdateProjectRequest): Promise<GetProjectResponse>;
   delete(projectId: ProjectId): Promise<DeleteProjectResponse>;
   getState(projectId: ProjectId): Promise<ProjectState>;
-  getHistory(projectId: ProjectId, cursors: ProjectHistoryCursors): Promise<ProjectHistoryPage>;
+  getHistory(projectId: ProjectId, cursor: ProjectHistoryCursor): Promise<ProjectHistoryPage>;
   markTicketSeen(projectId: ProjectId, ticketId: TicketId): Promise<TicketResponse>;
   listTicketEvents(
     projectId: ProjectId,
@@ -185,7 +181,7 @@ export type ProjectsHandle = {
   markRouterMessage(projectId: ProjectId, input: MarkRequest): Promise<OkResponse>;
   listRouterEntries(projectId: ProjectId, params?: ListEntriesParams): Promise<ListEntriesResponse>;
 
-  listTickets(projectId: ProjectId): Promise<ListTicketsResponse>;
+  searchTickets(projectId: ProjectId, query: SearchTicketsQuery): Promise<SearchTicketsResponse>;
   getTicket(projectId: ProjectId, ticketId: TicketId): Promise<TicketResponse>;
   stopTicket(
     projectId: ProjectId,
@@ -282,20 +278,12 @@ function prepareEntriesQuery(
   return { query, limit, cursor };
 }
 
-function validateProjectHistoryCursors(cursors: ProjectHistoryCursors): ProjectHistoryCursors {
-  const validated = parseQueryParams(ProjectHistoryCursorsSchema, cursors);
-  if (validated.tickets === undefined && validated.questions === undefined) {
-    throw new EngineError(400, "invalid_query", "History requires at least one cursor");
-  }
-  return validated;
-}
-
 function validateTaskReadOptions(options?: OutputReadOptions): void {
   if (options === undefined) return;
   try {
     validateProtocolTaskReadOptions(options);
   } catch (error) {
-    throw new EngineError(400, "invalid_query", errorMessage(error));
+    throw new EngineError("invalid_request", errorMessage(error));
   }
 }
 
@@ -373,16 +361,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   return {
     create: guardAsync(assertOpen, async (input) => {
       const ready = { ...input, workspaces: await assertWorkspacesReady(input.workspaces) };
-      let created: ProjectSummary;
-      try {
-        created = deps.store.transaction(() => {
-          const project = deps.store.createProject(ready);
-          prepareProjectDirectory(deps.layout, project.id, "create");
-          return project;
-        });
-      } catch (error) {
-        throw toEngineError(error);
-      }
+      const created = deps.store.transaction(() => {
+        const project = deps.store.createProject(ready);
+        prepareProjectDirectory(deps.layout, project.id, "create");
+        return project;
+      });
       deps.pool.notifyProjectCreated(created.id);
       return created;
     }),
@@ -398,14 +381,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
         workspaces: patch.workspaces && (await assertWorkspacesReady(patch.workspaces)),
       };
       return commitConfig(deps, projectId, () => {
-        let updated: ProjectDetail | undefined;
-        try {
-          updated = deps.store.updateProject(projectId, ready);
-        } catch (error) {
-          throw toEngineError(error);
-        }
+        const updated = deps.store.updateProject(projectId, ready);
         if (updated === undefined) {
-          throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+          throw new EngineError("project_not_found", `Unknown project ${projectId}`);
         }
         return { project: updated };
       });
@@ -449,8 +427,8 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     getState: (projectId) =>
       inProject(deps, projectId, (handle) => handle.snapshot(BACKGROUND_CONTEXT)),
 
-    getHistory: guardAsync(assertOpen, async (projectId, cursors) => {
-      const validated = validateProjectHistoryCursors(cursors);
+    getHistory: guardAsync(assertOpen, async (projectId, cursor) => {
+      const validated = parseQueryParams(ProjectHistoryCursorSchema, cursor);
       return inProject(deps, projectId, (handle) => handle.history(validated, BACKGROUND_CONTEXT));
     }),
 
@@ -472,7 +450,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       const { workspace } = validated;
       const root = workspace === undefined ? undefined : project.workspaces[workspace];
       if (workspace !== undefined && root === undefined) {
-        throw new EngineError(400, "invalid_workspace", `Unknown workspace index ${workspace}`);
+        throw new EngineError("workspace_not_found", `Unknown workspace index ${workspace}`);
       }
       const files = await deps.workspaceIndex.search(
         root === undefined ? project.workspaces : [root],
@@ -493,7 +471,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
               handle.router.fileTarget(routerEntryId, source),
             );
       if (!target)
-        throw new EngineError(404, "file_not_found", `Workspace file not found: ${ref.path}`);
+        throw new EngineError("file_not_found", `Workspace file not found: ${ref.path}`, {
+          params: { path: ref.path },
+        });
       const { workspaces } = deps.requireProject(projectId);
       return { file: await resolveWorkspaceFileRef(workspaces, target) };
     }),
@@ -541,15 +521,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     compactRouter: async (projectId, input) => {
       const instructions = input?.instructions?.trim() || undefined;
       using leases = new DisposableStack();
-      try {
-        const wait = await inputQueue.enqueue(projectId, async () => {
-          const project = leases.use(await deps.pool.acquireProject(projectId));
-          return project.handle.router.startCompaction(instructions);
-        });
-        return await wait();
-      } catch (error) {
-        throw toEngineError(error);
-      }
+      const wait = await inputQueue.enqueue(projectId, async () => {
+        const project = leases.use(await deps.pool.acquireProject(projectId));
+        return project.handle.router.startCompaction(instructions);
+      });
+      return await wait();
     },
 
     getRouterTree: guardAsync(assertOpen, async (projectId, query = {}) => {
@@ -575,8 +551,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       );
     }),
 
-    listTickets: (projectId) =>
-      inProject(deps, projectId, async (handle) => ({ tickets: await handle.tickets.list() })),
+    searchTickets: guardAsync(assertOpen, async (projectId, query) => {
+      const validated = parseQueryParams(SearchTicketsQuerySchema, query);
+      return inProject(deps, projectId, (handle) => handle.tickets.search(validated));
+    }),
     getTicket: (projectId, id) =>
       inProject(deps, projectId, async (handle) => ({ ticket: await handle.tickets.get(id) })),
     stopTicket: (projectId, id, input) =>

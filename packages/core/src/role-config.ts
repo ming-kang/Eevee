@@ -165,7 +165,7 @@ export async function reconcileRoles(
     for (const worker of workers) {
       const id = workerConversationId(worker.id);
       const handle = await harness.conversation(id, context);
-      if (!handle) throw new ProjectError("invalid_action", `Missing active Worker ${id}.`);
+      if (!handle) throw new ProjectError("internal_error", `Missing active Worker ${id}.`);
       await configureConversation(harness, handle, context, tools, {
         compaction: workerCompaction(target, worker.model),
       });

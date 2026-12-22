@@ -22,6 +22,9 @@ export const zhCN = {
   "1 pending question": "1 个待答问题",
   "{count} pending questions": "{count} 个待答问题",
   "Pending question in another project": "其他项目有待答问题",
+  "Failed or blocked ticket in another project": "其他项目有失败或受阻的工单",
+  "1 ticket failed or blocked": "1 张工单失败或受阻",
+  "{count} tickets failed or blocked": "{count} 张工单失败或受阻",
   "No longer needed": "无需再回答",
   Back: "返回",
   Requirements: "需求与清单",
@@ -393,6 +396,9 @@ export const zhCN = {
   Authentication: "身份验证",
   "OAuth connected": "OAuth 已连接",
   "Key saved": "密钥已保存",
+  "Key removed": "密钥已移除",
+  "Advanced configuration": "高级配置",
+  "Remove key": "移除密钥",
   "Enter API key": "输入 API 密钥",
   "Save key": "保存密钥",
   "Hide API key": "隐藏 API 密钥",
@@ -614,7 +620,6 @@ export const zhCN = {
   "Include secrets": "包含凭据",
   Export: "导出",
   Import: "导入",
-  "Invalid config backup.": "配置备份文件无效。",
   "Import {file}? This changes your global configuration.": "要导入 {file} 吗？这将更改全局配置。",
   "Confirm import": "确认导入",
   "Config exported": "已导出配置",
@@ -721,6 +726,11 @@ export const zhCN = {
   "Enter a positive whole number of tokens.": "请输入正整数作为 token 数。",
   "Open {source}": "打开 {source}",
   "Quoted source is unavailable": "引用的来源不可用",
+  "This link leads nowhere": "这个链接打不开",
+  "This project no longer exists": "这个项目已不存在",
+  "Ticket {message} no longer exists": "工单 {message} 已不存在",
+  "Worker {message} no longer exists": "Worker {message} 已不存在",
+  "Can’t find {message}": "找不到 {message}",
   "No skills found.": "暂无技能。",
   Auto: "自动",
   Manual: "手动",
@@ -761,7 +771,6 @@ export const zhCN = {
   "Attach up to four files.": "最多可添加四个附件。",
   "Remove an attachment before pasting long text.": "请先移除一个附件，再粘贴长文本。",
   Tool: "工具",
-  Configuration: "配置",
   "Command palette": "命令面板",
   "Quick open": "快速打开",
   File: "文件",
@@ -840,7 +849,6 @@ export const zhCN = {
   Stopped: "已停止",
   "Response truncated (reached output length limit)": "回复因达到长度上限被截断",
   "Model returned an empty response.": "模型返回了空回复。",
-  "Compaction: {message}": "压缩上下文：{message}",
   "Remove environment variable {name}": "移除环境变量 {name}",
   "Project title is required.": "请输入项目名称。",
   "Model ID is required.": "请输入模型 ID。",
@@ -884,7 +892,6 @@ export const zhCN = {
   "Choose a directory": "选择目录",
   "Choose a directory.": "请选择目录。",
   "Eevee reads and writes files in this directory.": "Eevee 会在这个目录里读写文件。",
-  "Can't find this directory.": "找不到这个目录。",
   Subdirectories: "子目录",
   Start: "开始",
   Change: "更改",
@@ -939,6 +946,9 @@ export const zhCN = {
   "Clear search": "清空搜索",
   "Matching tickets": "匹配的工单",
   "No matching tickets.": "没有匹配的工单。",
+  "Searching…": "正在搜索…",
+  "More tickets match. Add a word to narrow the search.": "还有更多匹配的工单，再加个词缩小范围。",
+  "Couldn’t search older tickets.": "没能搜索更早的工单。",
   "Related conversations": "相关对话",
   "No related conversations yet.": "暂无相关对话。",
   You: "你",
@@ -1022,7 +1032,6 @@ export const zhCN = {
   "Historical result": "历史结果",
   "Earlier results": "更早的结果",
   "Load earlier results": "加载更早的结果",
-  "Load earlier questions": "加载更早的问题",
   "Load earlier tickets": "加载更早的工单",
   "Based on earlier requirements (v{version})": "基于旧版要求（v{version}）",
   "Failure reason": "失败原因",
@@ -1039,6 +1048,155 @@ export const zhCN = {
   "Exit code {code}": "退出码 {code}",
   "Router background tasks": "Router 后台任务",
   "Show task": "查看命令",
+  "Eevee couldn’t understand this request. Reload the page and try again.":
+    "Eevee 无法识别这次请求。请刷新页面后重试。",
+  "Eevee doesn’t accept changes from this address. Run ev open to use the right one.":
+    "Eevee 不接受来自这个地址的操作。请运行 ev open，用正确的地址打开。",
+  "This page doesn’t match the running version of Eevee. Reload it and try again.":
+    "页面和正在运行的 Eevee 版本不一致。请刷新后重试。",
+  "This is too large to send. The limit is {limitMb} MB.":
+    "内容太大，无法发送。上限是 {limitMb} MB。",
+  "Something went wrong in Eevee. Try again.": "Eevee 内部出错了，请重试。",
+  "Eevee is shutting down. Start it again, then retry.": "Eevee 正在关闭。请重新启动后再试。",
+  "Eevee is still getting ready. Try again in a moment.": "Eevee 还在准备中，请稍后重试。",
+  "Earlier settings are still being applied. Try again in a moment.":
+    "之前的设置还在生效中，请稍后重试。",
+  "Eevee is still restoring your projects. Try again in a moment.":
+    "Eevee 还在恢复项目，请稍后重试。",
+  "Some projects could not be restored. Restart Eevee to try again.":
+    "有项目没能恢复。请重启 Eevee 再试一次。",
+  "This project no longer exists. It may have been deleted in another window.":
+    "这个项目已不存在，可能在别处被删除了。",
+  "This project is being closed. Try again in a moment.": "这个项目正在关闭，请稍后重试。",
+  "Can’t find {path}. It may have been moved or deleted.": "找不到 {path}，它可能已被移动或删除。",
+  "{path} is a file. Choose a directory.": "{path} 是文件，请选择一个目录。",
+  "Eevee can’t read {path}. Check its permissions.": "Eevee 无法读取 {path}，请检查它的权限。",
+  'This name can’t be used. Avoid < > : " / \\ | ? *, a period at the end, and names Windows reserves, such as CON.':
+    '不能使用这个名称。请避开 < > : " / \\ | ? *，不要以句点结尾，也不要用 CON 这类 Windows 保留名称。',
+  "“{name}” already exists here. Choose another name.": "这里已经有“{name}”了，请换个名称。",
+  "Can’t open {path}. Choose another directory.": "无法打开 {path}，请选择其他目录。",
+  "Can’t create a folder in {path}. Check its permissions or choose another directory.":
+    "无法在 {path} 里新建文件夹。请检查权限，或选择其他目录。",
+  "This project no longer uses that directory. Reload the page.":
+    "这个项目已不再使用该目录，请刷新页面。",
+  "{path} is no longer here. It may have been moved, renamed or deleted.":
+    "{path} 已经不在了，可能被移动、改名或删除了。",
+  "{path} changed on disk. Reload it before saving.": "{path} 已在磁盘上改动，请重新加载后再保存。",
+  "{path} is not a file.": "{path} 不是文件。",
+  "{path} is outside this project’s directories, so Eevee won’t open it.":
+    "{path} 不在这个项目的目录里，Eevee 不会打开它。",
+  "Write something or attach a file first.": "请先写点内容或添加附件。",
+  "Attach up to {limit} files.": "最多添加 {limit} 个附件。",
+  "“{name}” couldn’t be read. Attach it again.": "无法读取“{name}”，请重新添加。",
+  "“{name}” is too large. The limit is {limitMb} MB per file.":
+    "“{name}”太大了，每个附件最多 {limitMb} MB。",
+  "These skills are turned off: {skills}. Turn them on in Settings.":
+    "这些技能已关闭：{skills}。请在设置中打开。",
+  "The Router model can’t read images. Remove them or choose another model.":
+    "Router 使用的模型不能读取图片。请移除图片，或换一个模型。",
+  "This message was already sent with different content. Edit it, then send.":
+    "这条消息已用别的内容发送过。请修改后再发送。",
+  "The Router is replying. Wait for it to finish or stop it first.":
+    "Router 正在回复，请等它结束或先停止它。",
+  "There is no reply to regenerate yet.": "还没有可以重新生成的回复。",
+  "This changed while you were looking at it. Check the latest and try again.":
+    "内容刚刚有更新，请查看最新状态后重试。",
+  "This ticket no longer exists.": "这张工单已不存在。",
+  "This ticket still has work running. Stop it first.": "这张工单还有工作在进行，请先停止。",
+  "This ticket is already done, so there is nothing to stop.": "这张工单已经完成，不需要停止。",
+  "This Worker has already finished.": "这个 Worker 已经结束了。",
+  "This question no longer exists.": "这个问题已不存在。",
+  "This question was already answered or withdrawn.": "这个问题已经回答过或已撤回。",
+  "This background task no longer exists.": "这个后台任务已不存在。",
+  "This background task has already ended.": "这个后台任务已经结束了。",
+  "The output of this background task is no longer kept.": "这个后台任务的输出已经清理，无法查看。",
+  "No model is set for the {role}. Choose one in Settings.":
+    "还没有为 {role} 选择模型，请在设置中选择。",
+  "The {role} model uses the provider “{provider}”, which was removed. Choose another model in Settings.":
+    "{role} 的模型来自供应商“{provider}”，它已被移除。请在设置中换一个模型。",
+  "“{model}” from {provider} is no longer available for the {role}. Choose another model in Settings.":
+    "{role} 使用的“{model}”（{provider}）已不可用。请在设置中换一个模型。",
+  "{provider} needs an API key or sign-in before the {role} can use “{model}”.":
+    "需要先为 {provider} 填写 API 密钥或登录，{role} 才能使用“{model}”。",
+  "The provider configuration has errors, so nothing was changed.":
+    "供应商配置有错误，没有做任何改动。",
+  "The provider “{provider}” no longer exists.": "供应商“{provider}”已不存在。",
+  "A key or header points to an environment variable that isn’t set. Set it, or enter the value here.":
+    "密钥或请求头引用了未设置的环境变量。请设置它，或直接填写实际的值。",
+  "Couldn’t refresh the models from {provider}. Try again later.":
+    "没能刷新 {provider} 的模型，请稍后重试。",
+  "The model “{model}” no longer exists.": "模型“{model}”已不存在。",
+  "This provider already has a model with this ID.": "这家供应商已经有相同 ID 的模型。",
+  "“{provider}” doesn’t support this way of signing in.": "“{provider}”不支持这种登录方式。",
+  "A sign-in to “{provider}” is already open. Finish or cancel it first.":
+    "“{provider}”已经有一个登录在进行，请先完成或取消它。",
+  "Sign-in failed. Try again.": "登录失败，请重试。",
+  "This sign-in has ended. Start again.": "这次登录已经结束，请重新开始。",
+  "The provider rejected the API key (HTTP {status}). Check the key.":
+    "供应商没有接受这个 API 密钥（HTTP {status}），请检查密钥。",
+  "Nothing was found at {url}. Check the base URL and API type.":
+    "{url} 不存在，请检查基础 URL 和 API 类型。",
+  "The provider returned an error (HTTP {status}). Try again later.":
+    "供应商返回了错误（HTTP {status}），请稍后重试。",
+  "Can’t reach {url}. Check the base URL, your network and proxy.":
+    "无法连接 {url}，请检查基础 URL、网络和代理。",
+  "The provider didn’t respond within {seconds} seconds. Try again later.":
+    "供应商在 {seconds} 秒内没有回应，请稍后重试。",
+  "{url} didn’t return a list of models. Check the base URL and API type.":
+    "{url} 返回的不是模型列表，请检查基础 URL 和 API 类型。",
+  "The MCP server “{server}” no longer exists.": "MCP 服务器“{server}”已不存在。",
+  "“{server}” is turned off. Turn it on first.": "“{server}”已关闭，请先打开。",
+  "Use only letters, digits, hyphens and underscores.": "只能使用字母、数字、连字符和下划线。",
+  "This name is too close to “{other}”. Choose another name.":
+    "这个名称和“{other}”太接近，请换一个。",
+  "Couldn’t sign in to “{server}”. Check its sign-in settings and try again.":
+    "没能登录“{server}”，请检查它的登录设置后重试。",
+  "Can’t reach Eevee.": "无法连接 Eevee。",
+  "Eevee couldn’t complete this. Try again.": "Eevee 没能完成这次操作，请重试。",
+  "Something went wrong on this page. Reload it and try again.": "页面出错了，请刷新后重试。",
+  "Eevee didn’t respond, so this may not have gone through. Check it once Eevee is back.":
+    "Eevee 没有回应，这次操作可能没有完成。恢复连接后请先确认一下。",
+  "Enter an API key.": "请填写 API 密钥。",
+  "Eevee isn’t responding. Reconnecting…": "Eevee 没有回应，正在重新连接…",
+  "Everything saved is safe. If this takes long, run ev start in a terminal.":
+    "已保存的内容都还在。如果一直连不上，请在终端运行 ev start。",
+  "Live updates stopped. Reconnecting…": "实时更新中断，正在重新连接…",
+  "This conversation stopped updating. Reload the page to continue.":
+    "这段对话停止了更新。重新加载页面即可继续。",
+  "There is too little conversation to compact.": "对话还太短，不需要压缩。",
+  "Couldn’t compact the context. Try again.": "压缩上下文失败，请重试。",
+  "Compaction was stopped.": "已停止压缩。",
+  "“{name}” is empty.": "“{name}”是空文件。",
+  "This file isn’t an Eevee config backup, or it has errors.":
+    "这个文件不是 Eevee 配置备份，或内容有误。",
+  "The skill {name} can’t be used until its file is fixed.":
+    "技能 {name} 的文件有误，修正后才能使用。",
+  "The skill {name} works, but its file needs fixing.":
+    "技能 {name} 可以使用，但文件内容需要修正。",
+  "More than one skill is called {name}. Only one is used.":
+    "有多个名为 {name} 的技能，只会使用其中一个。",
+  "Draft is kept for this visit but could not be saved for reload.":
+    "草稿暂时保留在当前页面，但没能保存，刷新后会丢失。",
+  "{model}, used by {role}, is no longer available. Choose another model in Settings.":
+    "{role}使用的 {model} 已不可用，请在设置中选择其他模型。",
+  "The connection used by {role} for {model} changed. Test the model to make sure it still works.":
+    "{role}使用的 {model} 连接方式已改变，请测试模型是否仍能正常使用。",
+  "the Router": "Router ",
+  "the Worker": "Worker ",
+  "the profile “{name}”": "模型配置“{name}”",
+  "{path} has errors, so some provider settings may not apply. Fix it, then select “Reload config”.":
+    "{path} 有错误，部分供应商设置可能没有生效。修正后点击“重载配置”。",
+  "Some server settings are invalid. Check “{name}”.": "“{name}”的设置有误，请检查。",
+  "This name is already used by another server. Choose another name.":
+    "已有同名服务器，请换一个名称。",
+  "Couldn’t connect to this server.": "无法连接到这个服务器。",
+  "The output of this task stopped before it finished.": "任务输出中断，内容可能不完整。",
+  "“{message}” was deleted elsewhere.": "“{message}”已在别处被删除。",
+  "Paste the redirect URL if your browser can’t open the page after signing in.":
+    "如果登录后浏览器无法打开页面，请在这里粘贴跳转后的地址。",
+  "Sign in to use this server.": "登录后才能使用这个服务器。",
+  "This URL repeats /v1, so models would be requested from {url}.":
+    "这个地址重复了 /v1，会向 {url} 请求模型列表。",
 };
 
 export type LocaleKey = keyof typeof zhCN;

@@ -1,5 +1,6 @@
 import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import type { Problem } from "../error-messages.ts";
 import { FieldError } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { type HeaderRow, parseHeaders } from "../provider-form.ts";
@@ -9,47 +10,56 @@ export function SecretInput({
   value,
   change,
   placeholder,
+  error,
 }: {
   value: string;
   change: (value: string) => void;
   placeholder?: string;
+  error?: string | Problem;
 }) {
   const { t } = useI18n();
+  const errorId = useId();
   const [revealed, setRevealed] = useState(false);
   const label = t(revealed ? "Hide API key" : "Reveal API key");
   return (
-    <div className="provider-secret">
-      <input
-        type="text"
-        name="apiKey"
-        aria-label={t("API key")}
-        value={value}
-        placeholder={placeholder}
-        data-masked={!revealed}
-        autoComplete="off"
-        spellCheck={false}
-        autoCapitalize="off"
-        autoCorrect="off"
-        data-1p-ignore="true"
-        data-lpignore="true"
-        data-bwignore="true"
-        data-form-type="other"
-        onChange={(event) => change(event.target.value)}
-      />
-      {!revealed && value && (
-        <span className="provider-secret-mask" aria-hidden="true">
-          {"•".repeat(value.length)}
-        </span>
-      )}
-      <button
-        type="button"
-        className="icon"
-        aria-label={label}
-        title={label}
-        onClick={() => setRevealed(!revealed)}
-      >
-        {revealed ? <EyeOff /> : <Eye />}
-      </button>
+    <div className="grid min-w-0 gap-1.5">
+      <div className="provider-secret">
+        <input
+          type="text"
+          name="apiKey"
+          aria-label={t("API key")}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          data-field="key"
+          value={value}
+          placeholder={placeholder}
+          data-masked={!revealed}
+          autoComplete="off"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          data-form-type="other"
+          onChange={(event) => change(event.target.value)}
+        />
+        {!revealed && value && (
+          <span className="provider-secret-mask" aria-hidden="true">
+            {"•".repeat(value.length)}
+          </span>
+        )}
+        <button
+          type="button"
+          className="icon"
+          aria-label={label}
+          title={label}
+          onClick={() => setRevealed(!revealed)}
+        >
+          {revealed ? <EyeOff /> : <Eye />}
+        </button>
+      </div>
+      <FieldError id={errorId} message={error} />
     </div>
   );
 }

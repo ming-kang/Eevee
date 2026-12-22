@@ -11,7 +11,7 @@ export function routerMessage(index: History, entryId: number) {
   const at = index.countBefore(entryId);
   const [event] = index.read(at, at + 1);
   if (event?.entryId !== entryId || !isHistoryMessage(event))
-    throw new ProjectError("invalid_message", `No such Router message: eevee:m-${entryId}.`);
+    throw new ProjectError("invalid_request", `No such Router message: eevee:m-${entryId}.`);
   return event;
 }
 

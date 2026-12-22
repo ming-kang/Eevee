@@ -24,7 +24,7 @@ import {
   UsageStateSchema,
 } from "./common.ts";
 import { TicketSummarySchema } from "./events.ts";
-import { ProjectHistoryCursorsSchema } from "./queries.ts";
+import { ProjectHistoryCursorSchema } from "./queries.ts";
 import { RouterQuestionSchema } from "./question.ts";
 
 export const ProjectEnvSchema = unsafe<Record<string, string>>({
@@ -94,18 +94,18 @@ const RouterSummarySchema = obj({
 });
 export type RouterSummary = Static<typeof RouterSummarySchema>;
 
-const projectRows = {
+const ticketPage = {
   tickets: arr(TicketSummarySchema),
-  questions: arr(RouterQuestionSchema),
-  history: opt(ProjectHistoryCursorsSchema),
+  history: opt(ProjectHistoryCursorSchema),
 };
-export const ProjectHistoryPageSchema = obj(projectRows);
+export const ProjectHistoryPageSchema = obj(ticketPage);
 export type ProjectHistoryPage = Static<typeof ProjectHistoryPageSchema>;
 
 const ProjectCountsSchema = obj({
   totalTickets: int({ minimum: 0 }),
+  openTickets: int({ minimum: 0 }),
   runningTickets: int({ minimum: 0 }),
-  failedTickets: int({ minimum: 0 }),
+  stuckTickets: int({ minimum: 0 }),
   pendingQuestions: int({ minimum: 0 }),
   totalQuestions: int({ minimum: 0 }),
 });
@@ -116,7 +116,8 @@ export const ProjectStateSchema = obj({
   seq: int({ minimum: 0 }),
   router: RouterSummarySchema,
   counts: ProjectCountsSchema,
-  ...projectRows,
+  ...ticketPage,
+  questions: arr(RouterQuestionSchema),
 });
 export type ProjectState = Static<typeof ProjectStateSchema>;
 
@@ -147,9 +148,9 @@ export const ProjectActivitySummarySchema = obj({
   projectId: ProjectId.schema,
   routerActivity: RouterActivitySchema,
   runningTicketCount: int({ minimum: 0 }),
+  stuckTicketCount: int({ minimum: 0 }),
   pendingQuestionCount: int({ minimum: 0 }),
   lastRouterReplyAt: opt(num()),
-  failedCount: int({ minimum: 0 }),
 });
 export type ProjectActivitySummary = Static<typeof ProjectActivitySummarySchema>;
 

@@ -1,11 +1,12 @@
 import {
   DEFAULT_MCP_EXPOSURE,
+  isMcpServerName,
   type McpExposure,
   type McpServerEntryInput,
   type McpServerRoles,
 } from "@eevee/protocol";
 import { FieldErrors } from "../form-errors.ts";
-import type { Translate } from "../i18n-core.ts";
+import type { LocaleKey, Translate } from "../i18n-core.ts";
 import { type EnvRow, envRowsFromRecord, projectEnvFromRows } from "../project-env.ts";
 import { type HeaderRow, headerRows, headerValues } from "../provider-form.ts";
 
@@ -207,6 +208,14 @@ function importedEntry(value: Record<string, unknown>): Record<string, unknown> 
   if (typeof value.serverUrl === "string" && entry.url === undefined) entry.url = value.serverUrl;
   if (value.disabled === true) entry.enabled = false;
   return entry;
+}
+
+export function mcpNameIssue(name: string, taken: readonly string[]): LocaleKey | undefined {
+  if (!name) return "Server name is required.";
+  if (!isMcpServerName(name)) return "Use only letters, digits, hyphens and underscores.";
+  if (taken.includes(name))
+    return "This name is already used by another server. Choose another name.";
+  return undefined;
 }
 
 export function parseMcpServersJson(text: string, t: Translate): Record<string, unknown> {

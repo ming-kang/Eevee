@@ -81,7 +81,7 @@ export async function verifyWorkerBindings(
         dispatchNo <= lastDispatchNo ||
         binding?.ticketId !== ticket.id
       )
-        throw new ProjectError("invalid_action", `Invalid Worker ${id} on Ticket ${ticket.id}.`);
+        throw new ProjectError("internal_error", `Invalid Worker ${id} on Ticket ${ticket.id}.`);
       seen.add(id);
       lastDispatchNo = dispatchNo;
       if (hasActiveRun(worker)) active.push(worker);
@@ -96,7 +96,7 @@ export async function verifyWorkerBindings(
         (ticket.status === "stopping") === (!running && stopping);
     if (!consistent)
       throw new ProjectError(
-        "invalid_action",
+        "internal_error",
         `Inconsistent Worker activity for Ticket ${ticket.id}.`,
       );
   }

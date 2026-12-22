@@ -1,4 +1,6 @@
 import type { DirectoryEntry } from "@eevee/protocol";
+import { isApiError } from "@eevee/protocol/client";
+import { describeApiProblem, type Problem } from "./error-messages.ts";
 
 export function directoryBreadcrumbs(path: string): DirectoryEntry[] {
   const drive = /^[a-z]:[/\\]?/i.exec(path)?.[0];
@@ -40,4 +42,16 @@ export function directoryName(path: string): string {
 
 export function resolveProjectTitle(typed: string | undefined, directory: string): string {
   return typed?.trim() || directoryName(directory);
+}
+
+export function directoryProblems(error: unknown): ReadonlyMap<string, Problem> {
+  if (!isApiError(error, "workspace_missing", "workspace_not_directory", "workspace_unreadable"))
+    return new Map();
+  return new Map(
+    [error.error, ...(error.error.others ?? [])].flatMap((problem) =>
+      problem.params?.path === undefined
+        ? []
+        : [[String(problem.params.path), describeApiProblem(problem)] as const],
+    ),
+  );
 }

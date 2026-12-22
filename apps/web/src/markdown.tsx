@@ -10,6 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { addressOf } from "./address.ts";
 import {
   directWorkspaceImage,
   extractRichBlocks,
@@ -20,8 +21,10 @@ import {
   type WorkspaceImageSnapshot,
   type WorkspaceImageSources,
 } from "./eevee-links.ts";
+import { headingIndexFor } from "./heading-anchor.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
+import { opensElsewhere, pressOnSpace } from "./place-link.tsx";
 import {
   bodyStart,
   type DocumentFocus,
@@ -35,6 +38,7 @@ import {
   isKatexReady,
   loadHighlighter,
   loadKatex,
+  type MarkdownLinks,
   renderMarkdown,
   renderMarkdownIncremental,
   type StreamingMarkdownState,
@@ -112,20 +116,22 @@ const MarkdownChunk = memo(function MarkdownChunk({
   source,
   locale,
   resolveImage,
+  links,
   activeMath,
   activeCode,
 }: {
   source: string;
   locale: "en" | "zh-CN";
   resolveImage?: ((href: string) => string | undefined) | undefined;
+  links?: MarkdownLinks;
   activeMath: boolean;
   activeCode: boolean;
 }) {
   const html = useMemo(() => {
     void activeMath;
     void activeCode;
-    return { __html: renderMarkdown(source, locale, resolveImage) };
-  }, [source, locale, resolveImage, activeMath, activeCode]);
+    return { __html: renderMarkdown(source, locale, resolveImage, undefined, links) };
+  }, [source, locale, resolveImage, links, activeMath, activeCode]);
   // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
   return <div className="markdown-chunk" dangerouslySetInnerHTML={html} />;
 });
@@ -249,6 +255,21 @@ function useWorkspaceImages(
   return { segments, sources: currentDisplay.sources };
 }
 
+function revealHeading(document: Element, href: string) {
+  const headings = Array.from(document.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"));
+  const heading =
+    headings[
+      headingIndexFor(
+        headings.map(({ textContent }) => textContent),
+        href,
+      )
+    ];
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+  heading.scrollIntoView({ block: "start" });
+}
+
 export const Markdown = memo(function Markdown({
   source,
   resolveImage,
@@ -256,9 +277,11 @@ export const Markdown = memo(function Markdown({
   richBlocks = true,
   documentFocus,
   routerEntryId,
+  resolveLink,
 }: {
   source: string;
   resolveImage?: ((href: string) => string | undefined) | undefined;
+  resolveLink?: ((href: string) => string | undefined) | undefined;
   streaming?: boolean;
   richBlocks?: boolean;
   documentFocus?: DocumentFocus;
@@ -290,6 +313,16 @@ export const Markdown = memo(function Markdown({
     routerEntryId,
     streaming,
   );
+  const projectId = rich?.projectId;
+  const workspaces = rich?.workspaces;
+  const links = useMemo<MarkdownLinks | undefined>(
+    () =>
+      projectId && {
+        address: (ref) => addressOf(ref, projectId, workspaces),
+        resolve: resolveLink,
+      },
+    [projectId, workspaces, resolveLink],
+  );
   const richImages = richBlocks && !!rich;
   const effectiveImageResolver = useMemo(
     () => resolveImage ?? (richImages ? (href: string) => sources.get(href)?.url : undefined),
@@ -311,17 +344,21 @@ export const Markdown = memo(function Markdown({
         locale,
         streamState.current,
         effectiveImageResolver,
+        links,
       );
       streamState.current = next.state;
       return { __html: next.html };
     }
     streamState.current = undefined;
-    return { __html: renderMarkdown(source, locale, effectiveImageResolver, documentFocus) };
+    return {
+      __html: renderMarkdown(source, locale, effectiveImageResolver, documentFocus, links),
+    };
   }, [
     hasRichSegments,
     source,
     locale,
     effectiveImageResolver,
+    links,
     streaming,
     activeMath,
     activeCode,
@@ -336,23 +373,22 @@ export const Markdown = memo(function Markdown({
   const onClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       if (event.target instanceof Element) {
-        const link = event.target.closest<HTMLButtonElement>(
-          "button[data-ticket-link], button[data-message-link]",
-        );
-        const selection =
-          link && parseEeveeRef(link.dataset.messageLink ?? link.dataset.ticketLink ?? "");
-        if (selection?.kind === "message" && rich) {
-          rich.openMessageRef(selection);
+        const jump = event.target
+          .closest<HTMLElement>("a[data-heading-link]")
+          ?.getAttribute("href");
+        if (jump) {
+          event.preventDefault();
+          revealHeading(event.currentTarget, jump);
           return;
         }
-        if ((selection?.kind === "ticket" || selection?.kind === "worker") && rich) {
-          rich.openBoardRef(selection);
-          return;
-        }
-        const fileButton = event.target.closest<HTMLButtonElement>("button[data-eevee-file]");
-        const ref = fileButton && parseEeveeRef(fileButton.dataset.eeveeFile ?? "", routerEntryId);
-        if (ref?.kind === "file" && rich) {
-          rich.openFileRef(ref);
+        const href = event.target.closest<HTMLElement>("a[data-place-link]")?.dataset.placeLink;
+        const ref = href && parseEeveeRef(href, routerEntryId);
+        if (ref && rich) {
+          if (opensElsewhere(event)) return;
+          event.preventDefault();
+          if (ref.kind === "message") rich.openMessageRef(ref);
+          else if (ref.kind === "file") rich.openFileRef(ref);
+          else rich.openBoardRef(ref);
           return;
         }
       }
@@ -363,8 +399,13 @@ export const Markdown = memo(function Markdown({
 
   if (hasRichSegments && rich && segments) {
     return (
-      // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegates native button activation.
-      <div className="markdown" data-streaming={streaming || undefined} onClick={onClick}>
+      // biome-ignore lint/a11y/noStaticElementInteractions: delegates native link and button activation.
+      <div
+        className="markdown"
+        data-streaming={streaming || undefined}
+        onClick={onClick}
+        onKeyDown={pressOnSpace}
+      >
         {segments.map((segment) => {
           if (segment.kind === "cards") {
             return <EeveeCardGroup key={segment.key} items={segment.items} env={rich} />;
@@ -385,6 +426,7 @@ export const Markdown = memo(function Markdown({
               source={segment.raw}
               locale={locale}
               resolveImage={effectiveImageResolver}
+              links={links}
               activeMath={activeMath}
               activeCode={activeCode}
             />
@@ -395,12 +437,13 @@ export const Markdown = memo(function Markdown({
   }
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegates native button activation.
+    // biome-ignore lint/a11y/noStaticElementInteractions: delegates native link and button activation.
     <div
       ref={documentFocus ? documentRef : undefined}
       className="markdown"
       data-streaming={streaming || undefined}
       onClick={onClick}
+      onKeyDown={pressOnSpace}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
       dangerouslySetInnerHTML={html}
     />
@@ -411,9 +454,11 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
   source,
   focus,
   resolveImage,
+  resolveLink,
 }: {
   source: string;
   resolveImage?: (href: string) => string | undefined;
+  resolveLink?: (href: string) => string | undefined;
   focus?: PreviewRange;
 }) {
   const documentFocus = useMemo(() => focus && { ...focus, source }, [focus, source]);
@@ -454,6 +499,7 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
         documentFocus={documentFocus}
         source={body}
         resolveImage={resolveImage}
+        resolveLink={resolveLink}
         richBlocks={false}
       />
     </>

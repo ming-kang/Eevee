@@ -194,7 +194,8 @@ test("invalid draft URLs are rejected without echoing credentials", async () => 
     baseUrl: "https://user:private@host.test",
   });
   assert.equal(probe.ok, false);
-  assert.match(probe.error ?? "", /credentials/);
+  assert.equal(probe.error?.code, "base_url_invalid");
+  assert.match(probe.error.message, /credentials/);
   assert.equal(probe.catalogUrl, undefined);
   assert.equal(JSON.stringify(probe).includes("private"), false);
 });
@@ -252,7 +253,7 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
       models: [{ id: "existing" }],
     });
     const probed = await client.probeProvider("stub");
-    assert.equal(probed.ok, true, probed.error ?? "probe failed");
+    assert.equal(probed.ok, true, probed.error?.message);
     assert.equal(probed.catalogUrl, `${baseUrl}/v1/models`);
     assert.equal(probed.models.find((m) => m.id === "existing")?.exists, true);
     assert.equal(probed.models.find((m) => m.id === "vendor/model")?.exists, false);
@@ -293,7 +294,7 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
     });
     assert.equal(multi.provider.connectionNote?.text, `${baseUrl}/v1/models`);
     const antProbe = await client.probeProvider("stub-anthropic");
-    assert.equal(antProbe.ok, true, antProbe.error);
+    assert.equal(antProbe.ok, true, antProbe.error?.message);
     assert.equal(antProbe.catalogUrl, `${baseUrl}/v1/models`);
     assert.equal(requests.at(-1)?.headers["x-api-key"], "sk-ant");
     assert.equal(requests.at(-1)?.headers["anthropic-version"], "2023-06-01");
@@ -308,7 +309,7 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
     const redacted = await client.probeProvider("stub-anthropic", {
       headers: { "x-token": REDACTED_SECRET },
     });
-    assert.equal(redacted.ok, true, redacted.error);
+    assert.equal(redacted.ok, true, redacted.error?.message);
     assert.equal(requests.at(-1)?.headers["x-saved"], undefined);
     assert.equal(requests.at(-1)?.headers["x-token"], "test-token");
     assert.equal(requests.at(-1)?.headers.authorization, "Bearer sk-ant");
@@ -316,7 +317,7 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
       headers: {},
       authHeader: false,
     });
-    assert.equal(explicit.ok, true, explicit.error);
+    assert.equal(explicit.ok, true, explicit.error?.message);
     assert.equal(requests.at(-1)?.headers["x-api-key"], "sk-ant");
     assert.equal(requests.at(-1)?.headers.authorization, undefined);
     const moved = await client.updateProvider("stub-anthropic", { baseUrl: `${baseUrl}/proxy` });
@@ -386,7 +387,7 @@ test("provider and model update/delete report affectedRoles across settings slot
     { role: "worker", target: "settings.models.worker", modelId: "m-side" },
     { role: "profile", target: "profile:fast", modelId: "m-side" },
   ]);
-  assert.ok(sideDeleted.affectedRoles?.every((r) => r.message.includes("no longer available")));
+  assert.ok(sideDeleted.affectedRoles?.every((r) => r.impact === "missing"));
 
   const providerDeleted = await client.deleteProvider("role-provider");
   assert.deepEqual(rolesOf(providerDeleted), providerRoles);
@@ -575,7 +576,7 @@ test("importConfig applies prepared models config on success and rejects invalid
             },
           },
         }),
-        apiError(400, "invalid_models_config"),
+        apiError(400, "models_config_invalid"),
       );
       assert.equal(await readFile(file, "utf8"), original);
       await assert.rejects(readFile(`${file}.bak`));

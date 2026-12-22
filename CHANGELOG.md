@@ -5,9 +5,12 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** Live updates use WebSocket instead of Server-Sent Events, so Eevee keeps loading with many tabs open. Each message is `{event, data}`, or `{status, error}` when the stream cannot open.
 - **Breaking:** Project event streams now start with a snapshot and send one `change` per visible commit. Reconnect for a fresh snapshot instead of replaying with `after`. Ticket timelines are display history, not the state sync protocol.
 - **Breaking:** Update clients to `/api/v2`. If an initialized project loses its session database, the Engine reports the problem instead of starting over at `t-1`.
 - Projects now open on demand, recover selectively on startup, and release idle runtimes automatically.
+- **Breaking:** API errors carry a specific `code` with `params` instead of `retryable`. An unknown workspace returns 404 and an unusable project directory 422.
+- **Breaking:** `GET /projects/:projectId/tickets` searches all Tickets with `q`. Project snapshots include every open Ticket and pending question, so `history` pages only finished Tickets. Counts use `openTickets` and `stuckTickets`, and project activity uses `stuckTicketCount`, instead of the failed counts.
 - **Breaking:** Removed the `workerKeepRecentRatio` setting.
 - Configuration imports preserve the previous model file if saving settings fails. After an interruption, the Engine finishes saving the settings on startup only if `models.json` still matches the import. If an open project cannot apply saved settings, the import reports the error without undoing the save.
 - A crashed Engine no longer blocks immediate edits to model and sign-in files. Long-running updates keep their lock while the process is alive.
@@ -53,10 +56,17 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Questions show what each option means before you choose, and link to their Ticket.
 - If projects fail to load, retry from the welcome screen instead of reloading the page.
 - First-time setup walks you through connecting a model, choosing a directory and starting, and resumes where you left off. New projects take their name from the directory.
-- The sidebar lists every project with its running Tickets and pending questions. On phones, a bottom bar switches between the conversation, Board, documents and projects.
+- The sidebar lists every project and counts what needs you: pending questions and failed or blocked Tickets. A dot marks running work. On phones, a bottom bar switches between the conversation, Board, documents and projects.
 - A Ticket opens on one page with Overview, Workers and reports, and Timeline tabs. Expand it to read a Worker beside it.
 - Router replies prompted by a Worker name the Ticket they came from.
-- The command palette finds Tickets by title or ID.
+- The Board always shows every open Ticket and every Ticket with a pending question, however old, and says why failed and blocked ones are stuck.
+- Search on the Board and in the command palette covers every Ticket in the project, including requirements, to-dos, pending questions, deliveries and report summaries.
+- The browser’s Back and Forward buttons, the phone’s back gesture and Eevee’s own Back share one history. Back closes an open dialog or menu first.
+- Every project, Ticket, Worker, report, delivery and file has its own address. Reload it, bookmark it or open it in a new tab. Links copied from Eevee are web addresses, and pasting one into a message turns it into a reference. The page title names what you are looking at.
+- Relative links in replies, reports and Markdown documents, such as `docs/guide.md` or `src/main.ts:12`, open the file. Links to a heading scroll to it.
+- Error messages say what happened and what to do next in your language, beside the field they concern, with the original text under Technical details.
+- If the Engine stops, Eevee says so once, reconnects when it is back and keeps your drafts. If a project is deleted elsewhere, Eevee tells you and moves on.
+- A provider’s page lists its models first and keeps connection options under Advanced configuration.
 - Documents use one toolbar for every file type and can expand over the conversation. Files that cannot be shown explain why and what to do next.
 - Unsaved document edits survive switching projects, and Eevee asks before discarding them.
 - Forms show each error beside its field. If no model is ready, the composer says so before you type.
@@ -70,6 +80,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Fixed
 - Selecting a Ticket in the composer inserts its exact ID, such as `@t-17`. Ticket and Worker references no longer attach same-named files, and file mentions preserve leading dots.
+- Adding an MCP server under an existing name no longer overwrites the existing server.
+- Typing right after opening the command palette no longer loses the first letters.
 - Manual compaction reports whether it ran or why it was skipped, both from the command palette and from `/compact`.
 - Usage reports now accept models that report image output tokens.
 - A Worker sign-in issue no longer blocks Router messages. The Engine rejects images before queuing them for a text-only Router model.

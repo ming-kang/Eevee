@@ -1,115 +1,60 @@
 import { ConversationBusy, StorageRequestError } from "@earendil-works/pi-durable";
 import type { Schema, Static } from "@earendil-works/pi-schema";
+import { errorMessage } from "@eevee/agent";
 import { ModelsConfigError } from "@eevee/agent/models";
-import { ProjectError, type ProjectErrorCode } from "@eevee/core";
 import {
-  type ApiError,
+  type ApiErrorCode,
+  CodedError,
   formatValidationErrors,
   SchemaValidationError,
   validateWithSchema,
 } from "@eevee/protocol";
 
-type EngineErrorOptions = {
-  readonly retryable?: boolean;
-  readonly detail?: string;
-  readonly currentRevision?: number;
-  readonly current?: unknown;
-};
-
-export class EngineError extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly retryable?: boolean;
-  readonly detail?: string;
-  readonly currentRevision?: number;
-  readonly current?: unknown;
-  readonly #rawMessage: string;
-
-  constructor(
-    status: number,
-    code: string,
-    message: string,
-    detailOrOptions?: string | EngineErrorOptions,
-  ) {
-    const detail = typeof detailOrOptions === "string" ? detailOrOptions : detailOrOptions?.detail;
-    const options = typeof detailOrOptions === "string" ? undefined : detailOrOptions;
-    const retryable = options?.retryable;
-    super(detail ? `${message}: ${detail}` : message);
-    this.name = "EngineError";
-    this.status = status;
-    this.code = code;
-    this.#rawMessage = message;
-    if (retryable !== undefined) this.retryable = retryable;
-    if (detail !== undefined) this.detail = detail;
-    if (options?.currentRevision !== undefined) this.currentRevision = options.currentRevision;
-    if (options?.current !== undefined) this.current = options.current;
-  }
-
-  toApiError(): ApiError {
-    return {
-      code: this.code,
-      message: this.#rawMessage,
-      ...(this.retryable === undefined ? {} : { retryable: this.retryable }),
-      ...(this.detail === undefined ? {} : { detail: this.detail }),
-      ...(this.currentRevision === undefined ? {} : { currentRevision: this.currentRevision }),
-      ...(this.current === undefined ? {} : { current: this.current }),
-    };
-  }
+export class EngineError<C extends ApiErrorCode = ApiErrorCode> extends CodedError<C> {
+  override readonly name = "EngineError";
 }
 
-const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, code: string]> = {
-  not_ready: [412, "not_ready"],
-  invalid_action: [409, "invalid_action"],
-  ticket_not_found: [404, "ticket_not_found"],
-  ticket_busy: [409, "ticket_busy"],
-  not_ticket_worker: [409, "not_ticket_worker"],
-  invalid_profile: [400, "invalid_request"],
-  invalid_model: [400, "invalid_request"],
-  invalid_message: [400, "invalid_request"],
-  question_not_found: [404, "question_not_found"],
-  question_closed: [409, "question_closed"],
-  invalid_answer: [400, "invalid_request"],
-  task_not_found: [404, "task_not_found"],
-  task_not_running: [409, "task_not_running"],
-  log_unavailable: [410, "log_unavailable"],
-  revision_conflict: [409, "conflict"],
-  idempotency_mismatch: [422, "idempotency_mismatch"],
-};
+export function unknownProvider(provider: string): EngineError {
+  return new EngineError("provider_not_found", `Unknown provider ${provider}`, {
+    params: { provider },
+  });
+}
 
-export function toEngineError(error: unknown): unknown {
+export function authInProgress(provider: string): EngineError {
+  return new EngineError(
+    "auth_in_progress",
+    `Authentication is already in progress for ${provider}`,
+    { params: { provider } },
+  );
+}
+
+export function toCodedError(error: unknown): CodedError {
+  if (error instanceof CodedError) return error;
   if (error instanceof ModelsConfigError) {
-    return new EngineError(400, "invalid_request", error.message);
+    return new EngineError(
+      "models_config_invalid",
+      `Invalid models configuration: ${error.message}`,
+      {
+        detail: error.message,
+      },
+    );
   }
-  if (error instanceof ProjectError) {
-    const [status, code] = PROJECT_ERROR_HTTP[error.code];
-    return new EngineError(status, code, error.message, {
-      ...(error.retryable === undefined ? {} : { retryable: error.retryable }),
-      ...(error.detail === undefined ? {} : { detail: error.detail }),
-      ...(error.currentRevision === undefined ? {} : { currentRevision: error.currentRevision }),
-      ...(error.current === undefined ? {} : { current: error.current }),
-    });
+  if (error instanceof ConversationBusy) return new EngineError("router_busy", error.message);
+  if (
+    error instanceof StorageRequestError ||
+    error instanceof SchemaValidationError ||
+    error instanceof RangeError
+  ) {
+    return new EngineError("invalid_request", error.message);
   }
-  if (error instanceof ConversationBusy) {
-    return new EngineError(409, "conversation_busy", error.message);
-  }
-  if (error instanceof StorageRequestError) {
-    return new EngineError(400, "invalid_query", error.message);
-  }
-  if (error instanceof SchemaValidationError) {
-    return new EngineError(400, "invalid_request", error.message);
-  }
-  if (error instanceof RangeError) {
-    return new EngineError(400, "invalid_request", error.message);
-  }
-  return error;
+  return new EngineError("internal_error", errorMessage(error) || "Internal error");
 }
 
 export function parseQueryParams<S extends Schema>(schema: S, value: unknown): Static<S> {
   const checked = validateWithSchema(schema, value);
   if (!checked.ok) {
     throw new EngineError(
-      400,
-      "invalid_query",
+      "invalid_request",
       `Invalid query parameters: ${formatValidationErrors(checked.errors)}`,
     );
   }

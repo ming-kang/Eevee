@@ -1,5 +1,10 @@
 import type { BackgroundTaskId, ProjectId } from "../ids.ts";
-import { type StreamEndEvent, StreamEndEventSchema, type TaskReadMode } from "../schemas/common.ts";
+import {
+  parseWithSchema,
+  type StreamEndEvent,
+  StreamEndEventSchema,
+  type TaskReadMode,
+} from "../schemas/common.ts";
 import type { ListProjectTasksQuery, ListTasksQuery } from "../schemas/queries.ts";
 import {
   type ListProjectTasksResponse,
@@ -99,39 +104,31 @@ export function createTasksClient(transport: HttpTransport) {
         sinceBytes: opts?.sinceBytes,
       });
       const path = `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/stream${query}`;
-      return transport.streamDecodedSse<TaskStreamEvent>(
+      return transport.stream<TaskStreamEvent>(
         path,
-        { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
-        (sse) => {
-          if (sse.event === "snapshot") {
-            return {
-              type: "snapshot",
-              ...transport.decodeSseEvent(sse, ReadTaskResponseSchema, "task snapshot SSE payload"),
-            };
+        { signal: opts?.signal, isTerminal: ({ type }) => type === "end" },
+        (event, data) => {
+          switch (event) {
+            case "snapshot":
+              return {
+                type: "snapshot",
+                ...parseWithSchema(ReadTaskResponseSchema, data, "task snapshot"),
+              };
+            case "chunk":
+              return {
+                type: "chunk",
+                ...parseWithSchema(TaskStreamChunkEventSchema, data, "task chunk"),
+              };
+            case "status":
+              return {
+                type: "status",
+                ...parseWithSchema(TaskResponseSchema, data, "task status"),
+              };
+            case "end":
+              return { type: "end", ...parseWithSchema(StreamEndEventSchema, data, "task end") };
+            default:
+              return undefined;
           }
-          if (sse.event === "chunk") {
-            return {
-              type: "chunk",
-              ...transport.decodeSseEvent(
-                sse,
-                TaskStreamChunkEventSchema,
-                "task chunk SSE payload",
-              ),
-            };
-          }
-          if (sse.event === "status") {
-            return {
-              type: "status",
-              ...transport.decodeSseEvent(sse, TaskResponseSchema, "task status SSE payload"),
-            };
-          }
-          if (sse.event === "end") {
-            return {
-              type: "end",
-              ...transport.decodeSseEvent(sse, StreamEndEventSchema, "task end SSE payload"),
-            };
-          }
-          return undefined;
         },
       );
     },

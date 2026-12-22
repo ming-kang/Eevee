@@ -52,12 +52,12 @@ export function useWorkbenchLayout() {
     parseStoredCollapsed,
     collapsedString,
   );
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [drag, setDrag] = useState<{ side: "left" | "right"; width: number }>();
   const mobile = viewportWidth <= MOBILE_MAX;
   const drawer = !mobile && viewportWidth <= DRAWER_MAX;
   const navClosed = !mobile && navCollapsed;
-  const inspectorClosed = !mobile && (drawer ? !drawerOpen : inspectorCollapsed);
+  const wide = !mobile && !drawer;
+  const inspectorClosed = wide && inspectorCollapsed;
   const widths = resolveEffectivePanelWidths({
     viewportWidth,
     navWidth: drag?.side === "left" ? drag.width : navWidth,
@@ -67,11 +67,7 @@ export function useWorkbenchLayout() {
   });
 
   useEffect(() => {
-    function resize() {
-      const width = window.innerWidth;
-      setViewportWidth(width);
-      if (width <= MOBILE_MAX || width > DRAWER_MAX) setDrawerOpen(false);
-    }
+    const resize = () => setViewportWidth(window.innerWidth);
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
@@ -80,14 +76,12 @@ export function useWorkbenchLayout() {
   const toggleNav = useCallback(() => setNavCollapsed((closed) => !closed), [setNavCollapsed]);
 
   const openInspector = useCallback(() => {
-    if (drawer) setDrawerOpen(true);
-    else if (!mobile) setInspectorCollapsed(false);
-  }, [drawer, mobile, setInspectorCollapsed]);
+    if (wide) setInspectorCollapsed(false);
+  }, [wide, setInspectorCollapsed]);
 
   const closeInspector = useCallback(() => {
-    if (drawer) setDrawerOpen(false);
-    else if (!mobile) setInspectorCollapsed(true);
-  }, [drawer, mobile, setInspectorCollapsed]);
+    if (wide) setInspectorCollapsed(true);
+  }, [wide, setInspectorCollapsed]);
 
   const previewNav = useCallback((width: number) => setDrag({ side: "left", width }), []);
   const previewInspector = useCallback((width: number) => setDrag({ side: "right", width }), []);

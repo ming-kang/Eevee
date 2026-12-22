@@ -29,6 +29,19 @@ test("Markdown refs retain link order, normalized file locations, images and tic
   ]);
 });
 
+test("plain links and images point at workspace files", () => {
+  assert.deepEqual(
+    extractMarkdownRefs(
+      "See [main](src/main.ts:18), [guide][g] and ![chart](out/chart.png) on [site](https://example.org).\n\n[g]: docs/guide.md#install",
+    ),
+    [
+      { kind: "file", path: "src/main.ts", start: 18 },
+      { kind: "file", path: "docs/guide.md" },
+      { kind: "file", path: "out/chart.png" },
+    ],
+  );
+});
+
 test("code, escaped examples, plain text, unused definitions and invalid destinations aren't refs", () => {
   const example = `[link](${ticket}) ![image](eevee:file/photo.png)`;
   for (const sample of [

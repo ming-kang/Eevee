@@ -165,9 +165,15 @@ function collapsedCodeLines(text: string): number {
   return hidden >= MIN_HIDDEN_CODE_LINES ? hidden : 0;
 }
 
-import { formatFileRefLocation, parseEeveeRef } from "./eevee-links.ts";
+import { type EeveeRef, formatFileRefLocation, parseEeveeRef } from "./eevee-links.ts";
+
+export type MarkdownLinks = {
+  readonly address: (ref: EeveeRef) => string;
+  readonly resolve?: ((href: string) => string | undefined) | undefined;
+};
 
 let activeImageResolver: ((href: string) => string | undefined) | undefined;
+let activeLinks: MarkdownLinks | undefined;
 
 function createMarkdown(locale: Locale, selected?: ReadonlySet<Token>) {
   const renderer = new Renderer();
@@ -185,13 +191,18 @@ function createMarkdown(locale: Locale, selected?: ReadonlySet<Token>) {
   renderer.html = ({ text }) => escapeHtml(text);
   renderer.link = function ({ href, tokens }) {
     const label = this.parser.parseInline(tokens);
-    const ref = parseEeveeRef(href);
-    if (ref?.kind === "message")
-      return `<button type="button" class="ticket-link" data-message-link="${escapeHtml(href)}">${label}</button>`;
-    if (ref?.kind === "ticket" || ref?.kind === "worker")
-      return `<button type="button" class="ticket-link" data-ticket-link="${escapeHtml(href)}">${label}</button>`;
-    if (ref?.kind === "file")
-      return `<button type="button" class="eevee-file-link" data-eevee-file="${escapeHtml(href)}" title="${escapeHtml(formatFileRefLocation(ref))}">${label}</button>`;
+    if (href.startsWith("#") && href.length > 1)
+      return `<a data-heading-link href="${escapeHtml(href)}">${label}</a>`;
+    const target = activeLinks?.resolve?.(href) ?? href;
+    const ref = parseEeveeRef(target);
+    if (ref) {
+      const address = activeLinks ? ` href="${escapeHtml(activeLinks.address(ref))}"` : "";
+      const look =
+        ref.kind === "file"
+          ? `class="eevee-file-link" title="${escapeHtml(formatFileRefLocation(ref))}"`
+          : 'class="ticket-link"';
+      return `<a ${look} data-place-link="${escapeHtml(target)}"${address}>${label}</a>`;
+    }
     return /^(https?:\/\/|mailto:)/i.test(href)
       ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
       : label;
@@ -242,9 +253,11 @@ export function renderMarkdown(
   locale: Locale = "en",
   resolveImage?: (href: string) => string | undefined,
   focus?: DocumentFocus,
+  links?: MarkdownLinks,
 ): string {
-  const prev = activeImageResolver;
+  const prev = [activeImageResolver, activeLinks] as const;
   activeImageResolver = resolveImage;
+  activeLinks = links;
   try {
     if (focus) {
       const html = focusedMarkdown((selected) => createMarkdown(locale, selected), source, focus);
@@ -258,7 +271,7 @@ export function renderMarkdown(
     }
     return markdown[locale].parse(source.replace(/^\uFEFF/, ""), { async: false });
   } finally {
-    activeImageResolver = prev;
+    [activeImageResolver, activeLinks] = prev;
   }
 }
 
@@ -267,6 +280,7 @@ export type StreamingMarkdownState = {
   katexReady: boolean;
   hlReady: boolean;
   resolveImage?: (href: string) => string | undefined;
+  links?: MarkdownLinks;
   lockedRaw: string;
   lockedHtml: string;
 };
@@ -285,6 +299,7 @@ export function renderMarkdownIncremental(
   locale: Locale,
   state: StreamingMarkdownState | undefined,
   resolveImage?: (href: string) => string | undefined,
+  links?: MarkdownLinks,
 ): { html: string; state: StreamingMarkdownState } {
   source = source.replace(/^\uFEFF/, "");
   const katexReady = isKatexReady();
@@ -295,6 +310,7 @@ export function renderMarkdownIncremental(
     state.katexReady === katexReady &&
     state.hlReady === hlReady &&
     state.resolveImage === resolveImage &&
+    state.links === links &&
     source.startsWith(state.lockedRaw) &&
     !refDefPattern.test(source.slice(state.lockedRaw.length));
 
@@ -303,15 +319,24 @@ export function renderMarkdownIncremental(
   const tail = baseRaw ? source.slice(baseRaw.length) : source;
   const md = markdown[locale];
 
-  const prev = activeImageResolver;
+  const prev = [activeImageResolver, activeLinks] as const;
   activeImageResolver = resolveImage;
+  activeLinks = links;
   try {
     const tokens = md.lexer(tail);
     if (Object.keys(tokens.links).length > 0) {
       const html = baseRaw ? md.parse(source, { async: false }) : md.parser(tokens);
       return {
         html,
-        state: { locale, katexReady, hlReady, resolveImage, lockedRaw: "", lockedHtml: "" },
+        state: {
+          locale,
+          katexReady,
+          hlReady,
+          resolveImage,
+          links,
+          lockedRaw: "",
+          lockedHtml: "",
+        },
       };
     }
 
@@ -335,7 +360,7 @@ export function renderMarkdownIncremental(
       const lockedHtml = baseHtml + newlyLockedHtml;
       return {
         html: lockedHtml + md.parser(liveTail),
-        state: { locale, katexReady, hlReady, resolveImage, lockedRaw, lockedHtml },
+        state: { locale, katexReady, hlReady, resolveImage, links, lockedRaw, lockedHtml },
       };
     }
 
@@ -346,11 +371,12 @@ export function renderMarkdownIncremental(
         katexReady,
         hlReady,
         resolveImage,
+        links,
         lockedRaw: baseRaw,
         lockedHtml: baseHtml,
       },
     };
   } finally {
-    activeImageResolver = prev;
+    [activeImageResolver, activeLinks] = prev;
   }
 }

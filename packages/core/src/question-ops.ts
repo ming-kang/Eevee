@@ -118,19 +118,19 @@ export async function createRouterQuestion(
     throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
   }
   if (input.items.length === 0) {
-    throw new ProjectError("invalid_message", "A question requires at least one item.");
+    throw new ProjectError("invalid_request", "A question requires at least one item.");
   }
   const items = input.items.map((item) => {
     const question = item.question.trim();
     if (question === "") {
-      throw new ProjectError("invalid_message", "Question text must not be empty.");
+      throw new ProjectError("invalid_request", "Question text must not be empty.");
     }
     const labels = new Set<string>();
     for (const option of item.options ?? []) {
       const label = option.label.trim().toLowerCase();
       if (!label || label === "other" || labels.has(label)) {
         throw new ProjectError(
-          "invalid_message",
+          "invalid_request",
           "Option labels must be non-empty, unique, and not use the reserved label 'Other'.",
         );
       }
@@ -140,22 +140,22 @@ export async function createRouterQuestion(
       item.recommended !== undefined &&
       !item.options?.some((option) => option.label === item.recommended)
     )
-      throw new ProjectError("invalid_message", "recommended must match an option label exactly.");
+      throw new ProjectError("invalid_request", "recommended must match an option label exactly.");
     return { ...cloneQuestionItem(item), question };
   });
 
   return host.commit(async (tx) => {
-    if (ticketId !== undefined) {
-      if (!(await tx.doc(TicketDoc, ticketId, null)).ticket)
-        throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
-    }
+    const ticket =
+      ticketId === undefined ? undefined : (await tx.doc(TicketDoc, ticketId, null)).ticket;
+    if (ticketId !== undefined && !ticket)
+      throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
     const index = await tx.doc(ProjectIndexDoc);
     const serial = nextSerialCounter(index.lastQuestion, "Question");
     const id = QuestionId.from(serial);
     const doc = await tx.doc(RouterQuestionDoc, id, id);
     if (doc.id !== id || doc.items.length > 0 || index.pendingQuestionIds.includes(id)) {
       throw new ProjectError(
-        "invalid_action",
+        "internal_error",
         `Question ${id} already exists; refusing to overwrite it.`,
       );
     }
@@ -163,6 +163,8 @@ export async function createRouterQuestion(
     index.lastQuestion = serial;
     index.pendingQuestionIds.push(id);
     if (ticketId !== undefined) doc.ticketId = ticketId;
+    // The Ticket change republishes a closed Ticket that has already left the project view.
+    if (ticket) ticket.updatedAt = now;
     doc.items = items;
     doc.createdAt = now;
     doc.updatedAt = now;
@@ -232,13 +234,13 @@ export async function answerRouterQuestion(
     }
     if (!Array.isArray(input.answers) || input.answers.length !== doc.items.length)
       throw new ProjectError(
-        "invalid_answer",
+        "invalid_request",
         `Question ${questionId} expects ${doc.items.length} answer(s), received ${
           Array.isArray(input.answers) ? input.answers.length : 0
         }.`,
       );
     if (input.answers.some((answer) => typeof answer !== "string" || answer.trim() === ""))
-      throw new ProjectError("invalid_answer", `Question ${questionId} has a blank answer.`);
+      throw new ProjectError("invalid_request", `Question ${questionId} has a blank answer.`);
     doc.answers = [...input.answers];
     doc.status = "answered";
     doc.updatedAt = host.now?.() ?? Date.now();

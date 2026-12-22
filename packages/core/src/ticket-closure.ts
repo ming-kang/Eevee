@@ -27,7 +27,7 @@ export async function reopenTicketInTx(
   const from = ticket.status;
   if (!isClosedTicket(ticket))
     throw new ProjectError(
-      "invalid_message",
+      "invalid_request",
       "Only a completed or stopped Ticket can be reopened.",
     );
   await setTicketStatus(tx, ticket, "draft");
@@ -41,7 +41,7 @@ function stopTarget(ticket: StoredTicket, target: StopTicketRequest): StoredWork
   if ("allWorkers" in target) return;
   const worker = requireWorker(ticket, target.workerId);
   if (!hasActiveRun(worker) && worker.status !== "stopped")
-    throw new ProjectError("ticket_busy", "The selected Worker is no longer active.");
+    throw new ProjectError("worker_not_running", "The selected Worker is no longer active.");
   return worker;
 }
 
@@ -76,7 +76,7 @@ export async function stopTicketInTx(
 ): Promise<TicketRevisionEvent[]> {
   const from = ticket.status;
   if (from === "done")
-    throw new ProjectError("invalid_message", "A completed Ticket cannot be stopped.");
+    throw new ProjectError("ticket_completed", "A completed Ticket cannot be stopped.");
   const target = stopTarget(ticket, input);
   if (ticket.wholeStopRequested || (target && target.status !== "running")) return [];
   const now = next.updatedAt;

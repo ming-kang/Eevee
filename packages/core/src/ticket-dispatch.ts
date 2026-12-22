@@ -62,7 +62,7 @@ function parseTarget(target: WorkerTarget): WorkerTarget {
       : target;
   if (!validateWithSchema(WorkerTargetSchema, normalized).ok)
     throw new ProjectError(
-      "invalid_message",
+      "invalid_request",
       "Start a Worker with a one-line title and optional profile and history, or send to a workerId.",
     );
   return normalized;
@@ -169,7 +169,7 @@ export async function sendTicket(
 ): Promise<SendTicketResponse> {
   const normalized = parseTarget(target);
   if (typeof content !== "string" || !content.trim())
-    throw new ProjectError("invalid_message", "Ticket message must not be empty.");
+    throw new ProjectError("invalid_request", "Ticket message must not be empty.");
   const request = dispatchRequest(normalized, content, options.taskId);
   const before = await readStoredTicket(harness, id, context);
   const previous = await harness.snapshot(TicketSubmissionsDoc, id, context);

@@ -1,29 +1,13 @@
-import { EeveeApiError } from "@eevee/protocol/client";
 import { ArrowUp, ChevronRight, Folder, FolderPlus, GitBranch, Search } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, useQuery } from "./api.ts";
 import { directoryBreadcrumbs, filterDirectories } from "./directory-browser-core.ts";
-import { FieldError } from "./form-fields.tsx";
+import type { Problem } from "./error-messages.ts";
+import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 
 const LIMIT = 200;
-
-export async function unreachableDirectories(
-  error: unknown,
-  paths: readonly string[],
-): Promise<ReadonlySet<string>> {
-  if (!(error instanceof EeveeApiError) || error.error.code !== "not_ready") return new Set();
-  const checked = await Promise.all(
-    paths.map((path) =>
-      api.listDirectories({ path, limit: 1 }).then(
-        ({ exactDirectory }) => exactDirectory === null,
-        () => true,
-      ),
-    ),
-  );
-  return new Set(paths.filter((_, index) => checked[index]));
-}
 
 export function DirectoryBrowser({
   initialPath,
@@ -71,6 +55,10 @@ function DirectoryPanel({
   );
   const { data, error } = useQuery(load);
   const location = data?.resolvedDir;
+  const missing: Problem | undefined =
+    path && data?.exactDirectory === null
+      ? { text: "Can’t find {path}. It may have been moved or deleted.", params: { path } }
+      : undefined;
   useLayoutEffect(() => {
     const element = breadcrumb.current;
     if (location && element) element.scrollLeft = element.scrollWidth;
@@ -168,7 +156,7 @@ function DirectoryPanel({
           }}
         />
       )}
-      <ErrorLine message={error || filtered.error} />
+      <ErrorLine message={error || filtered.error || missing} />
       <div className="directory-contents">
         <aside className="directory-shortcuts scroll" aria-label={t("Directory shortcuts")}>
           {roots.map((entry) => (
@@ -254,18 +242,18 @@ function NewFolder({
   const { t } = useI18n();
   const [name, setName] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  const errorId = useId();
-  const action = useAction();
+  const form = useFormAction({ directory_name_invalid: "name", directory_exists: "name" });
   useEffect(() => {
-    if (!action.busy) input.current?.focus();
-  }, [action.busy]);
+    if (!form.busy) input.current?.focus();
+  }, [form.busy]);
   return (
     <form
+      {...form.props}
       className="grid gap-1"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!name.trim() || action.busy) return;
-        void action.run(async () =>
+        if (!name.trim() || form.busy) return;
+        void form.run(async () =>
           created((await api.createDirectory({ parent, name: name.trim() })).path),
         );
       }}
@@ -275,23 +263,23 @@ function NewFolder({
           ref={input}
           className="input"
           aria-label={t("Folder name")}
-          aria-invalid={action.error ? true : undefined}
-          aria-describedby={action.error ? errorId : undefined}
+          {...form.field("name")}
           placeholder={t("Folder name")}
           value={name}
           onChange={(event) => {
             setName(event.target.value);
-            action.clear();
+            form.reset();
           }}
         />
-        <button type="submit" className="button" disabled={!name.trim() || action.busy}>
+        <button type="submit" className="button" disabled={!name.trim() || form.busy}>
           {t("Create folder")}
         </button>
-        <button type="button" className="button" disabled={action.busy} onClick={cancel}>
+        <button type="button" className="button" disabled={form.busy} onClick={cancel}>
           {t("Cancel")}
         </button>
       </div>
-      <FieldError id={errorId} message={action.error} />
+      <FieldError id={form.errorId("name")} message={form.issues.name} />
+      <ErrorLine message={form.error} />
     </form>
   );
 }

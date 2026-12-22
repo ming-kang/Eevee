@@ -55,9 +55,9 @@ export type ProjectIndexState = {
 };
 
 export type TicketIndexState = {
-  ids: TicketId[];
   openIds: TicketId[];
-  failedCount: number;
+  closedIds: TicketId[];
+  stuckCount: number;
   lastTicket: number;
 };
 
@@ -91,7 +91,7 @@ export function lastSerialCounter(value: unknown, label: string): number {
     value < 0 ||
     value > MAX_SERIAL
   ) {
-    throw new ProjectError("invalid_action", `Invalid ${label} serial counter.`);
+    throw new ProjectError("internal_error", `Invalid ${label} serial counter.`);
   }
   return value;
 }
@@ -99,7 +99,7 @@ export function lastSerialCounter(value: unknown, label: string): number {
 export function nextSerialCounter(value: unknown, label: string): number {
   const last = lastSerialCounter(value, label);
   if (last >= MAX_SERIAL) {
-    throw new ProjectError("invalid_action", `Exhausted ${label} serial counter.`);
+    throw new ProjectError("internal_error", `Exhausted ${label} serial counter.`);
   }
   return last + 1;
 }
@@ -139,9 +139,9 @@ export const TicketDoc = defineDocFamily<{ ticket?: StoredTicket }, null>({
 
 export const TicketIndexDoc = defineDoc<TicketIndexState>({
   kind: "eevee.ticket-index",
-  version: 1,
+  version: 2,
   scope: "session",
-  initial: () => ({ ids: [], openIds: [], failedCount: 0, lastTicket: 0 }),
+  initial: () => ({ openIds: [], closedIds: [], stuckCount: 0, lastTicket: 0 }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,
 });
 

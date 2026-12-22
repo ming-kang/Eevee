@@ -1,6 +1,8 @@
 import type { ConversationViewPayload, ProjectId } from "@eevee/protocol";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, errorMessage } from "./api.ts";
+import { api } from "./api.ts";
+import { onReconnect } from "./connection.ts";
+import { type Problem, toProblem } from "./error-messages.ts";
 import type { HistoryGap } from "./transcript.ts";
 import {
   entryIdFromKey,
@@ -53,7 +55,7 @@ export function useTranscriptHistory(
   const [request, setRequest] = useState<Request>();
   const [failure, setFailure] = useState<{
     request: Request;
-    message: string;
+    problem: Problem;
     target?: TranscriptFocus;
   }>();
   const [located, setLocated] = useState<TranscriptFocus>();
@@ -76,7 +78,7 @@ export function useTranscriptHistory(
         .catch((cause) => {
           if (signal.aborted) return;
           controller.abort();
-          setFailure({ request: next, message: errorMessage(cause), target });
+          setFailure({ request: next, problem: toProblem(cause), target });
         })
         .finally(() => {
           if (inFlight.current !== controller) return;
@@ -85,6 +87,14 @@ export function useTranscriptHistory(
         });
     },
     [projectId, read, target],
+  );
+
+  useEffect(
+    () =>
+      onReconnect(() =>
+        setFailure((previous) => (previous?.problem.offline ? undefined : previous)),
+      ),
+    [],
   );
 
   useLayoutEffect(() => {

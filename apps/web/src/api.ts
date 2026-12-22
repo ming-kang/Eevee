@@ -1,10 +1,18 @@
 import { API_PREFIX, ProjectId } from "@eevee/protocol";
-import { createEeveeClient, EeveeApiError } from "@eevee/protocol/client";
+import { createEeveeClient } from "@eevee/protocol/client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { formatRunError } from "./run-feedback.ts";
+import {
+  connectedFetch,
+  isOffline,
+  onReconnect,
+  reconnecting,
+  suspectConnection,
+} from "./connection.ts";
+import { type Problem, toActionProblem, toProblem } from "./error-messages.ts";
 
 const deletedProjects = new Set<ProjectId>();
 const deletingProjects = new Set<ProjectId>();
+const deletedHere = new Set<ProjectId>();
 const workspaceRequests = new Map<ProjectId, Set<AbortController>>();
 
 export const workspaceFetch: typeof fetch = async (input, init) => {
@@ -14,9 +22,9 @@ export const workspaceFetch: typeof fetch = async (input, init) => {
   const encodedId =
     path.startsWith(API_PREFIX) &&
     /^\/projects\/([^/]+)\/files(?:\/|$)/.exec(path.slice(API_PREFIX.length))?.[1];
-  if (!encodedId || method.toUpperCase() !== "GET") return fetch(input, init);
+  if (!encodedId || method.toUpperCase() !== "GET") return connectedFetch(input, init);
   const projectId = decodeURIComponent(encodedId);
-  if (!ProjectId.is(projectId)) return fetch(input, init);
+  if (!ProjectId.is(projectId)) return connectedFetch(input, init);
   const controller = new AbortController();
   if (deletedProjects.has(projectId) || deletingProjects.has(projectId)) controller.abort();
   const parent = init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -26,7 +34,7 @@ export const workspaceFetch: typeof fetch = async (input, init) => {
   workspaceRequests.set(projectId, requests);
   requests.add(controller);
   try {
-    const response = await fetch(input, { ...init, signal });
+    const response = await connectedFetch(input, { ...init, signal });
     signal.throwIfAborted();
     return response;
   } finally {
@@ -46,6 +54,10 @@ export function retireProject(projectId: ProjectId) {
   abortWorkspaceRequests(projectId);
 }
 
+export function deletedInThisWindow(projectId: ProjectId) {
+  return deletingProjects.has(projectId) || deletedHere.has(projectId);
+}
+
 export function isRetiredProject(projectId: ProjectId) {
   return deletedProjects.has(projectId);
 }
@@ -55,6 +67,7 @@ export async function deleteProject(projectId: ProjectId) {
   abortWorkspaceRequests(projectId);
   try {
     await api.deleteProject(projectId);
+    deletedHere.add(projectId);
     retireProject(projectId);
   } finally {
     deletingProjects.delete(projectId);
@@ -64,14 +77,6 @@ export async function deleteProject(projectId: ProjectId) {
 
 function isAbort(error: unknown) {
   return error instanceof Error && error.name === "AbortError";
-}
-
-export function errorMessage(error: unknown) {
-  if (error instanceof EeveeApiError && error.error.detail) {
-    const detail = formatRunError(error.error.detail);
-    if (detail.raw) return `${error.error.message}: ${detail.message}`;
-  }
-  return formatRunError(error instanceof Error ? error.message : String(error)).message;
 }
 
 type InFlightEntry = {
@@ -100,6 +105,7 @@ const queryKeys = new Map<string, QueryKey>();
 const inFlightQueries = new WeakMap<object, Map<string, InFlightEntry>>();
 const queryCache = new Map<string, CachedEntry>();
 const MAX_QUERY_CACHE = 64;
+const RECONNECT_MS = 2000;
 
 function writeQueryCache(key: string, data: unknown) {
   queryCache.delete(key);
@@ -244,7 +250,7 @@ export function useQuery<T>(
     [cacheKey],
   );
   const generation = useSyncExternalStore(subscribe, getGeneration, getGeneration);
-  const [result, setResult] = useState<{ data?: T; error?: string }>(() => {
+  const [result, setResult] = useState<{ data?: T; error?: Problem }>(() => {
     if (cacheKey) {
       const cached = readQueryCache(cacheKey);
       if (cached) return { data: cached.data as T };
@@ -253,6 +259,16 @@ export function useQuery<T>(
   });
   const lastLoad = useRef(load);
   const lastCacheKey = useRef(cacheKey);
+  const unreached = useRef(false);
+  const [reconnects, setReconnects] = useState(0);
+  useEffect(
+    () =>
+      onReconnect(() => {
+        if (unreached.current) setReconnects((count) => count + 1);
+      }),
+    [],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a reconnect repeats an unanswered request.
   useEffect(() => {
     const loadChanged = lastLoad.current !== load;
     const keyChanged = lastCacheKey.current !== cacheKey;
@@ -274,6 +290,7 @@ export function useQuery<T>(
       }
     }
 
+    unreached.current = false;
     const current = fetchQuery(load, revision, cacheKey);
     let active = true;
     void current.promise.then(
@@ -281,19 +298,63 @@ export function useQuery<T>(
         if (active && current.isCurrent()) setResult({ data });
       },
       (error) => {
-        if (active && current.isCurrent() && !isAbort(error)) {
-          setResult((previous) => ({ data: previous.data, error: errorMessage(error) }));
-        }
+        if (!active || !current.isCurrent() || isAbort(error)) return;
+        const problem = toProblem(error);
+        if (problem.offline) unreached.current = true;
+        else setResult((previous) => ({ data: previous.data, error: problem }));
       },
     );
     return () => {
       active = false;
       current.release();
     };
-  }, [load, revision, enabled, cacheKey, staleTimeMs, generation, getGeneration]);
+  }, [load, revision, enabled, cacheKey, staleTimeMs, generation, getGeneration, reconnects]);
   if (lastLoad.current === load && lastCacheKey.current === cacheKey) return result;
   const cached = cacheKey ? readQueryCache(cacheKey) : undefined;
   return cached ? { data: cached.data as T } : {};
+}
+
+type StreamSession = {
+  readonly signal: AbortSignal;
+  readonly alive: () => void;
+};
+type StreamReader = (session: StreamSession) => Promise<"done" | "dropped" | "restart">;
+type ProblemReport = (problem: Problem | undefined) => void;
+
+export function keepStreaming(read: StreamReader, report: ProblemReport) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const link = reconnecting(() => void run());
+  let failures = 0;
+  let startedAt = 0;
+  const alive = () => {
+    failures = 0;
+    report(undefined);
+  };
+  async function run() {
+    let problem: Problem | undefined;
+    startedAt = Date.now();
+    try {
+      const outcome = await read({ signal, alive });
+      if (signal.aborted || outcome === "done") return;
+      if (outcome === "restart") return link.schedule(0);
+    } catch (error) {
+      if (signal.aborted) return;
+      problem = toProblem(error);
+    }
+    failures++;
+    if (problem && !problem.offline) report(problem);
+    else {
+      suspectConnection();
+      if (failures > 2 && !isOffline()) report({ text: "Live updates stopped. Reconnecting…" });
+    }
+    link.schedule(Date.now() - startedAt > RECONNECT_MS ? 0 : RECONNECT_MS);
+  }
+  void run();
+  return () => {
+    controller.abort();
+    link.stop();
+  };
 }
 
 export function useStream<T>(
@@ -301,47 +362,35 @@ export function useStream<T>(
   receive: (event: T) => boolean | undefined,
   enabled = true,
 ) {
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Problem>();
   useEffect(() => {
     if (!enabled) {
-      setError("");
+      setError(undefined);
       return;
     }
-    const controller = new AbortController();
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    async function run() {
-      try {
-        for await (const event of connect(controller.signal)) {
-          if (controller.signal.aborted) return;
-          setError("");
-          if (receive(event)) return;
-        }
-        if (!controller.signal.aborted) setError("Disconnected. Reconnecting…");
-      } catch (error) {
-        if (!controller.signal.aborted) setError(errorMessage(error));
+    return keepStreaming(async ({ signal, alive }) => {
+      for await (const event of connect(signal)) {
+        if (signal.aborted) return "done";
+        alive();
+        if (receive(event)) return "done";
       }
-      if (!controller.signal.aborted) retry = setTimeout(run, 2000);
-    }
-    void run();
-    return () => {
-      controller.abort();
-      clearTimeout(retry);
-    };
+      return "dropped";
+    }, setError);
   }, [connect, receive, enabled]);
   return error;
 }
 
 export function useAction() {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const clear = useCallback(() => setError(""), []);
+  const [error, setError] = useState<Problem>();
+  const clear = useCallback(() => setError(undefined), []);
   const run = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
       await action();
     } catch (error) {
-      setError(errorMessage(error));
+      setError(toActionProblem(error));
     } finally {
       setBusy(false);
     }

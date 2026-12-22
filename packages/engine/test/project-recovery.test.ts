@@ -111,8 +111,8 @@ test("project summaries come from persisted activity without opening projects", 
       projectId: brokenId,
       routerActivity: "idle" as const,
       runningTicketCount: 0,
+      stuckTicketCount: 1,
       pendingQuestionCount: 2,
-      failedCount: 1,
     };
     setup.store.saveProjectActivity(broken, false);
     await writeFile(projectPaths(setup.layout, brokenId).sessionDb, "not a sqlite database");
@@ -233,7 +233,7 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
         "recovered Worker prompt without opening the project manually",
       );
       await waitFor(async () => {
-        const { tickets } = await recovered.engine.projects.listTickets(queued.id);
+        const { tickets } = await recovered.engine.projects.getState(queued.id);
         return tickets[0]?.status === "review";
       }, "recovered Worker finished");
     } finally {

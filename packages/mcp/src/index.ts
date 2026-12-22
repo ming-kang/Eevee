@@ -1,4 +1,5 @@
 export {
+  conflictingMcpServer,
   type McpServerEntry,
   parseMcpConfig,
   validateMcpServerEntry,

@@ -10,10 +10,10 @@ import {
   type TicketId,
 } from "@eevee/protocol";
 import { EngineError } from "../src/engine-error.ts";
-import { SSE_MAX_FRAME_BYTES } from "../src/http-sse.ts";
+import { MAX_FRAME_BYTES } from "../src/live-stream.ts";
 import { apiError, createRouterWork, TEST_PROJECT_ID, withTestEngine } from "./helpers.ts";
 
-test("bounded project snapshot paginates all older tickets via getProjectHistory", async () => {
+test("bounded project snapshot paginates all older closed tickets via getProjectHistory", async () => {
   await withTestEngine(async ({ client, engine, dir }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "History" })).project
       .id;
@@ -22,6 +22,7 @@ test("bounded project snapshot paginates all older tickets via getProjectHistory
     const createdIds: TicketId[] = [];
     for (let i = 1; i <= 70; i += 1) {
       const ticket = await work.create({ title: `Ticket ${i}` });
+      await work.update(ticket.id, { status: "stopped", allWorkers: true });
       createdIds.push(ticket.id);
     }
 
@@ -50,6 +51,37 @@ test("bounded project snapshot paginates all older tickets via getProjectHistory
     assert.equal(seenTicketIds.size, createdIds.length);
     for (const id of createdIds) {
       assert.ok(seenTicketIds.has(id), `missing ticket ${id} after history pagination`);
+    }
+  });
+});
+
+test("ticket search reaches Tickets outside the snapshot and validates its query", async () => {
+  await withTestEngine(async ({ client, engine, dir, url }) => {
+    const projectId = (await client.createProject({ workspaces: [dir], title: "Search" })).project
+      .id;
+    const work = await createRouterWork(engine, projectId);
+    for (let i = 1; i <= 40; i += 1) {
+      const ticket = await work.create({
+        title: `Ticket ${i}`,
+        body: i === 1 ? `${"Long. ".repeat(100)}Keep the needle & thread.` : "Plain.",
+      });
+      await work.update(ticket.id, { status: "stopped", allWorkers: true });
+    }
+    const { tickets } = await client.getProjectState(projectId);
+    assert.ok(!tickets.some(({ id }) => id === "t-1"));
+
+    const found = await client.searchTickets(projectId, { q: "needle & thread" });
+    assert.deepEqual(
+      found.tickets.map(({ id }) => id),
+      ["t-1"],
+    );
+    assert.equal(found.more, false);
+    const cut = await client.searchTickets(projectId, { q: "ticket", limit: 5 });
+    assert.equal(cut.tickets.length, 5);
+    assert.equal(cut.more, true);
+    for (const query of ["", "?q=", "?q=%20", "?q=a&limit=0", "?q=a&limit=101"]) {
+      const response = await fetch(`${url}${API_PREFIX}/projects/${projectId}/tickets${query}`);
+      assert.equal(response.status, 400, query);
     }
   });
 });
@@ -121,22 +153,20 @@ test("project history rejects empty requests, unknown or duplicate keys, and inv
       "?tickets=abc",
       "?tickets=",
       "?tickets=9007199254740992",
-      "?questions=0",
-      "?questions=-2",
-      "?questions=9007199254740992",
+      "?questions=1",
     ];
 
     for (const query of invalidQueries) {
       const response = await fetch(`${url}${API_PREFIX}/projects/${projectId}/history${query}`);
       assert.equal(response.status, 400, `expected 400 for query "${query}"`);
       const body = (await response.json()) as { code?: string };
-      assert.equal(body.code, "invalid_query", `expected invalid_query for query "${query}"`);
+      assert.equal(body.code, "invalid_request", `expected invalid_request for query "${query}"`);
     }
 
     await assert.rejects(
-      engine.projects.getHistory(projectId, {}),
+      engine.projects.getHistory(projectId, { tickets: 0 }),
       (err: unknown) =>
-        err instanceof EngineError && err.status === 400 && err.code === "invalid_query",
+        err instanceof EngineError && err.status === 400 && err.code === "invalid_request",
     );
     await assert.rejects(
       client.getProjectHistory(TEST_PROJECT_ID, { tickets: 1 }),
@@ -145,7 +175,7 @@ test("project history rejects empty requests, unknown or duplicate keys, and inv
   });
 });
 
-test("SSE project events snapshot stays bounded under 4MiB with 52 large-preview questions while getQuestion preserves full previews", async () => {
+test("live project events snapshot stays bounded under 4MiB with 52 large-preview questions while getQuestion preserves full previews", async () => {
   await withTestEngine(async ({ client, engine, dir }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "LargeQuestions" }))
       .project.id;
@@ -181,7 +211,7 @@ test("SSE project events snapshot stays bounded under 4MiB with 52 large-preview
         const first = await stream.next();
         assert.ok(!first.done && first.value.type === "snapshot");
         const { state } = first.value;
-        assert.ok(Buffer.byteLength(JSON.stringify(state)) < SSE_MAX_FRAME_BYTES);
+        assert.ok(Buffer.byteLength(JSON.stringify(state)) < MAX_FRAME_BYTES);
         assert.ok(state.questions.every((item) => item.partial));
         return state;
       } finally {
@@ -196,23 +226,6 @@ test("SSE project events snapshot stays bounded under 4MiB with 52 large-preview
     const first = await snapshot();
     assert.equal(first.counts?.pendingQuestions, 0);
     assert.ok(first.questions.length > 0 && first.questions.length < 52);
-    assert.ok(first.history?.questions !== undefined);
-    const seenQuestionIds = new Set(first.questions.map((item) => item.id));
-    let cursor: number | undefined = first.history.questions;
-    let pages = 0;
-    while (cursor !== undefined) {
-      pages += 1;
-      assert.ok(pages <= 10, "question history pagination should converge");
-      const page = await client.getProjectHistory(projectId, { questions: cursor });
-      assert.ok(page.questions.length > 0);
-      for (const item of page.questions) {
-        seenQuestionIds.add(item.id);
-      }
-      cursor = page.history?.questions;
-    }
-
-    assert.equal(seenQuestionIds.size, questionIds.length);
-
     const firstId = questionIds[0];
     assert.ok(firstId);
     const firstDetail = await client.getQuestion(projectId, firstId);

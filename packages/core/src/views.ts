@@ -121,13 +121,13 @@ export function routerSummary(
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
-  const { runningTickets, pendingQuestions, failedTickets } = state.counts;
+  const { runningTickets, stuckTickets, pendingQuestions } = state.counts;
   return {
     projectId: state.projectId,
     routerActivity: state.router.activity,
     runningTicketCount: runningTickets,
+    stuckTicketCount: stuckTickets,
     pendingQuestionCount: pendingQuestions,
     ...(state.router.lastReplyAt !== undefined && { lastRouterReplyAt: state.router.lastReplyAt }),
-    failedCount: failedTickets + (state.router.activity === "failed" ? 1 : 0),
   };
 }

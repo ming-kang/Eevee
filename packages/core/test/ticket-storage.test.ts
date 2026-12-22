@@ -145,11 +145,12 @@ test("only active Tickets survive in the work queue, with a durable owner per Wo
   await router.work.update(id, { status: "stopped", allWorkers: true });
   assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.ticketIds, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.openIds, []);
+  assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, [id]);
   assert.equal((await tickets.get(id)).status, "stopped");
   await tickets.delete(id);
   assert.equal(await harness.snapshot(WorkerBindingDoc, workerId, context), undefined);
   assert.equal(await harness.snapshot(TicketDoc, id, context), undefined);
-  assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.ids, []);
+  assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, []);
 });
 
 test("a task trimmed during its own commit still updates the project view atomically", async (t) => {

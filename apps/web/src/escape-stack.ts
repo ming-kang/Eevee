@@ -32,6 +32,44 @@ export function createEscapeStack(target: EventTarget) {
   };
 }
 
+export type OverlayStack = {
+  readonly count: number;
+  closeTop(): void;
+  subscribe(listener: () => void): void;
+};
+
+export function createOverlayStack() {
+  const closers: Array<() => void> = [];
+  const listeners = new Set<() => void>();
+  const changed = () => {
+    for (const listener of listeners) listener();
+  };
+  return {
+    get count() {
+      return closers.length;
+    },
+    closeTop() {
+      closers.at(-1)?.();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+    },
+    push(close: () => void) {
+      const closer = () => close();
+      closers.push(closer);
+      changed();
+      return () => {
+        const index = closers.indexOf(closer);
+        if (index === -1) return;
+        closers.splice(index, 1);
+        changed();
+      };
+    },
+  };
+}
+
+export const overlays = createOverlayStack();
+
 let pushLayer: ReturnType<typeof createEscapeStack> | undefined;
 
 export function useEscapeLayer(active: boolean, onEscape: () => void) {
@@ -44,4 +82,15 @@ export function useEscapeLayer(active: boolean, onEscape: () => void) {
     pushLayer ??= createEscapeStack(document);
     return pushLayer(() => latest.current());
   }, [active]);
+}
+
+export function useOverlay(open: boolean, close: () => void) {
+  const latest = useRef(close);
+  useLayoutEffect(() => {
+    latest.current = close;
+  }, [close]);
+  useEscapeLayer(open, close);
+  useLayoutEffect(() => {
+    if (open) return overlays.push(() => latest.current());
+  }, [open]);
 }

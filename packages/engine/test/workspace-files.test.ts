@@ -243,11 +243,11 @@ test("resolveInsideWorkspace rejects traversal and escaping symlinks", async () 
 
     await assert.rejects(
       () => resolveInsideWorkspace(ws, "../outside.txt"),
-      (err: unknown) => err instanceof EngineError && err.code === "invalid_path",
+      (err: unknown) => err instanceof EngineError && err.code === "path_outside_workspace",
     );
     await assert.rejects(
       () => resolveInsideWorkspace(ws, outside),
-      (err: unknown) => err instanceof EngineError && err.code === "invalid_path",
+      (err: unknown) => err instanceof EngineError && err.code === "path_outside_workspace",
     );
 
     const linkPath = join(ws, "escape.txt");
@@ -258,7 +258,7 @@ test("resolveInsideWorkspace rejects traversal and escaping symlinks", async () 
     }
     await assert.rejects(
       () => resolveInsideWorkspace(ws, "escape.txt"),
-      (err: unknown) => err instanceof EngineError && err.code === "invalid_path",
+      (err: unknown) => err instanceof EngineError && err.code === "path_outside_workspace",
     );
   });
 });
@@ -625,7 +625,7 @@ test("WorkspaceFileIndex.listTree returns path-first snapshots with dotfiles, em
 
     await assert.rejects(
       () => index.listTree([ws, docs], { workspace: 2 }),
-      (err: unknown) => err instanceof EngineError && err.code === "invalid_workspace",
+      (err: unknown) => err instanceof EngineError && err.code === "workspace_not_found",
     );
 
     await writeFile(join(ws, "src", "added.ts"), "export const y = 2;\n", "utf8");

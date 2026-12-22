@@ -211,7 +211,7 @@ test("Ticket results keep each run addressable during later work, after compacti
             expectedRevision: reviewed.ticket.revision,
             acceptance: { reportWorkers: [firstWorker] },
           }),
-          { code: "invalid_message" },
+          { code: "invalid_request" },
         );
         const completed = await work.update(ticketId, {
           status: "done",
@@ -398,7 +398,10 @@ test("Ticket result HTTP queries and Worker paths reject invalid parameters", as
       for (const value of values) {
         const response = await fetch(`${base}?${parameter}=${encodeURIComponent(value)}`);
         assert.equal(response.status, 400, `${parameter}=${value}`);
-        assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_query");
+        assert.equal(
+          parseWithSchema(ApiErrorSchema, await response.json()).code,
+          "invalid_request",
+        );
       }
     }
 
@@ -411,7 +414,7 @@ test("Ticket result HTTP queries and Worker paths reject invalid parameters", as
     for (const value of ["", "1", "yes", "TRUE", "true "]) {
       const response = await fetch(`${base}?reportsOnly=${encodeURIComponent(value)}`);
       assert.equal(response.status, 400, `reportsOnly=${value}`);
-      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_query");
+      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_request");
     }
     const valid = await fetch(`${base}?before=1&limit=100`);
     assert.equal(valid.status, 200);

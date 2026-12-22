@@ -24,7 +24,11 @@ import {
   parseWithSchema,
   TicketId,
 } from "@eevee/protocol";
-import type { ConversationStreamEvent, ProjectEventsStreamEvent } from "@eevee/protocol/client";
+import {
+  type ConversationStreamEvent,
+  isApiError,
+  type ProjectEventsStreamEvent,
+} from "@eevee/protocol/client";
 import { decodeCursor, encodeCursor } from "../src/cursor.ts";
 import { Engine } from "../src/engine.ts";
 import { EngineError } from "../src/engine-error.ts";
@@ -88,7 +92,10 @@ test("startEngineHttpServer binds only to 127.0.0.1 and rejects cross-origin req
         assert.equal(await (await fetch(`${server.url}/page`, { headers })).text(), "SPA");
         const unmatchedApi = await fetch(`${server.url}/api/unknown`, { headers });
         assert.equal(unmatchedApi.status, 404);
-        assert.equal(parseWithSchema(ApiErrorSchema, await unmatchedApi.json()).code, "not_found");
+        assert.equal(
+          parseWithSchema(ApiErrorSchema, await unmatchedApi.json()).code,
+          "route_not_found",
+        );
         const response = await fetch(`${server.url}${API_PREFIX}/health`);
         assert.equal(response.status, 200);
         assert.equal(parseWithSchema(HealthResponseSchema, await response.json()).pid, process.pid);
@@ -129,16 +136,23 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         auth: { apiKey: { name: "Key", resolve: async () => undefined } },
       }),
     );
-    const notReady = apiError(412, "not_ready");
+    const unauthenticated = apiError(412, "provider_unauthenticated");
 
     await withTestEngine(
       async ({ client, engine }) => {
-        for (const [title, workspace] of [
-          ["Missing", missingDir],
-          ["File", notADir],
-        ] as const) {
-          await assert.rejects(client.createProject({ workspaces: [workspace], title }), notReady);
-        }
+        await assert.rejects(
+          client.createProject({ workspaces: [ws, missingDir, notADir], title: "Unusable" }),
+          (error) => {
+            assert.ok(isApiError(error, "workspace_missing"));
+            assert.equal(error.status, 422);
+            assert.deepEqual(error.error.params, { path: missingDir });
+            assert.deepEqual(
+              error.error.others?.map(({ code, params }) => ({ code, params })),
+              [{ code: "workspace_not_directory", params: { path: notADir } }],
+            );
+            return true;
+          },
+        );
         if (process.platform !== "win32" && process.getuid?.() !== 0) {
           const unreadableDir = join(dir, "unreadable");
           await mkdir(unreadableDir, { recursive: true });
@@ -146,7 +160,7 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
           try {
             await assert.rejects(
               client.createProject({ workspaces: [unreadableDir], title: "Unreadable" }),
-              notReady,
+              apiError(422, "workspace_unreadable"),
             );
           } finally {
             await chmod(unreadableDir, 0o755);
@@ -156,19 +170,24 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
           .id;
         await assert.rejects(
           client.updateProject(projectId, { workspaces: [missingDir] }),
-          notReady,
+          apiError(422, "workspace_missing"),
         );
 
         const initialReady = await client.ready();
         assert.equal(initialReady.ready, false);
         assert.ok(initialReady.issues.some((i) => i.area === "router_model"));
         assert.ok(initialReady.issues.some((i) => i.area === "worker_model"));
-        await assert.rejects(client.sendRouterMessage(projectId, { text: "hello" }), notReady);
+        await assert.rejects(client.sendRouterMessage(projectId, { text: "hello" }), (error) => {
+          assert.ok(isApiError(error, "model_unconfigured"));
+          assert.equal(error.status, 412);
+          assert.deepEqual(error.error.params, { role: "Router" });
+          return true;
+        });
 
         const work = await createRouterWork(engine, projectId);
         const draft = await work.create({ title: "Draft without worker", body: "v1" });
         const sendDraft = () => work.send(draft.id, { kind: "start", title: "Work" }, "work");
-        await assert.rejects(sendDraft(), { code: "not_ready" });
+        await assert.rejects(sendDraft(), { code: "model_unconfigured" });
 
         await client.patchSettings({
           models: { router: { provider: "unauth-prov", modelId: "unauth-1" } },
@@ -194,7 +213,7 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         });
         const handle = await engine.openProject(projectId);
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-        await assert.rejects(sendDraft(), { code: "not_ready" });
+        await assert.rejects(sendDraft(), { code: "provider_unauthenticated" });
 
         await client.patchSettings({
           models: {
@@ -205,7 +224,10 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         const routerAuth = (await client.ready()).issues.find((issue) => issue.area === "auth");
         assert.equal(routerAuth?.role, "router");
         assert.equal(routerAuth?.provider, "unauth-prov");
-        await assert.rejects(client.sendRouterMessage(projectId, { text: "not ready" }), notReady);
+        await assert.rejects(
+          client.sendRouterMessage(projectId, { text: "not ready" }),
+          unauthenticated,
+        );
 
         await client.patchSettings({
           models: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
@@ -252,7 +274,7 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
   });
 });
 
-test("HTTP endpoints satisfy protocol contracts, stream ProjectState and Router SSE", async () => {
+test("HTTP endpoints satisfy protocol contracts, stream ProjectState and the Router", async () => {
   const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
   const models = createModels();
   models.setProvider(faux.provider);
@@ -321,7 +343,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and Router 
         const hasIdleTicket =
           folded?.tickets.some((t) => t.id === ticketId && t.status === "review") ?? false;
         return hasRouterFinal && hasIdleTicket;
-      }, "SSE conversation and state updates");
+      }, "live conversation and state updates");
       const stateSeqs = stateEvents.flatMap((evt) =>
         evt.type === "change" ? [evt.change.seq] : [],
       );
@@ -616,15 +638,18 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
       });
       assert.equal(badSchema.status, 400);
       await assert.rejects(client.getProject(TEST_PROJECT_ID), apiError(404));
-      const missingEvents = await fetch(`${url}${API_PREFIX}/projects/${TEST_PROJECT_ID}/events`);
-      assert.equal(missingEvents.status, 404);
-      parseWithSchema(ApiErrorSchema, await missingEvents.json());
+      await assert.rejects(
+        client.streamProjectEvents(TEST_PROJECT_ID).next(),
+        apiError(404, "project_not_found"),
+      );
 
       const projectId = (await client.createProject({ workspaces: [ws], title: "Shared" })).project
         .id;
-      for (const query of ["from=0", "min=10&max=5"]) {
-        const res = await fetch(`${url}${API_PREFIX}/projects/${projectId}/router/stream?${query}`);
-        assert.equal(res.status, 400, query);
+      for (const window of [{ from: 0 }, { min: 10, max: 5 }]) {
+        await assert.rejects(
+          client.streamRouter(projectId, window).next(),
+          apiError(400, "invalid_request"),
+        );
       }
       await assert.rejects(
         client.getTicket(projectId, TicketId.from(99999999)),
@@ -634,7 +659,7 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
       const compacted = await client.compactRouter(projectId);
       assert.equal(compacted.ok, true);
       assert.equal(compacted.compacted, false);
-      assert.match(compacted.reason, /nothing|not enough/i);
+      assert.equal(compacted.reason, "too_short");
       await client.patchSettings({ models: { router: model } });
       assert.deepEqual(
         (await client.getModelProfiles()).profiles.map((p) => [p.id, p.model]),

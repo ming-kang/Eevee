@@ -3,8 +3,15 @@ import { ChevronRight } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { failureLabels, failureSection, formatRunError, retryCountdown } from "./run-feedback.ts";
+import {
+  failureDetail,
+  failureLabels,
+  failureSection,
+  formatRunError,
+  retryCountdown,
+} from "./run-feedback.ts";
 import { settledTps, TpsTracker } from "./tps.ts";
+import { ErrorLine } from "./ui.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
 
 export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedConversationLive) {
@@ -195,11 +202,14 @@ function Countdown({ at, attempt }: { at: number; attempt?: number }) {
 export function RunError({ detail, standalone = true }: { detail: string; standalone?: boolean }) {
   const { t } = useI18n();
   const error = formatRunError(detail);
+  if (standalone)
+    return (
+      <ErrorLine
+        message={{ text: failureLabels(undefined, detail)[0], detail: error.raw ?? error.message }}
+      />
+    );
   return (
-    <div
-      className={standalone ? "error run-error" : "run-error"}
-      role={standalone ? "alert" : undefined}
-    >
+    <div className="run-error">
       <p>{error.message}</p>
       {error.raw && (
         <details>
@@ -236,7 +246,9 @@ export const RunFeedback = memo(function RunFeedback({
         {retryAt !== undefined && <Countdown at={retryAt} attempt={attempt} />}
       </div>
       {hint && <p>{t(hint)}</p>}
-      {detail && <RunError detail={detail} standalone={false} />}
+      {detail && failureDetail({ reason, detail }) && (
+        <RunError detail={detail} standalone={false} />
+      )}
       {(retry || section) && (
         <div className="run-feedback-actions">
           {retry && (

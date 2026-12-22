@@ -3,7 +3,6 @@ import type { ProjectHandle } from "@eevee/core";
 import type { ProjectDetail, ProjectId } from "@eevee/protocol";
 import type { DataDirLayout } from "./data-dir.ts";
 import type { ConfigMutationDeps, EngineKnobs } from "./engine-config.ts";
-import { toEngineError } from "./engine-error.ts";
 import type { SkillsDeps } from "./engine-skills.ts";
 import type { ProjectPool } from "./project-pool.ts";
 import type { EngineStore } from "./store.ts";
@@ -26,9 +25,5 @@ export async function inProject<T>(
   run: (handle: ProjectHandle) => Promise<T>,
 ): Promise<T> {
   using project = await deps.pool.acquireProject(projectId);
-  try {
-    return await run(project.handle);
-  } catch (error) {
-    throw toEngineError(error);
-  }
+  return await run(project.handle);
 }

@@ -119,25 +119,30 @@ export function isContainedIn(root: string, candidate: string): boolean {
 }
 
 function workspaceUnreadableError(targetPath: string, error: unknown): EngineError {
-  const code = errorCode(error);
-  const status = code === "EACCES" || code === "EPERM" ? 403 : 422;
-  const detail = errorMessage(error);
-  return new EngineError(
-    status,
-    "workspace_unreadable",
-    `Workspace path is unreadable: ${targetPath}`,
-    detail,
-  );
+  return new EngineError("workspace_unreadable", `Workspace path is unreadable: ${targetPath}`, {
+    params: { path: targetPath },
+    detail: errorMessage(error),
+  });
+}
+
+export function outsideWorkspace(message: string, path: string): EngineError {
+  return new EngineError("path_outside_workspace", message, { params: { path } });
+}
+
+export function fileNotFound(path: string): EngineError {
+  return new EngineError("file_not_found", `Workspace file not found: ${path}`, {
+    params: { path },
+  });
 }
 
 export async function resolveInsideWorkspace(root: string, relPath: string): Promise<string> {
   if (relPath.length === 0 || relPath.includes("\0") || isAbsolute(relPath)) {
-    throw new EngineError(400, "invalid_path", `Invalid workspace file path: ${relPath}`);
+    throw outsideWorkspace(`Invalid workspace file path: ${relPath}`, relPath);
   }
   const resolvedRoot = resolve(root);
   const candidate = resolve(resolvedRoot, relPath);
   if (!isContainedIn(resolvedRoot, candidate)) {
-    throw new EngineError(400, "invalid_path", `Path escapes workspace: ${relPath}`);
+    throw outsideWorkspace(`Path escapes workspace: ${relPath}`, relPath);
   }
   let realRoot: string;
   try {
@@ -153,10 +158,10 @@ export async function resolveInsideWorkspace(root: string, relPath: string): Pro
     if (code === "EACCES" || code === "EPERM") {
       throw workspaceUnreadableError(candidate, error);
     }
-    throw new EngineError(404, "file_not_found", `Workspace file not found: ${relPath}`);
+    throw fileNotFound(relPath);
   }
   if (!isContainedIn(realRoot, realCandidate)) {
-    throw new EngineError(400, "invalid_path", `Symlink escapes workspace: ${relPath}`);
+    throw outsideWorkspace(`Symlink escapes workspace: ${relPath}`, relPath);
   }
   return realCandidate;
 }
@@ -186,7 +191,7 @@ export async function resolveWorkspaceFileRef(
       size: found.size,
     };
   }
-  throw new EngineError(404, "file_not_found", `Workspace file not found: ${ref.path}`);
+  throw fileNotFound(ref.path);
 }
 
 type IndexedWorkspaceFile = {
@@ -595,8 +600,7 @@ export class WorkspaceFileIndex {
             const root = workspaces[opts.workspace];
             if (root === undefined) {
               throw new EngineError(
-                400,
-                "invalid_workspace",
+                "workspace_not_found",
                 `Unknown workspace index ${opts.workspace}`,
               );
             }

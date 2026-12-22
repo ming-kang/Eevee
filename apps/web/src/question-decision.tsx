@@ -1,10 +1,9 @@
-import type { ProjectId, RouterQuestion } from "@eevee/protocol";
+import { type ProjectId, plainText, type RouterQuestion } from "@eevee/protocol";
 import { ChevronLeft, ChevronRight, KanbanSquare } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, useAction } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
-import { plainText } from "./markdown-text.ts";
 import {
   answersComplete,
   clearQuestionDraft,

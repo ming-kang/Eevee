@@ -46,6 +46,7 @@ import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
 import {
   ACTIVE_TICKET_STATUSES,
   assertTicketRevision,
+  indexedTicketIds,
   listStoredTickets,
   readStoredTicket,
   recordTicketActivity,
@@ -105,9 +106,9 @@ async function createTicketInTx(
   const serial = nextSerialCounter(index.lastTicket, "Ticket");
   const id = TicketId.from(serial);
   const doc = await tx.doc(TicketDoc, id, null);
-  if (doc.ticket !== undefined || index.ids.includes(id)) {
+  if (doc.ticket !== undefined || indexedTicketIds(index).includes(id)) {
     throw new ProjectError(
-      "invalid_action",
+      "internal_error",
       `Ticket ${id} already exists; refusing to overwrite it.`,
     );
   }
@@ -128,7 +129,7 @@ async function createTicketInTx(
     lastTodo,
   };
   index.lastTicket = serial;
-  index.ids.push(id);
+  index.openIds.push(id);
   const preview = ticketPreview(ticket.body);
   await recordTicketRevision(
     tx,
@@ -238,7 +239,7 @@ export async function updateTicket(
     const ticket = await requireTicketInTx(tx, ticketId);
     if (!update)
       throw new ProjectError(
-        "invalid_message",
+        "invalid_request",
         "Edit, reopen, stop or accept a Ticket separately.",
       );
     if (update.status === "done" && isCompletionReplay(ticket, update)) return toTicket(ticket);
@@ -308,7 +309,7 @@ export async function markTicketSeen(
 export async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
   const owner = await workerInTx(tx, WorkerId.from(conversationId));
   if (!owner)
-    throw new ProjectError("not_ticket_worker", "This conversation is not bound to a Ticket.");
+    throw new ProjectError("invalid_request", "This conversation is not bound to a Ticket.");
   if (owner.worker.status !== "running")
     throw new ProjectError("ticket_busy", "This Worker is no longer running.");
   return owner;

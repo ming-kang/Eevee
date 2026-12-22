@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { createCompositionGuard } from "./composition-guard.ts";
 import { appendAnnotation, routerDraftKey } from "./drafts.ts";
-import { useEscapeLayer } from "./escape-stack.ts";
+import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
@@ -44,7 +44,7 @@ function AnnotationPrompt({
   useLayoutEffect(() => {
     field.current?.focus({ preventScroll: true });
   }, []);
-  useEscapeLayer(true, close);
+  useOverlay(true, close);
   useEffect(() => {
     function outside(event: PointerEvent) {
       if (event.target instanceof Node && !popup.current?.contains(event.target)) close();

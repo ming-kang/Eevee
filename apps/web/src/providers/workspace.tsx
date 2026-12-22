@@ -7,9 +7,11 @@ import type {
 import { CircleAlert, Plus, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, invalidateModelCatalog, useAction, useQuery } from "../api.ts";
+import { describeApiProblem, ProblemError } from "../error-messages.ts";
 import { useI18n } from "../i18n.tsx";
-import type { LocaleKey } from "../i18n-core.ts";
-import { configuredProviders } from "../provider-form.ts";
+import type { LocaleKey, Translate } from "../i18n-core.ts";
+import { ProblemDetails } from "../problem-details.tsx";
+import { configuredProviders, SEARCH_THRESHOLD } from "../provider-form.ts";
 import { refreshReadiness } from "../readiness.tsx";
 import { showToast } from "../toast.tsx";
 import { Empty, ErrorLine } from "../ui.tsx";
@@ -56,17 +58,19 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
         <button type="button" className="button" onClick={() => setAdding(true)}>
           <Plus /> {t("Add provider")}
         </button>
-        <div className="settings-search">
-          <Search />
-          <input
-            type="search"
-            name="providerSearch"
-            aria-label={t("Search providers")}
-            placeholder={t("Search providers")}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </div>
+        {configuredProviders(providers, "", initialProvider).length > SEARCH_THRESHOLD && (
+          <div className="settings-search">
+            <Search />
+            <input
+              type="search"
+              name="providerSearch"
+              aria-label={t("Search providers")}
+              placeholder={t("Search providers")}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        )}
         <div className="settings-list scroll">
           {items.map((provider) => (
             <button
@@ -121,11 +125,13 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
             <ul>
               {data.diagnostics.map(({ path, message, line, column }) => (
                 <li key={JSON.stringify([path, line, column, message])}>
-                  <code>
-                    {path}
-                    {line ? `:${line}` : ""}
-                  </code>{" "}
-                  {message}
+                  {t(
+                    "{path} has errors, so some provider settings may not apply. Fix it, then select “Reload config”.",
+                    { path },
+                  )}
+                  <ProblemDetails
+                    detail={line ? `${line}${column ? `:${column}` : ""}: ${message}` : message}
+                  />
                 </li>
               ))}
             </ul>
@@ -155,6 +161,25 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
         />
       )}
     </div>
+  );
+}
+
+function affectedText(
+  { role, target, modelId, impact }: AffectedModelReference,
+  provider: ProviderDetail,
+  t: Translate,
+) {
+  return t(
+    impact === "missing"
+      ? "{model}, used by {role}, is no longer available. Choose another model in Settings."
+      : "The connection used by {role} for {model} changed. Test the model to make sure it still works.",
+    {
+      model: provider.models.find(({ id }) => id === modelId)?.name ?? modelId,
+      role:
+        role === "profile"
+          ? t("the profile “{name}”", { name: target.replace(/^profile:/, "") })
+          : t(role === "router" ? "the Router" : "the Worker"),
+    },
   );
 }
 
@@ -229,7 +254,8 @@ function ProviderPane({
                 setNotice(undefined);
                 const response = await api.refreshModels({ providers: [id], force: true });
                 await refresh();
-                if (response.errors[id]) throw new Error(response.errors[id]);
+                const problem = response.errors[id];
+                if (problem) throw new ProblemError(describeApiProblem(problem));
                 setNotice("Models refreshed");
               })
             }
@@ -300,14 +326,16 @@ function ProviderPane({
       )}
       {affected.length > 0 && (
         <div className="provider-diagnostics" role="status">
-          {affected.map(({ role, target, message }) => (
-            <p key={`${role}:${target}`}>{message}</p>
+          {affected.map((reference) => (
+            <p key={`${reference.role}:${reference.target}`}>
+              {affectedText(reference, provider, t)}
+            </p>
           ))}
         </div>
       )}
       <ProviderAuth provider={provider} refresh={refresh} />
-      <ProviderConfig key={configRevision} provider={provider} catalog={catalog} change={change} />
       <ProviderModels provider={provider} catalog={catalog} change={change} />
+      <ProviderConfig key={configRevision} provider={provider} catalog={catalog} change={change} />
     </>
   );
 }

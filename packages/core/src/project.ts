@@ -33,7 +33,7 @@ import type {
   ListProjectTasksQuery,
   ListTasksQuery,
   MarkRequest,
-  ProjectHistoryCursors,
+  ProjectHistoryCursor,
   ProjectHistoryPage,
   ProjectId,
   ProjectState,
@@ -42,6 +42,8 @@ import type {
   QuestionLocation,
   RestoreRouterInputsResponse,
   RouterQuestion,
+  SearchTicketsQuery,
+  SearchTicketsResponse,
   SendRouterMessageResponse,
   StopTicketRequest,
   Ticket,
@@ -88,6 +90,7 @@ import {
 import { listTicketMentions } from "./ticket-mentions.ts";
 import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
 import { listTicketAcceptances, listTicketResults, readTicketResult } from "./ticket-results.ts";
+import { searchTickets } from "./ticket-search.ts";
 import { workerTicketId } from "./ticket-store.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
@@ -156,6 +159,7 @@ type ProjectRouterHandle = {
 
 type ProjectTicketsHandle = {
   list(context?: Context): Promise<Ticket[]>;
+  search(query: SearchTicketsQuery, context?: Context): Promise<SearchTicketsResponse>;
   get(ticketId: TicketId, context?: Context): Promise<Ticket>;
   results(
     ticketId: TicketId,
@@ -255,7 +259,7 @@ export type ProjectHandle = {
   readonly backgroundTasks: ProjectTasksHandle;
   readonly questions: ProjectQuestionsHandle;
   snapshot(context?: Context): Promise<ProjectState>;
-  history(cursors: ProjectHistoryCursors, context?: Context): Promise<ProjectHistoryPage>;
+  history(cursor: ProjectHistoryCursor, context?: Context): Promise<ProjectHistoryPage>;
   subscribeEvents(listener: ProjectEventListener): () => void;
   settled(): Promise<void>;
   readonly busy: boolean;
@@ -279,14 +283,15 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
         state: { outcome },
       } = await harness.waitForTask(task, context);
       if (outcome.status !== "completed") {
-        return { ok: true, compacted: false, reason: `Compaction ${outcome.status}.` };
-      }
-      if (outcome.result.entryId === undefined && outcome.result.submissionId === undefined) {
         return {
           ok: true,
           compacted: false,
-          reason: "Not enough conversation history to compact.",
+          reason: outcome.status === "aborted" ? "stopped" : "failed",
+          ...("error" in outcome && outcome.error && { detail: outcome.error.message }),
         };
+      }
+      if (outcome.result.entryId === undefined && outcome.result.submissionId === undefined) {
+        return { ok: true, compacted: false, reason: "too_short" };
       }
       return { ok: true, compacted: true };
     };
@@ -321,6 +326,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
 
   const tickets: ProjectTicketsHandle = {
     list: (context = BACKGROUND_CONTEXT) => listTickets(harness, context),
+    search: (query, context = BACKGROUND_CONTEXT) => searchTickets(harness, query, context),
     get: (ticketId, context = BACKGROUND_CONTEXT) => readTicket(harness, ticketId, context),
     results: (id, options = {}, context = BACKGROUND_CONTEXT) =>
       listTicketResults(harness, id, options, context),
@@ -389,8 +395,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     backgroundTasks,
     questions,
     snapshot: (context = BACKGROUND_CONTEXT) => runtime.snapshot(context),
-    history: (cursors, context = BACKGROUND_CONTEXT) =>
-      readProjectHistory(harness, cursors, context),
+    history: (cursor, context = BACKGROUND_CONTEXT) => readProjectHistory(harness, cursor, context),
     subscribeEvents: (listener) => runtime.subscribeEvents(listener),
     settled: () => runtime.settled(),
     get busy() {

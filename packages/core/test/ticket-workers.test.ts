@@ -246,7 +246,7 @@ test("new Worker titles and history are validated, bound in receipts and preserv
     invalid({ kind: "start", title: "Valid", history: "all" }),
   ]) {
     await assert.rejects(routerSendTicket(project, id, target, "Work."), {
-      code: "invalid_message",
+      code: "invalid_request",
     });
   }
   assert.deepEqual((await tickets.get(id)).workers, []);

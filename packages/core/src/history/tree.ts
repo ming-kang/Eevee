@@ -35,7 +35,7 @@ export function readTree(index: RouterHistoryIndex, input: TreeQuery): TreePage 
     query,
   } = parseWithSchema(TreeQuerySchema, input, "TreeQuery");
   if ([before, after, around].filter((x) => x !== undefined).length > 1)
-    throw new ProjectError("invalid_message", "Use only one of before, after or around.");
+    throw new ProjectError("invalid_request", "Use only one of before, after or around.");
   const filter = { mode, query: query?.trim(), ...periodRange(date), limit: limit + 1 };
   const earlier =
     after === undefined

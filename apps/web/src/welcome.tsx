@@ -1,12 +1,14 @@
 import type { ModelChoice, ProjectSummary, ProviderDetail } from "@eevee/protocol";
 import { Check, FolderOpen, Plug, RotateCw } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
 import { api, invalidateModelCatalog, useModelCatalog, useQuery } from "./api.ts";
-import { DirectoryBrowser, unreachableDirectories } from "./directory-browser.tsx";
-import { resolveProjectTitle } from "./directory-browser-core.ts";
+import { DirectoryBrowser } from "./directory-browser.tsx";
+import { directoryProblems, resolveProjectTitle } from "./directory-browser-core.ts";
+import type { Problem } from "./error-messages.ts";
 import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
+import { lazyPart } from "./lazy-part.ts";
 import { ModelCascader } from "./model-picker.tsx";
 import {
   isModelAvailable,
@@ -22,7 +24,7 @@ import type { SettingsSection } from "./settings.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 import { SettingsButton } from "./workbench-sidebar.tsx";
 
-const AddProviderDialog = lazy(() =>
+const AddProviderDialog = lazyPart(() =>
   import("./providers/add-provider.tsx").then((m) => ({ default: m.AddProviderDialog })),
 );
 
@@ -37,7 +39,7 @@ export function Welcome({
   created,
 }: {
   ready: boolean;
-  error?: string;
+  error?: Problem;
   retry: () => void;
   covered: boolean;
   openSettings: OpenSettings;
@@ -90,7 +92,7 @@ function Steps({
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(readOnboardingDraft);
-  const [missing, setMissing] = useState(false);
+  const [unusable, setUnusable] = useState<Problem>();
   const [connecting, setConnecting] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const providers = useQuery(api.listProviders, models.length);
@@ -149,7 +151,7 @@ function Steps({
           change={() => setBrowsing(true)}
         >
           <p>{t("Eevee reads and writes files in this directory.")}</p>
-          {missing && <FieldError message={t("Can't find this directory.")} />}
+          <FieldError message={unusable} />
           <button
             type="button"
             className="primary"
@@ -167,9 +169,9 @@ function Steps({
               models={models}
               change={save}
               manage={() => openSettings("providers")}
-              unreachable={() => {
+              unreachable={(problem) => {
                 save({ ...draft, directory: "" });
-                setMissing(true);
+                setUnusable(problem);
               }}
               created={(project) => {
                 writeOnboardingDraft(undefined);
@@ -190,7 +192,7 @@ function Steps({
           close={() => setBrowsing(false)}
           select={(directory) => {
             save({ ...draft, directory });
-            setMissing(false);
+            setUnusable(undefined);
             setBrowsing(false);
           }}
         />
@@ -278,7 +280,7 @@ function StartForm({
   models: Parameters<typeof isModelAvailable>[1];
   change: (draft: OnboardingDraft) => void;
   manage: () => void;
-  unreachable: () => void;
+  unreachable: (problem: Problem) => void;
   created: (project: ProjectSummary) => void;
 }) {
   const { t } = useI18n();
@@ -309,8 +311,9 @@ function StartForm({
             const { project } = await api.createProject({ title, workspaces: [draft.directory] });
             created(project);
           } catch (error) {
-            if (!(await unreachableDirectories(error, [draft.directory])).size) throw error;
-            unreachable();
+            const problem = directoryProblems(error).get(draft.directory);
+            if (!problem) throw error;
+            unreachable(problem);
           }
         });
       }}
@@ -334,7 +337,7 @@ function StartForm({
           models={models}
           value={chosen ?? null}
           manage={manage}
-          error={form.issues.model}
+          error={form.issueText("model")}
           disabled={!settings.data && !settings.error}
           onChange={(next) => {
             setPicked(next ?? undefined);

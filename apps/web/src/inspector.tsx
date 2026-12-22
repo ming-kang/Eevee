@@ -1,10 +1,10 @@
-import {
-  isClosedTicket,
-  type ProjectSummary,
-  type QuestionId,
-  type RouterQuestion,
-  type TicketSummary as Ticket,
-  type WorkspaceFile,
+import type {
+  ProjectCounts,
+  ProjectSummary,
+  QuestionId,
+  RouterQuestion,
+  TicketSummary as Ticket,
+  WorkspaceFile,
 } from "@eevee/protocol";
 import { ArrowLeft, FileText, KanbanSquare, PanelRightClose } from "lucide-react";
 import { type Dispatch, memo, type ReactNode, type SetStateAction } from "react";
@@ -30,6 +30,7 @@ export const Inspector = memo(function Inspector({
   documents,
   setDocuments,
   tickets,
+  counts,
   questions,
   ticketsHistory,
   openQuestion,
@@ -55,6 +56,7 @@ export const Inspector = memo(function Inspector({
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
   tickets: Ticket[];
+  counts?: ProjectCounts;
   questions: readonly RouterQuestion[];
   ticketsHistory?: ProjectHistoryLoader;
   openQuestion: (id: QuestionId) => void;
@@ -77,7 +79,7 @@ export const Inspector = memo(function Inspector({
   backFromFile?: () => void;
 }) {
   const { t } = useI18n();
-  const openCount = tickets.filter((ticket) => !isClosedTicket(ticket)).length;
+  const openCount = counts?.openTickets ?? 0;
   return (
     <aside
       id="workbench-inspector"
@@ -151,12 +153,13 @@ export const Inspector = memo(function Inspector({
           />
         </PanelBoundary>
       </div>
-      {tab === "board" && (
+      {tab === "board" && counts && (
         <div className="pane" hidden={detailDocked}>
           <PanelBoundary resetKeys={[project.id, tab]}>
             <BoardList
               projectId={project.id}
               tickets={tickets}
+              total={counts.totalTickets}
               questions={questions}
               ticketsHistory={ticketsHistory}
               selection={selection}

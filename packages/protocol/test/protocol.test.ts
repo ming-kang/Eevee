@@ -10,6 +10,7 @@ import {
 import {
   AnswerQuestionRequestSchema,
   API_PREFIX,
+  assertProviderBaseUrl,
   buildTaskLineMatcher,
   ConfigBundleSchema,
   DeltaOpSchema,
@@ -40,7 +41,6 @@ import {
   parseConversationView,
   parseLiveDocPayload,
   parseNoticeData,
-  parseSseStream,
   parseSubmissionQueuePayload,
   providerBaseUrlPlaceholder,
   QuestionId,
@@ -53,26 +53,14 @@ import {
   SchemaValidationError,
   TicketId,
   TreeQuerySchema,
-  validateProviderBaseUrl,
   validateProviderBaseUrlCode,
   validateTaskReadOptions,
 } from "../src/index.ts";
+import { serveFrames } from "./fake-web-socket.ts";
 
 const ok = (schema: Schema, value: unknown) => assert.equal(compile(schema).check(value), true);
 const bad = (schema: Schema, value: unknown) => assert.equal(compile(schema).check(value), false);
-const frame = (event: string, data: unknown, id?: string) =>
-  `${id === undefined ? "" : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-
-function sseResponse(chunks: readonly string[]): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
-      controller.close();
-    },
-  });
-  return new Response(stream, { headers: { "content-type": "text/event-stream" } });
-}
+const frame = (event: string, data: unknown) => ({ event, data });
 
 const project = (n: number) =>
   ProjectId.parse(`p-f47ac10b-58cc-4372-a567-${String(n).padStart(12, "0")}`);
@@ -253,51 +241,7 @@ test("streaming text keeps the same agent and queue while exposing the model bud
   assert.deepEqual(after.agent.compaction, agent.compaction);
 });
 
-test("parseSseStream handles chunk splits, CRLF/LF/CR, multi-line data, id, comments", async () => {
-  const encoder = new TextEncoder();
-  const streamOf = (chunks: readonly string[]) =>
-    new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
-        controller.close();
-      },
-    });
-  const chunks = [
-    "\uFEFF: keepalive comment\r",
-    "\nid: 1\r",
-    'event: snapshot\rdata: {"a":1}\r\n',
-    "data: line2\n\n",
-    "data:first\n",
-    "data:  second\r\r",
-    "id: bad\u0000id\nevent: ignored\n\n",
-    "event: trailing\ndata: incomplete",
-  ];
-  const events = [];
-  for await (const event of parseSseStream(streamOf(chunks))) events.push(event);
-  assert.deepEqual(events, [
-    { event: "snapshot", data: '{"a":1}\nline2', id: "1" },
-    { event: "message", data: "first\n second", id: "1" },
-  ]);
-  let cancelled = false;
-  const ac = new AbortController();
-  const blocking = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode("event: one\ndata: ok\n\n"));
-    },
-    cancel() {
-      cancelled = true;
-    },
-  });
-  const seen: string[] = [];
-  for await (const event of parseSseStream(blocking, ac.signal)) {
-    seen.push(event.data);
-    ac.abort();
-  }
-  assert.deepEqual(seen, ["ok"]);
-  assert.equal(cancelled, true);
-});
-
-test("EeveeClient maps ApiError and streams project events and router deltas", async () => {
+test("EeveeClient maps ApiError and streams project events and router deltas", async (t) => {
   const state = {
     projectId: demo,
     seq: 4,
@@ -307,7 +251,8 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
       totalTickets: 0,
       pendingQuestions: 0,
       totalQuestions: 0,
-      failedTickets: 0,
+      stuckTickets: 0,
+      openTickets: 0,
     },
     tickets: [],
     questions: [],
@@ -331,7 +276,6 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
   const notFound = {
     code: "project_not_found",
     message: "Unknown",
-    retryable: false,
     detail: "missing",
   };
   const client = createEeveeClient({
@@ -348,53 +292,56 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
       if (url.endsWith(`/projects/${project(4)}`))
         return Response.json({ project: { id: "bad!" } });
       if (url.endsWith(`/projects/${demo}/state`)) return Response.json(state);
-      if (url.includes(`/projects/${demo}/events`))
-        return sseResponse([
-          frame("snapshot", { seq: 4, state }, "4"),
-          frame("change", change, "5"),
-          frame("removed", { projectId: demo }),
-          frame("change", change, "6"),
-        ]);
-      if (url.includes(`/projects/${project(5)}/router/stream`))
-        return sseResponse([
-          frame("snapshot", { view: { conversation: { id: 1 }, entries: [], docs: {} } }),
-          frame("patch", { ops: [["s", ["__proto__", "polluted"], true]], retired: false }),
-        ]);
-      if (url.includes(`/projects/${demo}/router/stream`)) {
-        const genPath = ["docs", "pi.live", "generation"];
-        const entry1 = {
-          id: 1,
-          conversationId: 1,
-          kind: "pi.user",
-          model: [{ role: "user", content: "hi" }],
-        };
-        const snapshot = {
-          view: { conversation: { id: 1 }, entries: [entry1], docs: { "pi.live": {} } },
-        };
-        const msg = { role: "assistant", content: [{ type: "text", text: "Hel" }] };
-        const entry2 = { id: 2, conversationId: 1, kind: "pi.assistant" };
-        const patches = [
-          { ops: [["s", genPath, { attempt: 1, message: msg }]], retired: false },
-          { ops: [["a", [...genPath, "message", "content", 0, "text"], "lo"]], retired: false },
-          {
-            ops: [
-              ["p", ["entries"], 1, 0, [entry2]],
-              ["d", genPath],
-            ],
-            retired: false,
-          },
-        ];
-        return sseResponse([
-          frame("snapshot", snapshot, "1"),
-          frame("patch", patches[0]),
-          frame("patch", patches[1]),
-          frame("patch", patches[2], "2"),
-          frame("failed", { message: "temporary" }),
-          frame("end", { reason: "ended" }),
-        ]);
-      }
       return Response.json({ code: "not_found", message: "Not found" }, { status: 404 });
     },
+  });
+  const live = serveFrames(t, (url) => {
+    if (url.includes(`/projects/${demo}/events`))
+      return [
+        frame("snapshot", { seq: 4, state }),
+        frame("change", change),
+        frame("removed", { projectId: demo }),
+        frame("change", change),
+      ];
+    if (url.includes(`/projects/${project(5)}/router/stream`))
+      return [
+        frame("snapshot", { view: { conversation: { id: 1 }, entries: [], docs: {} } }),
+        frame("patch", { ops: [["s", ["__proto__", "polluted"], true]], retired: false }),
+      ];
+    if (url.includes(`/projects/${demo}/router/stream`)) {
+      const genPath = ["docs", "pi.live", "generation"];
+      const entry1 = {
+        id: 1,
+        conversationId: 1,
+        kind: "pi.user",
+        model: [{ role: "user", content: "hi" }],
+      };
+      const snapshot = {
+        view: { conversation: { id: 1 }, entries: [entry1], docs: { "pi.live": {} } },
+      };
+      const msg = { role: "assistant", content: [{ type: "text", text: "Hel" }] };
+      const entry2 = { id: 2, conversationId: 1, kind: "pi.assistant" };
+      const patches = [
+        { ops: [["s", genPath, { attempt: 1, message: msg }]], retired: false },
+        { ops: [["a", [...genPath, "message", "content", 0, "text"], "lo"]], retired: false },
+        {
+          ops: [
+            ["p", ["entries"], 1, 0, [entry2]],
+            ["d", genPath],
+          ],
+          retired: false,
+        },
+      ];
+      return [
+        frame("snapshot", snapshot),
+        frame("patch", patches[0]),
+        frame("patch", patches[1]),
+        frame("patch", patches[2]),
+        frame("failed", { message: "temporary" }),
+        frame("end", { reason: "ended" }),
+      ];
+    }
+    assert.fail(url);
   });
   assert.equal((await client.health()).ok, true);
   assert.equal(requests.at(-1)?.headers.get("accept"), "application/json");
@@ -420,25 +367,22 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
   assert.deepEqual(await client.getProjectState(demo), state);
   const stateEvents: ProjectEventsStreamEvent[] = [];
   for await (const event of client.streamProjectEvents(demo)) stateEvents.push(event);
-  assert.equal(new URL(requests.at(-1)?.url ?? "").searchParams.get("after"), null);
   assert.deepEqual(stateEvents, [
     { type: "snapshot", seq: 4, state },
     { type: "change", change },
     { type: "removed", projectId: demo },
   ]);
   const convEvents: ConversationStreamEvent[] = [];
-  for await (const e of client.streamRouter(demo, { lastEventId: "4" })) convEvents.push(e);
-  assert.equal(requests.at(-1)?.headers.get("last-event-id"), "4");
+  for await (const e of client.streamRouter(demo, { from: 5 })) convEvents.push(e);
+  assert.equal(new URL(live.opened.at(-1) ?? "").searchParams.get("from"), "5");
   assert.equal(convEvents.length, 6);
   if (convEvents[0]?.type === "snapshot") {
-    assert.equal(convEvents[0].eventId, "1");
     assert.deepEqual(convEvents[0].view.docs["pi.live"], {});
     assert.equal(convEvents[0].view.entries.length, 1);
   }
   if (convEvents[2]?.type === "patch")
     assert.equal(parseConversationView(convEvents[2].view).live.partialText, "Hello");
   if (convEvents[3]?.type === "patch") {
-    assert.equal(convEvents[3].eventId, "2");
     assert.equal(convEvents[3].view.entries.length, 2);
     assert.equal(parseConversationView(convEvents[3].view).live.partialText, "");
   }
@@ -448,6 +392,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     for await (const _e of client.streamRouter(project(5))) {
     }
   }, /unsafe path segment|__proto__/);
+  assert.equal(live.openCount(), 0);
 });
 
 test("model methods URL-encode slash model ids", async () => {
@@ -585,8 +530,8 @@ test("DeltaOp, query bounds, validateTaskReadOptions, mcp-codec, provider-codec"
   assert.throws(() => validateTaskReadOptions({ contextLines: 1 }), /requires filter/);
   assert.throws(() => validateTaskReadOptions({ filter: "ok", contextLines: 6 }), /Invalid/);
   assert.equal(isMcpOverrideEntry({ enabled: false }), true);
-  assert.equal(validateProviderBaseUrl("https://x.test/v1"), undefined);
-  assert.equal(validateProviderBaseUrl("file:///tmp/x"), "Base URL must use http or https");
+  assert.doesNotThrow(() => assertProviderBaseUrl("https://x.test/v1"));
+  assert.throws(() => assertProviderBaseUrl(undefined), { code: "base_url_required" });
   assert.equal(providerBaseUrlPlaceholder("anthropic-messages"), "https://api.anthropic.com");
   assert.equal(
     modelCatalogUrl(new URL("https://a.com"), "anthropic-messages").toString(),
@@ -686,7 +631,10 @@ test("context-budget, deepEqualJson, validateProviderBaseUrlCode", () => {
     ["https://api.example.com#hash", "query_or_fragment"],
   ] as const) {
     assert.equal(validateProviderBaseUrlCode(sample), code);
-    assert.equal(validateProviderBaseUrl(sample), PROVIDER_BASE_URL_ERRORS[code]);
+    assert.throws(() => assertProviderBaseUrl(sample), {
+      code: code === "required" ? "base_url_required" : "base_url_invalid",
+      message: PROVIDER_BASE_URL_ERRORS[code],
+    });
   }
 });
 
@@ -732,7 +680,7 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
       target: "settings.models.router",
       provider: "custom",
       modelId: "m1",
-      message: "deleted provider",
+      impact: "missing" as const,
     },
   ];
   const calls: { method: string; url: string; signal?: AbortSignal | null }[] = [];

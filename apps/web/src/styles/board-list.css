@@ -1,6 +1,7 @@
 @layer components {
-  .board-search input::-webkit-search-cancel-button { display: none; }
-  .board-search-empty { @apply py-4 text-center text-sm text-muted; }
+  .board-search-note { @apply py-4 text-center text-sm text-muted; }
+  .board-search-error { @apply ml-auto flex min-w-0 items-center text-xs font-normal; color: var(--ev-danger); }
+  .board-search-note[data-pending] { animation: ev-modal-fade var(--ev-fast) 0.4s backwards; }
   .board-list-content { @apply flex-1 overscroll-contain px-3 pb-4; }
   .board-list-section { @apply grid grid-cols-1 gap-2; }
   .board-list-section + .board-list-section { @apply mt-5; }

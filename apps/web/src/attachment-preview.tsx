@@ -1,6 +1,6 @@
 import { Download, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { useEscapeLayer } from "./escape-stack.ts";
+import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { isConversationBlobUrl } from "./preview.ts";
 
@@ -29,7 +29,7 @@ export function AttachmentPreview({
   const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const [tiny, setTiny] = useState(false);
-  useEscapeLayer(true, () => ref.current?.close());
+  useOverlay(true, () => ref.current?.close());
   useLayoutEffect(() => {
     ref.current?.showModal();
   }, []);

@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Harness, Storage } from "@earendil-works/pi-durable";
 import { ProjectId, QuestionId, TicketId } from "@eevee/protocol";
 import { lastSerialCounter, ProjectIndexDoc, RouterQuestionDoc, TicketIndexDoc } from "./docs.ts";
+import { indexedTicketIds } from "./ticket-store.ts";
 
 // Harness.open can persist recovery transitions for running tasks before resume.
 export async function inspectProjectSession(
@@ -54,7 +55,7 @@ export async function verifyProjectSession(
   if (project?.projectId !== projectId) throw new Error("Project session ownership mismatch");
   if (!tickets) throw new Error("Missing Ticket serial counter");
   const lastTicket = lastSerialCounter(tickets.lastTicket, "Ticket");
-  const newest = tickets.ids.at(-1);
+  const newest = indexedTicketIds(tickets).at(-1);
   if (newest && TicketId.number(newest) > lastTicket)
     throw new Error("Ticket serial counter is behind the Ticket index");
   const lastQuestion = lastSerialCounter(project.lastQuestion, "Question");

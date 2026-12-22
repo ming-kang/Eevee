@@ -5,12 +5,11 @@ import {
   type ProjectSummary,
   type WorkspaceFile,
 } from "@eevee/protocol";
-import { EeveeApiError } from "@eevee/protocol/client";
+import { isApiError } from "@eevee/protocol/client";
 import { Copy, Eye, File, Folder, Pencil, RefreshCw, WrapText, X } from "lucide-react";
 import {
   Component,
   type Dispatch,
-  lazy,
   memo,
   type ReactNode,
   type SetStateAction,
@@ -49,10 +48,12 @@ import {
   syncPreviewRevision,
 } from "./document-tabs.ts";
 import { type DocumentPlacement, type DocumentTool, DocumentToolbar } from "./document-toolbar.tsx";
+import { ProblemError } from "./error-messages.ts";
 import { FileExplorer } from "./file-explorer.tsx";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import { ImagePreview } from "./image-preview.tsx";
+import { lazyPart } from "./lazy-part.ts";
 import { DocumentMarkdown } from "./markdown.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { DiffSummary } from "./pierre-diff-view.tsx";
@@ -61,6 +62,7 @@ import {
   languageFor,
   previewKind,
   workspaceImageUrl,
+  workspaceLink,
   workspaceServeUrl,
   workspaceUrl,
 } from "./preview.ts";
@@ -70,12 +72,12 @@ import { TablePreview } from "./table-preview.tsx";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, Empty, ErrorLine, useCopyFeedback } from "./ui.tsx";
 
-const CodeEditor = lazy(() => import("./code-editor.tsx"));
-const Spreadsheet = lazy(() => import("./spreadsheet.tsx"));
-const PierreDiffView = lazy(() =>
+const CodeEditor = lazyPart(() => import("./code-editor.tsx"));
+const Spreadsheet = lazyPart(() => import("./spreadsheet.tsx"));
+const PierreDiffView = lazyPart(() =>
   import("./pierre-diff-view.tsx").then((m) => ({ default: m.PierreDiffView })),
 );
-const PierreCodeView = lazy(() =>
+const PierreCodeView = lazyPart(() =>
   import("./pierre-diff-view.tsx").then((m) => ({ default: m.PierreCodeView })),
 );
 
@@ -214,6 +216,10 @@ const FilePreview = memo(function FilePreview({
     (href: string) =>
       workspaceImageUrl(projectId, { path: file.path, workspace: file.workspace }, href),
     [projectId, file.path, file.workspace],
+  );
+  const resolveLink = useCallback(
+    (href: string) => workspaceLink({ path: file.path, workspace: file.workspace }, href),
+    [file.path, file.workspace],
   );
   const separator = windowsDirectory.test(directory) ? "\\" : "/";
   const fullPath = `${directory.endsWith(separator) ? directory : directory + separator}${file.path.replaceAll("/", separator)}`;
@@ -417,11 +423,13 @@ const FilePreview = memo(function FilePreview({
         onGitRefresh?.();
         showToast("File saved");
       } catch (error) {
-        if (!(error instanceof EeveeApiError)) throw error;
-        if (error.status === 409) setConflict(true);
-        else if (error.status === 404)
-          throw new Error(t("This file is no longer here. Copy your edits before closing it."));
-        else throw error;
+        if (isApiError(error, "file_conflict")) setConflict(true);
+        else if (isApiError(error, "file_not_found")) {
+          setConflict(false);
+          throw new ProblemError({
+            text: "This file is no longer here. Copy your edits before closing it.",
+          });
+        } else throw error;
       }
     });
   }
@@ -615,7 +623,12 @@ const FilePreview = memo(function FilePreview({
         </Suspense>
       ) : content === undefined ? null : kind === "markdown" ? (
         <div className="scroll document-prose">
-          <DocumentMarkdown focus={focusRange} source={content} resolveImage={resolveImage} />
+          <DocumentMarkdown
+            focus={focusRange}
+            source={content}
+            resolveImage={resolveImage}
+            resolveLink={resolveLink}
+          />
         </div>
       ) : kind === "table" ? (
         <TablePreview

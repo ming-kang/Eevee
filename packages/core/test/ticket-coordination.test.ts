@@ -94,18 +94,18 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
     { code: "revision_conflict" },
   );
   await assert.rejects(routerUpdateTicket(p, ticketId, { todos: partial.todos }), {
-    code: "invalid_message",
+    code: "invalid_request",
   });
   await assert.rejects(
     routerUpdateTicket(p, ticketId, {
       check: [TodoId.from(2)],
       uncheck: [TodoId.from(2)],
     }),
-    { code: "invalid_message" },
+    { code: "invalid_request" },
   );
   await assert.rejects(
     routerUpdateTicket(p, ticketId, { uncheck: [TodoId.from(1), TodoId.from(9)] }),
-    { code: "invalid_message" },
+    { code: "invalid_request" },
   );
   const unticked = await routerUpdateTicket(p, ticketId, { uncheck: [TodoId.from(2)] });
   assert.deepEqual(

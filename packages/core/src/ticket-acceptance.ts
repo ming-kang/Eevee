@@ -40,14 +40,14 @@ function artifactsOf(
   const reports = new Set<WorkerId>(input.reportWorkers);
   return input.artifacts.map(({ path: given, ...item }) => {
     if (item.workerId && !reports.has(item.workerId))
-      throw new ProjectError("invalid_message", "Link findings only to cited evidence.");
+      throw new ProjectError("invalid_request", "Link findings only to cited evidence.");
     if (item.line && !given)
-      throw new ProjectError("invalid_message", "A line number needs a workspace file.");
+      throw new ProjectError("invalid_request", "A line number needs a workspace file.");
     if (item.href && !URL.canParse(item.href))
-      throw new ProjectError("invalid_message", "Provide a valid HTTP(S) link.");
+      throw new ProjectError("invalid_request", "Provide a valid HTTP(S) link.");
     const file = given === undefined ? undefined : files.get(given);
     if (given !== undefined && !file)
-      throw new ProjectError("invalid_message", `Delivered file ${given} was not checked.`);
+      throw new ProjectError("invalid_request", `Delivered file ${given} was not checked.`);
     const artifact: TicketArtifact = {
       title: item.title,
       ...(item.detail !== undefined && { detail: item.detail }),
@@ -57,7 +57,7 @@ function artifactsOf(
       ...(item.workerId !== undefined && { workerId: item.workerId }),
     };
     if (seen.some((other) => deepEqualJson(other, artifact)))
-      throw new ProjectError("invalid_message", "Duplicate delivery item.");
+      throw new ProjectError("invalid_request", "Duplicate delivery item.");
     seen.push(artifact);
     return artifact;
   });
@@ -90,35 +90,35 @@ async function verifyEvidence(
 ): Promise<void> {
   const { reportWorkers, rechecked } = input;
   if (new Set(reportWorkers).size !== reportWorkers.length)
-    throw new ProjectError("invalid_message", "A report can be cited only once.");
+    throw new ProjectError("invalid_request", "A report can be cited only once.");
   const cited = reportWorkers.map((workerId) => {
     const worker = ticket.workers.find((item) => item.id === workerId);
     if (!worker)
       throw new ProjectError(
-        "invalid_message",
+        "invalid_request",
         `${workerId} is not a Worker on ${ticket.id}. Cite a Worker of this Ticket.`,
       );
     return { workerId, dispatchNo: worker.dispatchNo };
   });
   if (!cited.some((item) => item.dispatchNo > (ticket.closedThrough ?? 0)))
-    throw new ProjectError("invalid_message", "Include a new delivery since reopening the Ticket.");
+    throw new ProjectError("invalid_request", "Include a new delivery since reopening the Ticket.");
   for (const { workerId } of cited) {
     const result = await ticketResultInTx(tx, ticket.id, workerId);
     if (result?.workerId !== workerId || result.outcome !== "review")
       throw new ProjectError(
-        "invalid_message",
+        "invalid_request",
         `${workerId} is not a delivery on ${ticket.id}. Cite a successful review report.`,
       );
     if (result.accepted !== true)
-      throw new ProjectError("invalid_message", `${workerId} has not been approved by the Router.`);
+      throw new ProjectError("invalid_request", `${workerId} has not been approved by the Router.`);
     if (!result.entryRef || !result.text || result.specVersion === undefined)
       throw new ProjectError(
-        "invalid_message",
+        "invalid_request",
         `The original report for ${workerId} is unavailable.`,
       );
     if (result.specVersion !== ticket.specVersion && !rechecked)
       throw new ProjectError(
-        "invalid_message",
+        "invalid_request",
         `${workerId} used spec v${result.specVersion}. Recheck against v${ticket.specVersion} before setting rechecked=true.`,
       );
   }
@@ -137,7 +137,7 @@ export async function completeTicketInTx(
       "Wait for Workers and background tasks to finish or explicitly stop them before accepting this Ticket.",
     );
   if (isClosedTicket(ticket))
-    throw new ProjectError("invalid_message", "This Ticket is already closed.");
+    throw new ProjectError("invalid_request", "This Ticket is already closed.");
   const history = await tx.doc(TicketResultsDoc, ticket.id, null);
   await verifyEvidence(tx, ticket, input.acceptance);
   const conclusion = input.acceptance.conclusion?.trim();

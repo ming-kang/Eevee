@@ -19,7 +19,7 @@ function notice(issue: ReadinessIssue, available?: readonly ModelInfo[]): Readin
       if (available?.length === 0)
         return { summary: "No models are available.", section: "providers" };
       const router = issue.area === "router_model";
-      if (issue.code.endsWith("_model_unconfigured")) {
+      if (issue.code === "model_unconfigured") {
         return {
           summary: router ? "Choose a default Router model." : "Choose a default Worker model.",
           section: "models",
@@ -29,7 +29,7 @@ function notice(issue: ReadinessIssue, available?: readonly ModelInfo[]): Readin
         summary: router
           ? "The Router model or provider is unavailable."
           : "The Worker model or provider is unavailable.",
-        section: issue.code.endsWith("_provider_missing") ? "providers" : "models",
+        section: issue.code === "model_provider_missing" ? "providers" : "models",
       };
     }
     case "auth":

@@ -1,6 +1,7 @@
 import type { ImportProviderModelsRequest, ProbeProviderResponse } from "@eevee/protocol";
 import { Search } from "lucide-react";
 import { useState } from "react";
+import { describeApiProblem, type Problem } from "../error-messages.ts";
 import { useI18n } from "../i18n.tsx";
 import { Empty, ErrorLine } from "../ui.tsx";
 
@@ -8,6 +9,10 @@ export type DiscoveredModels = ImportProviderModelsRequest["models"];
 
 function importEntry({ exists: _exists, ...model }: ProbeProviderResponse["models"][number]) {
   return model;
+}
+
+export function discoveryProblem({ error }: ProbeProviderResponse): Problem {
+  return error ? describeApiProblem(error) : { text: "Could not discover models." };
 }
 
 export function Discovery({
@@ -21,14 +26,7 @@ export function Discovery({
 }) {
   const { t } = useI18n();
   const [search, setSearch] = useState("");
-  if (!result.ok) {
-    const message = result.error ?? t("Could not discover models.");
-    const detail =
-      result.catalogUrl && !message.includes(result.catalogUrl)
-        ? `${message} (${result.catalogUrl})`
-        : message;
-    return <ErrorLine message={detail} />;
-  }
+  if (!result.ok) return <ErrorLine message={discoveryProblem(result)} />;
   const query = search.trim().toLowerCase();
   const matches = result.models.filter(({ id, name }) =>
     `${id} ${name ?? ""}`.toLowerCase().includes(query),

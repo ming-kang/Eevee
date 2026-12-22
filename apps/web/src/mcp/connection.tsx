@@ -1,11 +1,13 @@
 import {
+  formatValidationErrors,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
-  parseWithSchema,
+  validateWithSchema,
 } from "@eevee/protocol";
 import { useState } from "react";
 import { EnvEditor } from "../env-editor.tsx";
-import { FieldErrors } from "../form-errors.ts";
+import { ProblemError } from "../error-messages.ts";
+import { FieldErrors, type FieldsByCode } from "../form-errors.ts";
 import { FieldError, useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { HeadersEditor } from "../providers/fields.tsx";
@@ -15,22 +17,30 @@ import {
   type McpFormState,
   mcpConfigFromForm,
   mcpFormFromConfig,
+  mcpNameIssue,
   parseMcpServersJson,
 } from "./form.ts";
+
+const NAME_FIELDS = {
+  mcp_server_name_invalid: "name",
+  mcp_server_name_conflict: "name",
+} as const satisfies FieldsByCode;
 
 export function McpConnection({
   name: savedName,
   config,
+  taken = [],
   saved,
 }: {
   name?: string;
   config?: McpServerEntryInput;
+  taken?: readonly string[];
   saved: (name: string) => void;
 }) {
   const { t } = useI18n();
   const [name, setName] = useState(savedName ?? "");
   const [fields, setFields] = useState<McpFormState>(() => mcpFormFromConfig(config));
-  const form = useFormAction();
+  const form = useFormAction(NAME_FIELDS);
   const update = (patch: Partial<McpFormState>) =>
     setFields((current) => ({ ...current, ...patch }));
   return (
@@ -40,15 +50,16 @@ export function McpConnection({
       values={fields}
       save={async () => {
         const id = name.trim();
-        if (!id) throw new FieldErrors({ name: t("Server name is required.") });
+        const nameIssue = savedName === undefined ? mcpNameIssue(id, taken) : undefined;
+        if (nameIssue) throw new FieldErrors({ name: t(nameIssue) });
         const built = mcpConfigFromForm({ ...fields, rest: mcpFormFromConfig(config).rest }, t);
-        let parsed: McpServerEntryInput;
-        try {
-          parsed = parseWithSchema(McpServerEntryInputSchema, built, "MCP configuration");
-        } catch (cause) {
-          throw new Error(t("Invalid MCP server configuration."), { cause });
-        }
-        await globalMcp.upsertServer(id, { config: parsed });
+        const parsed = validateWithSchema(McpServerEntryInputSchema, built);
+        if (!parsed.ok)
+          throw new ProblemError({
+            text: "Invalid MCP server configuration.",
+            detail: formatValidationErrors(parsed.errors),
+          });
+        await globalMcp.upsertServer(id, { config: parsed.value });
         saved(id);
       }}
     >
@@ -140,20 +151,40 @@ export function McpConnection({
   );
 }
 
-export function McpImport({ saved }: { saved: (name: string) => void }) {
+export function McpImport({
+  taken,
+  saved,
+}: {
+  taken: readonly string[];
+  saved: (name: string) => void;
+}) {
   const { t } = useI18n();
   const [text, setText] = useState("");
-  const form = useFormAction();
+  const form = useFormAction({
+    mcp_server_name_invalid: "json",
+    mcp_server_name_conflict: "json",
+    mcp_config_invalid: "json",
+  });
   return (
     <SettingsForm
       form={form}
       label="Add servers"
       values={text}
       save={async () => {
-        const servers = Object.entries(parseMcpServersJson(text, t)).map(
-          ([name, config]) =>
-            [name, parseWithSchema(McpServerEntryInputSchema, config, name)] as const,
-        );
+        const servers = Object.entries(parseMcpServersJson(text, t)).map(([name, config]) => {
+          const nameIssue = mcpNameIssue(name, taken);
+          if (nameIssue) throw new FieldErrors({ json: `“${name}” · ${t(nameIssue)}` });
+          const parsed = validateWithSchema(McpServerEntryInputSchema, config);
+          if (!parsed.ok)
+            throw new FieldErrors({
+              json: {
+                text: "Some server settings are invalid. Check “{name}”.",
+                params: { name },
+                detail: formatValidationErrors(parsed.errors),
+              },
+            });
+          return [name, parsed.value] as const;
+        });
         for (const [name, config] of servers) await globalMcp.upsertServer(name, { config });
         const [first] = servers;
         if (first) saved(first[0]);

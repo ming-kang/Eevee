@@ -67,15 +67,13 @@ export class ProjectBlobStore {
 
   async read(blobId: string): Promise<BlobContent> {
     if (!isBlobId(blobId)) {
-      throw new EngineError(
-        400,
-        "invalid_blob_id",
-        "Blob ID must be a lowercase SHA-256 hex digest",
-      );
+      throw new EngineError("invalid_request", "Blob ID must be a lowercase SHA-256 hex digest");
     }
     const data = await readFile(join(this.#dir, blobId)).catch((error: unknown) => {
       if (isEnoent(error)) {
-        throw new EngineError(404, "blob_not_found", `Blob ${blobId} not found`);
+        throw new EngineError("file_not_found", `Blob ${blobId} not found`, {
+          params: { path: blobId },
+        });
       }
       throw error;
     });

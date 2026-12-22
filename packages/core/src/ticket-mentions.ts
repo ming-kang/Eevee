@@ -23,7 +23,7 @@ import {
 } from "@eevee/protocol";
 import { TicketIndexDoc } from "./docs.ts";
 import { extractMarkdownRefs } from "./markdown-refs.ts";
-import { readStoredTicket, workerForId } from "./ticket-store.ts";
+import { indexedTicketIds, readStoredTicket, workerForId } from "./ticket-store.ts";
 
 const PAGE_SIZE = 200;
 const DEFAULT_LIMIT = 20;
@@ -125,7 +125,7 @@ async function updateIndex(
       const progress = await tx.doc(MentionCursor);
       if (last <= progress.through) return;
       if (additions.size) {
-        const known = new Set((await tx.doc(TicketIndexDoc)).ids);
+        const known = new Set(indexedTicketIds(await tx.doc(TicketIndexDoc)));
         for (const [id, locations] of additions) {
           if (!known.has(id)) continue;
           const doc = await tx.doc(TicketLocations, id, null);

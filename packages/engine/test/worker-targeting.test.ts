@@ -125,7 +125,7 @@ test("identical Worker ids in two projects do not share cursors or messages", as
       assert.ok(page.nextCursor);
       await assert.rejects(
         client.listWorkerEntries(...b, { limit: 1, cursor: page.nextCursor }),
-        apiError(400, "invalid_query"),
+        apiError(400, "invalid_request"),
       );
       const text = await readAllEntries(client, ...b);
       assert.match(text, /Only in Bob/);
@@ -391,7 +391,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
               status: "stopped",
               workerId: bId,
             }),
-            apiError(409, "ticket_busy"),
+            apiError(409, "worker_not_running"),
           );
           assert.equal(
             (

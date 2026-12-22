@@ -22,7 +22,7 @@ async function publish(fixture: ProjectFixture) {
     { stopReason: "toolUse" },
   );
   const reply = fauxAssistantMessage(
-    "[paper](eevee:file/paper.md#L1) [again](eevee:file/paper.md#L2) [index](eevee:file/paper.md?workspace=0) [other](eevee:file/paper.md?workspace=1) [missing](eevee:file/missing.md)",
+    "[paper](eevee:file/paper.md#L1) [again](eevee:file/paper.md#L2) [index](eevee:file/paper.md?workspace=0) [other](eevee:file/paper.md?workspace=1) [missing](eevee:file/missing.md) ![plain](docs/fig.png)",
   );
   return harness.commit(async (tx) => {
     const first = await tx.appendEntry(AssistantEntry, root.id, { model: [tool] });
@@ -63,6 +63,10 @@ test("Router links bind at publication, before the first read in a later project
   assert.deepEqual(await fixture.project.router.fileTarget(last.id, { ...paper, workspace: "1" }), {
     workspace: docs,
     ...paper,
+  });
+  assert.deepEqual(await fixture.project.router.fileTarget(last.id, { path: "docs/fig.png" }), {
+    workspace: docs,
+    path: "fig.png",
   });
   assert.equal(await fixture.project.router.fileTarget(first.id, paper), undefined);
   assert.equal(

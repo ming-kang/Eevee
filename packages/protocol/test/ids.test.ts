@@ -7,6 +7,7 @@ import {
   MAX_SERIAL,
   ProjectId,
   parseEeveeRef,
+  parseFileLink,
   QuestionId,
   TicketId,
   type TicketWorkerSchema,
@@ -157,4 +158,59 @@ test("a mention must end on a complete Ticket ID", () => {
     [...ticketMentions(text)].map((m) => m.ticketId),
     ["t-17", "t-2"],
   );
+});
+
+test("plain Markdown links are workspace files, with or without a line", () => {
+  for (const [href, ref] of [
+    ["src/main.ts", { path: "src/main.ts" }],
+    ["./docs/a%20b.md?plain=1#L3-L9", { path: "docs/a b.md", start: 3, end: 9 }],
+    ["src\\main.ts:12", { path: "src/main.ts", start: 12 }],
+    ["src/main.ts:12-20", { path: "src/main.ts", start: 12, end: 20 }],
+    ["src/main.ts:12:5", { path: "src/main.ts", start: 12 }],
+    ["README.md#install", { path: "README.md" }],
+  ] as const) {
+    assert.deepEqual(parseEeveeRef(href), { kind: "file", ...ref }, href);
+  }
+  for (const href of [
+    "",
+    "#install",
+    "?q=1",
+    "/etc/hosts",
+    "//example.org/a",
+    "docs/",
+    "../outside.md",
+    "https://example.org/a.md",
+    "mailto:a@example.org",
+    "tel:123",
+    "C:/dev/main.ts",
+    "javascript:alert(1)",
+  ]) {
+    assert.equal(parseEeveeRef(href), undefined, href);
+  }
+});
+
+test("links inside a document resolve from its directory and stay in the workspace", () => {
+  const from = "docs/guide/start.md";
+  for (const [href, path] of [
+    ["next.md", "docs/guide/next.md"],
+    ["../api.md", "docs/api.md"],
+    ["../../README.md", "README.md"],
+    ["/src/main.ts", "src/main.ts"],
+    ["a/../b.md", "docs/guide/b.md"],
+  ] as const) {
+    assert.equal(parseFileLink(href, from)?.path, path, href);
+  }
+  for (const href of ["../../../secret.md", "..%2f..%2fsecret.md", "//example.org/a", "#top"]) {
+    assert.equal(parseFileLink(href, from), undefined, href);
+  }
+});
+
+test("file references survive formatting", () => {
+  for (const ref of [
+    { kind: "file", path: "docs/a b#c.md", workspace: "My Docs", start: 2, end: 5, diff: true },
+    { kind: "file", path: "README.md", start: 7 },
+    { kind: "file", path: "图表.png" },
+  ] as const) {
+    assert.deepEqual(parseEeveeRef(formatEeveeRef(ref)), ref);
+  }
 });

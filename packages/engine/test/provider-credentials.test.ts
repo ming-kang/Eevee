@@ -53,7 +53,8 @@ test("an unresolved custom header does not make the provider list or editor inac
       assert.equal(list.providers.find((item) => item.id === local.id)?.configured, false);
       const probe = await client.probeProvider(local.id);
       assert.equal(probe.ok, false);
-      assert.match(probe.error ?? "", /ACCOUNT/);
+      assert.equal(probe.error?.code, "provider_credentials_unresolved");
+      assert.match(probe.error.detail ?? "", /ACCOUNT/);
       const fixed = await client.updateProvider(local.id, { headers: null });
       assert.equal(fixed.provider.configured, true);
     },

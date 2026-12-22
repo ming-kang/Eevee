@@ -47,8 +47,10 @@ export function attentionEvents(
   return events;
 }
 
-export function attentionTitle(badge: number): string {
-  return badge > 0 ? `(${badge}) Eevee` : "Eevee";
+export function attentionTitle(badge: number, ...names: readonly (string | undefined)[]): string {
+  const known = names.filter(Boolean);
+  const title = (known.length > 1 ? known : [...known, "Eevee"]).join(" · ");
+  return badge > 0 ? `(${badge}) ${title}` : title;
 }
 
 export function notifyAttention(title: string, body: string, tag: string) {

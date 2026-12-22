@@ -33,10 +33,12 @@ import {
 } from "./docs.ts";
 import { EventsDoc } from "./events.ts";
 import {
+  boardCounts,
+  boardWindow,
   boundProjectView,
+  fitProjectView,
   loadProjectRows,
   questionRow,
-  recentTicketIds,
   ticketRow,
 } from "./project-history.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
@@ -76,7 +78,7 @@ export class ProjectEventFeed {
   readonly #replyPass: SerialPass;
   readonly #options: FeedOptions;
   #state: ProjectState;
-  #ticketIds: readonly TicketId[];
+  #window: ReturnType<typeof boardWindow>;
   #pendingReplyAt = 0;
 
   private constructor(
@@ -85,8 +87,8 @@ export class ProjectEventFeed {
     rows: Awaited<ReturnType<typeof loadProjectRows>>,
     options: FeedOptions,
   ) {
-    this.#ticketIds = rows.ids;
-    this.#state = boundProjectView(initial, this.#ticketIds);
+    this.#window = rows.window;
+    this.#state = boundProjectView(initial, this.#window);
     this.#options = options;
     const context = options.context ?? BACKGROUND_CONTEXT;
     this.#replyPass = durablePass(async () => {
@@ -123,7 +125,7 @@ export class ProjectEventFeed {
   }
 
   snapshot(): ProjectState {
-    return structuredClone(this.#state);
+    return structuredClone(fitProjectView(this.#state));
   }
 
   subscribe(listener: ProjectEventListener): () => void {
@@ -186,9 +188,8 @@ export class ProjectEventFeed {
         if (ticket) patch.tickets.push(ticketRow(ticket));
       } else if (kind === TicketIndexDoc.definition.kind) {
         const board = change.value as TicketIndexState;
-        this.#ticketIds = recentTicketIds(board.ids);
-        counts.totalTickets = board.ids.length;
-        counts.failedTickets = board.failedCount;
+        this.#window = boardWindow(board);
+        Object.assign(counts, boardCounts(board));
       } else if (kind === ProjectIndexDoc.definition.kind) {
         const index = change.value as ProjectIndexState;
         counts.pendingQuestions = index.pendingQuestionIds.length;
@@ -237,7 +238,7 @@ export class ProjectEventFeed {
     const updated = applyProjectChange(this.#state, patch);
     const state =
       patch.tickets.length || patch.removedTicketIds.length || patch.questions.length
-        ? boundProjectView(updated, this.#ticketIds)
+        ? boundProjectView(updated, this.#window)
         : updated;
     this.#state = state;
     for (const listener of this.#listeners) {

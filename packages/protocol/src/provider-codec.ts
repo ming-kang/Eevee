@@ -1,3 +1,4 @@
+import { CodedError } from "./errors.ts";
 import type { ConnectionNote } from "./schemas/models.ts";
 
 export function modelCatalogUrl(base: URL, api?: string): URL {
@@ -50,9 +51,13 @@ export function validateProviderBaseUrlCode(raw: string): ProviderBaseUrlErrorCo
   return typeof parsed === "string" ? parsed : undefined;
 }
 
-export function validateProviderBaseUrl(raw: string): string | undefined {
-  const code = validateProviderBaseUrlCode(raw);
-  return code === undefined ? undefined : PROVIDER_BASE_URL_ERRORS[code];
+export function assertProviderBaseUrl(raw: string | undefined): asserts raw is string {
+  const code = validateProviderBaseUrlCode(raw ?? "");
+  if (code === undefined) return;
+  throw new CodedError(
+    code === "required" ? "base_url_required" : "base_url_invalid",
+    PROVIDER_BASE_URL_ERRORS[code],
+  );
 }
 
 export function providerBaseUrlPlaceholder(api?: string): string {

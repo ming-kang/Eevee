@@ -47,19 +47,12 @@ const result = (id: string, item = question) => ({
   content: "Delivered",
   details: { kind: "ask_user", item },
 });
-test("reminders count off-screen groups, including pending questions not loaded yet", () => {
+test("reminders list pending questions that are off screen", () => {
   const other = { ...question, id: QuestionId.from(3) };
   const closed = { ...answered, id: QuestionId.from(2) };
   const visible = new Set([question.id, closed.id]);
-  assert.deepEqual(questionReminders([question, other, closed], visible, 3), {
-    pending: [other],
-    count: 2,
-  });
-  assert.deepEqual(questionReminders([question, closed], visible), { pending: [], count: 0 });
-  assert.deepEqual(questionReminders([question, closed], new Set()), {
-    pending: [question],
-    count: 1,
-  });
+  assert.deepEqual(questionReminders([question, other, closed], visible), [other]);
+  assert.deepEqual(questionReminders([question, closed], new Set()), [question]);
 });
 
 const ask: EntryRecordPayload = {

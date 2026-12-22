@@ -10,7 +10,7 @@ import {
 function midnight(day: string): Date {
   const date = new Date(`${day}T00:00:00`);
   if (!Number.isFinite(date.getTime()) || eventDay(date.getTime()) !== day)
-    throw new ProjectError("invalid_message", "Use a valid calendar date in YYYY-MM-DD format.");
+    throw new ProjectError("invalid_request", "Use a valid calendar date in YYYY-MM-DD format.");
   return date;
 }
 

@@ -1,17 +1,21 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { errorMessage } from "@eevee/agent";
+import { errorCode, errorMessage } from "@eevee/agent";
 import { logOperation } from "@eevee/core";
 import { API_PREFIX } from "@eevee/protocol";
+import { type WebSocket, WebSocketServer } from "ws";
 import type { Engine } from "./engine.ts";
-import { EngineError, toEngineError } from "./engine-error.ts";
-import { parsePathParams, RouteTrie, sendApiError, sendMethodNotAllowed } from "./http-io.ts";
+import { EngineError, toCodedError } from "./engine-error.ts";
+import { parsePathParams, pathSegments, RouteTrie, sendApiError } from "./http-io.ts";
 import { createEngineRoutes } from "./http-routes.ts";
-import { createSseStreamHandlers } from "./http-sse.ts";
 import {
   createStaticAssetHandler,
   resolveDefaultWebDistDir,
   type StaticAssetHandler,
 } from "./http-static.ts";
+import { createStreamRoutes } from "./http-streams.ts";
+import { LiveStream } from "./live-stream.ts";
+
+const MAX_CLIENT_FRAME_BYTES = 1024;
 
 type EngineHttpServerOptions = {
   readonly host?: string;
@@ -37,11 +41,29 @@ const CLIENT_DISCONNECT_CODES = new Set([
 function isClientDisconnect(req: IncomingMessage, res: ServerResponse, error: unknown): boolean {
   if (!res.headersSent || res.writableFinished) return false;
   if (!req.aborted && !res.destroyed && !req.socket?.destroyed) return false;
-  const code =
-    typeof error === "object" && error !== null && "code" in error
-      ? (error as { code?: unknown }).code
-      : undefined;
-  return typeof code === "string" && CLIENT_DISCONNECT_CODES.has(code);
+  return CLIENT_DISCONNECT_CODES.has(errorCode(error) ?? "");
+}
+
+function sendRouteNotFound(res: ServerResponse): void {
+  sendApiError(res, new EngineError("route_not_found", "Route not found"));
+}
+
+function invalidUrl(error: unknown): EngineError {
+  return new EngineError("invalid_request", "Malformed request URL", {
+    detail: errorMessage(error),
+  });
+}
+
+function isApiPath({ pathname }: URL): boolean {
+  return pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`);
+}
+
+function apiSegments({ pathname }: URL): string[] {
+  try {
+    return pathSegments(pathname.slice(API_PREFIX.length)).map((part) => decodeURIComponent(part));
+  } catch (error) {
+    throw invalidUrl(error);
+  }
 }
 
 export async function startEngineHttpServer(
@@ -53,7 +75,7 @@ export async function startEngineHttpServer(
     throw new Error(`Engine HTTP server only binds to 127.0.0.1 (refused host "${host}")`);
   }
   const requestedPort = options.port ?? 0;
-  const activeClosers = new Set<() => Promise<void>>();
+  const openStreams = new Set<LiveStream>();
   let closing = false;
   let boundPort = requestedPort;
 
@@ -62,16 +84,52 @@ export async function startEngineHttpServer(
   const staticHandler: StaticAssetHandler | undefined =
     resolvedWebDist === undefined ? undefined : createStaticAssetHandler(resolvedWebDist);
 
-  const streams = createSseStreamHandlers({
-    engine,
-    isClosing: () => closing,
-    trackCloser: (closer) => {
-      activeClosers.add(closer);
-      return () => activeClosers.delete(closer);
-    },
-  });
+  const routes = new RouteTrie(createEngineRoutes(engine));
+  const streamRoutes = new RouteTrie(createStreamRoutes(engine));
+  const authority = () => `${host}:${boundPort}`;
 
-  const routeTrie = new RouteTrie(createEngineRoutes(engine, { streams }));
+  function requestUrl(req: IncomingMessage): URL {
+    try {
+      return new URL(req.url ?? "/", `http://${host}`);
+    } catch (error) {
+      throw invalidUrl(error);
+    }
+  }
+
+  function mayOpenStream({ headers }: IncomingMessage): boolean {
+    return (
+      headers.upgrade?.toLowerCase() === "websocket" &&
+      headers.host === authority() &&
+      (headers.origin === undefined || headers.origin === `http://${authority()}`)
+    );
+  }
+
+  async function handleStream(req: IncomingMessage, socket: WebSocket): Promise<void> {
+    const stream = new LiveStream(socket);
+    openStreams.add(stream);
+    stream.defer(() => {
+      openStreams.delete(stream);
+    });
+    let route: string | undefined;
+    try {
+      await stream.run(() => {
+        if (closing) throw new EngineError("engine_closed", "Engine is closing");
+        const url = requestUrl(req);
+        const segments = isApiPath(url) ? apiSegments(url) : [];
+        const matched = streamRoutes.matchPath(segments)?.methods.get("GET");
+        if (matched === undefined) throw new EngineError("route_not_found", "Route not found");
+        route = `/${matched.pattern.join("/")}`;
+        return matched.open({ stream, url, params: parsePathParams(matched.pattern, segments) });
+      });
+    } catch (error) {
+      if (stream.ended) return;
+      const coded = toCodedError(error);
+      const details = route === undefined ? {} : { route };
+      if (coded.status >= 500) logOperation("http.error", { status: coded.status, ...details });
+      if (coded.code === "internal_error") logOperation("http.unhandled_error", details);
+      stream.fail(coded);
+    }
+  }
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let route: string | undefined;
@@ -84,46 +142,48 @@ export async function startEngineHttpServer(
       }
     });
     if (closing) {
-      sendApiError(res, 503, { code: "engine_closed", message: "Engine is closing" });
+      sendApiError(res, new EngineError("engine_closed", "Engine is closing"));
       return;
     }
 
-    const authority = `${host}:${boundPort}`;
     const origin = req.headers.origin;
-    if (req.headers.host !== authority) {
-      sendApiError(res, 403, { code: "cross_origin", message: "Cross-origin request rejected" });
+    const rejectCrossOrigin = () =>
+      sendApiError(
+        res,
+        new EngineError(
+          "cross_origin",
+          `Cross-origin request rejected. Open Eevee at http://${authority()}`,
+        ),
+      );
+    if (req.headers.host !== authority()) {
+      rejectCrossOrigin();
       return;
     }
 
     let url: URL;
     try {
-      url = new URL(req.url ?? "/", `http://${host}`);
+      url = requestUrl(req);
     } catch (error) {
-      sendApiError(res, 400, {
-        code: "invalid_url",
-        message: "Malformed request URL",
-        detail: errorMessage(error),
-      });
+      sendApiError(res, toCodedError(error));
       return;
     }
 
     const method = req.method ?? "GET";
-    const isApiPath = url.pathname === API_PREFIX || url.pathname.startsWith(`${API_PREFIX}/`);
 
-    if (!isApiPath) {
-      if (origin !== undefined && origin !== `http://${authority}`) {
-        sendApiError(res, 403, { code: "cross_origin", message: "Cross-origin request rejected" });
+    if (!isApiPath(url)) {
+      if (origin !== undefined && origin !== `http://${authority()}`) {
+        rejectCrossOrigin();
         return;
       }
       if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-        sendApiError(res, 404, { code: "not_found", message: "Route not found" });
+        sendRouteNotFound(res);
         return;
       }
       try {
         if (staticHandler !== undefined && (method === "GET" || method === "HEAD")) {
           if (await staticHandler.serve(req, res, url.pathname)) return;
         }
-        sendApiError(res, 404, { code: "not_found", message: "Route not found" });
+        sendRouteNotFound(res);
       } catch (error) {
         if (isClientDisconnect(req, res, error)) {
           if (!res.writableEnded && !res.destroyed) res.end();
@@ -134,27 +194,16 @@ export async function startEngineHttpServer(
           if (!res.writableEnded && !res.destroyed) res.end();
           return;
         }
-        sendApiError(res, 500, {
-          code: "internal_error",
-          message: errorMessage(error),
-        });
+        sendApiError(res, toCodedError(error));
       }
       return;
     }
 
     let segments: string[];
     try {
-      segments = url.pathname
-        .slice(API_PREFIX.length)
-        .split("/")
-        .filter((part) => part.length > 0)
-        .map((part) => decodeURIComponent(part));
+      segments = apiSegments(url);
     } catch (error) {
-      sendApiError(res, 400, {
-        code: "invalid_url",
-        message: "Malformed request URL",
-        detail: errorMessage(error),
-      });
+      sendApiError(res, toCodedError(error));
       return;
     }
 
@@ -166,21 +215,23 @@ export async function startEngineHttpServer(
       segments[3] === "serve" &&
       /^~[a-f0-9]{64}$/.test(segments[5] ?? "") &&
       segments.length >= 7;
-    if (origin !== undefined && origin !== `http://${authority}` && !isSandboxAsset) {
-      sendApiError(res, 403, { code: "cross_origin", message: "Cross-origin request rejected" });
+    if (origin !== undefined && origin !== `http://${authority()}` && !isSandboxAsset) {
+      rejectCrossOrigin();
       return;
     }
 
     try {
-      const routeMatch = routeTrie.matchPath(segments);
+      const routeMatch = routes.matchPath(segments);
       if (routeMatch === undefined) {
-        sendApiError(res, 404, { code: "not_found", message: "Route not found" });
+        sendRouteNotFound(res);
         return;
       }
 
       const matched = routeMatch.methods.get(method);
       if (matched === undefined) {
-        sendMethodNotAllowed(res, method, routeMatch.allowHeader);
+        sendApiError(res, new EngineError("method_not_allowed", `Method ${method} not allowed`), {
+          Allow: routeMatch.allowHeader,
+        });
         return;
       }
       route = `/${matched.pattern.join("/")}`;
@@ -194,29 +245,30 @@ export async function startEngineHttpServer(
         if (!res.writableEnded && !res.destroyed) res.end();
         return;
       }
-      if (error instanceof EngineError) {
-        const extra = error.code === "payload_too_large" ? { Connection: "close" } : undefined;
-        sendApiError(res, error.status, error.toApiError(), extra);
-        return;
-      }
-      const mapped = toEngineError(error);
-      if (mapped instanceof EngineError) {
-        sendApiError(res, mapped.status, mapped.toApiError());
-        return;
-      }
-      logOperation("http.unhandled_error", { ...(route === undefined ? {} : { route }) });
-      sendApiError(res, 500, {
-        code: "internal_error",
-        message: errorMessage(error),
-      });
+      const coded = toCodedError(error);
+      if (coded.code === "internal_error")
+        logOperation("http.unhandled_error", { ...(route === undefined ? {} : { route }) });
+      sendApiError(
+        res,
+        coded,
+        coded.code === "request_too_large" ? { Connection: "close" } : undefined,
+      );
     }
   }
 
-  const server = createServer((req, res) => {
+  const server = createServer({ shouldUpgradeCallback: mayOpenStream }, (req, res) => {
     void handleRequest(req, res).catch(() => {
       logOperation("http.unhandled_error", { reason: "request_handler" });
       res.destroy();
     });
+  });
+  const sockets = new WebSocketServer({
+    noServer: true,
+    clientTracking: false,
+    maxPayload: MAX_CLIENT_FRAME_BYTES,
+  });
+  server.on("upgrade", (req, socket, head) => {
+    sockets.handleUpgrade(req, socket, head, (webSocket) => void handleStream(req, webSocket));
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -251,7 +303,7 @@ export async function startEngineHttpServer(
     close: () => {
       closePromise ??= (async () => {
         closing = true;
-        await Promise.allSettled([...activeClosers].map((closeStream) => closeStream()));
+        await Promise.allSettled([...openStreams].map((stream) => stream.shutdown()));
         server.closeIdleConnections?.();
         await new Promise<void>((resolve, reject) => {
           server.close((error) => {

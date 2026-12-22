@@ -16,7 +16,7 @@ function resolveProfileChoice(
 ): ResolvedModelProfile {
   const trimmed = rawProfile.trim();
   if (trimmed === "") {
-    throw new ProjectError("invalid_profile", "Model profile must not be empty.");
+    throw new ProjectError("invalid_request", "Model profile must not be empty.");
   }
 
   const matched =
@@ -25,7 +25,7 @@ function resolveProfileChoice(
   if (matched !== undefined) {
     if (models.getModel(matched.model.provider, matched.model.modelId) === undefined) {
       throw new ProjectError(
-        "invalid_profile",
+        "invalid_request",
         `Model profile "${matched.id}" references unknown model ${matched.model.provider}/${matched.model.modelId}.`,
       );
     }
@@ -42,11 +42,11 @@ function resolveProfileChoice(
   if (profiles.length > 0) {
     const names = profiles.map((entry) => entry.id).join(", ");
     throw new ProjectError(
-      "invalid_profile",
+      "invalid_request",
       `Unknown model profile "${trimmed}". Available profiles: ${names}.`,
     );
   }
-  throw new ProjectError("invalid_profile", `Unknown model profile "${trimmed}".`);
+  throw new ProjectError("invalid_request", `Unknown model profile "${trimmed}".`);
 }
 
 export type WorkerModelChoice = {
@@ -74,7 +74,7 @@ export function resolveWorkerModelChoice(options: {
   if (options.model !== undefined) {
     if (options.models.getModel(options.model.provider, options.model.modelId) === undefined) {
       throw new ProjectError(
-        "invalid_model",
+        "invalid_request",
         `Unknown model ${options.model.provider}/${options.model.modelId}.`,
       );
     }

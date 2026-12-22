@@ -1,4 +1,5 @@
 import {
+  conflictingMcpServer,
   type McpServerSnapshot,
   normalizeMcpServerMap,
   parseMcpConfig,
@@ -8,6 +9,7 @@ import {
 } from "@eevee/mcp";
 import {
   deepEqualJson,
+  isMcpServerName,
   type LoginInputRequest,
   type McpLogsResponse,
   type McpServerEntryInput,
@@ -34,6 +36,7 @@ import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import type { EngineMcpDeps } from "./engine-mcp-deps.ts";
 import {
   getMcpServersRecord,
+  invalidMcpConfig,
   KV_MCP_SERVERS,
   pruneOrphanProjectMcpOverrides,
   resolveEffectiveProjectMcp,
@@ -48,7 +51,7 @@ import {
   readMcpScope,
   scopeProjectId,
 } from "./mcp-scope.ts";
-import type { LoginSseFrame } from "./provider-login.ts";
+import type { LoginFrame } from "./provider-login.ts";
 
 export type ScopedMcpHandle<
   TState extends McpStateResponse | ProjectMcpStateResponse =
@@ -67,7 +70,7 @@ export type ScopedMcpHandle<
   subscribeLogin(
     serverName: string,
     sessionId: string,
-    onFrame: (frame: LoginSseFrame) => void,
+    onFrame: (frame: LoginFrame) => void,
   ): () => void;
   submitLoginInput(serverName: string, sessionId: string, input: LoginInputRequest): OkResponse;
   cancelLogin(serverName: string, sessionId: string): OkResponse;
@@ -155,9 +158,8 @@ function getMcpState(deps: EngineMcpDeps): McpStateResponse {
 function getScopeLogs(deps: EngineMcpDeps, scope: McpScope, serverName: string): McpLogsResponse {
   const state = readMcpScope(deps, scope);
   const entry = findMcpServer(state, serverName);
-  if (entry === undefined && !(state.view?.has(serverName) ?? false)) {
-    throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
-  }
+  if (entry === undefined && !(state.view?.has(serverName) ?? false))
+    throw unknownServer(serverName);
   return {
     server: serverName,
     lines: state.view === undefined ? [] : [...state.view.logs(serverName)],
@@ -186,11 +188,33 @@ function commitGlobalMcp(deps: EngineMcpDeps, save: () => void) {
   return commitMcpConfig(deps, GLOBAL_MCP_SCOPE, save, () => getMcpState(deps));
 }
 
+function unknownServer(server: string): EngineError {
+  return new EngineError("mcp_server_not_found", `Unknown MCP server "${server}"`, {
+    params: { server },
+  });
+}
+
+function assertServerName(server: string, names: Iterable<string>): void {
+  if (!isMcpServerName(server)) {
+    throw new EngineError(
+      "mcp_server_name_invalid",
+      `Invalid MCP server name "${server}" (use letters, digits, "_" and "-")`,
+      { params: { server } },
+    );
+  }
+  const other = conflictingMcpServer(server, names);
+  if (other !== undefined) {
+    throw new EngineError(
+      "mcp_server_name_conflict",
+      `MCP server "${server}" conflicts with "${other}": both use the same tool namespace`,
+      { params: { server, other } },
+    );
+  }
+}
+
 function replaceMcpServers(deps: EngineMcpDeps, servers: Record<string, unknown>): void {
   const parsed = parseMcpConfig({ mcpServers: servers });
-  if (parsed.errors.length > 0) {
-    throw new EngineError(400, "invalid_mcp_config", parsed.errors.join("; "));
-  }
+  if (parsed.errors.length > 0) throw invalidMcpConfig(parsed.errors);
   const nextServers = normalizeMcpServerMap(parsed.servers);
   deps.store.transaction(() => {
     deps.store.setKv(KV_MCP_SERVERS, nextServers);
@@ -214,14 +238,13 @@ function upsertMcpServer(
 ): Promise<McpStateResponse> {
   return commitGlobalMcp(deps, () => {
     const current = getMcpServersRecord(deps.store);
+    assertServerName(name, Object.keys(current));
     const restored = restoreMcpServerEntry(
       input.config,
       Object.hasOwn(current, name) ? current[name] : undefined,
     );
     const validated = validateMcpServerEntry(name, restored);
-    if (typeof validated === "string") {
-      throw new EngineError(400, "invalid_mcp_config", validated);
-    }
+    if (typeof validated === "string") throw invalidMcpConfig([validated]);
     return replaceMcpServers(deps, { ...current, [name]: { ...validated } });
   });
 }
@@ -229,9 +252,7 @@ function upsertMcpServer(
 function deleteMcpServer(deps: EngineMcpDeps, name: string): Promise<McpStateResponse> {
   return commitGlobalMcp(deps, () => {
     const current = { ...getMcpServersRecord(deps.store) };
-    if (!Object.hasOwn(current, name)) {
-      throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${name}"`);
-    }
+    if (!Object.hasOwn(current, name)) throw unknownServer(name);
     delete current[name];
     return replaceMcpServers(deps, current);
   });
@@ -243,12 +264,14 @@ function assertReconnectable(
 ): void {
   if (serverName === undefined) return;
   const server = snapshots.find((snapshot) => snapshot.name === serverName);
-  if (server === undefined) {
-    throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
-  }
-  if (!server.enabled) {
-    throw new EngineError(409, "mcp_server_disabled", `MCP server "${serverName}" is disabled`);
-  }
+  if (server === undefined) throw unknownServer(serverName);
+  if (!server.enabled) throw disabledServer(serverName);
+}
+
+function disabledServer(server: string): EngineError {
+  return new EngineError("mcp_server_disabled", `MCP server "${server}" is disabled`, {
+    params: { server },
+  });
 }
 
 async function reconnectScope(
@@ -265,7 +288,7 @@ async function reconnectScope(
   const run = async (): Promise<ReconnectMcpResponse> => {
     const state = readMcpScope(deps, scope);
     if (state.view === undefined) {
-      throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+      throw new EngineError("project_not_found", `Unknown project ${projectId}`);
     }
     await state.view.reconnect(input.server);
     await deps.configApplied(projectId);
@@ -336,8 +359,7 @@ function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon
   const authSpec = (serverName: string) => {
     const state = readMcpScope(deps, scope);
     const entry = findMcpServer(state, serverName);
-    if (entry === undefined)
-      throw new EngineError(404, "mcp_server_not_found", "Unknown MCP server");
+    if (entry === undefined) throw unknownServer(serverName);
     const spec = resolveTransportSpec(entry, state.context);
     if (
       spec.transport !== "http" ||
@@ -345,7 +367,9 @@ function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon
         (name) => name.toLowerCase() === "authorization",
       )
     ) {
-      throw new EngineError(400, "auth_unsupported", "This MCP server does not use OAuth");
+      throw new EngineError("auth_unsupported", "This MCP server does not use OAuth", {
+        params: { provider: serverName },
+      });
     }
     return { spec, entry };
   };
@@ -355,8 +379,7 @@ function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon
     startLogin: guardAsync(assertOpen, (serverName) =>
       enqueueConfigMutation(deps, async () => {
         const { spec, entry } = authSpec(serverName);
-        if (entry.config.enabled === false)
-          throw new EngineError(409, "mcp_server_disabled", "MCP server is disabled");
+        if (entry.config.enabled === false) throw disabledServer(serverName);
         return runtime.loginSessions.startInteraction(
           key(serverName),
           "oauth",
@@ -375,8 +398,10 @@ function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon
               await runtime.reconnectOAuth(spec);
               await deps.configApplied(scopeProjectId(scope));
             } catch {
-              throw new Error(
+              throw new EngineError(
+                "mcp_login_failed",
                 "MCP sign-in failed. Check the server's OAuth configuration and try again.",
+                { params: { server: serverName } },
               );
             }
           },
@@ -394,7 +419,9 @@ function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon
     logout: guardAsync(assertOpen, async (name) => {
       const { spec } = authSpec(name);
       if (runtime.loginSessions.hasActiveForProvider(key(name))) {
-        throw new EngineError(409, "auth_in_progress", "MCP sign-in is already in progress");
+        throw new EngineError("auth_in_progress", "MCP sign-in is already in progress", {
+          params: { provider: name },
+        });
       }
       await runtime.oauth.signOut(spec);
       await runtime.reconnectOAuth(spec);
@@ -427,19 +454,18 @@ function buildProjectMcpHandle(deps: EngineMcpDeps, projectId: ProjectId): Proje
       ),
     ),
     upsertServer: guardAsync(assertOpen, (serverName, input) =>
-      mutateProjectMcpServers(deps, projectId, (current, globalServers) =>
-        restoreMcpServerMap({ ...current, [serverName]: input.config }, current, globalServers),
-      ),
+      mutateProjectMcpServers(deps, projectId, (current, globalServers) => {
+        assertServerName(serverName, Object.keys({ ...globalServers, ...current }));
+        return restoreMcpServerMap(
+          { ...current, [serverName]: input.config },
+          current,
+          globalServers,
+        );
+      }),
     ),
     deleteServer: guardAsync(assertOpen, (serverName) =>
       mutateProjectMcpServers(deps, projectId, (current) => {
-        if (!Object.hasOwn(current, serverName)) {
-          throw new EngineError(
-            404,
-            "mcp_server_not_found",
-            `Unknown project MCP server "${serverName}"`,
-          );
-        }
+        if (!Object.hasOwn(current, serverName)) throw unknownServer(serverName);
         const next = { ...current };
         delete next[serverName];
         return next;

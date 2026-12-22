@@ -31,7 +31,7 @@ export class KeyedSessionRegistry<TSession extends ManagedSessionEntry<TFrame>, 
 
   assertOpen(): void {
     if (this.#closed) {
-      throw new EngineError(503, "engine_closed", "Engine is closing");
+      throw new EngineError("engine_closed", "Engine is closing");
     }
   }
 

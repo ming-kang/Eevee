@@ -231,8 +231,8 @@ test("project activity persists outside config changes and marks unreadable rows
       projectId: first.id,
       routerActivity: "running" as const,
       runningTicketCount: 2,
+      stuckTicketCount: 1,
       pendingQuestionCount: 1,
-      failedCount: 0,
     };
     const input = { ...busy };
     assert.equal(store.saveProjectActivity(input, false), true);
@@ -263,8 +263,8 @@ test("project activity persists outside config changes and marks unreadable rows
           projectId: second.id,
           routerActivity: "idle",
           runningTicketCount: 0,
+          stuckTicketCount: 0,
           pendingQuestionCount: 0,
-          failedCount: 0,
         },
       ]);
       assert.deepEqual(reopened.listRecoveryProjectIds(), [second.id]);

@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
+import { ticketAddress } from "./address.ts";
 import { type BoardSelection, workerStatusLabel } from "./board.ts";
 import {
   type BoardListAction,
@@ -25,7 +26,6 @@ import {
   boardListActionSelection,
   boardListContent,
   boardTicketGroups,
-  filterBoardTickets,
   ticketTodoProgress,
 } from "./board-list-core.ts";
 import {
@@ -36,18 +36,22 @@ import {
   togglePin,
 } from "./board-order.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
+import { problemText } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
 import { useReadingMemory, useViewState } from "./navigation.ts";
+import { PlaceLink } from "./place-link.tsx";
 import { type ProjectHistoryLoader, useNow } from "./project-events.tsx";
 import { shortAge } from "./project-events-core.ts";
 import { failureSummary } from "./run-feedback.ts";
+import { useTicketSearch } from "./ticket-search.ts";
+import { appendMatches, localTicketMatches } from "./ticket-search-core.ts";
 import { ErrorLine } from "./ui.tsx";
 
 const AGE_TICK_MS = 30_000;
 
 function messageText(message: BoardListMessage, t: Translate): string | undefined {
-  if (message.kind === "stuck") return message.failure && failureSummary(message.failure, t);
+  if (message.kind === "stuck" && message.failure) return failureSummary(message.failure, t);
   if (message.kind === "worker")
     return [message.title, message.progress].filter(Boolean).join(": ");
   return message.text || (message.kind === "services" ? t("Background tasks") : undefined);
@@ -56,6 +60,7 @@ function messageText(message: BoardListMessage, t: Translate): string | undefine
 export function BoardList({
   projectId,
   tickets,
+  total,
   questions,
   ticketsHistory,
   selection,
@@ -65,6 +70,7 @@ export function BoardList({
 }: {
   projectId: ProjectId;
   tickets: Ticket[];
+  total: number;
   questions: readonly RouterQuestion[];
   ticketsHistory?: ProjectHistoryLoader;
   selection?: BoardSelection;
@@ -76,7 +82,7 @@ export function BoardList({
   const [earlierOpen, setEarlierOpen] = useViewState("board:earlier", false);
   const [query, setQuery] = useViewState("board:query", "");
   const reader = useReadingMemory<HTMLElement>("board");
-  const search = useRef<HTMLInputElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const now = useNow(AGE_TICK_MS);
   const rowId = useId();
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
@@ -91,12 +97,24 @@ export function BoardList({
     () => boardTicketGroups(tickets, questions, boardOrder),
     [tickets, questions, boardOrder],
   );
-  const filtered = useMemo(
-    () => filterBoardTickets(tickets, query, questions),
-    [tickets, query, questions],
-  );
+  const search = useTicketSearch(projectId, query);
+  const filtered = useMemo(() => {
+    if (!query.trim()) return undefined;
+    const live = new Map(tickets.map((ticket) => [ticket.id, ticket]));
+    const found = search.tickets.map((ticket) => live.get(ticket.id) ?? ticket);
+    return appendMatches(
+      localTicketMatches(tickets, query, questions),
+      found,
+      query,
+      ({ id }) => id,
+    );
+  }, [tickets, query, questions, search.tickets]);
 
   const hasMoreTickets = Boolean(ticketsHistory?.hasMore);
+  const earlierCount = Math.max(
+    earlier.length,
+    total - attention.length - active.length - drafts.length - recent.length,
+  );
 
   if (!tickets.length && !hasMoreTickets) {
     return (
@@ -235,17 +253,17 @@ export function BoardList({
           </button>
         )}
         <TicketStateIcon status={ticket.status} waitingForUser={waitingForUser} />
-        <button
-          type="button"
+        <PlaceLink
           className="ticket-open"
+          href={ticketAddress(projectId, { id: ticket.id })}
           title={[ticket.title, text].filter(Boolean).join("\n")}
           aria-label={ticket.title}
           aria-describedby={summaryId}
           aria-current={selection?.id === ticket.id}
-          onClick={() => open({ id: ticket.id })}
+          open={() => open({ id: ticket.id })}
         >
           <span className="ticket-title">{ticket.title}</span>
-        </button>
+        </PlaceLink>
         <span className="ticket-age">
           {pinned && <Pin aria-hidden="true" />}
           <time dateTime={new Date(ticket.updatedAt).toISOString()}>
@@ -365,7 +383,7 @@ export function BoardList({
         <div className="inspector-search board-search">
           <Search aria-hidden="true" />
           <input
-            ref={search}
+            ref={searchInput}
             type="search"
             value={query}
             placeholder={t("Search tickets, questions, files…")}
@@ -379,7 +397,7 @@ export function BoardList({
               aria-label={t("Clear search")}
               onClick={() => {
                 setQuery("");
-                search.current?.focus();
+                searchInput.current?.focus();
               }}
             >
               <X />
@@ -401,16 +419,37 @@ export function BoardList({
       <div key={query} ref={reader} className="board-list-content scroll">
         {filtered ? (
           <section className="board-list-section" aria-label={t("Matching tickets")}>
-            <h2 className="board-list-heading">
-              {t("Matching tickets")}
-              <span className="board-group-count">{filtered.length}</span>
-            </h2>
-            {filtered.length > 0 ? (
-              filtered.map((ticket) => ticketCard(ticket))
+            <div className="board-list-heading">
+              <h2>{t("Matching tickets")}</h2>
+              {filtered.length > 0 && (
+                <span className="board-group-count">
+                  {search.more ? `${filtered.length}+` : filtered.length}
+                </span>
+              )}
+              {search.error && (
+                <div className="board-search-error">
+                  <span role="alert" title={problemText(search.error, t)}>
+                    {t("Couldn’t search older tickets.")}
+                  </span>
+                  <button type="button" className="transcript-action" onClick={search.retry}>
+                    {t("Retry")}
+                  </button>
+                </div>
+              )}
+            </div>
+            {filtered.map((ticket) => ticketCard(ticket))}
+            {search.more ? (
+              <p className="board-search-note">
+                {t("More tickets match. Add a word to narrow the search.")}
+              </p>
             ) : (
-              <p className="board-search-empty">{t("No matching tickets.")}</p>
+              !filtered.length &&
+              !search.error && (
+                <p className="board-search-note" data-pending={search.pending || undefined}>
+                  {t(search.pending ? "Searching…" : "No matching tickets.")}
+                </p>
+              )
             )}
-            {loadMoreTickets}
           </section>
         ) : (
           <>
@@ -441,9 +480,7 @@ export function BoardList({
                   }}
                 >
                   {t("Earlier work")}
-                  <span className="board-group-count">
-                    {hasMoreTickets ? `${earlier.length}+` : earlier.length}
-                  </span>
+                  <span className="board-group-count">{earlierCount}</span>
                   <ChevronDown />
                 </button>
                 {earlierOpen && (

@@ -1,0 +1,32 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { DocumentReader } from "@earendil-works/pi-durable";
+import {
+  type SearchTicketsQuery,
+  type SearchTicketsResponse,
+  searchTicketRows,
+  TICKET_SEARCH_LIMIT,
+  ticketSearchText,
+} from "@eevee/protocol";
+import { readRouterQuestions } from "./docs.ts";
+import { ticketRow } from "./project-history.ts";
+import { listStoredTickets } from "./ticket-store.ts";
+
+export async function searchTickets(
+  reader: DocumentReader,
+  { q, limit = TICKET_SEARCH_LIMIT }: SearchTicketsQuery,
+  context: Context,
+): Promise<SearchTicketsResponse> {
+  const [tickets, pending] = await Promise.all([
+    listStoredTickets(reader, context),
+    readRouterQuestions(reader, context, "pending"),
+  ]);
+  const questions = Map.groupBy(pending, ({ ticketId }) => ticketId);
+  const found = searchTicketRows(tickets, q, (ticket) =>
+    ticketSearchText(
+      ticket,
+      ticket.workers.map(({ reportSummary, ...worker }) => ({ ...worker, summary: reportSummary })),
+      questions.get(ticket.id) ?? [],
+    ),
+  );
+  return { tickets: found.slice(0, limit).map(ticketRow), more: found.length > limit };
+}

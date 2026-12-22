@@ -40,6 +40,13 @@ export type TicketAcceptancesQuery = Static<typeof TicketAcceptancesQuerySchema>
 export const TicketMentionsQuerySchema = obj(ticketPage);
 export type TicketMentionsQuery = Static<typeof TicketMentionsQuerySchema>;
 
+export const TICKET_SEARCH_LIMIT = 50;
+export const SearchTicketsQuerySchema = obj({
+  q: str({ pattern: "\\S" }),
+  limit: opt(int({ minimum: 1, maximum: 100 })),
+});
+export type SearchTicketsQuery = Static<typeof SearchTicketsQuerySchema>;
+
 export const TICKET_RESULT_PAGE_SIZE = 20;
 export const TicketResultsQuerySchema = obj({
   ...ticketPage,
@@ -101,8 +108,7 @@ export const ListDirectoriesQuerySchema = obj({
 });
 export type ListDirectoriesQuery = Static<typeof ListDirectoriesQuerySchema>;
 
-export const ProjectHistoryCursorsSchema = obj({
-  tickets: opt(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
-  questions: opt(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+export const ProjectHistoryCursorSchema = obj({
+  tickets: int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
 });
-export type ProjectHistoryCursors = Static<typeof ProjectHistoryCursorsSchema>;
+export type ProjectHistoryCursor = Static<typeof ProjectHistoryCursorSchema>;

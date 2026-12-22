@@ -13,7 +13,7 @@ import {
   str,
   union,
 } from "@earendil-works/pi-schema";
-import { AGENT_ROLES } from "./common.ts";
+import { AGENT_ROLES, ApiProblemSchema } from "./common.ts";
 import {
   CompatFieldInfoSchema,
   ConnectionNoteSchema,
@@ -143,10 +143,7 @@ export const LoginCompleteEventSchema = obj({
 });
 export type LoginCompleteEvent = Static<typeof LoginCompleteEventSchema>;
 
-export const LoginErrorEventSchema = obj({
-  code: str({ minLength: 1 }),
-  message: str({ minLength: 1 }),
-});
+export const LoginErrorEventSchema = ApiProblemSchema;
 export type LoginErrorEvent = Static<typeof LoginErrorEventSchema>;
 
 const BuiltinProviderCatalogItemSchema = obj({
@@ -196,7 +193,7 @@ const AffectedModelReferenceSchema = obj({
   target: str({ minLength: 1 }),
   provider: str({ minLength: 1 }),
   modelId: str({ minLength: 1 }),
-  message: str({ minLength: 1 }),
+  impact: oneOf(["missing", "provider_reset", "model_reset", "updated"]),
 });
 export type AffectedModelReference = Static<typeof AffectedModelReferenceSchema>;
 
@@ -279,7 +276,7 @@ export const ProbeProviderResponseSchema = obj({
   connectionNote: opt(ConnectionNoteSchema),
   models: arr(ProbedModelSchema),
   truncated: bool(),
-  error: opt(str()),
+  error: opt(ApiProblemSchema),
 });
 export type ProbeProviderResponse = Static<typeof ProbeProviderResponseSchema>;
 

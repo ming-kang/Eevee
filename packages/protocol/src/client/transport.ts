@@ -1,28 +1,58 @@
 import type { Schema, Static } from "@earendil-works/pi-schema";
+import { type ApiErrorCode, type ApiErrorParams, isApiErrorCode } from "../errors.ts";
 import {
   API_PREFIX,
   type ApiError,
   ApiErrorSchema,
+  LiveFrameSchema,
   parseWithSchema,
   validateWithSchema,
 } from "../schemas/common.ts";
-import { parseSseStream, type SseEvent } from "../sse.ts";
 
 export class EeveeApiError extends Error {
   readonly status: number;
   readonly error: ApiError;
 
   constructor(status: number, error: ApiError) {
-    super(error.detail ? `${error.message}: ${error.detail}` : error.message);
+    const { message, detail } = error;
+    super(!detail || message.includes(detail) ? message : `${message}: ${detail}`);
     this.name = "EeveeApiError";
     this.status = status;
     this.error = error;
   }
 }
 
-type SseRequestOptions<T> = {
+export function isApiError<C extends ApiErrorCode>(
+  error: unknown,
+  ...codes: readonly C[]
+): error is EeveeApiError & {
+  readonly error: ApiError & { readonly code: C; readonly params: ApiErrorParams<C> };
+} {
+  return (
+    error instanceof EeveeApiError &&
+    isApiErrorCode(error.error.code) &&
+    (codes as readonly string[]).includes(error.error.code)
+  );
+}
+
+export class EeveeConnectionError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("Cannot reach the Eevee Engine", options);
+    this.name = "EeveeConnectionError";
+  }
+}
+
+async function connected<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (cause) {
+    if (cause instanceof TypeError) throw new EeveeConnectionError({ cause });
+    throw cause;
+  }
+}
+
+type StreamOptions<T> = {
   readonly signal?: AbortSignal;
-  readonly headers?: Record<string, string>;
   readonly isTerminal: (event: T) => boolean;
 };
 
@@ -38,6 +68,42 @@ export function parseJsonString(text: string, label: string): unknown {
     throw new Error(
       `Invalid JSON in ${label}: ${error instanceof Error ? error.message : String(error)}`,
     );
+  }
+}
+
+async function* readMessages(url: string, signal?: AbortSignal): AsyncGenerator<string> {
+  if (signal?.aborted) return;
+  const socket = new WebSocket(url);
+  const received: string[] = [];
+  let closed: { readonly wasClean: boolean } | undefined;
+  let wake = () => {};
+  socket.onmessage = ({ data }) => {
+    received.push(String(data));
+    wake();
+  };
+  socket.onclose = (event) => {
+    closed = event;
+    wake();
+  };
+  const onAbort = () => wake();
+  signal?.addEventListener("abort", onAbort);
+  try {
+    while (!signal?.aborted) {
+      const message = received.shift();
+      if (message !== undefined) {
+        yield message;
+      } else if (closed === undefined) {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+      } else {
+        if (!closed.wasClean) throw new EeveeConnectionError();
+        return;
+      }
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    socket.close();
   }
 }
 
@@ -94,8 +160,8 @@ export class HttpTransport {
     return this.requestJson("DELETE", path, schema, undefined, signal);
   }
 
-  #url(path: string): string {
-    return `${this.#baseUrl}${API_PREFIX}${path}`;
+  #send(path: string, init: RequestInit): Promise<Response> {
+    return connected(this.#fetch(`${this.#baseUrl}${API_PREFIX}${path}`, init));
   }
 
   async requestJson<S extends Schema>(
@@ -132,7 +198,7 @@ export class HttpTransport {
     contentType: string,
     signal?: AbortSignal,
   ): Promise<Static<S>> {
-    const response = await this.#fetch(this.#url(path), {
+    const response = await this.#send(path, {
       method,
       headers: {
         Accept: "application/json",
@@ -146,33 +212,26 @@ export class HttpTransport {
       throw await this.#readApiError(response);
     }
 
-    const text = await response.text();
+    const text = await connected(response.text());
     const raw = parseJsonString(text, `${method} ${path}`);
     return parseWithSchema(schema, raw, `${method} ${path} response`);
   }
 
-  async *streamDecodedSse<T>(
+  async *stream<T>(
     path: string,
-    options: SseRequestOptions<T>,
-    decode: (frame: SseEvent) => T | undefined,
+    options: StreamOptions<T>,
+    decode: (event: string, data: unknown) => T | undefined,
   ): AsyncGenerator<T> {
-    const response = await this.#fetch(this.#url(path), {
-      method: "GET",
-      headers: { Accept: "text/event-stream", ...options.headers },
-      signal: options.signal,
-    });
-    if (!response.ok) throw await this.#readApiError(response);
-    if (response.body === null) throw new Error(`Expected SSE response body from GET ${path}`);
-    for await (const sse of parseSseStream(response.body, options.signal)) {
-      const decoded = decode(sse);
+    const url = `${this.#baseUrl}${API_PREFIX}${path}`;
+    for await (const message of readMessages(url, options.signal)) {
+      const label = `stream ${path}`;
+      const frame = parseWithSchema(LiveFrameSchema, parseJsonString(message, label), label);
+      if ("error" in frame) throw new EeveeApiError(frame.status, frame.error);
+      const decoded = decode(frame.event, frame.data);
       if (decoded === undefined) continue;
       yield decoded;
       if (options.isTerminal(decoded)) return;
     }
-  }
-
-  decodeSseEvent<S extends Schema>(sse: SseEvent, schema: S, label: string): Static<S> {
-    return parseWithSchema(schema, parseJsonString(sse.data, label), label);
   }
 
   async #readApiError(response: Response): Promise<EeveeApiError> {
@@ -184,10 +243,9 @@ export class HttpTransport {
         if (checked.ok) return new EeveeApiError(response.status, checked.value);
       } catch {}
     }
-    const fallbackMessage = response.statusText || `HTTP ${response.status}`;
     return new EeveeApiError(response.status, {
       code: "http_error",
-      message: fallbackMessage,
+      message: response.statusText || `HTTP ${response.status}`,
       ...(text.length > 0 ? { detail: text } : {}),
     });
   }

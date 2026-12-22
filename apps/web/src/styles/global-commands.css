@@ -10,6 +10,8 @@
   .palette-results .row[aria-selected="true"] { background: var(--ev-selected); }
   .palette-results .ticket-state { @apply size-4; }
   .palette-results .project-avatar { @apply size-5 rounded-md; }
+  .palette-results > .empty[data-pending] { animation: ev-modal-fade var(--ev-fast) 0.4s backwards; }
+  .palette-note { @apply px-2.5 py-2 text-xs text-muted; }
   .palette-detail { @apply shrink-0 text-xs text-subtle tabular-nums; }
   .palette-path { @apply min-w-0 flex-1 text-xs text-subtle; }
   .command-palette kbd, .shortcut-sheet kbd {
@@ -41,4 +43,9 @@
   .toast .icon:hover { background: rgb(255 255 255 / 0.12); color: inherit; }
   .toast[data-error="true"] { --ev-stroke-color: var(--ev-danger); }
   .toast > span { @apply min-w-0 py-1.5 wrap-break-word; }
+  .connection-toast { animation: connection-toast-in 200ms 600ms both; }
+  .connection-toast p { @apply flex items-center gap-2 pt-1.5; }
+  .connection-toast p + p { @apply pt-0.5 pr-1.5 pb-1.5 pl-6 text-xs opacity-75; }
+  .connection-toast svg { @apply size-4 shrink-0; animation: ev-spin 0.9s linear infinite; }
+  @keyframes connection-toast-in { from { opacity: 0; visibility: hidden; } }
 }

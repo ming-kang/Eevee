@@ -2,6 +2,7 @@ import {
   type BackgroundTaskRecord,
   FAILED_TASK_STATUSES,
   isActiveTaskStatus,
+  type StreamEndEvent,
 } from "@eevee/protocol";
 
 export const TASK_TAIL_LIMIT = 32 * 1024;
@@ -21,6 +22,10 @@ export function taskElapsed(task: BackgroundTaskRecord, now: number): string {
 
 export function appendTaskOutput(previous: string, chunk: string): string {
   return (previous + chunk).slice(-TASK_TAIL_LIMIT);
+}
+
+export function isOutputFinished({ reason }: Pick<StreamEndEvent, "reason">): boolean {
+  return reason !== "closed";
 }
 
 export function isFailedTask(task: { readonly status: string }): boolean {

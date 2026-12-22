@@ -1,92 +1,377 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { TicketId, WorkerId } from "@eevee/protocol";
-import { createReadingHistory, mobileView, type Place, showsDocuments } from "./navigation-core.ts";
+import { projectSlug } from "./address.ts";
+import { createOverlayStack } from "./escape-stack.ts";
+import { createNavigation } from "./navigation-core.ts";
+import {
+  type LayoutKind,
+  mobileView,
+  type Place,
+  START,
+  screenOf,
+  showsDocuments,
+} from "./place.ts";
+import { projectA, projectB } from "./test-projects.ts";
 
+const a = projectSlug(projectA);
+const b = projectSlug(projectB);
 const board: Place = { expanded: false, surface: "inspector", tab: "board" };
-const timeline = (ticket: TicketId) => ({
-  id: ticket,
-  section: "timeline" as const,
+const ticket = (serial: number) => ({ selection: { id: TicketId.from(serial) } });
+const inspect = (serial: number) => ({ ...ticket(serial), surface: "inspector" as const });
+
+function createBrowser(hash = "") {
+  let entries: { state: unknown; hash: string }[] = [{ state: null, hash }];
+  let at = 0;
+  let tasks: (() => void)[] = [];
+  const windows = new Set<() => void>();
+  const overlays = createOverlayStack();
+  const move = (delta: number, stranded = () => {}) =>
+    tasks.push(() => {
+      if (!entries[at + delta]) return stranded();
+      at += delta;
+      for (const moved of windows) moved();
+    });
+  const port = {
+    get state() {
+      return structuredClone(entries[at]?.state);
+    },
+    get hash() {
+      return entries[at]?.hash ?? "";
+    },
+    push(state: unknown, next: string) {
+      entries = [...entries.slice(0, at + 1), { state: structuredClone(state), hash: next }];
+      at += 1;
+    },
+    replace(state: unknown, next: string) {
+      entries[at] = { state: structuredClone(state), hash: next };
+    },
+    go: move,
+    later: (run: () => void) => void tasks.push(run),
+    listen: (moved: () => void) => void windows.add(moved),
+  };
+  function settle() {
+    while (tasks.length) {
+      const [task, ...rest] = tasks;
+      tasks = rest;
+      task?.();
+    }
+  }
+  return {
+    overlays,
+    open() {
+      windows.clear();
+      const history = createNavigation<string>(port, overlays);
+      settle();
+      return history;
+    },
+    settle,
+    forgetBelow() {
+      entries = entries.slice(at);
+      at = 0;
+    },
+    travel(delta: number) {
+      move(delta);
+      settle();
+    },
+    type(next: string) {
+      port.push(null, next);
+      tasks.push(() => {
+        for (const moved of windows) moved();
+      });
+      settle();
+    },
+    get at() {
+      return at;
+    },
+    get trail() {
+      return entries.map((entry) => entry.hash.replace(`#/${a}`, "") || "/");
+    },
+  };
+}
+
+function opened(hash = `#/${a}`) {
+  const browser = createBrowser(hash);
+  return { browser, history: browser.open() };
+}
+
+test("browser back and forward restore a place together with its own view state", () => {
+  const { browser, history } = opened();
+  history.go(inspect(1));
+  history.current.entry.views.set("fold", "open");
+  const left: string[] = [];
+  history.onLeave((entry) => {
+    entry.frame = `left ${left.length}`;
+    left.push(String(entry.views.get("fold")));
+  });
+  history.go({ selection: { id: TicketId.from(1), delivery: { revision: 9 } } });
+  assert.deepEqual(browser.trail, ["/", "/t-1", "/t-1/delivery/9"]);
+  assert.equal(history.current.entry.views.has("fold"), false);
+  browser.travel(-1);
+  assert.deepEqual(history.current.place.selection, { id: TicketId.from(1) });
+  assert.equal(history.current.entry.views.get("fold"), "open");
+  assert.equal(history.current.entry.returning, true);
+  assert.equal(history.current.entry.frame, "left 0");
+  browser.travel(1);
+  assert.deepEqual(history.current.place.selection?.delivery, { revision: 9 });
+  assert.equal(history.current.entry.frame, "left 1");
+  history.back();
+  history.back();
+  browser.settle();
+  assert.equal(browser.at, 1);
+  history.back();
+  browser.settle();
+  assert.equal(browser.at, 0);
+  assert.equal(history.back(), false);
 });
 
-test("going back restores the earlier place together with its own view state", () => {
-  const h = createReadingHistory<string>({ ...board, selection: timeline(TicketId.from(1)) });
-  h.current.entry.views.set("acceptances:t-1", [6]);
-  const left: string[] = [];
-  h.go({ selection: { id: TicketId.from(1), delivery: { revision: 1 } } }, "push", (entry) => {
-    entry.frame = "page two";
-    left.push(String(entry.views.get("acceptances:t-1")));
+test("changes in place rewrite the address without adding a step", () => {
+  const { browser, history } = opened();
+  history.go(inspect(1));
+  history.update((place) => ({
+    selection: place.selection && { ...place.selection, section: "timeline" },
+  }));
+  assert.deepEqual(browser.trail, ["/", "/t-1/timeline"]);
+});
+
+test("a step taken while the browser is still travelling lands after it", () => {
+  const { browser, history } = opened();
+  history.go(inspect(1));
+  history.go(inspect(2));
+  history.back();
+  history.go(inspect(3));
+  browser.settle();
+  assert.deepEqual(browser.trail, ["/", "/t-1", "/t-2", "/t-3"]);
+  assert.equal(browser.at, 3);
+  assert.deepEqual(history.current.place.selection, { id: TicketId.from(3) });
+});
+
+test("after a reload the trail still works from the addresses alone", () => {
+  const { browser, history } = opened();
+  history.go({ ...inspect(1), expanded: true, surface: "center" });
+  history.go({ ...START, selection: undefined, message: { kind: "message", entryId: 27 } });
+  const reloaded = browser.open();
+  assert.equal(browser.at, 2);
+  assert.deepEqual(reloaded.current.place.message, { kind: "message", entryId: 27 });
+  assert.equal(reloaded.current.entry.landing, true);
+  reloaded.back();
+  browser.settle();
+  assert.equal(reloaded.current.place.expanded, true);
+  assert.deepEqual(reloaded.current.place.selection, { id: TicketId.from(1) });
+  assert.equal(reloaded.current.entry.returning, undefined);
+  browser.travel(1);
+  assert.equal(reloaded.current.entry.returning, true);
+});
+
+test("a typed address becomes a new step and an unreadable one is reported", () => {
+  const { browser, history } = opened();
+  history.go(inspect(1));
+  browser.type(`#/${a}/t-2`);
+  assert.deepEqual(history.current.place.selection, { id: TicketId.from(2) });
+  browser.travel(-1);
+  assert.deepEqual(history.current.place.selection, { id: TicketId.from(1) });
+  browser.type(`#/${a}/nowhere`);
+  assert.equal(history.current.lost, true);
+  assert.equal(history.current.project, a);
+  assert.deepEqual(history.current.place, START);
+  history.update({});
+  assert.equal(history.current.lost, undefined);
+});
+
+test("a link within a document neither changes the place nor leaves a step behind", () => {
+  const { browser, history } = opened();
+  history.go(inspect(1));
+  const { current } = history;
+  browser.type("#section");
+  assert.equal(browser.at, 1);
+  assert.equal(history.current, current);
+  assert.equal(browser.trail[1], "/t-1");
+});
+
+test("switching projects is a step that starts fresh and leads back to the earlier place", () => {
+  const { browser, history } = opened();
+  history.go(inspect(1));
+  history.go(START, b);
+  assert.equal(history.current.place.selection, undefined);
+  assert.equal(history.current.entry.landing, true);
+  assert.equal(browser.trail.at(-1), `#/${b}`);
+  browser.travel(-1);
+  assert.equal(history.current.project, a);
+  assert.deepEqual(history.current.place.selection, { id: TicketId.from(1) });
+});
+
+test("closing returns to the matching step below instead of stacking another one", () => {
+  const { browser, history } = opened();
+  const same = (x: Place, y: Place) => screenOf(x, "drawer") === screenOf(y, "drawer");
+  history.go({ surface: "inspector" });
+  history.go(inspect(1));
+  const inside = (place: Place) => place.surface === "inspector";
+  history.leave({ surface: "center" }, { same, inside });
+  browser.settle();
+  assert.equal(browser.at, 0);
+  browser.travel(1);
+  history.go({ surface: "center", selection: undefined, message: { kind: "message", entryId: 1 } });
+  history.go(inspect(2));
+  history.leave({ surface: "center", selection: undefined }, { same });
+  browser.settle();
+  assert.equal(browser.at, 2);
+});
+
+test("a place that no longer exists collapses into the step below it", () => {
+  const { browser, history } = opened(`#/${a}/board`);
+  history.go(inspect(1));
+  history.go(inspect(2));
+  browser.travel(-1);
+  history.leave({ selection: undefined });
+  browser.settle();
+  assert.equal(browser.at, 0);
+  browser.type(`#/${b}/t-1`);
+  history.leave(START, { project: a });
+  assert.equal(history.current.project, a);
+  assert.equal(history.current.place.selection, undefined);
+  assert.equal(browser.trail.at(-1), "/");
+});
+
+test("on the first step, back closes overlays one by one and then leaves the app", () => {
+  const { browser, history } = opened();
+  const closed: string[] = [];
+  const open = (name: string) => {
+    const remove = browser.overlays.push(() => {
+      closed.push(name);
+      remove();
+    });
+    browser.settle();
+    return remove;
+  };
+  open("settings");
+  open("confirm");
+  assert.equal(browser.at, 2);
+  browser.travel(-1);
+  assert.deepEqual(closed, ["confirm"]);
+  browser.travel(-1);
+  assert.deepEqual(closed, ["confirm", "settings"]);
+  assert.equal(browser.at, 0);
+  assert.deepEqual(history.current.place, START);
+  const remove = open("palette");
+  remove();
+  browser.settle();
+  assert.equal(browser.at, 0);
+});
+
+test("choosing from an overlay leaves no empty step behind", () => {
+  const { browser, history } = opened();
+  const palette = browser.overlays.push(() => {});
+  const nested = browser.overlays.push(() => {});
+  browser.settle();
+  history.go(inspect(1));
+  nested();
+  palette();
+  browser.settle();
+  assert.deepEqual(browser.trail.slice(0, browser.at + 1), ["/", "/t-1"]);
+  browser.travel(-1);
+  assert.equal(browser.at, 0);
+  assert.deepEqual(history.current.place, START);
+});
+
+test("further along, back closes the overlay and stays, keeping the way forward", () => {
+  const { browser, history } = opened();
+  history.go(inspect(1));
+  history.go(inspect(2));
+  browser.travel(-1);
+  const current = history.current;
+  let closed = 0;
+  const remove = browser.overlays.push(() => {
+    closed += 1;
+    if (closed === 2) remove();
   });
-  assert.deepEqual(left, ["6"]);
-  assert.equal(h.current.entry.views.has("acceptances:t-1"), false);
-  const restored = h.back();
-  assert.deepEqual(restored?.place.selection, timeline(TicketId.from(1)));
-  assert.deepEqual(restored?.entry.views.get("acceptances:t-1"), [6]);
-  assert.equal(restored?.entry.frame, "page two");
-  assert.equal(restored?.entry.returning, true);
-  assert.equal(h.canGoBack, false);
-  assert.equal(h.back(), undefined);
+  browser.travel(-1);
+  assert.equal(closed, 1);
+  assert.equal(browser.at, 1);
+  assert.equal(history.current, current);
+  browser.travel(-1);
+  assert.equal(closed, 2);
+  assert.equal(browser.at, 1);
+  browser.travel(1);
+  assert.deepEqual(history.current.place.selection, { id: TicketId.from(2) });
+});
+
+test("when the browser has dropped the oldest steps, back reports the end and keeps working", () => {
+  const { browser, history } = opened();
+  history.go(inspect(1));
+  browser.forgetBelow();
+  assert.equal(history.back(), true);
+  browser.settle();
+  assert.equal(history.back(), false);
+  history.go(inspect(2));
+  assert.deepEqual(browser.trail, ["/t-1", "/t-2"]);
+  history.back();
+  browser.settle();
+  assert.deepEqual(history.current.place.selection, { id: TicketId.from(1) });
+});
+
+test("reloading behind an overlay drops the guard it left", () => {
+  const { browser } = opened();
+  const remove = browser.overlays.push(() => {});
+  browser.settle();
+  assert.equal(browser.at, 1);
+  remove();
+  const reloaded = browser.open();
+  assert.equal(browser.at, 0);
+  assert.deepEqual(reloaded.current.place, START);
 });
 
 test("a slower navigation is abandoned once a newer one happens, but in-place changes keep it", () => {
-  const h = createReadingHistory<undefined>(board);
-  const fileLookup = h.pending();
-  h.update({ surface: "center" });
-  assert.equal(fileLookup(), true);
-  const entry = h.current.entry;
-  h.update((place) => ({ expanded: !place.expanded }));
-  assert.equal(h.current.entry, entry);
-  h.go(
-    {
-      selection: {
-        id: TicketId.from(1),
-        resultFocus: { workerId: WorkerId.from(42), view: "report" },
-      },
+  const { browser, history } = opened();
+  const first = history.pending();
+  const second = history.pending();
+  assert.equal(first(), false);
+  history.update({ surface: "inspector" });
+  assert.equal(second(), true);
+  history.go({
+    selection: {
+      id: TicketId.from(1),
+      resultFocus: { workerId: WorkerId.from(42), view: "report" },
     },
-    "push",
-  );
-  assert.equal(fileLookup(), false);
-  const report = h.pending();
-  h.back();
-  assert.equal(report(), false);
+  });
+  assert.equal(second(), false);
+  const third = history.pending();
+  browser.travel(-1);
+  assert.equal(third(), false);
 });
 
-test("starting a second async navigation immediately supersedes the first before either resolves", () => {
-  const h = createReadingHistory<undefined>(board);
-  const firstFile = h.pending();
-  const secondFile = h.pending();
-  assert.equal(firstFile(), false);
-  assert.equal(secondFile(), true);
-  h.go({ tab: "document", fileFocus: { path: "b.md", workspace: 0 } }, "push");
-  assert.equal(secondFile(), false);
+test("a step is worth taking only when the screen of that layout changes", () => {
+  const same = (x: Place, y: Place) =>
+    (["wide", "drawer", "mobile"] satisfies LayoutKind[]).filter(
+      (layout) => screenOf(x, layout) === screenOf(y, layout),
+    );
+  const beside = { ...board, ...ticket(1) };
+  assert.deepEqual(same(beside, { ...beside, surface: "center" }), ["wide"]);
+  assert.deepEqual(same(START, { ...START, surface: "sidebar" }), ["wide", "drawer"]);
+  assert.deepEqual(same(START, { ...START, ...ticket(1) }), ["drawer", "mobile"]);
+  assert.deepEqual(same(beside, { ...beside, expanded: true, surface: "center" }), ["mobile"]);
+  assert.deepEqual(same(beside, { ...board, ...ticket(2) }), []);
+  const file: Place = { ...board, tab: "document", file: { path: "a.md" } };
+  assert.deepEqual(same(file, { ...file, file: { path: "a.md", start: 3 } }), [
+    "wide",
+    "drawer",
+    "mobile",
+  ]);
+  assert.deepEqual(same(file, { ...file, file: { path: "b.md" } }), []);
 });
 
-test("starting over from a top-level view forgets the reading trail", () => {
-  const h = createReadingHistory<undefined>(board);
-  h.go({ selection: timeline(TicketId.from(1)) }, "push");
-  h.go({ selection: { id: TicketId.from(2) } }, "push");
-  assert.equal(h.canGoBack, true);
-  h.go({ selection: undefined, tab: "document" }, "reset");
-  assert.equal(h.canGoBack, false);
-  assert.equal(h.current.place.tab, "document");
-});
-
-test("expanded documents survive a detour to a ticket and only count while documents are shown", () => {
-  const h = createReadingHistory<undefined>({ ...board, tab: "document", expanded: true });
-  assert.equal(showsDocuments(h.current.place), true);
-  h.go({ selection: { id: TicketId.from(1) }, tab: "board", expanded: false }, "push");
-  assert.equal(showsDocuments(h.current.place), false);
-  h.back();
-  assert.equal(showsDocuments(h.current.place), true);
-  assert.equal(showsDocuments({ ...h.current.place, tab: "board" }), false);
+test("documents count as expanded only while they are shown", () => {
+  const documents: Place = { ...board, tab: "document", expanded: true };
+  assert.equal(showsDocuments(documents), true);
+  assert.equal(showsDocuments({ ...documents, tab: "board" }), false);
+  assert.equal(showsDocuments({ ...documents, ...ticket(1) }), false);
 });
 
 test("the mobile bar highlights the view on screen", () => {
   assert.equal(mobileView({ ...board, surface: "sidebar" }), "projects");
   assert.equal(mobileView(board), "board");
   assert.equal(mobileView({ ...board, tab: "document" }), "document");
-  assert.equal(mobileView({ ...board, surface: "center" }), "conversation");
-  const ticket = { ...board, surface: "center" as const, selection: { id: TicketId.from(1) } };
-  assert.equal(mobileView(ticket), "conversation");
-  assert.equal(mobileView({ ...ticket, expanded: true }), "board");
+  assert.equal(mobileView(START), "conversation");
+  const beside = { ...START, ...ticket(1) };
+  assert.equal(mobileView(beside), "conversation");
+  assert.equal(mobileView({ ...beside, expanded: true }), "board");
 });

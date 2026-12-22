@@ -16,7 +16,7 @@ import {
   type ListEntriesResponse,
   ListEntriesResponseSchema,
 } from "../schemas/conversation.ts";
-import { buildQuery, type HttpTransport, parseJsonString } from "./transport.ts";
+import { buildQuery, type HttpTransport } from "./transport.ts";
 
 function isNonNegInt(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
@@ -72,8 +72,7 @@ function isValidDeltaOp(op: unknown): op is Op {
   }
 }
 
-function parsePatchPayload(raw: string): ConversationPatchEvent {
-  const value = parseJsonString(raw, "conversation patch SSE payload");
+function parsePatch(value: unknown): ConversationPatchEvent {
   if (
     typeof value === "object" &&
     value !== null &&
@@ -86,21 +85,19 @@ function parsePatchPayload(raw: string): ConversationPatchEvent {
   ) {
     return value as ConversationPatchEvent;
   }
-  return parseWithSchema(ConversationPatchEventSchema, value, "conversation patch SSE payload");
+  return parseWithSchema(ConversationPatchEventSchema, value, "conversation patch");
 }
 
 export type ConversationStreamEvent =
   | {
       readonly type: "snapshot";
       readonly view: ConversationViewPayload;
-      readonly eventId?: string;
     }
   | {
       readonly type: "patch";
       readonly ops: readonly Op[];
       readonly retired: boolean;
       readonly view: ConversationViewPayload;
-      readonly eventId?: string;
     }
   | { readonly type: "failed"; readonly message: string }
   | ({ readonly type: "reset" } & StreamResetEvent)
@@ -114,7 +111,6 @@ export type StreamConversationOptions = {
   readonly from?: number;
   readonly min?: number;
   readonly max?: number;
-  readonly lastEventId?: string | number;
   readonly signal?: AbortSignal;
 };
 
@@ -148,77 +144,45 @@ export function streamConversationView(
   opts?: StreamConversationOptions,
 ): AsyncGenerator<ConversationStreamEvent> {
   const query = buildQuery({ from: opts?.from, min: opts?.min, max: opts?.max });
-  const path = `${streamPath}${query}`;
-  const headers =
-    opts?.lastEventId === undefined ? undefined : { "Last-Event-ID": String(opts.lastEventId) };
-
-  let currentView: ConversationViewPayload | undefined;
-  return transport.streamDecodedSse<ConversationStreamEvent>(
-    path,
-    {
-      signal: opts?.signal,
-      headers,
-      isTerminal: (event) => event.type === "end",
-    },
-    (sse) => {
-      if (sse.event === "snapshot") {
-        const parsed = transport.decodeSseEvent(
-          sse,
-          ConversationSnapshotEventSchema,
-          "conversation snapshot SSE payload",
-        );
-        currentView = parsed.view;
-        return {
-          type: "snapshot",
-          view: currentView,
-          ...(sse.id === undefined ? {} : { eventId: sse.id }),
-        };
-      }
-      if (sse.event === "patch") {
-        if (currentView === undefined) {
-          throw new Error("Received conversation patch before initial snapshot");
+  let view: ConversationViewPayload | undefined;
+  return transport.stream<ConversationStreamEvent>(
+    `${streamPath}${query}`,
+    { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
+    (event, data) => {
+      switch (event) {
+        case "snapshot":
+          ({ view } = parseWithSchema(
+            ConversationSnapshotEventSchema,
+            data,
+            "conversation snapshot",
+          ));
+          return { type: "snapshot", view };
+        case "patch": {
+          if (view === undefined) {
+            throw new Error("Received conversation patch before initial snapshot");
+          }
+          const { ops, retired } = parsePatch(data);
+          view = applyImmutable(view, ops);
+          return { type: "patch", ops, retired, view };
         }
-        const parsed = parsePatchPayload(sse.data);
-        currentView = applyImmutable(currentView, parsed.ops);
-        return {
-          type: "patch",
-          ops: parsed.ops,
-          retired: parsed.retired,
-          view: currentView,
-          ...(sse.id === undefined ? {} : { eventId: sse.id }),
-        };
+        case "failed":
+          return {
+            type: "failed",
+            ...parseWithSchema(ConversationFailedEventSchema, data, "conversation failure"),
+          };
+        case "reset":
+          return {
+            type: "reset",
+            ...parseWithSchema(StreamResetEventSchema, data, "conversation reset"),
+          };
+        case "end":
+          return {
+            type: "end",
+            ...parseWithSchema(StreamEndEventSchema, data, "conversation end"),
+          };
+        default:
+          return undefined;
       }
-      if (sse.event === "failed") {
-        const parsed = transport.decodeSseEvent(
-          sse,
-          ConversationFailedEventSchema,
-          "conversation failed SSE payload",
-        );
-        return { type: "failed", message: parsed.message };
-      }
-      if (sse.event === "reset") {
-        return {
-          type: "reset",
-          ...transport.decodeSseEvent(
-            sse,
-            StreamResetEventSchema,
-            "conversation reset SSE payload",
-          ),
-        };
-      }
-      if (sse.event === "end") {
-        const parsed = transport.decodeSseEvent(
-          sse,
-          StreamEndEventSchema,
-          "conversation end SSE payload",
-        );
-        return {
-          type: "end",
-          reason: parsed.reason,
-          ...(parsed.message === undefined ? {} : { message: parsed.message }),
-        };
-      }
-      return undefined;
     },
   );
 }

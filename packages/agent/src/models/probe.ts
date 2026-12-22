@@ -1,5 +1,5 @@
 import type { ModelAuth, ModelInputModality } from "@earendil-works/pi-ai";
-import { modelCatalogUrl, validateProviderBaseUrl } from "@eevee/protocol";
+import { assertProviderBaseUrl, CodedError, modelCatalogUrl } from "@eevee/protocol";
 import { errorMessage, isRecord } from "../shared/guards.ts";
 import { AUTH_HEADERS } from "./auth-headers.ts";
 import { extractAuthSecrets, redactSecrets, withAbortTimeout } from "./sanitize.ts";
@@ -187,11 +187,11 @@ function parseModel(entry: Record<string, unknown>, google: boolean): ProbedMode
 
 function parsePage(payload: unknown, api: string | undefined) {
   if (!isRecord(payload)) {
-    throw new Error("Model catalog response must be a JSON object");
+    throw new InvalidCatalog("Model catalog response must be a JSON object");
   }
   const entries = Array.isArray(payload.data) ? payload.data : payload.models;
   if (!Array.isArray(entries)) {
-    throw new Error("Model catalog response has no data[] or models[] array");
+    throw new InvalidCatalog("Model catalog response has no data[] or models[] array");
   }
   const google =
     api === "google-generative-ai" ||
@@ -224,11 +224,39 @@ function fallbackUrl(url: URL): URL {
   return next;
 }
 
+class InvalidCatalog extends Error {}
+
+function parseCatalog(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new InvalidCatalog("Model catalog response is not valid JSON");
+  }
+}
+
+function responseError(status: number, url: string, detail: string): CodedError {
+  const message = `Provider probe failed (${status}) at ${url}${detail && `: ${detail}`}`;
+  const extra = detail && { detail };
+  if (status === 401 || status === 403) {
+    return new CodedError("probe_unauthorized", message, { params: { status }, ...extra });
+  }
+  if (status === 404) {
+    return new CodedError("probe_not_found", message, { params: { url }, ...extra });
+  }
+  return new CodedError("probe_http_error", message, { params: { status }, ...extra });
+}
+
+function failureText(error: unknown): string {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause === undefined
+    ? errorMessage(error)
+    : `${errorMessage(error)} (${errorMessage(cause)})`;
+}
+
 export async function probeProviderModels(
   options: ProbeProviderModelsOptions,
 ): Promise<ProviderProbeResult> {
-  const error = validateProviderBaseUrl(options.baseUrl);
-  if (error) throw new Error(error);
+  assertProviderBaseUrl(options.baseUrl);
   const base = new URL(options.baseUrl);
 
   const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -236,8 +264,8 @@ export async function probeProviderModels(
   const authSecrets = extractAuthSecrets(options.auth);
 
   return withAbortTimeout(timeoutMs, options.signal, async ({ signal, timedOut }) => {
+    let catalog = modelCatalogUrl(base, options.api);
     try {
-      let catalog = modelCatalogUrl(base, options.api);
       let current = catalog;
       let bearerFallback = false;
       let pageCount = 0;
@@ -265,18 +293,16 @@ export async function probeProviderModels(
             page--;
             continue;
           }
-          const detail = body.text.trim();
-          const suffix = detail
-            ? `: ${detail.slice(0, MAX_ERROR_BYTES)}${body.truncated ? "…" : ""}`
-            : "";
-          throw new Error(
-            `Provider probe failed (${response.status}) at ${catalog.toString()}${suffix}`,
+          throw responseError(
+            response.status,
+            catalog.toString(),
+            redactSecrets(`${body.text.trim()}${body.truncated ? "…" : ""}`, authSecrets),
           );
         }
 
         const body = await readBoundedBody(response, MAX_BODY_BYTES, signal);
-        if (body.truncated) throw new Error("Provider model catalog exceeded 8 MiB");
-        const parsed = parsePage(JSON.parse(body.text), options.api);
+        if (body.truncated) throw new InvalidCatalog("Provider model catalog exceeded 8 MiB");
+        const parsed = parsePage(parseCatalog(body.text), options.api);
         pageCount++;
         for (const model of parsed.models) {
           if (seen.has(model.id)) continue;
@@ -301,18 +327,21 @@ export async function probeProviderModels(
       return { models, url: catalog.toString(), pageCount, truncated };
     } catch (error) {
       if (timedOut()) {
-        throw new Error(
-          redactSecrets(
-            `Provider probe timed out after ${timeoutMs}ms`,
-            authSecrets,
-            MAX_ERROR_BYTES,
-          ),
-        );
+        throw new CodedError("probe_timeout", `Provider probe timed out after ${timeoutMs}ms`, {
+          params: { seconds: timeoutMs / 1000 },
+        });
       }
-      if (options.signal?.aborted) {
-        throw new Error(redactSecrets("Provider probe aborted", authSecrets, MAX_ERROR_BYTES));
-      }
-      throw new Error(redactSecrets(errorMessage(error), authSecrets, MAX_ERROR_BYTES));
+      if (options.signal?.aborted) throw new Error("Provider probe aborted");
+      if (error instanceof CodedError) throw error;
+      const detail = redactSecrets(failureText(error), authSecrets, MAX_ERROR_BYTES);
+      const params = { url: catalog.toString() };
+      throw error instanceof InvalidCatalog
+        ? new CodedError("probe_response_invalid", detail, { params })
+        : new CodedError(
+            "probe_unreachable",
+            `Provider probe could not reach ${params.url}: ${detail}`,
+            { params, detail },
+          );
     }
   });
 }

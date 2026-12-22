@@ -18,6 +18,8 @@ import {
   upsertProviderConfig,
 } from "@eevee/agent/models";
 import {
+  type AffectedModelReference,
+  assertProviderBaseUrl,
   ModelCostSchema,
   ModelEntryConfigSchema,
   ModelInputLimitsSchema,
@@ -31,10 +33,9 @@ import {
   type SetApiKeyRequest,
   type UpsertProviderModelRequest,
   type UpsertProviderRequest,
-  validateProviderBaseUrl,
 } from "@eevee/protocol";
 import { enqueueConfigMutation } from "./engine-config.ts";
-import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
+import { authInProgress, EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import {
   hasLiteralApiKey,
   modelOrThrow,
@@ -50,7 +51,6 @@ import {
   testProviderModel,
 } from "./engine-providers.ts";
 import {
-  type AffectedRoleAction,
   findAffectedModelRoles,
   getProviderCatalog,
   getProviderDetail,
@@ -66,10 +66,7 @@ export type { ProvidersHandle } from "./engine-providers.ts";
 type MutablePatch<T> = { -readonly [K in keyof T]: T[K] };
 
 function validateBaseUrlInput(baseUrl: string | null | undefined): void {
-  if (typeof baseUrl === "string") {
-    const error = validateProviderBaseUrl(baseUrl);
-    if (error !== undefined) throw new EngineError(400, "invalid_request", error);
-  }
+  if (typeof baseUrl === "string") assertProviderBaseUrl(baseUrl);
 }
 
 function buildProviderPatch(
@@ -207,7 +204,6 @@ function buildModelOverridePatch(
 ): ModelOverridePatch {
   if (input.api != null || input.baseUrl != null) {
     throw new EngineError(
-      400,
       "invalid_request",
       "api and baseUrl can only be changed on custom model entries",
     );
@@ -222,16 +218,11 @@ function buildModelOverridePatch(
 async function finishProviderMutation(
   deps: ProviderDeps,
   providerId: string,
-  affectedAction?: { readonly action: AffectedRoleAction; readonly modelId?: string },
+  change?: { readonly impact: AffectedModelReference["impact"]; readonly modelId?: string },
 ): Promise<ProviderDetailResponse> {
   const detail = await getProviderDetail(deps, providerId);
-  if (affectedAction === undefined) return detail;
-  const affectedRoles = findAffectedModelRoles(
-    deps,
-    providerId,
-    affectedAction.action,
-    affectedAction.modelId,
-  );
+  if (change === undefined) return detail;
+  const affectedRoles = findAffectedModelRoles(deps, providerId, change.impact, change.modelId);
   return affectedRoles.length === 0 ? detail : { ...detail, affectedRoles };
 }
 
@@ -253,13 +244,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
     inGlobalMutation(() =>
       mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {
         assertOpen();
-        if (loginSessions.hasActiveForProvider(providerId)) {
-          throw new EngineError(
-            409,
-            "auth_in_progress",
-            `Authentication is already in progress for provider ${providerId}`,
-          );
-        }
+        if (loginSessions.hasActiveForProvider(providerId)) throw authInProgress(providerId);
         return fn();
       }),
     );
@@ -282,17 +267,15 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
 
     create: guardAsync(assertOpen, (input) => {
       const id = input.id?.trim();
-      if (!id) throw new EngineError(400, "invalid_request", "Provider id is required");
+      if (!id) throw new EngineError("invalid_request", "Provider id is required");
       if (input.credential && input.apiKey != null) {
-        throw new EngineError(
-          400,
-          "invalid_request",
-          "Specify either credential or apiKey, not both",
-        );
+        throw new EngineError("invalid_request", "Specify either credential or apiKey, not both");
       }
       return inProviderAuthMutation(id, async () => {
         if (providerDeps.models().getProvider(id) !== undefined) {
-          throw new EngineError(409, "provider_exists", `Provider ${id} already exists`);
+          throw new EngineError("provider_exists", `Provider ${id} already exists`, {
+            params: { provider: id },
+          });
         }
         await edit(
           upsertProviderConfig(id, buildProviderPatch(input)),
@@ -306,11 +289,11 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       inGlobalMutation(async () => {
         providerOrThrow(providerDeps.models(), providerId);
         if (input.id !== undefined && input.id !== providerId) {
-          throw new EngineError(400, "invalid_request", "Provider id cannot be changed");
+          throw new EngineError("invalid_request", "Provider id cannot be changed");
         }
         const existing = requireModelRuntime(providerDeps).config().providers[providerId];
         await edit(upsertProviderConfig(providerId, buildProviderPatch(input, existing)));
-        return finishProviderMutation(providerDeps, providerId, { action: "provider_updated" });
+        return finishProviderMutation(providerDeps, providerId, { impact: "updated" });
       }),
     ),
 
@@ -322,7 +305,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
           deleteProviderConfig(providerId),
           isBuiltinProviderId(providerId) ? undefined : () => models.logout(providerId),
         );
-        const affectedRoles = findAffectedModelRoles(providerDeps, providerId, "provider_deleted");
+        const affectedRoles = findAffectedModelRoles(providerDeps, providerId, "provider_reset");
         return { ok: true, ...(affectedRoles.length === 0 ? {} : { affectedRoles }) };
       }),
     ),
@@ -331,12 +314,12 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       inGlobalMutation(async () => {
         const provider = providerOrThrow(providerDeps.models(), providerId);
         const modelId = input.id?.trim();
-        if (!modelId) throw new EngineError(400, "invalid_request", "Model id is required");
+        if (!modelId) throw new EngineError("invalid_request", "Model id is required");
         if (providerDeps.models().getModel(providerId, modelId) !== undefined) {
           throw new EngineError(
-            409,
             "model_exists",
             `Model ${modelId} already exists on provider ${providerId}`,
+            { params: { model: modelId } },
           );
         }
         const config = requireModelRuntime(providerDeps).config().providers[providerId];
@@ -355,7 +338,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       inGlobalMutation(async () => {
         const currentModel = modelOrThrow(providerDeps, providerId, modelId);
         if (input.id !== undefined && input.id !== modelId) {
-          throw new EngineError(400, "invalid_request", "Model id cannot be changed");
+          throw new EngineError("invalid_request", "Model id cannot be changed");
         }
         const config = requireModelRuntime(providerDeps).config().providers[providerId];
         const custom = config?.models?.find((entry) => entry.id === modelId);
@@ -386,7 +369,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
           );
         }
         return finishProviderMutation(providerDeps, providerId, {
-          action: "model_updated",
+          impact: "updated",
           modelId,
         });
       }),
@@ -402,7 +385,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
           await edit(deleteModelOverride(providerId, modelId));
         }
         return finishProviderMutation(providerDeps, providerId, {
-          action: "model_deleted",
+          impact: "model_reset",
           modelId,
         });
       }),

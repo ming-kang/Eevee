@@ -96,9 +96,9 @@ function sniffMime(filePath: string, bytes: Uint8Array): string {
 function checkSize(name: string, size: number) {
   if (size > MAX_ATTACHMENT_BYTES)
     throw new EngineError(
-      413,
       "attachment_too_large",
       `Attachment "${name}" exceeds ${MAX_ATTACHMENT_BYTES} bytes`,
+      { params: { name, limitMb: MAX_ATTACHMENT_BYTES / (1024 * 1024) } },
     );
 }
 
@@ -106,7 +106,9 @@ async function readAttachment(attachment: MessageAttachment, workspaces: readonl
   if (attachment.kind === "inline") {
     const data = attachment.data.replace(/\s+/g, "");
     if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
-      throw new EngineError(400, "invalid_attachment", "Attachment data must be valid base64");
+      throw new EngineError("attachment_invalid", "Attachment data must be valid base64", {
+        params: { name: attachment.name ?? "file" },
+      });
     }
     const size = Buffer.byteLength(data, "base64");
     checkSize(attachment.name ?? "file", size);
@@ -116,13 +118,17 @@ async function readAttachment(attachment: MessageAttachment, workspaces: readonl
   const { workspace, path } = attachment;
   const root = workspaces[workspace];
   if (root === undefined)
-    throw new EngineError(400, "invalid_workspace", `Unknown workspace index ${workspace}`);
+    throw new EngineError("workspace_not_found", `Unknown workspace index ${workspace}`);
   const abs = await resolveInsideWorkspace(root, path);
   const info = await stat(abs).catch(() => {
-    throw new EngineError(404, "file_not_found", `Workspace file not found: ${path}`);
+    throw new EngineError("file_not_found", `Workspace file not found: ${path}`, {
+      params: { path },
+    });
   });
   if (!info.isFile())
-    throw new EngineError(400, "invalid_path", `Workspace path is not a file: ${path}`);
+    throw new EngineError("not_a_file", `Workspace path is not a file: ${path}`, {
+      params: { path },
+    });
   checkSize(path, info.size);
   const bytes = await readFile(abs);
   checkSize(path, bytes.length);
@@ -166,13 +172,13 @@ export async function buildUserMessageContent(options: {
 }): Promise<UserInput> {
   const attachments = options.attachments ?? [];
   if (!options.annotations && options.text.trim().length === 0 && attachments.length === 0) {
-    throw new EngineError(400, "invalid_request", "Message must include text or attachments");
+    throw new EngineError("message_empty", "Message must include text or attachments");
   }
   if (attachments.length > MAX_MESSAGE_ATTACHMENTS) {
     throw new EngineError(
-      400,
       "too_many_attachments",
       `At most ${MAX_MESSAGE_ATTACHMENTS} attachments are allowed`,
+      { params: { limit: MAX_MESSAGE_ATTACHMENTS } },
     );
   }
 

@@ -55,7 +55,7 @@ async function openSummaryStream(client: EeveeClient, projectId: ProjectId) {
       await waitFor(() => latest?.runningTicketCount === running, `summary: ${running} running`);
       const state = deriveProjectActivitySummary(await client.getProjectState(projectId));
       assert.equal(state.runningTicketCount, running);
-      assert.equal(latest?.failedCount, state.failedCount);
+      assert.equal(latest?.stuckTicketCount, state.stuckTicketCount);
     },
     async close() {
       abort.abort();
@@ -277,7 +277,7 @@ test("project summary stream propagates visible Router replies and ticket mentio
   });
 });
 
-test("failed activity writes never interrupt SSE and retry the latest summary without more events", async () => {
+test("failed activity writes never interrupt live events and retry the latest summary without more events", async () => {
   const errors: unknown[] = [];
   await withTestEngine(
     async ({ client, engine, dir }) => {
