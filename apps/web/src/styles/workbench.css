@@ -1,5 +1,4 @@
 @layer base {
-  html { font-size: 16px; }
   body {
     @apply bg-canvas font-sans text-ink text-sm;
     padding-right: env(safe-area-inset-right);
@@ -93,7 +92,7 @@
   ) {
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
-    @media (can-hover-or-open: hover) {
+    @media (hover: hover) {
       &:hover {
         scrollbar-color: var(--ev-scrollbar) transparent;
       }
@@ -116,7 +115,7 @@
         background: var(--ev-scrollbar-thumb);
         border-radius: 999px;
       }
-      @media (can-hover-or-open: hover) {
+      @media (hover: hover) {
         &:hover {
           --ev-scrollbar-thumb: var(--ev-scrollbar);
         }
@@ -236,7 +235,7 @@
   .project-badges { @apply ml-auto flex shrink-0 items-center gap-2 text-xs font-normal tabular-nums empty:hidden; }
   .project-running { @apply text-accent; }
   :is(.project-pending, .project-stuck) {
-    @apply inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-md px-1 font-medium;
+    @apply inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-md px-1 font-medium;
   }
   .project-pending { background: var(--ev-warning-soft); color: var(--ev-warning-fg); }
   .project-stuck { background: var(--ev-danger-soft); color: var(--ev-danger); }
@@ -262,7 +261,7 @@
   .center-tabs > .header-actions { @apply ml-auto gap-0.5; }
   .center-tab-list { @apply flex h-full min-w-0 items-center gap-1; }
   .center-tab, .document-tab {
-    @apply flex h-8 shrink-0 items-center rounded-lg text-[13px] text-muted transition-colors;
+    @apply flex h-8 shrink-0 items-center rounded-lg text-[0.8125rem] text-muted transition-colors;
   }
   .center-tab { @apply gap-1.5 px-2.5 font-medium whitespace-nowrap; }
   .center-tab:is(:hover), .document-tab:is(:hover, [aria-expanded="true"]) { @apply text-ink; background: var(--ev-hover); }
@@ -272,10 +271,10 @@
   .center-tab-list button:focus-visible { @apply outline-offset-[-2px]; }
   .router-tab[aria-pressed="true"] > svg { @apply text-accent; }
   .router-phase { @apply max-w-40 truncate font-normal; }
-  .center-tab-count { @apply h-4 min-w-4 text-[11px]; }
+  .center-tab-count { @apply h-4 min-w-4 text-[0.6875rem]; }
   .unread-dot { @apply size-1.5 shrink-0 rounded-full bg-accent; }
   .board-count, .board-group-count {
-    @apply inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-md bg-fill px-1 text-[11px] font-medium text-muted tabular-nums;
+    @apply inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-md bg-fill px-1 text-[0.6875rem] font-medium text-muted tabular-nums;
   }
   .inspector-empty {
     @apply m-auto flex min-h-0 max-w-72 flex-col items-center gap-2 px-5 py-8 text-center;
@@ -285,8 +284,8 @@
     background: var(--ev-accent-soft);
   }
   .inspector-empty h2 { @apply text-base; }
-  .inspector-empty p { @apply text-[13px] leading-relaxed text-muted; }
-  .inspector-empty .button { @apply mt-2 text-[13px]; }
+  .inspector-empty p { @apply text-[0.8125rem] leading-relaxed text-muted; }
+  .inspector-empty .button { @apply mt-2 text-[0.8125rem]; }
 
   .inspector-tools { @apply flex shrink-0 items-center gap-1 px-3 py-2.5; }
   .inspector-tools .icon { @apply size-7; }
@@ -295,7 +294,7 @@
   }
   .inspector-search:focus-within { @apply border-accent; box-shadow: 0 0 0 2px var(--ev-accent-soft); }
   .inspector-search > svg { @apply size-3.5 shrink-0; }
-  .inspector-search > input { @apply min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-[13px] placeholder:text-subtle; }
+  .inspector-search > input { @apply min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-[0.8125rem] placeholder:text-subtle; }
   .inspector-search > input:focus-visible { box-shadow: none; }
   .inspector-search .icon { @apply size-6; }
   .inspector-search .icon > svg { @apply size-3.5; }
@@ -305,7 +304,7 @@
     grid-auto-columns: minmax(0, 1fr);
     background: var(--ev-segment-track);
   }
-  .tab { @apply h-7 min-w-0 gap-1 px-2 text-[13px] text-muted can-hover-or-open:text-ink; }
+  .tab { @apply h-7 min-w-0 gap-1 px-2 text-[0.8125rem] text-muted can-hover-or-open:text-ink; }
   .tab:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: var(--ev-hover); }
   .tab[aria-pressed="true"] { @apply text-ink; background: var(--ev-segment-active); box-shadow: var(--ev-shadow-soft); --ev-stroke-color: var(--ev-border); }
   .segments .tab:is(:hover, [data-popup-open], [aria-expanded="true"]):not([aria-pressed="true"]) { background: transparent; }

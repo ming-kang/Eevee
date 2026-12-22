@@ -5,7 +5,7 @@
   .tree-controls { @apply flex flex-wrap items-center gap-2 px-4; }
   .tree-controls .segments { @apply min-w-[min(100%,19rem)]; grid-auto-columns: auto; }
   .tree-controls input[type="date"] { @apply h-9 w-auto text-xs; }
-  .tree-results { @apply flex-1 overscroll-contain px-3 pb-4 text-[13px]; }
+  .tree-results { @apply flex-1 overscroll-contain px-3 pb-4 text-[0.8125rem]; }
   .tree-results section + section { @apply mt-2; }
   .tree-branch, .tree-page { @apply flex w-full items-center gap-1 rounded-md py-1.5 text-xs font-medium text-muted hover:bg-fill hover:text-ink; }
   .tree-branch > svg { @apply size-3.5; }

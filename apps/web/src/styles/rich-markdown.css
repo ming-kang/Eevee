@@ -51,7 +51,7 @@
     @apply min-w-0 truncate text-sm font-medium text-ink;
   }
   .eevee-card-badge {
-    @apply shrink-0 rounded-md bg-fill px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted;
+    @apply shrink-0 rounded-md bg-fill px-1.5 py-0.5 text-[0.6875rem] leading-4 font-medium text-muted;
   }
   .eevee-card-subtitle {
     @apply truncate text-xs leading-4 text-muted;
@@ -92,7 +92,7 @@
     @apply truncate font-medium text-ink;
   }
   .eevee-image-path {
-    @apply truncate font-mono text-[11px] text-subtle;
+    @apply truncate font-mono text-[0.6875rem] text-subtle;
   }
   .eevee-image-open {
     @apply inline-flex shrink-0 items-center gap-0.5 font-medium text-muted can-hover-or-open:text-ink;
@@ -113,7 +113,7 @@
     @apply truncate font-medium text-ink;
   }
   .eevee-image-missing-text > small {
-    @apply truncate text-[11px] text-subtle;
+    @apply truncate text-[0.6875rem] text-subtle;
   }
 
   .markdown:not(.document-prose *) .eevee-file-link {

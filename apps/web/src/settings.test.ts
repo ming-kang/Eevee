@@ -71,15 +71,15 @@ test("reading preferences persist, apply immediately, and match the index.html b
     assert.equal(dataset.proseFont, proseFont);
     assert.equal(dataset.fontSize, String(size));
     assert.equal(dataset.chatWidth, chatWidth);
-    assert.equal(styles["--ev-ui-size"], `${size}px`);
-    assert.equal(styles["--ev-code-size"], `${size - 1.5}px`);
+    assert.equal(styles["--ev-reading-size"], `${size / 16}rem`);
+    assert.equal(styles["--ev-code-size"], `${(size - 1.5) / 16}rem`);
     runInNewContext(boot, bootContext);
     assert.equal(bootDataset.theme, "light");
     assert.equal(bootDataset.proseFont, proseFont);
     assert.equal(bootDataset.fontSize, String(size));
     assert.equal(bootDataset.chatWidth, chatWidth);
-    assert.equal(bootStyles["--ev-ui-size"], `${size}px`);
-    assert.equal(bootStyles["--ev-code-size"], `${size - 1.5}px`);
+    assert.equal(bootStyles["--ev-reading-size"], styles["--ev-reading-size"]);
+    assert.equal(bootStyles["--ev-code-size"], styles["--ev-code-size"]);
   }
   values.set("eevee-prose-font", "invalid");
   values.set("eevee-font-size", "invalid");
@@ -90,8 +90,8 @@ test("reading preferences persist, apply immediately, and match the index.html b
   assert.equal(bootDataset.proseFont, "wenkai");
   assert.equal(bootDataset.fontSize, "15");
   assert.equal(bootDataset.chatWidth, "standard");
-  assert.equal(bootStyles["--ev-ui-size"], "15px");
-  assert.equal(bootStyles["--ev-code-size"], "13.5px");
+  assert.equal(bootStyles["--ev-reading-size"], "0.9375rem");
+  assert.equal(bootStyles["--ev-code-size"], "0.84375rem");
 });
 
 test("projectEnvFromRows reports the first invalid env row", () => {

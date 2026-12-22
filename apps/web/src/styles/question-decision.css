@@ -5,14 +5,18 @@
   .question-waiting::before { @apply size-1.5 shrink-0 rounded-full bg-accent; content: ""; }
   .question-ticket > svg { @apply size-3.5 shrink-0; }
   .question-ticket { @apply ml-auto flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
-  .question-progress { @apply border-l border-line pl-2 text-[11px] font-normal text-subtle tabular-nums; }
+  .question-progress { @apply border-l border-line pl-2 text-[0.6875rem] font-normal text-subtle tabular-nums; }
   .question-resume, .question-later {
     @apply inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
   .question-root > .error { @apply mt-2 mb-0 text-xs; }
   .question-body { @apply mt-2 min-w-0; }
   .question-prompt { @apply min-w-0; }
-  .question-prompt .markdown { @apply text-sm leading-6; }
+  :is(.question-prompt .markdown, .question-choice-text, .question-free-text) {
+    font-family: var(--ev-font-prose);
+    font-size: var(--ev-reading-size-sm);
+    line-height: calc(var(--ev-reading-size-sm) + 0.625rem);
+  }
   .question-prompt .markdown :is(p, ul, ol, blockquote) { @apply my-2; }
   .question-prompt .markdown > :first-child { @apply mt-0; }
   .question-prompt .markdown > :last-child { @apply mb-0; }
@@ -23,20 +27,24 @@
   }
   .question-choice:has(input:checked) { background: var(--ev-accent-soft); }
   .question-choice > input { @apply mt-1; }
-  .question-choice-text { @apply min-w-0 flex-1 text-sm leading-6 font-normal; }
+  .question-choice-text { @apply min-w-0 flex-1 font-normal; }
   .question-option-label { @apply wrap-anywhere whitespace-pre-wrap; }
   .question-recommended {
-    @apply ml-2 inline-flex rounded px-1.5 py-px align-[1px] text-[11px] leading-4 font-medium whitespace-nowrap text-accent;
+    @apply ml-2 inline-flex rounded px-1.5 py-px align-[1px] font-sans text-[0.6875rem] leading-4 font-medium whitespace-nowrap text-accent;
     background: var(--ev-accent-soft);
   }
-  .question-description { @apply mt-0.5 block text-xs leading-5 font-normal text-muted; }
+  :is(.question-description, .question-preview > .markdown) {
+    font-size: var(--ev-reading-size-xs);
+    line-height: calc(var(--ev-reading-size-xs) + 0.5rem);
+  }
+  .question-description { @apply mt-0.5 block font-normal text-muted; }
   .question-preview { @apply mt-0.5 ml-[2.125rem] px-2 pb-1 text-xs; }
   .question-preview > summary { @apply w-fit rounded py-0.5 text-xs text-subtle can-hover-or-open:text-ink; }
-  .question-preview > .markdown { @apply mt-1 text-xs leading-5 text-muted; }
+  .question-preview > .markdown { @apply mt-1 text-muted; }
   .question-preview .markdown :is(p, ul, ol, blockquote) { @apply my-2; }
-  .question-preview .markdown pre { @apply rounded-lg px-3 py-2 text-xs; }
-  .question-note { @apply mt-2 h-9 text-sm; }
-  .question-free-text { @apply mt-2 min-h-20 resize-y text-sm leading-6; }
+  .question-preview .markdown pre { @apply rounded-lg px-3 py-2; font-size: var(--ev-reading-size-xs); }
+  .question-note { @apply mt-2 h-auto min-h-9; font-size: var(--ev-reading-size-sm); }
+  .question-free-text { @apply mt-2 min-h-20 resize-y; }
   .question-footer { @apply mt-3 flex flex-wrap items-center justify-between gap-2; }
   .question-footer > .primary { @apply ml-auto; }
   .question-nav { @apply ml-auto flex min-w-0 items-center justify-end gap-2; }

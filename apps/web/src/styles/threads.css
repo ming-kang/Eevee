@@ -14,14 +14,14 @@
   .document-body .document-prose { @apply px-12 pb-20; }
 
   .thread-marker {
-    @apply absolute right-3 z-[5] inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-full border border-line bg-surface px-1 text-[11px] text-muted tabular-nums transition-colors;
+    @apply absolute right-3 z-[5] inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-full border border-line bg-surface px-1 text-[0.6875rem] text-muted tabular-nums transition-colors;
   }
   .thread-marker svg { @apply size-3.5; }
   .thread-marker:is(:hover, [aria-expanded="true"]) { @apply border-accent text-accent; }
   :is(.thread-marker, .document-ask > button)[data-answering="true"] { @apply text-accent motion-safe:animate-pulse; }
 
   .document-ask {
-    @apply absolute bottom-4 left-1/2 z-[5] flex h-9 -translate-x-1/2 items-center rounded-full p-0.5 text-[13px] text-muted;
+    @apply absolute bottom-4 left-1/2 z-[5] flex h-9 -translate-x-1/2 items-center rounded-full p-0.5 text-[0.8125rem] text-muted;
     background: var(--ev-raised);
     box-shadow: var(--ev-shadow-panel);
   }
@@ -45,9 +45,11 @@
   .thread-question {
     @apply justify-self-end rounded-2xl rounded-br-md px-3 py-1.5 whitespace-pre-wrap wrap-anywhere;
     background: var(--ev-selected);
+    font-size: var(--ev-reading-size-sm);
+    line-height: calc(var(--ev-reading-size-sm) + 0.375rem);
   }
   .thread-reply { @apply min-w-0; }
-  .thread-reply .markdown { font-size: 13.5px; line-height: 1.65; }
+  .thread-reply .markdown { font-size: calc(var(--ev-reading-size) - 0.09375rem); line-height: 1.65; }
   .thread-reply .markdown :is(p, ul, ol, blockquote, pre) { @apply my-2.5; }
   .thread-reply .markdown > :first-child { @apply mt-0; }
   .thread-reply .markdown > :last-child { @apply mb-0; }
@@ -69,8 +71,10 @@
   .ask-field:focus-within { @apply border-accent; box-shadow: 0 0 0 2px var(--ev-accent-soft); }
   .thread-card > .ask-field { @apply mx-2.5 mt-1 mb-2.5; }
   .ask-field > textarea {
-    @apply min-h-7 max-h-40 min-w-40 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1 text-sm;
+    @apply min-h-7 max-h-40 min-w-40 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1;
     field-sizing: content;
+    font-size: var(--ev-reading-size-sm);
+    line-height: calc(var(--ev-reading-size-sm) + 0.375rem);
   }
   .ask-field > textarea:focus-visible { box-shadow: none; }
   .ask-field-actions { @apply flex items-center gap-1; }

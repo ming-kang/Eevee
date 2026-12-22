@@ -76,6 +76,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Documents use one toolbar for every file type. Files that cannot be shown explain why and what to do next.
 - In the document editor, line numbers no longer cover the code when you scroll sideways, and the find panel fits a narrow pane.
 - Tab reaches every area that scrolls, such as code, tables and logs, so the arrow keys can scroll it, in Safari too. Screen readers say who wrote each message and can jump between messages by heading. On an iPhone, tapping a text field no longer zooms the page.
+- Font size is now **Reading size**, with a sample beside it. It covers everything you read: the conversation, questions, Tickets, reports, conversations beside a document, documents and code. Your current setting carries over. The rest of the interface follows the browser’s zoom and default font size.
 - Unsaved document edits survive switching projects, and Eevee asks before discarding them.
 - Forms show each error beside its field. If no model is ready, the composer says so before you type.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
@@ -90,6 +91,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Selecting a Ticket in the composer inserts its exact ID, such as `@t-17`. Ticket and Worker references no longer attach same-named files, and file mentions preserve leading dots.
 - Adding an MCP server under an existing name no longer overwrites the existing server.
 - Typing right after opening the command palette no longer loses the first letters.
+- Scroll bars appear again when you point at an area that scrolls.
 - Manual compaction reports whether it ran or why it was skipped, both from the command palette and from `/compact`.
 - Usage reports now accept models that report image output tokens.
 - A Worker sign-in issue no longer blocks Router messages. The Engine rejects images before queuing them for a text-only Router model.

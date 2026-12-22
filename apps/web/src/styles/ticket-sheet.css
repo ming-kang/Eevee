@@ -19,7 +19,7 @@
   .ticket-question-answer > svg { @apply size-3.5; }
   .ticket-tabs { @apply sticky top-0 z-[2] mb-4 flex gap-4 border-b border-line bg-canvas px-5; }
   .ticket-tabs > button {
-    @apply relative min-w-0 truncate py-2 text-[13px] font-medium text-muted transition-colors can-hover-or-open:text-ink;
+    @apply relative min-w-0 truncate py-2 text-[0.8125rem] font-medium text-muted transition-colors can-hover-or-open:text-ink;
   }
   .ticket-tabs > button[aria-selected="true"] { @apply text-accent; }
   .ticket-tabs > button[aria-selected="true"]::after {
@@ -49,10 +49,9 @@
   .board-context { @apply grid grid-cols-1 gap-5 px-5 pb-5; }
   .board-context:empty { @apply hidden; }
   .board-context > section > h3, .ticket-fold-body > section > h3 {
-    @apply mb-1 flex min-h-6 items-center justify-between gap-2 p-0 text-[13px] font-medium text-ink;
+    @apply mb-1 flex min-h-6 items-center justify-between gap-2 p-0 text-[0.8125rem] font-medium text-ink;
   }
   .board-context h3 > span { @apply text-xs font-normal text-subtle tabular-nums; }
-  .ticket-context-body .markdown { @apply text-sm; }
   .board-context > .ticket-acceptance { @apply border-l-2 border-accent pl-3; }
   .ticket-progress-worker, .ticket-worker-link {
     @apply flex w-full min-w-0 gap-2 rounded-lg px-2 py-1.5 text-left text-sm can-hover-or-open:bg-fill;
@@ -60,24 +59,24 @@
   .ticket-progress-worker { @apply flex-col items-start gap-0.5 wrap-anywhere; }
   .ticket-progress-heading { @apply flex w-full items-center justify-between gap-1 font-medium; }
   .ticket-progress-heading > svg, .ticket-open-record > svg { @apply size-3.5 shrink-0 text-subtle; }
-  .ticket-progress-text { @apply text-[13px] leading-5 text-muted; }
+  .ticket-progress-text { @apply text-[0.8125rem] leading-5 text-muted; }
   .ticket-attention { @apply rounded-xl px-2 py-2; background: var(--ev-danger-soft); }
   .ticket-attention[data-status="blocked"] { background: var(--ev-warning-soft); }
   .board-context > .ticket-attention > h3 { @apply px-2; }
-  .ticket-attention-reason { @apply text-[13px] leading-5; color: var(--ev-danger); }
+  .ticket-attention-reason { @apply text-[0.8125rem] leading-5; color: var(--ev-danger); }
   .ticket-attention[data-status="blocked"] .ticket-attention-reason { color: var(--ev-warning-fg); }
   .ticket-attention-actions { @apply flex flex-wrap gap-2 px-2 pt-2 pb-1 empty:hidden; }
-  .ticket-worker-link { @apply items-center justify-between text-[13px]; }
+  .ticket-worker-link { @apply items-center justify-between text-[0.8125rem]; }
   .ticket-folds { @apply border-t border-line; }
   .ticket-fold { @apply border-b border-line; }
-  .ticket-fold > h3 > button { @apply flex min-h-10 w-full items-center gap-2 text-left text-[13px] font-medium can-hover-or-open:text-accent; }
+  .ticket-fold > h3 > button { @apply flex min-h-10 w-full items-center gap-2 text-left text-[0.8125rem] font-medium can-hover-or-open:text-accent; }
   .ticket-fold > h3 svg { @apply size-3.5 text-subtle transition-transform; }
   .ticket-fold > h3 > button[aria-expanded="true"] > svg { @apply rotate-90; }
   .ticket-fold-body { @apply grid grid-cols-1 gap-3 pb-4; }
   .ticket-workers { @apply grid grid-cols-1 gap-2; }
   .ticket-workers > li { @apply grid min-w-0 rounded-xl border border-line bg-surface; }
   .ticket-workers > li > button {
-    @apply grid min-w-0 items-center gap-x-2 gap-y-0.5 rounded-xl px-3 py-2 text-left text-[13px] can-hover-or-open:bg-fill;
+    @apply grid min-w-0 items-center gap-x-2 gap-y-0.5 rounded-xl px-3 py-2 text-left text-[0.8125rem] can-hover-or-open:bg-fill;
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
   .ticket-workers > li > button[aria-current] { background: var(--ev-selected); }
@@ -97,14 +96,14 @@
   .ticket-mention-role { @apply inline-flex items-center gap-1 font-medium text-ink; }
   .ticket-mention-role > svg, .ticket-mention-head > svg { @apply size-3.5 shrink-0 text-subtle; }
   .ticket-mention-head > svg { @apply ml-auto; }
-  .ticket-mention-excerpt { @apply line-clamp-2 text-[13px] leading-5 text-muted wrap-anywhere; }
+  .ticket-mention-excerpt { @apply line-clamp-2 text-[0.8125rem] leading-5 text-muted wrap-anywhere; }
   .ticket-mentions-pager { @apply flex items-center justify-between gap-2 pt-1 text-xs; }
   .ticket-sheet .ticket-result-detail { @apply mx-0 mt-1; }
   .ticket-result-meta [data-review="accepted"] { @apply text-accent; }
   .ticket-result-meta [data-review="rejected"] { color: var(--ev-warning-fg); }
   .ticket-result-detail .ticket-open-record { @apply mt-2 gap-1 text-accent; }
   .worker-site-header { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-2 px-3 text-sm; }
-  .worker-site-header > :is(.worker-target-picker, h3) { @apply mr-auto min-w-0 shrink text-[13px]; }
+  .worker-site-header > :is(.worker-target-picker, h3) { @apply mr-auto min-w-0 shrink text-[0.8125rem]; }
   .worker-site-meta { @apply flex min-w-0 flex-wrap items-center gap-x-2 px-4 pb-2 text-xs text-subtle; }
   .worker-site-meta > .ticket-origin { @apply flex-1 py-0; }
   .worker-site-meta > p { @apply w-full truncate pt-1; }

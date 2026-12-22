@@ -27,8 +27,8 @@
           fontSize: String(size),
           chatWidth: chatWidth === "wide" ? "wide" : "standard",
         });
-        document.documentElement.style.setProperty("--ev-ui-size", size + "px");
-        document.documentElement.style.setProperty("--ev-code-size", size - 1.5 + "px");
+        document.documentElement.style.setProperty("--ev-reading-size", size / 16 + "rem");
+        document.documentElement.style.setProperty("--ev-code-size", (size - 1.5) / 16 + "rem");
       })();
     </script>
     <title>Eevee</title>

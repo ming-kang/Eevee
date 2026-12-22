@@ -73,8 +73,8 @@ function applyTheme(
   root.dataset.proseFont = proseFont;
   root.dataset.fontSize = String(fontSize);
   root.dataset.chatWidth = chatWidth;
-  root.style.setProperty("--ev-ui-size", `${fontSize}px`);
-  root.style.setProperty("--ev-code-size", `${fontSize - 1.5}px`);
+  root.style.setProperty("--ev-reading-size", `${fontSize / 16}rem`);
+  root.style.setProperty("--ev-code-size", `${(fontSize - 1.5) / 16}rem`);
 }
 
 function update(next: typeof currentTheme) {

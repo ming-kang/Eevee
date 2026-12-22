@@ -696,7 +696,11 @@ export const zhCN = {
   Slate: "岩灰",
   Graphite: "石墨",
   Lagoon: "潟湖",
-  "Font size": "字体大小",
+  "Reading size": "阅读字号",
+  "Text in the conversation, Tickets, documents and code. To enlarge everything, zoom the page in your browser.":
+    "对话、工单、文档和代码的字号。要放大整个界面，请用浏览器缩放。",
+  "**Tests pass.** Retries now back off to 60 seconds, set in `retry.ts`.":
+    "**测试通过。** 重试间隔现在逐次加倍，上限 60 秒，见 `retry.ts`。",
   "Decrease font size": "减小字号",
   "Increase font size": "增大字号",
   Tree: "历史树",

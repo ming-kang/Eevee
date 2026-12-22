@@ -2,6 +2,7 @@ import { Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import { Markdown } from "./markdown.tsx";
 import {
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
@@ -120,8 +121,18 @@ export function Appearance() {
         </fieldset>
       </div>
       <div className="settings-inline-row">
-        <h3 id="appearance-font-size">{t("Font size")}</h3>
+        <h3 id="appearance-font-size">{t("Reading size")}</h3>
         <FontSizeStepper value={fontSize} change={setFontSize} />
+        <p className="settings-row-note">
+          {t(
+            "Text in the conversation, Tickets, documents and code. To enlarge everything, zoom the page in your browser.",
+          )}
+        </p>
+        <div className="appearance-sample" aria-hidden="true">
+          <Markdown
+            source={t("**Tests pass.** Retries now back off to 60 seconds, set in `retry.ts`.")}
+          />
+        </div>
       </div>
       <div className="settings-inline-row">
         <h3 id="appearance-width">{t("Chat width")}</h3>
@@ -195,7 +206,7 @@ function FontSizeStepper({ value, change }: { value: number; change: (size: numb
         inputMode="numeric"
         min={FONT_SIZE_MIN}
         max={FONT_SIZE_MAX}
-        aria-label={t("Font size")}
+        aria-label={t("Reading size")}
         value={draft ?? value}
         onChange={(event) => {
           setDraft(event.target.value);

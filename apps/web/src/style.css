@@ -39,10 +39,10 @@
   @media (hover: none) { .document-tab-close { @apply opacity-100; } }
   .document-toolbar { @apply gap-0.5 pr-2; container-type: inline-size; }
   .document-title { @apply flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden pr-1.5 text-xs leading-5; }
-  .document-title h2 { @apply max-w-full text-[13px] font-medium text-ink; }
+  .document-title h2 { @apply max-w-full text-[0.8125rem] font-medium text-ink; }
   .document-location { @apply h-5 min-w-0 flex-[1_1_4rem] text-left text-subtle; direction: rtl; }
   .document-mode { @apply text-xs font-medium; }
-  .document-save { @apply mx-1 min-h-7 px-3 py-0.5 text-[13px]; }
+  .document-save { @apply mx-1 min-h-7 px-3 py-0.5 text-[0.8125rem]; }
   .document-tools { @apply hidden; }
   .document-menu-path { @apply px-2.5 pt-1.5 pb-2 text-xs leading-5 text-muted select-text wrap-anywhere; }
   .document-menu .picker-row > svg { @apply size-4 shrink-0 text-muted; }
@@ -89,7 +89,7 @@
     --trees-indent-guide-bg-override: var(--ev-border-strong);
     --trees-scrollbar-thumb-override: var(--ev-scrollbar);
     --trees-font-family-override: var(--ev-font-system-sans);
-    --trees-font-size-override: 13px;
+    --trees-font-size-override: 0.8125rem;
     --trees-border-radius-override: 8px;
     --trees-padding-inline-override: 8px;
     --trees-item-padding-x-override: 6px;
@@ -108,7 +108,7 @@
   }
   .git-changed-chip:hover { background: var(--ev-hover); }
   .git-changed-count {
-    @apply min-w-4 rounded-full px-1 text-center text-[11px] leading-4;
+    @apply min-w-4 rounded-full px-1 text-center text-[0.6875rem] leading-4;
     color: var(--ev-warning-fg);
     background: color-mix(in oklab, var(--ev-warning) 16%, transparent);
   }
@@ -171,12 +171,12 @@
   .preview-source { @apply whitespace-pre-wrap wrap-anywhere; }
   .preview-source mark:empty::before { content: "\00a0"; }
   .table-preview { @apply m-3 rounded-xl border border-line bg-canvas; }
-  .table-preview table { @apply w-full border-separate border-spacing-0 text-left text-[13px]; }
+  .table-preview table { @apply w-full border-separate border-spacing-0 text-left; font-size: calc(var(--ev-reading-size) - 0.125rem); }
   .table-preview th, .table-preview td { @apply border-b border-r border-line px-2.5 py-2; }
   .table-preview th:last-child, .table-preview td:last-child { @apply border-r-0; }
   .table-preview tr:last-child td { @apply border-b-0; }
   .table-preview th { @apply sticky top-0 font-medium; background: var(--ev-sidebar); }
-  .markdown table { @apply w-full border-collapse text-left; font-size: calc(var(--ev-ui-size) - 1px); line-height: calc(var(--ev-ui-size) + 8px); }
+  .markdown table { @apply w-full border-collapse text-left; font-size: calc(var(--ev-reading-size) - 0.0625rem); line-height: calc(var(--ev-reading-size) + 0.5rem); }
   .markdown th, .markdown td { @apply min-w-24 px-4 py-2.5 align-top; border-bottom: var(--ev-hairline) solid var(--ev-border); }
   .markdown th { @apply font-medium; border-bottom-color: var(--ev-border-strong); }
   .markdown :is(th, td):first-child { @apply pl-0; }
@@ -211,7 +211,7 @@
     width: var(--ev-hairline);
     background: var(--ev-border-strong);
   }
-  .ticket-todos label { @apply flex cursor-default items-start gap-2.5 rounded-lg px-1.5 py-1 text-sm leading-6 font-normal text-ink; }
+  .ticket-todos label { @apply flex cursor-default items-start gap-2.5 rounded-lg px-1.5 py-1 font-normal text-ink; font-size: var(--ev-reading-size-sm); line-height: calc(var(--ev-reading-size-sm) + 0.625rem); }
   .ticket-todos input[type="checkbox"] { @apply mt-1; }
   .ticket-todos input[type="checkbox"]:disabled { @apply opacity-100; }
   .ticket-todos li[data-done="true"] label > span { @apply text-muted line-through; text-decoration-color: var(--ev-faint); }
@@ -251,9 +251,13 @@
   .ticket-result-meta time { @apply tabular-nums; }
   .ticket-result-meta [data-outcome="failed"] { color: var(--ev-danger); }
   .ticket-result-meta [data-outcome="blocked"] { color: var(--ev-warning-fg); }
-  .ticket-result-description { @apply mb-3 text-sm whitespace-pre-wrap wrap-anywhere; }
+  .ticket-result-description { @apply mb-3 whitespace-pre-wrap wrap-anywhere; }
   .ticket-result-loading { @apply text-xs text-subtle; }
-  .ticket-result-body .markdown { @apply text-sm; }
+  .ticket-result-description,
+  :is(.ticket-result-body, .ticket-context-body, .ticket-acceptance >) .markdown {
+    font-size: var(--ev-reading-size-sm);
+    line-height: calc(var(--ev-reading-size-sm) + 0.375rem);
+  }
   .ticket-result-unavailable { @apply my-2 text-sm text-muted; }
   .ticket-result-failure { @apply mb-3 rounded-md px-2 py-2 text-xs; color: var(--ev-danger); background: var(--ev-danger-soft); }
   .ticket-result-failure p { @apply mt-1 whitespace-pre-wrap wrap-anywhere; }
@@ -262,7 +266,7 @@
   .ticket-result-files p { @apply mt-1 text-subtle; }
   .ticket-result-files ul { @apply mt-1 grid grid-cols-1 gap-1; }
   .ticket-result-files code { @apply wrap-anywhere text-xs; }
-  .ticket-acceptance > .markdown { @apply mb-2 text-sm wrap-anywhere; }
+  .ticket-acceptance > .markdown { @apply mb-2 wrap-anywhere; }
   .ticket-result-history { @apply mt-2 border-t border-line pt-2; }
   .ticket-result-history > h3 { @apply px-2 pb-1 text-xs font-medium text-muted; }
   .ticket-result-history > .button { @apply mx-2 my-1; }
@@ -343,7 +347,7 @@
   .character .character-logo { @apply size-3.5; }
   .project-name-row { @apply flex items-center gap-2; }
   .project-character {
-    @apply grid size-[38px] flex-none place-items-center rounded-lg border border-line bg-surface p-1 transition-colors can-hover-or-open:bg-fill;
+    @apply grid size-9.5 flex-none place-items-center rounded-lg border border-line bg-surface p-1 transition-colors can-hover-or-open:bg-fill;
   }
   .project-character img { @apply size-full object-contain; }
   .project-characters {
@@ -354,8 +358,8 @@
   .markdown {
     @apply min-w-0 break-words text-ink;
     font-family: var(--ev-font-prose);
-    font-size: var(--ev-ui-size);
-    line-height: calc(var(--ev-ui-size) + 10px);
+    font-size: var(--ev-reading-size);
+    line-height: calc(var(--ev-reading-size) + 0.625rem);
   }
   :root[data-prose-font="mono"] :is(.markdown, .user-message) {
     font-feature-settings: "calt";
@@ -366,10 +370,10 @@
   .markdown strong { @apply font-semibold; }
   .markdown :is(p, ul, ol, blockquote) { @apply my-4; }
   .markdown :is(h1, h2, h3) { @apply mt-8 mb-4 font-bold; }
-  .markdown h1 { font-size: calc(var(--ev-ui-size) + 7px); line-height: calc(var(--ev-ui-size) + 16px); }
-  .markdown h2 { font-size: calc(var(--ev-ui-size) + 5px); line-height: calc(var(--ev-ui-size) + 14px); }
-  .markdown h3 { font-size: calc(var(--ev-ui-size) + 4px); line-height: calc(var(--ev-ui-size) + 12px); }
-  .markdown :is(h4, h5, h6) { @apply my-4 font-semibold; font-size: var(--ev-ui-size); }
+  .markdown h1 { font-size: calc(var(--ev-reading-size) + 0.4375rem); line-height: calc(var(--ev-reading-size) + 1rem); }
+  .markdown h2 { font-size: calc(var(--ev-reading-size) + 0.3125rem); line-height: calc(var(--ev-reading-size) + 0.875rem); }
+  .markdown h3 { font-size: calc(var(--ev-reading-size) + 0.25rem); line-height: calc(var(--ev-reading-size) + 0.75rem); }
+  .markdown :is(h4, h5, h6) { @apply my-4 font-semibold; font-size: var(--ev-reading-size); }
   .markdown :is(h4, h5, h6):has(+ :is(ul, ol)) { @apply mb-2; }
   .ticket-context-body .markdown :is(h1, h2, h3) { @apply mb-2 font-semibold; font-size: inherit; line-height: inherit; }
   .ticket-context-body .markdown > :is(h1, h2, h3):not(:first-child) { @apply mt-5; }
@@ -408,8 +412,8 @@
     @apply sticky top-0 z-[1] flex items-center gap-0.5 rounded-t-2xl py-1.5 pr-2 pl-4;
     background: var(--ev-code-bg);
   }
-  .fence-toolbar > span { @apply mr-auto truncate font-mono text-[11px] leading-[18px] text-muted; }
-  .fence-toolbar > .transcript-action { @apply min-h-6 text-[11px]; }
+  .fence-toolbar > span { @apply mr-auto truncate font-mono text-[0.6875rem] leading-4.5 text-muted; }
+  .fence-toolbar > .transcript-action { @apply min-h-6 text-[0.6875rem]; }
   .fenced-code.is-wrapped > pre { @apply whitespace-pre-wrap break-words; }
   .fenced-code[data-collapsed="true"] > pre {
     @apply overflow-hidden;
@@ -513,7 +517,7 @@
   .mobile-nav > button:focus-visible { @apply -outline-offset-2; }
   .mobile-nav svg { @apply size-5; }
   .mobile-nav-mark {
-    @apply absolute top-1.5 left-[calc(50%+0.5rem)] flex size-2 items-center justify-center rounded-full bg-accent text-[10px] leading-none font-medium tabular-nums;
+    @apply absolute top-1.5 left-[calc(50%+0.5rem)] flex size-2 items-center justify-center rounded-full bg-accent text-[0.625rem] leading-none font-medium tabular-nums;
     box-shadow: 0 0 0 2px var(--ev-sidebar);
   }
   .mobile-nav-mark[data-tone="question"] { background: var(--ev-warning); }

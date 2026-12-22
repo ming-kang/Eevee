@@ -6,7 +6,7 @@
   .board-list-section { @apply grid grid-cols-1 gap-2; }
   .board-list-section + .board-list-section { @apply mt-5; }
   .board-list-heading, .board-group {
-    @apply flex min-h-7 items-center gap-2 px-1 text-[13px] font-medium text-muted;
+    @apply flex min-h-7 items-center gap-2 px-1 text-[0.8125rem] font-medium text-muted;
   }
   .board-group { @apply w-full rounded-lg can-hover-or-open:text-ink; }
   .board-group > svg { @apply ml-auto size-3.5 text-subtle transition-transform; }
@@ -31,7 +31,7 @@
   .ticket-age { @apply flex items-center gap-1 text-xs leading-5 text-subtle tabular-nums; }
   .ticket-age > svg { @apply size-3 text-accent; }
   .ticket-summary { @apply col-start-2 col-end-4 flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1; }
-  .ticket-preview { @apply line-clamp-2 min-w-0 grow basis-44 text-[13px] leading-5 text-muted wrap-anywhere; }
+  .ticket-preview { @apply line-clamp-2 min-w-0 grow basis-44 text-[0.8125rem] leading-5 text-muted wrap-anywhere; }
   .ticket-preview .ticket-status { @apply mr-1; }
   .ticket-side { @apply ml-auto flex min-h-5 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-subtle; }
   .ticket-row [data-status="done"]:is(.ticket-status, .ticket-toggle) { color: var(--ev-positive); }
