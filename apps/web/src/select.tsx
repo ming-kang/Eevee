@@ -70,7 +70,7 @@ export function Select<T extends string>({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!(event.target instanceof HTMLElement)) return;
+    if (!(event.target instanceof HTMLElement) || event.nativeEvent.isComposing) return;
     const isSearch = event.target === searchRef.current;
     if (isSearch && (event.key === "Home" || event.key === "End")) return;
     if (isSearch && event.key === "Enter") {

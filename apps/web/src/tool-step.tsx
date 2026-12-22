@@ -5,6 +5,7 @@ import { duration } from "./duration.ts";
 import type { EeveeRef } from "./eevee-links.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import { MessageImages } from "./message-images.tsx";
 import { PlaceLink } from "./place-link.tsx";
 import { type RichMarkdownEnv, useRichMarkdown } from "./rich-markdown.tsx";
 import { formatRunError } from "./run-feedback.ts";
@@ -185,6 +186,7 @@ export const ToolView = memo(function ToolView({
       {open && code && <pre className="tool-preview">{code}</pre>}
       {open && given && <pre className="tool-arguments">{given}</pre>}
       {open && diff && <Diff source={diff} />}
+      {step.images && <MessageImages images={step.images} />}
       {open && output && <OutputText text={output} fromEnd={!!command} />}
       {!!step.children?.length && (
         <div className="tool-children">

@@ -6,7 +6,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { ENGINE_VERSION, type EngineRuntimeState } from "@eevee/engine/runtime";
+import {
+  compareVersions,
+  ENGINE_VERSION,
+  type EngineRuntimeState,
+  NPM_PACKAGE_NAME,
+} from "@eevee/engine/runtime";
 import { CommanderError } from "commander";
 import { parseLineCount, parsePort, resolveDefaultPort, withDefaultCommand } from "../src/args.ts";
 import { listRecentCrashes, recordCrash, takeCrashNotices } from "../src/crashes.ts";
@@ -21,7 +26,7 @@ import {
   startEngine,
 } from "../src/lifecycle.ts";
 import { formatLogLine, showLogs, tailLines } from "../src/logs.ts";
-import { compareVersions, NPM_PACKAGE_NAME, resolveUpdateCommand, update } from "../src/update.ts";
+import { resolveUpdateCommand, update } from "../src/update.ts";
 
 function updateHarness(runningPid: number, restartedPid: number) {
   const commands: string[] = [];

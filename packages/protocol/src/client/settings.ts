@@ -18,6 +18,8 @@ import {
   ListDirectoriesResponseSchema,
   type SystemDiagnosticsResponse,
   SystemDiagnosticsResponseSchema,
+  type UpdateCheckResponse,
+  UpdateCheckResponseSchema,
 } from "../schemas/settings.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
@@ -88,6 +90,10 @@ export function createSettingsClient(transport: HttpTransport) {
 
     getDiagnostics(signal?: AbortSignal): Promise<SystemDiagnosticsResponse> {
       return transport.get("/system/diagnostics", SystemDiagnosticsResponseSchema, signal);
+    },
+
+    checkForUpdate(signal?: AbortSignal): Promise<UpdateCheckResponse> {
+      return transport.get("/system/update", UpdateCheckResponseSchema, signal);
     },
   };
 }

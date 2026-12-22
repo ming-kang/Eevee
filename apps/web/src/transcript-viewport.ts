@@ -8,7 +8,12 @@ import {
   useState,
 } from "react";
 import { isRetiredProject } from "./api.ts";
-import { followCooledDown, isPinnedToBottom, isScrollUpKey } from "./conversation-scroll.ts";
+import {
+  followCooledDown,
+  grewWhilePinned,
+  isPinnedToBottom,
+  isScrollUpKey,
+} from "./conversation-scroll.ts";
 import { findRanges } from "./find-highlight.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
@@ -278,6 +283,10 @@ export function useTranscriptViewport({
         scrollRaf.current = undefined;
         const panel = ref.current;
         if (!panel?.clientHeight || hidden) return;
+        if (grewWhilePinned(panel, nearEnd.current, savedScroll.current)) {
+          follow();
+          return;
+        }
         const approachingStart =
           panel.scrollTop < savedScroll.current &&
           panel.scrollTop < panel.clientHeight * 0.6 &&

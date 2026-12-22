@@ -30,6 +30,7 @@ export type ToolStep = {
   args?: Record<string, unknown>;
   runsCode?: boolean;
   output: string;
+  images?: TranscriptImages;
   details?: unknown;
   children?: ToolStep[];
   status:
@@ -85,7 +86,7 @@ export type Prose = {
   key: string;
   text: string;
   at?: number;
-  images?: TranscriptUserImages;
+  images?: TranscriptImages;
   references?: UserReference[];
   annotations?: Annotation[];
   streaming?: boolean;
@@ -105,7 +106,23 @@ export type Prose = {
 
 type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
-type TranscriptUserImages = { mimeType: string; index: number; data?: string; blobUrl?: string }[];
+export type TranscriptImages = readonly {
+  readonly mimeType: string;
+  readonly data?: string;
+  readonly blobUrl?: string;
+}[];
+
+function messageImages(content: unknown): TranscriptImages {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((part): TranscriptImages => {
+    const { type, mimeType, data, blobUrl } = asRecord(part);
+    if (type !== "image" || typeof mimeType !== "string") return [];
+    if (typeof data === "string") return [{ mimeType, data }];
+    return typeof blobUrl === "string" && isConversationBlobUrl(blobUrl)
+      ? [{ mimeType, blobUrl }]
+      : [];
+  });
+}
 
 export type QuestionRow = {
   kind: "question";
@@ -288,6 +305,7 @@ function reduceMessagesSlice(
     state.used.add(id);
     const result = state.results.get(id);
     const slot = active?.get(id);
+    const images = messageImages(result?.content);
     appendStep(
       {
         key: id,
@@ -300,6 +318,7 @@ function reduceMessagesSlice(
             : "done"
           : (slot?.status ?? (preparing ? "preparing" : "unpaired")),
         output: cleanOutput(result ? extractContentText(result.content) : (slot?.output ?? "")),
+        ...(images.length && { images }),
         details: result?.details ?? slot?.details,
         ...(name === "codemode"
           ? {
@@ -429,16 +448,7 @@ function reduceMessagesSlice(
       finishGroup(false);
       turnStartedAt = at;
       lastActivityAt = at;
-      const images = Array.isArray(message.content)
-        ? message.content.flatMap((part, index): TranscriptUserImages => {
-            const { type, mimeType, data, blobUrl } = asRecord(part);
-            if (type !== "image" || typeof mimeType !== "string") return [];
-            if (typeof data === "string") return [{ mimeType, data, index }];
-            return typeof blobUrl === "string" && isConversationBlobUrl(blobUrl)
-              ? [{ mimeType, blobUrl, index }]
-              : [];
-          })
-        : [];
+      const images = messageImages(message.content);
       const { body, annotations } = splitAnnotations(text);
       const user = parseUserReferences(body);
       if (user.text.trim() || user.references.length || images.length || annotations.length)
@@ -539,11 +549,13 @@ function reduceMessagesSlice(
         (!state.pairedResults.has(message.toolCallId) &&
           !live?.partialToolCalls.some((call) => call.id === message.toolCallId))
       ) {
+        const images = messageImages(message.content);
         appendStep({
           key: message.toolCallId ?? key,
           entryKey: key,
           name: message.toolName ?? "Tool",
           output: cleanOutput(text),
+          ...(images.length ? { images } : {}),
           details: message.details,
           ...(message.toolName === "codemode" && message.toolCallId
             ? {

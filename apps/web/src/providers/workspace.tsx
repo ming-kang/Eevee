@@ -39,7 +39,7 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
   function added(provider: ProviderDetail) {
     invalidateModelCatalog();
     refreshReadiness();
-    showToast("Provider saved");
+    if (provider.configured) showToast("Provider saved");
     setCreated(provider);
     setSelection(provider.id);
     setSearch("");

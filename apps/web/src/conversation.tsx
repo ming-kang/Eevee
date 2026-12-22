@@ -33,14 +33,10 @@ import {
 import { ticketAddress } from "./address.ts";
 import { SentAnnotations } from "./annotations.tsx";
 import { useStream } from "./api.ts";
-import {
-  AttachmentPreview,
-  type AttachmentPreviewContent,
-  imagePreview,
-} from "./attachment-preview.tsx";
 import { type Problem, problemText } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { MessageImages } from "./message-images.tsx";
 import { userReferenceKey } from "./message-references.ts";
 import { useReadingMemory } from "./navigation.ts";
 import { PlaceLink } from "./place-link.tsx";
@@ -263,7 +259,6 @@ const Message = memo(function Message({
   continueReply?: () => void;
 }) {
   const { t } = useI18n();
-  const [preview, setPreview] = useState<AttachmentPreviewContent>();
   const { markEntryId } = item;
   const mark = markMessage && markEntryId ? () => markMessage(markEntryId) : undefined;
   const quote = onQuote && ((text: string) => onQuote(text, source(item.key)));
@@ -319,28 +314,7 @@ const Message = memo(function Message({
                   own
                 />
               )}
-              {!!item.images?.length && (
-                <div className="message-images">
-                  {item.images.map(({ mimeType, data, blobUrl, index }) => {
-                    const source = data ?? (blobUrl ? { blobUrl } : undefined);
-                    const image =
-                      source &&
-                      imagePreview(mimeType, source, t("Image {number}", { number: index + 1 }));
-                    return (
-                      image && (
-                        <button
-                          key={index}
-                          type="button"
-                          aria-label={t("Preview {name}", { name: image.name })}
-                          onClick={() => setPreview(image)}
-                        >
-                          <img src={image.src} alt="" loading="lazy" />
-                        </button>
-                      )
-                    );
-                  })}
-                </div>
-              )}
+              {item.images && <MessageImages images={item.images} />}
               {item.annotations && (
                 <SentAnnotations items={item.annotations} open={openQuoteAnchor} />
               )}
@@ -374,9 +348,6 @@ const Message = memo(function Message({
                     ))}
                   {split.body && <SentText text={split.body} reveal={match || !!flashing} />}
                 </>
-              )}
-              {preview && (
-                <AttachmentPreview content={preview} close={() => setPreview(undefined)} />
               )}
             </>
           );

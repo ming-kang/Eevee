@@ -25,6 +25,7 @@ import {
 } from "./onboarding-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
+import { ModelTestButton, ModelTestResult, useModelTest } from "./providers/model-test.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
@@ -32,6 +33,10 @@ import { SettingsButton } from "./workbench-sidebar.tsx";
 
 const AddProviderDialog = lazyPart(() =>
   import("./providers/add-provider.tsx").then((m) => ({ default: m.AddProviderDialog })),
+);
+
+const SignInDialog = lazyPart(() =>
+  import("./providers/sign-in.tsx").then((m) => ({ default: m.SignInDialog })),
 );
 
 type OpenSettings = (section?: SettingsSection, provider?: string) => void;
@@ -111,12 +116,13 @@ function Steps({
   const [draft, setDraft] = useState(readOnboardingDraft);
   const [unusable, setUnusable] = useState<Problem>();
   const [connecting, setConnecting] = useState(false);
+  const [signingIn, setSigningIn] = useState<ProviderDetail>();
   const [browsing, setBrowsing] = useState(false);
   const providers = useQuery(api.listProviders, models.length);
   const step = onboardingStep(models, draft?.directory);
   const list = useRef<HTMLOListElement>(null);
   const previousStep = useRef(step);
-  const busy = covered || connecting || browsing;
+  const busy = covered || connecting || !!signingIn || browsing;
   useEffect(() => {
     if (busy || previousStep.current === step) return;
     previousStep.current = step;
@@ -137,7 +143,10 @@ function Steps({
     invalidateModelCatalog();
     refreshReadiness();
     setConnecting(false);
-    if (!provider.configured || !provider.models.length) openSettings("providers", provider.id);
+    const { apiKey, oauth } = provider.authMethods;
+    const signIn = !provider.configured && (apiKey || oauth);
+    setSigningIn(signIn ? provider : undefined);
+    if (!signIn && !provider.models.length) openSettings("providers", provider.id);
   }
 
   return (
@@ -203,6 +212,13 @@ function Steps({
         <PanelBoundary dialog={{ title: t("Add provider"), close: () => setConnecting(false) }}>
           <Suspense fallback={null}>
             <ConnectDialog close={() => setConnecting(false)} added={added} />
+          </Suspense>
+        </PanelBoundary>
+      )}
+      {signingIn && (
+        <PanelBoundary dialog={{ title: signingIn.name, close: () => setSigningIn(undefined) }}>
+          <Suspense fallback={null}>
+            <SignInDialog provider={signingIn} close={() => setSigningIn(undefined)} done={added} />
           </Suspense>
         </PanelBoundary>
       )}
@@ -291,6 +307,24 @@ function Step({
   );
 }
 
+function TryModel({ choice }: { choice: ModelChoice }) {
+  const { t } = useI18n();
+  const test = useModelTest(choice.provider, choice.modelId);
+  return (
+    <>
+      <div className="welcome-test">
+        <ModelTestButton test={test} label={t("Test {model}", { model: choice.modelId })} />
+        {test.result || test.problem ? (
+          <ModelTestResult {...test} />
+        ) : (
+          <span>{t("Optional. Sends one short request.")}</span>
+        )}
+      </div>
+      <ErrorLine message={test.problem} />
+    </>
+  );
+}
+
 function StartForm({
   draft,
   models,
@@ -368,6 +402,7 @@ function StartForm({
           }}
         />
         <FieldError message={form.issues.model} />
+        {chosen && <TryModel key={`${chosen.provider}/${chosen.modelId}`} choice={chosen} />}
       </div>
       <ErrorLine message={form.error} />
       <button type="submit" className="primary" data-step-action disabled={form.busy}>

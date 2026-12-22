@@ -254,12 +254,18 @@
   .provider-model-row { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-lg px-2.5 py-2; }
   .provider-model-row { @variant hover { background: var(--ev-hover); } }
   .provider-model-meta { @apply flex min-w-0 items-baseline gap-1.5 text-xs text-muted; }
+  .update-check, .update-found { @apply grid justify-items-start gap-1.5; }
+  .update-check > div:not(.update-found), .update-found > div { @apply flex flex-wrap items-center gap-2; }
+  .update-check .tab { @apply inline-flex items-center gap-1; }
+  .update-check .tab svg { @apply size-3.5; }
+  .update-found { @apply rounded-lg px-3 py-2 text-sm; background: var(--ev-accent-soft); }
   .provider-model-result { @apply shrink-0; }
   .provider-model-result[data-status="finished"] { color: var(--ev-positive); }
   .provider-model-result[data-status="failed"] { color: var(--ev-danger); }
   .provider-modal.modal { width: min(39rem, 94vw); }
   .provider-modal .bar { @apply sticky top-0 z-10; background: var(--ev-raised); }
   .provider-modal-body { @apply grid gap-4; }
+  .provider-modal .settings-section { @apply pt-0; box-shadow: none; }
   .provider-discovery-tools { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2; }
   .provider-discovery-list { @apply max-h-52 overflow-auto rounded-lg border border-line bg-surface; }
   .provider-discovery-row { @apply grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b border-line px-2.5 py-2 last:border-b-0; }

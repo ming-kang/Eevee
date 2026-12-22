@@ -349,6 +349,9 @@
   .welcome-step-body .primary { @apply mt-2 min-h-9 justify-self-start; }
   .welcome-step-body .picker-trigger { @apply min-h-9 w-full justify-between; }
   .welcome-step > .button { @apply border-transparent text-muted; }
+  .welcome-test { @apply mt-1 flex flex-wrap items-center gap-2 text-xs text-muted; }
+  .welcome-test > .button { @apply inline-flex items-center gap-1.5; }
+  .welcome-test svg { @apply size-3.5; }
   .welcome-footer { @apply mt-4 flex flex-wrap items-center justify-center gap-1; }
   .welcome-settings { @apply inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 text-sm text-muted can-hover-or-open:text-ink; }
   .modal { @apply fixed overflow-auto border-0 text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-prominent); }

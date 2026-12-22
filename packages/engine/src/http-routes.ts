@@ -80,6 +80,7 @@ import {
 } from "./http-io.ts";
 import { openWorkspacePath } from "./native-open.ts";
 import { ENGINE_VERSION } from "./runtime.ts";
+import { checkForUpdate } from "./update-check.ts";
 import { getProjectGitStatus, getWorkspaceGitDiff } from "./workspace-git.ts";
 import {
   serveCommittedImage,
@@ -198,6 +199,9 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         engineVersion: ENGINE_VERSION,
         pid: process.pid,
       });
+    }),
+    route("GET", "/system/update", async ({ res }) => {
+      sendJson(res, 200, await checkForUpdate());
     }),
     route("GET", "/ready", async ({ res }) => {
       sendJson(res, 200, await engine.ready());

@@ -3,21 +3,19 @@ import type {
   ModelDetail,
   ProviderCatalogResponse,
   ProviderDetail,
-  SmokeTestModelResponse,
 } from "@eevee/protocol";
-import { FlaskConical, Pencil, Plus, ScanSearch, Search } from "lucide-react";
+import { Pencil, Plus, ScanSearch, Search } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, invalidateModelCatalog, useAction, useQuery } from "../api.ts";
-import type { Problem } from "../error-messages.ts";
 import { useI18n } from "../i18n.tsx";
 import { SEARCH_THRESHOLD } from "../provider-form.ts";
-import { failureLabels } from "../run-feedback.ts";
 import { showToast } from "../toast.tsx";
 import { Dialog, Empty, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
 import { ApiSelect } from "./fields.tsx";
 import { ModelEditor } from "./model-editor.tsx";
 import { formatContextWindow } from "./model-form.ts";
+import { ModelTestButton, ModelTestResult, useModelTest } from "./model-test.tsx";
 
 type Change = (provider: ProviderDetail, roles?: AffectedModelReference[]) => void;
 
@@ -106,19 +104,9 @@ function ProbeModels({
   );
 }
 
-function smokeTestProblem({ ok, error }: SmokeTestModelResponse): Problem | undefined {
-  if (ok) return undefined;
-  const [text] = failureLabels(undefined, error);
-  return { text, ...(error && { detail: error }) };
-}
-
 function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
   const { t, locale } = useI18n();
-  const [result, setResult] = useState<SmokeTestModelResponse>();
-  const action = useAction();
-  const latency = result
-    ? t("{count} ms", { count: Math.round(result.totalMs).toLocaleString(locale) })
-    : undefined;
+  const test = useModelTest(model.provider, model.id);
   const meta = [
     model.id !== model.name ? model.id : "",
     t("{count} context", { count: formatContextWindow(model.contextWindow) }),
@@ -126,7 +114,6 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const status = action.error || (result && !result.ok) ? "failed" : result?.ok ? "finished" : "";
   return (
     <li className="provider-model-row">
       <div className="min-w-0">
@@ -140,28 +127,11 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
           >
             {meta}
           </span>
-          {status && (
-            <span className="provider-model-result" role="status" data-status={status}>
-              {status === "finished" ? `${t("Passed")} · ${latency}` : t("Failed")}
-            </span>
-          )}
+          <ModelTestResult {...test} />
         </div>
       </div>
       <div className="settings-actions">
-        <button
-          type="button"
-          className="button"
-          disabled={action.busy}
-          aria-label={t("Test {model}", { model: model.name })}
-          onClick={() => {
-            setResult(undefined);
-            void action.run(async () =>
-              setResult(await api.testProviderModel(model.provider, model.id)),
-            );
-          }}
-        >
-          <FlaskConical /> {t(action.busy ? "Testing…" : "Test")}
-        </button>
+        <ModelTestButton test={test} label={t("Test {model}", { model: model.name })} />
         <button
           type="button"
           className="icon"
@@ -173,7 +143,7 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
         </button>
       </div>
       <div className="col-span-full empty:hidden">
-        <ErrorLine message={action.error || (result && smokeTestProblem(result))} />
+        <ErrorLine message={test.problem} />
       </div>
     </li>
   );

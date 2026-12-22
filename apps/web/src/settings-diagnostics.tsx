@@ -1,10 +1,11 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useCopyText } from "./copy-text.ts";
 import { useI18n } from "./i18n.tsx";
 import { type Diagnostics, diagnosticsReport } from "./settings-general-core.ts";
 import { ErrorLine, Loading } from "./ui.tsx";
+import { UpdateCheck } from "./update-check.tsx";
 
 const loadDiagnostics = async (signal: AbortSignal): Promise<Diagnostics> => {
   const [system, health, mcp] = await Promise.all([
@@ -22,8 +23,8 @@ export function DiagnosticsPanel() {
   const { copied, copy } = useCopyText();
   const number = new Intl.NumberFormat(locale);
   const activeProjects = data?.system.projects.filter(({ state }) => state === "active") ?? [];
-  const rows = data && [
-    [t("Version"), data.health.engineVersion],
+  const rows: ReadonlyArray<readonly [string, ReactNode]> | undefined = data && [
+    [t("Version"), <UpdateCheck key="version" version={data.health.engineVersion} />],
     [t("Data directory"), data.system.dataDir],
     [
       t("Uptime"),
@@ -43,7 +44,7 @@ export function DiagnosticsPanel() {
       <ErrorLine message={error} />
       {!data && !error && <Loading />}
       {rows && (
-        <dl className="grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-6 gap-y-2 text-sm">
+        <dl className="grid grid-cols-[minmax(7rem,auto)_1fr] items-baseline gap-x-6 gap-y-2 text-sm">
           {rows.map(([label, value]) => (
             <div className="contents" key={label}>
               <dt className="text-muted">{label}</dt>

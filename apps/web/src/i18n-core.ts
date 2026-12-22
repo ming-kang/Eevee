@@ -401,7 +401,7 @@ export const zhCN = {
   "Provider name": "供应商名称",
   "Provider ID": "供应商 ID",
   "Provider source": "供应商来源",
-  "Open provider": "打开供应商",
+  Continue: "继续",
   Optional: "选填",
   "{count} models": "{count} 个模型",
   "Base URL": "基础 URL",
@@ -794,6 +794,16 @@ export const zhCN = {
   "Export current config first": "先导出当前配置",
   "MCP servers": "MCP 服务器",
   "Recent log": "最近日志",
+  "Up to date": "已是最新版本",
+  "Checking…": "正在检查…",
+  "Check for updates": "检查更新",
+  "Version {version} is available. To install it, run this in a terminal:":
+    "有新版本 {version}。要安装，请在终端运行：",
+  "What’s new": "更新内容",
+  "Couldn’t reach the npm registry. Check the network or proxy, then try again.":
+    "连不上 npm 仓库。请检查网络或代理，然后重试。",
+  "Connect {provider}": "连接 {provider}",
+  "Optional. Sends one short request.": "可选，会发送一条很短的请求。",
   "Copy diagnostics": "复制诊断信息",
   Refresh: "刷新",
   "The copy includes directory paths and log lines. Look it over before you share it.":

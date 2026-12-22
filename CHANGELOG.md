@@ -120,6 +120,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Quick open goes to a line with `main.ts:42`, opens files in ignored directories by their full path and can retry after an error. The file list names the directories it leaves out. API clients find them under `hidden` in the file tree, and line counts under `additions` and `deletions` in the Git status.
 - Open a document, picture or recording in its default app, or show any file in its folder, from the document menu or when Eevee can’t preview it. Scripts, programs and web pages can only be shown in their folder. API clients use `POST /projects/:projectId/files/open`.
 - Background task output is taller, says when it only shows the end, and has links you can click. Copy it, or open the full output, which follows a running task and can be downloaded. API clients read the raw log at `/tasks/:taskId/log`.
+- Settings → Diagnostics can check for a new version. When there is one, it gives you the command to install it and a link to what changed. API clients use `GET /system/update`.
+- First-time setup lets you sign in to a provider or enter its key without leaving the page, and test the chosen model before you start.
+- Images that a tool reads or returns appear under its step in the conversation. Select one to enlarge it.
+- When choosing a model, type part of its name and press Enter to take the first match. Confirming text in an input method no longer picks an option in searchable lists.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed
@@ -129,6 +133,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- A conversation stays at the latest message while images load, both after you send one and when you open it.
 - On Windows, a diff no longer marks every line as changed when Git converts line endings.
 - Cancelling the file picker in Settings no longer closes Settings, and the notification switch follows the browser’s permission.
 - Selecting a Ticket in the composer inserts its exact ID, such as `@t-17`. Ticket and Worker references no longer attach same-named files, and file mentions preserve leading dots.

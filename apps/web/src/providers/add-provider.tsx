@@ -161,7 +161,7 @@ function Builtin({
       )}
       <ErrorLine message={form.error} />
       <button type="submit" className="primary justify-self-end" disabled={form.busy}>
-        {t(provider && !key.trim() ? "Open provider" : "Add provider")}
+        {t(provider && !key.trim() ? "Continue" : "Add provider")}
       </button>
     </form>
   );

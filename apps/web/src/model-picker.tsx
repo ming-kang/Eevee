@@ -196,7 +196,7 @@ export function ModelCascader({
   }
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!(event.target instanceof HTMLElement)) return;
+    if (!(event.target instanceof HTMLElement) || event.nativeEvent.isComposing) return;
     if (event.target.closest("[data-picker-action]")) return;
     const inLevels = event.target.dataset.level;
     const row =
@@ -216,7 +216,10 @@ export function ModelCascader({
       ),
     );
     if (!command) {
-      if (event.key === "Enter" && event.target === search.current) event.preventDefault();
+      if (event.key === "Enter" && event.target === search.current) {
+        event.preventDefault();
+        if (query.trim()) choose(rows.findIndex((model) => model?.available));
+      }
       return;
     }
     event.preventDefault();

@@ -846,9 +846,35 @@ test("user images: only complete blob URLs or inline data survive", () => {
   ]);
   assert.ok(message?.kind === "user");
   assert.deepEqual(message.images, [
-    { mimeType: "image/png", blobUrl, index: 1 },
-    { mimeType: "image/png", data: "aGVsbG8=", index: 2 },
+    { mimeType: "image/png", blobUrl },
+    { mimeType: "image/png", data: "aGVsbG8=" },
   ]);
+});
+
+test("images a tool returns stay with its step", () => {
+  const blobUrl = `/api/v2/projects/${projectA}/blobs/${"b".repeat(64)}`;
+  const items = reduce([
+    e(1, [u0, a([c("shot", "read", { path: "shot.png" }), c("text", "read")])]),
+    e(2, [
+      r("shot", [
+        { type: "text", text: "Read image file" },
+        { type: "image", mimeType: "image/png", blobUrl },
+      ]),
+      r("text", "plain"),
+    ]),
+  ]);
+  const group = items.find((item) => item.kind === "worked");
+  assert.ok(group?.kind === "worked");
+  assert.deepEqual(
+    stepsOf(group).map(({ output, images }) => [output, images]),
+    [
+      ["Read image file", [{ mimeType: "image/png", blobUrl }]],
+      ["plain", undefined],
+    ],
+  );
+  const [orphan] = reduce([e(3, [r("gone", [{ type: "image", mimeType: "image/png", blobUrl }])])]);
+  assert.ok(orphan?.kind === "worked");
+  assert.deepEqual(stepsOf(orphan)[0]?.images, [{ mimeType: "image/png", blobUrl }]);
 });
 
 test("codemode children group under their parent (live and settled)", () => {

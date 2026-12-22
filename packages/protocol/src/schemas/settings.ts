@@ -110,6 +110,13 @@ const ProjectDiagnosticSchema = obj({
 });
 export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;
 
+export const UpdateCheckResponseSchema = obj({
+  currentVersion: str({ minLength: 1 }),
+  latestVersion: str({ minLength: 1 }),
+  updateAvailable: bool(),
+});
+export type UpdateCheckResponse = Static<typeof UpdateCheckResponseSchema>;
+
 export const SystemDiagnosticsResponseSchema = obj({
   uptimeMs: num({ minimum: 0 }),
   dataDir: str(),
