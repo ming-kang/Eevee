@@ -6,7 +6,7 @@ import { api, useAction, useStream } from "./api.ts";
 import type { Problem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TaskList } from "./task-list.ts";
-import { showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.tsx";
 import { cleanOutput } from "./transcript.ts";
 import { ErrorLine } from "./ui.tsx";
 import {
@@ -271,7 +271,7 @@ export function RunTasks({
                 onClick={() =>
                   void navigator.clipboard.writeText(task.command).then(
                     () => showToast("Command copied"),
-                    () => showToast("Copy failed"),
+                    () => showError("Copy failed"),
                   )
                 }
               >

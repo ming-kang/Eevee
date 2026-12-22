@@ -30,12 +30,9 @@ function RouterTab({
   const phase = useStableLivePhase(live);
   const unread = useUnreadReply(visible);
   const presence = live.busy && live.retryAt === undefined ? t(phase) : undefined;
-  const waiting =
-    pendingQuestions === 0
-      ? undefined
-      : pendingQuestions === 1
-        ? t("1 pending question")
-        : t("{count} pending questions", { count: pendingQuestions });
+  const waiting = pendingQuestions
+    ? t("{count} pending questions", { count: pendingQuestions })
+    : undefined;
   const notes = [waiting, unread ? t("New reply") : undefined, presence].filter(Boolean);
   return (
     <button

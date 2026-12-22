@@ -29,6 +29,7 @@ import {
 } from "./attention.ts";
 import type { BoardSelection } from "./board.ts";
 import { openTabsKey, parseOpenTabs, rememberedPlace } from "./document-tabs.ts";
+import { useStrayDropGuard } from "./file-drop.ts";
 import { CommandPalette, ShortcutsDialog } from "./global-commands.tsx";
 import { type Command, settingsCommands } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
@@ -42,7 +43,7 @@ import { refreshReadiness, useReadiness } from "./readiness.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
-import { showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.tsx";
 import { Welcome } from "./welcome.tsx";
 import { type Overlay, Workbench } from "./workbench.tsx";
 
@@ -65,6 +66,7 @@ const connectProjectSummaries = (signal: AbortSignal) => api.streamProjectSummar
 
 export function App() {
   const { t, locale, setLocale } = useI18n();
+  useStrayDropGuard();
   const { setPreference, setPreset } = useTheme();
   const attention = useReadiness();
   const [projectsRevision, setProjectsRevision] = useState(0);
@@ -107,13 +109,13 @@ export function App() {
     const announced = announcedRemovals.current;
     announcedRemovals.current = new Set();
     if (visit.lost) {
-      showToast("This link leads nowhere", "");
+      showError("This link leads nowhere", "");
       navigation.update({});
       return;
     }
     if (!listed || project) return;
     if (visit.project && !announced.has(visit.project))
-      showToast("This project no longer exists", "");
+      showError("This project no longer exists", "");
     const last = readStorage(projectKey);
     const next = projects.find(({ id }) => id === last) ?? projects[0];
     if (next) navigation.leave(rememberedProject(next), { project: projectSlug(next.id) });
@@ -299,7 +301,7 @@ export function App() {
   }, [activeProjectId]);
   const select = useCallback((id: ProjectId, selection?: BoardSelection) => {
     if (selection && isRetiredProject(id)) {
-      showToast("Quoted source is unavailable", id);
+      showError("Quoted source is unavailable", id);
       return;
     }
     const slug = projectSlug(id);

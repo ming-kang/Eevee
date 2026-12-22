@@ -42,7 +42,8 @@
   }
   .toast .icon { color: inherit; }
   .toast .icon:hover { background: rgb(255 255 255 / 0.12); color: inherit; }
-  .toast[data-error="true"] { --ev-stroke-color: var(--ev-danger); }
+  .toast[data-tone="error"] { --ev-stroke-color: var(--ev-danger); }
+  .toast-mark { @apply mt-2 size-4 shrink-0; }
   .toast > span { @apply min-w-0 flex-1 py-1.5 wrap-break-word; }
   .toast-action { @apply shrink-0 rounded-lg px-2 py-1.5 font-medium underline underline-offset-2; }
   .toast-action:hover { background: rgb(255 255 255 / 0.12); }

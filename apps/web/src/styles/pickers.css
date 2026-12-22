@@ -60,6 +60,7 @@
     @apply mt-1 h-8.5 shrink-0 rounded-t-none border-t border-line px-2.5 text-[0.8125rem] text-muted can-hover-or-open:text-ink;
   }
   .picker-manage > svg { @apply size-3.5; }
+  .picker-note { @apply m-0 shrink-0 px-2.5 pt-2 pb-1 text-xs text-subtle; }
   .model-levels {
     @apply absolute w-[150px] border-0 p-1;
     background: var(--ev-menu-fill);

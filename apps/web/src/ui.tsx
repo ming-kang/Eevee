@@ -5,7 +5,7 @@ import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { ProblemDetails } from "./problem-details.tsx";
-import { showToast, ToastHost } from "./toast.tsx";
+import { showError, showToast, ToastHost } from "./toast.tsx";
 
 export function CopyButton({
   label,
@@ -43,7 +43,7 @@ export function useCopyFeedback(successToast: LocaleKey) {
       showToast(successToast);
     } catch {
       setFeedback("Copy failed");
-      showToast("Copy failed");
+      showError("Copy failed");
     }
     window.clearTimeout(timeout.current);
     timeout.current = window.setTimeout(() => setFeedback(undefined), 1500);

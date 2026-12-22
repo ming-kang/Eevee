@@ -21,15 +21,18 @@
     padding-inline: max(0.75rem, calc(var(--ev-gutter) - 1rem));
     container-type: inline-size;
   }
-  .composer-queue { @apply mx-auto max-h-36 w-full max-w-(--ev-chat-max) shrink-0 overflow-auto px-(--ev-gutter); }
+  .composer-queue { @apply mx-auto max-h-44 w-full max-w-(--ev-chat-max) shrink-0 overflow-auto px-(--ev-gutter); }
   .composer-queue li { @apply flex min-w-0 items-center gap-2 border-b border-line px-1 text-xs; border-bottom-width: 0.5px; }
-  .composer-queue .icon { @apply ml-auto size-7 shrink-0; }
+  .composer-queue .icon { @apply size-7 shrink-0; }
   .composer-queue svg { @apply size-3; }
   .queue-tray { @apply mx-0 w-full max-w-none px-0 pb-1; }
   .queue-tray-toggle { @apply flex min-h-7 items-center gap-1.5 rounded-lg px-1.5 text-xs text-subtle transition-colors can-hover-or-open:text-ink; }
   .queue-tray-toggle:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   .queue-tray-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
-  .queue-tray-text { @apply min-w-0 flex-1 truncate; }
+  .queue-tray-text { @apply min-w-0 flex-1 truncate py-1.5 text-left; }
+  .queue-tray-text[aria-expanded="true"] { @apply max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere; }
+  .queue-tray-timing { @apply shrink-0 rounded-md px-1.5 py-px text-[0.6875rem] text-muted; background: var(--ev-hover); }
+  .queue-tray-files { @apply inline-flex shrink-0 items-center gap-0.5 text-subtle tabular-nums; }
   .queue-editing { @apply flex items-center justify-between gap-2 px-1.5 py-1 text-xs text-muted; }
   .queue-editing .button { @apply min-h-6 px-2 text-xs; }
   .composer-box .error { @apply mt-2 mb-0; }
@@ -86,6 +89,9 @@
   .composer-tools .icon[aria-expanded="true"] { @apply text-accent; background: var(--ev-accent-soft); }
   .composer-tools .icon > svg { @apply size-4; }
   .composer-actions { @apply justify-end; }
+  .router-model { @apply min-w-0; }
+  .router-model .picker-trigger { @apply min-h-7 max-w-44 rounded-full border-0 bg-transparent px-2 text-xs font-normal text-subtle shadow-none can-hover-or-open:text-ink; }
+  .router-model .picker-trigger:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   @container (max-width: 539px) {
     .composer-tools .icon > span { display: none; }
   }
@@ -111,9 +117,10 @@
   .context-meter[data-warm] { color: var(--ev-warning-fg); }
   @container (max-width: 479px) {
     .context-meter > span, span.context-meter { display: none; }
+    .router-model .picker-trigger { @apply max-w-28 px-1.5; }
   }
   @container (max-width: 319px) {
-    .context-meter { display: none; }
+    .context-meter, .router-model { display: none; }
     .composer-row { @apply gap-0.5 p-1.5; }
     .composer-tools, .composer-actions { @apply gap-0.5; }
   }
@@ -146,7 +153,7 @@
   .attachment { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-xl border border-line py-1 pr-1 pl-2 text-xs; background: var(--ev-canvas); }
   .attachment-open { @apply inline-flex min-w-0 items-center gap-1.5 rounded-md text-left can-hover-or-open:text-accent; }
   .attachment-open img { @apply size-8 shrink-0 rounded object-cover; }
-  .attachment-open svg { @apply size-3.5 shrink-0 text-muted; }
+  .attachment svg { @apply size-3.5 shrink-0 text-muted; }
   .attachment-remove { @apply grid size-6 shrink-0 place-items-center rounded-lg text-subtle can-hover-or-open:text-ink; }
   .attachment-remove:hover { background: var(--ev-hover); }
   .attachment-remove svg { @apply size-3; }
@@ -157,17 +164,21 @@
   .suggestion-group + .suggestion-group { @apply mt-1 border-t border-line pt-1; }
   .suggestion-group h2 { @apply flex items-center gap-1.5 px-2.5 py-1 text-xs font-normal text-subtle; }
   .suggestion-group h2 svg { @apply size-3.5; }
-  .suggestion-group .row { @apply min-h-8 pl-8 text-sm; }
-  .slash-command { @apply grid min-h-8 grid-cols-1 gap-0.5 px-2.5 py-1.5 text-left text-sm; }
-  .slash-command small { @apply text-xs text-muted; }
+  .suggestion-group .row { @apply min-h-8 gap-2 px-2.5 text-sm; }
+  .suggestion-group .row[aria-selected="true"] { background: var(--ev-selected); }
+  .suggestion-group .row > span { @apply max-w-[70%] shrink-0; }
+  .suggestion-group .row > span:only-child { @apply max-w-full; }
+  .suggestion-group .row > small { @apply min-w-0 flex-1 text-xs text-subtle; }
+  .suggestion-group mark { @apply bg-transparent font-semibold text-inherit; }
+  .suggestion-note { @apply m-0 px-2.5 py-1.5 text-xs text-muted; }
+  .suggestion-note[role="alert"] { color: var(--ev-warning-fg); }
   .attachment-preview { @apply fixed inset-0 m-auto max-h-[90dvh] max-w-[min(54rem,calc(100vw-2rem))] overflow-hidden rounded-3xl text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-prominent); }
   .attachment-preview::backdrop { background: rgb(7 11 17 / 86%); }
   .attachment-preview-panel { @apply grid max-h-[90dvh] min-w-[min(19rem,calc(100vw-2rem))] grid-rows-[auto_minmax(0,1fr)]; }
   .attachment-preview header { @apply flex items-center gap-1 border-b border-line px-2 py-1.5; }
-  .attachment-preview header > span { @apply flex-1 px-2 text-sm font-medium; }
-  .attachment-preview-image { @apply grid min-h-[min(12rem,60dvh)] place-items-center bg-surface p-3; }
-  .attachment-preview img { @apply block max-h-[min(70dvh,42rem)] max-w-full object-contain; }
-  .attachment-preview img[data-tiny="true"] { @apply size-32; image-rendering: pixelated; }
+  .attachment-preview header > .truncate { @apply flex-1 px-2 text-sm font-medium; }
+  .attachment-preview-panel:has(.image-preview) { @apply h-[min(46rem,85dvh)] w-[min(54rem,calc(100vw-2rem))]; }
+  .attachment-preview textarea { @apply min-h-[min(24rem,60dvh)] w-[min(44rem,calc(100vw-2rem))] resize-none rounded-none border-0 bg-transparent p-4 text-sm; }
   .attachment-preview pre { @apply m-0 overflow-auto p-4 text-sm break-words whitespace-pre-wrap; }
   .composer-actions .queue-follow-up svg { @apply size-4; }
 }

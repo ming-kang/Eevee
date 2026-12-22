@@ -139,11 +139,10 @@ export function stepHeading(
   const path = text(step.args, "path");
   if (step.runsCode) {
     const count = step.children?.length ?? 0;
-    const calls = count === 1 ? "1 tool call" : "{count} tool calls";
     return {
       label: [
         translate(locale, inProgress ? "Running code" : "Ran code"),
-        translate(locale, calls, { count }),
+        translate(locale, "{count} tool calls", { count }),
       ].join(" · "),
       detail: "",
       mono: false,

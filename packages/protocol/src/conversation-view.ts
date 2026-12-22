@@ -42,6 +42,7 @@ export type QueuedConversationInput = {
   readonly id: number;
   readonly mode: "steer" | "followUp";
   readonly text: string;
+  readonly images?: number;
   readonly entryKind?: string;
 };
 
@@ -108,6 +109,11 @@ export function extractContentText(content: unknown): string {
     }
   }
   return parts.join("\n");
+}
+
+function countImages(content: unknown): number {
+  if (!Array.isArray(content)) return 0;
+  return content.filter((block) => isRecord(block) && block.type === "image").length;
 }
 
 export function reportSpecLabel(specVersion: number, currentSpecVersion?: number): string {
@@ -299,10 +305,12 @@ function parseQueuedInputs(raw: unknown): readonly QueuedConversationInput[] {
     const list: QueuedConversationInput[] = [];
     for (const item of doc.items) {
       if (item.mode === "write") continue;
+      const images = countImages(item.content);
       list.push({
         id: item.id,
         mode: item.mode,
         text: extractContentText(item.content),
+        ...(images && { images }),
         ...(item.entry?.kind === undefined ? {} : { entryKind: item.entry.kind }),
       });
     }

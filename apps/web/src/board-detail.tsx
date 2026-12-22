@@ -60,7 +60,7 @@ import { TicketStopDialog, TicketTasks } from "./ticket-tasks.tsx";
 import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers } from "./ticket-workers.tsx";
-import { showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.tsx";
 import { ConfirmDialog, CopyButton, ErrorLine } from "./ui.tsx";
 import { TicketSession } from "./worker-site.tsx";
 import {
@@ -115,7 +115,7 @@ function TicketRequirements({
   useLayoutEffect(() => {
     if (!todoId) return;
     if (!target.current) {
-      showToast("Quoted source is unavailable");
+      showError("Quoted source is unavailable");
       return;
     }
     target.current.focus({ preventScroll: true });

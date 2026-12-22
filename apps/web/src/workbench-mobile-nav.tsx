@@ -46,9 +46,7 @@ export function MobileNav({
   const marks: Record<MobileView, ReactNode> = {
     conversation: pendingQuestions
       ? waiting(
-          pendingQuestions === 1
-            ? t("1 pending question")
-            : t("{count} pending questions", { count: pendingQuestions }),
+          t("{count} pending questions", { count: pendingQuestions }),
           "question",
           pendingQuestions,
         )

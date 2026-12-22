@@ -93,11 +93,7 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
                 <span className="truncate">{provider.name}</span>
                 <span
                   className="settings-list-count"
-                  title={
-                    provider.modelCount === 1
-                      ? t("1 model")
-                      : t("{count} models", { count: provider.modelCount })
-                  }
+                  title={t("{count} models", { count: provider.modelCount })}
                 >
                   {provider.modelCount}
                 </span>

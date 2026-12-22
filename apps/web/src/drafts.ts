@@ -10,7 +10,12 @@ type DraftContent = {
   requestId?: string;
   mode?: InputMode;
 };
-export type Draft = DraftContent & { paused?: DraftContent; detached?: DraftContent[] };
+type Withdrawn = { mode: InputMode; content: DraftContent };
+export type Draft = DraftContent & {
+  paused?: DraftContent;
+  detached?: DraftContent[];
+  withdrawn?: Withdrawn;
+};
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
 export const emptyDraft = (): Draft => ({ text: "", attachments: [] });
@@ -74,6 +79,13 @@ function parseContent(draft: unknown): DraftContent | undefined {
   return undefined;
 }
 
+function parseWithdrawn(value: unknown): Withdrawn | undefined {
+  if (value === null || typeof value !== "object" || !("content" in value)) return undefined;
+  const content = parseContent(value.content);
+  const mode = "mode" in value && value.mode === "followUp" ? "followUp" : "steer";
+  return content && { mode, content };
+}
+
 export function readDraft(storage: Storage | undefined, key: string): Draft {
   const saved = readStorageJson(key, storage);
   const draft = parseContent(saved);
@@ -83,18 +95,36 @@ export function readDraft(storage: Storage | undefined, key: string): Draft {
     "detached" in saved && Array.isArray(saved.detached)
       ? saved.detached.flatMap((item) => parseContent(item) ?? [])
       : [];
-  return { ...draft, ...(paused && { paused }), ...(detached.length && { detached }) };
+  const withdrawn = "withdrawn" in saved ? parseWithdrawn(saved.withdrawn) : undefined;
+  return {
+    ...draft,
+    ...(paused && { paused }),
+    ...(detached.length && { detached }),
+    ...(paused && withdrawn && { withdrawn }),
+  };
 }
 
-export function editQueuedDraft(draft: Draft, target: DraftContent | number): Draft {
-  const { paused, detached = [], ...current } = draft;
+export function editQueuedDraft(
+  draft: Draft,
+  target: DraftContent | number,
+  mode?: InputMode,
+): Draft {
+  const { paused, detached = [], withdrawn: _withdrawn, ...current } = draft;
   const next = typeof target === "number" ? detached[target] : target;
   if (paused || !next) return draft;
   const remaining = detached.filter((_, i) => i !== target);
-  return { ...next, paused: current, ...(remaining.length && { detached: remaining }) };
+  return {
+    ...next,
+    paused: current,
+    ...(mode && { withdrawn: { mode, content: next } }),
+    ...(remaining.length && { detached: remaining }),
+  };
 }
 
-export function leaveDraft({ paused, detached = [], ...current }: Draft, keep = false): Draft {
+export function leaveDraft(
+  { paused, detached = [], withdrawn: _withdrawn, ...current }: Draft,
+  keep = false,
+): Draft {
   const rows = keep && hasDraft(current) ? [...detached, current] : detached;
   return { ...(paused ?? emptyDraft()), ...(rows.length && { detached: rows }) };
 }
@@ -109,6 +139,10 @@ export function writeDraft(storage: Storage | undefined, key: string, draft: Dra
   )
     return writeStorage(key, JSON.stringify(draft), storage);
   return removeStorage(key, storage);
+}
+
+export function hasSavedDraft(key: string, storage?: Pick<Storage, "getItem">): boolean {
+  return Boolean(readStorage(key, storage));
 }
 
 export function readDraftOverflow(storage: Storage | undefined, key: string): boolean {
@@ -131,10 +165,12 @@ export function appendAnnotation(draft: Draft, annotation: Annotation): Draft {
   return { ...draft, annotations: [...(draft.annotations ?? []), annotation] };
 }
 
-export function restoreInputs(
-  draft: Draft,
-  inputs: readonly { text: string; attachments?: readonly MessageAttachment[] }[],
-): Draft {
+export type QueuedContent = {
+  readonly text: string;
+  readonly attachments?: readonly MessageAttachment[];
+};
+
+export function restoreInputs(draft: Draft, inputs: readonly QueuedContent[]): Draft {
   const recovered = inputs.map(({ text, attachments }) => {
     const { body, annotations } = splitAnnotations(text);
     return {
@@ -153,7 +189,7 @@ export function isLongPaste(text: string): boolean {
   return text.length >= 2_000 || text.split(/\r\n?|\n/).length >= 40;
 }
 
-export const LONG_MESSAGE_CHARS = 30_000;
+const LONG_MESSAGE_CHARS = 30_000;
 
 export function draftMessage(draft: Draft) {
   const long = draft.text.length >= LONG_MESSAGE_CHARS;

@@ -1,9 +1,15 @@
-import { isClosedTicket, type TicketSummary as Ticket, type WorkspaceFile } from "@eevee/protocol";
+import {
+  isClosedTicket,
+  type TicketSummary as Ticket,
+  TicketId,
+  WorkerId,
+  type WorkspaceFile,
+} from "@eevee/protocol";
 
 export type Reference = { start: number; end: number; query: string };
 
 export function referenceAt(text: string, end: number): Reference | undefined {
-  const match = /(?:^|[\s\p{Script=Han}，。；：、])@([^\s@]*)$/u.exec(text.slice(0, end));
+  const match = /(?:^|[\s\p{Script=Han}，。；：、])[@＠]([^\s@＠]*)$/u.exec(text.slice(0, end));
   const query = match?.[1];
   return query === undefined ? undefined : { start: end - query.length - 1, end, query };
 }
@@ -23,17 +29,36 @@ type TicketMatch = Pick<Ticket, "id" | "title" | "status">;
 
 export type Suggestion =
   | { kind: "ticket"; key: Ticket["id"]; label: string }
-  | { kind: "file"; key: string; label: string; file: WorkspaceFile };
+  | { kind: "file"; key: string; file: WorkspaceFile };
+
+const rootName = (path: string) =>
+  path
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .at(-1);
+
+export function fileMention(
+  { label, path }: Pick<WorkspaceFile, "label" | "path">,
+  workspaces: readonly string[] = [],
+): string | undefined {
+  const root = label === path ? undefined : label.slice(0, -path.length - 1);
+  const sameRoot = workspaces.filter((workspace) => rootName(workspace) === root);
+  if (label.includes('"') || sameRoot.length > 1) return undefined;
+  const plain =
+    !/[\s@]|[.,;:!?)\]]$|^files?:/i.test(label) && !TicketId.is(label) && !WorkerId.is(label);
+  return plain ? label : `"${label}"`;
+}
 
 export function insertMention(
   text: string,
-  reference: { start: number; end: number },
-  item: { kind: "ticket"; key: Ticket["id"] } | { kind: "file" },
+  { start, end }: { start: number; end: number },
+  mention: string,
 ) {
-  const before = text.slice(0, reference.start);
-  const after = text.slice(reference.end);
-  if (item.kind === "file") return { text: before + after, cursor: before.length };
-  const prefix = `${before}@${item.key}`;
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  if (!mention) return { text: before + after, cursor: before.length };
+  const gap = !TicketId.is(mention) && /\S$/u.test(before) ? " " : "";
+  const prefix = `${before}${gap}@${mention}`;
   const suffix = /^\s/u.test(after) ? after : ` ${after}`;
   return { text: prefix + suffix, cursor: prefix.length + (suffix.startsWith(" ") ? 1 : 0) };
 }
@@ -50,41 +75,29 @@ export function mentionGroups(
     if (label.startsWith(needle)) return 1;
     return label.includes(needle) ? 2 : 3;
   };
-  function matches<T>(items: readonly T[], fields: (item: T) => string[], limit: number): T[] {
-    return items
-      .map((item) => ({ item, score: Math.min(...fields(item).map(rank)) }))
+  const matchingTickets = (closed: boolean, limit: number) =>
+    tickets
+      .filter((ticket) => isClosedTicket(ticket) === closed)
+      .map((ticket) => ({ ticket, score: Math.min(rank(ticket.title), rank(ticket.id)) }))
       .filter(({ score }) => score < 3)
       .sort((left, right) => left.score - right.score)
       .slice(0, limit)
-      .map(({ item }) => item);
-  }
-  return [
-    {
-      label: "Open Tickets",
-      kind: "ticket",
-      items: matches(
-        tickets.filter((ticket) => !isClosedTicket(ticket)),
-        (ticket) => [ticket.title, ticket.id],
-        5,
-      ).map(
-        ({ id, title }): Suggestion => ({
+      .map(
+        ({ ticket: { id, title } }): Suggestion => ({
           kind: "ticket",
           key: id,
           label: `${id} · ${title}`,
         }),
-      ),
-    },
+      );
+  return [
+    { label: "Open Tickets", kind: "ticket", items: matchingTickets(false, 5) },
     {
       label: "Workspace Files",
       kind: "file",
-      items: matches(files, (file) => [file.name, file.label, file.path], 6).map(
-        (file): Suggestion => ({
-          kind: "file",
-          key: `${file.workspace}:${file.path}`,
-          label: file.label,
-          file,
-        }),
+      items: files.map(
+        (file): Suggestion => ({ kind: "file", key: `${file.workspace}:${file.path}`, file }),
       ),
     },
+    { label: "Closed Tickets", kind: "ticket", items: needle ? matchingTickets(true, 3) : [] },
   ] as const;
 }

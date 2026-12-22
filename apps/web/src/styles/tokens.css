@@ -44,7 +44,7 @@
   --ev-ansi-orange: oklch(47% 0.12 50);
   --ev-tooltip-bg: color-mix(in oklab, var(--ev-fg) 94%, var(--ev-canvas));
   --ev-tooltip-fg: var(--ev-canvas);
-  --ev-menu-fill: color-mix(in oklab, var(--ev-surface) 84%, transparent);
+  --ev-menu-fill: color-mix(in oklab, var(--ev-surface) 95%, transparent);
   --ev-menu-filter: blur(40px) saturate(150%);
   --ev-backdrop: rgb(0 0 0 / 0.28);
   --ev-scrollbar: color-mix(in oklab, var(--ev-fg) 16%, transparent);

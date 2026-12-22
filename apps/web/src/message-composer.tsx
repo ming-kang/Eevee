@@ -4,7 +4,6 @@ import {
   type InputMode,
   MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_ATTACHMENTS,
-  type MessageAttachment,
   type ParsedConversationAgent,
   type ProjectId,
   type TicketSummary,
@@ -14,13 +13,14 @@ import {
   AtSign,
   Clock,
   File,
-  FileText,
+  LoaderCircle,
   Paperclip,
   SquareSlash,
   Ticket as TicketIcon,
-  X,
 } from "lucide-react";
 import {
+  type ClipboardEvent,
+  type KeyboardEvent,
   type ReactNode,
   useCallback,
   useId,
@@ -31,14 +31,17 @@ import {
 } from "react";
 import { quoteWebLinks } from "./address.ts";
 import { DraftAnnotations } from "./annotations.tsx";
-import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
+import { api, useModelCatalog, useQuery } from "./api.ts";
 import {
-  AttachmentPreview,
-  type AttachmentPreviewContent,
-  imagePreview,
-} from "./attachment-preview.tsx";
+  AttachmentProblems,
+  attachedFiles,
+  DraftAttachments,
+  useAttachments,
+} from "./composer-attachments.tsx";
 import { readSendShortcut, resolveEnterAction, sendGate } from "./composer-gates.ts";
+import { type Recall, recallMessage, sentMessages } from "./composer-history.ts";
 import {
+  fileMention,
   insertMention,
   mentionGroups,
   type Reference,
@@ -46,22 +49,26 @@ import {
   type Suggestion,
   startMention,
 } from "./composer-mentions.ts";
+import { ComposerMenu, type MenuGroup, type MenuRow, menuRowId } from "./composer-menu.tsx";
+import { filesInPaste } from "./composer-paste.ts";
 import { filterSlashCommands, type SlashCommand, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import { ContextUsageMeter } from "./context-usage.tsx";
-import { draftMessage, isLongPaste } from "./drafts.ts";
-import { ProblemError, problemText } from "./error-messages.ts";
+import { draftMessage, hasDraft, isLongPaste } from "./drafts.ts";
+import { problemText } from "./error-messages.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
+import { useDropZone } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { workspaceUrl } from "./preview.ts";
 import { ProblemDetails } from "./problem-details.tsx";
 import type { QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
+import { RouterModel } from "./router-model.tsx";
 import { showToast } from "./toast.tsx";
 import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
+import { useLasting } from "./use-lasting.ts";
 
 const COMPACTION_SKIPPED = {
   too_short: "There is too little conversation to compact.",
@@ -75,30 +82,22 @@ export async function compactRouter(projectId: ProjectId, request?: CompactConve
   else showToast(COMPACTION_SKIPPED[result.reason]);
 }
 
-function encodeFile(file: File): Promise<MessageAttachment> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    const fail = (text: LocaleKey) =>
-      reject(new ProblemError({ text, params: { name: file.name } }));
-    reader.onerror = () => fail("“{name}” couldn’t be read. Attach it again.");
-    reader.onload = () => {
-      const data = String(reader.result).split(",")[1];
-      if (!data) fail("“{name}” is empty.");
-      else
-        resolve({
-          kind: "inline",
-          name: file.name,
-          mimeType: file.type || "application/octet-stream",
-          data,
-        });
-    };
-    reader.readAsDataURL(file);
-  });
+const categoryIcons = { ticket: TicketIcon, file: File };
+
+function suggestionRow(item: Suggestion): MenuRow {
+  if (item.kind === "ticket") return { key: item.key, main: item.label, title: item.label };
+  const { name, dir, label } = item.file;
+  return { key: item.key, main: name, aside: dir, title: label };
 }
 
-const utf8Encoder = new TextEncoder();
-
-const categoryIcons = { ticket: TicketIcon, file: File };
+function commandRow({ token, argumentHint, description }: SlashCommand): MenuRow {
+  return {
+    key: token,
+    main: argumentHint ? `${token} ${argumentHint}` : token,
+    aside: description,
+    title: description,
+  };
+}
 
 export type ComposerContext = {
   projectId: ProjectId;
@@ -108,83 +107,47 @@ export type ComposerContext = {
   readiness?: ReadinessNotice;
   openModels: (section: "models" | "providers", provider?: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
+  showLatest: () => void;
   agent: ParsedConversationAgent;
   entries?: ConversationViewPayload["entries"];
   liveBusy: boolean;
   compacting: boolean;
 };
 
-function DraftAttachments({
-  input,
-  locked,
-  projectId,
-}: {
-  input: ReturnType<typeof useDraft>;
-  locked: boolean;
-  projectId: ProjectId;
-}) {
+function useSlashCommands(projectId: ProjectId, query: string | undefined) {
   const { t } = useI18n();
-  const {
-    draft: { attachments },
-    store,
-  } = input;
-  const [preview, setPreview] = useState<AttachmentPreviewContent>();
-  return (
-    <>
-      {attachments.length > 0 && (
-        <div className="attachments">
-          {attachments.map((attachment, index) => {
-            const name = attachment.name ?? t("Attachment");
-            const content: AttachmentPreviewContent | undefined =
-              attachment.kind === "paste"
-                ? { name, text: attachment.text }
-                : attachment.kind === "inline"
-                  ? imagePreview(attachment.mimeType, attachment.data, name)
-                  : attachment.mimeType?.startsWith("image/")
-                    ? { name, src: workspaceUrl(projectId, attachment) }
-                    : undefined;
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: identical attachments can be added more than once.
-              <span className="attachment" key={`${index}:${name}`}>
-                {content ? (
-                  <button
-                    className="attachment-open"
-                    type="button"
-                    aria-label={t("Preview {name}", { name })}
-                    onClick={() => setPreview(content)}
-                  >
-                    {content.src ? <img src={content.src} alt="" /> : <FileText />}
-                    <span className="truncate">
-                      {name}
-                      {attachment.kind === "paste" &&
-                        ` · ${(utf8Encoder.encode(attachment.text).length / 1_000).toFixed(1)} KB`}
-                    </span>
-                  </button>
-                ) : (
-                  <span className="truncate">{name}</span>
-                )}
-                <button
-                  className="attachment-remove"
-                  type="button"
-                  disabled={locked}
-                  aria-label={t("Remove {name}", { name })}
-                  onClick={() =>
-                    store.change((current) => ({
-                      ...current,
-                      attachments: current.attachments.filter((_, i) => i !== index),
-                    }))
-                  }
-                >
-                  <X />
-                </button>
-              </span>
-            );
-          })}
-        </div>
-      )}
-      {preview && <AttachmentPreview content={preview} close={() => setPreview(undefined)} />}
-    </>
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const [skills, templates] = await Promise.allSettled([
+        api.skills(projectId).list(signal),
+        api.listPromptTemplates(projectId, signal),
+      ]);
+      const commands: SlashCommand[] = [];
+      if (templates.status === "fulfilled")
+        for (const template of templates.value.templates)
+          commands.push({ ...template, token: `/${template.name}` });
+      if (skills.status === "fulfilled")
+        for (const { name, description, effectiveMode } of skills.value.skills)
+          if (effectiveMode !== "disabled") commands.push({ token: `/skill:${name}`, description });
+      return {
+        commands,
+        failed: skills.status === "rejected" || templates.status === "rejected",
+      };
+    },
+    [projectId],
   );
+  const { data } = useQuery(load, 0, query !== undefined);
+  if (query === undefined) return { commands: [], loading: false, failed: false };
+  const compact = {
+    token: "/compact",
+    description: t("Compact conversation"),
+    argumentHint: t("[focus]"),
+  };
+  return {
+    commands: filterSlashCommands([compact, ...(data?.commands ?? [])], query),
+    loading: !data,
+    failed: data?.failed ?? false,
+  };
 }
 
 export function MessageComposer({
@@ -200,6 +163,7 @@ export function MessageComposer({
   disabled,
   readiness,
   openModels,
+  showLatest,
   actions,
   children,
   openQuoteAnchor,
@@ -212,7 +176,7 @@ export function MessageComposer({
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = input;
   const locked = busy || disabled;
-  const { text, attachments } = draft;
+  const { text } = draft;
   useLayoutEffect(() => {
     const node = textarea.current;
     if (!node || CSS.supports("field-sizing", "content")) return;
@@ -222,77 +186,53 @@ export function MessageComposer({
   const [reference, setReference] = useState<Reference>();
   const [slash, setSlash] = useState<string>();
   const [active, setActive] = useState(0);
-  const [dragOver, setDragOver] = useState(false);
-  const dragDepth = useRef(0);
+  const [recall, setRecall] = useState<Recall>();
   const files = useRef<HTMLInputElement>(null);
-  const popup = useRef<HTMLFieldSetElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const [compositionGuard] = useState(() => createCompositionGuard());
-  const suggestionsId = useId();
-  const picker = useAction();
+  const menuId = useId();
+  const noticeId = useId();
+  const attachments = useAttachments(input);
   const slashOpen = slash !== undefined;
   const [focused, setFocused] = useState(false);
-  useEscapeLayer(!hidden && !locked && focused && Boolean(reference || slashOpen), () => {
-    setReference(undefined);
-    setSlash(undefined);
-  });
-  const loadSlash = useCallback(
-    async (signal: AbortSignal) => {
-      const [skills, templates] = await Promise.allSettled([
-        api.skills(projectId).list(signal),
-        api.listPromptTemplates(projectId, signal),
-      ]);
-      return [
-        ...(templates.status === "fulfilled"
-          ? templates.value.templates.map((template) => ({
-              ...template,
-              token: `/${template.name}`,
-            }))
-          : []),
-        ...(skills.status === "fulfilled"
-          ? skills.value.skills
-              .filter((skill) => skill.effectiveMode !== "disabled")
-              .map(({ name, description }) => ({ token: `/skill:${name}`, description }))
-          : []),
-      ];
-    },
-    [projectId],
-  );
-  const slashData = useQuery(loadSlash, 0, slashOpen);
-  const commands =
-    slash === undefined
-      ? []
-      : filterSlashCommands(
-          [
-            {
-              token: "/compact",
-              description: t("Compact conversation"),
-              argumentHint: t("[focus]"),
-            },
-            ...(slashData.data ?? []),
-          ],
-          slash,
-        );
+  useEscapeLayer(!hidden && !locked && focused && Boolean(reference || slashOpen), closeMenus);
+  const {
+    commands,
+    loading: loadingCommands,
+    failed: commandsFailed,
+  } = useSlashCommands(projectId, slash);
   const rich = useRichMarkdown();
   const query = reference?.query;
   const load = useCallback(
     async (signal: AbortSignal) =>
       query === undefined
         ? undefined
-        : { query, ...(await api.listProjectFiles(projectId, { q: query, limit: 12, signal })) },
+        : { query, ...(await api.listProjectFiles(projectId, { q: query, limit: 8, signal })) },
     [projectId, query],
   );
   const matches = useQuery(load, 0, query !== undefined);
-  const groups = reference
-    ? mentionGroups(
-        reference.query,
-        tickets,
-        matches.data?.query === query ? (matches.data?.files ?? []) : [],
-      )
-    : [];
+  const found = matches.data?.query === query ? matches.data : undefined;
+  const groups = reference ? mentionGroups(reference.query, tickets, found?.files ?? []) : [];
   const suggestions = groups.flatMap((group) => group.items);
-  const showReferences = !!reference && (suggestions.length > 0 || !matches.error);
   const count = slashOpen ? commands.length : suggestions.length;
   const selected = Math.min(active, count - 1);
+  const loadingMenu = slashOpen ? loadingCommands : !!reference && !found && !matches.error;
+  const slowMenu = useLasting(loadingMenu);
+  const noMatch = slashOpen
+    ? !loadingMenu && !count && text.startsWith("/")
+    : !!reference && !!found && !count;
+  const note = slowMenu
+    ? t("Loading…")
+    : noMatch
+      ? t(slashOpen ? "No matching command." : "No matching files or tickets.")
+      : undefined;
+  const menuOpen = count > 0 || !!note;
+  const menuGroups: MenuGroup[] = slashOpen
+    ? [{ key: "commands", rows: commands.map(commandRow) }]
+    : groups.map(({ label, kind, items }) => {
+        const Icon = categoryIcons[kind];
+        return { key: label, label: t(label), icon: <Icon />, rows: items.map(suggestionRow) };
+      });
   const { model } = agent;
   const { data: catalog } = useModelCatalog(readiness ? undefined : model);
   const currentModel = useMemo(
@@ -304,23 +244,48 @@ export function MessageComposer({
   const gate = sendGate(draft, {
     readiness,
     model: currentModel,
-    attaching: picker.busy,
+    attaching: attachments.reading,
   });
+  const slowRead = useLasting(attachments.reading);
+  const blocked = gate.kind === "blocked" && (!attachments.reading || slowRead) ? gate : undefined;
   const sendDisabled = locked || gate.kind === "empty" || gate.kind === "blocked";
   const canFollowUp = liveBusy && gate.kind === "message" && !draft.requestId;
-  const noticeId = useId();
-  const section = gate.kind === "blocked" ? gate.section : undefined;
+  const sending = useLasting(busy);
+  const withdrawnMode = draft.withdrawn?.mode;
+  const sendLabel: LocaleKey =
+    !liveBusy || gate.kind === "compact"
+      ? "Send message"
+      : withdrawnMode === "followUp"
+        ? "Save and keep in the queue"
+        : withdrawnMode
+          ? "Save and send at the next step"
+          : "Steer the current work";
+  const section = blocked?.section;
   useLayoutEffect(() => {
-    if (selected >= 0) {
-      popup.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" });
-    }
+    if (selected >= 0)
+      popup.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
   }, [selected]);
+  const dropping = useDropZone(textarea, ".router", !locked, ({ files, ticket }) => {
+    if (ticket) mentionTicket(ticket);
+    else attachments.add(files);
+  });
+
+  function closeMenus() {
+    setReference(undefined);
+    setSlash(undefined);
+  }
 
   function focusAt(cursor: number) {
     requestAnimationFrame(() => {
       textarea.current?.focus();
       textarea.current?.setSelectionRange(cursor, cursor);
     });
+  }
+
+  function writeText(next: { text: string; cursor: number }) {
+    store.change((current) => ({ ...current, text: next.text }));
+    closeMenus();
+    focusAt(next.cursor);
   }
 
   function updateText(text: string, cursor: number) {
@@ -337,74 +302,145 @@ export function MessageComposer({
     focusAt(next.cursor);
   }
 
-  function insertSlash(command: SlashCommand) {
-    if (locked || picker.busy) return;
-    const text = `${command.token} `;
-    store.change((current) => ({ ...current, text }));
-    setSlash(undefined);
-    focusAt(text.length);
+  function mentionTicket(ticket: TicketSummary["id"]) {
+    const started = startMention(text, textarea.current?.selectionStart ?? text.length);
+    const place = referenceAt(started.text, started.cursor);
+    if (place) writeText(insertMention(started.text, place, ticket));
   }
 
-  function insert(item: Suggestion) {
-    if (!reference || picker.busy || locked) return;
-    const file = item.kind === "file" ? item.file : undefined;
-    if (
-      file &&
-      (attachments.length >= MAX_MESSAGE_ATTACHMENTS || file.size > MAX_ATTACHMENT_BYTES)
-    ) {
-      void picker.run(async () => {
-        throw new ProblemError(
-          file.size > MAX_ATTACHMENT_BYTES
-            ? { text: "{name} exceeds 4 MiB.", params: { name: file.name } }
-            : { text: "Remove an attachment before adding another file." },
-        );
+  function insertCommand({ token }: SlashCommand) {
+    writeText({ text: `${token} `, cursor: token.length + 1 });
+  }
+
+  function insertSuggestion(item: Suggestion) {
+    if (!reference) return;
+    if (item.kind === "ticket") {
+      writeText(insertMention(text, reference, item.key));
+      return;
+    }
+    const { workspace, path, name, mimeType, size } = item.file;
+    if (size > MAX_ATTACHMENT_BYTES) {
+      attachments.refuse({ text: "Not attached, over 4 MiB: {names}", params: { names: name } });
+      return;
+    }
+    const mention = fileMention(item.file, rich?.workspaces);
+    if (mention) {
+      writeText(insertMention(text, reference, mention));
+      return;
+    }
+    if (attachedFiles(draft.attachments) >= MAX_MESSAGE_ATTACHMENTS) {
+      attachments.refuse({
+        text: "Not attached, only four files fit in one message: {names}",
+        params: { names: name },
       });
       return;
     }
-    const inserted = insertMention(text, reference, item);
     store.change((current) => ({
       ...current,
-      text: inserted.text,
-      attachments: file
-        ? [
-            ...current.attachments,
-            {
-              kind: "workspace",
-              workspace: file.workspace,
-              path: file.path,
-              name: file.name,
-              mimeType: file.mimeType,
-            },
-          ]
-        : current.attachments,
+      attachments: [...current.attachments, { kind: "workspace", workspace, path, name, mimeType }],
     }));
-    setReference(undefined);
-    focusAt(inserted.cursor);
+    writeText(insertMention(text, reference, ""));
   }
 
-  function addFiles(chosen: File[]) {
-    if (locked || picker.busy || !chosen.length) return;
-    void picker.run(async () => {
-      if (chosen.length + attachments.length > MAX_MESSAGE_ATTACHMENTS)
-        throw new ProblemError({ text: "Attach up to four files." });
-      const oversized = chosen.find((file) => file.size > MAX_ATTACHMENT_BYTES);
-      if (oversized)
-        throw new ProblemError({
-          text: "{name} exceeds 4 MiB.",
-          params: { name: oversized.name },
-        });
-      const encoded = await Promise.all(chosen.map(encodeFile));
+  function pick(row: number) {
+    if (locked) return;
+    const command = commands[row];
+    const suggestion = suggestions[row];
+    if (command) insertCommand(command);
+    else if (suggestion) insertSuggestion(suggestion);
+  }
+
+  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (locked) return;
+    const copied = event.clipboardData.getData("text/plain");
+    const carried = Array.from(event.clipboardData.files);
+    const chosen = filesInPaste(carried, copied);
+    if (chosen.length) {
+      event.preventDefault();
+      closeMenus();
+      attachments.add(chosen);
+      return;
+    }
+    if (carried.length)
+      showToast("Pasted the text only", undefined, {
+        action: { label: "Attach the image too", run: () => attachments.add(carried) },
+      });
+    const pasted = quoteWebLinks(copied, projectId, rich?.projects);
+    if (isLongPaste(pasted)) {
+      event.preventDefault();
+      closeMenus();
       store.change((current) => ({
         ...current,
-        attachments: [...current.attachments, ...encoded],
+        attachments: [
+          ...current.attachments,
+          { kind: "paste", name: t("Pasted text"), text: pasted },
+        ],
       }));
-    });
+      return;
+    }
+    if (pasted === copied) return;
+    event.preventDefault();
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    const before = text.slice(0, selectionStart) + pasted;
+    updateText(before + text.slice(selectionEnd), before.length);
+    focusAt(before.length);
   }
 
-  function send(mode: InputMode = "steer") {
+  function recallSent(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    const atEdge = selectionStart === 0 || selectionStart === text.length;
+    const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+    if (!plain || !atEdge || selectionStart !== selectionEnd) return;
+    if (locked || (!text && hasDraft(draft))) return;
+    const step = event.key === "ArrowUp" ? "older" : "newer";
+    const next = recallMessage(sentMessages(entries), text, recall, step);
+    if (!next) return;
+    event.preventDefault();
+    setRecall(next);
+    writeText({ text: next.text, cursor: next.text.length });
+  }
+
+  function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (compositionGuard.swallowKeyDown(event.key)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!count) {
+        recallSent(event);
+        return;
+      }
+      event.preventDefault();
+      setActive((selected + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
+      return;
+    }
+    const tab = event.key === "Tab" && !event.shiftKey;
+    if (!tab && event.key !== "Enter") return;
+    if (selected >= 0) {
+      event.preventDefault();
+      pick(selected);
+      return;
+    }
+    if (tab) return;
+    const action = resolveEnterAction({
+      shift: event.shiftKey,
+      alt: event.altKey,
+      canFollowUp,
+      mod: event.metaKey || event.ctrlKey,
+      pref: readSendShortcut(),
+      coarsePointer: window.matchMedia("(pointer: coarse)").matches,
+    });
+    if (action === "newline") return;
+    event.preventDefault();
+    if (action === "followUp") send("followUp");
+    else send();
+  }
+
+  function send(mode: InputMode = withdrawnMode ?? "steer") {
     if (sendDisabled) return;
-    setReference(undefined);
-    setSlash(undefined);
+    closeMenus();
+    if (!liveBusy) showLatest();
     void store.send(async (submitted) => {
       if (gate.kind === "compact") return compactRouter(projectId, gate.request);
       return api.sendRouterMessage(projectId, draftMessage(submitted));
@@ -423,103 +459,32 @@ export function MessageComposer({
       <fieldset
         className="composer-box"
         aria-label={t("Router composer")}
-        data-drag-over={dragOver || undefined}
-        onDragEnter={(event) => {
-          if (!event.dataTransfer.types.includes("Files")) return;
-          event.preventDefault();
-          dragDepth.current += 1;
-          if (!locked) setDragOver(true);
-        }}
-        onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes("Files")) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = locked || picker.busy ? "none" : "copy";
-        }}
-        onDragLeave={(event) => {
-          if (!event.dataTransfer.types.includes("Files")) return;
-          dragDepth.current = Math.max(0, dragDepth.current - 1);
-          if (!dragDepth.current) setDragOver(false);
-        }}
-        onDrop={(event) => {
-          if (!event.dataTransfer.types.includes("Files")) return;
-          event.preventDefault();
-          dragDepth.current = 0;
-          setDragOver(false);
-          addFiles(Array.from(event.dataTransfer.files));
-        }}
+        data-drag-over={!!dropping || undefined}
       >
-        {dragOver && (
+        {dropping && (
           <span className="composer-drop-label">
-            <Paperclip /> {t("Drop to attach")}
+            {dropping === "files" ? <Paperclip /> : <AtSign />}{" "}
+            {t(dropping === "files" ? "Drop to attach" : "Drop to mention")}
           </span>
         )}
-        {showReferences && (
-          <fieldset
-            className="suggestions"
-            aria-label={t("Mention")}
+        {menuOpen && (
+          <ComposerMenu
+            id={menuId}
             ref={popup}
-            id={suggestionsId}
-          >
-            {!suggestions.length && (
-              <p className="px-3 py-2 text-xs text-muted" role="status">
-                {t(matches.data?.query === query ? "No matching files or tickets." : "Loading…")}
-              </p>
-            )}
-            {groups.map(({ label, kind, items }) => {
-              if (!items.length) return null;
-              const Icon = categoryIcons[kind];
-              return (
-                <section className="suggestion-group" aria-label={t(label)} key={kind}>
-                  <h2>
-                    <Icon /> {t(label)}
-                  </h2>
-                  {items.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      className="row"
-                      aria-current={item === suggestions[selected]}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => insert(item)}
-                    >
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  ))}
-                </section>
-              );
-            })}
-          </fieldset>
-        )}
-        {commands.length > 0 && (
-          <fieldset
-            className="suggestions"
-            aria-label={t("Slash commands")}
-            ref={popup}
-            id={suggestionsId}
-          >
-            {commands.map((command, index) => (
-              <button
-                className="row slash-command"
-                type="button"
-                key={command.token}
-                aria-current={index === selected}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => insertSlash(command)}
-              >
-                <span className="truncate">
-                  {command.token}
-                  {command.argumentHint && <small> {command.argumentHint}</small>}
-                </span>
-                <small className="truncate">{command.description}</small>
-              </button>
-            ))}
-          </fieldset>
+            label={t(slashOpen ? "Slash commands" : "Mention")}
+            groups={menuGroups}
+            selected={selected}
+            query={slashOpen ? slash : (query?.split("/").at(-1) ?? "")}
+            note={note}
+            alert={slashOpen && commandsFailed ? t("Some commands couldn’t be loaded.") : undefined}
+            pick={pick}
+          />
         )}
         <DraftAnnotations input={input} locked={locked} open={openQuoteAnchor} />
-        <DraftAttachments input={input} locked={picker.busy || locked} projectId={projectId} />
-        {gate.kind === "blocked" ? (
+        <DraftAttachments input={input} locked={locked} projectId={projectId} />
+        {blocked ? (
           <div className="composer-notice" role="status" id={noticeId}>
-            <span>{t(gate.summary)}</span>
+            <span>{t(blocked.summary)}</span>
             {section && (
               <button
                 type="button"
@@ -527,7 +492,7 @@ export function MessageComposer({
                 aria-haspopup="dialog"
                 onClick={() => {
                   textarea.current?.focus({ preventScroll: true });
-                  openModels(section, gate.provider);
+                  openModels(section, blocked.provider);
                 }}
               >
                 {t(section === "models" ? "Choose model" : "Open provider settings")}
@@ -546,12 +511,9 @@ export function MessageComposer({
             </button>
           </div>
         ) : null}
+        <AttachmentProblems problems={attachments.problems} />
         <ErrorLine
-          message={
-            picker.error ||
-            (storageError && t(storageError)) ||
-            (reference ? matches.error : undefined)
-          }
+          message={(storageError && t(storageError)) || (reference ? matches.error : undefined)}
         />
         <div className="composer-row">
           <input
@@ -564,7 +526,7 @@ export function MessageComposer({
             onChange={(event) => {
               const chosen = Array.from(event.currentTarget.files ?? []);
               event.currentTarget.value = "";
-              addFiles(chosen);
+              attachments.add(chosen);
             }}
           />
           <textarea
@@ -573,55 +535,21 @@ export function MessageComposer({
             name="routerMessage"
             rows={1}
             aria-label={t("Message Router")}
-            aria-describedby={gate.kind === "blocked" || error ? noticeId : undefined}
-            aria-controls={showReferences || commands.length ? suggestionsId : undefined}
-            placeholder={t("Message Router…")}
+            aria-describedby={blocked || error ? noticeId : undefined}
+            aria-autocomplete="list"
+            aria-controls={menuOpen ? menuId : undefined}
+            aria-activedescendant={selected >= 0 ? menuRowId(menuId, selected) : undefined}
+            placeholder={t(
+              liveBusy
+                ? "Steer the current work…"
+                : entries?.length
+                  ? "Message Router…"
+                  : "Message Router… Type @ for files and Tickets, / for commands",
+            )}
             value={text}
             readOnly={locked}
             onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
-            onPaste={(event) => {
-              if (locked) return;
-              const images = Array.from(event.clipboardData.files).filter((file) =>
-                file.type.startsWith("image/"),
-              );
-              if (images.length) {
-                event.preventDefault();
-                addFiles(images);
-                setReference(undefined);
-                setSlash(undefined);
-                return;
-              }
-              const copied = event.clipboardData.getData("text/plain");
-              const pasted = quoteWebLinks(copied, projectId, rich?.projects);
-              if (!isLongPaste(pasted)) {
-                if (pasted === copied) return;
-                event.preventDefault();
-                const { selectionStart, selectionEnd } = event.currentTarget;
-                const before = text.slice(0, selectionStart) + pasted;
-                updateText(before + text.slice(selectionEnd), before.length);
-                focusAt(before.length);
-                return;
-              }
-              event.preventDefault();
-              setReference(undefined);
-              setSlash(undefined);
-              if (picker.busy) return;
-              if (attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
-                void picker.run(async () => {
-                  throw new ProblemError({
-                    text: "Remove an attachment before pasting long text.",
-                  });
-                });
-                return;
-              }
-              store.change((current) => ({
-                ...current,
-                attachments: [
-                  ...current.attachments,
-                  { kind: "paste", name: t("Pasted text"), text: pasted },
-                ],
-              }));
-            }}
+            onPaste={paste}
             onSelect={(event) => {
               if (reference) setReference(referenceAt(text, event.currentTarget.selectionStart));
               if (slashOpen && event.currentTarget.selectionStart !== text.length)
@@ -630,44 +558,10 @@ export function MessageComposer({
             onFocus={() => setFocused(true)}
             onBlur={() => {
               setFocused(false);
-              setReference(undefined);
-              setSlash(undefined);
+              closeMenus();
             }}
             onCompositionEnd={() => compositionGuard.markCompositionEnd()}
-            onKeyDown={(event) => {
-              if (compositionGuard.swallowKeyDown(event.key)) {
-                event.preventDefault();
-                return;
-              }
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-                event.preventDefault();
-                setActive((selected + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
-                return;
-              }
-              const tab = event.key === "Tab" && !event.shiftKey;
-              if (!tab && event.key !== "Enter") return;
-              const command = commands[selected];
-              const item = suggestions[selected];
-              if (command || item) {
-                event.preventDefault();
-                if (command) insertSlash(command);
-                else if (item) insert(item);
-                return;
-              }
-              if (tab) return;
-              const action = resolveEnterAction({
-                shift: event.shiftKey,
-                alt: event.altKey,
-                canFollowUp,
-                mod: event.metaKey || event.ctrlKey,
-                pref: readSendShortcut(),
-                coarsePointer: window.matchMedia("(pointer: coarse)").matches,
-              });
-              if (action === "newline") return;
-              event.preventDefault();
-              send(action === "followUp" ? "followUp" : "steer");
-            }}
+            onKeyDown={keyDown}
           />
           <div className="composer-tools">
             <button
@@ -675,7 +569,7 @@ export function MessageComposer({
               className="icon composer-attach"
               aria-label={t("Attach files")}
               title={t("Attach files")}
-              disabled={picker.busy || locked}
+              disabled={locked}
               onClick={() => files.current?.click()}
             >
               <Paperclip />
@@ -685,9 +579,9 @@ export function MessageComposer({
               className="icon"
               aria-label={t("Mention")}
               title={`@ · ${t("Mention")}`}
-              aria-expanded={showReferences}
-              aria-controls={showReferences ? suggestionsId : undefined}
-              disabled={picker.busy || locked}
+              aria-expanded={menuOpen && !!reference}
+              aria-controls={menuOpen && reference ? menuId : undefined}
+              disabled={locked}
               onClick={startReference}
             >
               <AtSign />
@@ -698,11 +592,9 @@ export function MessageComposer({
               className="icon"
               aria-label={t("Slash commands")}
               title={`/ · ${t("Slash commands")}`}
-              aria-expanded={commands.length > 0}
-              aria-controls={commands.length ? suggestionsId : undefined}
-              disabled={
-                picker.busy || locked || (!!text && slashQuery(text, text.length) === undefined)
-              }
+              aria-expanded={menuOpen && slashOpen}
+              aria-controls={menuOpen && slashOpen ? menuId : undefined}
+              disabled={locked || (!!text && slashQuery(text, text.length) === undefined)}
               onClick={() => {
                 const next = text || "/";
                 updateText(next, next.length);
@@ -714,6 +606,9 @@ export function MessageComposer({
             </button>
           </div>
           <div className="composer-actions">
+            {model && !readiness && (
+              <RouterModel model={model} manage={() => openModels("providers")} />
+            )}
             <ContextUsageMeter
               model={currentModel}
               entries={entries}
@@ -721,7 +616,7 @@ export function MessageComposer({
               compactionPolicy={agent.compaction}
             />
             {actions}
-            {canFollowUp && (
+            {canFollowUp && !withdrawnMode && (
               <button
                 type="button"
                 className="icon queue-follow-up"
@@ -737,11 +632,12 @@ export function MessageComposer({
             <button
               type="submit"
               className="primary icon composer-send"
-              aria-label={t("Send message")}
-              title={gate.kind === "blocked" ? t(gate.summary) : t("Send message")}
+              aria-label={t(sendLabel)}
+              aria-busy={sending}
+              title={t(blocked?.summary ?? sendLabel)}
               disabled={sendDisabled}
             >
-              <ArrowUp />
+              {sending ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
             </button>
           </div>
         </div>

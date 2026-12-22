@@ -46,6 +46,7 @@ export function ModelCascader({
   manage,
   disabled,
   label: field,
+  note,
   error,
 }: {
   models: readonly ModelInfo[];
@@ -56,6 +57,7 @@ export function ModelCascader({
   manage?: () => void;
   disabled?: boolean;
   label?: string;
+  note?: LocaleKey;
   error?: string;
 }) {
   const { t } = useI18n();
@@ -392,6 +394,7 @@ export function ModelCascader({
               </div>
             )}
           </div>
+          {note && <p className="picker-note">{t(note)}</p>}
           {manage && (
             <button
               type="button"

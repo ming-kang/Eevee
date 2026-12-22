@@ -17,16 +17,8 @@ export function ProjectBadges({ summary }: { summary: ProjectActivity[string] | 
   const pending = summary?.pendingQuestionCount ?? 0;
   const stuck = summary?.stuckTicketCount ?? 0;
   const notes: string[] = [];
-  if (pending)
-    notes.push(
-      pending === 1 ? t("1 pending question") : t("{count} pending questions", { count: pending }),
-    );
-  if (stuck)
-    notes.push(
-      stuck === 1
-        ? t("1 ticket failed or blocked")
-        : t("{count} tickets failed or blocked", { count: stuck }),
-    );
+  if (pending) notes.push(t("{count} pending questions", { count: pending }));
+  if (stuck) notes.push(t("{count} tickets failed or blocked", { count: stuck }));
   if (running) notes.push(t("{count} tickets running", { count: running }));
   if (!notes.length) return null;
   return (

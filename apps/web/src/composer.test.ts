@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TicketId } from "@eevee/protocol";
+import { type ConversationViewPayload, TicketId } from "@eevee/protocol";
 import { EeveeConnectionError } from "@eevee/protocol/client";
 import {
   readSendShortcut,
@@ -8,21 +8,32 @@ import {
   sendGate,
   writeSendShortcut,
 } from "./composer-gates.ts";
-import { insertMention, mentionGroups, referenceAt, startMention } from "./composer-mentions.ts";
+import { recallMessage, sentMessages } from "./composer-history.ts";
+import {
+  fileMention,
+  insertMention,
+  mentionGroups,
+  referenceAt,
+  startMention,
+} from "./composer-mentions.ts";
+import { filesInPaste, sortAttachments } from "./composer-paste.ts";
 import { queuedRowText } from "./composer-queue.ts";
 import { compactInvocation, filterSlashCommands, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import {
   draftMessage,
+  editQueuedDraft,
   emptyDraft,
   hasDraft,
   isLongPaste,
+  leaveDraft,
   readDraft,
   reviseDraft,
   routerDraftKey,
   withRequestId,
   writeDraft,
 } from "./drafts.ts";
+import { matchedCharacters } from "./matched-characters.ts";
 import { projectA, projectB } from "./test-projects.ts";
 import { clearProjectDrafts, getDraftStore } from "./use-draft.ts";
 
@@ -61,13 +72,16 @@ test("file and ticket references reuse existing spaces at word boundaries", () =
   const started = startMention("Check now", 5);
   const trigger = referenceAt(started.text, started.cursor);
   assert.ok(trigger);
-  const file = { kind: "file" } as const;
-  assert.equal(insertMention(started.text, trigger, file).text, "Check now");
+  assert.equal(insertMention(started.text, trigger, "").text, "Check now");
+  assert.deepEqual(insertMention(started.text, trigger, "docs/plan.md"), {
+    text: "Check @docs/plan.md now",
+    cursor: 20,
+  });
 
   const text = "Check @ now";
   const reference = referenceAt(text, 7);
   assert.ok(reference);
-  const ticket = { kind: "ticket", key: TicketId.from(17) } as const;
+  const ticket = TicketId.from(17);
   assert.deepEqual(insertMention(text, reference, ticket), {
     text: "Check @t-17 now",
     cursor: 12,
@@ -157,22 +171,23 @@ test("Ticket selections identify the exact Ticket even when the titles coincide"
     [],
   );
   assert.deepEqual(
-    tickets.items.map((item) => insertMention("看@plan", { start: 1, end: 6 }, item).text),
+    tickets.items.map(({ key }) => insertMention("看@plan", { start: 1, end: 6 }, key).text),
     ["看@t-2 ", "看@t-8 "],
   );
-  assert.notEqual(tickets.items[0]?.label, tickets.items[1]?.label);
+  assert.deepEqual(labels(tickets.items), ["t-2 · Plan", "t-8 · Plan"]);
 });
 
-test("mention groups rank exact/prefix/substring, skip closed tickets, and insert cleanly", () => {
-  const file = (name: string, dir: string) => ({
-    workspace: 0,
-    path: `${dir}/${name}`,
-    label: `${dir}/${name}`,
-    name,
-    dir,
-    size: 10,
-    mimeType: "text/plain",
-  });
+const file = (name: string, dir: string, root = "") => ({
+  workspace: 0,
+  path: `${dir}/${name}`,
+  label: `${root}${dir}/${name}`,
+  name,
+  dir,
+  size: 10,
+  mimeType: "text/plain",
+});
+
+test("mentions rank Tickets, keep the Engine's file matches, and offer closed Tickets last", () => {
   const groups = mentionGroups(
     "RoAd",
     [
@@ -181,27 +196,104 @@ test("mention groups rank exact/prefix/substring, skip closed tickets, and inser
       { id: TicketId.from(3), title: "Road trip", status: "stopped" },
       { id: TicketId.from(4), title: "Road", status: "draft" },
     ],
-    [file("draft.txt", "roadmap"), file("road", "docs"), file("other.txt", "docs")],
+    [file("draft.txt", "roadmap"), file("render-old-attempts.ts", "src")],
   );
   assert.deepEqual(
     groups.map(({ label }) => label),
-    ["Open Tickets", "Workspace Files"],
+    ["Open Tickets", "Workspace Files", "Closed Tickets"],
   );
-  assert.deepEqual(
-    groups[0].items.map(({ label }) => label),
-    ["t-4 · Road", "t-2 · Roadmap review"],
-  );
-  assert.deepEqual(insertMention("@REA", { start: 0, end: 4 }, { kind: "file" }), {
-    text: "",
-    cursor: 0,
+  assert.deepEqual(labels(groups[0].items), ["t-4 · Road", "t-2 · Roadmap review"]);
+  assert.deepEqual(labels(groups[1].items), ["roadmap/draft.txt", "src/render-old-attempts.ts"]);
+  assert.deepEqual(labels(groups[2].items), ["t-1 · Road", "t-3 · Road trip"]);
+  assert.deepEqual(insertMention("See @REA", { start: 4, end: 8 }, TicketId.from(2)), {
+    text: "See @t-2 ",
+    cursor: 9,
   });
-  assert.deepEqual(
-    insertMention("See @REA", { start: 4, end: 8 }, { kind: "ticket", key: TicketId.from(2) }),
-    {
-      text: "See @t-2 ",
-      cursor: 9,
-    },
-  );
+});
+
+function labels(items: ReturnType<typeof mentionGroups>[number]["items"]) {
+  return items.map((item) => (item.kind === "ticket" ? item.label : item.file.label));
+}
+
+test("a chosen file stays in the sentence as a path the Engine resolves", () => {
+  assert.equal(fileMention(file("backoff.ts", "src")), "src/backoff.ts");
+  assert.equal(fileMention(file("my notes.md", "docs")), '"docs/my notes.md"');
+  assert.equal(fileMention(file("index.ts", "@types")), '"@types/index.ts"');
+  assert.equal(fileMention({ label: "t-17", path: "t-17" }), '"t-17"');
+  assert.equal(fileMention(file('a"b.md', "docs")), undefined);
+  const shared = file("index.ts", "src", "api/");
+  assert.equal(fileMention(shared, ["C:\\work\\api", "C:\\work\\web"]), "api/src/index.ts");
+  assert.equal(fileMention(shared, ["/work/api", "/old/api/"]), undefined);
+  assert.deepEqual(insertMention("把@back的逻辑搬走", { start: 1, end: 6 }, "src/backoff.ts"), {
+    text: "把 @src/backoff.ts 的逻辑搬走",
+    cursor: 18,
+  });
+});
+
+test("Chinese punctuation opens the mention and command menus", () => {
+  assert.equal(referenceAt("看看＠计划", 5)?.query, "计划");
+  assert.equal(slashQuery("、comp", 5), "comp");
+  assert.equal(slashQuery("／", 1), "");
+  assert.equal(slashQuery("先看、再说", 5), undefined);
+});
+
+const picture = { name: "image.png", size: 10, type: "image/png" };
+
+test("pasting keeps the text a spreadsheet copied and takes files copied from a folder", () => {
+  assert.deepEqual(filesInPaste([picture], "Name\tTotal\nEevee\t3"), []);
+  assert.deepEqual(filesInPaste([picture], ""), [picture]);
+  const log = { name: "engine.log", size: 10, type: "text/plain" };
+  assert.deepEqual(filesInPaste([log, picture], "/tmp/engine.log\n/tmp/image.png\n"), [
+    log,
+    picture,
+  ]);
+});
+
+test("a batch of files adds what fits and names what does not", () => {
+  const video = { name: "demo.mp4", size: 9_000_000, type: "video/mp4" };
+  const photo = { name: "beach.jpg", size: 9_000_000, type: "image/jpeg" };
+  assert.deepEqual(sortAttachments([video, photo, picture], 1), {
+    accepted: [photo],
+    overLimit: [picture],
+    oversized: [video],
+  });
+});
+
+test("arrow keys walk through sent messages and back to an empty message", () => {
+  const user = (id: number, content: string) => ({
+    id,
+    kind: "pi.user",
+    model: [{ role: "user", content, timestamp: 0 }],
+  });
+  const entries = [user(1, "First"), user(2, "Second"), user(3, "Second")];
+  const sent = sentMessages(entries as unknown as ConversationViewPayload["entries"]);
+  assert.deepEqual(sent, ["First", "Second"]);
+  const second = recallMessage(sent, "", undefined, "older");
+  assert.equal(second?.text, "Second");
+  const first = recallMessage(sent, "Second", second, "older");
+  assert.equal(first?.text, "First");
+  assert.equal(recallMessage(sent, "First", first, "older"), first);
+  assert.equal(recallMessage(sent, "Second", second, "newer")?.text, "");
+  assert.equal(recallMessage(sent, "Edited", second, "older"), undefined);
+  assert.equal(recallMessage(sent, "", undefined, "newer"), undefined);
+});
+
+test("suggestions mark the characters that matched", () => {
+  assert.deepEqual([...matchedCharacters("backoff.ts", "OFF")], [4, 5, 6]);
+  assert.deepEqual([...matchedCharacters("render-old.ts", "rdo")], [0, 3, 7]);
+  assert.equal(matchedCharacters("backoff.ts", "xyz").size, 0);
+});
+
+test("editing a queued message remembers its timing and gives the paused draft back", () => {
+  const typing = { text: "Half typed", attachments: [] };
+  const queued = { text: "Queued", attachments: [photo] };
+  const editing = editQueuedDraft(typing, queued, "followUp");
+  assert.equal(editing.text, "Queued");
+  assert.deepEqual(editing.withdrawn, { mode: "followUp", content: queued });
+  const s = storage();
+  writeDraft(s, "key", editing);
+  assert.deepEqual(readDraft(s, "key"), editing);
+  assert.deepEqual(leaveDraft({ ...editing, text: "Changed" }), typing);
 });
 
 test("the Router issue shows before anything is typed and ahead of image compatibility", () => {
@@ -234,8 +326,8 @@ test("attachments, compaction and long text share the same send decision", () =>
     attachments: [photo],
   });
   assert.equal(
-    sendGate({ ...long, attachments: [paste, photo, photo, photo] }, {}).kind,
-    "blocked",
+    sendGate({ ...long, attachments: [paste, photo, photo, photo, photo] }, {}).kind,
+    "message",
   );
 });
 

@@ -7,7 +7,7 @@ import { useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { credentialSource } from "../provider-form.ts";
 import { Select } from "../select.tsx";
-import { showToast } from "../toast.tsx";
+import { showError, showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { SecretInput } from "./fields.tsx";
 import { loginText } from "./login-text.ts";
@@ -45,7 +45,7 @@ function LoginEvent({ event }: { event: LoginAuthEvent }) {
               onClick={() =>
                 void navigator.clipboard.writeText(event.userCode).then(
                   () => showToast("Code copied"),
-                  () => showToast("Copy failed"),
+                  () => showError("Copy failed"),
                 )
               }
             >

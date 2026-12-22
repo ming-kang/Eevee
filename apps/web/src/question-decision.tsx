@@ -1,15 +1,17 @@
 import { type ProjectId, plainText, type RouterQuestion } from "@eevee/protocol";
-import { ChevronLeft, ChevronRight, KanbanSquare } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, KanbanSquare, LoaderCircle } from "lucide-react";
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, useAction } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import {
   answersComplete,
+  chooseOption,
   clearQuestionDraft,
   type QuestionDraft,
   questionAnswers,
   readQuestionDraft,
+  replaceAt,
   restoreQuestionSelections,
   writeQuestionDraft,
 } from "./question-draft.ts";
@@ -18,12 +20,6 @@ import type { TranscriptTarget } from "./transcript-targets.ts";
 import { ErrorLine } from "./ui.tsx";
 
 const SUBJECT_CHARACTERS = 160;
-
-function replaceAt<T>(values: readonly T[], index: number, value: T) {
-  const next = [...values];
-  next[index] = value;
-  return next;
-}
 
 function openDraft(draft: QuestionDraft, target: TranscriptTarget) {
   return {
@@ -103,7 +99,25 @@ export function QuestionDecision({
   const questionIndex = questions.length ? Math.min(draft.questionIndex, questions.length - 1) : 0;
   const question = questions[questionIndex];
   const choices = question?.options ?? [];
-  const answers = questionAnswers(questions, draft.selections, draft.notes);
+  const answers = questionAnswers(questions, draft);
+  const last = questionIndex >= questions.length - 1;
+  const listed = draft.selections[questionIndex] ?? [];
+  const ownChosen = draft.ownChosen[questionIndex] ?? false;
+  const own = draft.own[questionIndex] ?? "";
+  const body = useRef<HTMLDivElement>(null);
+  const focusNext = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the next question's controls appear with its index.
+  useLayoutEffect(() => {
+    if (!focusNext.current) return;
+    focusNext.current = false;
+    const controls = body.current?.querySelectorAll<HTMLElement>(
+      ".question-options input, .question-free-text",
+    );
+    const chosen = Array.from(controls ?? []).find(
+      (control) => control instanceof HTMLInputElement && control.checked,
+    );
+    (chosen ?? controls?.[0])?.focus();
+  }, [questionIndex]);
 
   async function run(request: () => Promise<unknown>) {
     if (item.partial || requestActive.current || completed.current) return;
@@ -120,19 +134,41 @@ export function QuestionDecision({
     }
   }
 
-  function choose(value: string) {
-    setDraft((current) => {
-      const before = current.selections[questionIndex] ?? [];
-      const selected = before.includes(value)
-        ? before.filter((choice) => choice !== value)
-        : question?.multiSelect
-          ? [...before, value]
-          : [value];
-      return {
-        ...current,
-        selections: replaceAt(current.selections, questionIndex, selected),
-      };
-    });
+  const choose = (choice: Parameters<typeof chooseOption>[2]) =>
+    setDraft((current) => chooseOption(current, questionIndex, choice, question?.multiSelect));
+
+  const writeOwn = (text: string) =>
+    setDraft((current) => ({
+      ...(choices.length && !ownChosen && text
+        ? chooseOption(current, questionIndex, "own", question?.multiSelect)
+        : current),
+      own: replaceAt(current.own, questionIndex, text, ""),
+    }));
+
+  function advance() {
+    if (unavailable) return;
+    if (last) {
+      if (answersComplete(answers))
+        void run(() => api.answerQuestion(projectId, item.id, { answers }));
+      return;
+    }
+    if (!answers[questionIndex]?.trim()) return;
+    focusNext.current = true;
+    setDraft((current) => ({ ...current, questionIndex: questionIndex + 1 }));
+  }
+
+  function advanceOnEnter(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.keyCode === 229) return;
+    const target = event.target;
+    const modified = event.metaKey || event.ctrlKey;
+    if (
+      !(target instanceof HTMLInputElement) &&
+      !(target instanceof HTMLTextAreaElement && modified)
+    )
+      return;
+    event.preventDefault();
+    advance();
   }
 
   const later = (
@@ -194,7 +230,8 @@ export function QuestionDecision({
         </div>
       ) : (
         question && (
-          <div className="question-body">
+          // biome-ignore lint/a11y/noStaticElementInteractions: Enter moves on from any field inside.
+          <div className="question-body" ref={body} onKeyDown={advanceOnEnter}>
             <div className="question-prompt" data-question-index={questionIndex}>
               <Markdown source={question.question} />
             </div>
@@ -209,8 +246,7 @@ export function QuestionDecision({
                 >
                   {choices.map((choice, optionIndex) => {
                     const optionId = `${id}-${questionIndex}-${optionIndex}`;
-                    const selected =
-                      draft.selections[questionIndex]?.includes(choice.label) ?? false;
+                    const selected = listed.includes(choice.label);
                     return (
                       <div className="question-option" key={choice.label}>
                         <label className="question-choice" htmlFor={optionId}>
@@ -220,9 +256,9 @@ export function QuestionDecision({
                             type={question.multiSelect ? "checkbox" : "radio"}
                             checked={selected}
                             onClick={() => {
-                              if (!question.multiSelect && selected) choose(choice.label);
+                              if (!question.multiSelect && selected) choose(choice);
                             }}
-                            onChange={() => choose(choice.label)}
+                            onChange={() => choose(choice)}
                           />
                           <span className="question-choice-text">
                             <span className="question-option-label">
@@ -245,21 +281,42 @@ export function QuestionDecision({
                       </div>
                     );
                   })}
+                  <div className="question-choice question-own">
+                    <input
+                      name={`${id}-question-${questionIndex}`}
+                      type={question.multiSelect ? "checkbox" : "radio"}
+                      aria-label={t("Other…")}
+                      checked={ownChosen}
+                      onClick={() => {
+                        if (!question.multiSelect && ownChosen) choose("own");
+                      }}
+                      onChange={() => choose("own")}
+                    />
+                    <input
+                      type="text"
+                      aria-label={t("Your own answer")}
+                      placeholder={t("Other…")}
+                      value={own}
+                      onChange={(event) => writeOwn(event.target.value)}
+                    />
+                  </div>
                 </fieldset>
-                <input
-                  className="question-note"
-                  type="text"
-                  aria-label={t("Custom answer or note…")}
-                  placeholder={t("Custom answer or note…")}
-                  value={draft.notes[questionIndex] ?? ""}
-                  disabled={unavailable}
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      notes: replaceAt(current.notes, questionIndex, event.target.value),
-                    }))
-                  }
-                />
+                {listed.length > 0 && (
+                  <input
+                    className="question-note"
+                    type="text"
+                    aria-label={t("Add a note (optional)")}
+                    placeholder={t("Add a note (optional)")}
+                    value={draft.notes[questionIndex] ?? ""}
+                    disabled={unavailable}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        notes: replaceAt(current.notes, questionIndex, event.target.value, ""),
+                      }))
+                    }
+                  />
+                )}
               </>
             ) : (
               <textarea
@@ -267,14 +324,9 @@ export function QuestionDecision({
                 aria-label={t("Answer {count}", { count: questionIndex + 1 })}
                 placeholder={t("Answer")}
                 rows={3}
-                value={draft.notes[questionIndex] ?? ""}
+                value={own}
                 disabled={unavailable}
-                onChange={(event) =>
-                  setDraft((current) => ({
-                    ...current,
-                    notes: replaceAt(current.notes, questionIndex, event.target.value),
-                  }))
-                }
+                onChange={(event) => writeOwn(event.target.value)}
               />
             )}
             <div className="question-footer">
@@ -295,17 +347,12 @@ export function QuestionDecision({
                     <ChevronLeft aria-hidden="true" /> {t("Previous question")}
                   </button>
                 )}
-                {questionIndex < questions.length - 1 ? (
+                {!last ? (
                   <button
                     type="button"
                     className="button"
                     disabled={unavailable || !answers[questionIndex]?.trim()}
-                    onClick={() =>
-                      setDraft((current) => ({
-                        ...current,
-                        questionIndex: Math.min(questions.length - 1, questionIndex + 1),
-                      }))
-                    }
+                    onClick={advance}
                   >
                     {t("Next question")} <ChevronRight aria-hidden="true" />
                   </button>
@@ -314,11 +361,11 @@ export function QuestionDecision({
                     type="button"
                     className="primary"
                     disabled={unavailable || !answersComplete(answers)}
-                    onClick={() =>
-                      void run(() => api.answerQuestion(projectId, item.id, { answers }))
-                    }
+                    aria-busy={action.busy}
+                    onClick={advance}
                   >
-                    {t("Submit answers")}
+                    {action.busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                    {t(action.busy ? "Submitting…" : "Submit answers")}
                   </button>
                 )}
               </div>

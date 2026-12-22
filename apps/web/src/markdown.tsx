@@ -46,7 +46,7 @@ import {
   useRichMarkdown,
   WorkspaceImageGroup,
 } from "./rich-markdown.tsx";
-import { showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.tsx";
 
 export { type RichMarkdownEnv, RichMarkdownProvider } from "./rich-markdown.tsx";
 
@@ -98,7 +98,7 @@ async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate)
     showToast("Code copied");
   } catch {
     button.textContent = t("Copy failed");
-    showToast("Copy failed");
+    showError("Copy failed");
   }
   button.setAttribute("aria-label", button.textContent);
   window.setTimeout(() => {
@@ -262,7 +262,7 @@ function revealHeading(document: Element, href: string) {
       )
     ];
   if (!heading) {
-    showToast("Can’t find {message}", `#${anchorName(href)}`);
+    showError("Can’t find {message}", `#${anchorName(href)}`);
     return;
   }
   heading.tabIndex = -1;

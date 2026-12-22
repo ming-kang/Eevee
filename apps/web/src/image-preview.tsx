@@ -26,8 +26,8 @@ export function ImagePreview({
 }: {
   url: string;
   name: string;
-  onLoad: () => void;
-  onError: () => void;
+  onLoad?: () => void;
+  onError?: () => void;
 }) {
   const { t } = useI18n();
   const [view, setView] = useState(fit);

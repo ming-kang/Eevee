@@ -2,6 +2,7 @@ import type { ProjectId, ProjectSummary } from "@eevee/protocol";
 import { Check, ChevronsUpDown, Plus, Settings2 } from "lucide-react";
 import { type KeyboardEvent, useLayoutEffect, useMemo } from "react";
 import { projectAddress } from "./address.ts";
+import { hasSavedDraft, routerDraftKey } from "./drafts.ts";
 import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
@@ -100,6 +101,9 @@ export function ProjectSwitcher({
                 >
                   <ProjectAvatar icon={getProjectIcon(id)} />
                   <span className="truncate">{title}</span>
+                  {id !== project.id && hasSavedDraft(routerDraftKey(id)) && (
+                    <small className="project-draft">{t("Draft")}</small>
+                  )}
                   <ProjectBadges summary={activity[id]} />
                   {id === project.id && <Check aria-hidden="true" />}
                 </PlaceLink>

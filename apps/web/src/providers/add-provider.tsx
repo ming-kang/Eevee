@@ -138,11 +138,7 @@ function Builtin({
       {provider && (
         <>
           <div className="flex flex-wrap gap-2">
-            <span className="status">
-              {provider.modelCount === 1
-                ? t("1 model")
-                : t("{count} models", { count: provider.modelCount })}
-            </span>
+            <span className="status">{t("{count} models", { count: provider.modelCount })}</span>
             {provider.apis.map((apiType) => (
               <span className="status" key={apiType}>
                 {apiType}
@@ -372,8 +368,7 @@ function Custom({
         </button>
         <button type="submit" className="primary" disabled={form.busy}>
           {t("Add provider")}
-          {selected.length > 0 &&
-            ` + ${selected.length === 1 ? t("1 model") : t("{count} models", { count: selected.length })}`}
+          {selected.length > 0 && ` + ${t("{count} models", { count: selected.length })}`}
         </button>
       </div>
     </form>

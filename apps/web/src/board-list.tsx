@@ -37,6 +37,7 @@ import {
 } from "./board-order.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import { problemText } from "./error-messages.ts";
+import { TICKET_DRAG } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
 import { useReadingMemory, useViewState } from "./navigation.ts";
@@ -233,8 +234,9 @@ export function BoardList({
             title={t("Drag to reorder ticket")}
             onDragStart={(event) => {
               setDragId(ticket.id);
-              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.effectAllowed = "copyMove";
               event.dataTransfer.setData("text/plain", ticket.id);
+              event.dataTransfer.setData(TICKET_DRAG, ticket.id);
             }}
             onDragEnd={endDrag}
             onKeyDown={(event) => {
@@ -293,13 +295,7 @@ export function BoardList({
                   {todos.completed}/{todos.total}
                 </span>
               )}
-              {moreWorkers > 0 && (
-                <span>
-                  {moreWorkers === 1
-                    ? t("1 more Worker")
-                    : t("{count} more Workers", { count: moreWorkers })}
-                </span>
-              )}
+              {moreWorkers > 0 && <span>{t("{count} more Workers", { count: moreWorkers })}</span>}
               {actions.length > 0 && (
                 <span className="board-list-item-actions">
                   {actions.map((item) => {

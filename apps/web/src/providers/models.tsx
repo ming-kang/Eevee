@@ -96,11 +96,9 @@ function ProbeModels({
               })
             }
           >
-            {selected.length === 1
-              ? t("Import 1 model")
-              : selected.length > 0
-                ? t("Import {count} models", { count: selected.length })
-                : t("Import models")}
+            {selected.length > 0
+              ? t("Import {count} models", { count: selected.length })
+              : t("Import models")}
           </button>
         </div>
       </div>

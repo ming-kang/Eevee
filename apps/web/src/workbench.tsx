@@ -99,7 +99,7 @@ import { Sash } from "./sash.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
 import { readStorage, writeStorage } from "./storage.ts";
-import { showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.tsx";
 import { rowOnScreen } from "./transcript-position.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 import { MobileNav } from "./workbench-mobile-nav.tsx";
@@ -408,7 +408,7 @@ export function Workbench({
   const continueWork = useCallback(
     (item: Annotation) => {
       if (add(item)) visitDraft();
-      else showToast("Draft busy. Try again in a moment.");
+      else showError("Draft busy. Try again in a moment.");
     },
     [add, visitDraft],
   );
@@ -495,8 +495,8 @@ export function Workbench({
       void ensureTicket(next.id).then((found) => {
         if (!current()) return;
         if (!found) {
-          if (isTicketGone(next.id)) showToast("Ticket {message} no longer exists", next.id);
-          else showToast("Quoted source is unavailable", next.id);
+          if (isTicketGone(next.id)) showError("Ticket {message} no longer exists", next.id);
+          else showError("Quoted source is unavailable", next.id);
           return;
         }
         applyBoardSelection(next, expand, push);
@@ -540,7 +540,7 @@ export function Workbench({
     (ref: BoardRef) => {
       const current = pending();
       const unavailable = () => {
-        if (current()) showToast("Quoted source is unavailable", formatEeveeRef(ref));
+        if (current()) showError("Quoted source is unavailable", formatEeveeRef(ref));
       };
       if (ref.projectId && !projects.some((p) => p.id === ref.projectId)) return unavailable();
       void resolveBoardRef(ref, project.id, api.getWorkerTicket)
@@ -568,7 +568,7 @@ export function Workbench({
     void ensureTicket(id).then((found) => {
       if (!active || found || !isTicketGone(id)) return;
       if (seenTicket.current === id) showToast("Ticket deleted");
-      else showToast("Ticket {message} no longer exists", id);
+      else showError("Ticket {message} no longer exists", id);
       forgetTicket(id);
     });
     return () => {
@@ -586,7 +586,7 @@ export function Workbench({
       },
       () => {
         if (!active) return;
-        showToast("Worker {message} no longer exists", worker.workerId);
+        showError("Worker {message} no longer exists", worker.workerId);
         update({ worker: undefined });
       },
     );
@@ -722,7 +722,7 @@ export function Workbench({
       },
       () => {
         if (!current()) return;
-        showToast("Can’t find {message}", file.path);
+        showError("Can’t find {message}", file.path);
         leave(withoutFile());
       },
     );
@@ -784,8 +784,8 @@ export function Workbench({
         if (!current()) return;
         switch (target.kind) {
           case "unavailable":
-            if (anchor.kind === "file") showToast("Can’t find {message}", anchor.path);
-            else showToast("Quoted source is unavailable", quoteAnchorText(anchor));
+            if (anchor.kind === "file") showError("Can’t find {message}", anchor.path);
+            else showError("Quoted source is unavailable", quoteAnchorText(anchor));
             return;
           case "router":
             openMessageRef(target.focus);
@@ -799,7 +799,7 @@ export function Workbench({
             return;
           case "file":
             if (!openDocument(target.file)) {
-              showToast("Quoted source is unavailable", quoteAnchorText(anchor));
+              showError("Quoted source is unavailable", quoteAnchorText(anchor));
               return;
             }
             enter({

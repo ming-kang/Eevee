@@ -27,7 +27,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Router messages render workspace files, line ranges, Git diffs, workspace images, Tickets, deliveries, reports and preview links as native cards and inline chips. Historical file and image links stay tied to the workspace they resolved to at reply time across workspace reordering or removal.
 - Select a passage in a document, diff, Ticket, report or the conversation, then choose **Ask Router** to send a question right away or **Add to draft** to collect several and send them together. Passages in your draft stay underlined in the document.
 - Talk to the Router beside the document you are reading. The reply streams into a card next to the passage, where you can ask follow-ups or jump to the same exchange in the Router. The passage stays highlighted for next time, and the bar at the bottom, or `Mod+I`, asks about the whole file. PDFs and web pages take questions about the whole file only. **Breaking:** `GET /projects/:projectId/router/threads` lists the exchanges about a file.
-- Answer questions where the Router asked them. Choose an option, write your own answer or come back later. Pending questions link back to the same place, with your choices and current step saved. Withdrawn questions are not recorded as decisions.
+- Answer questions where the Router asked them. Choose an option and add a note, write your own answer under **Other…**, or come back later. Enter moves to the next question. Pending questions link back to the same place, with your choices and current step saved. Withdrawn questions are not recorded as decisions.
 - The Board opens by default and puts what needs you first: pending questions, then failed and blocked Tickets, followed by work in progress, not started, recently finished and earlier. Manual order applies within a group, and new Tickets no longer sink to the bottom. Search it, open a Ticket’s related conversations, see which Workers are queued, executing or waiting for the Router, inspect individual runs, and stop a Worker, an entire Ticket or a background service.
 - Each Worker takes one assignment. Several Workers can contribute to the same Ticket. The Router reviews each report separately and accepts the whole Ticket against approved evidence. Reopening requires new evidence before the next acceptance.
 - Open a file, finding or link from a delivery and follow its evidence to the original report and execution record. Old links still open the same acceptance after a Ticket is reopened. Delivered files must exist when the Router accepts the Ticket and stay tied to the workspace that held them. Workspace files show their current contents, not a snapshot.
@@ -79,6 +79,12 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Font size is now **Reading size**, with a sample beside it. It covers everything you read: the conversation, questions, Tickets, reports, conversations beside a document, documents and code. Your current setting carries over. The rest of the interface follows the browser’s zoom and default font size.
 - Unsaved document edits survive switching projects, and Eevee asks before discarding them.
 - Forms show each error beside its field. If no model is ready, the composer says so before you type.
+- Queued messages say when they will be delivered and how many files they carry. Expand one to read it all, send it now, or edit it without losing its place in the queue. Removing a message or draft can be undone.
+- A file you mention with `@` stays in the sentence as its path. `@` finds files by any part of the name and also finds closed Tickets once you type. Full-width `＠`, `／` and `、` open the menus too, and both menus work with screen readers.
+- Drop files anywhere on the Router, or drag a Ticket there to mention it. When some files don’t fit, Eevee attaches the rest and names the ones it left out. Photos over 4 MiB are made smaller instead of refused.
+- Pasted long text can be edited or put back in the message, and no longer counts toward the four files. Attached images zoom, and the arrow keys move between them.
+- The composer shows the Router’s model and thinking level and lets you change them. While the Router is working, the send button says the message will steer the current work.
+- Press ↑ in an empty composer to bring back a message you sent.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed
@@ -92,6 +98,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Adding an MCP server under an existing name no longer overwrites the existing server.
 - Typing right after opening the command palette no longer loses the first letters.
 - Scroll bars appear again when you point at an area that scrolls.
+- Pasting from Word or Excel keeps the text instead of attaching a picture of it, and pasting a file such as a PDF or a log attaches it.
+- Sending a message while you are reading further up scrolls to it.
+- Errors stay on screen longer than other notices, and notices wait while you point at them.
 - Manual compaction reports whether it ran or why it was skipped, both from the command palette and from `/compact`.
 - Usage reports now accept models that report image output tokens.
 - A Worker sign-in issue no longer blocks Router messages. The Engine rejects images before queuing them for a text-only Router model.

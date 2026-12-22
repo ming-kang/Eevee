@@ -1,18 +1,21 @@
-import { Download, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
+import { ImagePreview } from "./image-preview.tsx";
 import { isConversationBlobUrl } from "./preview.ts";
 
 export type AttachmentPreviewContent =
   | { name: string; src: string; text?: never }
   | { name: string; text: string; src?: never };
 
+type ImageContent = AttachmentPreviewContent & { src: string };
+
 export function imagePreview(
   mimeType: string,
   source: string | { readonly blobUrl: string },
   name: string,
-): (AttachmentPreviewContent & { src: string }) | undefined {
+): ImageContent | undefined {
   if (!/^image\/[a-z0-9.+-]+$/i.test(mimeType)) return undefined;
   if (typeof source !== "string" && !isConversationBlobUrl(source.blobUrl)) return undefined;
   const src = typeof source === "string" ? `data:${mimeType};base64,${source}` : source.blobUrl;
@@ -21,14 +24,21 @@ export function imagePreview(
 
 export function AttachmentPreview({
   content,
+  images = [],
+  edit,
   close,
 }: {
   content: AttachmentPreviewContent;
+  images?: readonly AttachmentPreviewContent[];
+  edit?: { change: (text: string) => void; inline: () => void };
   close: () => void;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
-  const [tiny, setTiny] = useState(false);
+  const [at, setAt] = useState(() => images.findIndex(({ src }) => src === content.src));
+  const shown = (content.src !== undefined && images[at]) || content;
+  const many = content.src !== undefined && images.length > 1 && at >= 0;
+  const turn = (step: number) => setAt((at + step + images.length) % images.length);
   useOverlay(true, () => ref.current?.close());
   useLayoutEffect(() => {
     ref.current?.showModal();
@@ -37,21 +47,66 @@ export function AttachmentPreview({
     <dialog
       ref={ref}
       className="attachment-preview"
-      aria-label={t(content.src ? "Image lightbox" : "Pasted text preview")}
+      aria-label={t(
+        shown.src ? "Image lightbox" : edit ? "Edit pasted text" : "Pasted text preview",
+      )}
       onClose={close}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) event.currentTarget.close();
       }}
+      onKeyDown={(event) => {
+        if (!many || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+        event.preventDefault();
+        turn(event.key === "ArrowLeft" ? -1 : 1);
+      }}
     >
       <div className="attachment-preview-panel">
         <header>
-          <span className="truncate">{content.name}</span>
-          {content.src && (
+          <span className="truncate">{shown.name}</span>
+          {many && (
+            <>
+              <button
+                type="button"
+                className="icon"
+                aria-label={t("Previous image")}
+                title={t("Previous image")}
+                onClick={() => turn(-1)}
+              >
+                <ChevronLeft />
+              </button>
+              <span className="text-xs text-muted tabular-nums">
+                {at + 1} / {images.length}
+              </span>
+              <button
+                type="button"
+                className="icon"
+                aria-label={t("Next image")}
+                title={t("Next image")}
+                onClick={() => turn(1)}
+              >
+                <ChevronRight />
+              </button>
+            </>
+          )}
+          {edit && (
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                edit.inline();
+                ref.current?.close();
+              }}
+            >
+              {t("Put back in the message")}
+            </button>
+          )}
+          {shown.src && (
             <a
               className="icon"
-              href={content.src}
-              download={content.name}
+              href={shown.src}
+              download={shown.name}
               aria-label={t("Download image")}
+              title={t("Download image")}
             >
               <Download />
             </a>
@@ -60,24 +115,23 @@ export function AttachmentPreview({
             type="button"
             className="icon"
             aria-label={t("Close preview")}
+            title={t("Close preview")}
             onClick={() => ref.current?.close()}
           >
             <X />
           </button>
         </header>
-        {content.src ? (
-          <div className="attachment-preview-image">
-            <img
-              src={content.src}
-              alt={content.name}
-              data-tiny={tiny || undefined}
-              onLoad={({ currentTarget }) =>
-                setTiny(Math.max(currentTarget.naturalWidth, currentTarget.naturalHeight) <= 32)
-              }
-            />
-          </div>
+        {shown.src ? (
+          <ImagePreview key={shown.src} url={shown.src} name={shown.name} />
+        ) : edit ? (
+          <textarea
+            className="scroll"
+            aria-label={t("Edit pasted text")}
+            value={shown.text}
+            onChange={(event) => edit.change(event.target.value)}
+          />
         ) : (
-          <pre className="scroll">{content.text}</pre>
+          <pre className="scroll">{shown.text}</pre>
         )}
       </div>
     </dialog>

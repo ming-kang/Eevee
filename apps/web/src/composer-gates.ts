@@ -1,10 +1,6 @@
-import {
-  type CompactConversationRequest,
-  MAX_MESSAGE_ATTACHMENTS,
-  type ModelInfo,
-} from "@eevee/protocol";
+import type { CompactConversationRequest, ModelInfo } from "@eevee/protocol";
 import { compactInvocation } from "./composer-slash.ts";
-import { type Draft, hasDraft, LONG_MESSAGE_CHARS } from "./drafts.ts";
+import { type Draft, hasDraft } from "./drafts.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
@@ -64,12 +60,6 @@ export function sendGate(
     attachments.some((item) => item.kind !== "paste" && item.mimeType?.startsWith("image/"))
   ) {
     return { kind: "blocked", summary: "This model cannot read images.", section: "models" };
-  }
-  if (text.length >= LONG_MESSAGE_CHARS && attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
-    return {
-      kind: "blocked",
-      summary: "Message is too long. Remove an attachment to attach it as a file.",
-    };
   }
   return { kind: "message" };
 }

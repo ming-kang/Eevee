@@ -9,7 +9,7 @@ import { useI18n } from "./i18n.tsx";
 import { type Annotation, annotationBlock, type Quote, type QuoteAnchor } from "./quote.ts";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
 import { AskField } from "./thread-card.tsx";
-import { showToast } from "./toast.tsx";
+import { showError } from "./toast.tsx";
 import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, type useDraft } from "./use-draft.ts";
 
@@ -149,7 +149,7 @@ export function useAnnotations(projectId: ProjectId, visit: () => void) {
       const item: Annotation = { excerpt, ...(source ? { source } : {}) };
       const drafted = intent === "draft" ? add(item) : undefined;
       if (intent === "draft" && drafted === undefined) {
-        showToast("Draft busy. Try again in a moment.");
+        showError("Draft busy. Try again in a moment.");
         return;
       }
       const rect = document.activeElement?.getBoundingClientRect();

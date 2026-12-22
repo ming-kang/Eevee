@@ -24,6 +24,7 @@ import {
   type Ref,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -54,7 +55,7 @@ import {
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
 import { TaskNotice } from "./task-notice.tsx";
-import { showToast } from "./toast.tsx";
+import { showError } from "./toast.tsx";
 import {
   formatMessageTime,
   isGroupedMessage,
@@ -516,6 +517,7 @@ export const Transcript = memo(function Transcript({
   hidden = false,
   mode = "log",
   findRef,
+  latestRef,
   questions,
   ensureQuestion,
   questionStatus,
@@ -537,6 +539,7 @@ export const Transcript = memo(function Transcript({
   hidden?: boolean;
   mode?: "chat" | "log";
   findRef?: Ref<() => void>;
+  latestRef?: Ref<() => void>;
   questions?: readonly RouterQuestion[];
   ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
   questionStatus?: ReadonlyMap<QuestionId, QuestionLoadState>;
@@ -643,7 +646,7 @@ export const Transcript = memo(function Transcript({
     }
     if (!found && selected && !questionStatus?.get(selected)?.error) return;
     if (!found) {
-      if (target.offset === undefined) showToast("Quoted source is unavailable");
+      if (target.offset === undefined) showError("Quoted source is unavailable");
       else if (storageKey) savePosition(storageKey);
     }
     handled.current = target;
@@ -675,6 +678,7 @@ export const Transcript = memo(function Transcript({
     jumpTo,
     jump,
   } = viewport;
+  useImperativeHandle(latestRef, () => jumpToLatest);
   const reader = useReadingMemory<HTMLDivElement>(
     chat ? "router" : `worker:${conversationId}`,
     chat ? "transcript" : "none",

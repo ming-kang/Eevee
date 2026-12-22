@@ -40,6 +40,22 @@ test("persists and restores the chosen language", () => {
   assert.equal(readLocale(storage, "zh"), "en");
 });
 
+test("English messages agree with a count of one", () => {
+  const plural = /(?<!Variable )\b1 (?:(?:more|new|pending|queued|tool) )?(?!ms\b)\w+s\b/;
+  const wrong = (Object.keys(zhCN) as LocaleKey[]).filter(
+    (key) =>
+      key.includes("{count}") &&
+      plural.test(translate("en", key, { count: 1 })) &&
+      !Object.keys(zhCN).some((other) => /\b1\b/.test(other) && sameNoun(other, key)),
+  );
+  assert.deepEqual(wrong, []);
+  assert.equal(translate("en", "{count} annotations", { count: 2 }), "2 annotations");
+});
+
+function sameNoun(single: string, many: string) {
+  return `${single.replace("1", "{count}")}s` === many;
+}
+
 test("translations preserve placeholders and leave missing params intact", () => {
   for (const key of Object.keys(zhCN) as LocaleKey[]) {
     assert.deepEqual(

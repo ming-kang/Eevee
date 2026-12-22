@@ -5,8 +5,12 @@ export type QuestionDraft = {
   collapsed: boolean;
   questionIndex: number;
   selections: string[][];
+  own: string[];
+  ownChosen: boolean[];
   notes: string[];
 };
+
+type Answering = Pick<QuestionDraft, "selections" | "own" | "ownChosen" | "notes">;
 
 export function restoreQuestionSelections(
   questions: readonly QuestionItem[],
@@ -18,17 +22,46 @@ export function restoreQuestionSelections(
   });
 }
 
-export function questionAnswers(
-  questions: readonly QuestionItem[],
-  selections: readonly (readonly string[])[],
-  notes: readonly string[],
-) {
-  const restored = restoreQuestionSelections(questions, selections);
-  return questions.map((_, index) =>
-    [...(restored[index] ?? []), notes[index]?.trim()]
-      .filter((answer): answer is string => Boolean(answer))
-      .join(", "),
-  );
+export function questionAnswers(questions: readonly QuestionItem[], draft: Answering) {
+  const restored = restoreQuestionSelections(questions, draft.selections);
+  return questions.map(({ options }, index) => {
+    const own = draft.own[index]?.trim() ?? "";
+    if (!options?.length) return own;
+    const listed = restored[index] ?? [];
+    const answer = [...listed, draft.ownChosen[index] ? own : ""].filter(Boolean).join(", ");
+    const note = listed.length ? (draft.notes[index]?.trim() ?? "") : "";
+    return [answer, note].filter(Boolean).join(" — ");
+  });
+}
+
+export function chooseOption(
+  draft: QuestionDraft,
+  index: number,
+  choice: { readonly label: string } | "own",
+  multiSelect = false,
+): QuestionDraft {
+  const listed = draft.selections[index] ?? [];
+  const own = draft.ownChosen[index] ?? false;
+  if (choice === "own") {
+    return {
+      ...draft,
+      ownChosen: replaceAt(draft.ownChosen, index, !own, false),
+      selections: replaceAt(draft.selections, index, multiSelect ? listed : [], []),
+    };
+  }
+  const selected = listed.includes(choice.label)
+    ? listed.filter((label) => label !== choice.label)
+    : [...(multiSelect ? listed : []), choice.label];
+  return {
+    ...draft,
+    ownChosen: replaceAt(draft.ownChosen, index, multiSelect && own, false),
+    selections: replaceAt(draft.selections, index, selected, []),
+  };
+}
+
+export function replaceAt<T>(values: readonly T[], index: number, value: T, blank: T): T[] {
+  const length = Math.max(values.length, index + 1);
+  return Array.from({ length }, (_, at) => (at === index ? value : (values[at] ?? blank)));
 }
 
 export function answersComplete(answers: readonly string[]) {
@@ -36,7 +69,7 @@ export function answersComplete(answers: readonly string[]) {
 }
 
 export function emptyQuestionDraft(): QuestionDraft {
-  return { collapsed: false, questionIndex: 0, selections: [], notes: [] };
+  return { collapsed: false, questionIndex: 0, selections: [], own: [], ownChosen: [], notes: [] };
 }
 
 function strings(value: unknown) {
@@ -48,6 +81,14 @@ function strings(value: unknown) {
 function restoreDraft(value: unknown): QuestionDraft {
   if (value === null || typeof value !== "object") return emptyQuestionDraft();
   const source = value as Record<string, unknown>;
+  const texts = (field: unknown) =>
+    Array.isArray(field) ? field.map((text) => (typeof text === "string" ? text : "")) : [];
+  const selections = Array.isArray(source.selections)
+    ? source.selections.map((selection) => strings(selection))
+    : [];
+  const notes = texts(source.notes);
+  const beforeOwn = !("own" in source);
+  const wasOwn = (index: number) => beforeOwn && !selections[index]?.length;
   return {
     collapsed: source.collapsed === true,
     questionIndex:
@@ -56,12 +97,14 @@ function restoreDraft(value: unknown): QuestionDraft {
       source.questionIndex >= 0
         ? source.questionIndex
         : 0,
-    selections: Array.isArray(source.selections)
-      ? source.selections.map((selection) => strings(selection))
-      : [],
-    notes: Array.isArray(source.notes)
-      ? source.notes.map((note) => (typeof note === "string" ? note : ""))
-      : [],
+    selections,
+    own: beforeOwn ? notes.map((note, index) => (wasOwn(index) ? note : "")) : texts(source.own),
+    ownChosen: beforeOwn
+      ? notes.map((note, index) => wasOwn(index) && !!note)
+      : Array.isArray(source.ownChosen)
+        ? source.ownChosen.map((chosen) => chosen === true)
+        : [],
+    notes: notes.map((note, index) => (wasOwn(index) ? "" : note)),
   };
 }
 
