@@ -12,6 +12,7 @@ import {
 } from "react";
 import { addressOf } from "./address.ts";
 import { AttachmentPreview } from "./attachment-preview.tsx";
+import { drawingsVersion, hasDiagram, requestDrawing, subscribeDrawings } from "./diagrams.ts";
 import {
   directWorkspaceImage,
   extractRichBlocks,
@@ -48,6 +49,7 @@ import {
   useRichMarkdown,
   WorkspaceImageGroup,
 } from "./rich-markdown.tsx";
+import { useTheme } from "./theme.ts";
 import { showError } from "./toast.tsx";
 
 export { type RichMarkdownEnv, RichMarkdownProvider } from "./rich-markdown.tsx";
@@ -79,6 +81,7 @@ type ChunkProps = {
   links?: MarkdownLinks;
   activeMath: boolean;
   activeCode: boolean;
+  drawings: number;
 };
 
 const LiveChunk = memo(function LiveChunk({
@@ -88,6 +91,7 @@ const LiveChunk = memo(function LiveChunk({
   links,
   activeMath,
   activeCode,
+  drawings,
 }: ChunkProps) {
   const chunk = useRef<HTMLDivElement>(null);
   const shown = useRef<DocumentFragment>(undefined);
@@ -95,6 +99,7 @@ const LiveChunk = memo(function LiveChunk({
   useLayoutEffect(() => {
     void activeMath;
     void activeCode;
+    void drawings;
     const next = renderMarkdownIncremental(source, locale, state.current, resolveImage, links);
     state.current = next.state;
     const template = document.createElement("template");
@@ -106,7 +111,7 @@ const LiveChunk = memo(function LiveChunk({
         template.content,
       );
     shown.current = template.content;
-  }, [source, locale, resolveImage, links, activeMath, activeCode]);
+  }, [source, locale, resolveImage, links, activeMath, activeCode, drawings]);
   return <div className="markdown-chunk" ref={chunk} />;
 });
 
@@ -117,12 +122,14 @@ const MarkdownChunk = memo(function MarkdownChunk({
   links,
   activeMath,
   activeCode,
+  drawings,
 }: ChunkProps) {
   const html = useMemo(() => {
     void activeMath;
     void activeCode;
+    void drawings;
     return { __html: renderMarkdown(source, locale, resolveImage, undefined, links) };
-  }, [source, locale, resolveImage, links, activeMath, activeCode]);
+  }, [source, locale, resolveImage, links, activeMath, activeCode, drawings]);
   // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
   return <div className="markdown-chunk" dangerouslySetInnerHTML={html} />;
 });
@@ -291,6 +298,10 @@ export const Markdown = memo(function Markdown({
   const needsCode = hasFencedCode(source);
   const katexReady = useSyncExternalStore(subscribeKatex, isKatexReady);
   const hlReady = useSyncExternalStore(subscribeHighlighter, isHighlighterReady);
+  const needsDiagram = hasDiagram(source);
+  const version = useSyncExternalStore(subscribeDrawings, drawingsVersion);
+  const drawings = needsDiagram ? version : 0;
+  const { preset, scheme } = useTheme();
   const [preview, setPreview] = useState<{ src: string; name: string }>();
   const [wasStreaming, setWasStreaming] = useState(streaming);
   if (streaming && !wasStreaming) setWasStreaming(true);
@@ -338,6 +349,7 @@ export const Markdown = memo(function Markdown({
     if (chunked) return undefined;
     void activeMath;
     void activeCode;
+    void drawings;
     return {
       __html: renderMarkdown(source, locale, effectiveImageResolver, documentView, links),
     };
@@ -349,6 +361,7 @@ export const Markdown = memo(function Markdown({
     links,
     activeMath,
     activeCode,
+    drawings,
     documentView,
   ]);
 
@@ -363,6 +376,13 @@ export const Markdown = memo(function Markdown({
     jumped.current = jump;
     revealHeading(documentRef.current, `#${jump.heading}`);
   }, [jump, html, settled]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new text can bring new diagrams.
+  useEffect(() => {
+    if (!needsDiagram) return;
+    for (const code of documentRef.current?.querySelectorAll("[data-diagram] > pre > code") ?? [])
+      requestDrawing(code.textContent ?? "", `${preset} ${scheme}`);
+  }, [needsDiagram, source, segments, preset, scheme, documentView]);
 
   const onClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
@@ -401,6 +421,7 @@ export const Markdown = memo(function Markdown({
         {imagePreview}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates native link and button activation. */}
         <div
+          ref={documentRef}
           className="markdown"
           data-streaming={streaming || undefined}
           onClick={onClick}
@@ -431,6 +452,7 @@ export const Markdown = memo(function Markdown({
                 links={links}
                 activeMath={activeMath}
                 activeCode={activeCode}
+                drawings={drawings}
               />
             );
           })}

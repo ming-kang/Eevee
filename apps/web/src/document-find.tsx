@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { type FindLine, findInLines, type LineMatch } from "./document-find-core.ts";
 import { useOverlay } from "./escape-stack.ts";
 import { FindBar } from "./find-bar.tsx";
-import { findRanges } from "./find-highlight.ts";
+import { findRanges, uncoverRange } from "./find-highlight.ts";
 import { answersFind } from "./find-shortcut.ts";
 import { useI18n } from "./i18n.tsx";
 
@@ -134,10 +134,14 @@ export function useDocumentFind({
     const root = scope.current;
     if (!shown || !rendered || !root) return;
     const range = ranges[current];
+    const cover = range && uncoverRange(range);
     paint(ranges, range);
     const scroller = root.querySelector(SCROLLER);
     if (range && scroller) bringIntoView(range, scroller);
-    return clearPaint;
+    return () => {
+      clearPaint();
+      cover?.();
+    };
   }, [scope, shown, rendered, ranges, current]);
 
   useEffect(() => {

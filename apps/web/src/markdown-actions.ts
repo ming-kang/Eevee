@@ -1,3 +1,4 @@
+import { showDiagramSource } from "./diagrams.ts";
 import type { Translate } from "./i18n-core.ts";
 import { showError, showToast } from "./toast.tsx";
 
@@ -82,7 +83,7 @@ export function markdownAction(
   const action = button.dataset.codeAction;
   if (action === "image") {
     const image = button.querySelector("img");
-    if (image) preview(image.src, image.alt || t("Image"));
+    if (image) preview(image.src, button.dataset.name ?? (image.alt || t("Image")));
     return;
   }
   if (action === "copy-table") {
@@ -93,6 +94,8 @@ export function markdownAction(
   const fence = button.closest(".fenced-code");
   if (!fence) return;
   if (action === "expand") toggleCollapsed(button, fence, t);
+  else if (action === "diagram")
+    showDiagramSource(fence, fence.getAttribute("data-diagram") === "shown");
   else if (action === "wrap")
     button.setAttribute("aria-pressed", String(fence.classList.toggle("is-wrapped")));
   else void copyCode(button, fence, t);

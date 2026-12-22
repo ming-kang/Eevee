@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { plainText } from "@eevee/protocol";
+import { hasDiagram, keepDrawing } from "./diagrams.ts";
 import { parseEeveeRef } from "./eevee-links.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { workspaceLink } from "./preview.ts";
@@ -11,6 +12,37 @@ import {
   renderMarkdownIncremental,
   type StreamingMarkdownState,
 } from "./render-markdown.ts";
+
+test("a finished Mermaid fence shows its drawing, or its source and why it can’t be drawn", () => {
+  const fence = (text: string) => `\`\`\`mermaid\n${text}\n\`\`\``;
+  const drawn = "flowchart LR\n  A --> B";
+  const broken = "flowchart LR\n  A[ --> B";
+  assert.match(renderMarkdown(fence(drawn)), /data-diagram="pending"[\s\S]*<pre><code>/);
+  assert.doesNotMatch(renderMarkdown(`\`\`\`mermaid\n${drawn}`), /data-diagram/);
+  assert.doesNotMatch(renderMarkdown("```js\nmermaid\n```"), /data-diagram/);
+
+  let state: StreamingMarkdownState | undefined;
+  const stream = (source: string) => {
+    const next = renderMarkdownIncremental(source, "en", state);
+    state = next.state;
+    return next.html;
+  };
+  assert.match(stream(`${fence(drawn)}\n\nAfter`), /data-diagram="pending"/);
+  keepDrawing(drawn, "light", { src: "data:image/svg+xml,%3Csvg%3E" });
+  keepDrawing(broken, "light", { error: 'Parse "error" <here>' });
+  assert.match(
+    stream(`${fence(drawn)}\n\nAfter it`),
+    /data-diagram="shown"[\s\S]*data-code-action="diagram"[\s\S]*<img src="data:image\/svg\+xml,%3Csvg%3E" alt="Diagram">[\s\S]*<pre><code>/,
+  );
+  const failed = renderMarkdown(fence(broken));
+  assert.match(failed, /data-diagram="failed"/);
+  assert.match(failed, /title="Parse &quot;error&quot; &lt;here&gt;"/);
+  assert.doesNotMatch(failed, /<img|data-code-action="diagram"/);
+
+  assert.ok(hasDiagram(`Text\n\n- item\n  ${fence(drawn)}`));
+  assert.ok(hasDiagram(`> ${fence(drawn)}`));
+  assert.ok(!hasDiagram("A mermaid ```js\nx\n```"));
+});
 
 test("internal links can only navigate to an exact Ticket, acceptance revision and artifact", () => {
   const ticketLink = (href: string) => {

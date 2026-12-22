@@ -342,6 +342,9 @@ export const zhCN = {
   "Show only changed files": "只看变更",
   Diff: "Diff",
   "View Git diff": "查看 diff",
+  Diagram: "图表",
+  "Enlarge diagram": "放大图表",
+  "This diagram can’t be drawn": "这张图画不出来",
   "Exit diff mode": "退出 diff",
   "No changes.": "没有变更。",
   "Diff not opened. Your unsaved edits are still in the editor.":

@@ -14,7 +14,7 @@ import {
   isPinnedToBottom,
   isScrollUpKey,
 } from "./conversation-scroll.ts";
-import { findRanges } from "./find-highlight.ts";
+import { findRanges, uncoverRange } from "./find-highlight.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 import {
@@ -42,6 +42,7 @@ function paint(name: string, ranges: Range[]) {
 function highlightMatch(target: HTMLElement, query: string, occurrence: number) {
   const range = findRanges(target, query)[occurrence];
   if (!range) return undefined;
+  const cover = uncoverRange(range);
   const scroller = range.startContainer.parentElement?.closest<HTMLElement>(SCROLLERS);
   if (scroller) {
     const hit = range.getBoundingClientRect();
@@ -50,7 +51,11 @@ function highlightMatch(target: HTMLElement, query: string, occurrence: number) 
     if (hit.right > box.right || hit.left < box.left)
       scroller.scrollLeft += hit.left - box.left - 12;
   }
-  return paint(CURRENT_MATCH, [range]);
+  const clear = paint(CURRENT_MATCH, [range]);
+  return () => {
+    clear?.();
+    cover();
+  };
 }
 
 function findTarget(panel: HTMLElement, key: string, questionIndex?: number) {

@@ -1,4 +1,5 @@
 import { Marked, type MarkedExtension, Renderer, type Token, type Tokens } from "marked";
+import { drawingOf, drawingsVersion, isClosedFence } from "./diagrams.ts";
 import { type Locale, translate } from "./i18n-core.ts";
 import { documentMarkdown } from "./markdown-focus.ts";
 import { isPlaceholderImageUrl } from "./preview.ts";
@@ -253,17 +254,38 @@ function createMarkdown(locale: Locale, attributes?: ReadonlyMap<Token, string>)
   const wrapText = escapeHtml(translate(locale, "Wrap"));
   const copyAria = escapeHtml(translate(locale, "Copy code"));
   const copyText = escapeHtml(translate(locale, "Copy"));
-  renderer.code = ({ lang, text }) => {
+  const diagramName = escapeHtml(translate(locale, "Diagram"));
+  const enlarge = escapeHtml(translate(locale, "Enlarge diagram"));
+  const showSource = escapeHtml(translate(locale, "Source"));
+  const undrawable = escapeHtml(translate(locale, "This diagram can’t be drawn"));
+  function diagramParts(text: string) {
+    const drawing = drawingOf(text);
+    if (!drawing) return { state: "pending", tool: "", image: "" };
+    if ("error" in drawing)
+      return {
+        state: "failed",
+        tool: `<span class="fence-problem" title="${escapeHtml(drawing.error)}">${undrawable}</span>`,
+        image: "",
+      };
+    return {
+      state: "shown",
+      tool: `<button type="button" class="transcript-action" data-code-action="diagram" aria-pressed="false">${showSource}</button>`,
+      image: `<button type="button" class="diagram-image" data-code-action="image" data-name="diagram.svg" aria-label="${enlarge}"><img src="${escapeHtml(drawing.src)}" alt="${diagramName}"></button>`,
+    };
+  }
+  renderer.code = ({ lang, text, raw }) => {
     const language = lang?.trim().split(/\s+/)[0];
+    const diagram =
+      language?.toLowerCase() === "mermaid" && isClosedFence(raw) ? diagramParts(text) : undefined;
     const hiddenLines = collapsedCodeLines(text);
     const expand = hiddenLines
       ? `<button type="button" class="fence-expand" data-code-action="expand" data-hidden-lines="${hiddenLines}" aria-expanded="false">${escapeHtml(translate(locale, "Show {count} more lines", { count: hiddenLines }))}</button>`
       : "";
-    return `<div class="fenced-code"${hiddenLines ? ' data-collapsed="true"' : ""}><div class="fence-toolbar">
-      <span>${escapeHtml(language || "code")}</span>
+    return `<div class="fenced-code"${hiddenLines ? ' data-collapsed="true"' : ""}${diagram ? ` data-diagram="${diagram.state}"` : ""}><div class="fence-toolbar">
+      <span>${escapeHtml(language || "code")}</span>${diagram?.tool ?? ""}
       <button type="button" class="transcript-action" data-code-action="wrap" aria-pressed="false" aria-label="${wrapAria}">${wrapText}</button>
       <button type="button" class="transcript-action" data-code-action="copy" aria-label="${copyAria}" aria-live="polite">${copyText}</button>
-    </div><pre><code>${highlightCode(text, language)}</code></pre>${expand}</div>`;
+    </div>${diagram?.image ?? ""}<pre><code>${highlightCode(text, language)}</code></pre>${expand}</div>`;
   };
   return new Marked(
     { renderer, gfm: true },
@@ -317,6 +339,7 @@ export type StreamingMarkdownState = {
   locale: Locale;
   katexReady: boolean;
   hlReady: boolean;
+  drawings: number;
   resolveImage?: (href: string) => string | undefined;
   links?: MarkdownLinks;
   lockedRaw: string;
@@ -342,11 +365,13 @@ export function renderMarkdownIncremental(
   source = source.replace(/^\uFEFF/, "");
   const katexReady = isKatexReady();
   const hlReady = isHighlighterReady();
+  const drawings = drawingsVersion();
   const reusable =
     state &&
     state.locale === locale &&
     state.katexReady === katexReady &&
     state.hlReady === hlReady &&
+    state.drawings === drawings &&
     state.resolveImage === resolveImage &&
     state.links === links &&
     source.startsWith(state.lockedRaw) &&
@@ -370,6 +395,7 @@ export function renderMarkdownIncremental(
           locale,
           katexReady,
           hlReady,
+          drawings,
           resolveImage,
           links,
           lockedRaw: "",
@@ -398,7 +424,16 @@ export function renderMarkdownIncremental(
       const lockedHtml = baseHtml + newlyLockedHtml;
       return {
         html: lockedHtml + md.parser(liveTail),
-        state: { locale, katexReady, hlReady, resolveImage, links, lockedRaw, lockedHtml },
+        state: {
+          locale,
+          katexReady,
+          hlReady,
+          drawings,
+          resolveImage,
+          links,
+          lockedRaw,
+          lockedHtml,
+        },
       };
     }
 
@@ -408,6 +443,7 @@ export function renderMarkdownIncremental(
         locale,
         katexReady,
         hlReady,
+        drawings,
         resolveImage,
         links,
         lockedRaw: baseRaw,

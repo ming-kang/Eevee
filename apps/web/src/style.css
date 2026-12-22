@@ -480,6 +480,13 @@
   }
   .fence-toolbar > span { @apply mr-auto truncate font-mono text-[0.6875rem] leading-4.5 text-muted; }
   .fence-toolbar > .transcript-action { @apply min-h-6 text-[0.6875rem]; }
+  .fenced-code[data-diagram="shown"] > :is(pre, .fence-expand), .fenced-code[data-diagram="shown"] [data-code-action="wrap"],
+  .fenced-code[data-diagram="source"] > .diagram-image { display: none; }
+  .diagram-image { @apply block w-full cursor-zoom-in overflow-x-auto rounded-b-2xl px-4 pt-1 pb-4; }
+  .diagram-image:focus-visible { @apply -outline-offset-2; }
+  .diagram-image > img { @apply mx-auto h-auto max-w-full; }
+  .fence-toolbar > .fence-problem { @apply mr-1 font-sans; }
+  .diagram-stage { @apply pointer-events-none invisible fixed top-0 left-0 w-3xl; }
   .fenced-code.is-wrapped > pre { @apply whitespace-pre-wrap break-words; }
   .fenced-code[data-collapsed="true"] > pre {
     @apply overflow-hidden;

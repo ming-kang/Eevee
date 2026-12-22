@@ -1,3 +1,4 @@
+import { showDiagramSource } from "./diagrams.ts";
 import { BREAK, searchable } from "./visible-text.ts";
 
 const SKIPPED = [
@@ -37,6 +38,14 @@ function readText(root: Element) {
     text += node.data;
   }
   return { pieces, text };
+}
+
+export function uncoverRange(range: Range) {
+  const diagram = range.startContainer.parentElement?.closest('[data-diagram="shown"]');
+  if (diagram) showDiagramSource(diagram, true);
+  return () => {
+    if (diagram) showDiagramSource(diagram, false);
+  };
 }
 
 export function findRanges(root: Element, query: string): Range[] {
