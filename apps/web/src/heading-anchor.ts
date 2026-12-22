@@ -4,7 +4,7 @@ function headingSlug(text: string): string {
   return text.trim().toLowerCase().replace(DROPPED, "").replaceAll(" ", "-");
 }
 
-function anchorName(href: string): string {
+export function anchorName(href: string): string {
   const raw = href.slice(1);
   try {
     return decodeURIComponent(raw).toLowerCase();

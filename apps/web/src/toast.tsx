@@ -1,5 +1,6 @@
 import { LoaderCircle, X } from "lucide-react";
 import { useSyncExternalStore } from "react";
+import { appUpdate, dismissAppUpdate, watchAppUpdate } from "./app-update.ts";
 import { isOffline, watchConnection } from "./connection.ts";
 import { type Problem, problemText } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
@@ -40,6 +41,7 @@ export function showToast(key: LocaleKey, message?: string | Problem) {
 export function ToastHost({ inDialog = false }: { inDialog?: boolean }) {
   const items = useSyncExternalStore(subscribe, () => toasts);
   const offline = useSyncExternalStore(watchConnection, isOffline);
+  const update = useSyncExternalStore(watchAppUpdate, appUpdate);
   const { t } = useI18n();
   return (
     <div
@@ -58,6 +60,22 @@ export function ToastHost({ inDialog = false }: { inDialog?: boolean }) {
             </p>
             <p>{t("Everything saved is safe. If this takes long, run ev start in a terminal.")}</p>
           </div>
+        </div>
+      )}
+      {update === "available" && (
+        <div className="toast">
+          <span>{t("Eevee was updated. Reload the page to use the new version.")}</span>
+          <button type="button" className="toast-action" onClick={() => location.reload()}>
+            {t("Reload page")}
+          </button>
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Dismiss notification")}
+            onClick={dismissAppUpdate}
+          >
+            <X />
+          </button>
         </div>
       )}
       {items.map(({ id, key, message }) => (

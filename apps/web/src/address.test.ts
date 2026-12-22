@@ -54,6 +54,10 @@ test("every main place has a short address that leads back to it", () => {
     ["/files", files],
     ["/files/docs/export.md", { ...files, file: { path: "docs/export.md" } }],
     [
+      "/files/docs/export.md?at=%E5%AE%89%E8%A3%85",
+      { ...files, file: { path: "docs/export.md", heading: "安装" } },
+    ],
+    [
       "/files/%E6%96%87%E6%A1%A3/a%20%23b.ts?in=notes&lines=3-9&diff",
       {
         ...files,
@@ -115,6 +119,15 @@ test("workspaces are named only when there are several, never by absolute path",
   const file = { kind: "file", path: "a.md", workspace: roots[0] } as const;
   assert.equal(addressOf(file, projectA, roots), `#/${project}/files/a.md?in=notes`);
   assert.equal(addressOf(file, projectA, ["/gone"]), `#/${project}/files/a.md`);
+  assert.equal(
+    formatAddress(project, {
+      ...START,
+      surface: "inspector",
+      tab: "document",
+      folder: { path: "docs", workspace: "1" },
+    }),
+    `#/${project}/files/docs?in=1`,
+  );
 });
 
 test("references open as links in their own project", () => {

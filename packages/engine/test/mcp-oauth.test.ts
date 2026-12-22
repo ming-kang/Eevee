@@ -96,6 +96,7 @@ test("MCP OAuth login uses PKCE, stores credentials privately, reconnects, and l
       config: { type: "http", url: `${origin}/mcp`, exposure: "deferred" },
     });
     assert.equal(status.status[0]?.status, "auth_required");
+    assert.equal(status.status[0]?.signedIn, undefined);
     const { sessionId } = await mcp.startProviderLogin("secure", { type: "oauth" });
     let redirect: URL | undefined;
     let promptId: string | undefined;
@@ -124,7 +125,9 @@ test("MCP OAuth login uses PKCE, stores credentials privately, reconnects, and l
     assert.equal(completed, true);
     assert.equal(pkceVerified, true);
     assert.equal(authenticated, true);
-    assert.equal((await mcp.getState()).status[0]?.status, "connected");
+    const connected = (await mcp.getState()).status[0];
+    assert.equal(connected?.status, "connected");
+    assert.equal(connected?.signedIn, true);
     const directory = join(home, "mcp-oauth");
     const [file] = await readdir(directory);
     assert.ok(file);
@@ -140,7 +143,9 @@ test("MCP OAuth login uses PKCE, stores credentials privately, reconnects, and l
     }
     await mcp.logoutProvider("secure");
     assert.deepEqual(await readdir(directory), []);
-    assert.equal((await mcp.getState()).status[0]?.status, "auth_required");
+    const signedOut = (await mcp.getState()).status[0];
+    assert.equal(signedOut?.status, "auth_required");
+    assert.equal(signedOut?.signedIn, undefined);
   } finally {
     await foreground?.close();
     await new Promise<void>((resolve) => remote.close(() => resolve()));

@@ -53,6 +53,7 @@ import {
 } from "./quote.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
+import { TaskNotice } from "./task-notice.tsx";
 import { showToast } from "./toast.tsx";
 import {
   formatMessageTime,
@@ -353,16 +354,20 @@ const Message = memo(function Message({
           )}
           {item.kind === "assistant" && item.sources && <MessageOrigin sources={item.sources} />}
           {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
-          {item.text && (
-            <Markdown
-              source={item.text}
-              streaming={item.streaming}
-              routerEntryId={
-                chat && item.kind === "assistant" && !item.streaming
-                  ? entryIdFromKey(item.key)
-                  : undefined
-              }
-            />
+          {item.task ? (
+            <TaskNotice task={item.task} />
+          ) : (
+            item.text && (
+              <Markdown
+                source={item.text}
+                streaming={item.streaming}
+                routerEntryId={
+                  chat && item.kind === "assistant" && !item.streaming
+                    ? entryIdFromKey(item.key)
+                    : undefined
+                }
+              />
+            )
           )}
         </>
       )}
@@ -386,11 +391,11 @@ const Message = memo(function Message({
           )}
         </p>
       )}
-      {item.taskId && onOpenTask && (
+      {item.task && onOpenTask && (
         <button
           type="button"
           className="notice-action"
-          onClick={() => item.taskId && onOpenTask(item.taskId)}
+          onClick={() => item.task && onOpenTask(item.task.taskId)}
         >
           {t("Show task")} <ArrowRight />
         </button>

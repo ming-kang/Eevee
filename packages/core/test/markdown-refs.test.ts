@@ -36,7 +36,7 @@ test("plain links and images point at workspace files", () => {
     ),
     [
       { kind: "file", path: "src/main.ts", start: 18 },
-      { kind: "file", path: "docs/guide.md" },
+      { kind: "file", path: "docs/guide.md", heading: "install" },
       { kind: "file", path: "out/chart.png" },
     ],
   );

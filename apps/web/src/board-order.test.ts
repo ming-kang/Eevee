@@ -103,7 +103,7 @@ test("the newest pin goes first and unpinning keeps the rest", () => {
   assert.deepEqual(togglePin(ids(1, 2), TicketId.from(1)), ids(2));
 });
 
-test("board orders saved by earlier versions keep their pins and sequence", () => {
+test("a saved order puts pins first, then new tickets, then the saved sequence", () => {
   const storage = { getItem: () => '{"order":["t-3","t-1","t-2"],"pinned":["t-2"]}' };
   const order = loadBoardOrder(projectA, storage);
   const tickets = [ticket(1, 100), ticket(2, 200), ticket(3, 300), ticket(4, 50)];

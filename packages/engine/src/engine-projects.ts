@@ -108,7 +108,7 @@ import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
-import { resolveWorkspaceFileRef } from "./workspace-files.ts";
+import { resolveWorkspaceRef } from "./workspace-files.ts";
 
 export type ListEntriesParams = {
   readonly order?: ScanOrder;
@@ -475,7 +475,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
           params: { path: ref.path },
         });
       const { workspaces } = deps.requireProject(projectId);
-      return { file: await resolveWorkspaceFileRef(workspaces, target) };
+      return resolveWorkspaceRef(workspaces, target);
     }),
 
     listFileTree: guardAsync(assertOpen, async (projectId, params = {}) => {

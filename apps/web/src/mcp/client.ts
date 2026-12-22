@@ -8,7 +8,7 @@ export const MCP_STATUS_LABELS = {
   idle: "Idle",
   connecting: "Connecting…",
   connected: "Connected",
-  auth_required: "Authentication required",
+  auth_required: "Sign in to use this server",
   degraded: "Degraded",
   disconnected: "Disconnected",
   failed: "Failed",

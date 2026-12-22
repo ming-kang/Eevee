@@ -49,7 +49,7 @@ import {
 } from "./document-tabs.ts";
 import { type DocumentPlacement, type DocumentTool, DocumentToolbar } from "./document-toolbar.tsx";
 import { ProblemError } from "./error-messages.ts";
-import { FileExplorer } from "./file-explorer.tsx";
+import { type ExplorerTarget, FileExplorer } from "./file-explorer.tsx";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import { ImagePreview } from "./image-preview.tsx";
@@ -353,6 +353,11 @@ const FilePreview = memo(function FilePreview({
     () => (start && end ? { start, end, visit: preview.visit } : undefined),
     [start, end, preview],
   );
+  const heading = preview.mode === "file" ? visitFocus?.heading : undefined;
+  const jump = useMemo(
+    () => (heading === undefined ? undefined : { heading, visit: visitFocus }),
+    [heading, visitFocus],
+  );
   const focusHasTarget =
     focus !== undefined &&
     (focus.start !== undefined || focus.end !== undefined || (focus.excerpt?.trim() ?? "") !== "");
@@ -625,6 +630,7 @@ const FilePreview = memo(function FilePreview({
         <div className="scroll document-prose">
           <DocumentMarkdown
             focus={focusRange}
+            jump={jump}
             source={content}
             resolveImage={resolveImage}
             resolveLink={resolveLink}
@@ -682,6 +688,7 @@ export function Documents({
   active = true,
   quote,
   fileFocus,
+  folder,
   clearFileFocus,
   openDocument,
   expanded,
@@ -693,12 +700,24 @@ export function Documents({
   active?: boolean;
   quote?: Quote;
   fileFocus?: FileFocus;
+  folder?: ExplorerTarget;
   clearFileFocus?: () => void;
   openDocument: (file: WorkspaceFile) => boolean;
 } & DocumentPlacement) {
   const { t } = useI18n();
   const dirtyTabs = useSyncExternalStore(drafts.subscribe, () => drafts.dirty(project.id));
   useUnsavedWarning();
+  const shownPane = useRef<HTMLDivElement>(null);
+  const shown = useRef(documents.active);
+  useEffect(() => {
+    if (shown.current === documents.active) return;
+    shown.current = documents.active;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body)
+        shownPane.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [documents.active]);
   const [recentFileTabs, setRecentFileTabs] = useState<string[]>([]);
   const [gitRevision, setGitRevision] = useState(0);
   const refreshGit = useCallback(() => setGitRevision((current) => current + 1), []);
@@ -882,6 +901,7 @@ export function Documents({
           hidden={documents.active !== null}
           active={active && documents.active === null}
           activeFile={activeExplorerFile}
+          folder={folder}
           gitByWorkspace={gitByWorkspace}
           onRefreshGit={refreshGit}
           open={openExplorerFile}
@@ -898,7 +918,13 @@ export function Documents({
         const wsGit = gitByWorkspace.get(file.workspace);
         const gitStatus = wsGit?.isGitRepo ? wsGit.statusByPath.get(tab.file.path) : undefined;
         return selected || dirtyTabs.has(id) || mountedFileSet.has(id) ? (
-          <div key={id} className="pane" hidden={!selected}>
+          <div
+            key={id}
+            ref={selected ? shownPane : undefined}
+            className="pane"
+            tabIndex={-1}
+            hidden={!selected}
+          >
             <PanelBoundary resetKeys={[project.id, documents.active]}>
               <FilePreview
                 projectId={project.id}

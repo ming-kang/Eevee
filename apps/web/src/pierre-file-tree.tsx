@@ -57,11 +57,18 @@ function readStoredExpanded(storageKey: string): string[] | undefined {
   } catch {}
 }
 
-function visibleDirectories(model: FileTreeModel) {
+function visibleRows(model: FileTreeModel) {
   const count = model.getVisibleCount();
-  return count === 0
-    ? []
-    : model.getVisibleRows(0, count - 1).filter((row) => row.kind === "directory");
+  return count === 0 ? [] : model.getVisibleRows(0, count - 1);
+}
+
+function visibleDirectories(model: FileTreeModel) {
+  return visibleRows(model).filter((row) => row.kind === "directory");
+}
+
+function rowShowing(model: FileTreeModel, path: string) {
+  const rows = visibleRows(model);
+  return rows.find((row) => row.path === path) ?? rows.find((row) => row.path.startsWith(path));
 }
 
 function pathsEqual(a: readonly string[], b: readonly string[]): boolean {
@@ -89,13 +96,20 @@ function collapseImplicitAncestors(model: FileTreeModel, expanded: ReadonlySet<s
   }
 }
 
+const ROW_DRAW_FRAMES = 30;
+
+function treeElement(model: FileTreeModel) {
+  return model.getFileTreeContainer()?.shadowRoot?.querySelector<HTMLElement>('[role="tree"]');
+}
+
 function focusTreeRow(model: FileTreeModel, path: string | null) {
-  const tree = model
-    .getFileTreeContainer()
-    ?.shadowRoot?.querySelector<HTMLElement>('[role="tree"]');
   const row =
-    path && tree?.querySelector<HTMLElement>(`button[data-item-path="${CSS.escape(path)}"]`);
-  (row || tree)?.focus({ preventScroll: true });
+    path &&
+    treeElement(model)?.querySelector<HTMLElement>(
+      `[role="treeitem"][data-item-path="${CSS.escape(path)}"]`,
+    );
+  if (row) row.focus({ preventScroll: true });
+  return !!row;
 }
 
 export default function PierreFileTree({
@@ -211,13 +225,15 @@ export default function PierreFileTree({
         restoringExpansion.current = false;
       }
     }
+    const folder = activePath?.endsWith("/");
+    const target = folder && activePath ? rowShowing(model, activePath)?.path : activePath;
     const currentSelected = model.getSelectedPaths();
-    if (currentSelected.length === 1 && currentSelected[0] === activePath) return;
+    if (currentSelected.length === 1 && currentSelected[0] === target) return;
     for (const selected of currentSelected) {
-      if (selected !== activePath) model.getItem(selected)?.deselect();
+      if (selected !== target) model.getItem(selected)?.deselect();
     }
-    const item = activePath ? model.getItem(activePath) : null;
-    if (item && !item.isDirectory()) item.select();
+    const item = target ? model.getItem(target) : null;
+    if (item && (folder || !item.isDirectory())) item.select();
   }, [model, activePath, paths, changedOnly, savedExpanded]);
 
   useEffect(() => {
@@ -261,12 +277,24 @@ export default function PierreFileTree({
     if (!reveal || !revealPath) return;
     let focusFrame: number | undefined;
     const frame = requestAnimationFrame(() => {
-      for (const ancestor of ancestorDirPaths(revealPath)) {
-        const item = model.getItem(ancestor);
+      for (const path of [...ancestorDirPaths(revealPath), revealPath]) {
+        const item = model.getItem(path);
         if (isDirectoryHandle(item) && !item.isExpanded()) item.expand();
       }
-      model.scrollToPath(revealPath, { focus: true, offset: "center" });
-      focusFrame = requestAnimationFrame(() => focusTreeRow(model, revealPath));
+      const row = rowShowing(model, revealPath);
+      if (!row) return;
+      const item = model.getItem(row.path);
+      if (isDirectoryHandle(item)) {
+        if (!item.isExpanded()) item.expand();
+        item.select();
+      }
+      model.scrollToPath(row.path, { focus: true, offset: "center" });
+      const focusWhenDrawn = (frames: number) => {
+        focusFrame = requestAnimationFrame(() => {
+          if (!focusTreeRow(model, row.path) && frames > 0) focusWhenDrawn(frames - 1);
+        });
+      };
+      focusWhenDrawn(ROW_DRAW_FRAMES);
     });
     return () => {
       cancelAnimationFrame(frame);
@@ -286,7 +314,8 @@ export default function PierreFileTree({
       },
       focusTree() {
         if (!model.getFocusedItem()) model.focusFirstItem();
-        focusTreeRow(model, model.getFocusedPath());
+        if (!focusTreeRow(model, model.getFocusedPath()))
+          treeElement(model)?.focus({ preventScroll: true });
       },
     }),
     [model, rootDirs, savedExpanded],

@@ -6,6 +6,7 @@ import {
   type ProjectSummary,
   type QuestionId,
   type ResolveProjectFileQuery,
+  resolveWorkspaceIndex,
   type TicketId,
   type TicketSummary,
   type WorkspaceFile,
@@ -69,6 +70,7 @@ import {
   type Place,
   screenOf,
   showsDocuments,
+  UNPOINTED,
 } from "./place.ts";
 import { otherProjectsAttention, type ProjectActivity } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
@@ -148,14 +150,14 @@ export function Workbench({
   );
   const layout = useWorkbenchLayout();
   const { entry, place } = useVisit();
-  const { selection, expanded, surface, tab, fileFocus } = place;
+  const { selection, expanded, surface, tab, fileFocus, folder: folderSpot } = place;
   const reading = useReading({ inspectorClosed: layout.inspectorClosed });
   const kind: LayoutKind = layout.mobile ? "mobile" : layout.drawer ? "drawer" : "wide";
   const clearFileFocus = useCallback(() => update({ fileFocus: undefined }), []);
   const enter = useCallback(
     (patch: Partial<Place>) => {
       const from = latest();
-      const next = { ...from, fileFocus: undefined, message: undefined, ...patch };
+      const next = { ...from, ...UNPOINTED, ...patch };
       const stays =
         !next.message &&
         JSON.stringify(next.fileFocus) === JSON.stringify(from.fileFocus) &&
@@ -168,7 +170,7 @@ export function Workbench({
   const leave = useCallback(
     (patch: Partial<Place>, inside?: (place: Place) => boolean) =>
       navigation.leave(
-        { fileFocus: undefined, message: undefined, ...patch },
+        { ...UNPOINTED, ...patch },
         { inside, same: (a, b) => screenOf(a, kind) === screenOf(b, kind) },
       ),
     [kind],
@@ -372,8 +374,7 @@ export function Workbench({
         beside && (kind === "wide" || (kind === "drawer" && place.surface === "inspector"));
       const patch: Partial<Place> = {
         expanded: next === "document" && showsDocuments(place),
-        fileFocus: undefined,
-        message: undefined,
+        ...UNPOINTED,
         selection: undefined,
         tab: next,
         surface: "inspector",
@@ -560,6 +561,13 @@ export function Workbench({
     return () => window.removeEventListener("keydown", shortcut);
   }, [togglePane, showInspector, showRouter, visitDraft, removed, openTree]);
 
+  const spotIn = useCallback(
+    ({ workspace, path }: { readonly workspace: number; readonly path: string }): FileSpot => ({
+      path,
+      workspace: workspaceHint(project.workspaces, workspace),
+    }),
+    [project.workspaces],
+  );
   const openDocument = useCallback(
     (file: WorkspaceFile) => {
       const { workspace, ...metadata } = file;
@@ -574,28 +582,49 @@ export function Workbench({
   const openFile = useCallback(
     (file: WorkspaceFile) => {
       if (!openDocument(file)) return false;
-      const { path } = file;
       enter({
         selection: undefined,
         expanded: showsDocuments(latest()),
         tab: "document",
         surface: "inspector",
-        file: { path, workspace: workspaceHint(project.workspaces, file.workspace) },
+        file: spotIn(file),
       });
       layout.openInspector();
       return true;
     },
-    [openDocument, enter, project.workspaces, layout.openInspector],
+    [openDocument, enter, spotIn, layout.openInspector],
   );
 
+  const openFolder = useCallback(
+    (folder: { readonly workspace: number; readonly path: string }) => {
+      setDocuments((current) => ({ ...current, active: null }));
+      enter({
+        selection: undefined,
+        expanded: showsDocuments(latest()),
+        tab: "document",
+        surface: "inspector",
+        file: undefined,
+        folder: spotIn(folder),
+      });
+      layout.openInspector();
+    },
+    [enter, spotIn, layout.openInspector],
+  );
+  const folder = useMemo(() => {
+    const workspace =
+      folderSpot && resolveWorkspaceIndex(project.workspaces, folderSpot.workspace ?? "0");
+    return workspace === undefined ? undefined : { workspace, path: folderSpot?.path ?? "" };
+  }, [folderSpot, project.workspaces]);
+
   const resolveProjectFile = useCallback(
-    async (ref: ResolveProjectFileQuery) => (await api.resolveProjectFile(project.id, ref)).file,
+    (ref: ResolveProjectFileQuery) => api.resolveProjectFile(project.id, ref),
     [project.id],
   );
 
   const openingFile = useRef<{ readonly file?: FileSpot }>(undefined);
-  const revisitFile = (file: FileSpot | undefined) => {
-    if (sameFile(file, activeFile)) return;
+  const revisitFile = (file: FileSpot | undefined, landing = false) => {
+    const pointed = landing && file && Boolean(file.start || file.heading || file.diff);
+    if (!pointed && sameFile(file, activeFile)) return;
     if (!file) {
       setDocuments((current) => ({ ...current, active: null }));
       return;
@@ -607,7 +636,7 @@ export function Workbench({
         workspace: workspaceHint(project.workspaces, project.workspaces.indexOf(item.workspaceId)),
       }),
     );
-    if (known) {
+    if (known && !pointed) {
       setDocuments((current) => ({ ...current, active: documentTabId(known) }));
       return;
     }
@@ -615,7 +644,19 @@ export function Workbench({
     resolveProjectFile({ path: file.path, workspace: file.workspace }).then(
       (found) => {
         openingFile.current = undefined;
-        if (current()) openDocument(found);
+        if (!current()) return;
+        if ("directory" in found) {
+          setDocuments((current) => ({ ...current, active: null }));
+          update({ file: undefined, folder: spotIn(found.directory) });
+          return;
+        }
+        const { path, workspace } = found.file;
+        const { start, end, heading, diff } = file;
+        openDocument(found.file);
+        update({
+          file: { ...file, ...spotIn(found.file) },
+          ...(pointed && { fileFocus: { path, workspace, start, end, heading, diff } }),
+        });
       },
       () => {
         openingFile.current = undefined;
@@ -631,7 +672,7 @@ export function Workbench({
     if (frame?.inspectorClosed) layout.closeInspector();
     else if (frame || surface === "inspector") layout.openInspector();
     if (!returning && place.message) setRouterFocus(place.message);
-    if (tab === "document" && !selection) revisitFile(place.file);
+    if (tab === "document" && !selection) revisitFile(place.file, landing);
   });
   useLayoutEffect(() => {
     void entry;
@@ -674,6 +715,9 @@ export function Workbench({
             if (target.changed) showToast("Requirements changed since this annotation.");
             applyBoardSelection(target.selection);
             return;
+          case "directory":
+            openFolder(target);
+            return;
           case "file":
             if (!openDocument(target.file)) {
               showToast("Quoted source is unavailable", quoteAnchorText(anchor));
@@ -682,10 +726,10 @@ export function Workbench({
             enter({
               fileFocus: target.focus,
               file: {
-                path: target.file.path,
-                workspace: workspaceHint(project.workspaces, target.file.workspace),
+                ...spotIn(target.file),
                 start: target.focus.start,
                 end: target.focus.end,
+                heading: target.focus.heading,
                 diff: target.focus.diff,
               },
               expanded: showsDocuments(latest()),
@@ -700,13 +744,14 @@ export function Workbench({
     [
       resolveProjectFile,
       project.id,
-      project.workspaces,
       tickets,
       ensureTicket,
       enter,
+      spotIn,
       openMessageRef,
       applyBoardSelection,
       openDocument,
+      openFolder,
       layout.openInspector,
     ],
   );
@@ -1028,6 +1073,7 @@ export function Workbench({
                 tab={tab}
                 setTab={showInspector}
                 fileFocus={fileFocus}
+                folder={folder}
                 clearFileFocus={clearFileFocus}
                 backFromFile={fileFocus && tab === "document" ? back : undefined}
                 selection={selection}

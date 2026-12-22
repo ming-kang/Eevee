@@ -53,7 +53,6 @@ export {
   isTaskTerminalStatus,
   listConversationTasks,
   pendingTasksInTx,
-  TASK_NOTIFICATION_ENTRY_KIND,
   TASK_RECORD_DOC_KIND,
   TaskRecordDoc,
   TasksBoardDoc,

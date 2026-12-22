@@ -152,6 +152,17 @@ test("report notices stay plain durable text outside chat; chat silencing hides 
   assert.deepEqual(silenceBackgroundCoordination([notice]), []);
 });
 
+test("a finished background task shows its command and outcome, not the note written for the model", () => {
+  const data = { taskId: "task-7", command: "npm test", status: "failed", exitCode: 1 };
+  const [notice] = reduce([
+    { ...e(1, [u("Background task task-7 failed with code 1.")], "eevee.task-notification"), data },
+  ]);
+  assert.ok(notice?.kind === "notice");
+  assert.equal(notice.text, "npm test");
+  assert.deepEqual(notice.task, data);
+  assert.deepEqual(findMatches([notice], "model"), []);
+});
+
 test("background coordination is silent in chat while user turns and real replies keep their work", () => {
   const notice = (id: number, body: string, data?: unknown) => ({
     ...e(id, [u(body)], "eevee.notice"),

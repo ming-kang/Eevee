@@ -135,7 +135,7 @@
 }
 
 @layer components {
-  .pane { @apply flex min-h-0 min-w-0 flex-1 flex-col; }
+  .pane { @apply flex min-h-0 min-w-0 flex-1 flex-col outline-none; }
   .scroll {
     @apply min-h-0 overflow-auto;
     transition: scrollbar-color var(--ev-fast) var(--ev-ease-out), --ev-scrollbar-thumb var(--ev-fast) var(--ev-ease-out);

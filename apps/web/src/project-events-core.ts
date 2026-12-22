@@ -19,8 +19,10 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client";
+import { TICKET_STATUS_LABELS } from "./board.ts";
 import type { Translate } from "./i18n-core.ts";
 import { failureTitle } from "./run-feedback.ts";
+import { TASK_STATUS_LABELS } from "./worker-tasks-core.ts";
 
 export const RECENT_TASK_MS = 5 * 60 * 1000;
 
@@ -182,6 +184,17 @@ export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
     .sort((left, right) => (right.dispatchNo ?? 0) - (left.dispatchNo ?? 0));
 }
 
+function taskOutcome(
+  command: string,
+  { status, exitCode }: Pick<BackgroundTaskRecord, "status" | "exitCode">,
+  t: Translate,
+): string {
+  const params = { command, status: t(TASK_STATUS_LABELS[status]) };
+  return exitCode === undefined
+    ? t("{command} · {status}", params)
+    : t("{command} · {status}, exit code {code}", { ...params, code: exitCode });
+}
+
 export function describeEvent(event: EeveeEvent, t: Translate): string {
   switch (event.type) {
     case "ticket.created":
@@ -190,8 +203,8 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       return t("Ticket edited");
     case "ticket.status":
       return t("{from} → {to}", {
-        from: t(event.data.from),
-        to: t(event.data.to),
+        from: t(TICKET_STATUS_LABELS[event.data.from]),
+        to: t(TICKET_STATUS_LABELS[event.data.to]),
       });
     case "ticket.seen":
       return t("Failures seen");
@@ -221,12 +234,7 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
     case "task.started":
       return t("Task started: {command}", { command: event.data.command });
     case "task.ended":
-      return event.data.exitCode === undefined
-        ? t("Task {status}", { status: t(event.data.status) })
-        : t("Task {status}, exit code {code}", {
-            status: t(event.data.status),
-            code: event.data.exitCode,
-          });
+      return taskOutcome(t("Background task"), event.data, t);
     case "run.ended":
       switch (event.data.outcome) {
         case "review":
@@ -239,7 +247,7 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
           return t("Run failed: {reason}", {
             reason: event.data.reason
               ? failureTitle({ reason: event.data.reason }, t)
-              : t("failed"),
+              : t("Failed"),
           });
       }
       return t("Run ended");
@@ -261,14 +269,7 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
 export function taskLabel(item: Extract<TimelineItem, { kind: "task" }>, t: Translate): string {
   const command = item.started?.data.command ?? item.taskId;
   if (item.ended === undefined) return t("Task started: {command}", { command });
-  const status = t(item.ended.data.status);
-  return item.ended.data.exitCode === undefined
-    ? t("{command} · {status}", { command, status })
-    : t("{command} · {status}, exit code {code}", {
-        command,
-        status,
-        code: item.ended.data.exitCode,
-      });
+  return taskOutcome(command, item.ended.data, t);
 }
 
 export function relativeTime(at: number, now: number, locale: string): string {

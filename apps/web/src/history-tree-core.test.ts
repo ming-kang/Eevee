@@ -75,6 +75,7 @@ test("a tree jump reveals exactly the selected background notice or tool without
       kind: "eevee.task-notification",
       conversationId: 1,
       model: [{ role: "user", content: "Done" }],
+      data: { taskId: "task-1", command: "npm test", status: "completed", exitCode: 0 },
     },
     {
       id: 6,

@@ -1,10 +1,11 @@
-import { arr, bool, int, num, obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import {
   BackgroundTaskId,
   BackgroundTaskStatusSchema,
   TaskCancelReasonSchema,
   TaskShellSchema,
   TicketId,
+  validateWithSchema,
   WorkerId,
 } from "./common.ts";
 
@@ -29,6 +30,26 @@ const BACKGROUND_TASK_RECORD_PROPERTIES = {
 
 export const BackgroundTaskRecordSchema = obj(BACKGROUND_TASK_RECORD_PROPERTIES);
 export type BackgroundTaskRecord = Static<typeof BackgroundTaskRecordSchema>;
+
+export const TASK_NOTIFICATION_ENTRY_KIND = "eevee.task-notification";
+
+const TaskNotificationSchema = obj({
+  taskId: BackgroundTaskId.schema,
+  command: str(),
+  status: oneOf(["completed", "failed", "timed_out", "cancelled", "interrupted"]),
+  exitCode: opt(int()),
+  error: opt(str()),
+  cancelReason: opt(TaskCancelReasonSchema),
+  pid: opt(int({ minimum: 1 })),
+  logPath: opt(str()),
+  logBytes: opt(int({ minimum: 0 })),
+});
+export type TaskNotification = Static<typeof TaskNotificationSchema>;
+
+export function parseTaskNotification(raw: unknown): TaskNotification | undefined {
+  const result = validateWithSchema(TaskNotificationSchema, raw);
+  return result.ok ? result.value : undefined;
+}
 
 const ProjectTaskItemSchema = obj({
   ...BACKGROUND_TASK_RECORD_PROPERTIES,

@@ -18,6 +18,7 @@ import {
   readOnboardingDraft,
   writeOnboardingDraft,
 } from "./onboarding-core.ts";
+import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import type { SettingsSection } from "./settings.tsx";
@@ -182,9 +183,11 @@ function Steps({
         </Step>
       </ol>
       {connecting && (
-        <Suspense fallback={null}>
-          <ConnectDialog close={() => setConnecting(false)} added={added} />
-        </Suspense>
+        <PanelBoundary dialog={{ title: t("Add provider"), close: () => setConnecting(false) }}>
+          <Suspense fallback={null}>
+            <ConnectDialog close={() => setConnecting(false)} added={added} />
+          </Suspense>
+        </PanelBoundary>
       )}
       {browsing && (
         <DirectoryBrowser

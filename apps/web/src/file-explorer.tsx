@@ -1,6 +1,15 @@
 import type { ProjectSummary, WorkspaceFile } from "@eevee/protocol";
 import { ChevronsDownUp, Folder, FolderOpen, LocateFixed, RefreshCw, Search } from "lucide-react";
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import { type DocumentPlacement, PlacementButton } from "./document-toolbar.tsx";
@@ -17,11 +26,14 @@ const PierreFileTree = lazyPart(() => import("./pierre-file-tree.tsx"));
 const directoryName = (directory: string) =>
   directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
 
+export type ExplorerTarget = { readonly workspace: number; readonly path: string };
+
 export const FileExplorer = memo(function FileExplorer({
   project,
   hidden,
   active,
   activeFile,
+  folder,
   gitByWorkspace,
   onRefreshGit,
   open,
@@ -32,7 +44,8 @@ export const FileExplorer = memo(function FileExplorer({
   project: ProjectSummary;
   hidden: boolean;
   active: boolean;
-  activeFile?: { readonly workspace: number; readonly path: string };
+  activeFile?: ExplorerTarget;
+  folder?: ExplorerTarget;
   gitByWorkspace: ReadonlyMap<number, WorkspaceGitInfo>;
   onRefreshGit: () => void;
   open: (file: WorkspaceFile) => void;
@@ -44,7 +57,7 @@ export const FileExplorer = memo(function FileExplorer({
   useEscapeLayer(active && searchFocused && Boolean(query), () => setQuery(""));
   const [workspacePath, setWorkspacePath] = useState("");
   const [changedOnly, setChangedOnly] = useState(false);
-  const [reveal, setReveal] = useState<{ workspace: number; path: string }>();
+  const [reveal, setReveal] = useState<ExplorerTarget>();
   const [settledNeedle, setSettledNeedle] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [hasExpandedSubfolders, setHasExpandedSubfolders] = useState(false);
@@ -178,7 +191,7 @@ export const FileExplorer = memo(function FileExplorer({
   const revealPath = reveal ? treeData.toTreePath(reveal.workspace, reveal.path) : undefined;
   const treePaths = useMemo(
     () =>
-      revealPath && !treeData.paths.includes(revealPath)
+      revealPath && !treeData.paths.some((path) => path.startsWith(revealPath))
         ? [...treeData.paths, revealPath]
         : treeData.paths,
     [revealPath, treeData.paths],
@@ -205,13 +218,18 @@ export const FileExplorer = memo(function FileExplorer({
     onRefreshGit();
   }, [project.id, onRefreshGit]);
 
-  const handleRevealActive = useCallback(() => {
-    if (!activeFile) return;
+  const show = (target: ExplorerTarget) => {
     setQuery("");
     setChangedOnly(false);
-    if (selectedIndex !== activeFile.workspace) setWorkspacePath("");
-    setReveal({ ...activeFile });
-  }, [activeFile, selectedIndex]);
+    if (selectedIndex !== target.workspace) setWorkspacePath("");
+    setReveal(target);
+  };
+  const showFolder = useEffectEvent(({ workspace, path }: ExplorerTarget) =>
+    show({ workspace, path: `${path}/` }),
+  );
+  useEffect(() => {
+    if (folder) showFolder(folder);
+  }, [folder]);
 
   const handleCollapseAll = useCallback(() => {
     treeRef.current?.collapseAll();
@@ -299,7 +317,7 @@ export const FileExplorer = memo(function FileExplorer({
             className="icon"
             aria-label={t("Reveal active file")}
             title={t("Reveal active file")}
-            onClick={handleRevealActive}
+            onClick={() => show({ ...activeFile })}
           >
             <LocateFixed />
           </button>
@@ -387,7 +405,7 @@ export const FileExplorer = memo(function FileExplorer({
                   paths={treePaths}
                   gitStatus={treeData.gitStatus}
                   rootDirs={treeData.rootDirs}
-                  activePath={activeTreePath}
+                  activePath={folder ? revealPath : activeTreePath}
                   reveal={revealPath ? reveal : undefined}
                   revealPath={revealPath}
                   searchQuery={search}

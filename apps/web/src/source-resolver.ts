@@ -1,6 +1,7 @@
 import {
   MAX_SERIAL,
   type ResolveProjectFileQuery,
+  type ResolveProjectFileResponse,
   type TicketId,
   type TicketSummary,
   WorkerId,
@@ -14,9 +15,13 @@ type SourceTarget =
   | { readonly kind: "board"; readonly selection: BoardSelection; readonly changed?: true }
   | { readonly kind: "router"; readonly focus: MessageFocus }
   | { readonly kind: "file"; readonly file: WorkspaceFile; readonly focus: FileFocus }
+  | { readonly kind: "directory"; readonly workspace: number; readonly path: string }
   | { readonly kind: "unavailable" };
 
-export type SourceAnchor = QuoteAnchor & { readonly routerEntryId?: number };
+export type SourceAnchor = QuoteAnchor & {
+  readonly routerEntryId?: number;
+  readonly heading?: string;
+};
 
 type SourceContext = {
   readonly tickets: readonly Pick<TicketSummary, "id" | "specVersion">[];
@@ -24,7 +29,7 @@ type SourceContext = {
     id: TicketId,
   ) => Promise<Pick<TicketSummary, "id" | "specVersion"> | undefined>;
   readonly resolveWorker: (id: WorkerId) => Promise<{ ticketId: TicketId }>;
-  readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<WorkspaceFile>;
+  readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<ResolveProjectFileResponse>;
   readonly excerpt?: string;
   readonly deliveredAt?: number;
 };
@@ -76,14 +81,16 @@ export async function resolveSource(
         : { kind: "router", focus: { ...anchor } };
     case "file": {
       const { workspace, routerEntryId, ...focus } = anchor;
-      const file = await context
+      const found = await context
         .resolveFile({
           path: anchor.path,
           ...(workspace && { workspace }),
           ...(routerEntryId && { routerEntryId }),
         })
         .catch(() => undefined);
-      if (!file) return { kind: "unavailable" };
+      if (!found) return { kind: "unavailable" };
+      if ("directory" in found) return { kind: "directory", ...found.directory };
+      const { file } = found;
       return {
         kind: "file",
         file,

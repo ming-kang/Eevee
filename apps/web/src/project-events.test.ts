@@ -9,6 +9,7 @@ import {
   type ProjectHistoryPage,
   type ProjectState,
   QuestionId,
+  type ResolveProjectFileResponse,
   type RouterQuestion,
   summarizeTicket,
   type Ticket,
@@ -405,7 +406,7 @@ test("timeline groups by run newest-first, merges progress/tasks, and dedupes by
   );
   assert.equal(first[1]?.kind === "progress" && first[1].count, 2);
   const task = first[2];
-  assert.ok(task?.kind === "task" && taskLabel(task, en) === "npm test · failed, exit code 1");
+  assert.ok(task?.kind === "task" && taskLabel(task, en) === "npm test · Failed, exit code 1");
   const ended = first[3];
   assert.ok(ended?.kind === "event" && describeEvent(ended.event, en) === "Run failed: boom");
 });
@@ -552,7 +553,7 @@ test("ticket detail merges current status and revision without reassigning Worke
   );
   const working = mergeTicketDetail({ ...summary, workerProgress: [active] }, waiting);
   assert.ok(queued.workers[1] && waiting.workers[1] && working.workers[1]);
-  assert.equal(workerStatusLabel(queued.workers[1]), "queued");
+  assert.equal(workerStatusLabel(queued.workers[1]), "Queued");
   assert.equal(workerStatusLabel(waiting.workers[1]), "Waiting for Router");
   assert.equal(workerStatusLabel(working.workers[1]), "Running");
   assert.equal(working.workers[1]?.progress, "New");
@@ -917,6 +918,34 @@ test("fetched questions upgrade partial summaries, reject stale resolutions, and
     model.state?.questions.map((item) => item.id),
     [QuestionId.from(1), QuestionId.from(2)],
   );
+});
+
+test("a link to a folder opens the folder, and a heading survives resolving the file", async () => {
+  const context = {
+    tickets: [],
+    resolveWorker: async () => assert.fail(),
+    resolveFile: async ({ path }: { path: string }): Promise<ResolveProjectFileResponse> =>
+      path === "docs"
+        ? { directory: { workspace: 1, path } }
+        : {
+            file: {
+              workspace: 0,
+              path,
+              name: path,
+              dir: "",
+              label: path,
+              mimeType: "text/markdown",
+              size: 1,
+            },
+          },
+  };
+  assert.deepEqual(await resolveSource({ kind: "file", path: "docs" }, context), {
+    kind: "directory",
+    workspace: 1,
+    path: "docs",
+  });
+  const target = await resolveSource({ kind: "file", path: "a.md", heading: "setup" }, context);
+  assert.ok(target.kind === "file" && target.focus.heading === "setup");
 });
 
 test("report and message citations never follow a Worker to another Ticket", async () => {

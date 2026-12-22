@@ -39,7 +39,6 @@ export {
   readOutputFileSlice,
   runningTasksNote,
   sliceRetainedOutput,
-  TASK_NOTIFICATION_ENTRY_KIND,
   TASK_READ_MAX_BYTES,
   TASK_RECORD_DOC_KIND,
   TaskLogUnavailableError,

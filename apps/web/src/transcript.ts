@@ -1,5 +1,4 @@
 import {
-  BackgroundTaskId,
   type EntryModelMessagePayload,
   type EntryRecordPayload,
   extractContentText,
@@ -8,10 +7,13 @@ import {
   type NoticeData,
   type ParsedConversationLive,
   parseNoticeData,
+  parseTaskNotification,
   QuestionId,
   REPLY_RECOVERY_ENTRY_KIND,
   type RouterQuestion,
   stripRouterInputFraming,
+  TASK_NOTIFICATION_ENTRY_KIND,
+  type TaskNotification,
   type TicketId,
   type WorkerId,
 } from "@eevee/protocol";
@@ -90,7 +92,7 @@ export type Prose = {
   model?: string;
   durationMs?: number;
   questionId?: QuestionId;
-  taskId?: BackgroundTaskId;
+  task?: TaskNotification;
   from?: "router" | WorkerId;
   sources?: readonly TicketSource[];
   thinking?: string;
@@ -372,7 +374,16 @@ function reduceMessagesSlice(
       finishGroup(false);
       turnStartedAt = at;
       lastActivityAt = at;
-      if (text.trim()) {
+      const task = kind === TASK_NOTIFICATION_ENTRY_KIND ? parseTaskNotification(data) : undefined;
+      if (task) {
+        items.push({
+          kind: "notice",
+          key,
+          text: task.command,
+          task,
+          ...(at !== undefined ? { at } : {}),
+        });
+      } else if (text.trim()) {
         const raw = asRecord(data);
         const noticeData = kind === "eevee.notice" ? parseNoticeData(data) : undefined;
         const sources = noticeSources(noticeData);
@@ -390,7 +401,6 @@ function reduceMessagesSlice(
             ...(at !== undefined ? { at } : {}),
           });
         } else {
-          const { taskId } = raw;
           items.push({
             kind: "notice",
             key,
@@ -398,9 +408,6 @@ function reduceMessagesSlice(
             ...(at !== undefined ? { at } : {}),
             ...(questionId ? { questionId } : {}),
             ...(sources.length ? { sources } : {}),
-            ...(kind === "eevee.task-notification" && BackgroundTaskId.is(taskId)
-              ? { taskId }
-              : {}),
           });
         }
       } else if (asRecord(data).type === "question_answered") {
@@ -664,7 +671,7 @@ export function reduceSettledTranscript(
 
   for (const entry of entries) {
     if (entry.kind === REPLY_RECOVERY_ENTRY_KIND) continue;
-    const notice = entry.kind === "eevee.notice" || entry.kind === "eevee.task-notification";
+    const notice = entry.kind === "eevee.notice" || entry.kind === TASK_NOTIFICATION_ENTRY_KIND;
     const compaction = entry.kind === "pi.compaction";
     const list = entry.model?.length ? entry.model : [{ role: "" }];
     for (let index = 0; index < list.length; index++) {

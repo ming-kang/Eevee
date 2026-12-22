@@ -111,6 +111,13 @@ export class McpServerConnection {
     return this.state.kind;
   }
 
+  get signedIn(): boolean {
+    return (
+      this.state.kind !== "auth_required" &&
+      (this.options.oauth?.isAuthorized(this.options.spec.key) ?? false)
+    );
+  }
+
   get hasResources(): boolean {
     return isLiveState(this.state) && Boolean(this.state.client.serverCapabilities?.resources);
   }

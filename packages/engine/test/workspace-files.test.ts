@@ -20,7 +20,12 @@ import {
   fauxProvider,
   type Message,
 } from "@earendil-works/pi-ai";
-import { API_PREFIX, MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
+import {
+  API_PREFIX,
+  MAX_ATTACHMENT_BYTES,
+  parseFilePart,
+  type ResolveProjectFileResponse,
+} from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { EngineError } from "../src/engine-error.ts";
@@ -703,13 +708,13 @@ test("Router file resolution uses the reply's workspace even before the first vi
       assert.ok(reply);
       const ref = { path: "paper.md", routerEntryId: reply.id };
       await client.updateProject(project.id, { workspaces: roots.toReversed() });
-      assert.equal((await client.resolveProjectFile(project.id, ref)).file.workspace, 1);
+      assert.equal((await fileOf(client.resolveProjectFile(project.id, ref))).workspace, 1);
       assert.equal(
-        (await client.resolveProjectFile(project.id, { ...ref, workspace: "0" })).file.workspace,
+        (await fileOf(client.resolveProjectFile(project.id, { ...ref, workspace: "0" }))).workspace,
         1,
       );
       assert.equal(
-        (await client.resolveProjectFile(project.id, { path: ref.path })).file.workspace,
+        (await fileOf(client.resolveProjectFile(project.id, { path: ref.path }))).workspace,
         0,
       );
       const missing = (error: unknown) =>
@@ -730,6 +735,12 @@ test("Router file resolution uses the reply's workspace even before the first vi
   );
 });
 
+async function fileOf(found: Promise<ResolveProjectFileResponse>) {
+  const target = await found;
+  assert.ok("file" in target);
+  return target.file;
+}
+
 test("file references resolve exactly, never to a similarly named file elsewhere", async () => {
   await withTempDir(async (dir) => {
     const first = join(dir, "first");
@@ -746,12 +757,14 @@ test("file references resolve exactly, never to a similarly named file elsewhere
     try {
       const client = createEeveeClient({ baseUrl: server.url });
       const { project } = await client.createProject({ title: "Paper", workspaces: [first] });
-      const output = await client.resolveProjectFile(project.id, {
-        workspace: first,
-        path: "out/paper.md",
-      });
+      const output = await fileOf(
+        client.resolveProjectFile(project.id, {
+          workspace: first,
+          path: "out/paper.md",
+        }),
+      );
       assert.deepEqual(
-        [output.file.workspace, output.file.path, output.file.label],
+        [output.workspace, output.path, output.label],
         [0, "out/paper.md", "out/paper.md"],
       );
       await assert.rejects(client.resolveProjectFile(project.id, { path: "paper.md" }), missing);
@@ -765,17 +778,24 @@ test("file references resolve exactly, never to a similarly named file elsewhere
         missing,
       );
       await client.updateProject(project.id, { workspaces: [second, first] });
-      const absolute = await client.resolveProjectFile(project.id, {
-        path: join(first, "out", "paper.md"),
-      });
+      const absolute = await fileOf(
+        client.resolveProjectFile(project.id, {
+          path: join(first, "out", "paper.md"),
+        }),
+      );
       assert.deepEqual(
-        [absolute.file.workspace, absolute.file.path, absolute.file.label],
+        [absolute.workspace, absolute.path, absolute.label],
         [1, "out/paper.md", "first/out/paper.md"],
       );
-      const labelled = await client.resolveProjectFile(project.id, { path: "first/out/paper.md" });
-      assert.equal(labelled.file.workspace, 1);
-      const primary = await client.resolveProjectFile(project.id, { path: "paper.md" });
-      assert.deepEqual([primary.file.workspace, primary.file.path], [0, "paper.md"]);
+      const labelled = await fileOf(
+        client.resolveProjectFile(project.id, { path: "first/out/paper.md" }),
+      );
+      assert.equal(labelled.workspace, 1);
+      const primary = await fileOf(client.resolveProjectFile(project.id, { path: "paper.md" }));
+      assert.deepEqual([primary.workspace, primary.path], [0, "paper.md"]);
+      assert.deepEqual(await client.resolveProjectFile(project.id, { path: "first/out" }), {
+        directory: { workspace: 1, path: "out" },
+      });
     } finally {
       await server.close();
       await engine.close();

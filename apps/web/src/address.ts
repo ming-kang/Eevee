@@ -74,10 +74,11 @@ function ticketSteps({ id, delivery, resultFocus, panel, section }: BoardSelecti
 
 function fileSteps(file: FileSpot | undefined) {
   if (!file) return "files";
-  const { workspace, start, end, diff } = file;
+  const { workspace, start, end, heading, diff } = file;
   const query = [
     workspace !== undefined && `in=${encodeURIComponent(workspace)}`,
     start !== undefined && `lines=${start}${end !== undefined && end > start ? `-${end}` : ""}`,
+    heading !== undefined && `at=${encodeURIComponent(heading)}`,
     diff && "diff",
   ].filter(Boolean);
   const path = file.path.split("/").map(encodeURIComponent).join("/");
@@ -93,7 +94,7 @@ export function formatAddress(project: string | undefined, place: Place): string
       case "ticket":
         return place.selection ? ticketSteps(place.selection) : [];
       case "files":
-        return [fileSteps(place.file)];
+        return [fileSteps(place.file ?? place.folder)];
       case "board":
         return place.worker ? workerSteps(place.worker) : ["board"];
     }
@@ -146,6 +147,7 @@ function parseFile(steps: readonly string[], query: string): Place | undefined {
   if (steps.some((step) => !step || step === "." || step === ".." || /[\\/\0]/.test(step))) return;
   const params = new URLSearchParams(query);
   const workspace = params.get("in") || undefined;
+  const heading = params.get("at") || undefined;
   const lines = LINES.exec(params.get("lines") ?? "");
   const start = lines?.[1] ? Number(lines[1]) : undefined;
   const end = lines?.[2] ? Number(lines[2]) : undefined;
@@ -156,6 +158,7 @@ function parseFile(steps: readonly string[], query: string): Place | undefined {
       ...(workspace && { workspace }),
       ...(start !== undefined && { start }),
       ...(start !== undefined && end !== undefined && end > start && { end }),
+      ...(heading && { heading }),
       ...(params.has("diff") && { diff: true }),
     },
   });
@@ -225,13 +228,13 @@ export function addressOf(
         }),
       );
     case "file": {
-      const { path, start, end, diff } = ref;
+      const { path, start, end, heading, diff } = ref;
       const index =
         ref.workspace === undefined ? undefined : resolveWorkspaceIndex(workspaces, ref.workspace);
       const workspace = index === undefined ? undefined : workspaceHint(workspaces, index);
       return formatAddress(
         project,
-        board({ tab: "document", file: { path, workspace, start, end, diff } }),
+        board({ tab: "document", file: { path, workspace, start, end, heading, diff } }),
       );
     }
   }

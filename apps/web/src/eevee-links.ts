@@ -6,7 +6,6 @@ import {
   parseEeveeRef as parseRef,
   plainText,
   type QuestionId,
-  type QuoteAnchor,
   type ResolveProjectFileQuery,
   resolveWorkspaceIndex,
   type TicketId,
@@ -20,6 +19,7 @@ import type { BoardSelection } from "./board.ts";
 import { isPlaceholderImageUrl, workspaceUrl } from "./preview.ts";
 import { questionKey } from "./question-transcript.ts";
 import type { MessageFocus } from "./quote.ts";
+import type { SourceAnchor } from "./source-resolver.ts";
 
 export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
 
@@ -115,7 +115,7 @@ export function parseEeveeRef(href: string, routerEntryId?: number): EeveeRef | 
 export function eeveeFileToQuoteAnchor(
   ref: EeveeFileRef,
   workspaces: readonly string[],
-): Extract<QuoteAnchor, { kind: "file" }> & { routerEntryId?: number } {
+): Extract<SourceAnchor, { kind: "file" }> {
   if (ref.routerEntryId !== undefined) return ref;
   const workspaceIndex =
     ref.workspace === undefined ? undefined : resolveWorkspaceIndex(workspaces, ref.workspace);
@@ -126,6 +126,7 @@ export function eeveeFileToQuoteAnchor(
     ...(workspace !== undefined && { workspace }),
     ...(ref.start !== undefined && { start: ref.start }),
     ...(ref.end !== undefined && { end: ref.end }),
+    ...(ref.heading !== undefined && { heading: ref.heading }),
     ...(ref.diff && { diff: true }),
   };
 }
@@ -203,16 +204,18 @@ export async function resolveWorkspaceImage(
   projectId: ProjectId,
   workspaces: readonly string[],
   ref: EeveeFileRef,
-  resolveFile: (ref: ResolveProjectFileQuery) => Promise<ImageFile>,
+  resolveFile: (
+    ref: ResolveProjectFileQuery,
+  ) => Promise<{ file: ImageFile } | { directory: unknown }>,
 ): Promise<WorkspaceImage | undefined> {
   const { path, workspace, routerEntryId } = eeveeFileToQuoteAnchor(ref, workspaces);
   try {
-    const file = await resolveFile({
+    const found = await resolveFile({
       path,
       ...(workspace && { workspace }),
       ...(routerEntryId && { routerEntryId }),
     });
-    return workspaceImage(projectId, workspaces, ref, file);
+    return "file" in found ? workspaceImage(projectId, workspaces, ref, found.file) : undefined;
   } catch {
     return undefined;
   }
@@ -225,7 +228,8 @@ export function formatFileRefLocation(ref: EeveeFileRef): string {
       : ref.end !== undefined && ref.end > ref.start
         ? `:${ref.start}-${ref.end}`
         : `:${ref.start}`;
-  return `${ref.path}${lines}${ref.diff ? " (diff)" : ""}`;
+  const spot = lines || (ref.heading ? `#${ref.heading}` : "");
+  return `${ref.path}${spot}${ref.diff ? " (diff)" : ""}`;
 }
 
 export function formatFileLineBadge(ref: EeveeFileRef): string | undefined {

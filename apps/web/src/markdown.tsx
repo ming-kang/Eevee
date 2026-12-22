@@ -21,7 +21,7 @@ import {
   type WorkspaceImageSnapshot,
   type WorkspaceImageSources,
 } from "./eevee-links.ts";
-import { headingIndexFor } from "./heading-anchor.ts";
+import { anchorName, headingIndexFor } from "./heading-anchor.ts";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
 import { opensElsewhere, pressOnSpace } from "./place-link.tsx";
@@ -255,6 +255,8 @@ function useWorkspaceImages(
   return { segments, sources: currentDisplay.sources };
 }
 
+type HeadingJump = { readonly heading: string };
+
 function revealHeading(document: Element, href: string) {
   const headings = Array.from(document.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"));
   const heading =
@@ -264,7 +266,10 @@ function revealHeading(document: Element, href: string) {
         href,
       )
     ];
-  if (!heading) return;
+  if (!heading) {
+    showToast("Can’t find {message}", `#${anchorName(href)}`);
+    return;
+  }
   heading.tabIndex = -1;
   heading.focus({ preventScroll: true });
   heading.scrollIntoView({ block: "start" });
@@ -276,6 +281,7 @@ export const Markdown = memo(function Markdown({
   streaming = false,
   richBlocks = true,
   documentFocus,
+  jump,
   routerEntryId,
   resolveLink,
 }: {
@@ -285,6 +291,7 @@ export const Markdown = memo(function Markdown({
   streaming?: boolean;
   richBlocks?: boolean;
   documentFocus?: DocumentFocus;
+  jump?: HeadingJump;
   routerEntryId?: number;
 }) {
   const { locale, t } = useI18n();
@@ -369,6 +376,13 @@ export const Markdown = memo(function Markdown({
   useEffect(() => {
     if (documentFocus && html) revealPreview(documentRef.current);
   }, [documentFocus, html]);
+  const jumped = useRef<HeadingJump>(undefined);
+  const settled = activeMath === needsMath && activeCode === needsCode;
+  useEffect(() => {
+    if (!jump || !html || !settled || !documentRef.current || jumped.current === jump) return;
+    jumped.current = jump;
+    revealHeading(documentRef.current, `#${jump.heading}`);
+  }, [jump, html, settled]);
 
   const onClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
@@ -439,7 +453,7 @@ export const Markdown = memo(function Markdown({
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: delegates native link and button activation.
     <div
-      ref={documentFocus ? documentRef : undefined}
+      ref={documentRef}
       className="markdown"
       data-streaming={streaming || undefined}
       onClick={onClick}
@@ -453,6 +467,7 @@ export const Markdown = memo(function Markdown({
 export const DocumentMarkdown = memo(function DocumentMarkdown({
   source,
   focus,
+  jump,
   resolveImage,
   resolveLink,
 }: {
@@ -460,6 +475,7 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
   resolveImage?: (href: string) => string | undefined;
   resolveLink?: (href: string) => string | undefined;
   focus?: PreviewRange;
+  jump?: HeadingJump;
 }) {
   const documentFocus = useMemo(() => focus && { ...focus, source }, [focus, source]);
   const maybeFrontmatter = frontmatterLead.test(source);
@@ -497,6 +513,7 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
       )}
       <Markdown
         documentFocus={documentFocus}
+        jump={maybeFrontmatter && !parserReady ? undefined : jump}
         source={body}
         resolveImage={resolveImage}
         resolveLink={resolveLink}

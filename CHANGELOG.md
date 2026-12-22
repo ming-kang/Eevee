@@ -37,7 +37,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Use a Worker ID such as `w-42` instead of a conversation or run number. Under `/projects/:projectId`, look up the owning Ticket at `/workers/:workerId` and read `entries`, `stream`, `tasks` or `result` under `/tickets/:ticketId/workers/:workerId`. Acceptance history remains at `/tickets/:ticketId/acceptances`.
 - **Breaking:** The Router uses `ticket create`, `worker start`, `report approve/reject` and `ticket accept`. `ticket accept` cites approved reports by `reportWorkers`. `ticket read` with a delivery `revision` and optional one-based `item` returns that acceptance’s conclusion, delivered items and evidence, even after later acceptances. Workers can wait for an answer with `ask_router`.
 - **Breaking:** `ask_user` takes structured questions and an optional Ticket reference. Answer with `POST /projects/:projectId/questions/:questionId/answer`. The Router can withdraw obsolete questions with `withdraw_question`.
-- Resolve a file reference exactly with `GET /projects/:projectId/files/resolve`. Annotations, deliveries and report file links open that file or report it as unavailable, never a file with a similar name.
+- Resolve a file or directory reference exactly with `GET /projects/:projectId/files/resolve`, which returns `file` or `directory`. Annotations, deliveries and report links open that target or report it as unavailable, never one with a similar name.
 - Filter project tasks by `ticketId` to list one Ticket’s work, including services still running after a Worker reported.
 - **Breaking:** `GET /projects/:projectId/usage` now returns totals, `byRole` and `daily` together. The separate `/usage/daily` endpoint has been removed.
 - Press `Alt+3` to browse the history tree. Search messages and marks, filter by date, switch between dialogue, your messages, marked messages and all activity, and jump to the original without changing the Router’s work.
@@ -63,10 +63,13 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Search on the Board and in the command palette covers every Ticket in the project, including requirements, to-dos, pending questions, deliveries and report summaries.
 - The browser’s Back and Forward buttons, the phone’s back gesture and Eevee’s own Back share one history. Back closes an open dialog or menu first.
 - Every project, Ticket, Worker, report, delivery and file has its own address. Reload it, bookmark it or open it in a new tab. Links copied from Eevee are web addresses, and pasting one into a message turns it into a reference. The page title names what you are looking at.
-- Relative links in replies, reports and Markdown documents, such as `docs/guide.md` or `src/main.ts:12`, open the file. Links to a heading scroll to it.
+- Relative links in replies, reports and Markdown documents, such as `docs/guide.md` or `src/main.ts:12`, open the file. Links to a heading scroll to it, in the same file or another one, and links to a directory show it among the project files. The address of a file keeps the lines or heading.
 - Error messages say what happened and what to do next in your language, beside the field they concern, with the original text under Technical details.
-- If the Engine stops, Eevee says so once, reconnects when it is back and keeps your drafts. If a project is deleted elsewhere, Eevee tells you and moves on.
+- If the Engine stops, Eevee says so once, reconnects when it is back and keeps your drafts. If it comes back as a newer version, Eevee asks you to reload the page. If a project is deleted elsewhere, Eevee tells you and moves on.
 - A provider’s page lists its models first and keeps connection options under Advanced configuration.
+- Signing in to a provider is in your language from start to finish, and the device code has a copy button.
+- Settings → MCP can sign you out of a server, and its status updates by itself while the server connects. The page your browser lands on after signing in says what to do next in Chinese and English. **Breaking:** MCP server status reports `signedIn` instead of `authRequired`.
+- When a background task ends, the Worker’s conversation shows the command, how it ended and a link to its output, instead of the text written for the model.
 - Documents use one toolbar for every file type and can expand over the conversation. Files that cannot be shown explain why and what to do next.
 - Unsaved document edits survive switching projects, and Eevee asks before discarding them.
 - Forms show each error beside its field. If no model is ready, the composer says so before you type.

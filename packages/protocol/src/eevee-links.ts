@@ -21,6 +21,7 @@ export type EeveeFileRef = {
   readonly workspace?: string;
   readonly start?: number;
   readonly end?: number;
+  readonly heading?: string;
   readonly diff?: true;
 };
 
@@ -32,6 +33,7 @@ export type EeveeMessageRef = {
 export type EeveeRef = EeveeTicketRef | EeveeWorkerRef | EeveeFileRef | EeveeMessageRef;
 
 const LINE_HASH = /^L([1-9]\d*)(?:-L?([1-9]\d*))?$/;
+const LINE_LIKE = /^L\d/;
 const LINE_SUFFIX = /:([1-9]\d*)(?:-([1-9]\d*)|:\d+)?$/;
 const URL_SCHEME = /^[a-z][a-z\d+.-]*:/i;
 
@@ -70,12 +72,13 @@ function parseResource(path: string): EeveeTicketRef | EeveeWorkerRef | undefine
   }
 }
 
-function formatFileRef({ path, workspace, start, end, diff }: EeveeFileRef): string {
+function formatFileRef({ path, workspace, start, end, heading, diff }: EeveeFileRef): string {
   const query = [
     ...(workspace === undefined ? [] : [`workspace=${encodeURIComponent(workspace)}`]),
     ...(diff ? ["diff"] : []),
   ].join("&");
-  const lines = start === undefined ? "" : `#L${start}${end === undefined ? "" : `-L${end}`}`;
+  const spot = heading === undefined ? "" : `#${encodeURIComponent(heading)}`;
+  const lines = start === undefined ? spot : `#L${start}${end === undefined ? "" : `-L${end}`}`;
   const encoded = path.split("/").map(encodeURIComponent).join("/");
   return `eevee:file/${encoded}${query && `?${query}`}${lines}`;
 }
@@ -132,6 +135,7 @@ function normalizeRelativeFilePath(raw: string, base?: readonly string[]): strin
 }
 
 type LineRange = Pick<EeveeFileRef, "start" | "end">;
+type Spot = LineRange & Pick<EeveeFileRef, "heading">;
 
 function parseLines(match: RegExpExecArray | null): LineRange | undefined {
   if (!match?.[1]) return undefined;
@@ -143,14 +147,23 @@ function parseLines(match: RegExpExecArray | null): LineRange | undefined {
   return end > start ? { start, end } : { start };
 }
 
+function parseSpot(hash: string): Spot | undefined {
+  if (LINE_LIKE.test(hash)) return parseLines(LINE_HASH.exec(hash));
+  try {
+    return hash ? { heading: decodeURIComponent(hash) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseFileRef(href: string): EeveeFileRef | undefined {
   if (!href.startsWith("eevee:file/")) return undefined;
   let rest = href.slice("eevee:file/".length);
-  let lines: LineRange | undefined;
+  let spot: Spot | undefined;
   const hashIndex = rest.indexOf("#");
   if (hashIndex >= 0) {
-    lines = parseLines(LINE_HASH.exec(rest.slice(hashIndex + 1)));
-    if (!lines) return undefined;
+    spot = parseSpot(rest.slice(hashIndex + 1));
+    if (!spot) return undefined;
     rest = rest.slice(0, hashIndex);
   }
   let workspace: string | undefined;
@@ -178,7 +191,7 @@ function parseFileRef(href: string): EeveeFileRef | undefined {
     kind: "file",
     path,
     ...(workspace !== undefined && { workspace }),
-    ...lines,
+    ...spot,
     ...(diff && { diff }),
   };
 }
@@ -188,18 +201,13 @@ export function parseFileLink(href: string, from?: string): EeveeFileRef | undef
   const location = target.split("?", 1)[0] ?? "";
   const suffix = LINE_SUFFIX.exec(location);
   const raw = suffix ? location.slice(0, suffix.index) : location;
-  if (
-    URL_SCHEME.test(raw) ||
-    raw.startsWith("//") ||
-    raw.endsWith("/") ||
-    (suffix && !/[./\\]/.test(raw))
-  )
+  if (URL_SCHEME.test(raw) || raw.startsWith("//") || (suffix && !/[./\\]/.test(raw)))
     return undefined;
   const rooted = from !== undefined && raw.startsWith("/");
   const base = rooted ? [] : from?.split("/").slice(0, -1);
   const path = normalizeRelativeFilePath(rooted ? raw.slice(1) : raw, base);
   if (!path) return undefined;
-  return { kind: "file", path, ...parseLines(suffix ?? LINE_HASH.exec(hash)) };
+  return { kind: "file", path, ...(suffix ? parseLines(suffix) : parseSpot(hash)) };
 }
 
 export function parseEeveeRef(href: string): EeveeRef | undefined {

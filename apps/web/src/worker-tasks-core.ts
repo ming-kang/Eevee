@@ -3,9 +3,30 @@ import {
   FAILED_TASK_STATUSES,
   isActiveTaskStatus,
   type StreamEndEvent,
+  type TaskNotification,
 } from "@eevee/protocol";
+import type { LocaleKey } from "./i18n-core.ts";
 
 export const TASK_TAIL_LIMIT = 32 * 1024;
+
+export const TASK_STATUS_LABELS: Readonly<Record<BackgroundTaskRecord["status"], LocaleKey>> = {
+  queued: "Queued",
+  running: "Running",
+  stopping: "Stopping",
+  completed: "Completed",
+  failed: "Failed",
+  timed_out: "Timed out",
+  cancelled: "Cancelled",
+  interrupted: "Interrupted",
+};
+
+export const TASK_OUTCOMES: Readonly<Record<TaskNotification["status"], LocaleKey>> = {
+  completed: "Background task finished",
+  failed: "Background task failed",
+  timed_out: "Background task timed out",
+  cancelled: "You stopped this background task",
+  interrupted: "Background task interrupted",
+};
 
 export function isActiveTask(task: Pick<BackgroundTaskRecord, "status">): boolean {
   return isActiveTaskStatus(task.status);

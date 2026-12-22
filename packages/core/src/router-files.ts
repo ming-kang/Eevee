@@ -3,7 +3,7 @@ import { defineDocFamily, type EntryRecord, type Harness } from "@earendil-works
 import { extractContentText, resolveWorkspaceIndex } from "@eevee/protocol";
 import { extractMarkdownRefs } from "./markdown-refs.ts";
 import { SerialPass } from "./serial-pass.ts";
-import { pinWorkspaceFile, type WorkspaceFileRef, type WorkspacePath } from "./workspace-paths.ts";
+import { pinWorkspacePath, type WorkspaceFileRef, type WorkspacePath } from "./workspace-paths.ts";
 
 const RouterFilesDoc = defineDocFamily<{ targets: Record<string, WorkspacePath | null> }, null>({
   kind: "eevee.router-files",
@@ -44,7 +44,7 @@ async function resolveRef(
     if (root === undefined) return undefined;
     workspaces = [root];
   }
-  return pinWorkspaceFile(workspaces, ref.path).catch(() => undefined);
+  return pinWorkspacePath(workspaces, ref.path);
 }
 
 type Pending = {
@@ -111,6 +111,6 @@ export class RouterFiles {
     const doc = await this.#harness.snapshot(RouterFilesDoc, String(entryId), context);
     const target = doc?.targets[keyOf(ref)];
     if (!target || !this.#workspaces().includes(target.workspace)) return undefined;
-    return pinWorkspaceFile([target.workspace], target.path).catch(() => undefined);
+    return pinWorkspacePath([target.workspace], target.path);
   }
 }

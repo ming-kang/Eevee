@@ -1,12 +1,14 @@
 import type { McpStateResponse } from "@eevee/protocol";
 import { Plus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { globalMcp } from "./client.ts";
 import { McpConnection, McpImport } from "./connection.tsx";
 import { McpServerPane, McpStatusDot } from "./server.tsx";
+
+const CONNECTING_REFRESH_MS = 1500;
 
 export function McpTab() {
   const { t } = useI18n();
@@ -17,6 +19,13 @@ export function McpTab() {
     if (data) setLatest(data);
   }, [data]);
   const state = data ?? latest;
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const connecting = state?.status.some(({ status }) => status === "connecting");
+  useEffect(() => {
+    if (!connecting) return;
+    const timer = setInterval(refresh, CONNECTING_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [connecting, refresh]);
   const [selection, setSelection] = useState<string | null>();
   const [mode, setMode] = useState<"form" | "json">("form");
   const names = state
@@ -24,7 +33,6 @@ export function McpTab() {
     : [];
   const selected =
     selection === null ? undefined : (names.find((name) => name === selection) ?? names[0]);
-  const refresh = () => setRevision((value) => value + 1);
   const added = (name: string) => {
     setSelection(name);
     refresh();

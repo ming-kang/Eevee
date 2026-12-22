@@ -12,7 +12,8 @@ import {
   waitForLoopbackSignIn,
 } from "@earendil-works/pi-mcp/oauth";
 import { isEnoent, withFileLock, writeFileAtomic } from "@eevee/agent";
-import type { HttpTransportSpec } from "./transport-spec.ts";
+import { renderSignInPage } from "./sign-in-page.ts";
+import type { ConnectionKey, HttpTransportSpec } from "./transport-spec.ts";
 
 async function safeAuth<T>(run: () => Promise<T>): Promise<T> {
   try {
@@ -69,9 +70,14 @@ export class McpOAuth {
   readonly #credentials: McpOAuthCredentialStore;
   readonly #challenges = new Map<string, OAuthChallenge>();
   readonly #signingIn = new Set<string>();
+  readonly #authorized = new Set<ConnectionKey>();
 
   constructor(home: string) {
     this.#credentials = new McpOAuthCredentialStore(home);
+  }
+
+  isAuthorized(key: ConnectionKey): boolean {
+    return this.#authorized.has(key);
   }
 
   authProvider(spec: HttpTransportSpec) {
@@ -81,7 +87,12 @@ export class McpOAuth {
       onChallenge: (challenge) => this.#challenges.set(spec.key, challenge),
     });
     return {
-      token: () => safeAuth(token),
+      token: async () => {
+        const value = await safeAuth(token);
+        if (value === undefined) this.#authorized.delete(spec.key);
+        else this.#authorized.add(spec.key);
+        return value;
+      },
       onUnauthorized:
         onUnauthorized === undefined
           ? undefined
@@ -95,7 +106,10 @@ export class McpOAuth {
     this.#signingIn.add(spec.key);
     try {
       const client = this.#client(spec);
-      const { callback, redirectUrl } = await listenForLoopbackSignIn(client);
+      const { callback, redirectUrl } = await listenForLoopbackSignIn({
+        ...client,
+        renderPage: renderSignInPage,
+      });
       try {
         const options = {
           ...client,
@@ -128,6 +142,7 @@ export class McpOAuth {
     const store = this.#credentials.forServer(spec);
     await store.withRefreshLock(() => store.clear());
     this.#challenges.delete(spec.key);
+    this.#authorized.delete(spec.key);
   }
 
   #client(spec: HttpTransportSpec) {

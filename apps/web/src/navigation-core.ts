@@ -1,6 +1,6 @@
 import { formatAddress, isAddress, parseAddress } from "./address.ts";
 import type { OverlayStack } from "./escape-stack.ts";
-import { type Place, START } from "./place.ts";
+import { type Place, START, UNPOINTED } from "./place.ts";
 
 export type ReadingEntry<Frame> = {
   readonly views: Map<string, unknown>;
@@ -218,7 +218,7 @@ export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStac
           ? {
               entry: { views: new Map() },
               project,
-              place: { ...current.place, fileFocus: undefined, message: undefined, ...patch },
+              place: { ...current.place, ...UNPOINTED, ...patch },
             }
           : across(project, patch);
       index += 1;

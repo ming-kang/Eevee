@@ -224,6 +224,7 @@
   }
   .provider-secret .icon { @apply absolute top-1/2 right-1 -translate-y-1/2; }
   .provider-oauth { @apply grid gap-2 border-t border-line pt-2; }
+  .provider-device-code { @apply font-mono text-base font-medium tracking-wider text-ink select-all; }
   .provider-advanced > summary { @apply rounded py-1 text-sm font-medium text-muted can-hover-or-open:text-ink; }
   .provider-advanced[open] > :not(summary) { @apply mt-2; }
   .provider-header-row { @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] items-center gap-2; }

@@ -4,8 +4,8 @@ import {
   type ProjectSummary,
   plainText,
   type ResolveProjectFileQuery,
+  type ResolveProjectFileResponse,
   type TicketSummary,
-  type WorkspaceFile,
 } from "@eevee/protocol";
 import {
   ArrowUpRight,
@@ -17,6 +17,7 @@ import {
   FileImage,
   FileSpreadsheet,
   FileText,
+  Folder,
   Globe,
   ImageOff,
   PackageCheck,
@@ -49,7 +50,7 @@ export type RichMarkdownEnv = {
   readonly openBoardRef: (ref: BoardRef) => void;
   readonly openMessageRef: (ref: EeveeMessageRef) => void;
   readonly openFileRef: (ref: EeveeFileRef) => void;
-  readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<WorkspaceFile>;
+  readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<ResolveProjectFileResponse>;
 };
 
 const RichMarkdownContext = createContext<RichMarkdownEnv | undefined>(undefined);
@@ -79,10 +80,12 @@ function FileIcon({ path, diff }: { path: string; diff?: true }) {
 function FileCard({
   label,
   refData,
+  folder,
   env,
 }: {
   label: string;
   refData: EeveeFileRef;
+  folder: boolean;
   env: RichMarkdownEnv;
 }) {
   const { t } = useI18n();
@@ -97,7 +100,11 @@ function FileCard({
       open={() => env.openFileRef(refData)}
     >
       <span className="eevee-card-icon" data-kind={refData.diff ? "diff" : "file"}>
-        <FileIcon path={refData.path} diff={refData.diff} />
+        {folder ? (
+          <Folder aria-hidden="true" />
+        ) : (
+          <FileIcon path={refData.path} diff={refData.diff} />
+        )}
       </span>
       <span className="eevee-card-body">
         <span className="eevee-card-title-row">
@@ -108,7 +115,7 @@ function FileCard({
         {subtitle && <span className="eevee-card-subtitle">{subtitle}</span>}
       </span>
       <span className="eevee-card-action">
-        {t(refData.diff ? "Diff" : "Preview")}
+        {t(refData.diff ? "Diff" : folder ? "Open" : "Preview")}
         <ChevronRight aria-hidden="true" />
       </span>
     </PlaceLink>
@@ -264,7 +271,13 @@ export const EeveeCardGroup = memo(function EeveeCardGroup({
           );
         }
         return item.ref.kind === "file" ? (
-          <FileCard key={item.key} label={item.label} refData={item.ref} env={env} />
+          <FileCard
+            key={item.key}
+            label={item.label}
+            refData={item.ref}
+            folder={/\/(?:[?#]|$)/.test(item.href)}
+            env={env}
+          />
         ) : (
           <TicketRefCard key={item.key} label={item.label} refData={item.ref} env={env} />
         );

@@ -8,7 +8,11 @@ import {
   type TaskRuntime,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { BackgroundTaskId } from "@eevee/protocol";
+import {
+  BackgroundTaskId,
+  TASK_NOTIFICATION_ENTRY_KIND,
+  type TaskNotification,
+} from "@eevee/protocol";
 import {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
@@ -16,7 +20,6 @@ import {
   isTaskActiveStatus,
   isTaskTerminalStatus,
   LOST_TASK_HANDLE_DETAIL,
-  TASK_NOTIFICATION_ENTRY_KIND,
   TaskRecordDoc,
   TasksBoardDoc,
 } from "./docs.ts";
@@ -323,7 +326,7 @@ async function commitTerminalState(
             ...(interrupted && doc.pid !== undefined ? { pid: doc.pid } : {}),
             ...(interrupted && doc.logPath !== undefined ? { logPath: doc.logPath } : {}),
             ...(logBytes === undefined ? {} : { logBytes }),
-          },
+          } satisfies TaskNotification,
         },
       });
     }

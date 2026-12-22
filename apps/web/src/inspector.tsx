@@ -13,6 +13,7 @@ import { BoardList } from "./board-list.tsx";
 import type { FileFocus } from "./document-quote.ts";
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
+import type { ExplorerTarget } from "./file-explorer.tsx";
 import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
@@ -49,6 +50,7 @@ export const Inspector = memo(function Inspector({
   start,
   quote,
   fileFocus,
+  folder,
   clearFileFocus,
   backFromFile,
 }: {
@@ -75,6 +77,7 @@ export const Inspector = memo(function Inspector({
   start?: ReactNode;
   quote?: Quote;
   fileFocus?: FileFocus;
+  folder?: ExplorerTarget;
   clearFileFocus?: () => void;
   backFromFile?: () => void;
 }) {
@@ -146,6 +149,7 @@ export const Inspector = memo(function Inspector({
             active={!closed && tab === "document"}
             quote={quote}
             fileFocus={fileFocus}
+            folder={folder}
             clearFileFocus={clearFileFocus}
             openDocument={openDocument}
             expanded={expanded}

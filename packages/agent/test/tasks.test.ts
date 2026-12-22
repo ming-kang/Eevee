@@ -23,7 +23,11 @@ import {
 } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { BackgroundTaskId, type ShellToolDetails } from "@eevee/protocol";
+import {
+  BackgroundTaskId,
+  type ShellToolDetails,
+  TASK_NOTIFICATION_ENTRY_KIND,
+} from "@eevee/protocol";
 import { createCachedCompactionExtension } from "../src/extensions/cached-compaction/index.ts";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import {
@@ -37,7 +41,6 @@ import {
   RETAINED_OUTPUT_BYTES,
   runningTasksNote,
   startCommand,
-  TASK_NOTIFICATION_ENTRY_KIND,
   TaskLogUnavailableError,
   TaskManager,
   TaskRecordDoc,

@@ -1,5 +1,5 @@
 import type { LoginAuthEvent, LoginPromptEvent, ProviderDetail } from "@eevee/protocol";
-import { ExternalLink } from "lucide-react";
+import { Copy, ExternalLink } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, useAction } from "../api.ts";
 import { describeApiProblem, type Problem, ProblemError, toProblem } from "../error-messages.ts";
@@ -10,11 +10,12 @@ import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { SecretInput } from "./fields.tsx";
+import { loginText } from "./login-text.ts";
 
 function LoginLink({ url, label }: { url: string; label: string }) {
   if (!/^https?:\/\//i.test(url)) return null;
   return (
-    <a href={url} target="_blank" rel="noreferrer" className="button self-start">
+    <a href={url} target="_blank" rel="noreferrer" className="button justify-self-start">
       <ExternalLink /> {label}
     </a>
   );
@@ -26,15 +27,30 @@ function LoginEvent({ event }: { event: LoginAuthEvent }) {
     case "auth_url":
       return (
         <>
-          {event.instructions && <p>{event.instructions}</p>}
+          {event.instructions && <p>{loginText(event.instructions, t)}</p>}
           <LoginLink url={event.url} label={t("Open authorization page")} />
         </>
       );
     case "device_code":
       return (
         <>
-          <p>
-            {t("Device code:")} <code className="status font-mono">{event.userCode}</code>
+          <p className="flex flex-wrap items-center gap-2">
+            {t("Enter this code on the verification page:")}
+            <code className="provider-device-code">{event.userCode}</code>
+            <button
+              type="button"
+              className="icon"
+              aria-label={t("Copy code")}
+              title={t("Copy code")}
+              onClick={() =>
+                void navigator.clipboard.writeText(event.userCode).then(
+                  () => showToast("Code copied"),
+                  () => showToast("Copy failed"),
+                )
+              }
+            >
+              <Copy />
+            </button>
           </p>
           <LoginLink url={event.verificationUri} label={t("Open verification page")} />
         </>
@@ -42,14 +58,14 @@ function LoginEvent({ event }: { event: LoginAuthEvent }) {
     case "info":
       return (
         <>
-          <p>{event.message}</p>
+          <p>{loginText(event.message, t)}</p>
           {event.links?.map(({ url, label }) => (
-            <LoginLink key={url} url={url} label={label ?? t("Open link")} />
+            <LoginLink key={url} url={url} label={label ? loginText(label, t) : t("Open link")} />
           ))}
         </>
       );
     case "progress":
-      return <p role="status">{event.message}</p>;
+      return <p role="status">{loginText(event.message, t)}</p>;
   }
 }
 
@@ -80,6 +96,8 @@ export function OAuthPanel({
   const [error, setError] = useState<Problem>();
   const submit = useAction();
   const promptId = useId();
+  const question = prompt && (promptLabel ?? loginText(prompt.message, t));
+  const optional = prompt?.type === "text";
 
   useEffect(
     () => () => {
@@ -202,19 +220,22 @@ export function OAuthPanel({
         >
           {prompt.type === "select" ? (
             <div className="field">
-              <span>{promptLabel ?? prompt.message}</span>
+              <span>{question}</span>
               <Select
                 id={promptId}
                 variant="field"
-                ariaLabel={promptLabel ?? prompt.message}
+                ariaLabel={question}
                 value={input}
-                options={prompt.options.map(({ id, label }) => ({ value: id, label }))}
+                options={prompt.options.map(({ id, label }) => ({
+                  value: id,
+                  label: loginText(label, t),
+                }))}
                 onChange={setInput}
               />
             </div>
           ) : (
             <label htmlFor={promptId}>
-              {promptLabel ?? prompt.message}
+              {question}
               <input
                 id={promptId}
                 type={prompt.type === "secret" ? "password" : "text"}
@@ -228,7 +249,7 @@ export function OAuthPanel({
           <button
             className="primary justify-self-start"
             type="submit"
-            disabled={submit.busy || !input}
+            disabled={submit.busy || (!input && !optional)}
           >
             {t("Submit")}
           </button>
@@ -306,9 +327,11 @@ export function ProviderAuth({
         <OAuthPanel
           providerId={provider.id}
           label={
-            provider.authMethods.oauthLabel
-              ? t("Sign in to {provider}", { provider: provider.name })
-              : t("Sign in with OAuth")
+            provider.configured && provider.authType === "oauth"
+              ? t("Sign in again")
+              : provider.authMethods.oauthLabel
+                ? t("Sign in to {provider}", { provider: provider.name })
+                : t("Sign in with OAuth")
           }
           client={api}
           refresh={refresh}

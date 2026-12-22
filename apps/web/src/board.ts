@@ -77,7 +77,7 @@ export function workerStatusLabel(worker: {
   phase?: TicketWorkerProgress["phase"];
 }) {
   if (worker.status === "running" && worker.phase)
-    return worker.phase === "queued" ? "queued" : "Waiting for Router";
+    return worker.phase === "queued" ? "Queued" : "Waiting for Router";
   return TICKET_STATUS_LABELS[worker.status];
 }
 

@@ -111,7 +111,7 @@ function toSnapshotPayload(
     roles: { router: snap.roles.router, worker: snap.roles.worker },
     exposure: snap.exposure,
     hasResources: snap.hasResources,
-    ...(snap.authRequired === undefined ? {} : { authRequired: snap.authRequired }),
+    ...(snap.signedIn === undefined ? {} : { signedIn: snap.signedIn }),
     ...(snap.tools === undefined
       ? {}
       : {

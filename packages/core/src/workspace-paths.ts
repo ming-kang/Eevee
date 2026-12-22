@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { ProjectError } from "./errors.ts";
@@ -58,18 +59,28 @@ export function workspacePathCandidates(
   return candidates;
 }
 
-export async function pinWorkspaceFile(
+export async function pinWorkspacePath(
   workspaces: readonly string[],
   path: string,
-): Promise<WorkspacePath> {
+  accepts: (found: Stats) => boolean = (found) => found.isFile() || found.isDirectory(),
+): Promise<WorkspacePath | undefined> {
   for (const candidate of workspacePathCandidates(workspaces, { path })) {
     const root = await realpath(candidate.workspace).catch(() => undefined);
     if (!root) continue;
     const target = await realpath(resolve(root, candidate.path)).catch(() => undefined);
     if (!target || !within(root, target)) continue;
-    const file = await stat(target).catch(() => undefined);
-    if (file?.isFile()) return candidate;
+    const found = await stat(target).catch(() => undefined);
+    if (found && accepts(found)) return candidate;
   }
+  return undefined;
+}
+
+export async function pinWorkspaceFile(
+  workspaces: readonly string[],
+  path: string,
+): Promise<WorkspacePath> {
+  const pinned = await pinWorkspacePath(workspaces, path, (found) => found.isFile());
+  if (pinned) return pinned;
   throw new ProjectError(
     "invalid_request",
     `Delivered file ${path} was not found in the project workspaces. Use a path relative to ${workspaces[0]} or an absolute path inside a workspace.`,

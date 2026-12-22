@@ -17,6 +17,7 @@ import {
   lastOutputLine,
   orderTasks,
   TASK_LAST_LINE_BYTES,
+  TASK_STATUS_LABELS,
   TASK_TAIL_LIMIT,
   taskElapsed,
 } from "./worker-tasks-core.ts";
@@ -242,7 +243,7 @@ export function RunTasks({
                 <code className="truncate">{task.command}</code>
               </button>
               <span className="status" data-status={task.status}>
-                {t(task.status)}
+                {t(TASK_STATUS_LABELS[task.status])}
               </span>
               {task.detached && <span className="worker-task-service">{t("Service")}</span>}
               {task.exitCode !== undefined && !isActiveTask(task) && (

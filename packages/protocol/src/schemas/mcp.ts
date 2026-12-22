@@ -63,7 +63,7 @@ const McpServerSnapshotSchema = obj({
   roles: opt(McpServerRolesSchema),
   exposure: opt(McpExposureSchema),
   hasResources: opt(bool()),
-  authRequired: opt(bool()),
+  signedIn: opt(bool()),
   tools: opt(arr(McpServerToolSummarySchema)),
   recentLogs: opt(arr(str())),
   scope: opt(oneOf(["global", "project", "override"])),

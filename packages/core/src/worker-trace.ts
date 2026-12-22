@@ -6,8 +6,12 @@ import {
   type Tx,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/agent";
-import { clipText, routerInputText, type TicketId } from "@eevee/protocol";
+import {
+  clipText,
+  routerInputText,
+  TASK_NOTIFICATION_ENTRY_KIND,
+  type TicketId,
+} from "@eevee/protocol";
 import { RouterMessageEntry, type StoredWorker } from "./docs.ts";
 import { hasActiveRun, workerConversationId } from "./ticket-workers.ts";
 

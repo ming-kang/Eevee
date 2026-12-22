@@ -9,7 +9,11 @@ import {
   isIgnoredByRules,
 } from "@eevee/agent";
 import { type WorkspaceFileRef, workspacePathCandidates } from "@eevee/core";
-import type { ProjectFileTreeResponse, WorkspaceFile } from "@eevee/protocol";
+import type {
+  ProjectFileTreeResponse,
+  ResolveProjectFileResponse,
+  WorkspaceFile,
+} from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
 const SKIP_DIRS = new Set([
@@ -166,22 +170,24 @@ export async function resolveInsideWorkspace(root: string, relPath: string): Pro
   return realCandidate;
 }
 
-export async function resolveWorkspaceFileRef(
+export async function resolveWorkspaceRef(
   workspaces: readonly string[],
   ref: WorkspaceFileRef,
-): Promise<WorkspaceFile> {
+): Promise<ResolveProjectFileResponse> {
   for (const candidate of workspacePathCandidates(workspaces, ref)) {
     const workspace = workspaces.indexOf(candidate.workspace);
     const found = await resolveInsideWorkspace(candidate.workspace, candidate.path)
       .then((path) => stat(path))
       .catch(() => undefined);
-    if (workspace < 0 || !found?.isFile()) continue;
+    if (workspace < 0 || !found) continue;
+    if (found.isDirectory()) return { directory: { workspace, path: candidate.path } };
+    if (!found.isFile()) continue;
     const name = basename(candidate.path);
     const label =
       workspaces.length > 1
         ? `${basename(resolve(candidate.workspace))}/${candidate.path}`
         : candidate.path;
-    return {
+    const file = {
       workspace,
       path: candidate.path,
       name,
@@ -190,6 +196,7 @@ export async function resolveWorkspaceFileRef(
       mimeType: mimeForPath(candidate.path),
       size: found.size,
     };
+    return { file };
   }
   throw fileNotFound(ref.path);
 }

@@ -145,7 +145,8 @@ test("parses workspace file, line range, diff and workspace hint refs while bloc
     "eevee://file/paper.md",
     "eevee:file/paper.md#L0",
     "eevee:file/paper.md#L20-L10",
-    "eevee:file/paper.md#other",
+    "eevee:file/paper.md#",
+    "eevee:file/paper.md#%E0%A4%A",
     "eevee:file/paper.md?unknown=1",
     "eevee:file/paper.md?diff=no",
   ]) {
@@ -198,7 +199,7 @@ test("standalone and prose images share the Engine selection and pin the preview
   ]) {
     const resolved = await resolveWorkspaceImage(projectA, workspaces, ref, async (request) => {
       assert.deepEqual(request, { path: "docs/fig.png" });
-      return file;
+      return { file };
     });
     assert.ok(resolved);
     assert.deepEqual(resolved.ref, {
@@ -248,7 +249,7 @@ test("settled Router references keep their printed hint until the Engine resolve
   assert.deepEqual(eeveeFileToQuoteAnchor(ref, roots), ref);
   const image = await resolveWorkspaceImage(projectA, roots, ref, async (query) => {
     assert.deepEqual(query, { path: "fig.png", workspace: "0", routerEntryId: 12 });
-    return { path: "fig.png", workspace: 1 };
+    return { file: { path: "fig.png", workspace: 1 } };
   });
   assert.deepEqual(image, {
     url: `/api/v2/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,

@@ -12,6 +12,7 @@ export type FileSpot = {
   readonly workspace?: string;
   readonly start?: number;
   readonly end?: number;
+  readonly heading?: string;
   readonly diff?: true;
 };
 
@@ -22,11 +23,17 @@ export type Place = {
   readonly tab: InspectorTab;
   readonly message?: RouterFocus;
   readonly file?: FileSpot;
+  readonly folder?: FileSpot;
   readonly worker?: WorkerSpot;
   readonly fileFocus?: FileFocus;
 };
 
 export const START: Place = { expanded: false, surface: "center", tab: "board" };
+export const UNPOINTED = {
+  fileFocus: undefined,
+  message: undefined,
+  folder: undefined,
+} satisfies Partial<Place>;
 
 export type MobileView = "conversation" | InspectorTab | "projects";
 export type LayoutKind = "wide" | "drawer" | "mobile";

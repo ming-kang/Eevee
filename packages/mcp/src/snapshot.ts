@@ -26,7 +26,7 @@ export type McpServerSnapshot = {
   readonly roles: ResolvedMcpServerRoles;
   readonly exposure: McpExposure;
   readonly hasResources: boolean;
-  readonly authRequired?: boolean;
+  readonly signedIn?: boolean;
   readonly tools?: readonly McpServerToolSummary[];
   readonly recentLogs?: readonly string[];
 };
@@ -52,6 +52,7 @@ type McpConnectionState = {
   readonly instructions?: string;
   readonly error?: string;
   readonly hasResources: boolean;
+  readonly signedIn?: boolean;
 };
 
 export function buildMcpServerSnapshot(
@@ -70,7 +71,7 @@ export function buildMcpServerSnapshot(
     toolCount: tools.length,
     ...(error === undefined ? {} : { error }),
     hasResources: connection.hasResources,
-    ...(status === "auth_required" ? { authRequired: true } : {}),
+    ...(connection.signedIn ? { signedIn: true } : {}),
     ...(tools.length > 0 || status === "connected" || status === "degraded"
       ? {
           tools: tools.map((tool) => ({

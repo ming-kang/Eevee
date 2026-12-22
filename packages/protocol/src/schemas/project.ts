@@ -11,6 +11,7 @@ import {
   opt,
   type Static,
   str,
+  union,
   unsafe,
 } from "@earendil-works/pi-schema";
 import { ENV_VAR_NAME_PATTERN } from "../context-budget.ts";
@@ -235,7 +236,10 @@ export const ListProjectFilesResponseSchema = obj({
 });
 export type ListProjectFilesResponse = Static<typeof ListProjectFilesResponseSchema>;
 
-export const ResolveProjectFileResponseSchema = obj({ file: WorkspaceFileSchema });
+export const ResolveProjectFileResponseSchema = union([
+  obj({ file: WorkspaceFileSchema }),
+  obj({ directory: obj({ workspace: int({ minimum: 0 }), path: str({ minLength: 1 }) }) }),
+]);
 export type ResolveProjectFileResponse = Static<typeof ResolveProjectFileResponseSchema>;
 
 const WorkspaceTreeSnapshotSchema = obj({

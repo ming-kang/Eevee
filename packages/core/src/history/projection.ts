@@ -10,8 +10,12 @@ import {
   ResetEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/agent";
-import { parseFilePart, parseNoticeData } from "@eevee/protocol";
+import {
+  parseFilePart,
+  parseNoticeData,
+  parseTaskNotification,
+  TASK_NOTIFICATION_ENTRY_KIND,
+} from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND, RouterDispatchEntry } from "../docs.ts";
 import { MarkEntry } from "./marks.ts";
 import type {
@@ -101,8 +105,9 @@ function activityFor(entry: EntryRecord): HistoryActivity | undefined {
   if (!message) return;
   const base = { entryId: entry.id, at: message.timestamp };
   if (CompactionEntry.is(entry)) return { ...base, source: "compaction", text: "Compaction" };
-  if (entry.kind === TASK_NOTIFICATION_ENTRY_KIND && message.role === "user")
-    return { ...base, source: "task", text: userText(message.content) };
+  const task =
+    entry.kind === TASK_NOTIFICATION_ENTRY_KIND ? parseTaskNotification(entry.data) : undefined;
+  if (task) return { ...base, source: "task", text: task.command };
   if (
     message.role !== "assistant" ||
     message.stopReason === "error" ||

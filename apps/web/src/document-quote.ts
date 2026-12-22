@@ -224,6 +224,7 @@ export type FileFocus = {
   workspace: number;
   start?: number;
   end?: number;
+  heading?: string;
   excerpt?: string;
   revision?: "HEAD";
   diff?: true;

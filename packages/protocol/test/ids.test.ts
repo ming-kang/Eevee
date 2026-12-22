@@ -167,7 +167,8 @@ test("plain Markdown links are workspace files, with or without a line", () => {
     ["src\\main.ts:12", { path: "src/main.ts", start: 12 }],
     ["src/main.ts:12-20", { path: "src/main.ts", start: 12, end: 20 }],
     ["src/main.ts:12:5", { path: "src/main.ts", start: 12 }],
-    ["README.md#install", { path: "README.md" }],
+    ["README.md#install", { path: "README.md", heading: "install" }],
+    ["docs/", { path: "docs" }],
   ] as const) {
     assert.deepEqual(parseEeveeRef(href), { kind: "file", ...ref }, href);
   }
@@ -177,7 +178,7 @@ test("plain Markdown links are workspace files, with or without a line", () => {
     "?q=1",
     "/etc/hosts",
     "//example.org/a",
-    "docs/",
+    "./",
     "../outside.md",
     "https://example.org/a.md",
     "mailto:a@example.org",
@@ -197,9 +198,16 @@ test("links inside a document resolve from its directory and stay in the workspa
     ["../../README.md", "README.md"],
     ["/src/main.ts", "src/main.ts"],
     ["a/../b.md", "docs/guide/b.md"],
+    ["images/", "docs/guide/images"],
+    ["../", "docs"],
   ] as const) {
     assert.equal(parseFileLink(href, from)?.path, path, href);
   }
+  assert.deepEqual(parseFileLink("../api.md#%E5%AE%89%E8%A3%85-setup", from), {
+    kind: "file",
+    path: "docs/api.md",
+    heading: "安装-setup",
+  });
   for (const href of ["../../../secret.md", "..%2f..%2fsecret.md", "//example.org/a", "#top"]) {
     assert.equal(parseFileLink(href, from), undefined, href);
   }
@@ -208,6 +216,7 @@ test("links inside a document resolve from its directory and stay in the workspa
 test("file references survive formatting", () => {
   for (const ref of [
     { kind: "file", path: "docs/a b#c.md", workspace: "My Docs", start: 2, end: 5, diff: true },
+    { kind: "file", path: "docs/a.md", heading: "安装 setup" },
     { kind: "file", path: "README.md", start: 7 },
     { kind: "file", path: "图表.png" },
   ] as const) {

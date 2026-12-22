@@ -8,6 +8,7 @@ import type {
 import { SquareTerminal } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
+import { TICKET_STATUS_LABELS } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import { useProjectSignal } from "./project-events.tsx";
 import { type TimelineTarget, ticketTasksStale } from "./project-events-core.ts";
@@ -27,6 +28,7 @@ import {
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 import { workerDisplayName } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
+import { TASK_STATUS_LABELS } from "./worker-tasks-core.ts";
 
 async function requestActiveTicketTasks(
   projectId: ProjectId,
@@ -175,7 +177,7 @@ function StopImpactDetails({
               <li key={worker.id}>
                 <span>{workerDisplayName(worker)}</span>
                 <span className="status" data-status={worker.status}>
-                  {t(worker.status)}
+                  {t(TICKET_STATUS_LABELS[worker.status])}
                 </span>
               </li>
             ))}
@@ -197,7 +199,7 @@ function StopImpactDetails({
                 <div className="ticket-stop-task-meta">
                   <span>{owners.get(task.workerId) ?? task.workerId}</span>
                   <span className="status" data-status={task.status}>
-                    {t(task.status)}
+                    {t(TASK_STATUS_LABELS[task.status])}
                   </span>
                 </div>
               </li>

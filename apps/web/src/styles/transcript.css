@@ -67,6 +67,8 @@
     --ev-row-time-bg: var(--ev-surface);
   }
   .notice-header { @apply mb-1 flex items-center justify-between gap-2 text-xs text-muted; }
+  .task-notice { @apply grid justify-items-start gap-1.5 text-[13px]; }
+  .task-notice > code { @apply max-w-full font-mono text-xs whitespace-pre-wrap wrap-anywhere text-ink; }
   .notice-from { @apply mb-1 inline-block text-xs text-subtle; }
   .question-turn { @apply min-w-0 wrap-anywhere rounded-xl; scroll-margin-block: 2rem; }
   .question-turn:focus { @apply outline-none; }
@@ -111,7 +113,7 @@
   .message-references { @apply mt-1 flex flex-wrap gap-1.5 text-xs; }
   .message-references li { @apply max-w-full rounded-lg border border-line bg-canvas px-2 py-1 wrap-anywhere; }
   .message-references li > span { @apply mr-0.5 text-muted; }
-  .notice-action { @apply mt-2 inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium; color: var(--ev-link); }
+  .notice-action { @apply mt-2 -ml-2 inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium; color: var(--ev-link); }
   .notice-action:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   .notice-action > svg { @apply size-3.5; }
   .user-message {

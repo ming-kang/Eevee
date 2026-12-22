@@ -345,34 +345,44 @@ export function App() {
         />
       )}
       {(dialog?.kind === "new" || editingProject) && (
-        <Suspense fallback={null}>
-          <ProjectEditor
-            key={`project-editor:${editingProject?.id ?? "new"}`}
-            project={editingProject}
-            icon={editingProject ? getProjectIcon(editingProject.id) : undefined}
-            close={closeDialog}
-            deleted={(id) => {
-              const index = projects.findIndex((item) => item.id === id);
-              const adjacent = projects[index + 1] ?? projects[index - 1];
-              setProjects((current) => current.filter((item) => item.id !== id));
-              cleanupProjectClientState(id);
-              if (project?.id === id) {
-                if (adjacent) navigation.leave(START, { project: projectSlug(adjacent.id) });
-                else {
-                  removeStorage(projectKey);
-                  navigation.reset();
+        <PanelBoundary
+          dialog={{
+            title: t(editingProject ? "Project settings" : "New project"),
+            close: closeDialog,
+          }}
+        >
+          <Suspense fallback={null}>
+            <ProjectEditor
+              key={`project-editor:${editingProject?.id ?? "new"}`}
+              project={editingProject}
+              icon={editingProject ? getProjectIcon(editingProject.id) : undefined}
+              close={closeDialog}
+              deleted={(id) => {
+                const index = projects.findIndex((item) => item.id === id);
+                const adjacent = projects[index + 1] ?? projects[index - 1];
+                setProjects((current) => current.filter((item) => item.id !== id));
+                cleanupProjectClientState(id);
+                if (project?.id === id) {
+                  if (adjacent) navigation.leave(START, { project: projectSlug(adjacent.id) });
+                  else {
+                    removeStorage(projectKey);
+                    navigation.reset();
+                  }
                 }
-              }
-              closeDialog();
-              setProjectsRevision((current) => current + 1);
-              refreshReadiness();
-            }}
-            saved={saveProject}
-          />
-        </Suspense>
+                closeDialog();
+                setProjectsRevision((current) => current + 1);
+                refreshReadiness();
+              }}
+              saved={saveProject}
+            />
+          </Suspense>
+        </PanelBoundary>
       )}
       {dialog?.kind === "settings" && (
-        <PanelBoundary resetKeys={[project?.id, dialog.tab]}>
+        <PanelBoundary
+          resetKeys={[project?.id, dialog.tab]}
+          dialog={{ title: t("Settings"), close: closeDialog }}
+        >
           <Suspense fallback={null}>
             <Settings
               key={dialog.tab}
