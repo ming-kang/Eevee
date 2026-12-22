@@ -54,10 +54,25 @@ test("previewKind maps MIME types; HTML sandbox never forwards the referrer", ()
       "image/png",
       "text/typescript",
       "application/octet-stream",
+      "application/zip",
+      "audio/mpeg",
+      "video/mp4",
       "text/html",
       "application/vnd.ms-excel",
     ].map(previewKind),
-    ["markdown", "pdf", "table", "image", "text", "download", "html", "spreadsheet"],
+    [
+      "markdown",
+      "pdf",
+      "table",
+      "image",
+      "text",
+      "unknown",
+      "download",
+      "audio",
+      "video",
+      "html",
+      "spreadsheet",
+    ],
   );
   assert.deepEqual(htmlPreviewAttributes, {
     sandbox: "allow-scripts allow-forms allow-modals allow-downloads",
@@ -401,29 +416,32 @@ test("table preview maps selected rows across quoted physical newlines and detec
   const rows = parseTable(source, ",");
   assert.deepEqual(rows[1], { cells: ["1", 'two\r\n"lines"'], start: 2, end: 3 });
   assert.deepEqual(rows[2], { cells: ["x", "y"], start: 4, end: 4 });
-  assert.deepEqual(rows.at(-1), { cells: ["x", "y"], start: 251, end: 251 });
-  assert.equal(rows.length, 250);
+  assert.deepEqual(rows.at(-1), { cells: ["x", "y"], start: 253, end: 253 });
+  assert.equal(rows.length, 252);
 });
 
 test("table focus highlights all overlapping rows or shows the entire requested source range", () => {
   const csv = `a,b\n${"1,2\n".repeat(198)}`;
   const range = { start: 163, end: 165 };
   assert.deepEqual(
-    tablePreview(csv, ",", range)
+    tablePreview(csv, ",", { focus: range })
       .rows?.filter((row) => intersects(row, range))
       .map((row) => row.start),
     [163, 164, 165],
   );
   const tsv = `a\tb\n"line\nline"\tb\n${"1\t2\n".repeat(248)}3\t4`;
-  const visible = tablePreview(tsv, "\t", { start: 251, end: 251 });
-  assert.equal(visible.truncated, true);
+  const visible = tablePreview(tsv, "\t");
+  assert.equal(visible.rows?.length, 251);
+  assert.equal(visible.total, 251);
   assert.deepEqual(
     visible.rows?.filter((row) => intersects(row, { start: 3, end: 3 })).map((row) => row.start),
     [2],
   );
-  const selection = tablePreview(tsv, "\t", { start: 251, end: 252 }).selection;
-  assert.equal(selection?.selected, "1\t2\n3\t4");
-  assert.equal(tablePreview(tsv, "\t", { start: 252, end: 252 }).selection?.selected, "3\t4");
+  assert.equal(tablePreview(tsv, "\t", { focus: { start: 252, end: 252 } }).rows?.length, 251);
+  const long = `a\tb\n${"1\t2\n".repeat(6000)}`;
+  assert.equal(tablePreview(long, "\t", { limit: 1000 }).rows?.length, 1000);
+  const selection = tablePreview(long, "\t", { focus: { start: 5999, end: 6000 } }).selection;
+  assert.equal(selection?.selected, "1\t2\n1\t2");
 });
 
 test("focused documents preserve the restricted renderer for links and escape source fallbacks", () => {

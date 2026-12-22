@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
-import { tablePreview } from "./preview.ts";
+import { TABLE_ROWS, tablePreview } from "./preview.ts";
 import { intersects, type PreviewRange, revealPreview } from "./preview-focus.ts";
 import { Empty } from "./ui.tsx";
 
@@ -15,7 +15,11 @@ export const TablePreview = memo(function TablePreview({
 }) {
   const { t } = useI18n();
   const root = useRef<HTMLDivElement>(null);
-  const preview = useMemo(() => tablePreview(source, delimiter, focus), [source, delimiter, focus]);
+  const [limit, setLimit] = useState(TABLE_ROWS);
+  const preview = useMemo(
+    () => tablePreview(source, delimiter, { limit, ...(focus && { focus }) }),
+    [source, delimiter, limit, focus],
+  );
   useEffect(() => {
     if (focus && preview) revealPreview(root.current);
   }, [focus, preview]);
@@ -31,7 +35,8 @@ export const TablePreview = memo(function TablePreview({
       </div>
     );
   }
-  const [headers, ...body] = preview.rows;
+  const { rows, total } = preview;
+  const [headers, ...body] = rows;
   if (!headers) return <Empty>{t("Empty table.")}</Empty>;
   return (
     <div className="table-preview scroll" ref={root}>
@@ -43,14 +48,14 @@ export const TablePreview = memo(function TablePreview({
           >
             {headers.cells.map((cell, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: table columns follow file order.
-              <th scope="col" key={`${index}:${cell}`}>
+              <th scope="col" key={`${index}:${cell}`} data-row={index ? undefined : ""}>
                 {cell}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {body.map((row) => (
+          {body.map((row, line) => (
             <tr
               key={row.start}
               data-lines={`${row.start}-${row.end}`}
@@ -58,13 +63,33 @@ export const TablePreview = memo(function TablePreview({
             >
               {row.cells.map((cell, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: table cells follow file order.
-                <td key={`${index}:${cell}`}>{cell}</td>
+                <td key={`${index}:${cell}`} data-row={index ? undefined : line + 1}>
+                  {cell}
+                </td>
               ))}
             </tr>
           ))}
         </tbody>
       </table>
-      {preview.truncated && <Empty>{t("Showing the first 250 rows.")}</Empty>}
+      <div className="table-preview-footer">
+        <span>
+          {rows.length < total
+            ? t("Showing {shown} of {total} rows", {
+                shown: (rows.length - 1).toLocaleString(),
+                total: (total - 1).toLocaleString(),
+              })
+            : t("{count} rows", { count: total - 1 })}
+        </span>
+        {rows.length < total && (
+          <button
+            type="button"
+            className="tab"
+            onClick={() => setLimit(rows.length + TABLE_ROWS * 4)}
+          >
+            {t("Show more")}
+          </button>
+        )}
+      </div>
     </div>
   );
 });

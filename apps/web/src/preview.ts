@@ -8,96 +8,12 @@ import {
 } from "@eevee/protocol";
 import { type PreviewRange, sourceSelection } from "./preview-focus.ts";
 
-const extMime: Record<string, string> = {
-  astro: "text/x-astro",
-  c: "text/x-c",
-  cc: "text/x-c++",
-  cfg: "text/plain",
-  cjs: "text/javascript",
-  conf: "text/plain",
-  cpp: "text/x-c++",
-  cs: "text/x-csharp",
-  css: "text/css",
-  csv: "text/csv",
-  cts: "text/typescript",
-  tsv: "text/tab-separated-values",
-  editorconfig: "text/plain",
-  env: "text/plain",
-  example: "text/plain",
-  gitignore: "text/plain",
-  go: "text/x-go",
-  graphql: "text/x-graphql",
-  h: "text/x-c",
-  hpp: "text/x-c++",
-  htm: "text/html",
-  html: "text/html",
-  ini: "text/plain",
-  java: "text/x-java",
-  js: "text/javascript",
-  json: "application/json",
-  jsonc: "application/json",
-  jsonl: "application/jsonl",
-  jsx: "text/jsx",
-  kt: "text/x-kotlin",
-  less: "text/css",
-  local: "text/plain",
-  lock: "text/plain",
-  log: "text/plain",
-  lua: "text/x-lua",
-  md: "text/markdown",
-  mdx: "text/markdown",
-  mjs: "text/javascript",
-  mts: "text/typescript",
-  npmrc: "text/plain",
-  php: "text/x-php",
-  prisma: "text/plain",
-  py: "text/x-python",
-  rb: "text/x-ruby",
-  rs: "text/x-rust",
-  sass: "text/css",
-  scss: "text/css",
-  sh: "text/x-sh",
-  sql: "text/x-sql",
-  svelte: "text/x-svelte",
-  swift: "text/x-swift",
-  toml: "text/x-toml",
-  ts: "text/typescript",
-  tsx: "text/tsx",
-  txt: "text/plain",
-  vue: "text/x-vue",
-  xml: "text/xml",
-  yaml: "text/yaml",
-  yml: "text/yaml",
-  zig: "text/x-zig",
-  avif: "image/avif",
-  bmp: "image/bmp",
-  gif: "image/gif",
-  ico: "image/x-icon",
-  jpeg: "image/jpeg",
-  jpg: "image/jpeg",
-  png: "image/png",
-  svg: "image/svg+xml",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  webp: "image/webp",
-  pdf: "application/pdf",
-  xls: "application/vnd.ms-excel",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-};
-
-export function mimeForFilename(name: string): string {
-  const lower = name.toLowerCase();
-  if (lower.startsWith(".env")) return "text/plain";
-  const dot = lower.lastIndexOf(".");
-  if (dot <= 0) return "text/plain";
-  const ext = lower.slice(dot + 1);
-  return extMime[ext] ?? (lower.startsWith(".") ? "text/plain" : "application/octet-stream");
-}
-
 export function previewKind(mime: string) {
   if (mime === "application/pdf") return "pdf";
   if (mime === "text/html") return "html";
   if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("audio/")) return "audio";
+  if (mime.startsWith("video/")) return "video";
   if (mime === "text/markdown") return "markdown";
   if (mime === "text/csv" || mime === "text/tab-separated-values") return "table";
   if (
@@ -110,7 +26,7 @@ export function previewKind(mime: string) {
     ["application/json", "application/jsonl", "application/x-ndjson"].includes(mime)
   )
     return "text";
-  return "download";
+  return mime === "application/octet-stream" ? "unknown" : "download";
 }
 
 export const htmlPreviewAttributes = {
@@ -204,7 +120,7 @@ export function workspaceLink(
   return ref && formatEeveeRef({ ...ref, workspace: String(workspace) });
 }
 
-export function parseTable(source: string, delimiter: "," | "\t", limit = 250) {
+export function parseTable(source: string, delimiter: "," | "\t") {
   const rows: { cells: string[]; start: number; end: number }[] = [];
   let start = 1;
   let line = 1;
@@ -225,7 +141,6 @@ export function parseTable(source: string, delimiter: "," | "\t", limit = 250) {
     } else if (!quoted && (char === "\n" || char === "\r")) {
       if (char === "\r" && source[index + 1] === "\n") index++;
       rows.push({ cells: [...row, cell], start, end: line });
-      if (rows.length >= limit) return rows;
       start = ++line;
       row = [];
       cell = "";
@@ -239,12 +154,18 @@ export function parseTable(source: string, delimiter: "," | "\t", limit = 250) {
   return rows;
 }
 
-export function tablePreview(source: string, delimiter: "," | "\t", focus?: PreviewRange) {
-  const rows = parseTable(source, delimiter, 251);
-  const truncated = rows.length > 250;
-  if (truncated) rows.pop();
-  if (focus && focus.end > (rows.at(-1)?.end ?? 0)) {
+export const TABLE_ROWS = 251;
+const FOCUSED_TABLE_ROWS = 5_000;
+
+export function tablePreview(
+  source: string,
+  delimiter: "," | "\t",
+  { limit = TABLE_ROWS, focus }: { limit?: number; focus?: PreviewRange } = {},
+) {
+  const rows = parseTable(source, delimiter);
+  const total = rows.length;
+  const reach = focus ? rows.findIndex(({ end }) => end >= focus.end) + 1 : 0;
+  if (focus && (reach === 0 || reach > FOCUSED_TABLE_ROWS))
     return { selection: sourceSelection(source, focus) };
-  }
-  return { rows, truncated };
+  return { rows: rows.slice(0, Math.max(limit, reach)), total };
 }

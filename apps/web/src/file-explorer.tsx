@@ -19,6 +19,7 @@ import { lazyPart } from "./lazy-part.ts";
 import type { PierreFileTreeHandle } from "./pierre-file-tree.tsx";
 import { Select } from "./select.tsx";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
+import { useSettled } from "./workspace-git.ts";
 
 const PierreFileTree = lazyPart(() => import("./pierre-file-tree.tsx"));
 
@@ -36,6 +37,7 @@ export const FileExplorer = memo(function FileExplorer({
   folder,
   gitByWorkspace,
   onRefreshGit,
+  pulse,
   open,
 }: {
   project: ProjectSummary;
@@ -44,6 +46,7 @@ export const FileExplorer = memo(function FileExplorer({
   folder?: ExplorerTarget;
   gitByWorkspace: ReadonlyMap<number, WorkspaceGitInfo>;
   onRefreshGit: () => void;
+  pulse: number;
   open: (file: WorkspaceFile) => void;
 }) {
   const { t } = useI18n();
@@ -58,6 +61,9 @@ export const FileExplorer = memo(function FileExplorer({
   const [hasExpandedSubfolders, setHasExpandedSubfolders] = useState(false);
 
   const forceRefreshRef = useRef(false);
+  const latestPulse = useRef(pulse);
+  latestPulse.current = pulse;
+  const loadedPulse = useRef(pulse);
   const treeRef = useRef<PierreFileTreeHandle>(null);
   const rankedResults = useRef<HTMLUListElement>(null);
 
@@ -70,8 +76,9 @@ export const FileExplorer = memo(function FileExplorer({
 
   const loadTree = useCallback(
     async (signal: AbortSignal) => {
-      const refresh = forceRefreshRef.current;
+      const refresh = forceRefreshRef.current || loadedPulse.current !== latestPulse.current;
       forceRefreshRef.current = false;
+      loadedPulse.current = latestPulse.current;
       try {
         return await api.listProjectFileTree(project.id, {
           ...(refresh ? { refresh: true } : {}),
@@ -84,10 +91,11 @@ export const FileExplorer = memo(function FileExplorer({
     [project.id],
   );
 
-  const treeQuery = useQuery(loadTree, project.updatedAt, active, {
+  const treeQuery = useQuery(loadTree, project.updatedAt + pulse, active, {
     cacheKey,
     staleTimeMs: 10_000,
   });
+  const tree = useSettled(treeQuery.data);
 
   const changedCount = useMemo(() => {
     let total = 0;
@@ -104,19 +112,13 @@ export const FileExplorer = memo(function FileExplorer({
   const treeData = useMemo(
     () =>
       buildPierreTreeData({
-        snapshots: treeQuery.data?.workspaces ?? [],
+        snapshots: tree?.workspaces ?? [],
         workspaceCount: project.workspaces.length,
         selectedWorkspace: selectedIndex,
         gitByWorkspace,
         changedOnly: filterChanged,
       }),
-    [
-      treeQuery.data?.workspaces,
-      project.workspaces.length,
-      selectedIndex,
-      gitByWorkspace,
-      filterChanged,
-    ],
+    [tree?.workspaces, project.workspaces.length, selectedIndex, gitByWorkspace, filterChanged],
   );
 
   const activeTreePath = useMemo(

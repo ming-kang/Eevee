@@ -1,14 +1,16 @@
 import { Minus, Plus } from "lucide-react";
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
-import { clampPan } from "./image-geometry.ts";
+import { clampPan, zoomLimits } from "./image-geometry.ts";
 
 type Point = { x: number; y: number };
 type ImageView = Point & { scale: number };
 const fit = { x: 0, y: 0, scale: 1 };
+type Limits = ReturnType<typeof zoomLimits>;
+export type ImageSize = { readonly width: number; readonly height: number };
 
-function zoomAt(view: ImageView, factor: number, anchor: Point): ImageView {
-  const scale = Math.max(0.25, Math.min(5, view.scale * factor));
+function zoomAt(view: ImageView, factor: number, anchor: Point, { min, max }: Limits): ImageView {
+  const scale = Math.max(min, Math.min(max, view.scale * factor));
   if (scale <= 1) return { ...fit, scale };
   const ratio = scale / view.scale;
   return {
@@ -26,12 +28,14 @@ export function ImagePreview({
 }: {
   url: string;
   name: string;
-  onLoad?: () => void;
+  onLoad?: (size: ImageSize) => void;
   onError?: () => void;
 }) {
   const { t } = useI18n();
   const [view, setView] = useState(fit);
   const [dragging, setDragging] = useState(false);
+  const [actual, setActual] = useState(1);
+  const limits = useMemo(() => zoomLimits(actual), [actual]);
   const viewport = useRef<HTMLDivElement>(null);
   const framed = useRef<HTMLImageElement>(null);
   const pointers = useRef(new Map<number, Point>());
@@ -63,12 +67,24 @@ export function ImagePreview({
         x: event.clientX - rect.x - rect.width / 2,
         y: event.clientY - rect.y - rect.height / 2,
       };
-      updateView((current) => zoomAt(current, Math.exp(-delta * 0.002), anchor));
+      updateView((current) => zoomAt(current, Math.exp(-delta * 0.002), anchor, limits));
     };
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
-  }, [updateView]);
-  const control = (factor: number) => updateView((current) => zoomAt(current, factor, fit));
+  }, [updateView, limits]);
+  useEffect(() => {
+    const image = framed.current;
+    if (!image) return;
+    const measure = () => {
+      if (image.clientWidth && image.naturalWidth)
+        setActual(image.naturalWidth / image.clientWidth);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(image);
+    return () => observer.disconnect();
+  }, []);
+  const control = (factor: number) => updateView((current) => zoomAt(current, factor, fit, limits));
+  const atActual = Math.abs(view.scale - actual) < 0.005;
   function release(event: PointerEvent) {
     pointers.current.delete(event.pointerId);
     setDragging(pointers.current.size > 0);
@@ -96,7 +112,7 @@ export function ImagePreview({
             y: event.clientY - rect.y - rect.height / 2,
           };
           updateView((current) =>
-            current.scale > 1 ? fit : zoomAt(current, 2 / current.scale, anchor),
+            current.scale > 1 ? fit : zoomAt(current, 2 / current.scale, anchor, limits),
           );
         }}
         onLostPointerCapture={release}
@@ -118,7 +134,12 @@ export function ImagePreview({
                 y: (next.y + other.y - rect.height) / 2 - rect.y,
               };
               updateView((current) =>
-                zoomAt(current, Math.hypot(next.x - other.x, next.y - other.y) / distance, anchor),
+                zoomAt(
+                  current,
+                  Math.hypot(next.x - other.x, next.y - other.y) / distance,
+                  anchor,
+                  limits,
+                ),
               );
             }
           } else {
@@ -139,7 +160,9 @@ export function ImagePreview({
           src={url}
           alt={name}
           draggable={false}
-          onLoad={onLoad}
+          onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) =>
+            onLoad?.({ width: naturalWidth, height: naturalHeight })
+          }
           onError={onError}
           style={{ transform: `translate(${view.x}px,${view.y}px) scale(${view.scale})` }}
         />
@@ -148,7 +171,7 @@ export function ImagePreview({
         <button
           className="icon"
           type="button"
-          disabled={view.scale <= 0.25}
+          disabled={view.scale <= limits.min}
           title={t("Zoom out")}
           aria-label={t("Zoom out")}
           onClick={() => control(0.8)}
@@ -162,12 +185,24 @@ export function ImagePreview({
           aria-label={t("Fit image")}
           onClick={() => setView(fit)}
         >
-          {Math.round(view.scale * 100)}%
+          {Math.round((view.scale / actual) * 100)}%
+        </button>
+        <button
+          className="tab"
+          type="button"
+          aria-pressed={atActual}
+          title={t("Actual size")}
+          aria-label={t("Actual size")}
+          onClick={() =>
+            updateView((current) => zoomAt(current, actual / current.scale, fit, limits))
+          }
+        >
+          1:1
         </button>
         <button
           className="icon"
           type="button"
-          disabled={view.scale >= 5}
+          disabled={view.scale >= limits.max}
           title={t("Zoom in")}
           aria-label={t("Zoom in")}
           onClick={() => control(1.25)}

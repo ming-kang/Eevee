@@ -12,3 +12,7 @@ export function clampPan(offset: Point, image: Size, viewport: Size): Point {
     y: clampAxis(offset.y, image.height - viewport.height),
   };
 }
+
+export function zoomLimits(actual: number) {
+  return { min: 0.25, max: Math.max(5, actual * 4) };
+}

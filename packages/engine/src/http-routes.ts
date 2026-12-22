@@ -457,12 +457,13 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       });
       res.end(blob.data);
     }),
-    route("GET", "/projects/:projectId/files/raw", async ({ res, url, params }) => {
+    route("GET", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
       await serveWorkspaceFile(
         res,
         projects.get(params.projectId).workspaces,
         url.searchParams.get("workspace"),
         url.searchParams.get("relPath"),
+        { range: req.headers.range },
       );
     }),
     route("PUT", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
@@ -494,11 +495,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
           workspaces,
           workspace,
           authorized ? filePath.slice(capability.length + 1) : filePath,
-          {
-            scope,
-            authorized,
-            crossSite,
-          },
+          { range: req.headers.range, asset: { scope, authorized, crossSite } },
         );
       },
     ),

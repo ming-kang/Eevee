@@ -2,16 +2,11 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, rename, rm, stat as statFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import type { ProjectId, WriteWorkspaceFileResponse } from "@eevee/protocol";
+import { mimeForFilename, type ProjectId, type WriteWorkspaceFileResponse } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import {
-  fileNotFound,
-  mimeForPath,
-  outsideWorkspace,
-  resolveInsideWorkspace,
-} from "./workspace-files.ts";
+import { fileNotFound, outsideWorkspace, resolveInsideWorkspace } from "./workspace-files.ts";
 
 const PREVIEW_TYPES = new Set([
   "text/plain",
@@ -28,7 +23,29 @@ const PREVIEW_TYPES = new Set([
   "image/png",
   "image/svg+xml",
   "image/webp",
+  "audio/aac",
+  "audio/flac",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/ogg",
+  "audio/wav",
+  "video/mp4",
+  "video/ogg",
+  "video/quicktime",
+  "video/webm",
 ]);
+
+export function parseByteRange(
+  header: string | undefined,
+  size: number,
+): { start: number; end: number } | "unsatisfiable" | undefined {
+  const [, first, last] = /^bytes=(\d*)-(\d*)$/.exec(header?.trim() ?? "") ?? [];
+  if (first === undefined || last === undefined || (first === "" && last === "")) return;
+  const start = first === "" ? Math.max(0, size - Number(last)) : Number(first);
+  const end = first === "" || last === "" ? size - 1 : Math.min(Number(last), size - 1);
+  if (first !== "" && last !== "" && Number(last) < Number(first)) return;
+  return start > end ? "unsatisfiable" : { start, end };
+}
 
 // An opaque sandbox's CORS requests cannot prove their origin. Give each workspace an unguessable asset prefix instead.
 const serveSecret = randomBytes(32);
@@ -81,14 +98,20 @@ export async function serveWorkspaceFile(
   workspaces: readonly string[],
   workspace: string | null,
   relPath: string | null,
-  asset?: { scope: string; authorized: boolean; crossSite: boolean },
+  {
+    range: requested,
+    asset,
+  }: {
+    range?: string | undefined;
+    asset?: { scope: string; authorized: boolean; crossSite: boolean };
+  } = {},
 ): Promise<void> {
   if (asset?.crossSite && !asset.authorized) {
     throw new EngineError("cross_origin", "Cross-origin request rejected");
   }
   const { file, path, stat } = await openWorkspaceFile(workspaces, workspace, relPath);
   try {
-    const mime = mimeForPath(path);
+    const mime = mimeForFilename(basename(path));
     if (mime === "text/html" && asset && !asset.authorized) {
       const suffix = relPath?.split("/").map(encodeURIComponent).join("/");
       res.writeHead(302, {
@@ -101,10 +124,22 @@ export async function serveWorkspaceFile(
     }
     const preview =
       PREVIEW_TYPES.has(mime) || (asset !== undefined && mime !== "application/octet-stream");
+    const range = parseByteRange(requested, stat.size);
+    if (range === "unsatisfiable") {
+      res.writeHead(416, {
+        "Content-Range": `bytes */${stat.size}`,
+        "Cache-Control": "no-store",
+        "X-File-Mtime": String(stat.mtimeMs),
+      });
+      res.end();
+      return;
+    }
     const sources = asset ? ` ${asset.scope}` : "";
-    res.writeHead(200, {
+    res.writeHead(range ? 206 : 200, {
       "Content-Type": preview ? mime : "application/octet-stream",
-      "Content-Length": stat.size,
+      "Content-Length": range ? range.end - range.start + 1 : stat.size,
+      "Accept-Ranges": "bytes",
+      ...(range && { "Content-Range": `bytes ${range.start}-${range.end}/${stat.size}` }),
       "Content-Disposition": preview ? "inline" : "attachment",
       "Cache-Control": "no-store",
       "X-File-Mtime": String(stat.mtimeMs),
@@ -132,7 +167,7 @@ export async function serveWorkspaceFile(
           }
         : {}),
     });
-    await pipeline(file.createReadStream({ autoClose: false }), res);
+    await pipeline(file.createReadStream({ autoClose: false, ...range }), res);
   } finally {
     await file.close();
   }

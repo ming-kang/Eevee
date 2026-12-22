@@ -1,11 +1,11 @@
-import type {
-  GitFileStatusCode,
-  ProjectId,
-  WorkspaceFile,
-  WorkspaceGitEntry,
-  WorkspaceTreeSnapshot,
+import {
+  type GitFileStatusCode,
+  mimeForFilename,
+  type ProjectId,
+  type WorkspaceFile,
+  type WorkspaceGitEntry,
+  type WorkspaceTreeSnapshot,
 } from "@eevee/protocol";
-import { mimeForFilename } from "./preview.ts";
 import { removeStorage, removeStoragePrefix } from "./storage.ts";
 
 export type WorkspaceGitInfo = {

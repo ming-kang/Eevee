@@ -5,6 +5,7 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { UserInput } from "@eevee/core";
 import {
   filePartText,
+  knownFileType,
   MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
@@ -13,7 +14,7 @@ import {
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import { imageHeaderIssue } from "./image-header.ts";
-import { mimeForPath, resolveInsideWorkspace } from "./workspace-files.ts";
+import { resolveInsideWorkspace } from "./workspace-files.ts";
 
 type WorkspaceAttachment = Extract<MessageAttachment, { kind: "workspace" }>;
 
@@ -87,10 +88,8 @@ async function collectAttachments(
   return files;
 }
 
-function sniffMime(filePath: string, bytes: Uint8Array): string {
-  const guessed = mimeForPath(filePath);
-  if (guessed !== "application/octet-stream") return guessed;
-  return isUtf8(bytes) ? "text/plain" : guessed;
+function sniffMime(name: string, bytes: Uint8Array): string {
+  return knownFileType(name) ?? (isUtf8(bytes) ? "text/plain" : "application/octet-stream");
 }
 
 function checkSize(name: string, size: number) {
@@ -134,7 +133,7 @@ async function readAttachment(attachment: MessageAttachment, workspaces: readonl
   checkSize(path, bytes.length);
   return toContentPart({
     name: attachment.name ?? basename(abs),
-    mimeType: attachment.mimeType ?? sniffMime(abs, bytes),
+    mimeType: attachment.mimeType ?? sniffMime(basename(abs), bytes),
     data: bytes.toString("base64"),
     size: bytes.length,
     path,

@@ -24,3 +24,12 @@ export function headingIndexFor(headings: readonly string[], href: string): numb
     return slug === target;
   });
 }
+
+export function outlineDepths(levels: readonly number[]): number[] {
+  const open: number[] = [];
+  return levels.map((level) => {
+    while (open.length && (open.at(-1) ?? 0) >= level) open.pop();
+    open.push(level);
+    return open.length - 1;
+  });
+}

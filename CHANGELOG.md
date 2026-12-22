@@ -111,6 +111,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Before importing a config, see what it replaces and export the current one. Deleting a project or a saved key says what will be lost.
 - MCP servers with a problem say what it is in the list and open their log. If adding several servers fails partway, the ones left stay in the box.
 - Skills can be searched and show where they come from. The welcome page can change the language and theme.
+- Open files keep up with changes on disk. When a run ends, or you return to the window or the tab, the document, its diff and the file list show the latest version. If you have selected text or are watching media, Eevee tells you instead of reloading. Documents reopen where you stopped reading.
+- Preview more files: files without an extension, dotfiles and unfamiliar types that contain text, audio and video, and text in GBK, Big5, Shift JIS and other encodings, which is read-only. Text files over 1 MB open in parts, and you can jump straight to the end.
+- Long Markdown files have an outline. Markdown, CSV and SVG can switch to their source, tables number their rows and load past the first 250, and images show their dimensions, zoom to actual size and can be copied. Line wrapping is remembered.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed

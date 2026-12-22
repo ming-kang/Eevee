@@ -5,6 +5,7 @@ export * from "./eevee-links.ts";
 export * from "./errors.ts";
 export * from "./event-reducer.ts";
 export * from "./file-parts.ts";
+export * from "./file-types.ts";
 export * from "./json-equal.ts";
 export * from "./markdown-text.ts";
 export * from "./mcp-codec.ts";

@@ -6,6 +6,7 @@ import {
   FileWarning,
   FileX,
   ImageOff,
+  MonitorX,
 } from "lucide-react";
 import {
   type DocumentProblem,
@@ -21,6 +22,8 @@ const icons: Record<DocumentProblem, LucideIcon> = {
   unreadable: FileWarning,
   unsupported: FileQuestion,
   image: ImageOff,
+  media: MonitorX,
+  pdf: MonitorX,
   workbook: FileSpreadsheet,
   diff: FileWarning,
   code: FileCode,

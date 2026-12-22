@@ -228,7 +228,27 @@ export const zhCN = {
   Close: "关闭",
   Cancel: "取消",
   Description: "描述",
-  "Showing the first 250 rows.": "仅显示前 250 行。",
+  "Showing {shown} of {total} rows": "已显示 {total} 行中的 {shown} 行",
+  "{count} rows": "{count} 行",
+  "Show more": "显示更多",
+  "Large file ({size}) · Part {page} of {count}": "大文件（{size}）· 第 {page} / {count} 段",
+  "First part": "第一段",
+  "Previous part": "上一段",
+  "Next part": "下一段",
+  "Jump to the end": "跳到末尾",
+  Outline: "目录",
+  "Actual size": "实际大小",
+  "Copy image": "复制图片",
+  "This file changed on disk.": "这个文件在磁盘上有改动。",
+  "Show the latest": "显示最新内容",
+  "Not UTF-8, so it’s read-only here. Read as": "不是 UTF-8 编码，这里只能查看。读取方式",
+  "Text encoding": "文本编码",
+  "This browser can’t play this file": "当前浏览器无法播放这个文件",
+  "The format may not be supported. Download it and open it in another app.":
+    "格式可能不受支持。请下载后用其他应用打开。",
+  "This browser doesn’t show PDFs": "当前浏览器不能显示 PDF",
+  "Its built-in PDF viewer is off or missing. Download the file to open it.":
+    "浏览器没有自带的 PDF 查看器，或者已被关闭。请下载后打开。",
   "Download file": "下载文件",
   "Close {name}": "关闭 {name}",
   "This file is no longer here": "这个文件已经不在了",
@@ -237,8 +257,8 @@ export const zhCN = {
   "Previews stop at {limit} MB. Download it to see everything.":
     "最多预览 {limit} MB 的文件。下载后可查看全部内容。",
   "This file isn’t readable text": "无法按文本读取这个文件",
-  "It isn’t UTF-8 encoded. Download it and open it in another app.":
-    "它不是 UTF-8 编码。请下载后用其他应用打开。",
+  "It looks like binary data. Download it and open it in another app.":
+    "它看起来是二进制数据。请下载后用其他应用打开。",
   "Couldn’t read this file": "读取文件失败",
   "Make sure Eevee is still running and the file isn’t locked, then try again.":
     "请确认 Eevee 仍在运行、文件没有被占用，然后重试。",
@@ -1365,6 +1385,7 @@ const englishSingular: Partial<Record<LocaleKey, string>> = {
   "{count} annotations": "{count} annotation",
   "{count} new questions": "{count} new question",
   "{count} days": "{count} day",
+  "{count} rows": "{count} row",
   "Last {count} days, in UTC": "Last {count} day, in UTC",
   "{count} projects couldn’t be read, so the totals leave them out.":
     "{count} project couldn’t be read, so the totals leave it out.",

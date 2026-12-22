@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
 import { access, constants, lstat, opendir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   createIgnoreRule,
   errorCode,
@@ -9,10 +9,11 @@ import {
   isIgnoredByRules,
 } from "@eevee/agent";
 import { type WorkspaceFileRef, workspacePathCandidates } from "@eevee/core";
-import type {
-  ProjectFileTreeResponse,
-  ResolveProjectFileResponse,
-  WorkspaceFile,
+import {
+  mimeForFilename,
+  type ProjectFileTreeResponse,
+  type ResolveProjectFileResponse,
+  type WorkspaceFile,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
@@ -42,78 +43,6 @@ const MAX_CACHED_WORKSPACES = 32;
 const DEFAULT_SEARCH_LIMIT = 30;
 const MAX_SEARCH_LIMIT = 100;
 const TREE_NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
-
-const EXT_MIME: Readonly<Record<string, string>> = {
-  c: "text/x-c",
-  cc: "text/x-c++",
-  cjs: "text/javascript",
-  cpp: "text/x-c++",
-  cs: "text/x-csharp",
-  css: "text/css",
-  csv: "text/csv",
-  tsv: "text/tab-separated-values",
-  go: "text/x-go",
-  graphql: "text/x-graphql",
-  h: "text/x-c",
-  hpp: "text/x-c++",
-  htm: "text/html",
-  html: "text/html",
-  ini: "text/plain",
-  java: "text/x-java",
-  js: "text/javascript",
-  json: "application/json",
-  jsonl: "application/jsonl",
-  jsx: "text/jsx",
-  kt: "text/x-kotlin",
-  lock: "text/plain",
-  log: "text/plain",
-  lua: "text/x-lua",
-  md: "text/markdown",
-  mdx: "text/markdown",
-  mjs: "text/javascript",
-  mts: "text/typescript",
-  php: "text/x-php",
-  py: "text/x-python",
-  rb: "text/x-ruby",
-  rs: "text/x-rust",
-  sh: "text/x-sh",
-  sql: "text/x-sql",
-  swift: "text/x-swift",
-  toml: "text/x-toml",
-  ts: "text/typescript",
-  tsx: "text/tsx",
-  txt: "text/plain",
-  vue: "text/x-vue",
-  xml: "text/xml",
-  yaml: "text/yaml",
-  yml: "text/yaml",
-  zig: "text/x-zig",
-  avif: "image/avif",
-  bmp: "image/bmp",
-  gif: "image/gif",
-  ico: "image/x-icon",
-  jpeg: "image/jpeg",
-  jpg: "image/jpeg",
-  png: "image/png",
-  svg: "image/svg+xml",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  webp: "image/webp",
-  pdf: "application/pdf",
-  woff: "font/woff",
-  woff2: "font/woff2",
-  ttf: "font/ttf",
-  otf: "font/otf",
-  xls: "application/vnd.ms-excel",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  wasm: "application/wasm",
-  zip: "application/zip",
-};
-
-export function mimeForPath(filePath: string): string {
-  const ext = extname(filePath).slice(1).toLowerCase();
-  return EXT_MIME[ext] ?? "application/octet-stream";
-}
 
 export function isContainedIn(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
@@ -193,7 +122,7 @@ export async function resolveWorkspaceRef(
       name,
       dir: label.slice(0, Math.max(0, label.length - name.length - 1)),
       label,
-      mimeType: mimeForPath(candidate.path),
+      mimeType: mimeForFilename(basename(candidate.path)),
       size: found.size,
     };
     return { file };
@@ -419,7 +348,7 @@ async function buildWorkspaceSnapshot(
               relDir: current.relDir,
               depth: current.depth,
               absPath: join(current.dir, entry.name),
-              mimeType: mimeForPath(entry.name),
+              mimeType: mimeForFilename(entry.name),
               size: undefined,
             });
             continue;
@@ -467,7 +396,7 @@ async function buildWorkspaceSnapshot(
               relDir: current.relDir,
               depth: current.depth,
               absPath,
-              mimeType: mimeForPath(entry.name),
+              mimeType: mimeForFilename(entry.name),
               size: undefined,
             });
           }

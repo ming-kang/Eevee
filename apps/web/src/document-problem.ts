@@ -9,6 +9,8 @@ export type DocumentProblem =
   | "unreadable"
   | "unsupported"
   | "image"
+  | "media"
+  | "pdf"
   | "workbook"
   | "diff"
   | "code";
@@ -28,7 +30,7 @@ export const problemCopy = {
   },
   encoding: {
     title: "This file isn’t readable text",
-    detail: "It isn’t UTF-8 encoded. Download it and open it in another app.",
+    detail: "It looks like binary data. Download it and open it in another app.",
     actions: ["download"],
   },
   unreadable: {
@@ -45,6 +47,16 @@ export const problemCopy = {
     title: "Couldn’t show this image",
     detail: "The file may be damaged or in an unsupported format.",
     actions: ["retry", "download"],
+  },
+  media: {
+    title: "This browser can’t play this file",
+    detail: "The format may not be supported. Download it and open it in another app.",
+    actions: ["retry", "download"],
+  },
+  pdf: {
+    title: "This browser doesn’t show PDFs",
+    detail: "Its built-in PDF viewer is off or missing. Download the file to open it.",
+    actions: ["download"],
   },
   workbook: {
     title: "Couldn’t open this workbook",
@@ -66,9 +78,17 @@ export const problemCopy = {
   { title: LocaleKey; detail: LocaleKey; actions: readonly DocumentProblemAction[] }
 >;
 
-export function previewLimit(kind: ReturnType<typeof previewKind>) {
-  if (kind === "markdown" || kind === "table" || kind === "text" || kind === "html")
-    return MAX_PREVIEW_BYTES;
+type PreviewKind = ReturnType<typeof previewKind>;
+
+export const textKinds: ReadonlySet<PreviewKind> = new Set([
+  "markdown",
+  "table",
+  "text",
+  "unknown",
+]);
+
+export function previewLimit(kind: PreviewKind) {
+  if (textKinds.has(kind) || kind === "html") return MAX_PREVIEW_BYTES;
   return kind === "spreadsheet" ? 16 * MAX_PREVIEW_BYTES : Number.POSITIVE_INFINITY;
 }
 

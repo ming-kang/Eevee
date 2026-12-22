@@ -400,6 +400,26 @@ test("Workspace previews and write-back stay within their binding, and workspace
         const preview = await raw("sample.csv");
         assert.equal(preview.headers.get("content-type"), "text/csv");
         assert.equal(await preview.text(), "name,count\napple,2\n");
+        const part = (range: string, path = "sample.csv") =>
+          fetch(
+            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=1&relPath=${encodeURIComponent(path)}`,
+            { headers: { Range: range } },
+          );
+        const middle = await part("bytes=5-9");
+        assert.equal(middle.status, 206);
+        assert.equal(middle.headers.get("content-range"), "bytes 5-9/19");
+        assert.equal(await middle.text(), "count");
+        assert.equal(await (await part("bytes=-8")).text(), "apple,2\n");
+        assert.equal(await (await part("bytes=11-")).text(), "apple,2\n");
+        assert.equal((await part("lines=1-2")).status, 200);
+        const beyond = await part("bytes=100-");
+        assert.equal(beyond.status, 416);
+        assert.equal(beyond.headers.get("content-range"), "bytes */19");
+        assert.ok(beyond.headers.get("x-file-mtime"));
+        for (const name of ["Makefile", ".gitignore"]) {
+          await writeFile(join(extra, name), "plain text\n");
+          assert.equal((await raw(name)).headers.get("content-type"), "text/plain");
+        }
         for (const name of ["report.html", "report.htm"]) {
           const html = await raw(name);
           assert.equal(html.headers.get("content-type"), "text/html");

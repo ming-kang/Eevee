@@ -111,7 +111,7 @@ import { useReplyReads, useReplyWatch } from "./use-reply-watch.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 import { MobileNav } from "./workbench-mobile-nav.tsx";
 import { WorkbenchSidebar } from "./workbench-sidebar.tsx";
-import { useWorkspaceGit } from "./workspace-git.ts";
+import { useWorkspaceGit, useWorkspacePulse } from "./workspace-git.ts";
 
 const HistoryTree = lazyPart(() => import("./history-tree.tsx"));
 const BoardDetail = lazyPart(() =>
@@ -788,9 +788,11 @@ export function Workbench({
     arrive();
   }, [entry]);
 
+  const pulse = useWorkspacePulse(state);
   const git = useWorkspaceGit(
     project,
     !removed && (layout.mobile ? shown === "document" : !navClosed || shown === "document"),
+    pulse,
   );
   const dirty = useDirtyDocuments(project.id);
   const openIds = useMemo(() => new Set(tabs.documents.map(documentTabId)), [tabs.documents]);
@@ -1226,6 +1228,7 @@ export function Workbench({
         folder={folder}
         gitByWorkspace={git.byWorkspace}
         onRefreshGit={git.refresh}
+        pulse={pulse}
         open={openFile}
       />
     </PanelBoundary>
@@ -1367,6 +1370,7 @@ export function Workbench({
                 active={activeTab && activeId}
                 dirty={dirty}
                 git={git}
+                pulse={pulse}
                 hidden={shown !== "document"}
                 inert={covered}
                 leave={leaveDocument}

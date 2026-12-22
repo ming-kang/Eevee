@@ -1,5 +1,10 @@
-import type { GitFileStatusCode, ProjectSummary } from "@eevee/protocol";
-import { useCallback, useMemo, useState } from "react";
+import {
+  deepEqualJson,
+  type GitFileStatusCode,
+  type ProjectState,
+  type ProjectSummary,
+} from "@eevee/protocol";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
 
@@ -9,14 +14,57 @@ export type WorkspaceGit = {
   readonly refresh: () => void;
 };
 
-export function useWorkspaceGit(project: ProjectSummary, active: boolean): WorkspaceGit {
+const FOCUS_INTERVAL_MS = 5_000;
+
+const runsInProgress = (state: ProjectState | undefined) =>
+  (state?.router.activity === "running" ? 1 : 0) + (state?.counts.runningTickets ?? 0);
+
+export function useWorkspacePulse(state: ProjectState | undefined) {
+  const [pulse, setPulse] = useState(0);
+  const running = runsInProgress(state);
+  const [previous, setPrevious] = useState(running);
+  if (previous !== running) {
+    setPrevious(running);
+    if (running < previous) setPulse((current) => current + 1);
+  }
+  useEffect(() => {
+    let last = Date.now();
+    const returned = () => {
+      if (document.hidden || Date.now() - last < FOCUS_INTERVAL_MS) return;
+      last = Date.now();
+      setPulse((current) => current + 1);
+    };
+    window.addEventListener("focus", returned);
+    document.addEventListener("visibilitychange", returned);
+    return () => {
+      window.removeEventListener("focus", returned);
+      document.removeEventListener("visibilitychange", returned);
+    };
+  }, []);
+  return pulse;
+}
+
+export function useSettled<T>(value: T): T {
+  const [settled, setSettled] = useState(value);
+  if (settled === value) return value;
+  if (deepEqualJson(settled, value)) return settled;
+  setSettled(value);
+  return value;
+}
+
+export function useWorkspaceGit(
+  project: ProjectSummary,
+  active: boolean,
+  pulse: number,
+): WorkspaceGit {
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((current) => current + 1), []);
   const load = useCallback(
     (signal: AbortSignal) => api.getProjectGitStatus(project.id, signal),
     [project.id],
   );
-  const { data, error } = useQuery(load, project.updatedAt + revision, active);
+  const { data: latest, error } = useQuery(load, project.updatedAt + revision + pulse, active);
+  const data = useSettled(latest);
   const byWorkspace = useMemo(() => {
     const map = new Map<number, WorkspaceGitInfo>();
     for (const { workspace, isGitRepo, entries } of data?.workspaces ?? []) {

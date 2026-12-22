@@ -20,11 +20,20 @@ import {
   useSyncExternalStore,
 } from "react";
 import { api, useAction, useQuery, workspaceFetch } from "./api.ts";
+import { canCopyImages, copyImage } from "./copy-image.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
+import { useDiskChange } from "./disk-change.ts";
 import { type DocumentDraft, isDirty } from "./document-drafts.ts";
+import { DocumentEncoding } from "./document-encoding.tsx";
 import { documentDrafts, type LeaveDocument } from "./document-leave.tsx";
 import { DocumentNotice } from "./document-notice.tsx";
-import { type DocumentProblem, previewLimit, responseProblem } from "./document-problem.ts";
+import { DocumentOutline } from "./document-outline.tsx";
+import {
+  type DocumentProblem,
+  previewLimit,
+  responseProblem,
+  textKinds,
+} from "./document-problem.ts";
 import {
   type FileFocus,
   fileFocusMatchesFile,
@@ -38,13 +47,16 @@ import {
   previewMode,
   syncPreviewRevision,
 } from "./document-tabs.ts";
+import { decodeText, formatBytes, looksBinary, type TextEncoding } from "./document-text.ts";
 import { type AskAbout, DocumentThreads } from "./document-threads.tsx";
 import { type DocumentTool, DocumentToolbar } from "./document-toolbar.tsx";
 import { ProblemError } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
-import { ImagePreview } from "./image-preview.tsx";
+import { ImagePreview, type ImageSize } from "./image-preview.tsx";
+import { LargeTextPreview } from "./large-text-preview.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { DocumentMarkdown } from "./markdown.tsx";
+import { MediaPreview } from "./media-preview.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { DiffSummary } from "./pierre-diff-view.tsx";
 import {
@@ -57,9 +69,11 @@ import {
   workspaceUrl,
 } from "./preview.ts";
 import type { Annotation, Quote } from "./quote.ts";
+import { useScrollMemory } from "./scroll-memory.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
+import { useStoredFlag, wrapLines } from "./stored-flag.ts";
 import { TablePreview } from "./table-preview.tsx";
-import { showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.tsx";
 import { Empty, ErrorLine, Loading, useCopyFeedback } from "./ui.tsx";
 import type { WorkspaceGit } from "./workspace-git.ts";
 
@@ -73,7 +87,14 @@ const PierreCodeView = lazyPart(() =>
 );
 
 const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const sourceTypes = new Set([
+  "text/html",
+  "text/markdown",
+  "text/csv",
+  "text/tab-separated-values",
+  "image/svg+xml",
+]);
+const OUTLINE_HEADINGS = 3;
 
 const MAX_MOUNTED_FILE_TABS = 5;
 
@@ -154,7 +175,20 @@ const DiffView = memo(function DiffView({
   );
 });
 
-type LoadedFile = { problem?: DocumentProblem; content?: string; mtimeMs?: number };
+type LoadedFile = {
+  problem?: DocumentProblem;
+  content?: string;
+  encoding?: TextEncoding;
+  mtimeMs?: number;
+  size?: number;
+};
+
+function selectingIn(scope: HTMLElement | null) {
+  if (!scope) return false;
+  if (scope.querySelector(".pierre-quote-pill")) return true;
+  const selection = window.getSelection();
+  return !!selection && !selection.isCollapsed && scope.contains(selection.anchorNode);
+}
 
 const FilePreview = memo(function FilePreview({
   projectId,
@@ -171,6 +205,7 @@ const FilePreview = memo(function FilePreview({
   visit,
   back,
   active,
+  pulse,
   addDraft,
 }: {
   projectId: ProjectId;
@@ -187,6 +222,7 @@ const FilePreview = memo(function FilePreview({
   focus?: FileFocus;
   back?: () => void;
   active: boolean;
+  pulse: number;
   addDraft: (item: Annotation) => boolean;
 }) {
   const { t } = useI18n();
@@ -214,14 +250,19 @@ const FilePreview = memo(function FilePreview({
   );
   const separator = windowsDirectory.test(directory) ? "\\" : "/";
   const fullPath = `${directory.endsWith(separator) ? directory : directory + separator}${file.path.replaceAll("/", separator)}`;
-  const kind = previewKind(file.mimeType);
-  const limit = previewLimit(kind);
   const draft = useSyncExternalStore(documentDrafts.subscribe, () =>
     documentDrafts.get(projectId, id),
   );
   const setDraft = (next: DocumentDraft | undefined) => documentDrafts.set(projectId, id, next);
-  const [sourceMode, setSourceMode] = useState(draft !== undefined);
-  const [wrap, setWrap] = useState(false);
+  const nativeKind = previewKind(file.mimeType);
+  const [sourceMode, setSourceMode] = useState(draft !== undefined && nativeKind === "html");
+  const hasSource = sourceTypes.has(file.mimeType);
+  const requestedKind = sourceMode && hasSource ? "text" : nativeKind;
+  const limit = previewLimit(requestedKind);
+  const [encoding, setEncoding] = useState<TextEncoding>();
+  const [imageSize, setImageSize] = useState<ImageSize>();
+  const [stale, setStale] = useState(-1);
+  const wrap = useStoredFlag(wrapLines);
   const [diffSummary, setDiffSummary] = useState<DiffSummary>();
   const dirty = isDirty(draft);
   const [previous, setMode] = useState(() =>
@@ -236,11 +277,9 @@ const FilePreview = memo(function FilePreview({
     () => preview.focus && { ...preview.focus, visit: preview.visit },
     [preview],
   );
-  const htmlPreview = showFile && kind === "html" && !sourceMode;
-  const textKind =
-    showFile &&
-    (kind === "markdown" || kind === "table" || kind === "text" || (kind === "html" && sourceMode));
-  const media = showFile && (kind === "pdf" || kind === "image" || htmlPreview);
+  const htmlPreview = showFile && requestedKind === "html";
+  const readsText = showFile && textKinds.has(requestedKind);
+  const media = showFile && (requestedKind === "pdf" || requestedKind === "image" || htmlPreview);
   const [revisionState, setRevisionState] = useState<PreviewRevision>(() => ({
     visit,
     revision: 0,
@@ -255,28 +294,14 @@ const FilePreview = memo(function FilePreview({
   const [loadedMedia, setLoadedMedia] = useState(-1);
   const [failedMedia, setFailedMedia] = useState(-1);
   const [conflict, setConflict] = useState(false);
-  const seenVisit = useRef(draft ? null : visit);
+  const seenVisit = useRef(visit);
   const refreshGit = useRef(onGitRefresh);
   refreshGit.current = onGitRefresh;
   useEffect(() => {
     if (seenVisit.current === visit) return;
     seenVisit.current = visit;
-    const current = documentDrafts.get(projectId, id);
-    if (!current) {
-      refreshGit.current?.();
-      return;
-    }
-    const controller = new AbortController();
-    workspaceFetch(url, { signal: controller.signal, cache: "no-cache" }).then(
-      async (response) => {
-        await response.body?.cancel();
-        const mtime = response.headers.get("X-File-Mtime");
-        if (response.ok && mtime !== null && Number(mtime) !== current.mtimeMs) setConflict(true);
-      },
-      () => {},
-    );
-    return () => controller.abort();
-  }, [visit, url, projectId, id]);
+    if (!documentDrafts.get(projectId, id)) refreshGit.current?.();
+  }, [visit, projectId, id]);
   useEffect(
     () => () => {
       if (!isDirty(documentDrafts.get(projectId, id))) documentDrafts.set(projectId, id, undefined);
@@ -289,7 +314,6 @@ const FilePreview = memo(function FilePreview({
     dirty &&
     draft.content.length * 3 > MAX_PREVIEW_BYTES &&
     utf8Encoder.encode(draft.content).length > MAX_PREVIEW_BYTES;
-  const tooLarge = textKind && !revision && file.size > limit;
   const mediaUrl = htmlPreview ? `${serveUrl}?refresh=${revision}` : `${url}&refresh=${revision}`;
   const loadSpreadsheet = useCallback(
     async (signal: AbortSignal) => {
@@ -303,32 +327,46 @@ const FilePreview = memo(function FilePreview({
     async (signal: AbortSignal): Promise<LoadedFile> => {
       const response = await workspaceFetch(url, { signal, cache: "no-cache" });
       const problem = responseProblem(response, limit);
-      if (problem || !textKind) await response.body?.cancel();
-      if (problem) return { problem };
       const mtime = response.headers.get("X-File-Mtime");
-      const mtimeMs = mtime === null ? undefined : Number(mtime);
-      if (!textKind) return { mtimeMs };
-      const bytes = await response.arrayBuffer();
-      try {
-        return { content: utf8Decoder.decode(bytes), mtimeMs };
-      } catch {
-        return { problem: "encoding" };
+      const facts = {
+        ...(response.ok && { size: Number(response.headers.get("Content-Length")) }),
+        ...(mtime !== null && { mtimeMs: Number(mtime) }),
+      };
+      if (problem || !readsText) {
+        await response.body?.cancel();
+        return problem ? { ...facts, problem } : facts;
       }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const unknown = requestedKind === "unknown";
+      const decoded = unknown && looksBinary(bytes) ? undefined : decodeText(bytes, encoding);
+      if (!decoded) return { ...facts, problem: unknown ? "unsupported" : "encoding" };
+      return {
+        ...facts,
+        content: decoded.text,
+        ...(decoded.encoding && { encoding: decoded.encoding }),
+      };
     },
-    [textKind, limit, url],
+    [readsText, requestedKind, encoding, limit, url],
   );
-  const result = useQuery(load, revision, showFile && !tooLarge);
+  const result = useQuery(load, revision, showFile);
   const content = result.data?.content;
-  const problem = tooLarge
-    ? "too-large"
-    : result.error
-      ? "unreadable"
-      : (result.data?.problem ??
-        (kind === "image" && failedMedia === revision
+  const kind =
+    requestedKind === "unknown" && (draft || content !== undefined) ? "text" : requestedKind;
+  const textKind = readsText && kind !== "unknown";
+  const readOnly = result.data?.encoding !== undefined;
+  const problem: DocumentProblem | undefined = result.error
+    ? "unreadable"
+    : (result.data?.problem ??
+      ((kind === "audio" || kind === "video") && failedMedia === revision
+        ? "media"
+        : kind === "image" && failedMedia === revision
           ? "image"
-          : kind === "download" && result.data
-            ? "unsupported"
-            : undefined));
+          : kind === "pdf" && navigator.pdfViewerEnabled === false
+            ? "pdf"
+            : kind === "download" && result.data
+              ? "unsupported"
+              : undefined));
+  const paged = problem === "too-large" && readsText;
   const focusContent = draft ? draft.content : content;
   const focusResolution = useMemo(() => {
     if (
@@ -383,7 +421,7 @@ const FilePreview = memo(function FilePreview({
           ? undefined
           : focusResolution?.kind === "changed" || focusMissing
             ? t("Quoted source is unavailable")
-            : focusHasTarget && (tooLarge || !textKind)
+            : focusHasTarget && (paged || !textKind)
               ? t("Quoted source is unavailable")
               : undefined);
   const refreshing =
@@ -394,6 +432,31 @@ const FilePreview = memo(function FilePreview({
     bumpRevision();
     onGitRefresh?.();
   };
+  useDiskChange({
+    url,
+    known: draft
+      ? draft.mtimeMs
+      : result.data?.problem === "missing"
+        ? "missing"
+        : result.data?.mtimeMs,
+    loading: !draft && showFile && result.data === undefined && !result.error,
+    active,
+    pulse: draft ? pulse + (visit ?? 0) : pulse,
+    changed: () => {
+      if (draft) setConflict(true);
+      else if ((showDiff || readsText || kind === "image") && !selectingIn(scope.current))
+        refresh();
+      else setStale(revision);
+    },
+  });
+  useScrollMemory(
+    scope,
+    `${projectId}:${id}:${showDiff ? "diff" : sourceMode ? "source" : "file"}`,
+    {
+      ready: !draft && (showDiff || content !== undefined),
+      restore: visitFocus === undefined,
+    },
+  );
   const leaveEditor = (then?: () => void) =>
     leave({
       id,
@@ -432,7 +495,7 @@ const FilePreview = memo(function FilePreview({
     });
   }
   const { copy } = useCopyFeedback("Copied");
-  const showsCode = textKind && !draft && !problem && (kind === "text" || kind === "html");
+  const showsCode = textKind && !draft && ((!problem && kind === "text") || paged);
   const tools: DocumentTool[] = [
     {
       label: "Refresh file",
@@ -446,13 +509,23 @@ const FilePreview = memo(function FilePreview({
   if (patch) tools.push({ label: "Copy diff", icon: Copy, run: () => void copy(patch()) });
   else if (textKind && !draft && !problem && content !== undefined)
     tools.push({ label: "Copy contents", icon: Copy, run: () => void copy(content) });
+  else if (showFile && kind === "image" && imageSize && !problem && canCopyImages())
+    tools.push({
+      label: "Copy image",
+      icon: Copy,
+      run: () =>
+        void copyImage(mediaUrl).then(
+          () => showToast("Copied"),
+          () => showError("Copy failed"),
+        ),
+    });
   if (showDiff) tools.push(...(diffSummary?.tools ?? []));
   if (showsCode || patch)
     tools.push({
       label: "Wrap lines",
       icon: WrapText,
       pressed: wrap,
-      run: () => setWrap((current) => !current),
+      run: () => wrapLines.set(!wrap),
     });
   const notice = (shown: DocumentProblem) => (
     <DocumentNotice
@@ -468,6 +541,12 @@ const FilePreview = memo(function FilePreview({
     />
   );
   const parent = file.path.split("/").slice(0, -1);
+  const outlined =
+    showFile &&
+    kind === "markdown" &&
+    !draft &&
+    !problem &&
+    (content?.match(/^#{1,6}\s/gm)?.length ?? 0) >= OUTLINE_HEADINGS;
   return (
     <section ref={scope} className="pane" aria-label={t("File preview")}>
       <DocumentToolbar
@@ -478,13 +557,21 @@ const FilePreview = memo(function FilePreview({
         tools={tools}
         back={back}
         status={
-          showDiff &&
-          diffSummary && (
-            <span className="pierre-diff-stat">
-              <span data-added>+{diffSummary.additions}</span>{" "}
-              <span data-removed>−{diffSummary.deletions}</span>
-            </span>
-          )
+          showDiff
+            ? diffSummary && (
+                <span className="pierre-diff-stat">
+                  <span data-added>+{diffSummary.additions}</span>{" "}
+                  <span data-removed>−{diffSummary.deletions}</span>
+                </span>
+              )
+            : kind === "image" &&
+              !problem &&
+              imageSize && (
+                <span className="document-facts">
+                  {imageSize.width} × {imageSize.height}
+                  {result.data?.size !== undefined && ` · ${formatBytes(result.data.size)}`}
+                </span>
+              )
         }
       >
         {!draft && gitStatus && gitStatus !== "pending" && gitStatus !== "D" && (
@@ -499,7 +586,8 @@ const FilePreview = memo(function FilePreview({
             {t("Diff")}
           </button>
         )}
-        {!draft && showFile && kind === "html" && (
+        {outlined && <DocumentOutline scope={scope} />}
+        {!draft && showFile && hasSource && !(problem && kind !== "image") && (
           <button
             type="button"
             className="tab document-mode"
@@ -509,7 +597,7 @@ const FilePreview = memo(function FilePreview({
             {t("Source")}
           </button>
         )}
-        {textKind && (draft || !problem) && (
+        {textKind && (draft || (!problem && !readOnly)) && (
           <button
             type="button"
             className="icon"
@@ -563,6 +651,17 @@ const FilePreview = memo(function FilePreview({
           </button>
         </div>
       )}
+      {!draft && stale === revision && (
+        <div className="file-conflict" role="status">
+          <span>{t("This file changed on disk.")}</span>
+          <button className="tab" type="button" onClick={refresh}>
+            {t("Show the latest")}
+          </button>
+        </div>
+      )}
+      {!draft && showFile && result.data?.encoding && (
+        <DocumentEncoding encoding={result.data.encoding} choose={setEncoding} />
+      )}
       <ErrorLine
         message={write.error || (oversizedDraft ? t("File is too large to save.") : undefined)}
       />
@@ -614,6 +713,15 @@ const FilePreview = memo(function FilePreview({
               publish={setDiffSummary}
               failed={notice("diff")}
             />
+          ) : paged ? (
+            <LargeTextPreview
+              url={url}
+              size={result.data?.size ?? file.size}
+              revision={revision}
+              wrap={wrap}
+              failed={notice("unreadable")}
+              unreadable={notice(requestedKind === "unknown" ? "unsupported" : "encoding")}
+            />
           ) : problem ? (
             notice(problem)
           ) : pendingDiff || result.data === undefined ? (
@@ -632,8 +740,19 @@ const FilePreview = memo(function FilePreview({
               key={mediaUrl}
               url={mediaUrl}
               name={file.name}
-              onLoad={() => setLoadedMedia(revision)}
+              onLoad={(size) => {
+                setLoadedMedia(revision);
+                setImageSize(size);
+              }}
               onError={() => setFailedMedia(revision)}
+            />
+          ) : kind === "audio" || kind === "video" ? (
+            <MediaPreview
+              key={mediaUrl}
+              kind={kind}
+              url={mediaUrl}
+              name={file.name}
+              failed={() => setFailedMedia(revision)}
             />
           ) : kind === "spreadsheet" ? (
             <Suspense fallback={<Loading />}>
@@ -705,6 +824,7 @@ export const Documents = memo(function Documents({
   git,
   hidden,
   inert,
+  pulse,
   leave,
   close,
   browse,
@@ -721,6 +841,7 @@ export const Documents = memo(function Documents({
   git: WorkspaceGit;
   hidden: boolean;
   inert: boolean;
+  pulse: number;
   leave: LeaveDocument;
   close: (id: string, name: string) => void;
   browse: () => void;
@@ -773,6 +894,7 @@ export const Documents = memo(function Documents({
                 quote={quote}
                 addDraft={addDraft}
                 active={selected && !hidden}
+                pulse={pulse}
                 fileFocus={fileFocus}
               />
             </PanelBoundary>
@@ -802,6 +924,7 @@ function DocumentPane({
   quote?: Quote;
   addDraft: (item: Annotation) => boolean;
   active: boolean;
+  pulse: number;
   fileFocus?: FileFocus;
 }) {
   const file = useMemo(() => ({ ...tab.file, workspace }), [tab.file, workspace]);

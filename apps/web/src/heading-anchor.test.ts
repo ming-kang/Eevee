@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { headingIndexFor } from "./heading-anchor.ts";
+import { headingIndexFor, outlineDepths } from "./heading-anchor.ts";
 
 test("page anchors find headings the way GitHub names them", () => {
   const headings = [
@@ -24,4 +24,9 @@ test("page anchors find headings the way GitHub names them", () => {
   ] as const) {
     assert.equal(headingIndexFor(headings, href), index, href);
   }
+});
+
+test("an outline indents by nesting, not by heading level", () => {
+  assert.deepEqual(outlineDepths([1, 2, 3, 2, 1]), [0, 1, 2, 1, 0]);
+  assert.deepEqual(outlineDepths([2, 4, 4, 3, 2]), [0, 1, 1, 1, 0]);
 });
