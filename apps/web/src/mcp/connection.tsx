@@ -20,6 +20,7 @@ import {
   mcpNameIssue,
   parseMcpServersJson,
 } from "./form.ts";
+import { availableMcpPresets, isMcpPresetChosen } from "./presets.ts";
 
 const NAME_FIELDS = {
   mcp_server_name_invalid: "name",
@@ -43,6 +44,7 @@ export function McpConnection({
   const form = useFormAction(NAME_FIELDS);
   const update = (patch: Partial<McpFormState>) =>
     setFields((current) => ({ ...current, ...patch }));
+  const presets = savedName === undefined ? availableMcpPresets(taken) : [];
   return (
     <SettingsForm
       label="Save server"
@@ -63,6 +65,26 @@ export function McpConnection({
         saved(id);
       }}
     >
+      {presets.length > 0 && (
+        <fieldset className="mcp-presets">
+          <legend>{t("Common servers")}</legend>
+          {presets.map((preset) => (
+            <button
+              key={preset.name}
+              type="button"
+              className="mcp-preset"
+              aria-pressed={isMcpPresetChosen(preset, name, fields)}
+              onClick={() => {
+                setName(preset.name);
+                update(preset.form);
+              }}
+            >
+              {preset.label}
+              <span>{t(preset.hint)}</span>
+            </button>
+          ))}
+        </fieldset>
+      )}
       {savedName === undefined && (
         <label>
           {t("Server name")}

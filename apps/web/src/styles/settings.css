@@ -195,6 +195,12 @@
     background: transparent;
     box-shadow: inset 0 0 0 1px var(--ev-subtle);
   }
+  .mcp-presets { @apply flex min-w-0 flex-wrap gap-1.5; }
+  .mcp-preset {
+    @apply inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[0.8125rem] font-medium text-ink transition-colors can-hover-or-open:bg-fill;
+  }
+  .mcp-preset > span { @apply text-xs font-normal text-muted; }
+  .mcp-preset[aria-pressed="true"] { border-color: var(--ev-accent); box-shadow: 0 0 0 1px var(--ev-accent); }
   .mcp-status { @apply flex items-center gap-2 text-sm text-muted; }
   .mcp-default { @apply flex items-center gap-1 text-xs text-muted; }
   .select-trigger.mcp-exposure {

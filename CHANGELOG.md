@@ -109,7 +109,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Copy diagnostics with the version, status and recent log in one click. If part of the page crashes, you can copy the error or reload the page.
 - Paste a whole `.env` file to add its variables. Values stay hidden until you select them. Eevee points out when a project directory is your whole home folder or drive.
 - Before importing a config, see what it replaces and export the current one. Deleting a project or a saved key says what will be lost.
-- MCP servers with a problem say what it is in the list and open their log. If adding several servers fails partway, the ones left stay in the box.
+- MCP servers with a problem say what it is in the list and open their log. If adding several servers fails partway, the ones left stay in the box. Adding a server starts with common ones, such as Playwright, Context7 and Notion, that fill in the form.
 - Skills can be searched and show where they come from. The welcome page can change the language and theme.
 - Open files keep up with changes on disk. When a run ends, or you return to the window or the tab, the document, its diff and the file list show the latest version. If you have selected text or are watching media, Eevee tells you instead of reloading. Documents reopen where you stopped reading.
 - Preview more files: files without an extension, dotfiles and unfamiliar types that contain text, audio and video, and text in GBK, Big5, Shift JIS and other encodings, which is read-only. Text files over 1 MB open in parts, and you can jump straight to the end.
