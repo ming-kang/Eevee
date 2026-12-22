@@ -5,7 +5,7 @@ import { projectAddress } from "./address.ts";
 import { shortcutHint } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { PlaceLink } from "./place-link.tsx";
-import type { ProjectActivity } from "./project-activity.ts";
+import { byAttention, type ProjectActivity } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { getProjectIcon } from "./project-client.ts";
 import { hasUnreadReply } from "./reply-reads.ts";
@@ -55,6 +55,8 @@ export function ProjectList({
   edit: () => void;
 }) {
   const { t } = useI18n();
+  const reads = useReplyReads();
+  const listed = byAttention(projects, activity, reads);
   const list = useRef<HTMLElement>(null);
   const active = useRef<HTMLAnchorElement>(null);
   useLayoutEffect(() => {
@@ -73,7 +75,7 @@ export function ProjectList({
       }}
     >
       <ul>
-        {projects.map(({ id, title }) => {
+        {listed.map(({ id, title }) => {
           const current = id === activeId;
           return (
             <li key={id} className="project-item" data-current={current || undefined}>

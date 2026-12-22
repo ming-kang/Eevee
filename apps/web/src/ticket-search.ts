@@ -1,4 +1,4 @@
-import type { ProjectId, TicketSummary } from "@eevee/protocol";
+import type { ProjectId, TicketMatch, TicketSummary } from "@eevee/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { toProblem } from "./error-messages.ts";
@@ -11,6 +11,7 @@ import {
 
 const DEBOUNCE_MS = 150;
 const NO_TICKETS: readonly TicketSummary[] = [];
+const NO_MATCHES: readonly TicketMatch[] = [];
 
 export function useTicketSearch(projectId: ProjectId | undefined, input: string) {
   const query = input.trim();
@@ -36,6 +37,7 @@ export function useTicketSearch(projectId: ProjectId | undefined, input: string)
           const error = toProblem(cause);
           setResult((held) => ({
             tickets: visibleSearch(held, query)?.tickets ?? [],
+            matches: visibleSearch(held, query)?.matches ?? [],
             more: false,
             query,
             error,
@@ -58,6 +60,7 @@ export function useTicketSearch(projectId: ProjectId | undefined, input: string)
   const settled = held?.query === query;
   return {
     tickets: held?.tickets ?? NO_TICKETS,
+    matches: held?.matches ?? NO_MATCHES,
     pending: !!projectId && !!query && !settled,
     more: settled && held.more,
     error: settled ? held.error : undefined,

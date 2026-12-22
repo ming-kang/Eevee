@@ -4,12 +4,15 @@ import { type GitFileStatusCode, TicketId } from "@eevee/protocol";
 import { directoryBreadcrumbs, filterDirectories } from "./directory-browser-core.ts";
 import {
   closeDocumentTab,
+  closeOtherTabs,
   type DocumentTab,
   documentTabId,
+  documentTabLabels,
   type OpenTabs,
   openDocumentTab,
   parseOpenTabs,
   pruneDocumentTabs,
+  rememberClosed,
   rememberedPlace,
   serializeOpenTabs,
   spotId,
@@ -34,6 +37,48 @@ const git = (entries: [string, GitFileStatusCode][]): WorkspaceGitInfo => ({
   isGitRepo: true,
   statusByPath: new Map(entries),
   entries: entries.map(([relPath, status]) => ({ relPath, status })),
+});
+
+const openTab = (path: string, workspaceId = "/work/app"): DocumentTab => ({
+  workspaceId,
+  file: {
+    path,
+    name: path.split("/").at(-1) ?? "",
+    dir: "",
+    label: path,
+    mimeType: "a/b",
+    size: 1,
+  },
+});
+
+test("tabs with the same file name show just enough of the folder to tell them apart", () => {
+  const labels = (...tabs: DocumentTab[]) => [...documentTabLabels(tabs).values()];
+  assert.deepEqual(labels(openTab("src/index.ts"), openTab("README.md")), [
+    "index.ts",
+    "README.md",
+  ]);
+  assert.deepEqual(
+    labels(
+      openTab("a/core/index.ts"),
+      openTab("b/core/index.ts"),
+      openTab("web/index.ts"),
+    ).toSorted(),
+    ["index.ts · a/core", "index.ts · app/web", "index.ts · b/core"],
+  );
+  assert.deepEqual(labels(openTab("index.ts"), openTab("index.ts", "C:\\work\\site")), [
+    "index.ts · app",
+    "index.ts · site",
+  ]);
+});
+
+test("closing other tabs keeps the ones named, and the newest closed tabs can come back", () => {
+  const [a, b, c] = [openTab("a.md"), openTab("b.md"), openTab("c.md")];
+  const kept = closeOtherTabs({ documents: [a, b, c] }, new Set([documentTabId(b)]));
+  assert.deepEqual(kept.documents, [b]);
+  assert.deepEqual(rememberClosed([a, b], [c]), [c, a, b]);
+  assert.deepEqual(rememberClosed([a, b], [b]), [b, a]);
+  const many = Array.from({ length: 12 }, (_, index) => openTab(`${index}.md`));
+  assert.equal(rememberClosed([], many).length, 10);
 });
 
 test("ancestor paths are canonical slash-terminated dirs", () => {

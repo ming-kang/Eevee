@@ -62,7 +62,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - A Ticket opens on one page with Overview, Workers and reports, and Timeline tabs. Open it as a tab to read a Worker beside it.
 - Router replies prompted by a Worker name the Ticket they came from.
 - The Board always shows every open Ticket and every Ticket with a pending question, however old, and says why failed and blocked ones are stuck.
-- Search on the Board and in the command palette covers every Ticket in the project, including requirements, to-dos, pending questions, deliveries and report summaries.
+- Search on the Board and in the command palette covers every Ticket in the project, including requirements, to-dos, pending questions, deliveries and report summaries. Each result shows the sentence that matched and opens the page it is on. API clients find it under `matches`.
 - The browser’s Back and Forward buttons, the phone’s back gesture and Eevee’s own Back share one history. Back closes an open dialog or menu first.
 - Every project, Ticket, Worker, report, delivery and file has its own address. Reload it, bookmark it or open it in a new tab. Links copied from Eevee are web addresses, and pasting one into a message turns it into a reference. The page title names what you are looking at.
 - Relative links in replies, reports and Markdown documents, such as `docs/guide.md` or `src/main.ts:12`, open the file. Links to a heading scroll to it, in the same file or another one, and links to a directory show it among the project files. The address of a file keeps the lines or heading.
@@ -97,6 +97,11 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - System notifications name the project and quote the question or reply, and clicking one opens it. Eevee offers to turn them on once, when work first starts. If another project has a question or its Router fails while you are using Eevee, a notice in the page takes you there. The tab icon shows when a question is waiting.
 - Set aside a failed or blocked Ticket you can’t deal with now. It leaves **Needs attention** and the project counts, on every device, until you put it back or its status changes. API clients use `POST /projects/:projectId/tickets/:ticketId/aside`.
 - **Needs attention** also lists questions the Router asks outside any Ticket. Tickets say how many of their background tasks failed.
+- Each Ticket on the Board has a menu to pin it, move it up or down, ask the Router about it, copy its link or set it aside, on touch screens too. Resetting the order can be undone, and group headings stay in view while you scroll.
+- An open Ticket has buttons for the previous and next one, and shows when it last changed, its to-do progress and, once finished, how long it took. Work that is queued or waiting for the Router no longer spins as if it were running.
+- The tab menu lists every open document and can close the others or reopen the ones you closed. Tabs with the same file name also show their directory.
+- Press `Mod+.` to hide both side panels and read, and again to bring them back. `Alt+2` opens the Board.
+- The command palette starts with what you used last, lists Tickets that need you first and can search the conversation history for what you typed. The project menu can be filtered once you have more than eight projects.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed

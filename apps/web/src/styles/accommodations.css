@@ -12,7 +12,7 @@
   .context-meter-popover[aria-busy="true"] .context-meter-bar > div,
   .jump-latest[data-busy="true"]::before,
   .status-dot:is([data-status="connecting"], [data-status="idle"]),
-  .ticket-toggle:is([data-status="running"], [data-status="stopping"]) > .ticket-state,
+  .ticket-toggle:is([data-status="running"], [data-status="stopping"]):not([data-idle]) > .ticket-state,
   .typing-dots > span,
   [data-status="running"] .ev-dot {
     animation-duration: 2.4s !important;
@@ -60,7 +60,7 @@
   .button, .primary, .tab, .ticket-link, .question-reminders > span, .question-reminders button, .router-model .picker-trigger, .context-meter {
     min-height: 2.5rem;
   }
-  .ticket-tabs > button, .ticket-workers > li > button { min-height: 2.75rem; }
+  .action-menu .picker-row, .ticket-tabs > button, .ticket-workers > li > button { min-height: 2.75rem; }
   .transcript-action, .thoughts-toggle, .worked-toggle, .tool-heading, .board-list-action { min-height: 2.5rem; }
   .fence-toolbar > .transcript-action { padding-inline: 0.625rem; }
 }

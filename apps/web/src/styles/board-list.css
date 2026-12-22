@@ -6,9 +6,9 @@
   .board-list-section { @apply grid grid-cols-1 gap-2; }
   .board-list-section + .board-list-section { @apply mt-5; }
   .board-list-heading, .board-group {
-    @apply flex min-h-7 items-center gap-2 px-1 text-[0.8125rem] font-medium text-muted;
+    @apply sticky top-0 z-2 -mx-1 flex min-h-7 items-center gap-2 bg-canvas px-2 text-[0.8125rem] font-medium text-muted;
   }
-  .board-group { @apply w-full rounded-lg can-hover-or-open:text-ink; }
+  .board-group { @apply can-hover-or-open:text-ink; }
   .board-group > svg { @apply ml-auto size-3.5 text-subtle transition-transform; }
   .board-group[aria-expanded="false"] > svg { @apply -rotate-90; }
 
@@ -59,17 +59,16 @@
   }
   .ticket-grip > svg { @apply size-3.5; }
   .ticket-row:hover .ticket-grip, .ticket-grip:focus-visible { @apply opacity-100; }
-  .ticket-row .ticket-pin {
+  .ticket-match { @apply font-medium text-ink; }
+  .ticket-row mark { @apply rounded-sm; background: color-mix(in oklab, var(--ev-warning) 28%, transparent); color: inherit; }
+  .ticket-row .ticket-menu {
     @apply pointer-events-none absolute top-1.5 right-1.5 z-1 size-7 text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink;
   }
-  .ticket-row .ticket-pin[data-pinned] { @apply text-accent; }
-  .ticket-row:hover .ticket-pin, .ticket-pin:focus-visible { @apply pointer-events-auto opacity-100; }
-  .ticket-row:has(.ticket-pin):hover .ticket-age, .ticket-row:has(.ticket-pin:focus-visible) .ticket-age { @apply invisible; }
+  .ticket-row:hover .ticket-menu, .ticket-menu:is(:focus-visible, [aria-expanded="true"]) { @apply pointer-events-auto opacity-100; }
+  .ticket-row:has(.ticket-menu):hover .ticket-age, .ticket-row:has(.ticket-menu:is(:focus-visible, [aria-expanded="true"])) .ticket-age { @apply invisible; }
   @media (hover: none) {
-    .ticket-row .ticket-pin { @apply pointer-events-auto opacity-100; }
-    .ticket-row:has(.ticket-pin) .ticket-age { @apply pr-7; }
-    .ticket-row:has(.ticket-pin) .ticket-age > svg { @apply hidden; }
-    .ticket-row:has(.ticket-pin):hover .ticket-age { @apply visible; }
+    .ticket-row .ticket-menu { @apply pointer-events-auto top-0.5 right-0.5 opacity-100; }
+    .ticket-row:has(.ticket-menu) .ticket-age { @apply visible! pr-7; }
     .board-list-action { @apply px-2; }
   }
 }

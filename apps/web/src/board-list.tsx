@@ -1,15 +1,22 @@
-import type {
-  ProjectId,
-  QuestionId,
-  RouterQuestion,
-  TicketSummary as Ticket,
-  TicketId,
+import {
+  isStuckTicket,
+  type ProjectId,
+  type QuestionId,
+  type RouterQuestion,
+  type TicketSummary as Ticket,
+  type TicketId,
+  type TicketMatch,
 } from "@eevee/protocol";
 import {
+  ArrowDown,
+  ArrowUp,
   ArrowUpRight,
   ChevronDown,
+  CirclePause,
+  CirclePlay,
   GripVertical,
   KanbanSquare,
+  Link,
   MessageSquareText,
   Pin,
   PinOff,
@@ -18,8 +25,9 @@ import {
   X,
 } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
-import { ticketAddress } from "./address.ts";
-import { type BoardSelection, workerStatusLabel } from "./board.ts";
+import { ActionMenu, type MenuAction } from "./action-menu.tsx";
+import { ticketAddress, webLink } from "./address.ts";
+import { type BoardSelection, idlePhase, workerStatusLabel } from "./board.ts";
 import {
   type BoardListAction,
   type BoardListMessage,
@@ -41,7 +49,7 @@ import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import { problemText } from "./error-messages.ts";
 import { TICKET_DRAG } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
-import type { Translate } from "./i18n-core.ts";
+import type { LocaleKey, Translate } from "./i18n-core.ts";
 import { useReadingMemory, useViewState } from "./navigation.ts";
 import { PlaceLink } from "./place-link.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
@@ -50,7 +58,13 @@ import { failureSummary } from "./run-feedback.ts";
 import { setTicketAside } from "./ticket-aside.ts";
 import { isUnseenFinish } from "./ticket-reads.ts";
 import { useTicketSearch } from "./ticket-search.ts";
-import { appendMatches, localTicketMatches } from "./ticket-search-core.ts";
+import {
+  appendMatches,
+  highlightParts,
+  localTicketMatches,
+  matchSelection,
+} from "./ticket-search-core.ts";
+import { showError, showToast } from "./toast.tsx";
 import { ErrorLine } from "./ui.tsx";
 import { useFinishedReads } from "./use-finished-reads.ts";
 
@@ -59,6 +73,23 @@ function messageText(message: BoardListMessage, t: Translate): string | undefine
   if (message.kind === "worker")
     return [message.title, message.progress].filter(Boolean).join(": ");
   return message.text || (message.kind === "services" ? t("Background tasks") : undefined);
+}
+
+const MATCH_LABELS = {
+  requirements: "Requirements",
+  todo: "To-dos",
+  question: "Question",
+  delivery: "Delivery",
+  worker: "Worker",
+} as const satisfies Record<TicketMatch["where"], LocaleKey>;
+
+function Highlighted({ text, query }: { text: string; query: string }) {
+  let at = 0;
+  return highlightParts(text, query).map((part) => {
+    const key = at;
+    at += part.text.length;
+    return part.hit ? <mark key={key}>{part.text}</mark> : part.text;
+  });
 }
 
 export function BoardList({
@@ -70,6 +101,7 @@ export function BoardList({
   selection,
   open,
   openQuestion,
+  askAbout,
   visitDraft,
 }: {
   projectId: ProjectId;
@@ -80,6 +112,7 @@ export function BoardList({
   selection?: BoardSelection;
   open: (selection: BoardSelection) => void;
   openQuestion: (id: QuestionId) => void;
+  askAbout: (ticket: Ticket) => void;
   visitDraft: () => void;
 }) {
   const { t } = useI18n();
@@ -107,14 +140,18 @@ export function BoardList({
   const filtered = useMemo(() => {
     if (!query.trim()) return undefined;
     const live = new Map(tickets.map((ticket) => [ticket.id, ticket]));
-    const found = search.tickets.map((ticket) => live.get(ticket.id) ?? ticket);
+    const places = new Map(search.matches.map((match) => [match.ticketId, match]));
+    const found = search.tickets.map((ticket) => ({
+      ticket: live.get(ticket.id) ?? ticket,
+      match: places.get(ticket.id),
+    }));
     return appendMatches(
       localTicketMatches(tickets, query, questions),
       found,
       query,
-      ({ id }) => id,
+      ({ ticket }) => ticket.id,
     );
-  }, [tickets, query, questions, search.tickets]);
+  }, [tickets, query, questions, search.tickets, search.matches]);
 
   const hasMoreTickets = Boolean(ticketsHistory?.hasMore);
   const earlierCount = Math.max(
@@ -183,7 +220,73 @@ export function BoardList({
     setDropId(undefined);
   }
 
-  function ticketCard(ticket: Ticket, impliedStatus?: Ticket["status"]) {
+  function menuGroups(ticket: Ticket, zone: readonly TicketId[] | undefined): MenuAction[][] {
+    const pinned = boardOrder.pinned.includes(ticket.id);
+    const position = zone?.indexOf(ticket.id) ?? -1;
+    const move = (to: number) => zone && applyOrder(moveTicket(boardOrder, zone, ticket.id, to));
+    return [
+      zone
+        ? [
+            {
+              label: pinned ? "Unpin ticket" : "Pin ticket",
+              icon: pinned ? <PinOff /> : <Pin />,
+              run: () =>
+                applyOrder({
+                  order: boardOrder.order,
+                  pinned: togglePin(boardOrder.pinned, ticket.id),
+                }),
+            },
+            ...(zone.length > 1
+              ? [
+                  {
+                    label: "Move up" as const,
+                    icon: <ArrowUp />,
+                    disabled: position <= 0,
+                    run: () => move(position - 1),
+                  },
+                  {
+                    label: "Move down" as const,
+                    icon: <ArrowDown />,
+                    disabled: position >= zone.length - 1,
+                    run: () => move(position + 1),
+                  },
+                ]
+              : []),
+          ]
+        : [],
+      [
+        { label: "Ask Router", icon: <MessageSquareText />, run: () => askAbout(ticket) },
+        {
+          label: "Copy link",
+          icon: <Link />,
+          run: () =>
+            void navigator.clipboard.writeText(webLink(ticketAddress(projectId, ticket))).then(
+              () => showToast("Link copied"),
+              () => showError("Copy failed"),
+            ),
+        },
+        ...(isStuckTicket(ticket)
+          ? [
+              {
+                label: ticket.aside ? ("Put back" as const) : ("Set aside" as const),
+                icon: ticket.aside ? <CirclePlay /> : <CirclePause />,
+                run: () => void setTicketAside(projectId, ticket.id, !ticket.aside),
+              },
+            ]
+          : []),
+      ],
+    ];
+  }
+
+  function resetOrder() {
+    const previous = boardOrder;
+    applyOrder({ order: [], pinned: [] });
+    showToast("Ticket order reset", undefined, {
+      action: { label: "Undo", run: () => applyOrder(previous) },
+    });
+  }
+
+  function ticketCard(ticket: Ticket, impliedStatus?: Ticket["status"], match?: TicketMatch) {
     const { message, actions } = boardListContent(ticket, questions);
     const todos = ticketTodoProgress(ticket);
     const showTodos = todos.total > 0 && ticket.status !== "done";
@@ -203,6 +306,7 @@ export function BoardList({
         : undefined;
     const summaryId = `${rowId}-${ticket.id}`;
     const unseen = isUnseenFinish(ticket, finishedReads);
+    const destination: BoardSelection = match ? matchSelection(match) : { id: ticket.id };
     return (
       <article
         className="ticket-row"
@@ -265,17 +369,23 @@ export function BoardList({
             <GripVertical />
           </button>
         )}
-        <TicketStateIcon status={ticket.status} waitingForUser={waitingForUser} />
+        <TicketStateIcon
+          status={ticket.status}
+          waitingForUser={waitingForUser}
+          phase={idlePhase(ticket)}
+        />
         <PlaceLink
           className="ticket-open"
-          href={ticketAddress(projectId, { id: ticket.id })}
+          href={ticketAddress(projectId, destination)}
           title={[ticket.title, text].filter(Boolean).join("\n")}
           aria-label={ticket.title}
           aria-describedby={summaryId}
           aria-current={selection?.id === ticket.id}
-          open={() => open({ id: ticket.id })}
+          open={() => open(destination)}
         >
-          <span className="ticket-title">{ticket.title}</span>
+          <span className="ticket-title">
+            {filtered ? <Highlighted text={ticket.title} query={query} /> : ticket.title}
+          </span>
         </PlaceLink>
         <span className="ticket-age">
           {unseen && (
@@ -300,7 +410,17 @@ export function BoardList({
                 <TicketStatus status={ticket.status} waitingForUser={waitingForUser} />
               )}{" "}
             </span>
-            {text}
+            {match ? (
+              <>
+                <span className="ticket-match">
+                  {t(MATCH_LABELS[match.where])}
+                  {match.workerId && ` ${match.workerId}`}
+                </span>{" "}
+                <Highlighted text={match.text} query={query} />
+              </>
+            ) : (
+              text
+            )}
           </span>
           {(showTodos || moreWorkers > 0 || ticket.failedTasks > 0 || actions.length > 0) && (
             <div className="ticket-side">
@@ -359,24 +479,11 @@ export function BoardList({
             </div>
           )}
         </div>
-        {zone && (
-          <button
-            type="button"
-            className="icon ticket-pin"
-            data-pinned={pinned || undefined}
-            aria-pressed={pinned}
-            aria-label={t(pinned ? "Unpin ticket" : "Pin ticket")}
-            title={t(pinned ? "Unpin ticket" : "Pin ticket")}
-            onClick={() =>
-              applyOrder({
-                order: boardOrder.order,
-                pinned: togglePin(boardOrder.pinned, ticket.id),
-              })
-            }
-          >
-            {pinned ? <PinOff /> : <Pin />}
-          </button>
-        )}
+        <ActionMenu
+          className="ticket-menu"
+          label={t("Actions for {name}", { name: ticket.title })}
+          groups={menuGroups(ticket, zone)}
+        />
       </article>
     );
   }
@@ -384,7 +491,11 @@ export function BoardList({
   function ticketGroup(label: string, group: readonly Ticket[], impliedStatus?: Ticket["status"]) {
     if (!group.length) return null;
     return (
-      <section className="board-list-section" aria-label={label}>
+      <section
+        className="board-list-section"
+        aria-label={label}
+        data-active={group === active || undefined}
+      >
         <h2 className="board-list-heading">
           {label}
           <span className="board-group-count">{group.length}</span>
@@ -462,7 +573,7 @@ export function BoardList({
             className="icon ticket-order-reset"
             aria-label={t("Reset ticket order")}
             title={t("Reset ticket order")}
-            onClick={() => applyOrder({ order: [], pinned: [] })}
+            onClick={resetOrder}
           >
             <RotateCcw />
           </button>
@@ -489,7 +600,7 @@ export function BoardList({
                 </div>
               )}
             </div>
-            {filtered.map((ticket) => ticketCard(ticket))}
+            {filtered.map(({ ticket, match }) => ticketCard(ticket, undefined, match))}
             {search.more ? (
               <p className="board-search-note">
                 {t("More tickets match. Add a word to narrow the search.")}

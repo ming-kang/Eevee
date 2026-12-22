@@ -1,6 +1,6 @@
 import type { ProjectId, ProjectSummary } from "@eevee/protocol";
-import { Check, ChevronsUpDown, Plus, Settings2 } from "lucide-react";
-import { type KeyboardEvent, useLayoutEffect, useMemo } from "react";
+import { Check, ChevronsUpDown, Plus, Search, Settings2 } from "lucide-react";
+import { type KeyboardEvent, useLayoutEffect, useMemo, useState } from "react";
 import { projectAddress } from "./address.ts";
 import { hasSavedDraft, routerDraftKey } from "./drafts.ts";
 import { shortcutHint } from "./global-commands-core.ts";
@@ -17,6 +17,8 @@ import { getProjectIcon } from "./project-client.ts";
 import { ProjectBadges } from "./project-list.tsx";
 import { nextSelectIndex } from "./select-core.ts";
 import { useReplyReads } from "./use-reply-watch.ts";
+
+const FILTER_AFTER = 8;
 
 export function ProjectSwitcher({
   project,
@@ -42,13 +44,28 @@ export function ProjectSwitcher({
     260,
   );
   const reads = useReplyReads();
-  const listed = useMemo(() => byAttention(projects, activity, reads), [projects, activity, reads]);
+  const [filter, setFilter] = useState("");
+  const listed = useMemo(() => {
+    const wanted = filter.trim().toLowerCase();
+    return byAttention(projects, activity, reads).filter(({ title }) =>
+      title.toLowerCase().includes(wanted),
+    );
+  }, [projects, activity, reads, filter]);
+  const filterable = projects.length > FILTER_AFTER;
   useLayoutEffect(() => {
-    if (open) popover.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
+    if (!open) return;
+    setFilter("");
+    popover.current?.querySelector<HTMLElement>("input, [aria-current]")?.focus();
   }, [open, popover]);
   const notes = others?.labels.map((label) => t(label)) ?? [];
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const rows = Array.from(popover.current?.querySelectorAll<HTMLElement>("a, button") ?? []);
+    if (event.target instanceof HTMLInputElement && !["ArrowDown", "Enter"].includes(event.key))
+      return;
+    if (event.target instanceof HTMLInputElement && event.key === "Enter") {
+      if (!event.nativeEvent.isComposing && listed.length) rows[0]?.click();
+      return;
+    }
     const next = nextSelectIndex(event.key, rows.indexOf(event.target as HTMLElement), rows.length);
     if (next === undefined) return;
     event.preventDefault();
@@ -88,6 +105,19 @@ export function ProjectSwitcher({
           aria-label={t("Projects")}
           onKeyDown={onKeyDown}
         >
+          {filterable && (
+            <div className="model-search">
+              <Search aria-hidden="true" />
+              <input
+                type="search"
+                value={filter}
+                placeholder={t("Filter projects…")}
+                aria-label={t("Filter projects…")}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+            </div>
+          )}
+          {!listed.length && <p className="empty">{t("No matching projects.")}</p>}
           <ul>
             {listed.map(({ id, title }) => (
               <li key={id}>

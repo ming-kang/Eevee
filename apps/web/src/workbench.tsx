@@ -27,19 +27,23 @@ import { whereabouts, workspaceHint } from "./address.ts";
 import { useAnnotations } from "./annotations.tsx";
 import { api, useAction } from "./api.ts";
 import { attentionBadge, attentionTitle } from "./attention.ts";
-import { activeBoardWork, type BoardSelection } from "./board.ts";
+import { activeBoardWork, type BoardSelection, idlePhase, ticketAnchor } from "./board.ts";
+import { boardTicketGroups } from "./board-list-core.ts";
+import { loadBoardOrder } from "./board-order.ts";
 import { TicketStateIcon } from "./board-shared.tsx";
 import { CenterTabs, type TicketTab } from "./center-tabs.tsx";
 import { copyConversation } from "./copy-conversation.ts";
 import { useDirtyDocuments, useDocumentLeave } from "./document-leave.tsx";
 import {
   closeDocumentTab,
+  closeOtherTabs,
   type DocumentTab,
   documentTabId,
   openDocumentTab,
   openTabsKey,
   parseOpenTabs,
   pruneDocumentTabs,
+  rememberClosed,
   serializeOpenTabs,
   spotId,
   tabSpot,
@@ -154,7 +158,7 @@ export function Workbench({
   appearance: Command[];
 }) {
   const { t } = useI18n();
-  const [tree, setTree] = useState<{ editEntryId?: number }>();
+  const [tree, setTree] = useState<{ editEntryId?: number; search?: string }>();
   const openTree = useCallback(() => setTree({}), []);
   const markMessage = useCallback((editEntryId: number) => setTree({ editEntryId }), []);
   const closeTree = useCallback(() => setTree(undefined), []);
@@ -225,11 +229,26 @@ export function Workbench({
   const questions = removed ? EMPTY_QUESTIONS : (state?.questions ?? EMPTY_QUESTIONS);
   const tickets = state?.tickets ?? EMPTY_TICKETS;
   const waitingTickets = useMemo(() => ticketsWaitingForUser(questions), [questions]);
-  const activeWork = useMemo(() => activeBoardWork(tickets), [tickets]);
+  const activeWork = useMemo(
+    () => activeBoardWork(tickets, waitingTickets),
+    [tickets, waitingTickets],
+  );
   const detail = useMemo(
     () => selection && tickets.find((ticket) => ticket.id === selection.id),
     [selection, tickets],
   );
+  const selectedId = selection?.id;
+  const neighbors = useMemo(() => {
+    if (!selectedId) return {};
+    const { attention, active, drafts, aside, recent, earlier } = boardTicketGroups(
+      tickets,
+      questions,
+      loadBoardOrder(project.id),
+    );
+    const row = [attention, active, drafts, aside, recent, earlier].flat();
+    const index = row.findIndex(({ id }) => id === selectedId);
+    return index < 0 ? {} : { previous: row[index - 1], next: row[index + 1] };
+  }, [selectedId, tickets, questions, project.id]);
   const detailExpanded = Boolean(detail && center === "ticket");
   const detailDocked = Boolean(detail && center !== "ticket");
   const activeId = center === "document" ? spotId(project.workspaces, place.file) : undefined;
@@ -448,6 +467,15 @@ export function Workbench({
     layout.openInspector();
   }, [enter, kind, inspectorClosed, layout.boardOverlays, layout.openInspector]);
 
+  const showActiveWork = useCallback(() => {
+    showBoard();
+    requestAnimationFrame(() =>
+      shell.current
+        ?.querySelector(".board-list-section[data-active]")
+        ?.scrollIntoView({ block: "start" }),
+    );
+  }, [showBoard]);
+
   const browseFiles = useCallback(() => {
     if (kind === "mobile") enter(documentPlace(latest()));
     else {
@@ -627,10 +655,16 @@ export function Workbench({
       ) {
         event.preventDefault();
         askHere();
+      } else if (mod && !event.altKey && !event.shiftKey && key === "." && !layout.mobile) {
+        event.preventDefault();
+        layout.toggleFocus();
       } else if (event.altKey && !mod && !event.shiftKey) {
         if (event.code === "Digit1") {
           event.preventDefault();
           showRouter();
+        } else if (event.code === "Digit2") {
+          event.preventDefault();
+          showBoard();
         } else if (event.code === "Digit3" && !removed) {
           event.preventDefault();
           openTree();
@@ -639,7 +673,17 @@ export function Workbench({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [togglePane, browseFiles, showBoard, showRouter, askHere, removed, openTree]);
+  }, [
+    togglePane,
+    browseFiles,
+    showBoard,
+    showRouter,
+    askHere,
+    removed,
+    openTree,
+    layout.mobile,
+    layout.toggleFocus,
+  ]);
 
   const spotIn = useCallback(
     ({ workspace, path }: { readonly workspace: number; readonly path: string }): FileSpot => ({
@@ -751,8 +795,31 @@ export function Workbench({
   const dirty = useDirtyDocuments(project.id);
   const openIds = useMemo(() => new Set(tabs.documents.map(documentTabId)), [tabs.documents]);
   const { leave: leaveDocument, confirm: confirmLeave } = useDocumentLeave(project.id, openIds);
+  const [closedTabs, setClosedTabs] = useState<readonly DocumentTab[]>([]);
+  const rememberTabs = (closing: readonly DocumentTab[]) =>
+    setClosedTabs((current) => rememberClosed(current, closing));
+  const lastClosed = closedTabs.find(
+    (tab) => !openIds.has(documentTabId(tab)) && project.workspaces.includes(tab.workspaceId),
+  );
+  const reopenTab = () => {
+    if (!lastClosed) return;
+    setTabs((current) => openDocumentTab(current, lastClosed));
+    showDocument(lastClosed);
+  };
+  const closeOthers = (kept?: string) => {
+    const keep = new Set([...dirty, ...(kept ? [kept] : [])]);
+    const closing = tabs.documents.filter((tab) => !keep.has(documentTabId(tab)));
+    const unsaved = tabs.documents.some(
+      (tab) => documentTabId(tab) !== kept && dirty.has(documentTabId(tab)),
+    );
+    rememberTabs(closing);
+    if (activeId && !keep.has(activeId)) showRouter();
+    setTabs((current) => closeOtherTabs(current, keep));
+    if (unsaved) showToast("Tabs with unsaved changes stay open");
+  };
   const closeDocumentNow = useRef<(id: string) => void>(() => {});
   closeDocumentNow.current = (id: string) => {
+    rememberTabs(tabs.documents.filter((tab) => documentTabId(tab) === id));
     const { tabs: rest, next } = closeDocumentTab(tabs, id);
     const here = ({ center, file }: Place) =>
       center === "document" && spotId(project.workspaces, file) === id;
@@ -833,15 +900,25 @@ export function Workbench({
     ],
   );
 
-  const ticketCommand = ({ id, title, status }: TicketSummary): Command => ({
-    id: `ticket:${id}`,
-    ticketId: id,
-    group: t("Tickets"),
-    label: title,
-    detail: id,
-    icon: <TicketStateIcon status={status} waitingForUser={waitingTickets.has(id)} />,
-    run: () => openBoardItem({ id }),
-  });
+  const ticketCommand = (ticket: TicketSummary): Command => {
+    const { id, title, status } = ticket;
+    return {
+      id: `ticket:${id}`,
+      ticketId: id,
+      group: t("Tickets"),
+      label: title,
+      detail: id,
+      icon: (
+        <TicketStateIcon
+          status={status}
+          waitingForUser={waitingTickets.has(id)}
+          phase={idlePhase(ticket)}
+          spoken
+        />
+      ),
+      run: () => openBoardItem({ id }),
+    };
+  };
   const buildCommands = (): Command[] => [
     {
       id: "quick-open",
@@ -873,7 +950,19 @@ export function Workbench({
       keywords: "history tree mark bookmark 历史树 标记",
       run: openTree,
     },
-    ...ticketCommands(tickets, ticketCommand),
+    ...(lastClosed
+      ? [
+          {
+            id: "reopen-tab",
+            group: t("Navigate"),
+            label: t("Reopen closed tab"),
+            detail: lastClosed.file.name,
+            keywords: "reopen closed tab document 恢复 标签",
+            run: reopenTab,
+          },
+        ]
+      : []),
+    ...ticketCommands(tickets, waitingTickets, ticketCommand),
     ...projects
       .filter(({ id }) => id !== project.id)
       .map((item) => ({
@@ -919,6 +1008,18 @@ export function Workbench({
       keywords: "Toggle inspector",
       run: () => togglePane(true),
     },
+    ...(layout.mobile
+      ? []
+      : [
+          {
+            id: "focus-mode",
+            group: t("Layout"),
+            label: t("Focus mode"),
+            keys: "Mod+.",
+            keywords: "focus zen distraction free 专注 收起",
+            run: layout.toggleFocus,
+          },
+        ]),
     ...(layout.canSplit && shown !== "router"
       ? [
           {
@@ -930,7 +1031,7 @@ export function Workbench({
           },
         ]
       : []),
-    ...appearance,
+    ...appearance.map((command) => ({ ...command, searchOnly: true })),
     ...settingsCommands(t, settings),
     {
       id: "project-settings",
@@ -983,7 +1084,9 @@ export function Workbench({
             type="button"
             className="running-pill"
             title={[activeWork.title, activeWork.progress].filter(Boolean).join(" · ")}
-            onClick={() => openBoardItem(activeWork.selection)}
+            onClick={() =>
+              activeWork.count > 1 ? showActiveWork() : openBoardItem(activeWork.selection)
+            }
           >
             <span className="ev-dot" aria-hidden="true" />
             {t("{count} in progress", { count: activeWork.count })}
@@ -1013,7 +1116,7 @@ export function Workbench({
         )}
       </>
     ),
-    [activeWork, openBoardItem, openTree, removed, t],
+    [activeWork, openBoardItem, showActiveWork, openTree, removed, t],
   );
   const { ticket: tabbedTicket } = tabs;
   const ticketTab = useMemo<TicketTab | undefined>(() => {
@@ -1022,7 +1125,12 @@ export function Workbench({
     return {
       title: summary?.title ?? tabbedTicket.id,
       icon: summary && (
-        <TicketStateIcon status={summary.status} waitingForUser={waitingTickets.has(summary.id)} />
+        <TicketStateIcon
+          status={summary.status}
+          waitingForUser={waitingTickets.has(summary.id)}
+          phase={idlePhase(summary)}
+          spoken
+        />
       ),
       open: () => openBoardItem(tabbedTicket, true),
       close: closeTicketTab,
@@ -1137,6 +1245,8 @@ export function Workbench({
       browse={layout.mobile ? browseFiles : undefined}
       openDocument={showDocument}
       closeDocument={requestClose}
+      closeOthers={closeOthers}
+      reopen={lastClosed && reopenTab}
       inert={covered}
       start={navButton}
       actions={!layout.mobile && !routerHidden && routerActions}
@@ -1277,6 +1387,7 @@ export function Workbench({
                   questions={questions}
                   ticketsHistory={ticketsHistory}
                   openQuestion={openQuestion}
+                  askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
                   visitDraft={visitDraft}
                   selection={selection}
                   covered={detailDocked}
@@ -1306,6 +1417,7 @@ export function Workbench({
                       inactive={detailInactive}
                       close={back}
                       forget={() => forgetTicket(selection.id)}
+                      neighbors={neighbors}
                       togglePlacement={togglePlacement}
                       quote={quote}
                     />
@@ -1368,6 +1480,7 @@ export function Workbench({
                 <HistoryTree
                   projectId={project.id}
                   editEntryId={tree.editEntryId}
+                  search={tree.search}
                   close={closeTree}
                   openMessage={openMessageRef}
                   openTicket={(id: TicketId) => applyBoardSelection({ id })}
@@ -1378,6 +1491,7 @@ export function Workbench({
               <CommandPalette
                 items={buildCommands()}
                 tickets={{ projectId: project.id, command: ticketCommand }}
+                searchHistory={removed ? undefined : (search) => setTree({ search })}
                 close={() => setOverlay(undefined)}
               />
             )}

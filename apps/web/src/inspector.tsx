@@ -20,6 +20,7 @@ export const Inspector = memo(function Inspector({
   questions,
   ticketsHistory,
   openQuestion,
+  askAbout,
   visitDraft,
   selection,
   covered,
@@ -33,6 +34,7 @@ export const Inspector = memo(function Inspector({
   questions: readonly RouterQuestion[];
   ticketsHistory?: ProjectHistoryLoader;
   openQuestion: (id: QuestionId) => void;
+  askAbout: (ticket: Ticket) => void;
   visitDraft: () => void;
   selection?: BoardSelection;
   covered: boolean;
@@ -85,6 +87,7 @@ export const Inspector = memo(function Inspector({
             selection={selection}
             open={openBoardItem}
             openQuestion={openQuestion}
+            askAbout={askAbout}
             visitDraft={visitDraft}
           />
         </div>

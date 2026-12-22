@@ -3,7 +3,9 @@ import {
   type SearchTicketsResponse,
   searchTicketRows,
   type TicketSummary as Ticket,
+  type TicketHit,
   type TicketId,
+  type TicketMatch,
   ticketSearchId,
   ticketSearchText,
 } from "@eevee/protocol";
@@ -19,7 +21,7 @@ export function localTicketMatches(
   tickets: readonly Ticket[],
   query: string,
   questions: readonly RouterQuestion[],
-): Ticket[] {
+): TicketHit<Ticket>[] {
   const pending = Map.groupBy(
     questions.filter(({ status }) => status === "pending"),
     ({ ticketId }) => ticketId,
@@ -32,6 +34,25 @@ export function localTicketMatches(
     ].map((worker) => ({ ...worker, id: worker.workerId }));
     return ticketSearchText({ ...ticket, body: preview }, workers, pending.get(ticket.id) ?? []);
   });
+}
+
+export function matchSelection({ ticketId: id, where, todoId, workerId }: TicketMatch) {
+  if (where === "todo") return { id, todoId };
+  if (where === "worker" && workerId) return { id, section: "workers" as const };
+  return { id };
+}
+
+export function highlightParts(text: string, query: string): { text: string; hit: boolean }[] {
+  const words = query.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [{ text, hit: false }];
+  const pattern = words
+    .toSorted((left, right) => right.length - left.length)
+    .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
+    .join("|");
+  return text
+    .split(new RegExp(`(${pattern})`, "giu"))
+    .map((part, index) => ({ text: part, hit: index % 2 === 1 }))
+    .filter((part) => part.text);
 }
 
 export function visibleSearch(

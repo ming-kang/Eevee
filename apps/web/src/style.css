@@ -193,7 +193,7 @@
   .ticket-toggle[data-status="blocked"] { color: var(--ev-warning); }
   .ticket-toggle[data-status="failed"] { color: var(--ev-danger); }
   .ticket-toggle[data-status="question"] { color: var(--ev-accent); }
-  .ticket-toggle:is([data-status="running"], [data-status="stopping"]) > .ticket-state { animation: ev-spin 1.6s linear infinite; }
+  .ticket-toggle:is([data-status="running"], [data-status="stopping"]):not([data-idle]) > .ticket-state { animation: ev-spin 1.6s linear infinite; }
   .ticket-disclosure { @apply flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted can-hover-or-open:bg-fill; }
   .ticket-disclosure > svg { @apply size-3.5 transition-transform; }
   .ticket-disclosure[aria-expanded="true"] > svg { @apply rotate-90; }

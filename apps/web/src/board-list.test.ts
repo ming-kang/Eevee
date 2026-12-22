@@ -199,7 +199,9 @@ test("board search finds the pending question shown on the ticket, not past deci
     question(2, item.id, "Use **Figure 6**?"),
     question(3, TicketId.from(20), "Different chart?"),
   ];
-  assert.deepEqual(localTicketMatches([item], "paper figure 6", questions), [item]);
+  assert.deepEqual(localTicketMatches([item], "paper figure 6", questions), [
+    { ticket: item, match: { ticketId: item.id, where: "question", text: "Use Figure 6?" } },
+  ]);
   assert.deepEqual(localTicketMatches([item], "old draft", questions), []);
   assert.deepEqual(localTicketMatches([item], "chart", questions), []);
 });
@@ -290,17 +292,22 @@ test("board search matches across title, id, conclusion, artifacts and active wo
       },
     ],
   };
-  assert.deepEqual(localTicketMatches([first, second], "w-2", []), [second]);
+  assert.deepEqual(localTicketMatches([first, second], "w-2", []), [
+    {
+      ticket: second,
+      match: { ticketId: second.id, where: "worker", workerId: WorkerId.from(2), text: "w-2" },
+    },
+  ]);
   assert.deepEqual(
-    localTicketMatches([first, second], "fig6", []).map((item) => item.id),
+    localTicketMatches([first, second], "fig6", []).map((item) => item.ticket.id),
     [TicketId.from(14)],
   );
   assert.deepEqual(
-    localTicketMatches([first, second], "pdflatex latex", []).map((item) => item.id),
+    localTicketMatches([first, second], "pdflatex latex", []).map((item) => item.ticket.id),
     [TicketId.from(15)],
   );
   assert.deepEqual(
-    localTicketMatches([first, second], TicketId.from(14), []).map((item) => item.id),
+    localTicketMatches([first, second], TicketId.from(14), []).map((item) => item.ticket.id),
     [TicketId.from(14)],
   );
 });

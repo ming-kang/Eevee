@@ -34,6 +34,11 @@
   }
   .select-option[aria-selected="true"] { @apply font-medium text-ink; }
   .select-hint { @apply shrink-0 text-xs text-subtle; }
+  .action-menu { @apply overflow-y-auto; }
+  .action-menu > hr { @apply mx-2 my-1 border-0 border-t border-line; }
+  .action-menu .picker-row { @apply min-h-8; }
+  .action-menu .picker-row > svg { @apply size-4 shrink-0 text-muted; }
+  .action-menu .picker-row:disabled { @apply cursor-default; }
   .picker-scroll { @apply max-h-[min(24rem,50vh)] flex-auto overscroll-contain; }
   .model-search { @apply relative shrink-0 px-1 pt-1 pb-2; }
   .model-search > svg { @apply pointer-events-none absolute top-3.5 left-3.5 size-3.5 text-subtle; }

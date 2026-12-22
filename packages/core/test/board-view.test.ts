@@ -168,6 +168,7 @@ test("search covers every Ticket's content, puts an exact id first and reports w
     const { tickets, more } = await p.tickets.search({ q, ...(limit && { limit }) });
     return { ids: tickets.map(({ id }) => id), more };
   };
+  const matched = async (q: string) => (await p.tickets.search({ q })).matches;
   const body = await routerCreateTicket(p, {
     title: "Import",
     body: `${"Filler. ".repeat(100)}Use the Postgres dump.`,
@@ -188,6 +189,16 @@ test("search covers every Ticket's content, puts an exact id first and reports w
   assert.deepEqual((await find("archive")).ids, [asked]);
   assert.deepEqual((await find("installer")).ids, [worked]);
   assert.deepEqual((await find("certificate")).ids, [worked]);
+  assert.deepEqual(await matched("checksums"), [
+    { ticketId: body.id, where: "todo", todoId: "todo-1", text: "Verify checksums" },
+  ]);
+  assert.deepEqual(await matched("export archive"), [
+    { ticketId: asked, where: "question", text: "Keep the archive?" },
+  ]);
+  const [requirement] = await matched("postgres");
+  assert.equal(requirement?.where, "requirements");
+  assert.match(requirement?.text ?? "", /^….*Use the Postgres dump\.$/);
+  assert.deepEqual(await matched("import"), []);
   assert.equal((await find("t-1")).ids[0], "t-1");
   assert.equal((await find("4")).ids[0], "t-4");
   assert.deepEqual((await find("nothing here")).ids, []);

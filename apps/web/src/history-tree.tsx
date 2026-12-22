@@ -47,6 +47,7 @@ const sources = {
 type TreeProps = {
   projectId: ProjectId;
   editEntryId?: number;
+  search?: string;
   close: () => void;
   openMessage: (focus: MessageFocus | EeveeMessageRef) => void;
   openTicket: (id: TicketId) => void;
@@ -55,13 +56,18 @@ type TreeProps = {
 export default function HistoryTree({
   projectId,
   editEntryId,
+  search = "",
   close,
   openMessage,
   openTicket,
 }: TreeProps) {
   const { t, locale } = useI18n();
-  const [text, setText] = useState("");
-  const [query, setQuery] = useState<TreeQuery>({ mode: "dialogue", around: editEntryId });
+  const [text, setText] = useState(search);
+  const [query, setQuery] = useState<TreeQuery>({
+    mode: "dialogue",
+    around: editEntryId,
+    ...(search && { query: search }),
+  });
   const [anchor, setAnchor] = useState(editEntryId);
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<MarkDraft>();

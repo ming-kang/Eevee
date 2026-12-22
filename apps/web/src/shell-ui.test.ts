@@ -5,7 +5,9 @@ import {
   filterCommands,
   filterQuickOpen,
   type QuickOpenCandidate,
+  rememberRecent,
   withFoundTickets,
+  withRecent,
 } from "./command-palette.ts";
 import { createEscapeStack } from "./escape-stack.ts";
 import { type Command, commandGroups, ticketCommands } from "./global-commands-core.ts";
@@ -131,6 +133,7 @@ test("the palette lists recent open tickets and finds the rest by title or exact
   ];
   const items = ticketCommands(
     tickets,
+    new Set(),
     ticketCommand((id) => opened.push(id)),
   );
   assert.deepEqual(
@@ -140,6 +143,42 @@ test("the palette lists recent open tickets and finds the rest by title or exact
   assert.equal(filterCommands(items, "T-1")[0]?.label, "Export CSV");
   filterCommands(items, "csv")[0]?.run();
   assert.deepEqual(opened, ["t-1"]);
+});
+
+test("tickets waiting for the user lead the palette, then stuck ones", () => {
+  const listed = ticketCommands(
+    [
+      ticket(1, "Newest", 90),
+      { ...ticket(2, "Later", 80, "failed"), aside: true as const },
+      ticket(3, "Stuck", 20, "blocked"),
+      ticket(4, "Asks", 10, "running"),
+    ],
+    new Set([TicketId.from(4)]),
+    ticketCommand(() => {}),
+  );
+  assert.deepEqual(
+    listed.map(({ label }) => label),
+    ["Asks", "Stuck", "Newest", "Later"],
+  );
+});
+
+test("recently used commands come first, even those that only show up in a search", () => {
+  const items = [
+    { id: "board", group: "Navigate", label: "Board" },
+    { id: "dark", group: "Appearance", label: "Dark", searchOnly: true },
+    { id: "files", group: "Navigate", label: "Files" },
+  ];
+  const listed = filterCommands(withRecent(items, ["dark", "gone", "files"], "Recent"), "");
+  assert.deepEqual(
+    listed.map(({ group, id }) => [group, id]),
+    [
+      ["Recent", "dark"],
+      ["Recent", "files"],
+      ["Navigate", "board"],
+    ],
+  );
+  assert.deepEqual(rememberRecent(["a", "b", "c"], "b"), ["b", "a", "c"]);
+  assert.deepEqual(rememberRecent(["a", "b", "c"], "d"), ["d", "a", "b"]);
 });
 
 test("Tickets found by the server join the palette without moving what is already shown", () => {

@@ -1,7 +1,17 @@
 import { parseConversationView } from "@eevee/protocol";
-import { Columns2, File, Folder, MessageSquareText, X } from "lucide-react";
-import { memo, type ReactNode, useCallback } from "react";
-import { type DocumentTab, documentTabId } from "./document-tabs.ts";
+import {
+  ChevronDown,
+  Columns2,
+  Folder,
+  History,
+  MessageSquareText,
+  SquareX,
+  X,
+} from "lucide-react";
+import { memo, type ReactNode, useCallback, useMemo } from "react";
+import { ActionMenu } from "./action-menu.tsx";
+import { type DocumentTab, documentTabId, documentTabLabels } from "./document-tabs.ts";
+import { FileIcon } from "./file-icon.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { CenterView } from "./place.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
@@ -138,6 +148,8 @@ export const CenterTabs = memo(function CenterTabs({
   browse,
   openDocument,
   closeDocument,
+  closeOthers,
+  reopen,
   inert,
   start,
   actions,
@@ -156,12 +168,16 @@ export const CenterTabs = memo(function CenterTabs({
   browse?: () => void;
   openDocument: (tab: DocumentTab) => void;
   closeDocument: (id: string, name: string) => void;
+  closeOthers: (kept?: string) => void;
+  reopen?: () => void;
   inert: boolean;
   start?: ReactNode;
   actions?: ReactNode;
   end?: ReactNode;
 }) {
   const { t } = useI18n();
+  const labels = useMemo(() => documentTabLabels(documents), [documents]);
+  const current = shown === "document" ? active : undefined;
   return (
     <header className="center-tabs" inert={inert}>
       {start}
@@ -199,9 +215,9 @@ export const CenterTabs = memo(function CenterTabs({
             return (
               <ClosableTab
                 key={id}
-                title={tab.file.name}
+                title={labels.get(id) ?? tab.file.name}
                 hint={tab.file.label}
-                icon={<File />}
+                icon={<FileIcon path={tab.file.path} />}
                 selected={shown === "document" && active === id}
                 dirty={dirty.has(id)}
                 open={() => openDocument(tab)}
@@ -210,6 +226,47 @@ export const CenterTabs = memo(function CenterTabs({
             );
           })}
         </div>
+        {(documents.length > 1 || reopen) && (
+          <ActionMenu
+            className="tabs-menu"
+            label={t("Tab actions")}
+            icon={ChevronDown}
+            width={260}
+            groups={[
+              documents.length > 1
+                ? documents.map((tab) => ({
+                    label: "Open tabs" as const,
+                    text: labels.get(documentTabId(tab)) ?? tab.file.name,
+                    icon: <FileIcon path={tab.file.path} />,
+                    run: () => openDocument(tab),
+                  }))
+                : [],
+              [
+                ...(current && documents.length > 1
+                  ? [
+                      {
+                        label: "Close other tabs" as const,
+                        icon: <X />,
+                        run: () => closeOthers(current),
+                      },
+                    ]
+                  : []),
+                ...(documents.length > 1
+                  ? [
+                      {
+                        label: "Close all tabs" as const,
+                        icon: <SquareX />,
+                        run: () => closeOthers(),
+                      },
+                    ]
+                  : []),
+                ...(reopen
+                  ? [{ label: "Reopen closed tab" as const, icon: <History />, run: reopen }]
+                  : []),
+              ],
+            ]}
+          />
+        )}
       </nav>
       <div className="header-actions">
         {actions}

@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TicketId, type TicketSummary } from "@eevee/protocol";
-import { appendMatches, forgetDeletedMatches, visibleSearch } from "./ticket-search-core.ts";
+import { TicketId, type TicketSummary, TodoId, WorkerId } from "@eevee/protocol";
+import {
+  appendMatches,
+  forgetDeletedMatches,
+  highlightParts,
+  matchSelection,
+  visibleSearch,
+} from "./ticket-search-core.ts";
 
 const row = (serial: number) =>
   ({ id: TicketId.from(serial), title: `Ticket ${serial}` }) as TicketSummary;
 const result = (query: string, ...serials: number[]) => ({
   query,
   tickets: serials.map(row),
+  matches: [],
   more: false,
 });
 
@@ -17,6 +24,28 @@ test("server matches follow the local ones in place; only an exact number jumps 
   assert.deepEqual(ids("ticket", [9, 4], [4, 2, 9, 1]), ["t-9", "t-4", "t-2", "t-1"]);
   assert.deepEqual(ids("t-1", [12, 10], [1, 12, 3]), ["t-1", "t-12", "t-10", "t-3"]);
   assert.deepEqual(ids("1", [], [3, 1]), ["t-1", "t-3"]);
+});
+
+test("a match opens where its words are, with the words marked", () => {
+  const ticketId = TicketId.from(3);
+  const todoId = TodoId.from(2);
+  const workerId = WorkerId.from(9);
+  assert.deepEqual(matchSelection({ ticketId, where: "todo", todoId, text: "" }), {
+    id: ticketId,
+    todoId,
+  });
+  assert.deepEqual(matchSelection({ ticketId, where: "worker", workerId, text: "" }), {
+    id: ticketId,
+    section: "workers",
+  });
+  assert.deepEqual(matchSelection({ ticketId, where: "delivery", text: "" }), { id: ticketId });
+  assert.deepEqual(
+    highlightParts("Retry C++ retries", "c++ RETR")
+      .filter(({ hit }) => hit)
+      .map(({ text }) => text),
+    ["Retr", "C++", "retr"],
+  );
+  assert.deepEqual(highlightParts("plain", " "), [{ text: "plain", hit: false }]);
 });
 
 test("earlier results stay while a query narrows and go when it changes", () => {

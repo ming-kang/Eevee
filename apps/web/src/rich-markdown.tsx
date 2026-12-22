@@ -11,11 +11,6 @@ import {
   ArrowUpRight,
   ChevronRight,
   ClipboardCheck,
-  File,
-  FileCode,
-  FileDiff,
-  FileImage,
-  FileSpreadsheet,
   FileText,
   Folder,
   Globe,
@@ -24,7 +19,7 @@ import {
 } from "lucide-react";
 import { createContext, memo, useContext, useState } from "react";
 import { addressOf } from "./address.ts";
-import { workerProgressSummary } from "./board.ts";
+import { idlePhase, workerProgressSummary } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import {
   type BoardRef,
@@ -37,9 +32,9 @@ import {
   splitDisplayPath,
   type WorkspaceImage,
 } from "./eevee-links.ts";
+import { FileIcon } from "./file-icon.tsx";
 import { useI18n } from "./i18n.tsx";
 import { PlaceLink } from "./place-link.tsx";
-import { mimeForFilename, previewKind } from "./preview.ts";
 
 export type RichMarkdownEnv = {
   readonly projectId: ProjectId;
@@ -56,26 +51,6 @@ export type RichMarkdownEnv = {
 const RichMarkdownContext = createContext<RichMarkdownEnv | undefined>(undefined);
 export const RichMarkdownProvider = RichMarkdownContext.Provider;
 export const useRichMarkdown = () => useContext(RichMarkdownContext);
-
-function FileIcon({ path, diff }: { path: string; diff?: true }) {
-  if (diff) return <FileDiff aria-hidden="true" />;
-  const kind = previewKind(mimeForFilename(path));
-  switch (kind) {
-    case "image":
-      return <FileImage aria-hidden="true" />;
-    case "table":
-    case "spreadsheet":
-      return <FileSpreadsheet aria-hidden="true" />;
-    case "pdf":
-    case "markdown":
-      return <FileText aria-hidden="true" />;
-    case "text":
-    case "html":
-      return <FileCode aria-hidden="true" />;
-    default:
-      return <File aria-hidden="true" />;
-  }
-}
 
 function FileCard({
   label,
@@ -215,7 +190,11 @@ function TicketRefCard({
     >
       <span className="eevee-card-icon" data-kind="ticket">
         {ticket ? (
-          <TicketStateIcon status={ticket.status} waitingForUser={waitingForUser} />
+          <TicketStateIcon
+            status={ticket.status}
+            waitingForUser={waitingForUser}
+            phase={idlePhase(ticket)}
+          />
         ) : (
           <FileText aria-hidden="true" />
         )}
@@ -223,7 +202,13 @@ function TicketRefCard({
       <span className="eevee-card-body">
         <span className="eevee-card-title-row">
           <span className="eevee-card-title">{title}</span>
-          {ticket && <TicketStatus status={ticket.status} waitingForUser={waitingForUser} />}
+          {ticket && (
+            <TicketStatus
+              status={ticket.status}
+              waitingForUser={waitingForUser}
+              phase={idlePhase(ticket)}
+            />
+          )}
         </span>
         {subtitle && <span className="eevee-card-subtitle">{subtitle}</span>}
       </span>

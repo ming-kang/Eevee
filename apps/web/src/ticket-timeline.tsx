@@ -25,7 +25,7 @@ import {
 import { RelativeTime } from "./relative-time.tsx";
 import { TicketResultHistory, TicketResultLink } from "./ticket-results.tsx";
 import { ticketResultWorker } from "./ticket-results-core.ts";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import { workerDisplayName } from "./worker-targets.ts";
 
 const PAGE_SIZE = 100;
@@ -227,7 +227,7 @@ export function TicketTimeline({
     return worker ? workerDisplayName(worker) : (workerId ?? t("Ticket"));
   };
 
-  if (!loaded && !error) return null;
+  if (!loaded && !error) return <Loading />;
   return (
     <div className="ticket-timeline">
       <ErrorLine message={error} />

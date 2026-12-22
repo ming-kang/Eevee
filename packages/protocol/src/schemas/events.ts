@@ -233,8 +233,18 @@ export const TicketSummarySchema = obj({
 });
 export type TicketSummary = Static<typeof TicketSummarySchema>;
 
+const TicketMatchSchema = obj({
+  ticketId: TicketId.schema,
+  where: oneOf(["requirements", "todo", "question", "delivery", "worker"]),
+  text: str(),
+  todoId: opt(TodoId.schema),
+  workerId: opt(WorkerId.schema),
+});
+export type TicketMatch = Static<typeof TicketMatchSchema>;
+
 export const SearchTicketsResponseSchema = obj({
   tickets: arr(TicketSummarySchema),
+  matches: arr(TicketMatchSchema),
   more: bool(),
 });
 export type SearchTicketsResponse = Static<typeof SearchTicketsResponseSchema>;

@@ -63,6 +63,44 @@ export function closeDocumentTab(
   return { tabs: { ...tabs, documents }, next: documents[index] ?? documents[index - 1] };
 }
 
+export function closeOtherTabs(tabs: OpenTabs, kept: ReadonlySet<string>): OpenTabs {
+  return { ...tabs, documents: tabs.documents.filter((tab) => kept.has(documentTabId(tab))) };
+}
+
+const CLOSED_LIMIT = 10;
+
+export function rememberClosed(
+  closed: readonly DocumentTab[],
+  tabs: readonly DocumentTab[],
+): DocumentTab[] {
+  const ids = new Set(tabs.map(documentTabId));
+  return [...tabs, ...closed.filter((tab) => !ids.has(documentTabId(tab)))].slice(0, CLOSED_LIMIT);
+}
+
+export function documentTabLabels(tabs: readonly DocumentTab[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const group of Map.groupBy(tabs, ({ file }) => file.name).values()) {
+    const folders = group.map(({ workspaceId, file }) =>
+      [...workspaceId.split(/[\\/]/), ...file.path.split("/").slice(0, -1)].filter(Boolean),
+    );
+    const deepest = Math.max(...folders.map(({ length }) => length));
+    let depth = 0;
+    const folder = (index: number) =>
+      depth ? (folders[index]?.slice(-depth).join("/") ?? "") : "";
+    while (
+      group.length > 1 &&
+      depth < deepest &&
+      new Set(group.map((_, index) => folder(index))).size < group.length
+    )
+      depth++;
+    for (const [index, tab] of group.entries()) {
+      const parent = folder(index);
+      labels.set(documentTabId(tab), parent ? `${tab.file.name} · ${parent}` : tab.file.name);
+    }
+  }
+  return labels;
+}
+
 export function pruneDocumentTabs(tabs: OpenTabs, workspaceIds: ReadonlySet<string>): OpenTabs {
   const documents = tabs.documents.filter((tab) => workspaceIds.has(tab.workspaceId));
   return documents.length === tabs.documents.length ? tabs : { ...tabs, documents };

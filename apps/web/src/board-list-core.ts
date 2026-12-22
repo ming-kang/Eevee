@@ -10,7 +10,7 @@ import {
   type TicketId,
   type TicketWorkerProgress,
 } from "@eevee/protocol";
-import type { BoardSelection } from "./board.ts";
+import { ACTIVE_TICKET_STATUSES, type BoardSelection } from "./board.ts";
 import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.ts";
 
 const RECENT_CLOSED_LIMIT = 5;
@@ -44,14 +44,12 @@ type BoardListContent = {
 
 type BoardStanding = "question" | "failed" | "blocked" | "active" | "draft" | "aside" | "closed";
 
-const ACTIVE_STANDINGS: ReadonlySet<Ticket["status"]> = new Set(["running", "stopping", "review"]);
-
 function boardStanding(ticket: Ticket, waiting: ReadonlySet<TicketId | undefined>): BoardStanding {
   if (waiting.has(ticket.id)) return "question";
   if (isClosedTicket(ticket)) return "closed";
   if (ticket.status === "failed" || ticket.status === "blocked")
     return isWaitingTicket(ticket) ? ticket.status : "aside";
-  return ACTIVE_STANDINGS.has(ticket.status) ? "active" : "draft";
+  return ACTIVE_TICKET_STATUSES.has(ticket.status) ? "active" : "draft";
 }
 
 export function boardTicketGroups(

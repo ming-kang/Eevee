@@ -8,7 +8,7 @@ import type {
 } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 import type { TimelineTarget } from "./project-events-core.ts";
-import type { MessageFocus } from "./quote.ts";
+import type { MessageFocus, QuoteAnchor } from "./quote.ts";
 import type { ReportTranscript } from "./ticket-results-core.ts";
 
 export type TicketPanel = TimelineTarget | ReportTranscript;
@@ -59,7 +59,26 @@ export function deliveryItems(record: TicketAcceptance) {
   );
 }
 
-const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["running", "stopping"]);
+export const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set([
+  "running",
+  "stopping",
+  "review",
+]);
+
+export function ticketAnchor(
+  { id, title, specVersion }: Pick<Ticket, "id" | "title" | "specVersion">,
+  todoId?: TodoId,
+): QuoteAnchor {
+  return { kind: "ticket", ticketId: id, title, specVersion, ...(todoId && { todoId }) };
+}
+
+export function idlePhase({
+  status,
+  workerProgress,
+}: Pick<Ticket, "status" | "workerProgress">): TicketWorkerProgress["phase"] {
+  if (status !== "running" || !workerProgress?.every(({ phase }) => phase)) return undefined;
+  return workerProgress.find(({ phase }) => phase === "waiting")?.phase ?? workerProgress[0]?.phase;
+}
 
 export const TICKET_STATUS_LABELS = {
   draft: "Draft",
@@ -89,11 +108,14 @@ export function workerProgressSummary(
   return chosen?.progress?.trim() || chosen?.title.trim() || undefined;
 }
 
-export function activeBoardWork(tickets: Ticket[]) {
-  const active = tickets.filter(({ status }) => ACTIVE_TICKET_STATUSES.has(status));
+export function activeBoardWork(tickets: readonly Ticket[], waiting: ReadonlySet<TicketId>) {
+  const active = tickets.filter(
+    ({ id, status }) => ACTIVE_TICKET_STATUSES.has(status) && !waiting.has(id),
+  );
   if (!active.length) return undefined;
+  const reviewing = ({ status }: Ticket) => Number(status === "review");
   const ticket = active.reduce((latest, item) =>
-    item.updatedAt > latest.updatedAt ? item : latest,
+    (reviewing(latest) - reviewing(item) || item.updatedAt - latest.updatedAt) > 0 ? item : latest,
   );
   return {
     count: active.length,

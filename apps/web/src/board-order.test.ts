@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Ticket, TicketId, WorkerId } from "@eevee/protocol";
-import { activeBoardWork, workerProgressSummary } from "./board.ts";
+import { activeBoardWork, idlePhase, workerProgressSummary } from "./board.ts";
 import {
   type BoardOrder,
   clearBoardOrder,
@@ -131,7 +131,23 @@ test("order persists per project and prunes removed tickets", () => {
   assert.deepEqual(loadBoardOrder(projectA, storage), { order: [], pinned: [] });
 });
 
-test("active board work counts running/stopping tickets and summarizes active Worker progress", () => {
+test("a running ticket is idle only while none of its Workers is executing", () => {
+  const worker = (serial: number, phase?: "queued" | "waiting") => ({
+    workerId: WorkerId.from(serial),
+    dispatchNo: serial,
+    title: "Work",
+    ...(phase && { phase }),
+  });
+  const phaseOf = (...workerProgress: ReturnType<typeof worker>[]) =>
+    idlePhase({ ...ticket(1, 1, "running"), workerProgress });
+  assert.equal(phaseOf(worker(1, "queued")), "queued");
+  assert.equal(phaseOf(worker(1, "queued"), worker(2, "waiting")), "waiting");
+  assert.equal(phaseOf(worker(1, "queued"), worker(2)), undefined);
+  assert.equal(phaseOf(), undefined);
+  assert.equal(idlePhase(ticket(1, 1, "running")), undefined);
+});
+
+test("active board work counts what the Board lists in progress and leads with what is running", () => {
   const running = {
     ...ticket(5, 3, "running"),
     title: "Run",
@@ -146,14 +162,15 @@ test("active board work counts running/stopping tickets and summarizes active Wo
     workerProgress: [{ workerId: WorkerId.from(26), dispatchNo: 1, title: "Narrow screens" }],
   };
   const review = { ...ticket(7, 9, "review"), title: "Review" };
-  assert.deepEqual(activeBoardWork([stopping, running, review]), {
-    count: 2,
+  assert.deepEqual(activeBoardWork([stopping, running, review], new Set()), {
+    count: 3,
     selection: { id: running.id },
     title: "Run",
     progress: "Working",
   });
-  assert.equal(activeBoardWork([review]), undefined);
-  assert.equal(activeBoardWork([]), undefined);
+  assert.equal(activeBoardWork([review], new Set())?.title, "Review");
+  assert.equal(activeBoardWork([review], new Set([review.id])), undefined);
+  assert.equal(activeBoardWork([], new Set()), undefined);
   assert.equal(workerProgressSummary(undefined), undefined);
   assert.equal(workerProgressSummary([]), undefined);
   assert.equal(

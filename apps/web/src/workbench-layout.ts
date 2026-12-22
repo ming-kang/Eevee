@@ -63,17 +63,20 @@ export function useWorkbenchLayout() {
     parseStoredCollapsed,
     collapsedString,
   );
+  const [focused, setFocused] = useState(false);
   const [drag, setDrag] = useState<{ side: "left" | "right"; width: number }>();
   const mobile = kind === "mobile";
   const wide = kind === "wide";
-  const navClosed = !mobile && navCollapsed;
-  const inspectorClosed = wide && inspectorCollapsed;
+  const navHidden = navCollapsed || focused;
+  const inspectorHidden = inspectorCollapsed || focused;
+  const navClosed = !mobile && navHidden;
+  const inspectorClosed = wide && inspectorHidden;
   const widths = resolveEffectivePanelWidths({
     viewportWidth,
     navWidth: drag?.side === "left" ? drag.width : navWidth,
     inspectorWidth: drag?.side === "right" ? drag.width : inspectorWidth,
-    navCollapsed,
-    inspectorCollapsed,
+    navCollapsed: navHidden,
+    inspectorCollapsed: inspectorHidden,
   });
 
   const { nav, inspector } = widths;
@@ -103,14 +106,20 @@ export function useWorkbenchLayout() {
   const stopResize = useCallback(() => setDrag(undefined), []);
 
   const openInspector = useCallback(() => {
-    if (wide) setInspectorCollapsed(false);
+    if (!wide) return;
+    setFocused(false);
+    setInspectorCollapsed(false);
   }, [wide, setInspectorCollapsed]);
 
   const closeInspector = useCallback(() => {
     if (wide) setInspectorCollapsed(true);
   }, [wide, setInspectorCollapsed]);
 
-  const openNav = useCallback(() => setNavCollapsed(false), [setNavCollapsed]);
+  const openNav = useCallback(() => {
+    setFocused(false);
+    setNavCollapsed(false);
+  }, [setNavCollapsed]);
+  const toggleFocus = useCallback(() => setFocused((current) => !current), []);
   const closeNav = useCallback(() => setNavCollapsed(true), [setNavCollapsed]);
 
   const toggleSplit = useCallback(() => {
@@ -139,6 +148,7 @@ export function useWorkbenchLayout() {
     split,
     canSplit: splitAlone,
     toggleSplit,
+    toggleFocus,
     openNav,
     closeNav,
     openInspector,

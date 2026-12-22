@@ -68,6 +68,23 @@ export function filterCommands<T extends SearchableCommand>(items: readonly T[],
     .map(({ item }) => item);
 }
 
+const RECENT_LIMIT = 3;
+
+export const rememberRecent = (recent: readonly string[], id: string) =>
+  [id, ...recent.filter((item) => item !== id)].slice(0, RECENT_LIMIT);
+
+export function withRecent<T extends { id: string; group: string }>(
+  items: readonly T[],
+  recent: readonly string[],
+  group: string,
+): T[] {
+  const used = recent.flatMap((id) => items.filter((item) => item.id === id));
+  return [
+    ...used.map((item) => ({ ...item, group, searchOnly: false })),
+    ...items.filter((item) => !used.includes(item)),
+  ];
+}
+
 export function withFoundTickets<T extends { ticketId?: TicketId }>(
   shown: readonly T[],
   found: readonly T[],

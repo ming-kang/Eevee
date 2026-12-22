@@ -1,5 +1,5 @@
 import type { ProjectId, TicketSummary, WorkspaceFile } from "@eevee/protocol";
-import { File, FileText, Search } from "lucide-react";
+import { File, FileText, MessagesSquare, Search } from "lucide-react";
 import {
   type KeyboardEvent,
   useCallback,
@@ -14,7 +14,9 @@ import {
   filterCommands,
   filterQuickOpen,
   type QuickOpenCandidate,
+  rememberRecent,
   withFoundTickets,
+  withRecent,
 } from "./command-palette.ts";
 import { problemText } from "./error-messages.ts";
 import { useOverlay } from "./escape-stack.ts";
@@ -22,6 +24,7 @@ import { type Command, commandGroups, shortcutLabel } from "./global-commands-co
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { previewKind } from "./preview.ts";
+import { readStorageJson, writeStorage } from "./storage.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import { ToastHost } from "./toast.tsx";
 import { Dialog, useModal } from "./ui.tsx";
@@ -32,12 +35,21 @@ export {
   settingsCommands,
 } from "./global-commands-core.ts";
 
+const RECENT_COMMANDS_KEY = "eevee:recent-commands";
+
+function recentCommands() {
+  const stored = readStorageJson(RECENT_COMMANDS_KEY);
+  return Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : [];
+}
+
 export function CommandPalette({
   items,
   tickets,
+  searchHistory,
   close,
 }: {
   items: readonly Command[];
+  searchHistory?: (query: string) => void;
   tickets?: { projectId: ProjectId; command: (ticket: TicketSummary) => Command };
   close: () => void;
 }) {
@@ -49,7 +61,18 @@ export function CommandPalette({
   const [selectedId, setSelectedId] = useState<string>();
   const search = useTicketSearch(tickets?.projectId, query);
   const found = tickets ? search.tickets.map(tickets.command) : [];
-  const filtered = withFoundTickets(filterCommands(items, query), found, query);
+  const [recent] = useState(recentCommands);
+  const words = query.trim();
+  const listed = words ? items : withRecent(items, recent, t("Recently used"));
+  const filtered = withFoundTickets<Command>(filterCommands(listed, query), found, query);
+  if (words && searchHistory)
+    filtered.push({
+      id: "search-history",
+      group: t("Conversation"),
+      label: t("Search the conversation for “{text}”", { text: words }),
+      icon: <MessagesSquare aria-hidden="true" />,
+      run: () => searchHistory(words),
+    });
   const chosen = filtered.findIndex(({ id }) => id === selectedId);
   const selected = chosen < 0 ? Math.min(0, filtered.length - 1) : chosen;
   const scrollSelected = useRef(false);
@@ -64,6 +87,8 @@ export function CommandPalette({
 
   function choose(item: Command | undefined) {
     if (!item) return;
+    if (!item.ticketId && item.id !== "search-history")
+      writeStorage(RECENT_COMMANDS_KEY, JSON.stringify(rememberRecent(recent, item.id)));
     close();
     item.run();
   }
@@ -342,7 +367,9 @@ const shortcutGroups: ReadonlyArray<{
       ["Mod+B", "Toggle sidebar"],
       ["Mod+Alt+B", "Toggle inspector"],
       ["Mod+Shift+E", "Search workspace files"],
-      ["Mod+Shift+B", "Open Board"],
+      ["Alt+2 / Mod+Shift+B", "Open Board"],
+      ["Mod+.", "Focus mode"],
+      ["Alt+↑ / Alt+↓", "Move the ticket up or down"],
       ["← / →", "Resize focused divider"],
       ["Enter", "Reset focused divider"],
     ],

@@ -10,8 +10,11 @@ import {
 } from "@eevee/protocol";
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleStop,
+  ListChecks,
   Maximize2,
   MessageSquareText,
   Minimize2,
@@ -30,20 +33,24 @@ import { ticketAddress, webLink } from "./address.ts";
 import { api, useAction, useQuery } from "./api.ts";
 import {
   type BoardSelection,
+  idlePhase,
   nextTicketTab,
   TICKET_TABS,
   type TicketPanel,
   type TicketTab,
+  ticketAnchor,
   workerStatusLabel,
 } from "./board.ts";
 import { ticketTodoProgress } from "./board-list-core.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
+import { duration } from "./duration.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
 import { useProjectSignal } from "./project-events.tsx";
 import { mergeTicketDetail } from "./project-events-core.ts";
-import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
+import type { Annotation, Quote } from "./quote.ts";
+import { RelativeTime } from "./relative-time.tsx";
 import { failureLabels, failureSummary } from "./run-feedback.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import type { SettingsSection } from "./settings.tsx";
@@ -90,17 +97,8 @@ type BoardDetailProps = {
   close: () => void;
   forget: () => void;
   togglePlacement: () => void;
+  neighbors: { readonly previous?: TicketSummary; readonly next?: TicketSummary };
 };
-
-function ticketSource(ticket: Ticket, todoId?: TodoId): QuoteAnchor {
-  return {
-    kind: "ticket",
-    ticketId: ticket.id,
-    title: ticket.title,
-    specVersion: ticket.specVersion,
-    ...(todoId && { todoId }),
-  };
-}
 
 function TicketRequirements({
   ticket,
@@ -153,7 +151,7 @@ function TicketRequirements({
                   type="button"
                   title={t("Ask Router")}
                   aria-label={t("Ask Router")}
-                  onClick={() => quote(todo.text, ticketSource(ticket, todo.id))}
+                  onClick={() => quote(todo.text, ticketAnchor(ticket, todo.id))}
                 >
                   <MessageSquareText />
                 </button>
@@ -393,7 +391,7 @@ function TicketOverview({
     <button
       type="button"
       className="button justify-self-start"
-      onClick={() => continueWork({ source: ticketSource(ticket), excerpt: ticket.title })}
+      onClick={() => continueWork({ source: ticketAnchor(ticket), excerpt: ticket.title })}
     >
       {t("Continue this work")}
     </button>
@@ -492,6 +490,7 @@ export function BoardDetail(props: BoardDetailProps) {
     close,
     forget,
     togglePlacement,
+    neighbors,
   } = props;
   const { t } = useI18n();
   const id = useId();
@@ -559,6 +558,12 @@ export function BoardDetail(props: BoardDetailProps) {
     </button>
   );
   const title = ticket?.title ?? summary.title;
+  const todos = ticketTodoProgress(summary);
+  const nextTodo = summary.todos.find(({ done }) => !done) ?? summary.todos[0];
+  const took =
+    summary.acceptance && ticket?.workers.length
+      ? summary.acceptance.at - Math.min(...ticket.workers.map(({ startedAt }) => startedAt))
+      : undefined;
   const reported = ticket?.workers.find((worker) => worker.id === resultFocus?.workerId);
   const heading = delivery
     ? ((delivery.item && record?.artifacts?.[delivery.item - 1]?.title) ??
@@ -648,6 +653,25 @@ export function BoardDetail(props: BoardDetailProps) {
               {title}
             </button>
           )}
+          {tabbed &&
+            (
+              [
+                ["Previous ticket", neighbors.previous, ChevronUp],
+                ["Next ticket", neighbors.next, ChevronDown],
+              ] as const
+            ).map(([label, target, Icon]) => (
+              <button
+                key={label}
+                type="button"
+                className="icon"
+                aria-label={t(label)}
+                title={target ? `${t(label)}\n${target.title}` : t(label)}
+                disabled={!target}
+                onClick={() => target && navigate({ id: target.id, section }, undefined, false)}
+              >
+                <Icon />
+              </button>
+            ))}
           {ticket && (
             <CopyButton
               label="Copy link"
@@ -670,18 +694,42 @@ export function BoardDetail(props: BoardDetailProps) {
         )}
         <div ref={sheet} className="ticket-sheet-scroll scroll">
           <div className="board-detail-title">
-            {tabbed && <TicketStateIcon status={summary.status} waitingForUser={waitingForUser} />}
+            {tabbed && (
+              <TicketStateIcon
+                status={summary.status}
+                waitingForUser={waitingForUser}
+                phase={idlePhase(summary)}
+              />
+            )}
             <div className="board-detail-heading">
               <h2>{heading}</h2>
               {tabbed && (
                 <div className="board-detail-meta">
-                  <TicketStatus status={summary.status} waitingForUser={waitingForUser} />
+                  <TicketStatus
+                    status={summary.status}
+                    waitingForUser={waitingForUser}
+                    phase={idlePhase(summary)}
+                  />
+                  <RelativeTime at={summary.updatedAt} />
+                  {took !== undefined && (
+                    <span>{t("Took {duration}", { duration: duration(took) })}</span>
+                  )}
+                  {todos.total > 0 && summary.status !== "done" && (
+                    <button
+                      type="button"
+                      className="ticket-link"
+                      onClick={() => navigate({ ...root, todoId: nextTodo?.id })}
+                    >
+                      <ListChecks />
+                      {t("To-dos")} {todos.completed}/{todos.total}
+                    </button>
+                  )}
                   <TicketUsageBadge usage={usage} detailed />
                   {ticket && (
                     <button
                       type="button"
                       className="ticket-link"
-                      onClick={() => quote(ticket.title, ticketSource(ticket))}
+                      onClick={() => quote(ticket.title, ticketAnchor(ticket))}
                     >
                       <MessageSquareText />
                       {t("Ask Router")}
@@ -780,7 +828,7 @@ export function BoardDetail(props: BoardDetailProps) {
               }
               return {
                 text,
-                source: ticketSource(
+                source: ticketAnchor(
                   ticket,
                   ticket.todos.find(
                     (todo) =>

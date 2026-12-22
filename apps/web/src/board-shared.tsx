@@ -1,4 +1,4 @@
-import type { TicketSummary } from "@eevee/protocol";
+import type { TicketSummary, TicketWorkerProgress } from "@eevee/protocol";
 import {
   CircleAlert,
   CircleCheck,
@@ -6,11 +6,12 @@ import {
   CircleDot,
   CircleSlash,
   CircleX,
+  Clock,
   LoaderCircle,
   type LucideIcon,
   MessageCircleQuestionMark,
 } from "lucide-react";
-import { TICKET_STATUS_LABELS } from "./board.ts";
+import { workerStatusLabel } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 
 const statusIcons = {
@@ -27,27 +28,40 @@ const statusIcons = {
 type TicketStatusProps = {
   status: TicketSummary["status"];
   waitingForUser?: boolean;
+  phase?: TicketWorkerProgress["phase"];
 };
 
-export function TicketStatus({ status, waitingForUser }: TicketStatusProps) {
+export function TicketStatus({ status, waitingForUser, phase }: TicketStatusProps) {
   const { t } = useI18n();
   return (
     <span className="ticket-status" data-status={waitingForUser ? "question" : status}>
-      {t(waitingForUser ? "Waiting for you" : TICKET_STATUS_LABELS[status])}
+      {t(waitingForUser ? "Waiting for you" : workerStatusLabel({ status, phase }))}
     </span>
   );
 }
 
-export function TicketStateIcon({ status, waitingForUser }: TicketStatusProps) {
+export function TicketStateIcon({
+  status,
+  waitingForUser,
+  phase,
+  spoken,
+}: TicketStatusProps & { spoken?: boolean }) {
   const { t } = useI18n();
-  const StatusIcon = waitingForUser ? MessageCircleQuestionMark : statusIcons[status];
+  const StatusIcon = waitingForUser
+    ? MessageCircleQuestionMark
+    : phase
+      ? Clock
+      : statusIcons[status];
+  const label = t(waitingForUser ? "Waiting for you" : workerStatusLabel({ status, phase }));
   return (
     <span
       className="ticket-toggle"
       data-status={waitingForUser ? "question" : status}
-      title={t(waitingForUser ? "Waiting for you" : TICKET_STATUS_LABELS[status])}
+      data-idle={(!waitingForUser && phase !== undefined) || undefined}
+      title={label}
     >
       <StatusIcon className="ticket-state" aria-hidden="true" />
+      {spoken && <span className="sr-only">{label}</span>}
     </span>
   );
 }

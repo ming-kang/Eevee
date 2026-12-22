@@ -28,5 +28,10 @@ export async function searchTickets(
       questions.get(ticket.id) ?? [],
     ),
   );
-  return { tickets: found.slice(0, limit).map(ticketRow), more: found.length > limit };
+  const shown = found.slice(0, limit);
+  return {
+    tickets: shown.map(({ ticket }) => ticketRow(ticket)),
+    matches: shown.flatMap(({ match }) => match ?? []),
+    more: found.length > limit,
+  };
 }
