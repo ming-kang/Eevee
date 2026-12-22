@@ -12,6 +12,7 @@ export {
 } from "./overrides.ts";
 export { McpConnectionPool } from "./pool.ts";
 export { createMcpResourceTools } from "./resources.ts";
+export { renderSignInPage } from "./sign-in-page.ts";
 export type { McpServerSnapshot } from "./snapshot.ts";
 export { adaptMcpTools } from "./tools.ts";
 export type { McpTransportFactory } from "./transport.ts";

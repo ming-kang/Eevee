@@ -397,8 +397,12 @@
   .turn-rail { display: none; }
   @container (min-width: 480px) {
     .turn-rail { @apply absolute top-1/2 left-1.5 z-10 block -translate-y-1/2; }
-    .turn-rail > nav { @apply flex max-h-[60vh] flex-col items-start overflow-y-auto overscroll-contain py-1; scrollbar-width: none; }
-    .turn-rail button { @apply flex h-2.5 w-7 shrink-0 items-center; color: var(--ev-faint); }
+    .turn-rail > nav {
+      @apply flex max-h-[60vh] flex-col items-start overflow-y-auto overscroll-contain py-4;
+      scrollbar-width: none;
+      mask-image: linear-gradient(transparent, #000 1rem calc(100% - 1rem), transparent);
+    }
+    .turn-rail button { @apply flex h-6 w-7 shrink-0 items-center; color: var(--ev-faint); }
     .turn-rail button > span { @apply h-0.5 w-2.5 rounded-full bg-current opacity-60 transition-[width,opacity] duration-150; }
     .turn-rail button[data-distance="2"] > span { @apply w-3 opacity-75; }
     .turn-rail button[data-distance="1"] > span { @apply w-3.5 opacity-90; }

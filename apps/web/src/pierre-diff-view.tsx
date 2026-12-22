@@ -7,6 +7,7 @@ import {
   type FileDiffOptions,
   type FileOptions,
   type PostRenderPhase,
+  registerCustomCSSVariableTheme,
   type SelectedLineRange,
   VirtualizedFile,
   VirtualizedFileDiff,
@@ -56,7 +57,23 @@ import { readStorage, writeStorage } from "./storage.ts";
 import { useTheme } from "./theme.ts";
 
 const DIFF_STYLE_STORAGE_KEY = "eevee-diff-style";
-const PIERRE_THEMES = { light: "github-light-high-contrast", dark: "github-dark-default" } as const;
+const PIERRE_THEME = "eevee";
+
+registerCustomCSSVariableTheme(PIERRE_THEME, {
+  background: "var(--ev-canvas)",
+  foreground: "var(--ev-fg)",
+  "token-comment": "var(--ev-muted)",
+  "token-constant": "var(--ev-ansi-blue)",
+  "token-deleted": "var(--ev-danger)",
+  "token-function": "var(--ev-ansi-violet)",
+  "token-inserted": "var(--ev-positive)",
+  "token-keyword": "var(--ev-ansi-magenta)",
+  "token-link": "var(--ev-ansi-blue)",
+  "token-parameter": "var(--ev-ansi-orange)",
+  "token-punctuation": "var(--ev-muted)",
+  "token-string": "var(--ev-ansi-green)",
+  "token-string-expression": "var(--ev-ansi-green)",
+});
 
 const WORKER_POOL_OPTIONS: WorkerPoolOptions = {
   workerFactory: () =>
@@ -66,7 +83,7 @@ const WORKER_POOL_OPTIONS: WorkerPoolOptions = {
 };
 
 const WORKER_HIGHLIGHTER_OPTIONS: WorkerInitializationRenderOptions = {
-  theme: PIERRE_THEMES,
+  theme: PIERRE_THEME,
   lineDiffType: "word-alt",
 };
 
@@ -96,9 +113,12 @@ const EEVEE_DIFFS_UNSAFE_CSS = `
     --diffs-addition-color-override: var(--ev-positive);
     --diffs-deletion-color-override: var(--ev-danger);
     --diffs-modified-color-override: var(--ev-accent);
-    --diffs-bg-addition-emphasis-override: color-mix(in oklab, var(--ev-positive) 24%, var(--ev-canvas));
-    --diffs-bg-deletion-emphasis-override: color-mix(in oklab, var(--ev-danger) 24%, var(--ev-canvas));
+    --diffs-bg-addition-override: light-dark(var(--ev-positive), color-mix(in oklab, var(--ev-positive) 55%, var(--ev-canvas)));
+    --diffs-bg-deletion-override: light-dark(var(--ev-danger), color-mix(in oklab, var(--ev-danger) 55%, var(--ev-canvas)));
+    --diffs-bg-addition-emphasis-override: color-mix(in oklab, var(--ev-positive) 20%, var(--ev-canvas));
+    --diffs-bg-deletion-emphasis-override: color-mix(in oklab, var(--ev-danger) 20%, var(--ev-canvas));
     --diffs-bg-selection-override: color-mix(in oklab, var(--ev-accent) 45%, var(--ev-canvas));
+    --diffs-bg-selection-number-override: color-mix(in oklab, var(--ev-accent) 48%, var(--ev-canvas));
     --diffs-scrollbar-gutter-override: 6px;
   }
   [data-code]::-webkit-scrollbar-thumb {
@@ -159,17 +179,17 @@ function formatLineBadge(start: number, end: number): string {
   return start === end ? `L${start}` : `L${start}–L${end}`;
 }
 
-function useLineReveal(target?: SelectedLineRange) {
+function useCodeView(target?: SelectedLineRange) {
   const virtualizer = useVirtualizer();
   const [view, setView] = useState<VirtualizedFile | VirtualizedFileDiff>();
   useEffect(() => {
     if (virtualizer && view && target) return revealPierreRange(virtualizer, view, target);
   }, [virtualizer, view, target]);
-  return useCallback((_node: HTMLElement, instance: unknown, phase: PostRenderPhase) => {
-    if (
-      phase === "mount" &&
-      (instance instanceof VirtualizedFile || instance instanceof VirtualizedFileDiff)
-    )
+  return useCallback((node: HTMLElement, instance: unknown, phase: PostRenderPhase) => {
+    if (phase !== "mount") return;
+    // Safari only lets the keyboard into a scroll container that has a tabindex.
+    node.closest(".pierre-diff-scroll")?.setAttribute("tabindex", "0");
+    if (instance instanceof VirtualizedFile || instance instanceof VirtualizedFileDiff)
       setView(instance);
   }, []);
 }
@@ -178,7 +198,7 @@ function FocusedFile({
   target,
   ...props
 }: ComponentProps<typeof PierreFile<undefined, undefined>> & { target?: SelectedLineRange }) {
-  const onPostRender = useLineReveal(target);
+  const onPostRender = useCodeView(target);
   return <PierreFile {...props} options={{ ...props.options, onPostRender }} />;
 }
 
@@ -186,7 +206,7 @@ function FocusedDiff({
   target,
   ...props
 }: ComponentProps<typeof FileDiff<undefined, undefined>> & { target?: SelectedLineRange }) {
-  const onPostRender = useLineReveal(target);
+  const onPostRender = useCodeView(target);
   return <FileDiff {...props} options={{ ...props.options, onPostRender }} />;
 }
 
@@ -351,7 +371,7 @@ export const PierreDiffView = memo(function PierreDiffView({
   );
   const options = useMemo<FileDiffOptions<undefined, undefined>>(
     () => ({
-      theme: PIERRE_THEMES,
+      theme: PIERRE_THEME,
       themeType: scheme,
       diffStyle,
       diffIndicators: "classic",
@@ -544,7 +564,7 @@ export const PierreCodeView = memo(function PierreCodeView({
 
   const options = useMemo<FileOptions<undefined, undefined>>(
     () => ({
-      theme: PIERRE_THEMES,
+      theme: PIERRE_THEME,
       themeType: scheme,
       overflow: wrap ? "wrap" : "scroll",
       disableFileHeader: true,

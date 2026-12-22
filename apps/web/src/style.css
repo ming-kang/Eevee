@@ -121,6 +121,7 @@
   .pierre-diff-scroll {
     @apply min-h-0 min-w-0 flex-1 overflow-auto bg-canvas;
   }
+  .pierre-diff-scroll:focus-visible { @apply -outline-offset-2; }
   .pierre-code-shell {
     @apply relative flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas;
   }
@@ -429,7 +430,7 @@
   .hljs-number, .hljs-literal, .hljs-built_in, .hljs-type, .hljs-link { color: var(--ev-ansi-blue); }
   .hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class { color: var(--ev-ansi-violet); }
   .hljs-attr, .hljs-attribute, .hljs-params, .hljs-variable, .hljs-template-variable { color: var(--ev-ansi-orange); }
-  .hljs-comment, .hljs-quote, .hljs-meta { @apply text-subtle; }
+  .hljs-comment, .hljs-quote, .hljs-meta { @apply text-muted; }
   .hljs-deletion { color: var(--ev-danger); }
 }
 

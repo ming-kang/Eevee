@@ -20,7 +20,7 @@ export function renderSignInPage(page: OAuthCallbackPage): string {
         "登录没有完成，请回到 Eevee 重试。",
         "Sign-in didn’t finish. Return to Eevee and try again.",
       ];
-  const reason = page.ok ? "" : `<pre>${escapeHtml(page.details ?? page.message)}</pre>`;
+  const reason = page.ok ? "" : (page.details ?? page.message);
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -39,7 +39,7 @@ pre { margin-top: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 <main>
 <p>${zh}</p>
 <p lang="en">${en}</p>
-${reason}
+${reason && `<pre>${escapeHtml(reason)}</pre>`}
 </main>
 </body>
 </html>
