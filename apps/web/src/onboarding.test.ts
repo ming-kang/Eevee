@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ModelInfo } from "@eevee/protocol";
-import { directoryName, resolveProjectTitle } from "./directory-browser-core.ts";
+import { directoryName, isBroadDirectory, resolveProjectTitle } from "./directory-browser-core.ts";
 import { checkFields, FieldErrors } from "./form-errors.ts";
 import { translate } from "./i18n-core.ts";
 import { mcpConfigFromForm, mcpFormFromConfig } from "./mcp/form.ts";
@@ -26,6 +26,23 @@ const failedFields = (run: () => unknown) => {
   return [];
 };
 const models = [{ provider: "local", id: "small" }] as ModelInfo[];
+
+test("home folders and drive roots are pointed out, folders inside them are not", () => {
+  const home = [
+    "/",
+    "~",
+    "~/",
+    "/root",
+    "/home/ada",
+    "/Users/ada/",
+    "C:\\",
+    "d:",
+    "C:\\Users\\Ada",
+  ];
+  const inside = ["", "~/code", "/home/ada/app", "/srv", "C:\\code", "C:/Users/Ada/app"];
+  assert.deepEqual(home.filter(isBroadDirectory), home);
+  assert.deepEqual(inside.filter(isBroadDirectory), []);
+});
 
 test("a project is named after its directory on Windows, UNC and POSIX", () => {
   for (const [path, name] of [

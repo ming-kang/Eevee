@@ -15,6 +15,7 @@ import { configuredProviders, SEARCH_THRESHOLD } from "../provider-form.ts";
 import { refreshReadiness } from "../readiness.tsx";
 import { showToast } from "../toast.tsx";
 import { Empty, ErrorLine, Loading } from "../ui.tsx";
+import { leaveForms } from "../unsaved-forms.tsx";
 import { AddProvider, AddProviderDialog } from "./add-provider.tsx";
 import { ProviderAuth } from "./auth.tsx";
 import { ProviderConfig } from "./config.tsx";
@@ -79,8 +80,11 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
               className="settings-list-row"
               aria-current={id === provider.id}
               onClick={() => {
-                setCreated(undefined);
-                setSelection(provider.id);
+                if (id === provider.id) return;
+                leaveForms(() => {
+                  setCreated(undefined);
+                  setSelection(provider.id);
+                });
               }}
             >
               <span className="settings-list-name">

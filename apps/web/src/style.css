@@ -287,14 +287,15 @@
   .welcome-step[data-state="current"] .welcome-step-marker { @apply border-accent text-accent; }
   .welcome-step[data-state="done"] .welcome-step-marker { @apply border-transparent; color: var(--ev-positive); background: var(--ev-positive-soft); }
   .welcome-step-body { @apply grid min-w-0 flex-1 gap-0.5 pt-0.5 text-sm; }
-  .welcome-step-body p:not(.field-error, .error) { @apply text-muted; }
+  .welcome-step-body p:not(.field-error, .field-note, .error) { @apply text-muted; }
   .welcome-step-body h2 { @apply text-sm; }
   .welcome-step[data-state="upcoming"] h2 { @apply text-muted; }
   .welcome-step-body form { @apply grid gap-3 pt-2; }
   .welcome-step-body .primary { @apply mt-2 min-h-9 justify-self-start; }
   .welcome-step-body .picker-trigger { @apply min-h-9 w-full justify-between; }
   .welcome-step > .button { @apply border-transparent text-muted; }
-  .welcome-settings { @apply mt-4 inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 text-sm text-muted can-hover-or-open:text-ink; }
+  .welcome-footer { @apply mt-4 flex flex-wrap items-center justify-center gap-1; }
+  .welcome-settings { @apply inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 text-sm text-muted can-hover-or-open:text-ink; }
   .modal { @apply fixed overflow-auto border-0 text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-prominent); }
   .modal[open] { animation: ev-modal-fade 200ms var(--ev-ease-out); }
   .modal { @apply inset-0 m-auto max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] rounded-3xl; }

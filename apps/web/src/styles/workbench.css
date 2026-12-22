@@ -185,6 +185,7 @@
   .attention-dot[data-tone="reply"] { background: var(--ev-accent); }
   .row > .attention-dot { @apply -ml-0.5 self-start mt-1.5; }
   .empty { @apply px-2 py-6 text-center text-sm text-subtle; }
+  .empty > .problem-details { @apply mt-3 text-left; }
   .tooltip {
     @apply pointer-events-none fixed m-0 max-w-72 rounded-lg border-0 px-2 py-1 text-xs whitespace-pre-line;
     background: var(--ev-tooltip-bg);

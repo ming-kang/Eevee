@@ -102,6 +102,15 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - The tab menu lists every open document and can close the others or reopen the ones you closed. Tabs with the same file name also show their directory.
 - Press `Mod+.` to hide both side panels and read, and again to bring them back. `Alt+2` opens the Board.
 - The command palette starts with what you used last, lists Tickets that need you first and can search the conversation history for what you typed. The project menu can be filtered once you have more than eight projects.
+- Settings, project and MCP forms mark unsaved changes and ask before you leave them, whether you switch sections, close the dialog, go back or close the page.
+- Settings → General is grouped by topic, and the command palette finds each group, such as the network proxy. It now holds the Router instructions for every project. A project’s settings can replace them for that project.
+- Settings lists what needs attention, such as a missing directory or a provider without a key, with a button to where you fix it. API clients find the project of a workspace issue under `projectId`.
+- Settings → Usage breaks use down by model, adds up all projects, shows 14, 30 or 90 days and says when a model without a price is missing from the cost. The daily chart works with the keyboard and touch.
+- Copy diagnostics with the version, status and recent log in one click. If part of the page crashes, you can copy the error or reload the page.
+- Paste a whole `.env` file to add its variables. Values stay hidden until you select them. Eevee points out when a project directory is your whole home folder or drive.
+- Before importing a config, see what it replaces and export the current one. Deleting a project or a saved key says what will be lost.
+- MCP servers with a problem say what it is in the list and open their log. If adding several servers fails partway, the ones left stay in the box.
+- Skills can be searched and show where they come from. The welcome page can change the language and theme.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed
@@ -111,6 +120,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- Cancelling the file picker in Settings no longer closes Settings, and the notification switch follows the browser’s permission.
 - Selecting a Ticket in the composer inserts its exact ID, such as `@t-17`. Ticket and Worker references no longer attach same-named files, and file mentions preserve leading dots.
 - Adding an MCP server under an existing name no longer overwrites the existing server.
 - Typing right after opening the command palette no longer loses the first letters.

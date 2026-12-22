@@ -1,3 +1,4 @@
+import { deepEqualJson } from "@eevee/protocol";
 import { type ReactNode, useState } from "react";
 import type { FormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -5,6 +6,7 @@ import type { LocaleKey } from "./i18n-core.ts";
 import { refreshReadiness } from "./readiness.tsx";
 import { showToast } from "./toast.tsx";
 import { ErrorLine } from "./ui.tsx";
+import { useUnsavedForm } from "./unsaved-forms.tsx";
 
 export function SettingsForm({
   form,
@@ -19,23 +21,23 @@ export function SettingsForm({
   children: ReactNode;
   disabled?: boolean;
   label?: LocaleKey;
-  values?: unknown;
+  values: unknown;
 }) {
   const { t } = useI18n();
-  const [saved, setSaved] = useState<{ values: unknown }>();
+  const [baseline, setBaseline] = useState(values);
+  const [saved, setSaved] = useState(false);
+  const dirty = !deepEqualJson(values, baseline);
+  useUnsavedForm(dirty);
   return (
     <form
       {...form.props}
       className="stack settings-form"
-      onChange={(event) => {
-        setSaved(undefined);
-        form.props.onChange(event);
-      }}
       onSubmit={(event) => {
         event.preventDefault();
         void form.run(async () => {
           await save();
-          setSaved({ values });
+          setBaseline(values);
+          setSaved(true);
           refreshReadiness();
           showToast("Settings saved");
         });
@@ -46,12 +48,12 @@ export function SettingsForm({
       </fieldset>
       <ErrorLine message={form.error} />
       <div className="flex items-center justify-end gap-2">
-        {saved && saved.values === values && (
-          <span className="status" role="status">
-            {t("Saved")}
+        {(dirty || saved) && (
+          <span className="status" role="status" data-status={dirty ? "degraded" : undefined}>
+            {t(dirty ? "Unsaved changes" : "Saved")}
           </span>
         )}
-        <button className="primary" type="submit" disabled={form.busy || disabled}>
+        <button className="primary" type="submit" disabled={form.busy || disabled || !dirty}>
           {t(label)}
         </button>
       </div>

@@ -6,13 +6,13 @@ import {
   type McpServerSnapshot,
 } from "@eevee/protocol";
 import { ChevronRight, RefreshCw, Trash2 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAction, useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { OAuthPanel } from "../providers/auth.tsx";
 import { Select } from "../select.tsx";
 import { ConfirmDialog, ErrorLine } from "../ui.tsx";
-import { globalMcp, MCP_EXPOSURE_LABELS, MCP_STATUS_LABELS } from "./client.ts";
+import { globalMcp, MCP_EXPOSURE_LABELS, MCP_STATUS_LABELS, needsAttention } from "./client.ts";
 import { McpConnection } from "./connection.tsx";
 import {
   roleEnabled,
@@ -168,7 +168,11 @@ export function McpServerPane({
           <McpConnection name={name} config={config} saved={refresh} />
         </section>
       )}
-      <McpLogs name={name} revision={logRevision} />
+      <McpLogs
+        name={name}
+        revision={logRevision}
+        troubled={!!server && server.status !== "auth_required" && needsAttention(server.status)}
+      />
       {confirming && (
         <ConfirmDialog
           title={t("Remove server")}
@@ -247,12 +251,24 @@ function McpTools({
   );
 }
 
-function McpLogs({ name, revision }: { name: string; revision: number }) {
+function McpLogs({
+  name,
+  revision,
+  troubled,
+}: {
+  name: string;
+  revision: number;
+  troubled: boolean;
+}) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(troubled);
+  useEffect(() => {
+    if (troubled) setOpen(true);
+  }, [troubled]);
   return (
     <details
       className="settings-section mcp-logs"
+      open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>

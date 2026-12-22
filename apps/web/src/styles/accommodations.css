@@ -8,7 +8,7 @@
   @keyframes ev-typing { 50% { opacity: 0.4; } }
   .animate-spin { animation-name: ev-spin !important; }
   .animate-spin,
-  .connection-toast svg,
+  .connection-toast p svg,
   .context-meter-popover[aria-busy="true"] .context-meter-bar > div,
   .jump-latest[data-busy="true"]::before,
   .status-dot:is([data-status="connecting"], [data-status="idle"]),

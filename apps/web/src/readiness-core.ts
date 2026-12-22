@@ -1,4 +1,5 @@
-import type { ModelInfo, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
+import type { ModelInfo, ProjectId, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
+import { describeApiProblem, type Problem } from "./error-messages.ts";
 import type { LocaleKey } from "./i18n-core.ts";
 
 export type ReadinessNotice = {
@@ -7,8 +8,14 @@ export type ReadinessNotice = {
   provider?: string;
 };
 
+export type ReadinessProblem = Omit<ReadinessNotice, "summary"> & {
+  problem: Problem;
+  projectId?: ProjectId;
+};
+
 export type ReadinessAttention = ReadinessNotice & {
   extra: number;
+  problems: ReadinessProblem[];
   router?: ReadinessNotice;
 };
 
@@ -59,6 +66,14 @@ export function readinessAttention(
   return {
     ...notice(first, available),
     extra: issues.length - 1,
+    problems: issues.map((issue) => {
+      const { summary: _, ...place } = notice(issue, available);
+      return {
+        ...place,
+        problem: describeApiProblem(issue),
+        ...(issue.projectId && { projectId: issue.projectId }),
+      };
+    }),
     router: router && notice(router, available),
   };
 }

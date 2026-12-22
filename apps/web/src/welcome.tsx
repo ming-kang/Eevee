@@ -1,9 +1,14 @@
 import type { ModelChoice, ProjectSummary, ProviderDetail } from "@eevee/protocol";
-import { Check, FolderOpen, Plug, RotateCw } from "lucide-react";
+import { Check, FolderOpen, Languages, Plug, RotateCw } from "lucide-react";
 import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
 import { api, invalidateModelCatalog, useModelCatalog, useQuery } from "./api.ts";
-import { DirectoryBrowser } from "./directory-browser.tsx";
-import { directoryProblems, resolveProjectTitle } from "./directory-browser-core.ts";
+import { ThemeToggle } from "./appearance.tsx";
+import { BroadDirectoryNote, DirectoryBrowser } from "./directory-browser.tsx";
+import {
+  directoryProblems,
+  isBroadDirectory,
+  resolveProjectTitle,
+} from "./directory-browser-core.ts";
 import type { Problem } from "./error-messages.ts";
 import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
@@ -46,7 +51,7 @@ export function Welcome({
   openSettings: OpenSettings;
   created: (project: ProjectSummary, icon: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale, setLocale } = useI18n();
   const catalog = useModelCatalog("available");
   const failure = error || catalog.error;
   return (
@@ -75,7 +80,18 @@ export function Welcome({
       ) : (
         <Empty>{t("Connecting…")}</Empty>
       )}
-      <SettingsButton className="welcome-settings" open={() => openSettings()} />
+      <div className="welcome-footer">
+        <SettingsButton className="welcome-settings" open={() => openSettings()} />
+        <button
+          type="button"
+          className="welcome-settings"
+          lang={locale === "en" ? "zh-CN" : "en"}
+          onClick={() => setLocale(locale === "en" ? "zh-CN" : "en")}
+        >
+          <Languages aria-hidden="true" /> {locale === "en" ? "中文" : "English"}
+        </button>
+        <ThemeToggle />
+      </div>
     </main>
   );
 }
@@ -149,6 +165,7 @@ function Steps({
           title={t("Choose a directory")}
           state={stepState("directory", step, !!draft?.directory)}
           detail={draft?.directory}
+          note={isBroadDirectory(draft?.directory ?? "") && <BroadDirectoryNote />}
           change={() => setBrowsing(true)}
         >
           <p>{t("Eevee reads and writes files in this directory.")}</p>
@@ -229,6 +246,7 @@ function Step({
   title,
   state,
   detail,
+  note,
   change,
   children,
 }: {
@@ -236,6 +254,7 @@ function Step({
   title: string;
   state: StepState;
   detail?: string;
+  note?: ReactNode;
   change?: () => void;
   children: ReactNode;
 }) {
@@ -255,6 +274,7 @@ function Step({
           {state === "done" && <span className="sr-only"> · {t("Done")}</span>}
         </h2>
         {state === "done" && detail && <p className="wrap-anywhere">{detail}</p>}
+        {state === "done" && note}
         {state === "current" && children}
       </div>
       {state === "done" && change && (

@@ -1,7 +1,8 @@
-import { CircleAlert, LoaderCircle, X } from "lucide-react";
+import { Check, CircleAlert, Copy, LoaderCircle, X } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { appUpdate, dismissAppUpdate, watchAppUpdate } from "./app-update.ts";
 import { isOffline, watchConnection } from "./connection.ts";
+import { useCopyText } from "./copy-text.ts";
 import { type Problem, problemText } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -74,6 +75,23 @@ export function showError(key: LocaleKey, message?: string | Problem) {
   showToast(key, message, { tone: "error" });
 }
 
+function CopyCommand({ command }: { command: string }) {
+  const { t } = useI18n();
+  const { copied, copy } = useCopyText();
+  const label = copied ? t("Copied") : t("Copy {command}", { command });
+  return (
+    <button
+      type="button"
+      className="icon"
+      aria-label={label}
+      title={label}
+      onClick={() => void copy(command)}
+    >
+      {copied ? <Check /> : <Copy />}
+    </button>
+  );
+}
+
 export function ToastHost({ inDialog = false }: { inDialog?: boolean }) {
   const items = useSyncExternalStore(subscribe, () => toasts);
   const offline = useSyncExternalStore(watchConnection, isOffline);
@@ -101,6 +119,7 @@ export function ToastHost({ inDialog = false }: { inDialog?: boolean }) {
             </p>
             <p>{t("Everything saved is safe. If this takes long, run ev start in a terminal.")}</p>
           </div>
+          <CopyCommand command="ev start" />
         </div>
       )}
       {update === "available" && (

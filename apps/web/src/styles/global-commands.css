@@ -50,6 +50,6 @@
   .connection-toast { animation: connection-toast-in 200ms 600ms both; }
   .connection-toast p { @apply flex items-center gap-2 pt-1.5; }
   .connection-toast p + p { @apply pt-0.5 pr-1.5 pb-1.5 pl-6 text-xs opacity-75; }
-  .connection-toast svg { @apply size-4 shrink-0; animation: ev-spin 0.9s linear infinite; }
+  .connection-toast p svg { @apply size-4 shrink-0; animation: ev-spin 0.9s linear infinite; }
   @keyframes connection-toast-in { from { opacity: 0; visibility: hidden; } }
 }

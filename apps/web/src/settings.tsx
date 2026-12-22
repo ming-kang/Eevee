@@ -11,10 +11,22 @@ import {
   type SkillsListResponse,
   type SkillTriggerMode,
 } from "@eevee/protocol";
-import { BarChart3, Cpu, Plug, Plus, Settings2, Sparkles, Trash2, Workflow, X } from "lucide-react";
-import { useId, useState } from "react";
+import {
+  BarChart3,
+  CircleAlert,
+  Cpu,
+  Plug,
+  Plus,
+  Search,
+  Settings2,
+  Sparkles,
+  Trash2,
+  Workflow,
+  X,
+} from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
-import type { Problem } from "./error-messages.ts";
+import { type Problem, problemText } from "./error-messages.ts";
 import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -29,13 +41,16 @@ import {
   validateCustomProfiles,
 } from "./model-profiles-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
+import { SEARCH_THRESHOLD } from "./provider-form.ts";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
+import type { ReadinessProblem } from "./readiness-core.ts";
 import { SettingsForm } from "./settings-form.tsx";
 import { GeneralTab } from "./settings-general.tsx";
 import { UsageTab } from "./settings-usage.tsx";
 import { showToast } from "./toast.tsx";
 import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
+import { leaveForms, useFormsDirty } from "./unsaved-forms.tsx";
 
 const roles = [
   ["router", "Router", "Not selected"],
@@ -286,7 +301,6 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
   const [saved, setSaved] = useState(initial);
   const [values, setValues] = useState(initial);
   const form = useFormAction();
-  const dirty = contextBudgetFields.some(({ field }) => values[field] !== saved[field]);
   const isTokenCount = (text: string) =>
     /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) > 0;
 
@@ -295,7 +309,6 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
       <h3>{t("Context budget")}</h3>
       <SettingsForm
         form={form}
-        disabled={!dirty}
         values={values}
         save={async () => {
           const changed = contextBudgetFields
@@ -400,12 +413,38 @@ function SkillsTab() {
   const { t } = useI18n();
   const [revision, setRevision] = useState(0);
   const action = useAction();
-  const { data, error } = useQuery(globalSkills.list, revision);
+  const { data: loaded, error } = useQuery(globalSkills.list, revision);
+  const [latest, setLatest] = useState<SkillsListResponse>();
+  useEffect(() => {
+    if (loaded) setLatest(loaded);
+  }, [loaded]);
+  const data = loaded ?? latest;
+  const [search, setSearch] = useState("");
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const skills = data?.skills.filter(({ name, description }) =>
+    words.every((word) => `${name} ${description}`.toLowerCase().includes(word)),
+  );
   return (
     <div className="grid">
       <ErrorLine message={action.error || error} />
-      {data && !data.skills.length && <Empty>{t("No skills found.")}</Empty>}
-      {data?.skills.map((skill) => (
+      {!data && !error && <Loading />}
+      {data && data.skills.length > SEARCH_THRESHOLD && (
+        <div className="settings-search mb-2">
+          <Search />
+          <input
+            type="search"
+            name="skillSearch"
+            aria-label={t("Search skills")}
+            placeholder={t("Search skills")}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+      )}
+      {skills && !skills.length && (
+        <Empty>{t(words.length ? "No matching skills." : "No skills found.")}</Empty>
+      )}
+      {skills?.map((skill) => (
         <div className="skill-row" key={skill.path}>
           <div className="skill-name">
             <span className="truncate font-medium">{skill.name}</span>
@@ -414,6 +453,9 @@ function SkillsTab() {
                 {skill.description}
               </span>
             )}
+            <span className="skill-source" title={skill.path}>
+              {skill.path}
+            </span>
           </div>
           <fieldset className="segments skill-modes" aria-label={skill.name} disabled={action.busy}>
             {skillModes.map(([mode, label]) => (
@@ -425,7 +467,7 @@ function SkillsTab() {
                 onClick={() => {
                   if (skill.effectiveMode === mode) return;
                   void action.run(async () => {
-                    const policy = { ...data.globalPolicy };
+                    const policy = { ...data?.globalPolicy };
                     if (mode === skill.defaultMode) delete policy[skill.name];
                     else policy[skill.name] = mode;
                     await globalSkills.putPolicy({ policy });
@@ -457,21 +499,75 @@ const settingsTabs = [
 
 export type SettingsSection = (typeof settingsTabs)[number][0];
 
+function NeedsAttention({
+  problems,
+  tab,
+  projects,
+  open,
+  editProject,
+}: {
+  problems: readonly ReadinessProblem[];
+  tab: SettingsSection;
+  projects: ProjectSummary[];
+  open: (tab: SettingsSection, target?: string) => void;
+  editProject: (id: ProjectId) => void;
+}) {
+  const { t } = useI18n();
+  if (!problems.length) return null;
+  return (
+    <section className="settings-attention" aria-label={t("Needs attention")}>
+      {problems.map(({ problem, section, provider, projectId }) => {
+        const project = projects.find(({ id }) => id === projectId);
+        const text = problemText(problem, t);
+        return (
+          <div key={`${projectId ?? ""} ${text}`}>
+            <CircleAlert aria-hidden="true" />
+            <p>
+              {project && <strong>{project.title} · </strong>}
+              {text}
+            </p>
+            {project ? (
+              <button type="button" className="button" onClick={() => editProject(project.id)}>
+                {t("Project settings")}
+              </button>
+            ) : (
+              section &&
+              section !== tab && (
+                <button type="button" className="button" onClick={() => open(section, provider)}>
+                  {t(section === "providers" ? "Open provider settings" : "Open model settings")}
+                </button>
+              )
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 export function Settings({
   initialTab = "general",
-  initialProvider,
+  initialTarget,
+  problems = [],
   projects,
   activeProjectId,
+  editProject,
   close,
 }: {
   initialTab?: SettingsSection;
-  initialProvider?: string;
+  initialTarget?: string;
+  problems?: readonly ReadinessProblem[];
   projects: ProjectSummary[];
   activeProjectId?: ProjectId;
+  editProject: (id: ProjectId) => void;
   close: () => void;
 }) {
   const { t } = useI18n();
-  const [tab, setTab] = useState(initialTab);
+  const [{ tab, target }, setView] = useState({ tab: initialTab, target: initialTarget });
+  const unsaved = useFormsDirty();
+  const open = (next: SettingsSection, target?: string) => {
+    if (next !== tab) leaveForms(() => setView({ tab: next, target }));
+  };
   const titleId = useId();
   const label = settingsTabs.find(([id]) => id === tab)?.[1] ?? "General";
   return (
@@ -484,10 +580,18 @@ export function Settings({
             key={item}
             aria-current={tab === item}
             data-autofocus={tab === item || undefined}
-            onClick={() => setTab(item)}
+            onClick={() => open(item)}
           >
             <Icon aria-hidden="true" />
             {t(label)}
+            {unsaved && tab === item && (
+              <span
+                className="attention-dot"
+                role="img"
+                aria-label={t("Unsaved changes")}
+                title={t("Unsaved changes")}
+              />
+            )}
           </button>
         ))}
       </nav>
@@ -503,10 +607,17 @@ export function Settings({
         <h3 id={titleId} className="settings-page-title">
           {t(label)}
         </h3>
+        <NeedsAttention
+          problems={problems}
+          tab={tab}
+          projects={projects}
+          open={open}
+          editProject={editProject}
+        />
         <PanelBoundary resetKeys={[activeProjectId, tab]}>
-          {tab === "general" && <GeneralTab />}
-          {tab === "providers" && <ProvidersTab initialProvider={initialProvider} />}
-          {tab === "models" && <ModelsTab manage={() => setTab("providers")} />}
+          {tab === "general" && <GeneralTab target={target} />}
+          {tab === "providers" && <ProvidersTab initialProvider={target} />}
+          {tab === "models" && <ModelsTab manage={() => open("providers")} />}
           {tab === "skills" && <SkillsTab />}
           {tab === "mcp" && <McpTab />}
           {tab === "usage" && <UsageTab projects={projects} activeProjectId={activeProjectId} />}

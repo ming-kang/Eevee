@@ -120,6 +120,33 @@ test("a Worker sign-in warning does not block the Router, even before a workspac
   assert.equal(attention?.router, undefined);
 });
 
+test("Settings lists every problem with the place that fixes it", () => {
+  const attention = readinessAttention({
+    ready: false,
+    issues: [
+      { code: "recovery_pending", area: "engine", message: "Recovering." },
+      workerAuth,
+      {
+        area: "workspace",
+        code: "workspace_missing",
+        message: "Gone.",
+        params: { path: "/code" },
+        projectId: projectA,
+      },
+    ],
+  });
+  assert.deepEqual(
+    attention?.problems.map(({ problem, ...place }) => [problem.text, place]),
+    [
+      [
+        "{provider} needs an API key or sign-in before the {role} can use “{model}”.",
+        { section: "providers", provider: "private" },
+      ],
+      ["Can’t find {path}. It may have been moved or deleted.", { projectId: projectA }],
+    ],
+  );
+});
+
 test("the composer gets the Router's own sign-in even when the global warning is different", () => {
   const attention = readinessAttention({
     ready: false,

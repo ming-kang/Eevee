@@ -7,6 +7,7 @@ import {
 import type { ReactNode } from "react";
 import type { Translate } from "./i18n-core.ts";
 import type { SettingsSection } from "./settings.tsx";
+import type { GeneralSetting } from "./settings-general.tsx";
 
 export type Command = {
   id: string;
@@ -66,8 +67,28 @@ export function compactConversationCommand(t: Translate, run: () => void): Comma
   };
 }
 
-export function settingsCommands(t: Translate, open: (tab: SettingsSection) => void): Command[] {
-  return (
+export function settingsCommands(
+  t: Translate,
+  open: (tab: SettingsSection, target?: GeneralSetting) => void,
+): Command[] {
+  const general = (
+    [
+      ["appearance", "Appearance", "theme font reading size width language 外观 字号 字体 语言"],
+      ["input", "Input and notifications", "send shortcut notifications enter 发送 快捷键 通知"],
+      ["router", "Router instructions", "router instructions prompt 指令 提示词"],
+      ["network", "Network proxy", "network proxy http 网络 代理"],
+      ["backup", "Backup", "backup export import config 导出 导入 备份"],
+      ["diagnostics", "Diagnostics", "diagnostics logs version 日志 版本 诊断"],
+    ] as const
+  ).map(([target, label, keywords]) => ({
+    id: `settings-general-${target}`,
+    group: t("Settings"),
+    label: t("Settings: {section}", { section: t(label) }),
+    keywords,
+    searchOnly: true,
+    run: () => open("general", target),
+  }));
+  const tabs = (
     [
       ["general", "settings-general", "Open settings", "general settings"],
       ["providers", "settings-providers", "Open provider settings", "providers api key oauth"],
@@ -85,4 +106,5 @@ export function settingsCommands(t: Translate, open: (tab: SettingsSection) => v
     keywords: `${label} ${keywords}`,
     run: () => open(tab),
   }));
+  return [...tabs, ...general];
 }

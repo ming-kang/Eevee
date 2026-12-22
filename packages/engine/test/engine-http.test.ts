@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -233,6 +233,16 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
           models: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
         });
         assert.deepEqual(await client.ready(), { ready: true, issues: [] });
+
+        const movedDir = join(dir, "moved");
+        await mkdir(movedDir);
+        const moved = await client.createProject({ workspaces: [movedDir], title: "Moved" });
+        await rm(movedDir, { recursive: true });
+        assert.deepEqual(
+          (await client.ready()).issues.map(({ area, projectId }) => [area, projectId]),
+          [["workspace", moved.project.id]],
+        );
+        await client.deleteProject(moved.project.id);
         assert.equal((await sendDraft()).ticket.status, "running");
       },
       { dir, dataDir: home, models },

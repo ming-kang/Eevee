@@ -8,7 +8,7 @@ import { useI18n } from "../i18n.tsx";
 import { credentialSource } from "../provider-form.ts";
 import { Select } from "../select.tsx";
 import { showError, showToast } from "../toast.tsx";
-import { ErrorLine } from "../ui.tsx";
+import { ConfirmDialog, ErrorLine } from "../ui.tsx";
 import { SecretInput } from "./fields.tsx";
 import { loginText } from "./login-text.ts";
 
@@ -274,6 +274,13 @@ export function ProviderAuth({
   const action = useFormAction({ api_key_required: "key" });
   const source = credentialSource(provider);
   const usesKey = provider.authType === "api_key";
+  const [confirming, setConfirming] = useState(false);
+  const signOut = () =>
+    void action.run(async () => {
+      await api.logoutProvider(provider.id);
+      await refresh();
+      setSaved(usesKey ? "Key removed" : "Signed out");
+    });
   return (
     <section className="settings-section">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -343,13 +350,7 @@ export function ProviderAuth({
           type="button"
           className="button justify-self-start"
           disabled={action.busy}
-          onClick={() =>
-            void action.run(async () => {
-              await api.logoutProvider(provider.id);
-              await refresh();
-              setSaved(usesKey ? "Key removed" : "Signed out");
-            })
-          }
+          onClick={usesKey ? () => setConfirming(true) : signOut}
         >
           {t(usesKey ? "Remove key" : "Sign out")}
         </button>
@@ -360,6 +361,21 @@ export function ProviderAuth({
         </span>
       )}
       <ErrorLine message={action.error} />
+      {confirming && (
+        <ConfirmDialog
+          title={t("Remove key")}
+          message={t(
+            "Eevee deletes the saved key for {provider} and can’t use its models until you enter one again.",
+            { provider: provider.name },
+          )}
+          confirm={t("Remove key")}
+          onClose={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false);
+            signOut();
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -1,11 +1,25 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parseEnv } from "node:util";
 import { runInNewContext } from "node:vm";
+import {
+  type ConfigBundle,
+  ProjectId,
+  type ProjectUsageResponse,
+  REDACTED_SECRET,
+} from "@eevee/protocol";
 import { readLocale, writeLocale } from "./i18n-core.ts";
-import { projectEnvFromRows } from "./project-env.ts";
-import { lastUsageDays } from "./settings-usage-core.ts";
+import { parseEnvText, pasteEnvRows, projectEnvFromRows } from "./project-env.ts";
+import {
+  configImportSummary,
+  type Diagnostics,
+  diagnosticsReport,
+} from "./settings-general-core.ts";
+import { lastUsageDays, usageReport } from "./settings-usage-core.ts";
 import { resolveTheme, setChatWidth, setFontSize, setProseFont } from "./theme.ts";
+
+const PROJECT = ProjectId.parse("p-0b8f0c9e-3a55-4c1d-9d7a-6f1f3f0f4a21");
 
 test("default and invalid theme preferences follow the OS with Paper", () => {
   assert.deepEqual(resolveTheme(undefined, false), {
@@ -109,7 +123,117 @@ test("projectEnvFromRows reports the first invalid env row", () => {
   });
 });
 
-test("usage chart includes exactly 14 UTC days, filling gaps and ignoring old buckets", () => {
+test("a pasted .env file reads the way Node reads it", () => {
+  const text = [
+    "# database",
+    "DB_URL=postgres://localhost/app # local",
+    "export TOKEN='a # b'",
+    'GREETING="hello\\nworld"',
+    'KEY="-----BEGIN-----',
+    "abc",
+    '-----END-----"',
+    "EMPTY=",
+    "not a variable",
+  ].join("\r\n");
+  assert.deepEqual({ ...parseEnvText(text) }, { ...parseEnv(text) });
+});
+
+test("pasting several variables fills existing names and replaces the blank row", () => {
+  const rows = [
+    { id: 0, name: "TOKEN", value: "old" },
+    { id: 3, name: "", value: "" },
+  ];
+  assert.deepEqual(pasteEnvRows(rows, 3, "TOKEN=new\nDEBUG=1\n"), [
+    { id: 0, name: "TOKEN", value: "new" },
+    { id: 4, name: "DEBUG", value: "1" },
+  ]);
+  assert.equal(pasteEnvRows(rows, 3, "DEBUG"), undefined);
+  assert.equal(pasteEnvRows(rows, 3, "no\nvariables"), undefined);
+});
+
+test("an import lists what it replaces, including what it would empty, and says when keys are missing", () => {
+  const bundle: ConfigBundle = {
+    version: 1,
+    settings: {},
+    modelProfiles: { profiles: [] },
+    mcpServers: {},
+    modelsConfig: { providers: { acme: { apiKey: REDACTED_SECRET } } },
+  };
+  assert.deepEqual(configImportSummary(bundle), {
+    parts: [
+      { label: "Providers", names: ["acme"] },
+      { label: "Worker profiles", names: [] },
+      { label: "MCP servers", names: [] },
+    ],
+    keysLeftOut: true,
+  });
+  assert.equal(configImportSummary({ ...bundle, modelsConfig: undefined }).keysLeftOut, false);
+});
+
+test("copied diagnostics name projects by id, not by title", () => {
+  const report = diagnosticsReport(
+    {
+      health: { ok: true, protocolVersion: 2, engineVersion: "1.2.3" },
+      system: {
+        uptimeMs: 125_000,
+        dataDir: "/data",
+        projects: [{ id: PROJECT, title: "Secret plan", state: "not_open" }],
+        recentLogs: ["started"],
+      },
+      mcp: { servers: {}, status: [{ name: "docs", status: "failed", error: "refused" }] },
+    } as unknown as Diagnostics,
+    "Browser/1",
+  );
+  for (const line of [
+    "Eevee 1.2.3",
+    "Uptime: 2 min",
+    PROJECT,
+    "docs · failed · refused",
+    "started",
+  ])
+    assert.ok(report.includes(line), line);
+  assert.ok(!report.includes("Secret plan"));
+});
+
+const metrics = (totalTokens: number, total: number) => ({
+  input: totalTokens,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens,
+  cost: { input: total, output: 0, cacheRead: 0, cacheWrite: 0, total },
+});
+
+test("usage adds projects up by model, role and day, and points out models without a price", () => {
+  const none = { totalTokens: 0, cost: 0 };
+  const response = (models: ProjectUsageResponse["usage"]["models"], date: string) => {
+    const { totalTokens, cost } = Object.values(models)[0] ?? metrics(0, 0);
+    const used = { totalTokens, cost: cost.total };
+    return {
+      projectId: PROJECT,
+      usage: { models, tools: {} },
+      byRole: { router: used, worker: none, compaction: none },
+      daily: [{ date, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 1, ...used }],
+    };
+  };
+  const report = usageReport([
+    response({ "acme/large": metrics(100, 2) }, "2026-06-01"),
+    response({ "acme/large": metrics(50, 1) }, "2026-06-01"),
+    response({ "local/small": metrics(900, 0) }, "2026-06-02"),
+  ]);
+  assert.deepEqual(report.models, [
+    { name: "acme/large", tokens: 150, cost: 3, unpriced: false },
+    { name: "local/small", tokens: 900, cost: 0, unpriced: true },
+  ]);
+  assert.deepEqual([report.tokens, report.cost, report.unpriced], [1050, 3, true]);
+  assert.deepEqual(report.byRole.router, { totalTokens: 1050, cost: 3 });
+  assert.deepEqual(report.daily, [
+    { date: "2026-06-01", totalTokens: 150, cost: 3 },
+    { date: "2026-06-02", totalTokens: 900, cost: 0 },
+  ]);
+});
+
+test("the usage chart covers exactly the chosen UTC days, filling gaps and ignoring old buckets", () => {
   const bucket = {
     input: 80,
     output: 40,
@@ -125,6 +249,7 @@ test("usage chart includes exactly 14 UTC days, filling gaps and ignoring old bu
       { ...bucket, date: "2026-06-01" },
       { ...bucket, date: "2026-06-03" },
     ],
+    14,
     new Date("2026-06-03T00:30:00Z"),
   );
   assert.equal(days.length, 14);

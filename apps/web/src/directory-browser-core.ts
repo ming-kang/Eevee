@@ -40,6 +40,11 @@ export function directoryName(path: string): string {
   return crumbs.length === 1 ? (name.split(/[/\\]+/).findLast(Boolean) ?? "") : name;
 }
 
+const BROAD_DIRECTORY =
+  /^(?:~|\/|\/root|\/(?:home|Users)\/[^/]+|[a-z]:|[a-z]:[/\\]Users[/\\][^/\\]+)[/\\]?$/i;
+
+export const isBroadDirectory = (path: string) => BROAD_DIRECTORY.test(path.trim());
+
 export function resolveProjectTitle(typed: string | undefined, directory: string): string {
   return typed?.trim() || directoryName(directory);
 }

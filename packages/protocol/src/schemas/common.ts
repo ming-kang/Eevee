@@ -20,6 +20,8 @@ import {
   Validator,
 } from "@earendil-works/pi-schema";
 
+import { ProjectId } from "../ids.ts";
+
 export * from "../ids.ts";
 
 export const PROTOCOL_VERSION = 2;
@@ -181,6 +183,7 @@ const ReadinessIssueSchema = obj({
   area: ReadinessAreaSchema,
   role: opt(oneOf(AGENT_ROLES)),
   provider: opt(str({ minLength: 1 })),
+  projectId: opt(ProjectId.schema),
 });
 export type ReadinessIssue = Static<typeof ReadinessIssueSchema>;
 

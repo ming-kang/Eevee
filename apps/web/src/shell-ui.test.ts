@@ -19,6 +19,7 @@ import {
   resolveEffectivePanelWidths,
   splitFits,
 } from "./layout.ts";
+import { crashDetail } from "./panel-reset.ts";
 
 const base = {
   viewportWidth: 1440,
@@ -265,4 +266,14 @@ test("the palette groups neighbouring commands and keeps their overall row numbe
       ["a", [3]],
     ],
   );
+});
+
+test("a crashed panel keeps its message and the first lines of both stacks", () => {
+  const error = new Error("boom");
+  error.stack = ["Error: boom", ...Array.from({ length: 30 }, (_, i) => `    at f${i}`)].join("\n");
+  const detail = crashDetail(error, "\n    at Board\n    at App");
+  assert.equal(detail.match(/boom/g)?.length, 1);
+  assert.ok(detail.includes("at f10") && !detail.includes("at f11"));
+  assert.ok(detail.endsWith("    at Board\n    at App"));
+  assert.equal(crashDetail("just text"), "just text");
 });

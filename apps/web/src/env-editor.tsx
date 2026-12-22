@@ -2,7 +2,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useId, useRef } from "react";
 import { FieldError } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
-import { type EnvRow, projectEnvFromRows } from "./project-env.ts";
+import { type EnvRow, pasteEnvRows, projectEnvFromRows } from "./project-env.ts";
 
 export function EnvEditor({
   rows,
@@ -33,6 +33,12 @@ export function EnvEditor({
                 className="font-mono"
                 value={name}
                 onChange={(event) => update(id, { name: event.target.value })}
+                onPaste={(event) => {
+                  const pasted = pasteEnvRows(rows, id, event.clipboardData.getData("text/plain"));
+                  if (!pasted) return;
+                  event.preventDefault();
+                  change(pasted);
+                }}
                 placeholder={t("Name")}
                 autoComplete="off"
                 spellCheck={false}
@@ -41,6 +47,7 @@ export function EnvEditor({
                 name={`env-value-${id}`}
                 aria-label={t("Variable value {count}", { count: index + 1 })}
                 className="font-mono"
+                data-masked={value ? true : undefined}
                 value={value}
                 onChange={(event) => update(id, { value: event.target.value })}
                 placeholder={t("Value")}
@@ -74,6 +81,11 @@ export function EnvEditor({
       >
         <Plus /> {t("Add variable")}
       </button>
+      {rows.length > 0 && (
+        <p className="text-xs text-muted">
+          {t("Paste a whole .env file into a name field to add every variable at once.")}
+        </p>
+      )}
     </div>
   );
 }

@@ -215,6 +215,7 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
         issues.push({
           ...issue.toProblem(),
           area: "workspace",
+          projectId: project.id,
           message: `Project "${project.id}": ${issue.message}`,
         });
       }

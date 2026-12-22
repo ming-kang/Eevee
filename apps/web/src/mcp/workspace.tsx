@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { ErrorLine } from "../ui.tsx";
-import { globalMcp } from "./client.ts";
+import { leaveForms } from "../unsaved-forms.tsx";
+import { globalMcp, MCP_STATUS_LABELS, needsAttention } from "./client.ts";
 import { McpConnection, McpImport } from "./connection.tsx";
 import { McpServerPane, McpStatusDot } from "./server.tsx";
 
@@ -33,6 +34,9 @@ export function McpTab() {
     : [];
   const selected =
     selection === null ? undefined : (names.find((name) => name === selection) ?? names[0]);
+  const select = (name: string | null) => {
+    if (selection !== name) leaveForms(() => setSelection(name));
+  };
   const added = (name: string) => {
     setSelection(name);
     refresh();
@@ -40,7 +44,7 @@ export function McpTab() {
   return (
     <div className="settings-split">
       <aside className="settings-split-list" aria-label={t("MCP")}>
-        <button type="button" className="button" onClick={() => setSelection(null)}>
+        <button type="button" className="button" onClick={() => select(null)}>
           <Plus /> {t("New server")}
         </button>
         <div className="settings-list scroll">
@@ -52,7 +56,7 @@ export function McpTab() {
                 key={name}
                 className="settings-list-row"
                 aria-current={selected === name}
-                onClick={() => setSelection(name)}
+                onClick={() => select(name)}
               >
                 <span className="settings-list-name">
                   <McpStatusDot status={server?.status} />
@@ -66,6 +70,9 @@ export function McpTab() {
                     </span>
                   )}
                 </span>
+                {server && needsAttention(server.status) && (
+                  <span className="settings-list-note">{t(MCP_STATUS_LABELS[server.status])}</span>
+                )}
               </button>
             );
           })}
@@ -85,7 +92,9 @@ export function McpTab() {
                       type="button"
                       className="tab"
                       aria-pressed={mode === item}
-                      onClick={() => setMode(item)}
+                      onClick={() => {
+                        if (mode !== item) leaveForms(() => setMode(item));
+                      }}
                     >
                       {t(item === "form" ? "Form" : "JSON")}
                     </button>
@@ -95,7 +104,7 @@ export function McpTab() {
               {mode === "form" ? (
                 <McpConnection taken={names} saved={added} />
               ) : (
-                <McpImport taken={names} saved={added} />
+                <McpImport taken={names} saved={added} refresh={refresh} />
               )}
             </>
           ) : (

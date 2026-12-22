@@ -50,6 +50,7 @@ import type { SettingsSection } from "./settings.tsx";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showError, showToast } from "./toast.tsx";
+import { leaveForms, UnsavedFormsGuard } from "./unsaved-forms.tsx";
 import { Welcome } from "./welcome.tsx";
 import { type Overlay, Workbench } from "./workbench.tsx";
 
@@ -66,7 +67,7 @@ const rememberedProject = ({ id, workspaces }: ProjectSummary) =>
 type AppDialog =
   | { kind: "new" }
   | { kind: "project"; id: ProjectId }
-  | { kind: "settings"; tab: SettingsSection; provider?: string };
+  | { kind: "settings"; tab: SettingsSection; target?: string };
 
 const connectProjectSummaries = (signal: AbortSignal) => api.streamProjectSummaries({ signal });
 
@@ -216,8 +217,8 @@ export function App() {
     if (editedProjectGone) closeDialog();
   }, [editedProjectGone, closeDialog]);
   const openSettings = useCallback(
-    (tab: SettingsSection = "general", provider?: string) =>
-      setDialog({ kind: "settings", tab, provider }),
+    (tab: SettingsSection = "general", target?: string) =>
+      setDialog({ kind: "settings", tab, target }),
     [],
   );
   const newProject = useCallback(() => setDialog({ kind: "new" }), []);
@@ -299,8 +300,10 @@ export function App() {
         (key === "," || event.code === "Comma")
       ) {
         event.preventDefault();
-        setDialog((current) =>
-          current?.kind === "settings" ? undefined : { kind: "settings", tab: "general" },
+        leaveForms(() =>
+          setDialog((current) =>
+            current?.kind === "settings" ? undefined : { kind: "settings", tab: "general" },
+          ),
         );
       } else if (
         mod &&
@@ -310,10 +313,12 @@ export function App() {
         activeProjectId
       ) {
         event.preventDefault();
-        setDialog((current) =>
-          current?.kind === "project" && current.id === activeProjectId
-            ? undefined
-            : { kind: "project", id: activeProjectId },
+        leaveForms(() =>
+          setDialog((current) =>
+            current?.kind === "project" && current.id === activeProjectId
+              ? undefined
+              : { kind: "project", id: activeProjectId },
+          ),
         );
       } else if (
         event.key === "?" &&
@@ -401,7 +406,7 @@ export function App() {
               key={`project-editor:${editingProject?.id ?? "new"}`}
               project={editingProject}
               icon={editingProject ? getProjectIcon(editingProject.id) : undefined}
-              close={closeDialog}
+              close={() => leaveForms(closeDialog)}
               deleted={(id) => {
                 const index = projects.findIndex((item) => item.id === id);
                 const adjacent = projects[index + 1] ?? projects[index - 1];
@@ -432,10 +437,12 @@ export function App() {
             <Settings
               key={dialog.tab}
               initialTab={dialog.tab}
-              initialProvider={dialog.provider}
+              initialTarget={dialog.target}
+              problems={attention?.problems}
+              editProject={(id) => leaveForms(() => editProject(id))}
               projects={projects}
               activeProjectId={project?.id}
-              close={closeDialog}
+              close={() => leaveForms(closeDialog)}
             />
           </Suspense>
         </PanelBoundary>
@@ -464,6 +471,7 @@ export function App() {
           ]}
         />
       )}
+      <UnsavedFormsGuard />
       {overlay === "shortcuts" && <ShortcutsDialog close={() => setOverlay(undefined)} />}
     </>
   );

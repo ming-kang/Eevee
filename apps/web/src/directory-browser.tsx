@@ -27,6 +27,17 @@ export function DirectoryBrowser({
   );
 }
 
+export function BroadDirectoryNote() {
+  const { t } = useI18n();
+  return (
+    <p className="field-note" role="status">
+      {t(
+        "This is your whole home folder or drive, and Eevee can change any file in it. A folder for this project is safer.",
+      )}
+    </p>
+  );
+}
+
 function DirectoryPanel({
   path,
   navigate,

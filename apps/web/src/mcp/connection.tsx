@@ -6,7 +6,7 @@ import {
 } from "@eevee/protocol";
 import { useState } from "react";
 import { EnvEditor } from "../env-editor.tsx";
-import { ProblemError } from "../error-messages.ts";
+import { ProblemError, problemText, toProblem } from "../error-messages.ts";
 import { FieldErrors, type FieldsByCode } from "../form-errors.ts";
 import { FieldError, useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
@@ -47,7 +47,7 @@ export function McpConnection({
     <SettingsForm
       label="Save server"
       form={form}
-      values={fields}
+      values={{ name, fields }}
       save={async () => {
         const id = name.trim();
         const nameIssue = savedName === undefined ? mcpNameIssue(id, taken) : undefined;
@@ -98,6 +98,7 @@ export function McpConnection({
               {...form.field("command")}
               className="font-mono"
               spellCheck={false}
+              placeholder="npx -y @modelcontextprotocol/server-filesystem C:/code"
               value={fields.commandLine}
               onChange={(event) => update({ commandLine: event.target.value })}
             />
@@ -128,6 +129,7 @@ export function McpConnection({
               {...form.field("url")}
               className="font-mono"
               spellCheck={false}
+              placeholder="https://mcp.example.com/mcp"
               value={fields.url}
               onChange={(event) => update({ url: event.target.value })}
             />
@@ -154,9 +156,11 @@ export function McpConnection({
 export function McpImport({
   taken,
   saved,
+  refresh,
 }: {
   taken: readonly string[];
   saved: (name: string) => void;
+  refresh: () => void;
 }) {
   const { t } = useI18n();
   const [text, setText] = useState("");
@@ -185,7 +189,29 @@ export function McpImport({
             });
           return [name, parsed.value] as const;
         });
-        for (const [name, config] of servers) await globalMcp.upsertServer(name, { config });
+        for (const [index, [name, config]] of servers.entries()) {
+          try {
+            await globalMcp.upsertServer(name, { config });
+          } catch (error) {
+            if (index === 0) throw error;
+            const left = Object.fromEntries(servers.slice(index));
+            setText(JSON.stringify({ mcpServers: left }, null, 2));
+            refresh();
+            throw new FieldErrors({
+              json: {
+                text: "Added {done}. “{name}” failed, so what’s left is still in the box.",
+                params: {
+                  done: servers
+                    .slice(0, index)
+                    .map(([added]) => added)
+                    .join(" · "),
+                  name,
+                },
+                detail: toProblem(error).detail ?? problemText(toProblem(error), t),
+              },
+            });
+          }
+        }
         const [first] = servers;
         if (first) saved(first[0]);
       }}

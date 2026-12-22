@@ -16,6 +16,12 @@ export const MCP_STATUS_LABELS = {
   closed: "Closed",
 } as const satisfies Record<McpServerSnapshot["status"], LocaleKey>;
 
+export const needsAttention = (status: McpServerSnapshot["status"]) =>
+  status === "auth_required" ||
+  status === "degraded" ||
+  status === "disconnected" ||
+  status === "failed";
+
 export const MCP_EXPOSURE_LABELS = {
   direct: "Always",
   deferred: "On demand",

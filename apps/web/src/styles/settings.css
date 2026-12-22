@@ -34,6 +34,22 @@
   .appearance-sample { @apply basis-full rounded-xl border border-line bg-surface px-4 py-3; }
   .appearance-size-unit { @apply flex-none pr-1 text-xs text-muted; }
   .segments.appearance-pair { @apply w-fit; }
+  .settings-group { @apply pb-6; }
+  .settings-group > h4 { @apply pt-1 pb-2; }
+  .settings-group > h4 + * { box-shadow: none; }
+  .settings-attention { @apply mb-4 grid shrink-0 gap-1; }
+  .settings-attention > div {
+    @apply flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-3 py-2 text-sm wrap-anywhere;
+    color: var(--ev-warning-fg);
+    background: var(--ev-warning-soft);
+  }
+  .settings-attention p { @apply min-w-40 flex-1; }
+  .settings-attention svg { @apply size-4 shrink-0; }
+  .config-import { @apply grid gap-3 rounded-lg border border-line bg-surface p-3 text-sm; }
+  .config-import dl { @apply grid gap-1; }
+  .config-import dl > div { @apply grid grid-cols-[7rem_minmax(0,1fr)] gap-3; }
+  .config-import dt { @apply text-muted; }
+  .config-import dd { @apply wrap-anywhere; }
   .settings-inline-row {
     @apply flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5;
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
@@ -111,14 +127,17 @@
   .usage-roles > div { @apply grid grid-cols-[1fr_auto_minmax(4.5rem,auto)] gap-x-3 py-1.5; }
   .usage-roles dt { @apply text-muted; }
   .usage-roles dd:last-child { @apply text-right; }
-  .usage-days { @apply grid h-28 grid-cols-14 items-end gap-1.5 border-b border-line; }
-  .usage-day { @apply relative flex h-full items-end; }
-  .usage-bar { @apply w-full rounded-t-sm; background: color-mix(in oklab, var(--ev-accent) 70%, transparent); }
+  .usage-note { @apply text-xs text-muted tabular-nums; }
+  .usage-days { @apply flex h-28 items-end border-b border-line; }
+  .usage-day { @apply flex h-full min-h-0 min-w-0 flex-1 items-end justify-center rounded-t-sm border-0 bg-transparent p-0; }
+  .usage-day[data-picked] { background: var(--ev-hover); }
+  .usage-bar { @apply w-4/5 rounded-t-sm; background: color-mix(in oklab, var(--ev-accent) 70%, transparent); }
   .usage-bar[data-empty] { height: 0; }
   .skill-row > .skill-modes { @apply w-fit flex-none shrink-0; }
   .skill-modes .tab { @apply px-2.5; }
   .skill-name { @apply grid min-w-0 gap-0.5; }
   .skill-description { @apply truncate text-xs text-muted; }
+  .skill-source { @apply truncate font-mono text-xs text-subtle; }
   .settings-content textarea.font-mono { @apply bg-surface text-sm leading-relaxed; }
   .settings-content .status[data-status="connected"] { background: var(--ev-positive-soft); color: var(--ev-positive); }
   .settings-content .status[data-status="auth_required"], .settings-content .status[data-status="degraded"] {
@@ -140,6 +159,7 @@
   .settings-list-name { @apply flex min-w-0 items-center gap-2 font-semibold; }
   .status-dot { @apply size-1.5 shrink-0 rounded-full bg-subtle; }
   .status-dot[data-configured="true"] { background: var(--ev-positive); }
+  .settings-list-note { @apply truncate pl-3.5 text-xs font-normal text-muted; }
   .settings-list-count { @apply ml-auto text-xs font-normal text-muted tabular-nums; }
   .settings-split-detail { @apply flex min-w-0 flex-col gap-3 pt-1 pl-6; }
   .settings-split-head { @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-1; }
@@ -162,6 +182,7 @@
   }
   .settings-section h4 { @apply flex items-center gap-2 text-sm font-semibold; }
   .settings-section-head { @apply flex flex-wrap items-center justify-between gap-2; }
+  .settings-section-head > .segments { @apply flex-none; }
   .settings-section-count { @apply font-normal text-muted tabular-nums; }
   .status-dot[data-status="connected"] { background: var(--ev-positive); }
   .status-dot:is([data-status="connecting"], [data-status="idle"]) {
@@ -282,6 +303,8 @@
   .compat-input, .compat-key-input { @apply h-8 w-full px-2 font-mono text-xs; }
   .compat-textarea { @apply w-full font-mono text-xs; }
   .field-error { @apply col-span-full text-xs; color: var(--ev-danger); }
+  .field-note { @apply col-span-full text-xs; color: var(--ev-warning-fg); }
+  input[data-masked]:not(:focus) { -webkit-text-security: disc; }
   .icon.compat-remove { @apply size-6; }
   .compat-remove svg { @apply size-3.5; }
   .compat-inherited { @apply opacity-70; }

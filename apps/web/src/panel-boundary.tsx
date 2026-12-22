@@ -1,7 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode, useSyncExternalStore } from "react";
 import { appUpdate, watchAppUpdate } from "./app-update.ts";
 import { useI18n } from "./i18n.tsx";
-import { resetKeysChanged } from "./panel-reset.ts";
+import { crashDetail, resetKeysChanged } from "./panel-reset.ts";
+import { ProblemDetails } from "./problem-details.tsx";
 import { Dialog } from "./ui.tsx";
 
 type Props = {
@@ -11,18 +12,21 @@ type Props = {
   dialog?: { title: string; close: () => void };
 };
 
-export class PanelBoundary extends Component<Props, { failed: boolean }> {
-  override state = { failed: false };
+type State = { failed: boolean; detail?: string };
+
+export class PanelBoundary extends Component<Props, State> {
+  override state: State = { failed: false };
 
   static getDerivedStateFromError() {
     return { failed: true };
   }
 
-  override componentDidCatch(error: Error, info: ErrorInfo) {
+  override componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error("Panel render failed", error, info.componentStack);
+    this.setState({ detail: crashDetail(error, info.componentStack) });
   }
 
-  override componentDidUpdate(previous: Props, previousState: { failed: boolean }) {
+  override componentDidUpdate(previous: Props, previousState: State) {
     if (
       previousState.failed &&
       this.state.failed &&
@@ -32,13 +36,13 @@ export class PanelBoundary extends Component<Props, { failed: boolean }> {
     }
   }
 
-  reload = () => this.setState({ failed: false });
+  reload = () => this.setState({ failed: false, detail: undefined });
 
   override render() {
     if (!this.state.failed) return this.props.children;
     const { dialog, hidden } = this.props;
     if (hidden) return null;
-    const fallback = <PanelFallback reload={this.reload} />;
+    const fallback = <PanelFallback reload={this.reload} detail={this.state.detail} />;
     return dialog ? (
       <Dialog title={dialog.title} onClose={dialog.close}>
         {fallback}
@@ -49,7 +53,7 @@ export class PanelBoundary extends Component<Props, { failed: boolean }> {
   }
 }
 
-function PanelFallback({ reload }: { reload: () => void }) {
+function PanelFallback({ reload, detail }: { reload: () => void; detail?: string }) {
   const { t } = useI18n();
   const outdated = useSyncExternalStore(watchAppUpdate, appUpdate) !== "none";
   return (
@@ -61,13 +65,17 @@ function PanelFallback({ reload }: { reload: () => void }) {
             : "This panel encountered an error",
         )}
       </p>
-      <button
-        className="button"
-        type="button"
-        onClick={outdated ? () => location.reload() : reload}
-      >
-        {t(outdated ? "Reload page" : "Reload panel")}
-      </button>
+      <div className="mt-3 flex flex-wrap justify-center gap-2">
+        {!outdated && (
+          <button className="button" type="button" onClick={reload}>
+            {t("Reload panel")}
+          </button>
+        )}
+        <button className="button" type="button" onClick={() => location.reload()}>
+          {t("Reload page")}
+        </button>
+      </div>
+      {!outdated && <ProblemDetails detail={detail} />}
     </div>
   );
 }

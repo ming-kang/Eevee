@@ -21,6 +21,7 @@ import {
 import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
+import { useUnsavedForm } from "../unsaved-forms.tsx";
 import { buildCompatPayload, compatDraftError, compatDraftFrom } from "./compat-draft.ts";
 import { CompatEditor } from "./compat-editor.tsx";
 import { ApiSelect, HeadersEditor } from "./fields.tsx";
@@ -47,6 +48,7 @@ export function ProviderConfig({
 }) {
   const { t } = useI18n();
   const [fields, setFields] = useState(() => configDraft(provider.config));
+  const [edited, setEdited] = useState(false);
   const [saved, setSaved] = useState(false);
   const form = useFormAction({ base_url_invalid: "baseUrl", base_url_required: "baseUrl" });
 
@@ -82,9 +84,11 @@ export function ProviderConfig({
         )
       : undefined;
   const dirty = !patch || Object.keys(patch).length > 0;
+  useUnsavedForm(edited && dirty);
 
   function edit(next: Partial<typeof fields>) {
     setFields({ ...fields, ...next });
+    setEdited(true);
     setSaved(false);
     form.reset();
   }
@@ -115,6 +119,7 @@ export function ProviderConfig({
             invalidateModelCatalog();
             setFields(configDraft(response.provider.config));
             change(response.provider, response.affectedRoles);
+            setEdited(false);
             setSaved(true);
             showToast("Provider saved");
           });

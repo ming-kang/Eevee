@@ -8,14 +8,19 @@ import { FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { api, deleteProject } from "./api.ts";
 import { characters } from "./characters.ts";
-import { DirectoryBrowser } from "./directory-browser.tsx";
-import { directoryProblems, resolveProjectTitle } from "./directory-browser-core.ts";
+import { BroadDirectoryNote, DirectoryBrowser } from "./directory-browser.tsx";
+import {
+  directoryProblems,
+  isBroadDirectory,
+  resolveProjectTitle,
+} from "./directory-browser-core.ts";
 import { EnvEditor } from "./env-editor.tsx";
 import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import { type EnvRow, envRowsFromRecord, projectEnvFromRows } from "./project-env.ts";
-import { Dialog, ErrorLine } from "./ui.tsx";
+import { ConfirmDialog, Dialog, ErrorLine } from "./ui.tsx";
+import { useUnsavedForm } from "./unsaved-forms.tsx";
 
 export function ProjectEditor({
   project,
@@ -33,10 +38,12 @@ export function ProjectEditor({
   const { t } = useI18n();
   const [typedTitle, setTypedTitle] = useState(project?.title);
   const [sharedInstructions, setSharedInstructions] = useState(project?.sharedInstructions ?? "");
+  const [routerInstructions, setRouterInstructions] = useState(project?.routerInstructions ?? "");
   const [selected, setSelected] = useState(icon ?? "eevee");
   const [picking, setPicking] = useState(false);
   const character = characters.find(({ id }) => id === selected) ?? characters[0];
   const nameId = useId();
+  const routerNoteId = useId();
   const [paths, setPaths] = useState(
     (project?.workspaces ?? [""]).map((value, id) => ({ id, value })),
   );
@@ -75,6 +82,17 @@ export function ProjectEditor({
   const envResult = projectEnvFromRows(envRows);
   const env = envLoad === "ready" && "env" in envResult ? envResult.env : undefined;
   const hasEnv = env !== undefined && Object.keys(env).length > 0;
+  useUnsavedForm(
+    (typedTitle ?? "") !== (project?.title ?? "") ||
+      sharedInstructions !== (project?.sharedInstructions ?? "") ||
+      routerInstructions !== (project?.routerInstructions ?? "") ||
+      selected !== (icon ?? "eevee") ||
+      !deepEqualJson(
+        paths.map(({ value }) => value),
+        project?.workspaces ?? [""],
+      ) ||
+      (envLoad === "ready" && !(env && deepEqualJson(env, loadedEnv))),
+  );
   return (
     <>
       <Dialog
@@ -87,7 +105,7 @@ export function ProjectEditor({
           className="project-form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (confirmDelete || form.busy) return;
+            if (form.busy) return;
             void form.run(async () => {
               const title = typedTitle?.trim() || defaultTitle;
               checkFields({
@@ -109,6 +127,7 @@ export function ProjectEditor({
                   ? await api.updateProject(project.id, {
                       ...fields,
                       sharedInstructions: sharedInstructions || null,
+                      routerInstructions: routerInstructions.trim() ? routerInstructions : null,
                       ...(env === undefined || deepEqualJson(env, loadedEnv)
                         ? {}
                         : { env: hasEnv ? env : null }),
@@ -116,6 +135,7 @@ export function ProjectEditor({
                   : await api.createProject({
                       ...fields,
                       sharedInstructions,
+                      ...(routerInstructions.trim() && { routerInstructions }),
                       ...(hasEnv ? { env } : {}),
                     });
                 saved(result.project, selected);
@@ -168,6 +188,7 @@ export function ProjectEditor({
                     id={form.errorId(`workspace-${id}`)}
                     message={form.issues[`workspace-${id}`]}
                   />
+                  {isBroadDirectory(value) && <BroadDirectoryNote />}
                 </div>
               ))}
               <button
@@ -248,46 +269,57 @@ export function ProjectEditor({
                 onChange={(event) => setSharedInstructions(event.target.value)}
               />
             </label>
+            <label>
+              {t("Router instructions")}
+              <textarea
+                name="routerInstructions"
+                rows={4}
+                aria-describedby={routerNoteId}
+                value={routerInstructions}
+                onChange={(event) => setRouterInstructions(event.target.value)}
+              />
+            </label>
+            <p id={routerNoteId} className="-mt-2 text-xs text-muted">
+              {t(
+                "Only the Router follows these. They replace the Router instructions in Settings for this project.",
+              )}
+            </p>
             <ErrorLine message={form.error} />
           </div>
           <footer className="project-form-footer">
             {project && (
-              <>
-                <button
-                  type="button"
-                  className="button text-[var(--ev-danger)]"
-                  disabled={form.busy}
-                  onClick={() => {
-                    if (!confirmDelete) {
-                      setConfirmDelete(true);
-                      return;
-                    }
-                    void form.run(async () => {
-                      await deleteProject(project.id);
-                      deleted(project.id);
-                    });
-                  }}
-                >
-                  {t(confirmDelete ? "Confirm delete" : "Delete project")}
-                </button>
-                {confirmDelete && (
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={form.busy}
-                    onClick={() => setConfirmDelete(false)}
-                  >
-                    {t("Cancel")}
-                  </button>
-                )}
-              </>
+              <button
+                type="button"
+                className="button text-[var(--ev-danger)]"
+                disabled={form.busy}
+                onClick={() => setConfirmDelete(true)}
+              >
+                {t("Delete project")}
+              </button>
             )}
-            <button type="submit" className="primary ml-auto" disabled={form.busy || confirmDelete}>
+            <button type="submit" className="primary ml-auto" disabled={form.busy}>
               {t(project ? "Save project" : "Create project")}
             </button>
           </footer>
         </form>
       </Dialog>
+      {project && confirmDelete && (
+        <ConfirmDialog
+          title={t("Delete “{name}”?", { name: project.title })}
+          message={t(
+            "Its conversation, tickets, reports and usage are deleted from Eevee, and any running work stops. The files in your directories stay as they are. This can’t be undone.",
+          )}
+          confirm={t("Delete project")}
+          onClose={() => setConfirmDelete(false)}
+          onConfirm={() => {
+            setConfirmDelete(false);
+            void form.run(async () => {
+              await deleteProject(project.id);
+              deleted(project.id);
+            });
+          }}
+        />
+      )}
       {browsing && (
         <DirectoryBrowser
           initialPath={browsing.value}
