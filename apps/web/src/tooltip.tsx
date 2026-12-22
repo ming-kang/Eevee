@@ -3,6 +3,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 const DELAY_MS = 450;
 const GAP_PX = 6;
 const EDGE_PX = 8;
+const MOVES_FOCUS = new Set([
+  "Tab",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+]);
 
 const iconControl = (target: EventTarget | null) => {
   const control =
@@ -46,13 +55,19 @@ export function TooltipHost() {
         if (!(next instanceof Node && current?.control.contains(next))) hide();
       }
     };
+    let moving = false;
+    const key = (event: KeyboardEvent) => {
+      moving = event.type === "keydown" && MOVES_FOCUS.has(event.key);
+    };
     const focus = ({ target }: FocusEvent) => {
-      if (target instanceof Element && target.matches(":focus-visible")) show(target);
+      if (moving) show(target);
     };
     const listen = { capture: true, passive: true };
     document.addEventListener("pointerover", over, listen);
     document.addEventListener("pointerout", out, listen);
     document.addEventListener("focusin", focus, listen);
+    document.addEventListener("keydown", key, listen);
+    document.addEventListener("keyup", key, listen);
     const ends = ["focusout", "pointerdown", "keydown", "scroll", "blur"] as const;
     for (const end of ends) window.addEventListener(end, hide, listen);
     return () => {
@@ -60,6 +75,8 @@ export function TooltipHost() {
       document.removeEventListener("pointerover", over, listen);
       document.removeEventListener("pointerout", out, listen);
       document.removeEventListener("focusin", focus, listen);
+      document.removeEventListener("keydown", key, listen);
+      document.removeEventListener("keyup", key, listen);
       for (const end of ends) window.removeEventListener(end, hide, listen);
     };
   }, []);

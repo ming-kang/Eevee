@@ -192,7 +192,10 @@
     .user-message > .message-actions { @apply mt-0 -mr-3 -mb-2; }
     .message-meta { @apply mt-0 mb-0 -ml-3; }
     .message-actions { @apply gap-0; }
-    .message:not(:last-child, :focus, :focus-within) .message-actions:not([data-retry]) { @apply hidden; }
+    .message:not(:last-child, :focus, :focus-within) .message-actions:not([data-retry]) {
+      @apply hidden;
+      & + .message-detail { @apply pl-3; }
+    }
     .message-actions .footer-icon-action { @apply size-10; }
     .message-actions .message-retry { @apply w-auto gap-1.5 px-2.5; }
     .message-actions > .row-time { @apply px-2; }
