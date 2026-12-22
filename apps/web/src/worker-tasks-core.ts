@@ -45,6 +45,22 @@ export function appendTaskOutput(previous: string, chunk: string): string {
   return (previous + chunk).slice(-TASK_TAIL_LIMIT);
 }
 
+export type OutputPart = { readonly text: string; readonly href?: string };
+
+export function splitOutputLinks(output: string): OutputPart[] {
+  const parts: OutputPart[] = [];
+  let end = 0;
+  for (const { 0: found, index } of output.matchAll(/https?:\/\/[^\s"'`<>]+/g)) {
+    const text = found.replace(/[).,;:!?\]}]+$/, "");
+    if (!URL.canParse(text)) continue;
+    if (index > end) parts.push({ text: output.slice(end, index) });
+    parts.push({ text, href: text.replace(/^(https?:\/\/)(?:0\.0\.0\.0|\[::\])/, "$1localhost") });
+    end = index + text.length;
+  }
+  if (end < output.length) parts.push({ text: output.slice(end) });
+  return parts;
+}
+
 export function isOutputFinished({ reason }: Pick<StreamEndEvent, "reason">): boolean {
   return reason !== "closed";
 }

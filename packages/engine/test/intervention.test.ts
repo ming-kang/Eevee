@@ -24,7 +24,12 @@ import {
   TicketId,
   WorkerId,
 } from "@eevee/protocol";
-import { EeveeApiError, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
+import {
+  EeveeApiError,
+  type TaskOwner,
+  type TaskStreamEvent,
+  taskLogPath,
+} from "@eevee/protocol/client";
 import {
   apiError,
   createRouterWork,
@@ -682,7 +687,7 @@ test("HTTP returns 410 log_unavailable when a finished worker task disk log is d
     let quickId: BackgroundTaskId;
     let logPath = "";
     await withTestEngine(
-      async ({ client, engine }) => {
+      async ({ client, engine, url }) => {
         projectId = (await client.createProject({ workspaces: [ws], title: "LogGone" })).project.id;
         quick = await startTicket(engine, projectId, "TaskLog", "run-quick");
         await waitFor(async () => {
@@ -698,6 +703,18 @@ test("HTTP returns 410 log_unavailable when a finished worker task disk log is d
           /finished-log-line/,
         );
         assert.ok(logPath.length > 0);
+        const log = await fetch(`${url}${API_PREFIX}${taskLogPath(projectId, quick, quickId)}`);
+        assert.equal(
+          log.headers.get("content-disposition"),
+          `attachment; filename="${quickId}.log"`,
+        );
+        const whole = await log.text();
+        assert.match(whole, /finished-log-line/);
+        const part = await fetch(`${url}${API_PREFIX}${taskLogPath(projectId, quick, quickId)}`, {
+          headers: { Range: "bytes=0-3" },
+        });
+        assert.equal(part.status, 206);
+        assert.equal(await part.text(), whole.slice(0, 4));
       },
       { dir, dataDir: home, responseFactory: brain },
     );

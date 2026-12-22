@@ -18,6 +18,7 @@ import {
   MarkRequestSchema,
   type McpStateResponse,
   ModelProfilesDocumentSchema,
+  OpenWorkspaceFileRequestSchema,
   PROTOCOL_VERSION,
   ProbeProviderRequestSchema,
   type ProjectId,
@@ -77,10 +78,12 @@ import {
   sendJson,
   validateQueryKeys,
 } from "./http-io.ts";
+import { openWorkspacePath } from "./native-open.ts";
 import { ENGINE_VERSION } from "./runtime.ts";
 import { getProjectGitStatus, getWorkspaceGitDiff } from "./workspace-git.ts";
 import {
   serveCommittedImage,
+  serveTaskLog,
   serveWorkspaceFile,
   workspaceServeCapability,
   writeWorkspaceFile,
@@ -478,6 +481,12 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         await writeWorkspaceFile(workspaces, url.searchParams, body, req.headers["if-match"]),
       );
     }),
+    route("POST", "/projects/:projectId/files/open", async ({ req, res, params }) => {
+      const { workspaces } = projects.get(params.projectId);
+      const input = await readBody(req, OpenWorkspaceFileRequestSchema, "OpenWorkspaceFileRequest");
+      await openWorkspacePath(workspaces, input);
+      sendJson(res, 200, { ok: true });
+    }),
     route(
       "GET",
       "/projects/:projectId/files/serve/:workspace/*filePath",
@@ -703,6 +712,11 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
             200,
             await projects.readTask(params.projectId, taskOwner(params), params.taskId, query),
           );
+        }),
+        taskRoute("GET", "/:taskId/log", async ({ req, res, params }) => {
+          const { projectId, taskId } = params;
+          const { task } = await projects.readTask(projectId, taskOwner(params), taskId);
+          await serveTaskLog(res, task, req.headers.range);
         }),
         taskRoute("POST", "/:taskId/kill", async ({ res, params }) => {
           sendJson(

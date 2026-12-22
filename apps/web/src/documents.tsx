@@ -2,6 +2,7 @@ import {
   type GitFileStatusCode,
   MAX_PREVIEW_BYTES,
   mimeForFilename,
+  opensInDefaultApp,
   type ProjectId,
   type ProjectSummary,
   type WorkspaceFile,
@@ -64,7 +65,7 @@ import {
 } from "./document-tabs.ts";
 import { decodeText, formatBytes, looksBinary, type TextEncoding } from "./document-text.ts";
 import { type AskAbout, DocumentThreads } from "./document-threads.tsx";
-import { type DocumentTool, DocumentToolbar } from "./document-toolbar.tsx";
+import { type DocumentTool, DocumentToolbar, type NativeActions } from "./document-toolbar.tsx";
 import { ProblemError } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { ImageDiff } from "./image-diff.tsx";
@@ -73,6 +74,7 @@ import { LargeTextPreview } from "./large-text-preview.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { DocumentMarkdown } from "./markdown.tsx";
 import { MediaPreview } from "./media-preview.tsx";
+import { openNatively } from "./open-natively.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { DiffSummary } from "./pierre-diff-view.tsx";
 import {
@@ -588,12 +590,19 @@ const FilePreview = memo(function FilePreview({
       pressed: wrap,
       run: () => wrapLines.set(!wrap),
     });
+  const native: NativeActions = {
+    ...(opensInDefaultApp(file.name) && {
+      open: () => void openNatively(projectId, file, "open"),
+    }),
+    reveal: () => void openNatively(projectId, file, "reveal"),
+  };
   const notice = (shown: DocumentProblem) => (
     <DocumentNotice
       problem={shown}
       actions={{
         name: file.name,
         downloadUrl: url,
+        native,
         limit,
         browse,
         close: () => close(id, file.name),
@@ -625,6 +634,7 @@ const FilePreview = memo(function FilePreview({
         location={[directoryName(directory), ...parent].join("/")}
         fullPath={fullPath}
         downloadUrl={url}
+        native={gitStatus === "D" || problem === "missing" ? undefined : native}
         tools={tools}
         back={back}
         status={

@@ -235,6 +235,13 @@ export const WriteWorkspaceFileResponseSchema = obj({
 });
 export type WriteWorkspaceFileResponse = Static<typeof WriteWorkspaceFileResponseSchema>;
 
+export const OpenWorkspaceFileRequestSchema = obj({
+  workspace: int({ minimum: 0 }),
+  relPath: str({ minLength: 1 }),
+  action: oneOf(["open", "reveal"]),
+});
+export type OpenWorkspaceFileRequest = Static<typeof OpenWorkspaceFileRequestSchema>;
+
 export const ListProjectFilesResponseSchema = obj({
   files: arr(WorkspaceFileSchema),
 });

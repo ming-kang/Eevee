@@ -134,6 +134,19 @@ const extensionTypes: Readonly<Record<string, string>> = {
   wasm: "application/wasm",
 };
 
+const defaultAppTypes = new Set(
+  (
+    "txt md log csv tsv json yaml yml toml " +
+    "pdf doc docx xls xlsx ppt pptx odt ods odp epub " +
+    "avif bmp gif ico jpeg jpg png tif tiff webp " +
+    "aac flac m4a mp3 oga ogg opus wav m4v mov mp4 ogv webm"
+  ).split(" "),
+);
+
+export function opensInDefaultApp(name: string): boolean {
+  return defaultAppTypes.has(/[^.]\.([^.]+)$/.exec(name.toLowerCase())?.[1] ?? "");
+}
+
 export function knownFileType(name: string): string | undefined {
   const lower = name.toLowerCase();
   const dot = lower.lastIndexOf(".");

@@ -1,4 +1,6 @@
 import {
+  type OkResponse,
+  OkResponseSchema,
   type ProjectId,
   parseWithSchema,
   type StreamEndEvent,
@@ -17,6 +19,7 @@ import {
   ListProjectFilesResponseSchema,
   type ListProjectsResponse,
   ListProjectsResponseSchema,
+  type OpenWorkspaceFileRequest,
   type ProjectActivitySummary,
   type ProjectChange,
   ProjectChangeSchema,
@@ -310,6 +313,23 @@ export function createProjectsClient(transport: HttpTransport) {
         WriteWorkspaceFileResponseSchema,
         content,
         opts?.signal,
+      );
+    },
+
+    openWorkspaceFile(
+      projectId: ProjectId,
+      file: Pick<WorkspaceFile, "workspace" | "path">,
+      action: OpenWorkspaceFileRequest["action"],
+    ): Promise<OkResponse> {
+      const request: OpenWorkspaceFileRequest = {
+        workspace: file.workspace,
+        relPath: file.path,
+        action,
+      };
+      return transport.post(
+        `/projects/${encodeURIComponent(projectId)}/files/open`,
+        OkResponseSchema,
+        request,
       );
     },
 

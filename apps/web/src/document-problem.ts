@@ -15,7 +15,7 @@ export type DocumentProblem =
   | "diff"
   | "code";
 
-export type DocumentProblemAction = "browse" | "close" | "download" | "retry";
+export type DocumentProblemAction = "browse" | "close" | "download" | "native" | "retry";
 
 export const problemCopy = {
   missing: {
@@ -25,13 +25,13 @@ export const problemCopy = {
   },
   "too-large": {
     title: "This file is too large to preview",
-    detail: "Previews stop at {limit} MB. Download it to see everything.",
-    actions: ["download"],
+    detail: "Previews stop at {limit} MB. Open it in another app to see everything.",
+    actions: ["native", "download"],
   },
   encoding: {
     title: "This file isn’t readable text",
-    detail: "It looks like binary data. Download it and open it in another app.",
-    actions: ["download"],
+    detail: "It looks like binary data. Open it in another app.",
+    actions: ["native", "download"],
   },
   unreadable: {
     title: "Couldn’t read this file",
@@ -40,28 +40,28 @@ export const problemCopy = {
   },
   unsupported: {
     title: "No preview for this file type",
-    detail: "Download it and open it in another app.",
-    actions: ["download"],
+    detail: "Open it in another app to see it.",
+    actions: ["native", "download"],
   },
   image: {
     title: "Couldn’t show this image",
     detail: "The file may be damaged or in an unsupported format.",
-    actions: ["retry", "download"],
+    actions: ["retry", "native", "download"],
   },
   media: {
     title: "This browser can’t play this file",
-    detail: "The format may not be supported. Download it and open it in another app.",
-    actions: ["retry", "download"],
+    detail: "The format may not be supported. Open it in another app.",
+    actions: ["native", "retry", "download"],
   },
   pdf: {
     title: "This browser doesn’t show PDFs",
-    detail: "Its built-in PDF viewer is off or missing. Download the file to open it.",
-    actions: ["download"],
+    detail: "Its built-in PDF viewer is off or missing. Open the file in another app.",
+    actions: ["native", "download"],
   },
   workbook: {
     title: "Couldn’t open this workbook",
     detail: "The file may be damaged or password-protected.",
-    actions: ["retry", "download"],
+    actions: ["retry", "native", "download"],
   },
   diff: {
     title: "Couldn’t show this diff",
@@ -70,8 +70,8 @@ export const problemCopy = {
   },
   code: {
     title: "Couldn’t show this file",
-    detail: "Try again, or download it and open it in another app.",
-    actions: ["retry", "download"],
+    detail: "Try again, or open it in another app.",
+    actions: ["retry", "native", "download"],
   },
 } as const satisfies Record<
   DocumentProblem,

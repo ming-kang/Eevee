@@ -58,6 +58,7 @@ import {
   lastOutputLine,
   orderTasks,
   replaceTaskList,
+  splitOutputLinks,
   TASK_TAIL_LIMIT,
   taskElapsed,
   updateTaskList,
@@ -1038,4 +1039,18 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
     },
   );
   assert.deepEqual(missing, { kind: "unavailable" });
+});
+
+test("addresses in task output become links without the punctuation around them", () => {
+  assert.deepEqual(splitOutputLinks("Local: http://localhost:5173/ (or http://0.0.0.0:80/a)."), [
+    { text: "Local: " },
+    { text: "http://localhost:5173/", href: "http://localhost:5173/" },
+    { text: " (or " },
+    { text: "http://0.0.0.0:80/a", href: "http://localhost:80/a" },
+    { text: ")." },
+  ]);
+  assert.deepEqual(splitOutputLinks("nothing here, http:// either"), [
+    { text: "nothing here, http:// either" },
+  ]);
+  assert.deepEqual(splitOutputLinks(""), []);
 });

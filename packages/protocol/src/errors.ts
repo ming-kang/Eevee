@@ -29,6 +29,7 @@ const API_ERRORS = {
   file_conflict: [409, "path"],
   not_a_file: [400, "path"],
   path_outside_workspace: [400, "path"],
+  native_open_failed: [502],
 
   message_empty: [400],
   too_many_attachments: [400, "limit"],

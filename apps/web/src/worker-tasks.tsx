@@ -3,12 +3,14 @@ import type { TaskOwner, TaskStreamEvent } from "@eevee/protocol/client";
 import { ArrowUpRight, ChevronRight, Copy, Square, Terminal } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, useAction, useStream } from "./api.ts";
+import { formatBytes } from "./document-text.ts";
 import type { Problem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TaskList } from "./task-list.ts";
+import { LinkedOutput, TaskLog } from "./task-log.tsx";
 import { showError, showToast } from "./toast.tsx";
 import { cleanOutput } from "./transcript.ts";
-import { ErrorLine } from "./ui.tsx";
+import { ErrorLine, useCopyFeedback } from "./ui.tsx";
 import {
   appendTaskOutput,
   isActiveTask,
@@ -26,19 +28,23 @@ function TaskTail({
   id,
   projectId,
   owner,
-  taskId,
+  task,
   onStatus,
   enabled,
 }: {
   id: string;
   projectId: ProjectId;
   owner: TaskOwner;
-  taskId: BackgroundTaskId;
+  task: BackgroundTaskRecord;
   onStatus: (task: BackgroundTaskRecord) => void;
   enabled: boolean;
 }) {
   const { t } = useI18n();
+  const taskId = task.id;
   const [output, setOutput] = useState("");
+  const [cut, setCut] = useState(false);
+  const [full, setFull] = useState(false);
+  const { copy } = useCopyFeedback("Output copied");
   const [ready, setReady] = useState(false);
   const [endError, setEndError] = useState<Problem>();
   const viewport = useRef<HTMLPreElement>(null);
@@ -58,12 +64,14 @@ function TaskTail({
         case "snapshot":
           onStatus(event.task);
           setOutput(event.output.text);
+          setCut(event.output.fromByte > 0);
           setReady(true);
           break;
         case "status":
           onStatus(event.task);
           break;
         case "chunk":
+          setCut((already) => already || event.endByte > TASK_TAIL_LIMIT);
           setOutput((previous) => appendTaskOutput(previous, event.text));
           break;
         case "end":
@@ -84,6 +92,7 @@ function TaskTail({
     const element = viewport.current;
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   }, [output]);
+  const text = cleanOutput(output);
   return (
     <section id={id} aria-label={t("Task output")}>
       <ErrorLine message={endError || error} />
@@ -95,8 +104,26 @@ function TaskTail({
           pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 12;
         }}
       >
-        {cleanOutput(output) || t(ready ? "No task output yet." : "Loading…")}
+        {text ? <LinkedOutput text={text} /> : t(ready ? "No task output yet." : "Loading…")}
       </pre>
+      {text && (
+        <div className="worker-task-output-tools">
+          {cut && (
+            <span>{t("Showing the last {size}", { size: formatBytes(TASK_TAIL_LIMIT) })}</span>
+          )}
+          <button type="button" className="tab" onClick={() => void copy(text)}>
+            {t("Copy output")}
+          </button>
+          {task.logPath && (
+            <button type="button" className="tab" onClick={() => setFull(true)}>
+              {t("Full output")}
+            </button>
+          )}
+        </div>
+      )}
+      {full && (
+        <TaskLog projectId={projectId} owner={owner} task={task} close={() => setFull(false)} />
+      )}
     </section>
   );
 }
@@ -306,7 +333,7 @@ export function RunTasks({
                 id={tailId}
                 projectId={projectId}
                 owner={owner}
-                taskId={task.id}
+                task={task}
                 onStatus={update}
                 enabled={enabled}
               />

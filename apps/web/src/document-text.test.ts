@@ -68,7 +68,7 @@ test("file sizes read in the largest fitting unit", () => {
     "0 B",
     "900 B",
     "1.5 KB",
-    "3.0 MB",
+    "3 MB",
     "250 MB",
   ]);
 });

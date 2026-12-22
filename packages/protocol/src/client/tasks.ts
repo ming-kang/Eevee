@@ -49,6 +49,14 @@ export type TaskStreamEvent =
 
 export type { TaskOwner };
 
+export function taskLogPath(
+  projectId: ProjectId,
+  owner: TaskOwner,
+  taskId: BackgroundTaskId,
+): string {
+  return `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/log`;
+}
+
 function taskOwnerPath(projectId: ProjectId, owner: TaskOwner): string {
   const project = `/projects/${encodeURIComponent(projectId)}`;
   return owner.kind === "router"

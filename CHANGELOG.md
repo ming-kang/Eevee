@@ -118,6 +118,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Review changes one after another: step to the previous or next changed file from the diff, see how many lines each file in a report changed, and compare the old and new version of an image. Opening a changed file from a report or the changed files list goes straight to its diff.
 - When a file changes on disk while you edit it, compare both versions before you overwrite one. The button that asks the Router about selected lines sits next to them, and a side-by-side diff becomes a single column where it would not fit.
 - Quick open goes to a line with `main.ts:42`, opens files in ignored directories by their full path and can retry after an error. The file list names the directories it leaves out. API clients find them under `hidden` in the file tree, and line counts under `additions` and `deletions` in the Git status.
+- Open a document, picture or recording in its default app, or show any file in its folder, from the document menu or when Eevee can’t preview it. Scripts, programs and web pages can only be shown in their folder. API clients use `POST /projects/:projectId/files/open`.
+- Background task output is taller, says when it only shows the end, and has links you can click. Copy it, or open the full output, which follows a running task and can be downloaded. API clients read the raw log at `/tasks/:taskId/log`.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 
 ### Removed

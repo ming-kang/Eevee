@@ -268,7 +268,20 @@
   .worker-tasks-list > li[data-failed="true"] .worker-task-toggle code { color: var(--ev-danger); }
   .worker-task-copy { @apply size-6; }
   .worker-task-last { @apply truncate pb-1 pl-6 font-mono text-xs text-muted; }
-  .worker-task-tail { @apply mx-1 my-1 min-h-16 max-h-32 overflow-auto rounded border border-line bg-surface p-2 text-xs; }
+  :where(.worker-tasks-list):has(.worker-task-tail) { @apply max-h-[min(28rem,50dvh)]; }
+  .worker-task-output-tools { @apply mx-1 mb-1 flex flex-wrap items-center justify-end gap-1 text-xs text-muted; }
+  .worker-task-output-tools > span { @apply mr-auto; }
+  .worker-task-tail a, .task-log pre a { @apply underline underline-offset-2; }
+  .task-log.modal { @apply h-[min(52rem,88dvh)] w-[min(72rem,calc(100vw-2rem))]; }
+  .task-log.modal[open] { @apply flex flex-col overflow-hidden; }
+  .task-log > .bar { @apply shrink-0; }
+  .task-log > .dialog-body { @apply flex min-h-0 flex-1 flex-col p-0; }
+  .task-log .large-text-bar, .task-log .large-text-body { @apply px-5; }
+  .task-log .large-text-body { @apply pb-5; }
+  .task-log-head { @apply flex shrink-0 items-center justify-between gap-3 px-5 pb-3 text-xs; }
+  .task-log-head > .button { @apply flex shrink-0 items-center gap-1.5; }
+  .task-log-head svg { @apply size-3.5; }
+  .worker-task-tail { @apply mx-1 my-1 min-h-16 max-h-56 overflow-auto rounded border border-line bg-surface p-2 text-xs; }
   .worker-execution .transcript-inner { @apply gap-4 px-4 py-4; }
   .ev-dot { @apply inline-block size-1.5 shrink-0 rounded-full bg-current; }
   .activity .ev-dot { @apply size-2 text-accent; }

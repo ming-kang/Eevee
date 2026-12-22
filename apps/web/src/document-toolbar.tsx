@@ -1,4 +1,13 @@
-import { ArrowLeft, Check, Download, Ellipsis, type LucideIcon, Route } from "lucide-react";
+import {
+  AppWindow,
+  ArrowLeft,
+  Check,
+  Download,
+  Ellipsis,
+  FolderOpen,
+  type LucideIcon,
+  Route,
+} from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useLayoutEffect } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -15,11 +24,14 @@ export type DocumentTool = {
   readonly run: () => void;
 };
 
+export type NativeActions = { readonly open?: () => void; readonly reveal: () => void };
+
 export function DocumentToolbar({
   name,
   location,
   fullPath,
   downloadUrl,
+  native,
   status,
   tools,
   back,
@@ -29,6 +41,7 @@ export function DocumentToolbar({
   location: string;
   fullPath: string;
   downloadUrl: string;
+  native?: NativeActions;
   status?: ReactNode;
   tools: readonly DocumentTool[];
   back?: () => void;
@@ -75,7 +88,13 @@ export function DocumentToolbar({
           </button>
         ))}
       </div>
-      <DocumentMenu name={name} fullPath={fullPath} downloadUrl={downloadUrl} tools={tools} />
+      <DocumentMenu
+        name={name}
+        fullPath={fullPath}
+        downloadUrl={downloadUrl}
+        native={native}
+        tools={tools}
+      />
     </header>
   );
 }
@@ -84,11 +103,13 @@ function DocumentMenu({
   name,
   fullPath,
   downloadUrl,
+  native,
   tools,
 }: {
   name: string;
   fullPath: string;
   downloadUrl: string;
+  native: NativeActions | undefined;
   tools: readonly DocumentTool[];
 }) {
   const { t } = useI18n();
@@ -152,6 +173,34 @@ function DocumentMenu({
             <Route />
             {t("Copy path")}
           </button>
+          {native?.open && (
+            <button
+              type="button"
+              className="picker-row"
+              role="menuitem"
+              onClick={() => {
+                close(true);
+                native.open?.();
+              }}
+            >
+              <AppWindow />
+              {t("Open in default app")}
+            </button>
+          )}
+          {native && (
+            <button
+              type="button"
+              className="picker-row"
+              role="menuitem"
+              onClick={() => {
+                close(true);
+                native.reveal();
+              }}
+            >
+              <FolderOpen />
+              {t("Show in folder")}
+            </button>
+          )}
           <a
             className="picker-row"
             role="menuitem"

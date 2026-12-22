@@ -1,10 +1,15 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, rename, rm, stat as statFile } from "node:fs/promises";
-import type { ServerResponse } from "node:http";
+import { constants, type Stats } from "node:fs";
+import { type FileHandle, lstat, open, rename, rm, stat as statFile } from "node:fs/promises";
+import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { mimeForFilename, type ProjectId, type WriteWorkspaceFileResponse } from "@eevee/protocol";
+import {
+  type BackgroundTaskRecord,
+  mimeForFilename,
+  type ProjectId,
+  type WriteWorkspaceFileResponse,
+} from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import { fileNotFound, outsideWorkspace, resolveInsideWorkspace } from "./workspace-files.ts";
 import { readCommittedFile } from "./workspace-git.ts";
@@ -94,6 +99,39 @@ export function workspaceServeCapability(projectId: ProjectId, workspace: string
   );
 }
 
+async function sendFileRange(
+  res: ServerResponse,
+  { file, stat }: { readonly file: FileHandle; readonly stat: Stats },
+  requested: string | undefined,
+  headers: OutgoingHttpHeaders,
+): Promise<void> {
+  const range = parseByteRange(requested, stat.size);
+  if (range === "unsatisfiable") {
+    res.writeHead(416, {
+      "Content-Range": `bytes */${stat.size}`,
+      "Cache-Control": "no-store",
+      "X-File-Mtime": String(stat.mtimeMs),
+    });
+    res.end();
+    return;
+  }
+  const end = range ? range.end : stat.size - 1;
+  res.writeHead(range ? 206 : 200, {
+    "Content-Length": range ? range.end - range.start + 1 : stat.size,
+    "Accept-Ranges": "bytes",
+    ...(range && { "Content-Range": `bytes ${range.start}-${range.end}/${stat.size}` }),
+    "Cache-Control": "no-store",
+    "X-File-Mtime": String(stat.mtimeMs),
+    "X-Content-Type-Options": "nosniff",
+    ...headers,
+  });
+  if (end < 0) {
+    res.end();
+    return;
+  }
+  await pipeline(file.createReadStream({ autoClose: false, start: range?.start ?? 0, end }), res);
+}
+
 export async function serveWorkspaceFile(
   res: ServerResponse,
   workspaces: readonly string[],
@@ -125,26 +163,10 @@ export async function serveWorkspaceFile(
     }
     const preview =
       PREVIEW_TYPES.has(mime) || (asset !== undefined && mime !== "application/octet-stream");
-    const range = parseByteRange(requested, stat.size);
-    if (range === "unsatisfiable") {
-      res.writeHead(416, {
-        "Content-Range": `bytes */${stat.size}`,
-        "Cache-Control": "no-store",
-        "X-File-Mtime": String(stat.mtimeMs),
-      });
-      res.end();
-      return;
-    }
     const sources = asset ? ` ${asset.scope}` : "";
-    res.writeHead(range ? 206 : 200, {
+    await sendFileRange(res, { file, stat }, requested, {
       "Content-Type": preview ? mime : "application/octet-stream",
-      "Content-Length": range ? range.end - range.start + 1 : stat.size,
-      "Accept-Ranges": "bytes",
-      ...(range && { "Content-Range": `bytes ${range.start}-${range.end}/${stat.size}` }),
       "Content-Disposition": preview ? "inline" : "attachment",
-      "Cache-Control": "no-store",
-      "X-File-Mtime": String(stat.mtimeMs),
-      "X-Content-Type-Options": "nosniff",
       ...(asset?.authorized ? { "Access-Control-Allow-Origin": "null" } : {}),
       ...(mime === "image/svg+xml" || (asset !== undefined && mime !== "text/html")
         ? { "Content-Security-Policy": "sandbox; default-src 'none'" }
@@ -168,7 +190,23 @@ export async function serveWorkspaceFile(
           }
         : {}),
     });
-    await pipeline(file.createReadStream({ autoClose: false, ...range }), res);
+  } finally {
+    await file.close();
+  }
+}
+
+export async function serveTaskLog(
+  res: ServerResponse,
+  { id, logPath }: Pick<BackgroundTaskRecord, "id" | "logPath">,
+  range: string | undefined,
+): Promise<void> {
+  const file = logPath === undefined ? undefined : await open(logPath).catch(() => undefined);
+  if (!file) throw new EngineError("log_unavailable", `No log is kept for task ${id}`);
+  try {
+    await sendFileRange(res, { file, stat: await file.stat() }, range, {
+      "Content-Type": "text/plain",
+      "Content-Disposition": `attachment; filename="${id}.log"`,
+    });
   } finally {
     await file.close();
   }

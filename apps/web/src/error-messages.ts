@@ -49,6 +49,8 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   file_conflict: "{path} changed on disk. Reload it before saving.",
   not_a_file: "{path} is not a file.",
   path_outside_workspace: "{path} is outside this project’s directories, so Eevee won’t open it.",
+  native_open_failed:
+    "The system couldn’t open it. Check that an app is set for this type of file.",
   message_empty: "Write something or attach a file first.",
   too_many_attachments: "Attach up to {limit} files.",
   attachment_invalid: "“{name}” couldn’t be read. Attach it again.",
