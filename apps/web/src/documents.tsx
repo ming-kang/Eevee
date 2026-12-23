@@ -46,6 +46,7 @@ import { type FindLine, sourceLines } from "./document-find-core.ts";
 import { documentDrafts, type LeaveDocument } from "./document-leave.tsx";
 import { DocumentNotice } from "./document-notice.tsx";
 import { DocumentOutline } from "./document-outline.tsx";
+import { type PreviewRevision, previewMode, syncPreviewRevision } from "./document-preview.ts";
 import {
   type DocumentProblem,
   previewLimit,
@@ -58,13 +59,7 @@ import {
   resolveFileFocus,
   selectedSource,
 } from "./document-quote.ts";
-import {
-  type DocumentTab,
-  documentTabId,
-  type PreviewRevision,
-  previewMode,
-  syncPreviewRevision,
-} from "./document-tabs.ts";
+import { type DocumentTab, documentTabId } from "./document-tabs.ts";
 import { decodeText, formatBytes, looksBinary, type TextEncoding } from "./document-text.ts";
 import { DocumentThreads } from "./document-threads.tsx";
 import { type DocumentTool, DocumentToolbar, type NativeActions } from "./document-toolbar.tsx";

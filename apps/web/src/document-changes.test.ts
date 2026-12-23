@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { WorkspaceGitEntry } from "@eevee/protocol";
 import { parseQuickOpen } from "./command-palette.ts";
 import { expandedPatchLines, findInLines, patchLines, sourceLines } from "./document-find-core.ts";
-import { previewMode } from "./document-tabs.ts";
+import { previewMode } from "./document-preview.ts";
 import { findChange, listChanges } from "./workspace-changes.ts";
 
 const PATCH = "@@ -1,3 +1,3 @@\n one\n-two old\n+two new\n three\n";

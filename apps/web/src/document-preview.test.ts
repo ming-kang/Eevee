@@ -9,6 +9,7 @@ import {
   requestLeave,
   settleLeave,
 } from "./document-drafts.ts";
+import { previewMode, syncPreviewRevision } from "./document-preview.ts";
 import { previewLimit, responseProblem } from "./document-problem.ts";
 import {
   diffQuotePath,
@@ -20,7 +21,6 @@ import {
   resolveDiffFileFocus,
   resolveFileFocus,
 } from "./document-quote.ts";
-import { previewMode, syncPreviewRevision } from "./document-tabs.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { pierreCacheKey, readPatchSections, revealPierreRange } from "./pierre-preview.ts";
 import {
