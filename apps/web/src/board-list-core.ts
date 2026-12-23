@@ -10,7 +10,7 @@ import {
   type TicketId,
   type TicketWorkerProgress,
 } from "@eevee/protocol";
-import { ACTIVE_TICKET_STATUSES, type BoardSelection } from "./board.ts";
+import { ACTIVE_TICKET_STATUSES } from "./board.ts";
 import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.ts";
 
 const RECENT_CLOSED_LIMIT = 5;
@@ -19,9 +19,7 @@ const QUESTION_SUBJECT_CHARACTERS = 160;
 export type BoardListAction =
   | { readonly kind: "question"; readonly id: QuestionId }
   | { readonly kind: "services" }
-  | { readonly kind: "delivery"; readonly revision: number; readonly item?: number }
-  | { readonly kind: "link"; readonly href: string }
-  | { readonly kind: "aside"; readonly aside: boolean };
+  | { readonly kind: "link"; readonly href: string };
 
 export type BoardListMessage =
   | { readonly kind: "question"; readonly text: string }
@@ -184,19 +182,14 @@ export function boardListContent(
   if (acceptance) {
     const conclusion = plainText(acceptance.conclusion ?? "");
     const artifacts = acceptance.artifacts ?? [];
-    const hasOutcome = Boolean(conclusion || artifacts.length);
-    const actions: BoardListAction[] = hasOutcome
-      ? [{ kind: "delivery", revision: acceptance.revision }]
-      : [];
     const href = outcomeHttpUrl(acceptance.conclusion) ?? artifacts.find((item) => item.href)?.href;
-    if (href) actions.push({ kind: "link", href });
     const artifactSummary = artifacts.map((item) => item.title).join(" · ");
     return {
       message: {
         kind: "acceptance",
         text: conclusion || artifactSummary || undefined,
       },
-      actions,
+      actions: href ? [{ kind: "link", href }] : [],
     };
   }
 
@@ -222,30 +215,13 @@ export function boardListContent(
     const { failure, reason, title } = ticket.stuck ?? {};
     return {
       message: { kind: "stuck", ...(failure ? { failure } : { text: reason ?? title }) },
-      actions: [...actions, { kind: "aside", aside: !ticket.aside }],
+      actions,
     };
   }
   return {
     message: { kind: "preview", text: plainText(ticket.preview ?? "") || undefined },
     actions,
   };
-}
-
-export function boardListActionSelection(
-  ticketId: TicketId,
-  action: BoardListAction,
-): BoardSelection | undefined {
-  if (action.kind === "services") return { id: ticketId, services: true };
-  if (action.kind === "delivery") {
-    return {
-      id: ticketId,
-      delivery: {
-        revision: action.revision,
-        ...(action.item && { item: action.item }),
-      },
-    };
-  }
-  return undefined;
 }
 
 export function ticketTodoProgress(ticket: Pick<Ticket, "todos">) {

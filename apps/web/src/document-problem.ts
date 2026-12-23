@@ -16,60 +16,58 @@ export type DocumentProblem =
   | "diff"
   | "code";
 
-export type DocumentProblemAction = "browse" | "close" | "download" | "native" | "retry";
-
 export const problemCopy = {
   missing: {
     title: "This file is no longer here",
-    actions: ["browse", "close"],
+    action: "close",
   },
   "too-large": {
     title: "Over {limit} MB, too large to preview",
-    actions: ["native", "download"],
+    action: "native",
   },
   encoding: {
     title: "This file isn’t readable text",
-    actions: ["native", "download"],
+    action: "native",
   },
   unreadable: {
     title: "Couldn’t read this file",
-    actions: ["retry"],
+    action: "retry",
   },
   unsupported: {
     title: "No preview for this file type",
-    actions: ["native", "download"],
+    action: "native",
   },
   image: {
     title: "Couldn’t show this image",
-    actions: ["retry", "native", "download"],
+    action: "retry",
   },
   media: {
     title: "This browser can’t play this file",
-    actions: ["native", "retry", "download"],
+    action: "native",
   },
   pdf: {
     title: "This PDF may be damaged or password-protected",
-    actions: ["native", "download"],
+    action: "native",
   },
   workbook: {
     title: "This workbook may be damaged or password-protected",
-    actions: ["retry", "native", "download"],
+    action: "native",
   },
   word: {
     title: "This document may be damaged or password-protected",
-    actions: ["retry", "native", "download"],
+    action: "native",
   },
   diff: {
     title: "Couldn’t show this diff",
-    actions: ["retry"],
+    action: "retry",
   },
   code: {
     title: "Couldn’t show this file",
-    actions: ["retry", "native", "download"],
+    action: "retry",
   },
 } as const satisfies Record<
   DocumentProblem,
-  { title: LocaleKey; actions: readonly DocumentProblemAction[] }
+  { title: LocaleKey; action: "close" | "native" | "retry" }
 >;
 
 type PreviewKind = ReturnType<typeof previewKind>;

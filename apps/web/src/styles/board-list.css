@@ -47,7 +47,6 @@
     @apply inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-accent transition-colors;
     background: var(--ev-accent-soft);
   }
-  .board-list-action[data-quiet] { @apply bg-transparent text-muted; @variant hover { @apply bg-fill text-ink; } }
   .board-list-action > svg { @apply size-3.5; }
   .board-list-action:hover, .board-list-action[data-primary] {
     @apply bg-accent;

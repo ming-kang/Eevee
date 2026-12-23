@@ -673,6 +673,17 @@ export function BoardDetail(props: BoardDetailProps) {
                 <Icon />
               </button>
             ))}
+          {ticket && tabbed && (
+            <button
+              type="button"
+              className="icon"
+              title={t("Ask Router")}
+              aria-label={t("Ask Router")}
+              onClick={() => quote(ticket.title, ticketAnchor(ticket))}
+            >
+              <MessageSquareText />
+            </button>
+          )}
           {ticket && (
             <CopyButton
               label="Copy link"
@@ -726,16 +737,6 @@ export function BoardDetail(props: BoardDetailProps) {
                     </button>
                   )}
                   <TicketUsageBadge usage={usage} detailed />
-                  {ticket && (
-                    <button
-                      type="button"
-                      className="ticket-link"
-                      onClick={() => quote(ticket.title, ticketAnchor(ticket))}
-                    >
-                      <MessageSquareText />
-                      {t("Ask Router")}
-                    </button>
-                  )}
                 </div>
               )}
             </div>

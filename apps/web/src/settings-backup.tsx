@@ -26,7 +26,6 @@ export function ConfigBackup() {
   const [pending, setPending] = useState<{ fileName: string; bundle: ConfigBundle }>();
   const fileInput = useRef<HTMLInputElement>(null);
   const action = useAction();
-  const exportConfig = () => void action.run(() => downloadConfig(includeSecrets));
   return (
     <>
       <div className="settings-inline-row">
@@ -44,7 +43,12 @@ export function ConfigBackup() {
               onChange={(event) => setIncludeSecrets(event.target.checked)}
             />
           </label>
-          <button className="button" type="button" disabled={action.busy} onClick={exportConfig}>
+          <button
+            className="button"
+            type="button"
+            disabled={action.busy}
+            onClick={() => void action.run(() => downloadConfig(includeSecrets))}
+          >
             <Download /> {t("Export")}
           </button>
           <button
@@ -85,7 +89,6 @@ export function ConfigBackup() {
         <ImportPreview
           {...pending}
           busy={action.busy}
-          backUp={exportConfig}
           cancel={() => {
             setPending(undefined);
             action.clear();
@@ -111,14 +114,12 @@ function ImportPreview({
   fileName,
   bundle,
   busy,
-  backUp,
   cancel,
   confirm,
 }: {
   fileName: string;
   bundle: ConfigBundle;
   busy: boolean;
-  backUp: () => void;
   cancel: () => void;
   confirm: () => void;
 }) {
@@ -146,10 +147,7 @@ function ImportPreview({
       )}
       <div className="flex flex-wrap gap-2">
         <button type="button" className="primary" disabled={busy} onClick={confirm}>
-          {t("Confirm import")}
-        </button>
-        <button type="button" className="button" disabled={busy} onClick={backUp}>
-          <Download /> {t("Export current config first")}
+          {t("Import")}
         </button>
         <button type="button" className="button" disabled={busy} onClick={cancel}>
           {t("Cancel")}

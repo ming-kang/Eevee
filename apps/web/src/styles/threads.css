@@ -29,7 +29,6 @@
   .document-ask > button { @variant hover { background: var(--ev-hover); } }
   .document-ask svg { @apply size-3.5 shrink-0; }
   .document-body:has(.sheet-strip) .document-ask { @apply bottom-14; }
-  .document-body:has(.word-note) .document-ask { @apply bottom-9; }
 
   .thread-card {
     @apply absolute right-3 z-[6] flex max-h-[70%] w-[min(22rem,calc(100%-1.5rem))] flex-col rounded-2xl text-sm;

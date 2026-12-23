@@ -289,7 +289,7 @@ export function ProjectEditor({
               </button>
             )}
             <button type="submit" className="primary ml-auto" disabled={form.busy}>
-              {t(project ? "Save project" : "Create project")}
+              {t(project ? "Save" : "Create project")}
             </button>
           </footer>
         </form>

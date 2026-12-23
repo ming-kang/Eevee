@@ -47,7 +47,7 @@
   }
   .settings-attention p { @apply min-w-40 flex-1; }
   .settings-attention svg { @apply size-4 shrink-0; }
-  .config-import { @apply grid gap-3 rounded-lg border border-line bg-surface p-3 text-sm; }
+  .config-import { @apply mb-3 grid gap-3 rounded-lg border border-line bg-surface p-3 text-sm; }
   .config-import dl { @apply grid gap-1; }
   .config-import dl > div { @apply grid grid-cols-[7rem_minmax(0,1fr)] gap-3; }
   .config-import dt { @apply text-muted; }

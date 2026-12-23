@@ -1392,7 +1392,6 @@ export function Workbench({
                   inert={covered}
                   leave={leaveDocument}
                   close={requestClose}
-                  browse={browseFiles}
                   back={back}
                   quote={quote}
                   addDraft={addDraft}

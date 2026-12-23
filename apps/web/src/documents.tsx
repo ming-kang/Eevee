@@ -242,7 +242,6 @@ const FilePreview = memo(function FilePreview({
   onGitRefresh,
   leave,
   close,
-  browse,
   quote,
   focus,
   visit,
@@ -262,7 +261,6 @@ const FilePreview = memo(function FilePreview({
   onGitRefresh?: () => void;
   leave: LeaveDocument;
   close: (id: string, name: string) => void;
-  browse: () => void;
   quote?: Quote;
   focus?: FileFocus;
   back?: () => void;
@@ -626,11 +624,8 @@ const FilePreview = memo(function FilePreview({
     <DocumentNotice
       problem={shown}
       actions={{
-        name: file.name,
-        downloadUrl: url,
         native,
         limit,
-        browse,
         close: () => close(id, file.name),
         retry: refresh,
       }}
@@ -1019,7 +1014,6 @@ export const Documents = memo(function Documents({
   openChange,
   leave,
   close,
-  browse,
   back,
   quote,
   addDraft,
@@ -1038,7 +1032,6 @@ export const Documents = memo(function Documents({
   openChange: OpenChange;
   leave: LeaveDocument;
   close: (id: string, name: string) => void;
-  browse: () => void;
   back: () => void;
   quote?: Quote;
   addDraft: (item: Annotation) => boolean;
@@ -1083,7 +1076,6 @@ export const Documents = memo(function Documents({
                 git={git}
                 leave={leave}
                 close={close}
-                browse={browse}
                 back={back}
                 quote={quote}
                 addDraft={addDraft}
@@ -1115,7 +1107,6 @@ function DocumentPane({
   git: WorkspaceGit;
   leave: LeaveDocument;
   close: (id: string, name: string) => void;
-  browse: () => void;
   back: () => void;
   quote?: Quote;
   addDraft: (item: Annotation) => boolean;

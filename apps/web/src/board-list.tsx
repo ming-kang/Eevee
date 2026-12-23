@@ -31,7 +31,6 @@ import { type BoardSelection, idlePhase } from "./board.ts";
 import {
   type BoardListAction,
   type BoardListMessage,
-  boardListActionSelection,
   boardListContent,
   boardTicketGroups,
   questionSubject,
@@ -200,23 +199,13 @@ export function BoardList({
 
   function actionLabel(item: BoardListAction): string {
     if (item.kind === "services") return t("Manage services");
-    if (item.kind === "delivery") return t("View delivery");
     if (item.kind === "link") return t("Open link");
-    if (item.kind === "aside") return t(item.aside ? "Set aside" : "Put back");
     return t("Answer");
   }
 
   function runAction(ticketId: TicketId, item: BoardListAction) {
-    if (item.kind === "question") {
-      openQuestion(item.id);
-      return;
-    }
-    if (item.kind === "aside") {
-      void setTicketAside(projectId, ticketId, item.aside);
-      return;
-    }
-    const next = boardListActionSelection(ticketId, item);
-    if (next) open(next);
+    if (item.kind === "question") openQuestion(item.id);
+    else if (item.kind === "services") open({ id: ticketId, services: true });
   }
 
   function endDrag() {
@@ -445,17 +434,9 @@ export function BoardList({
                 <span className="board-list-item-actions">
                   {actions.map((item) => {
                     const label = actionLabel(item);
-                    const key =
-                      item.kind === "question"
-                        ? item.id
-                        : item.kind === "delivery"
-                          ? `delivery-${item.revision}-${item.item ?? ""}`
-                          : item.kind === "link"
-                            ? item.href
-                            : item.kind;
                     return item.kind === "link" ? (
                       <a
-                        key={key}
+                        key={item.kind}
                         className="board-list-action"
                         href={item.href}
                         target="_blank"
@@ -468,11 +449,10 @@ export function BoardList({
                       </a>
                     ) : (
                       <button
-                        key={key}
+                        key={item.kind}
                         type="button"
                         className="board-list-action"
                         data-primary={item.kind === "question" || undefined}
-                        data-quiet={item.kind === "aside" || undefined}
                         onClick={() => runAction(ticket.id, item)}
                       >
                         {label}

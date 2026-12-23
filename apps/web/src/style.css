@@ -53,7 +53,6 @@
     .document-tools { @apply flex shrink-0 items-center gap-0.5; }
     .document-menu-tools { @apply hidden; }
   }
-  .document-notice-actions { @apply flex flex-wrap justify-center gap-2; }
   @media (pointer: coarse) {
     .document-toolbar > .icon { @apply size-10; }
     .document-toolbar > .document-mode { @apply h-10; }

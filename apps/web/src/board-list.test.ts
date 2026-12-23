@@ -11,7 +11,6 @@ import {
 } from "@eevee/protocol";
 import { deliveryItems } from "./board.ts";
 import {
-  boardListActionSelection,
   boardListContent,
   boardTicketGroups,
   outcomeHttpUrl,
@@ -139,11 +138,6 @@ test("a stuck ticket set aside leaves what needs the user until it asks somethin
   const groups = groupIds(tickets, [question(1, TicketId.from(2), "Which key?")], unordered);
   assert.deepEqual(groups.attention, ids(2, 3));
   assert.deepEqual(groups.aside, ids(1));
-  const offered = (item: Ticket) => boardListContent(item, []).actions;
-  assert.deepEqual(offered(ticket(3, "now", "blocked")), [{ kind: "aside", aside: true }]);
-  assert.deepEqual(offered({ ...ticket(1, "later", "failed"), aside: true }), [
-    { kind: "aside", aside: false },
-  ]);
 });
 
 test("the Router's own questions are listed apart from those of a ticket", () => {
@@ -235,10 +229,7 @@ test("internal accepted tickets without conclusion or artifacts do not fall back
     kind: "acceptance",
     text: "Revised paper.pdf · Live preview",
   });
-  assert.deepEqual(artifactContent.actions, [
-    { kind: "delivery", revision: 1 },
-    { kind: "link", href: "https://example.com/live" },
-  ]);
+  assert.deepEqual(artifactContent.actions, [{ kind: "link", href: "https://example.com/live" }]);
 });
 
 test("delivery positions are one-based and scoped to a frozen acceptance revision", () => {
@@ -255,15 +246,7 @@ test("delivery positions are one-based and scoped to a frozen acceptance revisio
   assert.ok(item);
   assert.equal(item.artifact.title, "Second");
   assert.equal(deliveryItems(later)[1]?.artifact.title, "First");
-  const ticketId = TicketId.from(17);
-  assert.deepEqual(
-    boardListActionSelection(ticketId, {
-      kind: "delivery",
-      revision: item.revision,
-      item: item.item,
-    }),
-    { id: ticketId, delivery: { revision: 23, item: 2 } },
-  );
+  assert.deepEqual([item.revision, item.item], [23, 2]);
 });
 
 test("board search matches across title, id, conclusion, artifacts and active worker progress", () => {
@@ -333,7 +316,7 @@ test("the latest pending question for the Ticket outranks progress and services"
   assert.deepEqual(withoutPending.actions, [{ kind: "services" }]);
 });
 
-test("accepted work leads with its conclusion and links its delivery by acceptance revision", () => {
+test("accepted work leads with its conclusion and offers the link in it", () => {
   const delivered = {
     ...accepted(18, "done", 20, 7),
     acceptance: {
@@ -351,16 +334,7 @@ test("accepted work leads with its conclusion and links its delivery by acceptan
     kind: "acceptance",
     text: "Use SQLite. Open demo.",
   });
-  assert.deepEqual(content.actions, [
-    { kind: "delivery", revision: 2 },
-    { kind: "link", href: "https://example.com/demo" },
-  ]);
-  const deliveryAction = content.actions[0];
-  assert.ok(deliveryAction);
-  assert.deepEqual(boardListActionSelection(delivered.id, deliveryAction), {
-    id: delivered.id,
-    delivery: { revision: 2 },
-  });
+  assert.deepEqual(content.actions, [{ kind: "link", href: "https://example.com/demo" }]);
   const pending = question(9, delivered.id, "Still deciding?", 30);
   assert.deepEqual(boardListContent(delivered, [pending]).actions, [
     { kind: "question", id: pending.id },
@@ -379,7 +353,7 @@ test("a failed run is not presented as a report or an outcome link", () => {
   };
   const content = boardListContent(failed, []);
   assert.deepEqual(content.message, { kind: "stuck", failure: { reason: "Browser crashed" } });
-  assert.deepEqual(content.actions, [{ kind: "aside", aside: true }]);
+  assert.deepEqual(content.actions, []);
 });
 
 test("a blocked ticket shows its Worker's reason, never the requirements", () => {
@@ -422,12 +396,6 @@ test("running work shows a Worker title, progress, other Workers, services, and 
     { kind: "services" },
     { kind: "link", href: "https://example.com/preview" },
   ]);
-  const servicesAction = content.actions[0];
-  assert.ok(servicesAction);
-  assert.deepEqual(boardListActionSelection(running.id, servicesAction), {
-    id: running.id,
-    services: true,
-  });
 });
 
 test("outcome links allow only explicit HTTP URLs and remove Markdown punctuation", () => {

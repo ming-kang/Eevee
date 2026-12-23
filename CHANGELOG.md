@@ -133,7 +133,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Edit your last message and send it again: it replaces the old message and its reply, which stay one click away. Not offered once that message has created Tickets, started Workers or changed anything else.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 - Screens carry less text: explanations, repeated titles and notices that only confirmed what you could already see are gone, and each action has one name throughout.
-- Context token limits in Settings save when you leave the field or press Enter. Collapsing, revealing and refreshing project files are in the file list’s menu.
+- Context token limits in Settings save when you leave the field or press Enter. Collapsing, revealing and refreshing project files are in the file list’s menu. **Ask Router** is in an open Ticket’s toolbar.
 
 ### Removed
 - **Breaking:** Removed Today and its tools and API.

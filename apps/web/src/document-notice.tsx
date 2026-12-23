@@ -8,12 +8,7 @@ import {
   ImageOff,
   MonitorX,
 } from "lucide-react";
-import { Fragment } from "react";
-import {
-  type DocumentProblem,
-  type DocumentProblemAction,
-  problemCopy,
-} from "./document-problem.ts";
+import { type DocumentProblem, problemCopy } from "./document-problem.ts";
 import type { NativeActions } from "./document-toolbar.tsx";
 import { useI18n } from "./i18n.tsx";
 
@@ -33,11 +28,8 @@ const icons: Record<DocumentProblem, LucideIcon> = {
 };
 
 export type DocumentNoticeActions = {
-  readonly name: string;
-  readonly downloadUrl: string;
   readonly native: NativeActions;
   readonly limit: number;
-  readonly browse: () => void;
   readonly close: () => void;
   readonly retry: () => void;
 };
@@ -50,54 +42,23 @@ export function DocumentNotice({
   actions: DocumentNoticeActions;
 }) {
   const { t } = useI18n();
-  const { title, actions: offered } = problemCopy[problem];
+  const { title, action } = problemCopy[problem];
   const Icon = icons[problem];
-  const button = (action: DocumentProblemAction) => {
-    switch (action) {
-      case "download":
-        return (
-          <a key={action} className="button" href={actions.downloadUrl} download={actions.name}>
-            {t("Download file")}
-          </a>
-        );
-      case "native":
-        return (
-          <Fragment key={action}>
-            {actions.native.open && (
-              <button type="button" className="button primary" onClick={actions.native.open}>
-                {t("Open in default app")}
-              </button>
-            )}
-            <button type="button" className="button" onClick={actions.native.reveal}>
-              {t("Show in folder")}
-            </button>
-          </Fragment>
-        );
-      case "browse":
-        return (
-          <button key={action} type="button" className="button" onClick={actions.browse}>
-            {t("Browse files")}
-          </button>
-        );
-      case "close":
-        return (
-          <button key={action} type="button" className="button" onClick={actions.close}>
-            {t("Close file")}
-          </button>
-        );
-      case "retry":
-        return (
-          <button key={action} type="button" className="button" onClick={actions.retry}>
-            {t("Retry")}
-          </button>
-        );
-    }
-  };
+  const { native } = actions;
+  const [label, run] = {
+    close: ["Close file", actions.close] as const,
+    native: native.open
+      ? (["Open in default app", native.open] as const)
+      : (["Show in folder", native.reveal] as const),
+    retry: ["Retry", actions.retry] as const,
+  }[action];
   return (
     <div className="inspector-empty scroll" role="status">
       <Icon aria-hidden="true" />
       <h2>{t(title, { limit: actions.limit / (1024 * 1024) })}</h2>
-      <div className="document-notice-actions">{offered.map(button)}</div>
+      <button type="button" className="button" onClick={run}>
+        {t(label)}
+      </button>
     </div>
   );
 }

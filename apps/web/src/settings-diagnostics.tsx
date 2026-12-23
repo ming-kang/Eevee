@@ -23,6 +23,7 @@ export function DiagnosticsPanel() {
   const { copied, copy } = useCopyText();
   const number = new Intl.NumberFormat(locale);
   const activeProjects = data?.system.projects.filter(({ state }) => state === "active") ?? [];
+  const mcpServers = data ? Object.keys(data.mcp.servers).length : 0;
   const rows: ReadonlyArray<readonly [string, ReactNode]> | undefined = data && [
     [t("Version"), <UpdateCheck key="version" version={data.health.engineVersion} />],
     [t("Data directory"), data.system.dataDir],
@@ -31,13 +32,19 @@ export function DiagnosticsPanel() {
       t("{count} min", { count: number.format(Math.floor(data.system.uptimeMs / 60000)) }),
     ],
     [t("Active projects"), number.format(activeProjects.length)],
-    [
-      t("MCP"),
-      t("{count} of {total} connected", {
-        count: number.format(data.mcp.status.filter(({ status }) => status === "connected").length),
-        total: number.format(Object.keys(data.mcp.servers).length),
-      }),
-    ],
+    ...(mcpServers
+      ? [
+          [
+            t("MCP"),
+            t("{count} of {total} connected", {
+              count: number.format(
+                data.mcp.status.filter(({ status }) => status === "connected").length,
+              ),
+              total: number.format(mcpServers),
+            }),
+          ] as const,
+        ]
+      : []),
   ];
   return (
     <div className="grid gap-3">

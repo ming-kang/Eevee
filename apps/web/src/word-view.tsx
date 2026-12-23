@@ -84,7 +84,6 @@ export default function WordView({
           }}
         />
       </div>
-      <div className="spreadsheet-caption word-note">{t("Page layout not shown")}</div>
       {preview && <AttachmentPreview content={preview} close={() => setPreview(undefined)} />}
     </>
   );
