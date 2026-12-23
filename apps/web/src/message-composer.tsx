@@ -216,7 +216,7 @@ export function MessageComposer({
   const note = slowMenu
     ? t("Loading…")
     : noMatch
-      ? t(slashOpen ? "No matching command." : "No matching files or tickets.")
+      ? t(slashOpen ? "No matching commands." : "No matching files or tickets.")
       : undefined;
   const menuOpen = count > 0 || !!note;
   const menuGroups: MenuGroup[] = slashOpen

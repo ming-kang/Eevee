@@ -42,7 +42,7 @@ import { PanelBoundary } from "./panel-boundary.tsx";
 import { SEARCH_THRESHOLD } from "./provider-form.ts";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
-import type { ReadinessProblem } from "./readiness-core.ts";
+import { problemsElsewhere, type ReadinessProblem } from "./readiness-core.ts";
 import { SettingsForm } from "./settings-form.tsx";
 import { GeneralTab } from "./settings-general.tsx";
 import { UsageTab } from "./settings-usage.tsx";
@@ -569,7 +569,7 @@ export function Settings({
           {t(label)}
         </h3>
         <NeedsAttention
-          problems={problems}
+          problems={problemsElsewhere(problems, tab)}
           tab={tab}
           projects={projects}
           open={open}

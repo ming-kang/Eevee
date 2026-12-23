@@ -210,8 +210,8 @@ function TicketControls({
         <button
           type="button"
           className="icon"
-          title={t("Stop entire ticket")}
-          aria-label={t("Stop entire ticket")}
+          title={t("Stop ticket")}
+          aria-label={t("Stop ticket")}
           onClick={() => setConfirmingStop(true)}
         >
           <CircleStop />

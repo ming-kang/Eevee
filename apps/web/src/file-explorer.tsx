@@ -420,10 +420,10 @@ export const FileExplorer = memo(function FileExplorer({
             </button>
           </div>
         ) : treePaths.length === 0 ? (
-          <Empty>{t("No files found.")}</Empty>
+          <Empty>{t("No matching files.")}</Empty>
         ) : (
           <>
-            {noSearchMatches && <Empty>{t("No files found.")}</Empty>}
+            {noSearchMatches && <Empty>{t("No matching files.")}</Empty>}
             <div className="file-tree-host" hidden={noSearchMatches}>
               <Suspense fallback={<Loading />}>
                 <PierreFileTree

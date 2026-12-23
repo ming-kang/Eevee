@@ -27,7 +27,7 @@ import { formatMessageTime } from "./transcript.ts";
 import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
 
 const modes = [
-  ["dialogue", "Dialogue"],
+  ["dialogue", "Conversation"],
   ["user", "My messages"],
   ["marked", "Marked"],
   ["all", "All"],
@@ -173,7 +173,7 @@ export default function HistoryTree({
   }
 
   return (
-    <Dialog title={t("Tree")} className="history-tree" onClose={cancel}>
+    <Dialog title={t("History tree")} className="history-tree" onClose={cancel}>
       <div className="tree-controls">
         <div className="segments">
           {modes.map(([mode, label]) => (

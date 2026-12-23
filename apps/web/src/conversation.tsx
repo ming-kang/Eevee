@@ -216,7 +216,7 @@ function SentText({ text, reveal }: { text: string; reveal: boolean }) {
           aria-expanded={open}
           onClick={() => choose(!open)}
         >
-          {t(open ? "Collapse" : "Show the whole message")}
+          {t(open ? "Collapse" : "Show all")}
         </button>
       )}
     </>

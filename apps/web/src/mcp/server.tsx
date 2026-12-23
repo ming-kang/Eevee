@@ -12,7 +12,7 @@ import { useI18n } from "../i18n.tsx";
 import { OAuthPanel } from "../providers/auth.tsx";
 import { Select } from "../select.tsx";
 import { ConfirmDialog, ErrorLine } from "../ui.tsx";
-import { globalMcp, MCP_EXPOSURE_LABELS, MCP_STATUS_LABELS, needsAttention } from "./client.ts";
+import { globalMcp, MCP_EXPOSURE_LABELS, needsAttention } from "./client.ts";
 import { McpConnection } from "./connection.tsx";
 import {
   roleEnabled,
@@ -21,18 +21,6 @@ import {
   withServerExposure,
   withToolExposure,
 } from "./form.ts";
-
-export function McpStatusDot({ status }: { status: McpServerSnapshot["status"] | undefined }) {
-  const { t } = useI18n();
-  return (
-    <span
-      className="status-dot"
-      data-status={status}
-      role="img"
-      aria-label={status && t(MCP_STATUS_LABELS[status])}
-    />
-  );
-}
 
 export function McpServerPane({
   name,
@@ -166,8 +154,7 @@ export function McpServerPane({
       />
       {confirming && (
         <ConfirmDialog
-          title={t("Remove server")}
-          message={t("Remove {name}?", { name })}
+          title={t("Remove “{name}”?", { name })}
           confirm={t("Remove")}
           onClose={() => setConfirming(false)}
           onConfirm={() => {

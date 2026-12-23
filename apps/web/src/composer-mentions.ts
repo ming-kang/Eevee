@@ -92,7 +92,7 @@ export function mentionGroups(
   return [
     { label: "Open Tickets", kind: "ticket", items: matchingTickets(false, 5) },
     {
-      label: "Workspace Files",
+      label: "Workspace files",
       kind: "file",
       items: files.map(
         (file): Suggestion => ({ kind: "file", key: `${file.workspace}:${file.path}`, file }),

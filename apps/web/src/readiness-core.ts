@@ -11,6 +11,7 @@ export type ReadinessNotice = {
 export type ReadinessProblem = Omit<ReadinessNotice, "summary"> & {
   problem: Problem;
   projectId?: ProjectId;
+  unset?: true;
 };
 
 export type ReadinessAttention = ReadinessNotice & {
@@ -73,7 +74,9 @@ export function readinessAttention(
     ...notice(first, available),
     extra: issues.length - 1,
     problems: issues.map((issue) => {
-      const { summary: _, ...place } = notice(issue, available);
+      const { summary, ...place } = notice(issue, available);
+      if (issue.code === "model_unconfigured")
+        return { ...place, problem: { text: summary }, unset: true };
       return {
         ...place,
         problem: describeApiProblem(issue),
@@ -82,4 +85,8 @@ export function readinessAttention(
     }),
     router: router && notice(router, available),
   };
+}
+
+export function problemsElsewhere(problems: readonly ReadinessProblem[], page: string) {
+  return problems.filter(({ unset, section }) => !(unset && section === page));
 }

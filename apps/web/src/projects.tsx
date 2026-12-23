@@ -251,7 +251,7 @@ export function ProjectEditor({
               {envLoad === "loading" && <Loading />}
               {envLoad === "failed" && (
                 <ErrorLine
-                  message={t("Couldn't load environment variables. Saving keeps them unchanged.")}
+                  message={t("Couldn’t load environment variables. Saving keeps them unchanged.")}
                 />
               )}
               {envLoad === "ready" && <EnvEditor rows={envRows} change={setEnvRows} />}

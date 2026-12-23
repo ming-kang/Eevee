@@ -64,7 +64,7 @@ export function Discovery({
             );
           }}
         >
-          {t(all ? "Clear visible" : "Select visible")}
+          {t(all ? "Deselect all" : "Select all")}
         </button>
       </div>
       {result.truncated && (

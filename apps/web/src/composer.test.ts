@@ -202,7 +202,7 @@ test("mentions rank Tickets, keep the Engine's file matches, and offer closed Ti
   );
   assert.deepEqual(
     groups.map(({ label }) => label),
-    ["Open Tickets", "Workspace Files", "Closed Tickets"],
+    ["Open Tickets", "Workspace files", "Closed Tickets"],
   );
   assert.deepEqual(labels(groups[0].items), ["t-4 · Road", "t-2 · Roadmap review"]);
   assert.deepEqual(labels(groups[1].items), ["roadmap/draft.txt", "src/render-old-attempts.ts"]);

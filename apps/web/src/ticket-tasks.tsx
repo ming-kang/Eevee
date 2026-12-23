@@ -244,7 +244,7 @@ export function TicketStopDialog({
 
   return (
     <Dialog
-      title={worker ? t("Stop Worker: {title}", { title: worker.title }) : t("Stop ticket")}
+      title={t("Stop “{name}”?", { name: (worker ?? ticket).title })}
       onClose={close}
       className="ticket-stop-dialog"
     >
@@ -260,9 +260,7 @@ export function TicketStopDialog({
         </p>
       )}
       {!loading && impact && !request && !error && (
-        <p className="ticket-stop-status">
-          {t("There is no active work left to stop in this scope.")}
-        </p>
+        <p className="ticket-stop-status">{t("This work has already ended.")}</p>
       )}
       <ErrorLine message={error || action.error} />
       <div className="dialog-actions">
@@ -288,13 +286,7 @@ export function TicketStopDialog({
             disabled={action.busy || loading || Boolean(error)}
             onClick={confirm}
           >
-            {action.busy
-              ? t("Stopping…")
-              : action.error
-                ? t("Retry")
-                : worker
-                  ? t("Stop Worker")
-                  : t("Stop ticket")}
+            {action.busy ? t("Stopping…") : action.error ? t("Retry") : t("Stop")}
           </button>
         )}
       </div>

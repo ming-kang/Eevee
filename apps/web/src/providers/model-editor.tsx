@@ -13,7 +13,7 @@ import { checkFields } from "../form-errors.ts";
 import { FieldError, useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { isJsonObject, parseHeaders, providerBaseUrlError } from "../provider-form.ts";
-import { Dialog, ErrorLine } from "../ui.tsx";
+import { ConfirmDialog, Dialog, ErrorLine } from "../ui.tsx";
 import { compatDraftError } from "./compat-draft.ts";
 import { CompatEditor } from "./compat-editor.tsx";
 import { ApiSelect, HeadersEditor } from "./fields.tsx";
@@ -50,7 +50,7 @@ export function ModelEditor({
   const [openAdvanced, setOpenAdvanced] = useState<AdvancedField[]>([]);
   const [matchQuery, setMatchQuery] = useState("");
   const [candidates, setCandidates] = useState<BuiltinModelCandidate[]>();
-  const [confirm, setConfirm] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const form = useFormAction({
     model_exists: "modelId",
     base_url_invalid: "baseUrl",
@@ -59,6 +59,7 @@ export function ModelEditor({
   const match = useAction();
   const busy = form.busy || match.busy;
   const isCustom = !model || model.isCustom;
+  const removeLabel = t(model?.isCustom ? "Delete" : "Revert overrides");
   const thinking = fields.thinkingLevels ?? emptyThinkingLevels();
   const query = matchQuery.trim() || fields.id.trim();
   const defaults = modelProviderDefaults(provider, model);
@@ -410,15 +411,6 @@ export function ModelEditor({
             </div>
           )}
         </fieldset>
-        {confirm && (
-          <p role="status" className="provider-diagnostics">
-            {t(
-              model?.isCustom
-                ? "Delete this model? Assigned roles may be affected."
-                : "Remove this model’s overrides? Assigned roles may be affected.",
-            )}
-          </p>
-        )}
         <ErrorLine message={form.error} />
         <div className="settings-actions">
           {(model?.isCustom || model?.hasOverride) && (
@@ -426,33 +418,35 @@ export function ModelEditor({
               className="button danger mr-auto"
               type="button"
               disabled={busy}
-              onClick={() => {
-                if (!confirm) return setConfirm(true);
-                void form.run(async () => {
-                  const response = await api.deleteProviderModel(provider.id, model.id);
-                  invalidateModelCatalog();
-                  changed(response);
-                });
-              }}
+              onClick={() => setConfirming(true)}
             >
-              <Trash2 />
-              {t(
-                confirm ? "Confirm removal" : model.isCustom ? "Delete model" : "Revert overrides",
-              )}
+              <Trash2 /> {removeLabel}
             </button>
           )}
-          <button
-            className="button"
-            type="button"
-            onClick={confirm ? () => setConfirm(false) : close}
-          >
+          <button className="button" type="button" onClick={close}>
             {t("Cancel")}
           </button>
-          <button className="primary" type="submit" disabled={busy || confirm}>
+          <button className="primary" type="submit" disabled={busy}>
             {t(model ? "Save" : "Add model")}
           </button>
         </div>
       </form>
+      {confirming && model && (
+        <ConfirmDialog
+          title={t(model.isCustom ? "Delete “{name}”?" : "Revert “{name}”?", { name: model.name })}
+          message={model.isCustom ? t("Roles using it need another model.") : undefined}
+          confirm={removeLabel}
+          onClose={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false);
+            void form.run(async () => {
+              const response = await api.deleteProviderModel(provider.id, model.id);
+              invalidateModelCatalog();
+              changed(response);
+            });
+          }}
+        />
+      )}
     </Dialog>
   );
 }

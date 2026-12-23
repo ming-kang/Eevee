@@ -105,7 +105,7 @@ function Reply({ text, streaming }: { text: string; streaming?: boolean }) {
       {folded && (
         <button type="button" className="tab" onClick={() => setExpanded(true)}>
           <ChevronDown />
-          {t("Show full reply")}
+          {t("Show all")}
         </button>
       )}
     </div>

@@ -331,11 +331,8 @@ export function ProviderAuth({
       <ErrorLine message={action.error} />
       {confirming && (
         <ConfirmDialog
-          title={t("Remove key")}
-          message={t(
-            "Eevee deletes the saved key for {provider} and can’t use its models until you enter one again.",
-            { provider: provider.name },
-          )}
+          title={t("Remove the key for “{name}”?", { name: provider.name })}
+          message={t("Its models can’t be used until you enter one again.")}
           confirm={t("Remove key")}
           onClose={() => setConfirming(false)}
           onConfirm={() => {

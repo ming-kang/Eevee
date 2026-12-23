@@ -8,7 +8,7 @@ import {
 } from "@eevee/protocol";
 import { attentionBadge, attentionChannel, attentionEvents, attentionTitle } from "./attention.ts";
 import { byAttention, otherProjectsAttention } from "./project-activity.ts";
-import { readinessAttention } from "./readiness-core.ts";
+import { problemsElsewhere, readinessAttention } from "./readiness-core.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const projectC = ProjectId.parse("p-33333333-3333-4333-8333-333333333333");
@@ -190,6 +190,21 @@ test("Settings and a blocked draft point to providers only after confirming an e
     summary: "No models are available.",
     section: "providers",
   });
+});
+
+test("Settings asks for a missing model only away from the page that offers it", () => {
+  const attention = readinessAttention({
+    ready: false,
+    issues: [
+      { area: "router_model", code: "model_unconfigured", message: "No Router model." },
+      { area: "worker_model", code: "model_unavailable", message: "Gone." },
+    ],
+  });
+  const shown = (tab: "general" | "models") =>
+    problemsElsewhere(attention?.problems ?? [], tab).map(({ problem }) => problem.text);
+  assert.equal(shown("general")[0], "Choose a default Router model.");
+  assert.equal(shown("general").length, 2);
+  assert.deepEqual(shown("models"), shown("general").slice(1));
 });
 
 test("a Worker that follows an unset Router model is not a second problem", () => {

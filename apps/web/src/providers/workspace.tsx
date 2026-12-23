@@ -101,7 +101,7 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
               </span>
             </button>
           ))}
-          {!data && <Empty>{t("Loading providers…")}</Empty>}
+          {!data && <Loading />}
           {!items.length && search.trim() && <Empty>{t("No matching providers.")}</Empty>}
         </div>
       </aside>
@@ -205,8 +205,7 @@ function ProviderPane({
     setAffected(roles ?? []);
     void reloadList().catch(() => {});
   }
-  if (!provider)
-    return error ? <ErrorLine message={error} /> : <Loading>{t("Loading provider…")}</Loading>;
+  if (!provider) return error ? <ErrorLine message={error} /> : <Loading />;
   const removable = provider.kind === "custom" || provider.hasConfigOverride;
   const deleteLabel = t(provider.kind === "custom" ? "Delete" : "Revert overrides");
   return (
@@ -263,13 +262,14 @@ function ProviderPane({
       </header>
       {confirm && (
         <ConfirmDialog
-          title={deleteLabel}
-          message={t(
+          title={t(provider.kind === "custom" ? "Delete “{name}”?" : "Revert “{name}”?", {
+            name: provider.name,
+          })}
+          message={
             provider.kind === "custom"
-              ? "Delete {provider} and its saved credentials? This may affect assigned roles."
-              : "Revert overrides for {provider}? This may affect assigned roles.",
-            { provider: provider.name },
-          )}
+              ? t("Its saved credentials are deleted too, and roles using it need another model.")
+              : undefined
+          }
           confirm={deleteLabel}
           onClose={() => setConfirm(false)}
           onConfirm={() => {

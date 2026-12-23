@@ -7,7 +7,7 @@ import { ErrorLine } from "../ui.tsx";
 import { leaveForms } from "../unsaved-forms.tsx";
 import { globalMcp, MCP_STATUS_LABELS, needsAttention } from "./client.ts";
 import { McpConnection, McpImport } from "./connection.tsx";
-import { McpServerPane, McpStatusDot } from "./server.tsx";
+import { McpServerPane } from "./server.tsx";
 
 const CONNECTING_REFRESH_MS = 1500;
 
@@ -59,7 +59,7 @@ export function McpTab() {
                 onClick={() => select(name)}
               >
                 <span className="settings-list-name">
-                  <McpStatusDot status={server?.status} />
+                  <span className="status-dot" data-status={server?.status} />
                   <span className="truncate">{name}</span>
                   {!!server?.toolCount && (
                     <span
@@ -70,8 +70,12 @@ export function McpTab() {
                     </span>
                   )}
                 </span>
-                {server && needsAttention(server.status) && (
-                  <span className="settings-list-note">{t(MCP_STATUS_LABELS[server.status])}</span>
+                {server && (
+                  <span
+                    className={needsAttention(server.status) ? "settings-list-note" : "sr-only"}
+                  >
+                    {t(MCP_STATUS_LABELS[server.status])}
+                  </span>
                 )}
               </button>
             );
