@@ -19,14 +19,12 @@ const STYLES = [
 export type WordFacts = { readonly headings: number };
 
 export default function WordView({
-  load,
-  revision,
+  bytes,
   focus,
   shown,
   failed,
 }: {
-  load: (signal: AbortSignal) => Promise<ArrayBuffer>;
-  revision: number;
+  bytes: ArrayBuffer;
   focus?: Pick<FileFocus, "excerpt" | "context">;
   shown: (facts: WordFacts) => void;
   failed: ReactNode;
@@ -34,18 +32,17 @@ export default function WordView({
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<{ src: string; name: string }>();
-  const read = useCallback(
-    async (signal: AbortSignal) => {
-      const arrayBuffer = await load(signal);
-      const { value } = await mammoth.convertToHtml(
-        { arrayBuffer },
-        { idPrefix: WORD_ID, styleMap: STYLES, externalFileAccess: false },
-      );
-      return buildWordDocument(value, (alt) => t("Preview {name}", { name: alt || t("Image") }));
-    },
-    [load, t],
-  );
-  const { data: content, error } = useQuery(read, revision);
+  const read = useCallback(async () => {
+    const { value } = await mammoth.convertToHtml(
+      { arrayBuffer: bytes },
+      { idPrefix: WORD_ID, styleMap: STYLES, externalFileAccess: false },
+    );
+    return buildWordDocument(value, (alt) => t("Preview {name}", { name: alt || t("Image") }));
+  }, [bytes, t]);
+  const { data, error } = useQuery(read);
+  const [converted, setConverted] = useState(data);
+  const content = error ? undefined : (data ?? converted);
+  if (content !== converted) setConverted(content);
   const report = useRef(shown);
   report.current = shown;
 

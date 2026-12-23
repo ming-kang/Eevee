@@ -70,7 +70,7 @@ export const problemCopy = {
   { title: LocaleKey; action: "close" | "native" | "retry" }
 >;
 
-type PreviewKind = ReturnType<typeof previewKind>;
+export type PreviewKind = ReturnType<typeof previewKind>;
 
 export const textKinds: ReadonlySet<PreviewKind> = new Set([
   "markdown",

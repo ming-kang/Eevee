@@ -9,7 +9,13 @@ import {
   requestLeave,
   settleLeave,
 } from "./document-drafts.ts";
-import { previewMode, syncPreviewRevision } from "./document-preview.ts";
+import { readFile } from "./document-file.ts";
+import {
+  documentPreview,
+  previewMode,
+  previewNotice,
+  syncPreviewRevision,
+} from "./document-preview.ts";
 import { previewLimit, responseProblem } from "./document-problem.ts";
 import {
   diffQuotePath,
@@ -667,4 +673,118 @@ test("file responses explain missing, unreadable and oversized files by kind", (
   assert.equal(responseProblem(response(200, large), previewLimit("markdown")), "too-large");
   assert.equal(responseProblem(response(200, large), previewLimit("spreadsheet")), undefined);
   assert.equal(responseProblem(response(200, 64 * large), previewLimit("pdf")), undefined);
+});
+
+const previewOf = (input: Partial<Parameters<typeof documentPreview>[0]>) =>
+  documentPreview({
+    mode: "file",
+    requested: "text",
+    failed: false,
+    drafted: false,
+    mediaFailed: false,
+    framesPdf: true,
+    ...input,
+  });
+
+test("an unknown file type becomes code once its bytes decode as text", async () => {
+  assert.deepEqual(previewOf({ requested: "unknown" }), { kind: "loading", text: false });
+  const text = await readFile(new Response("plain"), "unknown");
+  assert.deepEqual(previewOf({ requested: "unknown", loaded: text }), {
+    kind: "code",
+    content: "plain",
+    text: true,
+  });
+  const binary = await readFile(new Response(new Uint8Array([1, 0, 2])), "unknown");
+  assert.deepEqual(previewOf({ requested: "unknown", loaded: binary }), {
+    kind: "problem",
+    problem: "unsupported",
+    text: false,
+  });
+});
+
+test("oversized text is paged, while other oversized files cannot be previewed", () => {
+  const loaded = { problem: "too-large" } as const;
+  assert.equal(previewOf({ requested: "markdown", loaded }).kind, "paged");
+  for (const requested of ["word", "html"] as const)
+    assert.deepEqual(previewOf({ requested, loaded }), {
+      kind: "problem",
+      problem: "too-large",
+      text: false,
+    });
+});
+
+test("a PDF that fails to render falls back to the browser viewer when there is one", () => {
+  const failedPdf = { requested: "pdf", loaded: {}, mediaFailed: true } as const;
+  assert.deepEqual(previewOf(failedPdf), { kind: "frame", sandboxed: false, text: false });
+  assert.deepEqual(previewOf({ ...failedPdf, framesPdf: false }), {
+    kind: "problem",
+    problem: "pdf",
+    text: false,
+  });
+});
+
+test("a diff does not depend on whether the current file can be read", () => {
+  const diff = { kind: "diff", text: false };
+  assert.deepEqual(previewOf({ mode: "diff", failed: true }), diff);
+  assert.deepEqual(previewOf({ mode: "diff", loaded: { problem: "missing" } }), diff);
+});
+
+test("a refresh keeps the loaded content until it fails", () => {
+  const loaded = { content: "# Title", mtimeMs: 1 };
+  assert.equal(previewOf({ requested: "markdown", loaded }).kind, "markdown");
+  assert.deepEqual(previewOf({ requested: "markdown", loaded, failed: true }), {
+    kind: "problem",
+    problem: "unreadable",
+    text: true,
+  });
+});
+
+test("Word and spreadsheet previews use the bytes of the validated response", async () => {
+  for (const kind of ["word", "spreadsheet"] as const) {
+    const loaded = await readFile(new Response(new Uint8Array([80, 75, 0, 4])), kind);
+    const preview = previewOf({ requested: kind, loaded });
+    assert.ok(preview.kind === kind);
+    assert.deepEqual([...new Uint8Array(preview.bytes)], [80, 75, 0, 4]);
+  }
+});
+
+test("oversized and separately loaded files are never downloaded for their metadata", async () => {
+  const download = (size: number) => {
+    let canceled = false;
+    const body = new ReadableStream({
+      cancel() {
+        canceled = true;
+      },
+    });
+    const response = new Response(body, {
+      headers: { "Content-Length": String(size), "X-File-Mtime": "7" },
+    });
+    return { response, canceled: () => canceled };
+  };
+  const word = download(64 * 1024 * 1024);
+  assert.equal((await readFile(word.response, "word")).problem, "too-large");
+  assert.equal(word.canceled(), true);
+  const image = download(10);
+  assert.deepEqual(await readFile(image.response, "image"), { size: 10, mtimeMs: 7 });
+  assert.equal(image.canceled(), true);
+});
+
+test("a preview notice reports edits and changes before an unreachable quote", () => {
+  const focus: FileFocus = { path: "a.md", workspace: 0, start: 2, deliveredAt: 5 };
+  const noticeOf = (input: Partial<Parameters<typeof previewNotice>[0]>) =>
+    previewNotice({
+      mode: "file",
+      preview: { kind: "paged", text: true },
+      focus,
+      gitStatus: "M",
+      dirty: false,
+      mtimeMs: 5,
+      quoteChanged: false,
+      ...input,
+    });
+  assert.equal(noticeOf({ mode: "dirty" }), "Save or discard your edits to see the diff.");
+  assert.equal(noticeOf({ mtimeMs: 6, quoteChanged: true }), "Changed since delivery");
+  assert.equal(noticeOf({ quoteChanged: true }), "The quoted text has changed");
+  assert.equal(noticeOf({}), "This preview can’t point to the quoted place.");
+  assert.equal(noticeOf({ preview: { kind: "markdown", content: "a\nb", text: true } }), undefined);
 });

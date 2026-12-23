@@ -4,16 +4,12 @@ import { useI18n } from "./i18n.tsx";
 import { readSpreadsheet } from "./spreadsheet-model.ts";
 import { Empty, Loading } from "./ui.tsx";
 
-export default function Spreadsheet({
-  load,
-  failed,
-}: {
-  load: (signal: AbortSignal) => Promise<ArrayBuffer>;
-  failed: ReactNode;
-}) {
+export default function Spreadsheet({ bytes, failed }: { bytes: ArrayBuffer; failed: ReactNode }) {
   const { t } = useI18n();
-  const [active, setActive] = useState(0);
-  const read = useCallback((signal: AbortSignal) => load(signal).then(readSpreadsheet), [load]);
+  const [chosen, setChosen] = useState({ bytes, index: 0 });
+  if (chosen.bytes !== bytes) setChosen({ bytes, index: 0 });
+  const active = chosen.index;
+  const read = useCallback(() => readSpreadsheet(bytes), [bytes]);
   const sheets = useQuery(read);
   const sheet = sheets.data?.[active];
   if (sheets.error) return failed;
@@ -56,7 +52,7 @@ export default function Spreadsheet({
             key={name}
             className="tab"
             aria-pressed={active === index}
-            onClick={() => setActive(index)}
+            onClick={() => setChosen({ bytes, index })}
           >
             {name}
           </button>
