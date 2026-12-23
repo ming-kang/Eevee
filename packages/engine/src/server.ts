@@ -1,13 +1,10 @@
 import { type FSWatcher, watch } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { basename } from "node:path";
-import type { CredentialStore, Models } from "@earendil-works/pi-ai";
-import type { Report } from "@earendil-works/pi-durable";
 import { logOperation } from "@eevee/core";
-import type { McpTransportFactory } from "@eevee/mcp";
-import type { ModelSlots, ProjectId } from "@eevee/protocol";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
-import { Engine, type OpenProjectStorage } from "./engine.ts";
+import { Engine } from "./engine.ts";
+import type { EngineOptions } from "./engine-context.ts";
 import { type EngineHttpServer, startEngineHttpServer } from "./http.ts";
 import {
   claimEnginePid,
@@ -19,28 +16,14 @@ import {
 const DEFAULT_ENGINE_HOST = "127.0.0.1";
 const DEFAULT_ENGINE_PORT = 13300;
 
-export type StartForegroundEngineOptions = {
-  readonly dataDir?: string;
+export type StartForegroundEngineOptions = Omit<EngineOptions, "env"> & {
   readonly env?: NodeJS.ProcessEnv;
-  readonly userHomeDir?: string | null;
   readonly host?: string;
   readonly port?: number;
   readonly webDistDir?: string | false;
-  readonly models?: Models | (() => Models);
-  readonly credentials?: CredentialStore;
-  readonly openProjectStorage?: OpenProjectStorage;
-  readonly projectIdleMs?: number;
-  readonly createMcpTransport?: McpTransportFactory;
-  readonly defaultModelSlots?: ModelSlots;
-  readonly maxActiveWorkers?: number;
-  readonly backgroundAfterMs?: number;
-  readonly routerContextTokens?: number;
-  readonly workerContextTokens?: number;
   readonly recoverProjects?: boolean;
   readonly onRecoveryError?: (error: unknown) => void;
   readonly onShutdown?: () => void;
-  readonly onReport?: (projectId: ProjectId, report: Report) => void;
-  readonly onPumpError?: (projectId: ProjectId, error: unknown) => void;
 };
 
 export type ForegroundEngineHandle = {
@@ -126,23 +109,7 @@ async function startEngine(
   options: StartForegroundEngineOptions,
 ): Promise<ForegroundEngineHandle> {
   await rm(layout.engineStopFile, { force: true });
-  const engine = await Engine.open({
-    dataDir: layout.root,
-    env: options.env,
-    userHomeDir: options.userHomeDir,
-    models: options.models,
-    credentials: options.credentials,
-    openProjectStorage: options.openProjectStorage,
-    projectIdleMs: options.projectIdleMs,
-    createMcpTransport: options.createMcpTransport,
-    defaultModelSlots: options.defaultModelSlots,
-    maxActiveWorkers: options.maxActiveWorkers,
-    backgroundAfterMs: options.backgroundAfterMs,
-    routerContextTokens: options.routerContextTokens,
-    workerContextTokens: options.workerContextTokens,
-    onReport: options.onReport,
-    onPumpError: options.onPumpError,
-  });
+  const engine = await Engine.open({ ...options, dataDir: layout.root });
 
   const host = options.host ?? DEFAULT_ENGINE_HOST;
   let httpServer: EngineHttpServer;

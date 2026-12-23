@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { UserInput } from "@eevee/core";
 import {
+  type FilePartSource,
   filePartText,
   knownFileType,
   MAX_ATTACHMENT_BYTES,
@@ -140,13 +141,7 @@ async function readAttachment(attachment: MessageAttachment, workspaces: readonl
   });
 }
 
-function toContentPart(input: {
-  readonly name?: string;
-  readonly mimeType: string;
-  readonly data: string;
-  readonly size: number;
-  readonly path?: string;
-}): TextContent | ImageContent {
+function toContentPart(input: FilePartSource): TextContent | ImageContent {
   if (input.mimeType.startsWith("image/")) {
     const issue = imageHeaderIssue(input.mimeType, input.data);
     if (issue !== undefined) {

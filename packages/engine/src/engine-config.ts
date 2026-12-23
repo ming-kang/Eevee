@@ -52,7 +52,7 @@ export const KV_SETTINGS = "settings";
 const KV_MODEL_PROFILES = "model_profiles";
 export const KV_SKILLS_POLICY = "skills_policy";
 
-type EngineDefaults = {
+export type EngineDefaults = {
   readonly defaultModelSlots?: ModelSlots;
   readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;

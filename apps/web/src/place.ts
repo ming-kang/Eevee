@@ -1,4 +1,4 @@
-import type { EeveeWorkerRef } from "@eevee/protocol";
+import type { EeveeFileRef, EeveeWorkerRef } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
 import type { RouterFocus } from "./eevee-links.ts";
@@ -8,14 +8,7 @@ type Surface = "sidebar" | "center" | "inspector";
 export type CenterView = "router" | "document" | "ticket";
 export type WorkerSpot = Pick<EeveeWorkerRef, "workerId" | "view">;
 
-export type FileSpot = {
-  readonly path: string;
-  readonly workspace?: string;
-  readonly start?: number;
-  readonly end?: number;
-  readonly heading?: string;
-  readonly diff?: true;
-};
+export type FileSpot = Omit<EeveeFileRef, "kind">;
 
 export type Place = {
   readonly selection?: BoardSelection;

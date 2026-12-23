@@ -16,7 +16,6 @@ import {
   BackgroundTaskRecordSchema,
   TASK_FILTER_MAX_CONTEXT_LINES,
   type TaskListStatusFilter,
-  type TaskReadMode,
 } from "@eevee/protocol";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { errorMessage } from "../../shared/guards.ts";
@@ -37,6 +36,7 @@ import {
 } from "./docs.ts";
 import {
   MAX_FILTER_SCAN_BYTES,
+  type OutputReadOptions,
   TASK_READ_DEFAULT_BYTES,
   TASK_READ_MAX_BYTES,
   TASK_READ_MIN_BYTES,
@@ -53,13 +53,7 @@ type TasksToolArgs = {
   readonly taskId?: string;
   readonly status?: TaskListStatusFilter;
   readonly limit?: number;
-  readonly mode?: TaskReadMode;
-  readonly bytes?: number;
-  readonly sinceBytes?: number;
-  readonly endByte?: number;
-  readonly filter?: string;
-  readonly contextLines?: number;
-};
+} & Omit<OutputReadOptions, "maxFilterScanBytes">;
 
 export type KillConversationTaskOperations = {
   readonly commit: <T>(change: (tx: Tx) => T | Promise<T>, context: Context) => Promise<T>;

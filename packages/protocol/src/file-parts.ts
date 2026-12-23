@@ -9,7 +9,7 @@ type FilePartRef = {
   readonly path?: string;
 };
 
-type FilePartSource = {
+export type FilePartSource = {
   readonly name?: string;
   readonly mimeType: string;
   readonly data: string;

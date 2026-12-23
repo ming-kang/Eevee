@@ -65,27 +65,19 @@ export class LockedJsonMapStore<T> {
     if (this.#inflight !== undefined) return this.#inflight;
     const run = (async (): Promise<Record<string, T>> => {
       let info: { mtimeMs: number; ctimeMs: number; size: number };
+      let text: string;
       try {
         const s = await stat(this.filePath);
         info = { mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, size: s.size };
-      } catch (error) {
-        if (isEnoent(error)) {
-          this.#cache = undefined;
-          return {};
+        const cached = this.#cache;
+        if (
+          cached !== undefined &&
+          cached.mtimeMs === info.mtimeMs &&
+          cached.ctimeMs === info.ctimeMs &&
+          cached.size === info.size
+        ) {
+          return cached.data;
         }
-        throw error;
-      }
-      const cached = this.#cache;
-      if (
-        cached !== undefined &&
-        cached.mtimeMs === info.mtimeMs &&
-        cached.ctimeMs === info.ctimeMs &&
-        cached.size === info.size
-      ) {
-        return cached.data;
-      }
-      let text: string;
-      try {
         text = await readFile(this.filePath, "utf8");
       } catch (error) {
         if (isEnoent(error)) {

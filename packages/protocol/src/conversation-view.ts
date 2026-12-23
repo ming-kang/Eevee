@@ -134,30 +134,27 @@ export function extractContentThinking(content: unknown): string {
   return parts.join("\n\n");
 }
 
+function toolCallFrom(block: unknown): ExtractedToolCall | undefined {
+  if (
+    !isRecord(block) ||
+    block.type !== "toolCall" ||
+    typeof block.id !== "string" ||
+    typeof block.name !== "string"
+  )
+    return undefined;
+  const { id, name, namespace, argumentsError } = block;
+  return {
+    id,
+    name,
+    arguments: isRecord(block.arguments) ? block.arguments : {},
+    ...(typeof namespace === "string" && namespace.length > 0 ? { namespace } : {}),
+    ...(typeof argumentsError === "string" && argumentsError.length > 0 ? { argumentsError } : {}),
+  };
+}
+
 export function extractContentToolCalls(content: unknown): ExtractedToolCall[] {
   if (!Array.isArray(content)) return [];
-  const calls: ExtractedToolCall[] = [];
-  for (const block of content) {
-    if (
-      isRecord(block) &&
-      block.type === "toolCall" &&
-      typeof block.id === "string" &&
-      typeof block.name === "string"
-    ) {
-      calls.push({
-        id: block.id,
-        name: block.name,
-        arguments: isRecord(block.arguments) ? block.arguments : {},
-        ...(typeof block.namespace === "string" && block.namespace.length > 0
-          ? { namespace: block.namespace }
-          : {}),
-        ...(typeof block.argumentsError === "string" && block.argumentsError.length > 0
-          ? { argumentsError: block.argumentsError }
-          : {}),
-      });
-    }
-  }
-  return calls;
+  return content.flatMap((block) => toolCallFrom(block) ?? []);
 }
 
 function summarizeUsageState(
@@ -188,65 +185,6 @@ function summarizeUsageState(
   return { input, output, cacheRead, cacheWrite, totalTokens, cost };
 }
 
-function extractPartialContent(content: unknown): {
-  readonly partialText: string;
-  readonly partialThinking: string;
-  readonly partialToolCalls: readonly ExtractedToolCall[];
-} {
-  if (typeof content === "string") {
-    return { partialText: content, partialThinking: "", partialToolCalls: [] };
-  }
-  if (!Array.isArray(content) || content.length === 0) {
-    return { partialText: "", partialThinking: "", partialToolCalls: [] };
-  }
-  let textParts: string[] | undefined;
-  let firstText: string | undefined;
-  let thinkingParts: string[] | undefined;
-  let firstThinking: string | undefined;
-  let calls: ExtractedToolCall[] | undefined;
-  for (let i = 0; i < content.length; i++) {
-    const block = content[i];
-    if (!isRecord(block)) continue;
-    const type = block.type;
-    if (type === "text" && typeof block.text === "string") {
-      if (firstText === undefined) firstText = block.text;
-      else {
-        textParts ??= [firstText];
-        textParts.push(block.text);
-      }
-    } else if (type === "thinking" && typeof block.thinking === "string") {
-      if (firstThinking === undefined) firstThinking = block.thinking;
-      else {
-        thinkingParts ??= [firstThinking];
-        thinkingParts.push(block.thinking);
-      }
-    } else if (
-      type === "toolCall" &&
-      typeof block.id === "string" &&
-      typeof block.name === "string"
-    ) {
-      calls ??= [];
-      calls.push({
-        id: block.id,
-        name: block.name,
-        arguments: isRecord(block.arguments) ? block.arguments : {},
-        ...(typeof block.namespace === "string" && block.namespace.length > 0
-          ? { namespace: block.namespace }
-          : {}),
-        ...(typeof block.argumentsError === "string" && block.argumentsError.length > 0
-          ? { argumentsError: block.argumentsError }
-          : {}),
-      });
-    }
-  }
-  return {
-    partialText: textParts !== undefined ? textParts.join("\n") : (firstText ?? ""),
-    partialThinking:
-      thinkingParts !== undefined ? thinkingParts.join("\n\n") : (firstThinking ?? ""),
-    partialToolCalls: calls ?? [],
-  };
-}
-
 function parseLive(raw: unknown): ParsedConversationLive {
   if (typeof raw === "object" && raw !== null) {
     const cached = liveDocCache.get(raw);
@@ -256,14 +194,14 @@ function parseLive(raw: unknown): ParsedConversationLive {
   const parsed: ParsedConversationLive = !doc
     ? EMPTY_LIVE
     : (() => {
-        const partial = extractPartialContent(doc.generation?.message?.content);
+        const content = doc.generation?.message?.content;
         return {
           busy: doc.run !== undefined,
           turns: doc.run?.turns ?? 0,
           ...(doc.generation?.attempt === undefined ? {} : { attempt: doc.generation.attempt }),
-          partialText: partial.partialText,
-          partialThinking: partial.partialThinking,
-          partialToolCalls: partial.partialToolCalls,
+          partialText: extractContentText(content),
+          partialThinking: extractContentThinking(content),
+          partialToolCalls: extractContentToolCalls(content),
           activeTools: doc.tools ?? [],
           nestedTools: doc.nestedTools ?? [],
           compacting: (doc.compactions?.length ?? 0) > 0,

@@ -3,10 +3,11 @@ import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
 import { ModelRuntime } from "@eevee/agent/models";
 import type { McpTransportFactory } from "@eevee/mcp";
-import type { ModelSlots, ProjectDetail, ProjectId } from "@eevee/protocol";
+import type { ProjectDetail, ProjectId } from "@eevee/protocol";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import {
   createSettingsHandle,
+  type EngineDefaults,
   type EngineKnobs,
   engineKnobs,
   readEngineSettings,
@@ -33,7 +34,7 @@ import { KeyedSerialQueue } from "./serial-queue.ts";
 import { EngineStore } from "./store.ts";
 import { WorkspaceFileIndex } from "./workspace-files.ts";
 
-export type EngineOptions = {
+export type EngineOptions = EngineDefaults & {
   readonly dataDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly userHomeDir?: string | null;
@@ -42,11 +43,6 @@ export type EngineOptions = {
   readonly openProjectStorage?: OpenProjectStorage;
   readonly projectIdleMs?: number;
   readonly createMcpTransport?: McpTransportFactory;
-  readonly defaultModelSlots?: ModelSlots;
-  readonly maxActiveWorkers?: number;
-  readonly backgroundAfterMs?: number;
-  readonly routerContextTokens?: number;
-  readonly workerContextTokens?: number;
   readonly fetch?: typeof globalThis.fetch;
   readonly onReport?: (projectId: ProjectId, report: Report) => void;
   readonly onPumpError?: (projectId: ProjectId, error: unknown) => void;
@@ -131,17 +127,7 @@ export async function openEngineContext(
       return modelRuntime.models();
     };
 
-    const knobs = engineKnobs(
-      store,
-      {
-        defaultModelSlots: options.defaultModelSlots,
-        maxActiveWorkers: options.maxActiveWorkers,
-        backgroundAfterMs: options.backgroundAfterMs,
-        routerContextTokens: options.routerContextTokens,
-        workerContextTokens: options.workerContextTokens,
-      },
-      models,
-    );
+    const knobs = engineKnobs(store, options, models);
 
     const assertOpen = () => {
       if (state.closed) {
