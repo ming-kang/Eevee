@@ -161,7 +161,7 @@ function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]
   const record = asRecord(details);
   const children = new Map<string, ToolStep>();
   for (const raw of Array.isArray(record.calls) ? record.calls : []) {
-    const { id, name, args, status, error } = asRecord(raw);
+    const { id, name, args, status, error, subject } = asRecord(raw);
     if (typeof id !== "number" || typeof name !== "string") continue;
     const callId = `${parent}/c${id}`;
     let parsed: unknown;
@@ -172,10 +172,19 @@ function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]
         parsed = undefined;
       }
     }
+    const parameters = asRecord(parsed);
+    const { path } = asRecord(subject);
+    if (
+      typeof path === "string" &&
+      path &&
+      (name === "read" || name === "edit" || name === "write")
+    ) {
+      parameters.path = path;
+    }
     children.set(callId, {
       key: callId,
       name,
-      args: asRecord(parsed),
+      args: parameters,
       status: status === "ok" ? "done" : status === "running" ? "running" : "failed",
       output: typeof error === "string" ? cleanOutput(error) : "",
     });

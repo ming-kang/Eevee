@@ -7,6 +7,7 @@ import {
   specChangedNote,
 } from "@eevee/protocol";
 import { parseUserReferences as parseRefs } from "./message-references.ts";
+import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
 import {
   cleanOutput,
@@ -898,6 +899,30 @@ test("codemode children group under their parent (live and settled)", () => {
   assert.deepEqual(findMatches(settled, "needle"), [
     { key: "code/c1", groupKey: settled[0]?.key, occurrence: 0 },
   ]);
+});
+
+test("settled Code Mode steps link to files even when the argument preview is truncated", () => {
+  const calls = [
+    {
+      id: 1,
+      name: "write",
+      status: "ok",
+      args: '{"content":"long...',
+      subject: { path: "/work/a.txt" },
+    },
+    { id: 2, name: "read", status: "ok", args: '{"path":"b.txt","offset":5}' },
+  ];
+  const [row] = reduce([
+    e(1, [a([c("code", "codemode", { code: "…" })])]),
+    e(2, [r("code", "", { toolName: "codemode", details: { calls } })]),
+  ]);
+  assert.deepEqual(
+    stepsOf(row)[0]?.children?.map((step) => stepTarget(step, ["/work"])),
+    [
+      { kind: "file", path: "a.txt", workspace: "0" },
+      { kind: "file", path: "b.txt", start: 5 },
+    ],
+  );
 });
 
 test("thinking streams standalone, settles as disclosure, and nests live", () => {
