@@ -109,11 +109,12 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
     const saved = await withTestEngine(async ({ client, engine }) => {
       const projectId = (await client.createProject({ title: "Activity", workspaces: [workspace] }))
         .project.id;
-      const work = await createRouterWork(engine, projectId);
+      using work = await createRouterWork(engine, projectId);
       const ticketId = (await work.create({ title: "Shared Ticket" })).id;
       reviewTicketId = ticketId;
       const ticket = async () => (await client.getTicket(projectId, ticketId)).ticket;
-      const handle = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const { handle } = lease;
       const workerTokens = async (workerId: WorkerId) => {
         const doc = await handle.harness.snapshot(
           UsageDoc,
@@ -239,7 +240,7 @@ test("project summary stream propagates visible Router replies and ticket mentio
         const projectId = (
           await client.createProject({ title: "Mentions", workspaces: [workspace] })
         ).project.id;
-        const work = await createRouterWork(engine, projectId);
+        using work = await createRouterWork(engine, projectId);
         ticketId = (await work.create({ title: "Shared" })).id;
         const abort = new AbortController();
         let latest: ProjectActivitySummary | undefined;
@@ -282,7 +283,8 @@ test("failed activity writes never interrupt live events and retry the latest su
   await withTestEngine(
     async ({ client, engine, dir }) => {
       const { id } = await engine.projects.create({ workspaces: [dir] });
-      const project = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
       const summaries = await openSummaryStream(client, id);
       const stream = client
         .streamProjectEvents(id, { signal: AbortSignal.timeout(10_000) })
@@ -332,7 +334,7 @@ test("Worker usage survives deletion and restart whether or not daily usage was 
       const projects = [];
       for (const warm of [false, true]) {
         const { id } = await engine.projects.create({ workspaces: [dir] });
-        const work = await createRouterWork(engine, id);
+        using work = await createRouterWork(engine, id);
         const ticket = await work.create({ title: "Work" });
         await work.send(ticket.id, { kind: "start", title: "Worker" }, "Run delegation");
         await waitFor(async () => {

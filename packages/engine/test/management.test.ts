@@ -144,7 +144,8 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
         const router = { provider: "refreshable", modelId: "dynamic-1" };
         await client.patchSettings({ models: { router } });
         const { id } = await engine.projects.create({ workspaces: [dir] });
-        const project = await engine.openProject(id);
+        using lease = await engine.acquireProject(id);
+        const project = lease.handle;
         const budget = async () =>
           (await project.harness.snapshot(AgentDoc, project.root.id, BACKGROUND_CONTEXT))
             ?.compaction;
@@ -251,12 +252,14 @@ test("settings, model profiles, project updates, and instructions take effect li
         })
       ).project.id;
       const sendAndWait = async (text: string) => {
-        const handle = await engine.openProject(projectId);
+        using lease = await engine.acquireProject(projectId);
+        const { handle } = lease;
         await client.sendRouterMessage(projectId, { text });
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
       };
 
-      const handle = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const { handle } = lease;
       const empty = await client.getProjectUsage(projectId);
       assert.deepEqual(empty.daily, []);
       assert.deepEqual(empty.byRole.router, { totalTokens: 0, cost: 0 });
@@ -350,7 +353,8 @@ test("tool settings merge with project overrides and propagate live", async () =
           worker: { bash: false, powershell: true },
         },
       });
-      const handle = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const { handle } = lease;
       const toolNames = async () =>
         (await handle.root.agent(BACKGROUND_CONTEXT)).tools.map((tool) => tool.name);
       const initialNames = await toolNames();
@@ -403,7 +407,8 @@ test("project deletion closes open handle, removes its storage directory, and le
     {
       const projectId = (await client.createProject({ workspaces: [ws], title: "Temp" })).project
         .id;
-      const handle = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const { handle } = lease;
       await client.sendRouterMessage(projectId, { text: "hi" });
       await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
@@ -473,7 +478,8 @@ test("model slot resolution overlays settings on defaults per role", async () =>
 test("project usage accepts image tokens as part of output, not extra spend", async () => {
   await withTestEngine(async ({ engine, client, dir }) => {
     const { id } = await engine.projects.create({ workspaces: [dir] });
-    const project = await engine.openProject(id);
+    using lease = await engine.acquireProject(id);
+    const project = lease.handle;
     await project.harness.commit(async (tx) => {
       const ledger = await tx.doc(UsageDoc, project.root.id);
       ledger.models["test/multimodal"] = {
@@ -497,7 +503,7 @@ test("Worker usage is merged into project totals and attributed to its own role"
     async ({ client, engine, dir }) => {
       const projectId = (await client.createProject({ title: "Worker usage", workspaces: [dir] }))
         .project.id;
-      const work = await createRouterWork(engine, projectId);
+      using work = await createRouterWork(engine, projectId);
       const ticket = await work.create({ title: "Usage work" });
       await work.send(ticket.id, { kind: "start", title: "Usage work" }, "Usage work");
       await waitFor(
@@ -631,7 +637,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         () => events.some((evt) => evt.type === "summary" && evt.projectId === p2),
         "summary event for p2",
       );
-      const work = await createRouterWork(engine, p1);
+      using work = await createRouterWork(engine, p1);
       const ticket = await work.create({ title: "Job" });
       await work.send(ticket.id, { kind: "start", title: "Do job" }, "Do job");
       await waitFor(
@@ -819,7 +825,8 @@ test("transient project config apply failure retries and converges without anoth
   await withTestEngine(
     async ({ engine, client, dir }) => {
       const { id } = await engine.projects.create({ workspaces: [dir] });
-      const handle = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const { handle } = lease;
       const status = async () =>
         (await client.getDiagnostics()).projects.find((p) => p.id === id)?.configStatus;
       const nextRouter = { provider: "faux", modelId: "faux-2" };

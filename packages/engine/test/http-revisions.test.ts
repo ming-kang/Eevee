@@ -7,7 +7,7 @@ import { createRouterWork, withTestEngine } from "./helpers.ts";
 test("stopping and deleting a Ticket enforce the same revision preconditions", async () => {
   await withTestEngine(async ({ client, dir, url, engine }) => {
     const { project } = await client.createProject({ workspaces: [dir] });
-    const work = await createRouterWork(engine, project.id);
+    using work = await createRouterWork(engine, project.id);
     const { id } = await work.create({ title: "Before" });
     const path = `${url}${API_PREFIX}/projects/${project.id}/tickets/${id}`;
     const tag = (await fetch(path)).headers.get("etag");

@@ -60,8 +60,11 @@ test("cold projects remain lazy; initialized sessions cannot be recreated or exc
     const id = await create();
     const other = await create();
     const path = projectPaths(first.layout, id).sessionDb;
-    await (await first.openProject(id)).router.work.create({ title: "Old" });
-    await first.openProject(other);
+    {
+      using project = await first.acquireProject(id);
+      await project.handle.router.work.create({ title: "Old" });
+    }
+    (await first.acquireProject(other)).release();
     await first.close();
     await rm(path);
     let opens = 0;
@@ -78,20 +81,20 @@ test("cold projects remain lazy; initialized sessions cannot be recreated or exc
       await assert.rejects(readFile(projectPaths(engine.layout, cold).sessionDb), {
         code: "ENOENT",
       });
-      await assert.rejects(engine.openProject(id), /Missing project session/);
+      await assert.rejects(engine.acquireProject(id), /Missing project session/);
       assert.equal(opens, 0);
       await assert.rejects(readFile(path), { code: "ENOENT" });
       await writeFile(path, "");
-      await assert.rejects(engine.openProject(id));
+      await assert.rejects(engine.acquireProject(id));
       assert.equal((await readFile(path)).length, 0);
       await rm(path);
       await (await openNodeSqliteStorage(path)).close(BACKGROUND_CONTEXT);
-      await assert.rejects(engine.openProject(id), /Empty project session/);
+      await assert.rejects(engine.acquireProject(id), /Empty project session/);
       assert.equal(opens, 0);
       await copyFile(projectPaths(engine.layout, other).sessionDb, path);
-      await assert.rejects(engine.openProject(id), /ownership mismatch/);
+      await assert.rejects(engine.acquireProject(id), /ownership mismatch/);
       assert.equal(engine.isProjectOpen(id), false);
-      await engine.openProject(cold);
+      (await engine.acquireProject(cold)).release();
     } finally {
       await engine.close();
     }
@@ -136,7 +139,8 @@ test("project summaries come from persisted activity without opening projects", 
       assert.deepEqual(ctx.engine.snapshotAllSummaries()[brokenId], broken);
       assert.deepEqual(ctx.openedIds, []);
 
-      const live = await ctx.engine.openProject(liveId);
+      using liveLease = await ctx.engine.acquireProject(liveId);
+      const live = liveLease.handle;
       await live.questions.create({ items: [{ question: "Ready?" }] });
       await waitFor(
         () =>
@@ -148,7 +152,7 @@ test("project summaries come from persisted activity without opening projects", 
           ),
         "live summary",
       );
-      await assert.rejects(ctx.engine.openProject(brokenId));
+      await assert.rejects(ctx.engine.acquireProject(brokenId));
       assert.deepEqual(ctx.engine.snapshotAllSummaries()[brokenId], broken);
     } finally {
       abort.abort();
@@ -169,10 +173,11 @@ test("startup reopens only projects with unfinished work", async () => {
     const queuedId = (await first.engine.projects.create({ workspaces: [ws], title: "Queued" })).id;
     const settledId = (await first.engine.projects.create({ workspaces: [ws], title: "Settled" }))
       .id;
-    const settled = await first.engine.openProject(settledId);
+    using settledLease = await first.engine.acquireProject(settledId);
+    const settled = settledLease.handle;
     await settled.questions.create({ items: [{ question: "Keep?" }] });
     await settled.settled();
-    const work = await createRouterWork(first.engine, queuedId);
+    using work = await createRouterWork(first.engine, queuedId);
     const ticket = await work.create({ title: "Queued work" });
     await work.send(ticket.id, { kind: "start", title: "Queued Worker" }, "run queued task");
     await waitFor(
@@ -215,7 +220,7 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
       const workspaces = [process.env.EEVEE_HOME];
       await engine.projects.create({ title: "Cold", workspaces });
       const { id } = await engine.projects.create({ title: "Queued", workspaces });
-      const work = await createRouterWork(engine, id);
+      using work = await createRouterWork(engine, id);
       const ticket = await work.create({ title: "Queued work" });
       await work.send(ticket.id, { kind: "start", title: "Queued Worker" }, "run queued task");
       process.exit(42);

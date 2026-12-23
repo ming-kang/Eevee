@@ -13,7 +13,7 @@ test("project task routes accept and validate the Ticket scope", async () => {
   await withTestEngine(async ({ client, dir, engine, url }) => {
     const projectId = (await client.createProject({ title: "Tasks", workspaces: [dir] })).project
       .id;
-    const work = await createRouterWork(engine, projectId);
+    using work = await createRouterWork(engine, projectId);
     const ticketId = (await work.create({ title: "Scoped" })).id;
 
     assert.deepEqual(await client.listProjectTasks(projectId, { status: "active", ticketId }), {

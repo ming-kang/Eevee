@@ -17,7 +17,7 @@ test("bounded project snapshot paginates all older closed tickets via getProject
   await withTestEngine(async ({ client, engine, dir }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "History" })).project
       .id;
-    const work = await createRouterWork(engine, projectId);
+    using work = await createRouterWork(engine, projectId);
 
     const createdIds: TicketId[] = [];
     for (let i = 1; i <= 70; i += 1) {
@@ -59,7 +59,7 @@ test("ticket search reaches Tickets outside the snapshot and validates its query
   await withTestEngine(async ({ client, engine, dir, url }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "Search" })).project
       .id;
-    const work = await createRouterWork(engine, projectId);
+    using work = await createRouterWork(engine, projectId);
     for (let i = 1; i <= 40; i += 1) {
       const ticket = await work.create({
         title: `Ticket ${i}`,
@@ -90,7 +90,8 @@ test("getQuestion returns full question preview and rejects unknown or malformed
   await withTestEngine(async ({ client, engine, dir, url }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "Questions" }))
       .project.id;
-    const handle = await engine.openProject(projectId);
+    using lease = await engine.acquireProject(projectId);
+    const { handle } = lease;
     const preview = `diff --git a/app.ts b/app.ts\n+${"p".repeat(20_000)}`;
 
     const created = await handle.questions.create(
@@ -179,7 +180,8 @@ test("live project events snapshot stays bounded under 4MiB with 52 large-previe
   await withTestEngine(async ({ client, engine, dir }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "LargeQuestions" }))
       .project.id;
-    const handle = await engine.openProject(projectId);
+    using lease = await engine.acquireProject(projectId);
+    const { handle } = lease;
     const previewBody = "x".repeat(82_000);
     const questionIds: QuestionId[] = [];
 

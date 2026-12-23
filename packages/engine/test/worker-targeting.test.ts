@@ -23,7 +23,7 @@ test("Ticket annotations address the Router, preserve the reference on retry and
       const {
         project: { id },
       } = await client.createProject({ workspaces: [dir], title: "Board" });
-      const work = await createRouterWork(engine, id);
+      using work = await createRouterWork(engine, id);
       const ticket = await work.create({ title: 'Change "direction"' });
       const annotation = {
         source: {
@@ -109,7 +109,7 @@ test("identical Worker ids in two projects do not share cursors or messages", as
     async ({ client, dir, engine }) => {
       const dispatch = async (title: string) => {
         const { project } = await client.createProject({ title, workspaces: [dir] });
-        const work = await createRouterWork(engine, project.id);
+        using work = await createRouterWork(engine, project.id);
         const ticket = await work.create({ title });
         const { workerId } = await work.send(ticket.id, { kind: "start", title }, title);
         await waitFor(
@@ -182,7 +182,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
     async ({ client, dir, engine }) => {
       const projectId = (await client.createProject({ workspaces: [dir], title: "Workers" }))
         .project.id;
-      const work = await createRouterWork(engine, projectId);
+      using work = await createRouterWork(engine, projectId);
       const ticketId = (await work.create({ title: "A B A" })).id;
       const aAbort = new AbortController();
       const bAbort = new AbortController();

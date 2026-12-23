@@ -156,7 +156,8 @@ test("Skills discovery, global & project policy overrides, config export/import,
         );
         assert.equal(seenUserMessages.length, 0);
 
-        const handle = await engine.openProject(projectId);
+        using lease = await engine.acquireProject(projectId);
+        const { handle } = lease;
         await client.sendRouterMessage(projectId, { text: "/skill:shared-skill analyze this" });
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
         assert.ok(seenUserMessages[0]?.includes('<skill name="shared-skill"'));
@@ -255,10 +256,11 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
 
         const projectId = (await client.createProject({ workspaces: [ws], title: "Roles" })).project
           .id;
-        const handle = await engine.openProject(projectId);
+        using lease = await engine.acquireProject(projectId);
+        const { handle } = lease;
         await client.sendRouterMessage(projectId, { text: "inspect" });
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-        const work = await createRouterWork(engine, projectId);
+        using work = await createRouterWork(engine, projectId);
         const ticket = await work.create({ title: "Inspect MCP tools" });
         await work.send(ticket.id, { kind: "start", title: "Inspect" }, "inspect");
         await waitFor(() => workerTools.length > 0, "worker run observed tools");
@@ -313,7 +315,8 @@ test("project-level MCP overrides, project-only server with multi-workspace root
         });
         projectId = (await client.createProject({ workspaces: [ws1, ws2], title: "ProjMcp" }))
           .project.id;
-        const handle = await engine.openProject(projectId);
+        using lease = await engine.acquireProject(projectId);
+        const { handle } = lease;
         const agentTools = async () =>
           (await handle.root.agent(BACKGROUND_CONTEXT)).tools.map((t) => t.name);
         await waitFor(
@@ -358,7 +361,8 @@ test("project-level MCP overrides, project-only server with multi-workspace root
       async ({ client, engine }) => {
         const reopenedState = await client.mcp(projectId).getState();
         assert.ok(Object.hasOwn(reopenedState.projectServers, "projonly"));
-        const handle = await engine.openProject(projectId);
+        using lease = await engine.acquireProject(projectId);
+        const { handle } = lease;
         await waitFor(() => projOnlySrv.openCount > prevOpens, "reopened project server");
         await waitFor(
           async () =>
@@ -404,7 +408,8 @@ test("global MCP config changes propagate live to multiple open projects and sup
     const { client, engine } = sharedCtx;
     {
       const sendAndWait = async (projectId: ProjectId, text: string) => {
-        const handle = await engine.openProject(projectId);
+        using lease = await engine.acquireProject(projectId);
+        const { handle } = lease;
         await client.sendRouterMessage(projectId, { text });
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
       };
@@ -485,7 +490,7 @@ test("project.env reaches project stdio MCP servers and restarts them on project
           env: { PROJ_TOKEN: "v1" },
         })
       ).project.id;
-      await engine.openProject(projectId);
+      (await engine.acquireProject(projectId)).release();
       await waitFor(() => seenEnvs.some((e) => e.PROJ_TOKEN === "v1"), "initial project.env MCP");
       assert.equal(seenEnvs.at(-1)?.BASE_KEY, "base");
 
@@ -515,7 +520,8 @@ test("concurrent project MCP mutations serialize per project without leaking tra
     {
       const projectId = (await client.createProject({ workspaces: [ws], title: "ConcurrentMcp" }))
         .project.id;
-      const handle = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const { handle } = lease;
       await Promise.all([
         client.mcp(projectId).upsertServer("srva", {
           config: { command: "a-cmd", exposure: "direct" },
@@ -567,7 +573,8 @@ test("global MCP delete and putConfig prune orphan project partial overrides and
       });
       const projectId = (await client.createProject({ workspaces: [ws], title: "OrphanPrune" }))
         .project.id;
-      const handle = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const { handle } = lease;
       await client.mcp(projectId).putConfig({
         servers: {
           s1: { enabled: false },
@@ -664,7 +671,8 @@ test("importConfig keeps the imported config when a live project fails to apply 
           projonly: { command: "proj-cmd", exposure: "direct" },
         },
       });
-      const handle = await engine.openProject(project.id);
+      using lease = await engine.acquireProject(project.id);
+      const { handle } = lease;
       const originalConfigApplied = handle.configApplied.bind(handle);
       handle.configApplied = async () => {
         handle.configApplied = originalConfigApplied;
@@ -719,7 +727,8 @@ test("global MCP mutations serialize with overlapping project MCP mutations", as
           projonly: { command: "proj-cmd", exposure: "direct" },
         },
       });
-      const handle = await engine.openProject(project.id);
+      using lease = await engine.acquireProject(project.id);
+      const { handle } = lease;
       const originalConfigApplied = handle.configApplied.bind(handle);
 
       const deleteGate = Promise.withResolvers<void>();

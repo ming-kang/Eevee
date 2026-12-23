@@ -20,7 +20,8 @@ test("a file lists the questions asked beside it with the replies they got", asy
   await withTestEngine(
     async ({ client, engine, dir }) => {
       const { id } = (await client.createProject({ workspaces: [dir] })).project;
-      const project = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
       const [workspace = ""] = (await client.listProjects()).projects[0]?.workspaces ?? [];
       const source = { kind: "file", workspace, path: "docs/网络.md", start: 3, end: 3 } as const;
       const question: Annotation = { source, excerpt: "DHCP", feedback: "这是什么？" };

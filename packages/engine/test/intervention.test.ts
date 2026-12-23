@@ -57,7 +57,7 @@ async function startTicket(
   title: string,
   content: string,
 ) {
-  const work = await createRouterWork(engine, projectId);
+  using work = await createRouterWork(engine, projectId);
   const ticket = await work.create({ title });
   const { workerId } = await work.send(ticket.id, { kind: "start", title }, content);
   return { kind: "ticket", ticketId: ticket.id, workerId } as const;
@@ -85,7 +85,8 @@ test("withdraws a queued steer without stopping the Router, and restores remaini
     const { client, engine } = sharedCtx;
     {
       const { project } = await client.createProject({ title: "Queue", workspaces: [ws] });
-      const handle = await engine.openProject(project.id);
+      using lease = await engine.acquireProject(project.id);
+      const { handle } = lease;
       assert.deepEqual(await client.listPromptTemplates(project.id), {
         templates: [{ name: "hold", description: "Hold the run for $1" }],
       });
@@ -204,7 +205,8 @@ test("listRouterEntries paginates ascending/descending, enforces min/max bounds,
     {
       const projectId = (await client.createProject({ workspaces: [ws], title: "History" })).project
         .id;
-      const handle = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const { handle } = lease;
       for (const text of ["msg 1", "msg 2", "msg 3"]) {
         await client.sendRouterMessage(projectId, { text });
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -322,7 +324,8 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
     {
       const projectId = (await client.createProject({ workspaces: [ws], title: "Questions" }))
         .project.id;
-      const handle = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const { handle } = lease;
 
       await assert.rejects(
         client.answerQuestion(projectId, QuestionId.from(99), { answers: ["a"] }),
@@ -782,7 +785,8 @@ test("Router checks image support before admission, but not when replaying a rec
       await client.patchSettings({ models: { router: vision } });
       const sent = await client.sendRouterMessage(project.id, request);
       assert.equal(sent.deduplicated, undefined);
-      await (await engine.openProject(project.id)).root.waitForIdle(BACKGROUND_CONTEXT);
+      using lease = await engine.acquireProject(project.id);
+      await lease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
       await client.patchSettings({ models: { router: plain } });
       assert.deepEqual(await client.sendRouterMessage(project.id, request), {
         ...sent,
@@ -842,7 +846,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
         const {
           project: { id },
         } = await client.createProject({ workspaces: [ws] });
-        const work = await createRouterWork(engine, id);
+        using work = await createRouterWork(engine, id);
         const ticket = await work.create({ title: "Layout", body: "Check small screens." });
         ticketId = ticket.id;
         await client.sendRouterMessage(id, {
@@ -945,11 +949,12 @@ test("Router steer to a held Worker is queued once and yields a single final rep
         project: { id },
       } = await client.createProject({ workspaces: [dir] });
       const { ticketId: tid, workerId } = await startTicket(engine, id, "Guide", "Hold me");
-      const work = await createRouterWork(engine, id);
+      using work = await createRouterWork(engine, id);
       try {
         await waitFor(() => started, "held Worker");
         await work.send(tid, { kind: "send", workerId }, "After that");
-        const handle = await engine.openProject(id);
+        using lease = await engine.acquireProject(id);
+        const { handle } = lease;
         const watch = await handle.tickets.watch(tid, workerId);
         try {
           const queued = parseConversationView(

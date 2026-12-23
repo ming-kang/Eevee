@@ -61,7 +61,8 @@ test("project MCP init does not block other projects, export, or same-project sa
       await engine.settings.put({ backgroundAfterMs: 1234 });
       const a = await engine.projects.create({ workspaces: [wsA], title: "A" });
       const b = await engine.projects.create({ workspaces: [wsB], title: "B" });
-      const [handleA] = await Promise.all([engine.openProject(a.id), engine.openProject(b.id)]);
+      const opened = await Promise.all([a.id, b.id].map((id) => engine.acquireProject(id)));
+      for (const lease of opened) lease.release();
       let aDone = false;
       const upsertA = engine
         .mcp(a.id)
@@ -104,7 +105,9 @@ test("project MCP init does not block other projects, export, or same-project sa
       assert.deepEqual([r1.project.title, r1.project.routerInstructions], ["A1", undefined]);
       assert.deepEqual([r2.project.title, r2.project.routerInstructions], ["A1", "Second"]);
       assert.deepEqual([finalA.title, finalA.routerInstructions], ["A1", "Second"]);
-      const tools = (await handleA.root.agent(BACKGROUND_CONTEXT)).tools.map((t) => t.name);
+      using projectA = await engine.acquireProject(a.id);
+      assert.equal(projectA.handle, opened[0]?.handle);
+      const tools = (await projectA.handle.root.agent(BACKGROUND_CONTEXT)).tools.map((t) => t.name);
       assert.ok(tools.includes("mcp__slowa__a_tool"));
     } finally {
       gate.release();
@@ -120,7 +123,7 @@ test("closing or deleting during MCP initialization cancels the wait without acc
     await withTestEngine(
       async ({ engine, dir }) => {
         const { id } = await engine.projects.create({ workspaces: [dir] });
-        await engine.openProject(id);
+        (await engine.acquireProject(id)).release();
         const saving = engine.mcp(id).upsertServer("held", { config: { command: "held" } });
         const rejected = assert.rejects(saving, {
           code: close ? "engine_closed" : "project_not_found",
@@ -144,7 +147,7 @@ test("superseding an MCP save cannot replace the earlier caller's committed serv
   await withTestEngine(
     async ({ engine, dir }) => {
       const { id } = await engine.projects.create({ workspaces: [dir] });
-      await engine.openProject(id);
+      (await engine.acquireProject(id)).release();
       const mcp = engine.mcp(id);
       const first = mcp.upsertServer("slow", { config: { command: "slow" } });
       try {

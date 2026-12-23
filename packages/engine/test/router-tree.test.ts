@@ -50,7 +50,8 @@ test("Tree and history share attributed marks but keep original messages and mod
   await withTestEngine(
     async ({ client, engine, dir }) => {
       const { id } = (await client.createProject({ workspaces: [dir] })).project;
-      const project = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
       await talk(project, "Initial request");
       const original = await project.root.context(context);
       const [answer, prompt] = (await client.getRouterTree(id)).rows;
@@ -111,7 +112,8 @@ test("browsing and bookmarking while a response is running neither interrupts no
   await withTestEngine(
     async ({ client, engine, dir }) => {
       const { id } = (await client.createProject({ workspaces: [dir] })).project;
-      const project = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
       await project.router.send("Stay on this task");
       await running.promise;
       try {
@@ -154,7 +156,8 @@ test("mark targets are stable through retries and rebuilding the derived index",
     let old = 0;
     await withTestEngine(async ({ client, engine }) => {
       id = (await client.createProject({ workspaces: [dir] })).project.id;
-      const project = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
       path = projectPaths(engine.layout, id).routerIndex;
       await talk(project, "Question");
       const [answer, user] = (await client.getRouterTree(id)).rows;
@@ -194,7 +197,8 @@ test("Tree pages can change precision around the same entry, search outside a pa
   await withTestEngine(
     async ({ client, engine, dir, url }) => {
       const id = (await client.createProject({ workspaces: [dir] })).project.id;
-      const project = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
       for (const request of [`${"a".repeat(800)}独特片段`, "second", "third"])
         await talk(project, request);
       const user = await client.getRouterTree(id, { mode: "user", limit: 2 });
@@ -249,7 +253,8 @@ test("Tree previews keep line breaks so clients can recognize Markdown blocks", 
   await withTestEngine(
     async ({ client, engine, dir }) => {
       const { id } = (await client.createProject({ workspaces: [dir] })).project;
-      await talk(await engine.openProject(id), "Which path first?");
+      using lease = await engine.acquireProject(id);
+      await talk(lease.handle, "Which path first?");
       assert.equal((await client.getRouterTree(id)).rows[0]?.preview, answer);
       assert.match(
         (await client.getRouterTree(id, { query: "fix csv" })).rows[0]?.preview ?? "",

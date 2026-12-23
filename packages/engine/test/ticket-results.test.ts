@@ -97,7 +97,7 @@ test("Ticket results keep each run addressable during later work, after compacti
       async ({ client, engine }) => {
         projectId = (await client.createProject({ workspaces: [workspace], title: "History" }))
           .project.id;
-        const work = await createRouterWork(engine, projectId);
+        using work = await createRouterWork(engine, projectId);
         ticketId = (await work.create({ title: "Two deliveries" })).id;
         assert.deepEqual(await client.listTicketResults(projectId, ticketId), {
           results: [],
@@ -269,7 +269,7 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
     async ({ client, url, dir, engine }) => {
       const projectId = (await client.createProject({ workspaces: [dir], title: "Reports" }))
         .project.id;
-      const work = await createRouterWork(engine, projectId);
+      using work = await createRouterWork(engine, projectId);
       const ticketId = (await work.create({ title: "Filtering" })).id;
       const first = await work.send(
         ticketId,
@@ -385,7 +385,7 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
 test("Ticket result HTTP queries and Worker paths reject invalid parameters", async () => {
   await withTestEngine(async ({ client, url, dir, engine }) => {
     const projectId = (await client.createProject({ workspaces: [dir] })).project.id;
-    const work = await createRouterWork(engine, projectId);
+    using work = await createRouterWork(engine, projectId);
     const ticketId = (await work.create({ title: "Validation" })).id;
     const ticketPath = `${url}${API_PREFIX}/projects/${projectId}/tickets/${ticketId}`;
     const base = `${ticketPath}/results`;

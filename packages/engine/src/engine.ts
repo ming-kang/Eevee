@@ -1,7 +1,6 @@
 import type { Models } from "@earendil-works/pi-ai";
 import { errorMessage, readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
-import type { ProjectHandle } from "@eevee/core";
 import type {
   ProjectActivitySummary,
   ProjectDiagnostic,
@@ -90,10 +89,6 @@ export class Engine {
 
   acquireProject(projectId: ProjectId) {
     return this.#ctx.pool.acquireProject(projectId);
-  }
-
-  openProject(projectId: ProjectId): Promise<ProjectHandle> {
-    return this.#ctx.pool.openProject(projectId);
   }
 
   isProjectOpen(projectId: ProjectId): boolean {

@@ -184,7 +184,7 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
           return true;
         });
 
-        const work = await createRouterWork(engine, projectId);
+        using work = await createRouterWork(engine, projectId);
         const draft = await work.create({ title: "Draft without worker", body: "v1" });
         const sendDraft = () => work.send(draft.id, { kind: "start", title: "Work" }, "work");
         await assert.rejects(sendDraft(), { code: "model_unconfigured" });
@@ -211,7 +211,8 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         assert.deepEqual(await client.sendRouterMessage(projectId, { text: "hello router" }), {
           ok: true,
         });
-        const handle = await engine.openProject(projectId);
+        using lease = await engine.acquireProject(projectId);
+        const { handle } = lease;
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
         await assert.rejects(sendDraft(), { code: "provider_unauthenticated" });
 
@@ -340,7 +341,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and the Rou
         }
       })();
       await client.sendRouterMessage(projectId, { text: "start work" });
-      const work = await createRouterWork(engine, projectId);
+      using work = await createRouterWork(engine, projectId);
       const ticket = await work.create({ title: "Help out" });
       await work.send(ticket.id, { kind: "start", title: "Helper" }, "helper job");
       const ticketId = ticket.id;
@@ -551,7 +552,7 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
       await mkdir(ws);
       const projectId = (await client.createProject({ workspaces: [ws], title: "Worker status" }))
         .project.id;
-      const work = await createRouterWork(engine, projectId);
+      using work = await createRouterWork(engine, projectId);
       const draft = await work.create({ title: "Flaky" });
       const ticket = async () => (await client.getTicket(projectId, draft.id)).ticket;
       const routerText = async () =>
@@ -699,7 +700,7 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
           ["Precise", model],
         ],
       );
-      const work = await createRouterWork(engine, projectId);
+      using work = await createRouterWork(engine, projectId);
       const draft = await work.create({ title: "Work", profile: "Balanced" });
       const profiled = await work.send(
         draft.id,
@@ -727,7 +728,8 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
       );
       const dedupeProject = (await client.createProject({ workspaces: [ws], title: "Dedupe" }))
         .project.id;
-      const dedupeHandle = await engine.openProject(dedupeProject);
+      using dedupeLease = await engine.acquireProject(dedupeProject);
+      const dedupeHandle = dedupeLease.handle;
       const routerText = async () =>
         JSON.stringify(await client.listRouterEntries(dedupeProject, { limit: 200 }));
       const first = await client.sendRouterMessage(dedupeProject, {
@@ -823,14 +825,15 @@ test("HTTP controls: settings patch, project merge and context settings, env val
         ["not_open", undefined, undefined, undefined],
       );
 
-      const work = await createRouterWork(engine, projectId);
+      using work = await createRouterWork(engine, projectId);
       const worker = await work.create({ title: "Work item" });
       await work.send(worker.id, { kind: "start", title: "Work item" }, "Work item");
       await waitFor(async () => {
         const state = await client.getProjectState(projectId);
         return state.tickets[0]?.status === "review";
       }, "ticket to settle idle");
-      const handle = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const { handle } = lease;
       const question = await handle.questions.create(
         { ticketId: worker.id, items: [{ question: "Review me?" }] },
         BACKGROUND_CONTEXT,
@@ -966,7 +969,8 @@ test("Router retries failed and aborted turns and regenerates completed turns wi
         await client.patchSettings({ models: { router: slow ? slowSlot : normalSlot } });
         const projectId = (await client.createProject({ workspaces: [ws], title: `Retry-${mode}` }))
           .project.id;
-        const project = await engine.openProject(projectId);
+        using lease = await engine.acquireProject(projectId);
+        const project = lease.handle;
         const original = slow
           ? fauxAssistantMessage("interrupted old reply ".repeat(80))
           : fauxAssistantMessage("old reply", {
@@ -1069,9 +1073,9 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
           env: { TEST_SECRET: envValue },
         })
       ).project.id;
-      await engine.openProject(projectId);
+      (await engine.acquireProject(projectId)).release();
       await client.compactRouter(projectId);
-      const work = await createRouterWork(engine, projectId);
+      using work = await createRouterWork(engine, projectId);
       const start = async (title: string, content: string) => {
         const ticket = await work.create({ title });
         return (await work.send(ticket.id, { kind: "start", title: `Worker: ${title}` }, content))

@@ -200,11 +200,6 @@ export class ProjectPool {
     return lease(current);
   }
 
-  async openProject(projectId: ProjectId): Promise<ProjectHandle> {
-    using project = await this.acquireProject(projectId);
-    return project.handle;
-  }
-
   async deleteProject<T>(
     projectId: ProjectId,
     remove: (deletion: ProjectDeletion) => Promise<T>,
@@ -225,7 +220,11 @@ export class ProjectPool {
     const errors: unknown[] = [];
     const recoverNext = async (): Promise<void> => {
       for (let id = pending.shift(); id !== undefined && !this.#closed; id = pending.shift()) {
-        await this.openProject(id).catch((error: unknown) => errors.push(error));
+        try {
+          using _lease = await this.acquireProject(id);
+        } catch (error) {
+          errors.push(error);
+        }
       }
     };
     await Promise.all(Array.from({ length: RECOVERY_CONCURRENCY }, recoverNext));

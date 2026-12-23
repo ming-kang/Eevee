@@ -65,7 +65,8 @@ test("Router can browse from year to day, page through excerpts and recover the 
   await withTestEngine(
     async ({ engine, client, dir }) => {
       const id = (await client.createProject({ title: "Calendar", workspaces: [dir] })).project.id;
-      const project = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
       await talk(project, original);
       await talk(project, "Browse");
       assert.equal(pages.length, 6);
@@ -108,7 +109,8 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
     const options = { dir, faux, responseFactory };
     await withTestEngine(async ({ engine, client }) => {
       projectId = (await client.createProject({ title: "History", workspaces: [dir] })).project.id;
-      const project = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const project = lease.handle;
       path = projectPaths(engine.layout, projectId).routerIndex;
       await talk(project, `${"甲".repeat(500)}项目伙伴\nKeep this exact line.${"乙".repeat(500)}`);
       const previous = (await project.root.entries({}, 10, undefined, context)).items.find(
@@ -126,10 +128,11 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
     }, options);
     await rm(path);
     await withTestEngine(async ({ engine }) => {
-      await talk(await engine.openProject(projectId), "Recall");
+      using lease = await engine.acquireProject(projectId);
+      await talk(lease.handle, "Recall");
       assert.equal(recalls.length, 3);
       assert.equal(recalls[2], recalls[0]);
-      await talk(await engine.openProject(projectId), "Old link");
+      await talk(lease.handle, "Old link");
       assert.match(recalls[3] ?? "", /No such Router message/);
       assert.doesNotMatch(recalls[3] ?? "", /Current answer|Obsolete answer/);
     }, options);
@@ -156,7 +159,7 @@ test("Worker history and file reads cannot access Router history, even with a me
   await withTestEngine(
     async ({ engine, client, dir }) => {
       const { project } = await client.createProject({ title: "Access", workspaces: [dir] });
-      const work = await createRouterWork(engine, project.id);
+      using work = await createRouterWork(engine, project.id);
       await talk(work.handle, "Router-only text");
       const original = (await work.handle.root.entries({}, 10, undefined, context)).items.find(
         (entry) =>
@@ -215,7 +218,8 @@ test("retry excludes already indexed tool-turn messages without reassigning thei
   await withTestEngine(
     async ({ engine, client, dir }) => {
       const id = (await client.createProject({ title: "Retry", workspaces: [dir] })).project.id;
-      const project = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
       await talk(project, "Consider this.");
       assert.match(oldLink, /^eevee:m-\d+$/);
       const tools = () => client.getRouterTree(id, { mode: "all", query: "history" });
@@ -256,7 +260,8 @@ test("recall sees settled events during a tool turn without overriding Router co
     await withTestEngine(
       async ({ engine, client }) => {
         const id = (await client.createProject({ title: "Cut", workspaces: [dir] })).project.id;
-        const project = await engine.openProject(id);
+        using lease = await engine.acquireProject(id);
+        const project = lease.handle;
         await talk(project, "My original request");
         assert.match(recalled, /My original request/);
         const user = (await client.getRouterTree(id, { mode: "user" })).rows[0];
@@ -366,8 +371,9 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
           tools: { router: { codemode: true } },
         })
       ).project.id;
-      const project = await engine.openProject(projectId);
-      const work = await createRouterWork(engine, projectId);
+      using lease = await engine.acquireProject(projectId);
+      const project = lease.handle;
+      using work = await createRouterWork(engine, projectId);
       ticketId = (await work.create({ title: "Long messages" })).id;
       path = projectPaths(engine.layout, projectId).routerIndex;
 
@@ -406,7 +412,8 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
 
     await rm(path);
     await withTestEngine(async ({ engine }) => {
-      const project = await engine.openProject(projectId);
+      using lease = await engine.acquireProject(projectId);
+      const project = lease.handle;
       await talk(project, "Recall");
       const rebuilt = recalls.at(-1) ?? "";
       assert.equal(occurrences(rebuilt, direct), 1);
@@ -452,7 +459,8 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
         workspaces: [dir],
         tools: { router: { codemode: true } },
       });
-      const project = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
       const path = projectPaths(engine.layout, id).routerIndex;
       const request = `Original request. ${"a".repeat(12_400)}\nExact second line.\nEnd of request.`;
       await talk(project, request);

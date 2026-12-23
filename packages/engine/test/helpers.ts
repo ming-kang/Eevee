@@ -29,6 +29,7 @@ import type {
 } from "@eevee/protocol";
 import { ProjectId } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
+import type { Engine } from "../src/engine.ts";
 import { startForegroundEngine } from "../src/index.ts";
 import type { ForegroundEngineHandle, StartForegroundEngineOptions } from "../src/server.ts";
 
@@ -42,7 +43,7 @@ export function apiError(status: number, code?: string): (error: unknown) => boo
     (code === undefined || error.error.code === code);
 }
 
-export type RouterWorkFixture = {
+export type RouterWorkFixture = Disposable & {
   readonly handle: ProjectHandle;
   create(input: CreateTicketRequest): Promise<Ticket>;
   update(ticketId: TicketId, input: UpdateTicketRequest): Promise<Ticket>;
@@ -52,12 +53,13 @@ export type RouterWorkFixture = {
 let nextRouterTaskId = 1_000_000;
 
 export async function createRouterWork(
-  engine: { openProject(projectId: ProjectId): Promise<ProjectHandle> },
+  engine: Pick<Engine, "acquireProject">,
   projectId: ProjectId,
 ): Promise<RouterWorkFixture> {
-  const handle = await engine.openProject(projectId);
+  const { handle, release } = await engine.acquireProject(projectId);
   return {
     handle,
+    [Symbol.dispose]: release,
     create: (input) => handle.router.work.create(input),
     update: (ticketId, input) => handle.router.work.update(ticketId, input),
     send: (ticketId, target, content) => {

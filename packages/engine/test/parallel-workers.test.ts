@@ -92,6 +92,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
   const projectId = (await client.createProject({ workspaces: [dir], title: "Parallel" })).project
     .id;
   const work = await createRouterWork(engine.engine, projectId);
+  t.after(() => work[Symbol.dispose]());
   const ticketId = (await work.create({ title: "Shared Ticket" })).id;
   reviewTicketId = ticketId;
   stream = (async () => {

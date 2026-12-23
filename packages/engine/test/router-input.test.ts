@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
@@ -37,7 +38,8 @@ test("Router admits slow inputs in order, independently per project, and replays
     await writeFile(join(engine.layout.root, "prompts", "first.md"), "First request");
     const { id } = await projects.create({ workspaces: [dir] });
     const other = await projects.create({ workspaces: [dir] });
-    const handle = await engine.openProject(id);
+    using lease = await engine.acquireProject(id);
+    const { handle } = lease;
     const gate = holdPreparation(handle);
     const first = projects.sendRouterMessage(id, {
       text: "/first",
@@ -89,7 +91,8 @@ test("stop and manual compaction cannot overtake an earlier input", async () => 
   await withTestEngine(async ({ engine, dir }) => {
     const { projects } = engine;
     const { id } = await projects.create({ workspaces: [dir] });
-    const handle = await engine.openProject(id);
+    using lease = await engine.acquireProject(id);
+    const { handle } = lease;
     const order: string[] = [];
     const gate = holdPreparation(handle);
     const { router, root } = handle;
@@ -119,33 +122,41 @@ test("stop and manual compaction cannot overtake an earlier input", async () => 
 });
 
 test("manual compaction holds a lease but releases the input queue after admission", async () => {
-  await withTestEngine(async ({ engine, dir }) => {
-    const { projects } = engine;
-    const { id } = await projects.create({ workspaces: [dir] });
-    const { router } = await engine.openProject(id);
-    const waiting = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    router.startCompaction = async () => async () => {
-      waiting.resolve();
-      await finish.promise;
-      return { ok: true, compacted: true };
-    };
-    const result = projects.compactRouter(id);
-    await waiting.promise;
-    try {
-      await projects.stopRouter(id);
-    } finally {
-      finish.resolve();
-    }
-    assert.equal((await result).compacted, true);
-  }, options);
+  await withTestEngine(
+    async ({ engine, dir }) => {
+      const { projects } = engine;
+      const { id } = await projects.create({ workspaces: [dir] });
+      const lease = await engine.acquireProject(id);
+      const { router } = lease.handle;
+      const waiting = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      router.startCompaction = async () => async () => {
+        waiting.resolve();
+        await finish.promise;
+        return { ok: true, compacted: true };
+      };
+      lease.release();
+      const result = projects.compactRouter(id);
+      await waiting.promise;
+      try {
+        await projects.stopRouter(id);
+        await delay(150);
+        assert.equal(engine.isProjectOpen(id), true);
+      } finally {
+        finish.resolve();
+      }
+      assert.equal((await result).compacted, true);
+    },
+    { ...options, projectIdleMs: 40 },
+  );
 });
 
 test("late preparation cannot start work after project deletion or Engine shutdown", async () => {
   await withTestEngine(async ({ engine, foreground, dir }) => {
     for (const close of [false, true]) {
       const { id } = await engine.projects.create({ workspaces: [dir] });
-      const gate = holdPreparation(await engine.openProject(id));
+      using lease = await engine.acquireProject(id);
+      const gate = holdPreparation(lease.handle);
       const sent = engine.projects.sendRouterMessage(id, {
         text: "/skill:missing Late",
         requestId: "late",
@@ -168,7 +179,8 @@ test("an edited message replaces the sent one, keeping its attachments and dropp
       await writeFile(join(engine.layout.root, "prompts", "tidy.md"), "Tidy up: $1");
       await writeFile(join(dir, "note.txt"), "note");
       const { project } = await client.createProject({ workspaces: [dir] });
-      const { root } = await engine.openProject(project.id);
+      using lease = await engine.acquireProject(project.id);
+      const { root } = lease.handle;
       const original = {
         text: "/tidy hedaer",
         attachments: [

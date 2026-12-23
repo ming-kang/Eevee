@@ -835,7 +835,8 @@ test("provider, model profile, and global skills writes wait behind an in-flight
       const workspace = join(dir, "workspace");
       await mkdir(workspace, { recursive: true });
       const project = await engine.projects.create({ workspaces: [workspace], title: "Apply" });
-      const handle = await engine.openProject(project.id);
+      using lease = await engine.acquireProject(project.id);
+      const { handle } = lease;
 
       let resolveApplyEntered = () => {};
       const applyEntered = new Promise<void>((resolve) => {
@@ -955,7 +956,7 @@ test("catalog updates, reload and import reconcile open roles with fresh project
         const { project } = await client.createProject({ workspaces: [dir] });
         return createRouterWork(engine, project.id);
       };
-      const work = await open();
+      using work = await open();
       const { handle } = work;
       await handle.configApplied();
       const initial = await effectiveRouterConfig(handle);
@@ -970,7 +971,8 @@ test("catalog updates, reload and import reconcile open roles with fresh project
       const original = (await worker())?.compaction;
       await client.updateProviderModel(choice.provider, choice.modelId, { contextWindow: 32_000 });
       await handle.configApplied();
-      const fresh = await effectiveRouterConfig((await open()).handle);
+      using freshWork = await open();
+      const fresh = await effectiveRouterConfig(freshWork.handle);
       assert.notDeepEqual(fresh.compaction, initial.compaction);
       assert.deepEqual(await effectiveRouterConfig(handle), fresh);
       assert.notDeepEqual((await worker())?.compaction, original);
@@ -1019,7 +1021,8 @@ test("default profiles track the published catalog and stop refreshing on close"
       const worker = { provider: "new-model", modelId: "m" };
       await client.putSettings({ models: { worker } });
       const { id } = await engine.projects.create({ workspaces: [dir] });
-      const handle = await engine.openProject(id);
+      using lease = await engine.acquireProject(id);
+      const { handle } = lease;
       const profiles = async () => {
         const agent = await handle.root.agent(BACKGROUND_CONTEXT);
         return agent.sections

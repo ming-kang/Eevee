@@ -36,13 +36,13 @@ test("deleting a project while it opens rejects the open and leaves nothing open
   await withEngine(async (engine, workspace) => {
     const project = await engine.projects.create({ workspaces: [workspace], title: "Race" });
 
-    const opening = engine.openProject(project.id);
+    const opening = engine.acquireProject(project.id);
     const deleting = engine.projects.delete(project.id);
 
     await assert.rejects(opening, isNotFound);
     assert.deepEqual(await deleting, { ok: true, id: project.id });
     assert.equal(engine.isProjectOpen(project.id), false);
-    await assert.rejects(engine.openProject(project.id), isNotFound);
+    await assert.rejects(engine.acquireProject(project.id), isNotFound);
   });
 });
 
@@ -68,12 +68,18 @@ test("reusing a title never revives an old URL or cursor", async () => {
   await withEngine(async (engine, workspace) => {
     const input = { title: "Naming", workspaces: [workspace] };
     const first = await engine.projects.create(input);
-    await (await createRouterWork(engine, first.id)).create({ title: "First" });
+    {
+      using work = await createRouterWork(engine, first.id);
+      await work.create({ title: "First" });
+    }
     await engine.projects.delete(first.id);
     const second = await engine.projects.create(input);
-    await (await createRouterWork(engine, second.id)).create({ title: "Second" });
+    {
+      using work = await createRouterWork(engine, second.id);
+      await work.create({ title: "Second" });
+    }
     assert.notEqual(first.id, second.id);
-    await assert.rejects(engine.openProject(first.id), isNotFound);
+    await assert.rejects(engine.acquireProject(first.id), isNotFound);
     assert.equal(engine.snapshotAllSummaries()[first.id], undefined);
   });
 });
@@ -90,12 +96,14 @@ test("concurrent readers share a failed open and a later request can retry", asy
   await Promise.all([
     assert.rejects(engine.projects.getState(id), /storage offline/),
     assert.rejects(engine.projects.searchTickets(id, { q: "any" }), /storage offline/),
-    assert.rejects(engine.openProject(id), /storage offline/),
+    assert.rejects(engine.acquireProject(id), /storage offline/),
   ]);
   assert.equal(attempts, 1);
   assert.equal(engine.isProjectOpen(id), false);
-  const [first, second] = await Promise.all([engine.openProject(id), engine.openProject(id)]);
-  assert.equal(first, second);
+  const [first, second] = await Promise.all([engine.acquireProject(id), engine.acquireProject(id)]);
+  first.release();
+  second.release();
+  assert.equal(first.handle, second.handle);
   assert.equal(attempts, 2);
 });
 
@@ -113,11 +121,11 @@ test("the first Pi commit can fail and retry without arming recovery", async (t)
       return storage;
     },
   });
-  await assert.rejects(engine.openProject(id), /first commit failed/);
+  await assert.rejects(engine.acquireProject(id), /first commit failed/);
   assert.equal(engine.store.sessionInitialized(id), false);
   assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
   fail = false;
-  await engine.openProject(id);
+  (await engine.acquireProject(id)).release();
   assert.equal(engine.store.sessionInitialized(id), true);
   assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
 });
@@ -129,11 +137,12 @@ test("a committed namespace survives failure to mark the session initialized", a
     db.exec(
       "CREATE TRIGGER fail_init BEFORE UPDATE OF session_initialized ON projects BEGIN SELECT RAISE(ABORT, 'init failed'); END",
     );
-    await assert.rejects(engine.openProject(id), /init failed/);
+    await assert.rejects(engine.acquireProject(id), /init failed/);
     assert.equal(engine.isProjectOpen(id), false);
     assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
     db.exec("DROP TRIGGER fail_init");
-    const handle = await engine.openProject(id);
+    using lease = await engine.acquireProject(id);
+    const { handle } = lease;
     assert.equal(
       db.prepare("SELECT session_initialized FROM projects").get()?.session_initialized,
       1,
@@ -164,7 +173,8 @@ test("a failed Session is evicted and reopens from the last durable commit", asy
   t.after(() => engine.close());
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10 }));
   const { id } = await engine.projects.create({ workspaces: [dir] });
-  const original = await engine.openProject(id);
+  using originalLease = await engine.acquireProject(id);
+  const original = originalLease.handle;
   await original.router.work.create({ title: "Persisted" });
   await original.settled();
   const frames: string[] = [];
@@ -172,7 +182,8 @@ test("a failed Session is evicted and reopens from the last durable commit", asy
   fail = true;
   await assert.rejects(original.router.work.create({ title: "Rejected" }), /storage offline/);
   assert.equal((await original.harness.closed).kind, "failed");
-  const reopened = await engine.openProject(id);
+  using reopenedLease = await engine.acquireProject(id);
+  const reopened = reopenedLease.handle;
   assert.notEqual(reopened, original);
   assert.deepEqual(frames, ["reset"]);
   assert.deepEqual(
@@ -197,14 +208,14 @@ for (const phase of ["marked", "renamed"] as const) {
       oldId = project.id;
       const oldPaths = projectPaths(layout, project.id);
       assert.equal(await readFile(join(oldPaths.dir, ".owner"), "utf8"), project.id);
-      const work = await createRouterWork(engine, project.id);
+      using work = await createRouterWork(engine, project.id);
       await work.create({ title: "Old project data" });
       assert.equal((await engine.projects.getState(project.id)).tickets.length, 1);
       const deletion = engine.store.markProjectDeleting(project.id);
       assert.ok(deletion);
       assert.deepEqual(engine.projects.list(), []);
       assert.throws(() => engine.projects.get(project.id), isNotFound);
-      await assert.rejects(engine.openProject(project.id), isNotFound);
+      await assert.rejects(engine.acquireProject(project.id), isNotFound);
       if (phase === "renamed") {
         await engine.close();
         await mkdir(layout.trashDir);
@@ -233,7 +244,7 @@ test("opening a project refuses a directory with a mismatched owner", async () =
     const layout = dataDirLayout(join(workspace, "..", "home"));
     const paths = projectPaths(layout, project.id);
     await writeFile(join(paths.dir, ".owner"), "another-project");
-    await assert.rejects(engine.openProject(project.id), /storage ownership mismatch/);
+    await assert.rejects(engine.acquireProject(project.id), /storage ownership mismatch/);
     await assert.rejects(engine.projects.delete(project.id), /storage ownership mismatch/);
     assert.equal(await readFile(join(paths.dir, ".owner"), "utf8"), "another-project");
     await assert.rejects(readFile(paths.sessionDb), { code: "ENOENT" });
@@ -275,7 +286,7 @@ test("unreadable project documents are isolated from listing, recovery and readi
     await engine.recoverProjects();
     assert.deepEqual(await engine.ready(), { ready: true, issues: [] });
     assert.deepEqual((await engine.projects.getState(healthy.id)).tickets, []);
-    await assert.rejects(engine.openProject(unknownField), isNotFound);
+    await assert.rejects(engine.acquireProject(unknownField), isNotFound);
   } finally {
     await engine.close();
   }
@@ -390,7 +401,8 @@ test("a lease on a closed session cannot keep its replacement alive", async (t) 
 
 test("a lease taken while eviction is deciding keeps the same runtime open", async (t) => {
   const { engine, id } = await openIdleEngine(t);
-  const handle = await engine.openProject(id);
+  const initial = await engine.acquireProject(id);
+  const { handle } = initial;
   const canEvict = handle.canEvict.bind(handle);
   const entered = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
@@ -399,6 +411,7 @@ test("a lease taken while eviction is deciding keeps the same runtime open", asy
     await proceed.promise;
     return canEvict(context);
   };
+  initial.release();
   await entered.promise;
   const lease = await engine.acquireProject(id);
   proceed.resolve();
@@ -428,9 +441,11 @@ test("pending Worker runs keep an unattended project open", async (t) => {
     defaultModelSlots: { router: slot, worker: slot },
   });
   t.after(async () => gate.resolve());
-  const work = await createRouterWork(engine, id);
-  const ticket = await work.create({ title: "Background work" });
-  await work.send(ticket.id, { kind: "start", title: "Worker" }, "do work");
+  {
+    using work = await createRouterWork(engine, id);
+    const ticket = await work.create({ title: "Background work" });
+    await work.send(ticket.id, { kind: "start", title: "Worker" }, "do work");
+  }
   await waitFor(() => workerRunning, "Worker started");
   await delay(150);
   assert.equal(engine.isProjectOpen(id), true);
