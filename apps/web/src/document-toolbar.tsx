@@ -9,11 +9,11 @@ import {
   Route,
 } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useLayoutEffect } from "react";
+import { copyText } from "./copy-text.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { usePickerPopover } from "./picker-popover.ts";
 import { nextSelectIndex } from "./select-core.ts";
-import { useCopyFeedback } from "./ui.tsx";
 
 export type DocumentTool = {
   readonly label: LocaleKey;
@@ -119,7 +119,6 @@ function DocumentMenu({
     180,
     "end",
   );
-  const { copy } = useCopyFeedback("Path copied");
   const items = () =>
     Array.from(
       popover.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [],
@@ -166,7 +165,7 @@ function DocumentMenu({
             data-copy-path
             onClick={() => {
               close(true);
-              void copy(fullPath);
+              void copyText(fullPath, "Path copied");
             }}
           >
             <Route />

@@ -34,6 +34,7 @@ import {
 } from "react";
 import { api, useAction, useQuery, workspaceFetch } from "./api.ts";
 import { canCopyImages, copyImage } from "./copy-image.ts";
+import { copyText } from "./copy-text.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import { useDiskChange } from "./disk-change.ts";
 import { DocumentConflict } from "./document-conflict.tsx";
@@ -92,8 +93,8 @@ import { useScrollMemory } from "./scroll-memory.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { useStoredFlag, wrapLines } from "./stored-flag.ts";
 import { TablePreview } from "./table-preview.tsx";
-import { showError, showToast } from "./toast.tsx";
-import { Empty, ErrorLine, Loading, useCopyFeedback } from "./ui.tsx";
+import { showError, showToast } from "./toast.ts";
+import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import type { WordFacts } from "./word-view.tsx";
 import type { WorkspaceChange } from "./workspace-changes.ts";
 import type { WorkspaceGit } from "./workspace-git.ts";
@@ -580,7 +581,6 @@ const FilePreview = memo(function FilePreview({
       }
     });
   }
-  const { copy } = useCopyFeedback("Copied");
   const showsCode = textKind && !draft && ((!problem && kind === "text") || paged);
   const tools: DocumentTool[] = [
     {
@@ -593,9 +593,10 @@ const FilePreview = memo(function FilePreview({
   ];
   if (findSource) tools.push({ label: "Find in document", icon: Search, run: find.start });
   const patch = showDiff ? diffSummary?.patch : undefined;
-  if (patch) tools.push({ label: "Copy diff", icon: Copy, run: () => void copy(patch()) });
+  if (patch)
+    tools.push({ label: "Copy diff", icon: Copy, run: () => void copyText(patch(), "Copied") });
   else if (textKind && !draft && !problem && content !== undefined)
-    tools.push({ label: "Copy contents", icon: Copy, run: () => void copy(content) });
+    tools.push({ label: "Copy contents", icon: Copy, run: () => void copyText(content, "Copied") });
   else if (showFile && kind === "image" && imageSize && !problem && canCopyImages())
     tools.push({
       label: "Copy image",

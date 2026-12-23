@@ -1,8 +1,8 @@
 import type { UpdateCheckResponse } from "@eevee/protocol";
-import { Check, Copy, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { api, useAction } from "./api.ts";
-import { useCopyText } from "./copy-text.ts";
+import { CopyButton } from "./copy-button.tsx";
 import { useI18n } from "./i18n.tsx";
 import { ErrorLine } from "./ui.tsx";
 
@@ -13,7 +13,6 @@ export function UpdateCheck({ version }: { version: string }) {
   const { t } = useI18n();
   const [found, setFound] = useState<UpdateCheckResponse>();
   const action = useAction();
-  const { copied, copy } = useCopyText();
   return (
     <div className="update-check">
       <div>
@@ -44,15 +43,7 @@ export function UpdateCheck({ version }: { version: string }) {
           </p>
           <div>
             <code>{UPDATE_COMMAND}</code>
-            <button
-              type="button"
-              className="icon"
-              aria-label={t("Copy command")}
-              title={t("Copy command")}
-              onClick={() => void copy(UPDATE_COMMAND)}
-            >
-              {copied ? <Check /> : <Copy />}
-            </button>
+            <CopyButton label="Copy command" text={UPDATE_COMMAND} />
             <a href={RELEASE_NOTES_URL} target="_blank" rel="noreferrer" className="tab">
               <ExternalLink /> {t("What’s new")}
             </a>

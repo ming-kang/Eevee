@@ -50,7 +50,7 @@ import {
   WorkspaceImageGroup,
 } from "./rich-markdown.tsx";
 import { useTheme } from "./theme.ts";
-import { showError } from "./toast.tsx";
+import { showError } from "./toast.ts";
 
 export { type RichMarkdownEnv, RichMarkdownProvider } from "./rich-markdown.tsx";
 

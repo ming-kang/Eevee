@@ -59,7 +59,6 @@ import {
   orderTasks,
   replaceTaskList,
   splitOutputLinks,
-  TASK_TAIL_LIMIT,
   taskElapsed,
   updateTaskList,
 } from "./worker-tasks-core.ts";
@@ -600,7 +599,7 @@ test("worker tasks: timers, bounded tail, failed-first ordering, and refresh nev
   assert.equal(isActiveTask({ ...task, status: "cancelled" }), false);
   assert.equal(taskElapsed(task, 65_000), "01:04");
   assert.equal(taskElapsed({ ...task, status: "completed", endedAt: 1_300 }, 65_000), "00:00");
-  assert.equal(appendTaskOutput("x".repeat(TASK_TAIL_LIMIT), "last").length, TASK_TAIL_LIMIT);
+  assert.equal(appendTaskOutput("abcdef", "gh", 4), "efgh");
   const make = (
     command: string,
     status: BackgroundTaskRecord["status"],

@@ -6,7 +6,7 @@ import { ProblemError } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { configImportSummary } from "./settings-general-core.ts";
-import { showToast } from "./toast.tsx";
+import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
 
 async function downloadConfig(includeSecrets: boolean) {

@@ -1,8 +1,8 @@
 import { opensInDefaultApp, type ProjectId, type WorkspaceFile } from "@eevee/protocol";
 import { AppWindow, FolderOpen, Route } from "lucide-react";
 import type { MenuAction } from "./action-menu.tsx";
+import { copyText } from "./copy-text.ts";
 import { openNatively } from "./open-natively.ts";
-import { showError, showToast } from "./toast.tsx";
 import { workspacePath } from "./workspace-path.ts";
 
 export function fileActions({
@@ -21,11 +21,7 @@ export function fileActions({
   const copyPath: MenuAction = {
     label: "Copy path",
     icon: <Route />,
-    run: () =>
-      void navigator.clipboard.writeText(workspacePath(directory, file.path)).then(
-        () => showToast("Path copied"),
-        () => showError("Copy failed"),
-      ),
+    run: () => void copyText(workspacePath(directory, file.path), "Path copied"),
   };
   if (deleted) return [copyPath];
   return [

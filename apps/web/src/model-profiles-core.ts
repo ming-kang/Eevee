@@ -1,23 +1,13 @@
-import type { ModelChoice, ModelProfile, ModelProfilesDocument } from "@eevee/protocol";
+import {
+  DEFAULT_MODEL_PROFILE_PRESETS,
+  type ModelChoice,
+  type ModelProfile,
+  type ModelProfilesDocument,
+} from "@eevee/protocol";
 import { FieldErrors } from "./form-errors.ts";
 import type { Translate } from "./i18n-core.ts";
 
-export const BUILTIN_MODEL_PROFILES = [
-  {
-    id: "Quick",
-    description: "Fast, lightweight model for simple, well-scoped tasks.",
-  },
-  {
-    id: "Balanced",
-    description: "General-purpose model for everyday research, writing, and execution.",
-  },
-  {
-    id: "Precise",
-    description: "High-capability model for complex reasoning and high-stakes work.",
-  },
-] as const;
-
-export type BuiltinProfileId = (typeof BUILTIN_MODEL_PROFILES)[number]["id"];
+export type BuiltinProfileId = (typeof DEFAULT_MODEL_PROFILE_PRESETS)[number]["id"];
 
 type BuiltinProfileEntry = {
   readonly id: BuiltinProfileId;
@@ -26,7 +16,7 @@ type BuiltinProfileEntry = {
 };
 
 const BUILTIN_PROFILE_ID_SET: ReadonlySet<string> = new Set(
-  BUILTIN_MODEL_PROFILES.map((profile) => profile.id),
+  DEFAULT_MODEL_PROFILE_PRESETS.map((profile) => profile.id),
 );
 
 function isBuiltinProfileId(id: string): id is BuiltinProfileId {
@@ -38,7 +28,7 @@ export function splitModelProfiles(profiles: readonly ModelProfile[]): {
   custom: ModelProfile[];
 } {
   const byId = new Map(profiles.map((profile) => [profile.id, profile]));
-  const builtins: BuiltinProfileEntry[] = BUILTIN_MODEL_PROFILES.map((preset) => ({
+  const builtins: BuiltinProfileEntry[] = DEFAULT_MODEL_PROFILE_PRESETS.map((preset) => ({
     id: preset.id,
     description: preset.description,
     model: byId.get(preset.id)?.model ?? null,
@@ -52,7 +42,7 @@ function composeModelProfiles(
   custom: readonly ModelProfile[],
 ): ModelProfile[] {
   const configuredBuiltins: ModelProfile[] = [];
-  for (const preset of BUILTIN_MODEL_PROFILES) {
+  for (const preset of DEFAULT_MODEL_PROFILE_PRESETS) {
     const entry = builtins.find((item) => item.id === preset.id);
     if (entry?.model) {
       configuredBuiltins.push({

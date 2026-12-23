@@ -25,7 +25,11 @@ export function splitLeadingQuote(text: string): { quote?: string; body: string 
 }
 
 export type MessageFocus = Extract<QuoteAnchor, { kind: "message" }>;
-export type QuoteIntent = "ask" | "draft";
+export const QUOTE_INTENTS = [
+  ["ask", "Ask Router"],
+  ["draft", "Add to draft"],
+] as const;
+export type QuoteIntent = (typeof QUOTE_INTENTS)[number][0];
 export type Quote = (
   text: string,
   source?: QuoteAnchor,

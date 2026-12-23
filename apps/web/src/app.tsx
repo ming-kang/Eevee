@@ -50,7 +50,7 @@ import type { SettingsSection } from "./settings.tsx";
 import { runShortcut } from "./shortcuts.ts";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
-import { showError, showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.ts";
 import { leaveForms, UnsavedFormsGuard } from "./unsaved-forms.tsx";
 import { Welcome } from "./welcome.tsx";
 import { type Overlay, Workbench } from "./workbench.tsx";

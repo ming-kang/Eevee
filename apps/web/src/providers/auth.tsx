@@ -1,13 +1,13 @@
 import type { LoginAuthEvent, LoginPromptEvent, ProviderDetail } from "@eevee/protocol";
-import { Copy, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, useAction } from "../api.ts";
+import { CopyButton } from "../copy-button.tsx";
 import { describeApiProblem, type Problem, ProblemError, toProblem } from "../error-messages.ts";
 import { useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { credentialSource } from "../provider-form.ts";
 import { Select } from "../select.tsx";
-import { showError, showToast } from "../toast.tsx";
 import { ConfirmDialog, ErrorLine } from "../ui.tsx";
 import { SecretInput } from "./fields.tsx";
 import { loginText } from "./login-text.ts";
@@ -37,20 +37,7 @@ function LoginEvent({ event }: { event: LoginAuthEvent }) {
           <p className="flex flex-wrap items-center gap-2">
             {t("Enter this code on the verification page:")}
             <code className="provider-device-code">{event.userCode}</code>
-            <button
-              type="button"
-              className="icon"
-              aria-label={t("Copy code")}
-              title={t("Copy code")}
-              onClick={() =>
-                void navigator.clipboard.writeText(event.userCode).then(
-                  () => showToast("Code copied"),
-                  () => showError("Copy failed"),
-                )
-              }
-            >
-              <Copy />
-            </button>
+            <CopyButton label="Copy code" text={event.userCode} />
           </p>
           <LoginLink url={event.verificationUri} label={t("Open verification page")} />
         </>

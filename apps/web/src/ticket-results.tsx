@@ -20,6 +20,7 @@ import {
 } from "react";
 import { api, useQuery } from "./api.ts";
 import type { TicketPanel } from "./board.ts";
+import { EarlierRequirements } from "./earlier-requirements.tsx";
 import { type Problem, toProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey, Translate } from "./i18n-core.ts";
@@ -31,7 +32,6 @@ import type { Quote } from "./quote.ts";
 import { RelativeTime } from "./relative-time.tsx";
 import { failureDetail, failureTitle } from "./run-feedback.ts";
 import {
-  earlierSpecVersion,
   hasEarlierResults,
   loadTicketResultRange,
   mergeTicketResultPage,
@@ -216,9 +216,6 @@ export function TicketResultDetails({
   const { data: result, error } = useQuery(load, attempt);
   const busy = result === undefined && !error;
   const unavailable = result ? ticketResultUnavailable(result) : undefined;
-  const earlierVersion = result
-    ? earlierSpecVersion(result.specVersion, currentSpecVersion)
-    : undefined;
   const reviewStatus = result && !unavailable ? resultReviewStatus(result) : undefined;
   const record = result && reportTranscript(result);
   const label = `${t("Historical result")} · ${workerId}`;
@@ -252,11 +249,7 @@ export function TicketResultDetails({
             <time dateTime={new Date(result.at).toISOString()}>
               {absoluteTime(result.at, locale)}
             </time>
-            {earlierVersion !== undefined && (
-              <span className="requirements-note">
-                {t("Earlier requirements (v{version})", { version: earlierVersion })}
-              </span>
-            )}
+            <EarlierRequirements recorded={result.specVersion} current={currentSpecVersion} />
           </div>
           {result.description?.trim() && (
             <p className="ticket-result-description">{result.description}</p>

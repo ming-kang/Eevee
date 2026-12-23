@@ -1,6 +1,6 @@
 import { showDiagramSource } from "./diagrams.ts";
 import type { Translate } from "./i18n-core.ts";
-import { showError, showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.ts";
 
 function toggleCollapsed(button: HTMLButtonElement, fence: Element, t: Translate) {
   const collapsed = fence.getAttribute("data-collapsed") !== "true";

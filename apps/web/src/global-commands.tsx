@@ -33,7 +33,7 @@ import { useI18n } from "./i18n.tsx";
 import { SHORTCUT_SHEET, SHORTCUTS, shortcutKeys, shortcutLabel } from "./shortcuts.ts";
 import { readStorageJson, writeStorage } from "./storage.ts";
 import { useTicketSearch } from "./ticket-search.ts";
-import { ToastHost } from "./toast.tsx";
+import { ToastHost } from "./toast-host.tsx";
 import { Dialog, useModal } from "./ui.tsx";
 
 export {

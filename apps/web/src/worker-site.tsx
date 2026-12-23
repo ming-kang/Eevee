@@ -21,6 +21,7 @@ import { api, useQuery } from "./api.ts";
 import type { TicketPanel } from "./board.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
+import { CopyButton } from "./copy-button.tsx";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { MessageFocus, Quote } from "./quote.ts";
@@ -31,7 +32,7 @@ import { useTaskList } from "./task-list.ts";
 import { RunProfile } from "./ticket-profile.tsx";
 import { reportRecordView } from "./ticket-results-core.ts";
 import { TicketStopDialog } from "./ticket-tasks.tsx";
-import { CopyButton, ErrorLine } from "./ui.tsx";
+import { ErrorLine } from "./ui.tsx";
 import { workerDisplayName, workerOutcome } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
@@ -225,14 +226,12 @@ export function TicketSession(props: SessionProps) {
         {worker && (
           <CopyButton
             label="Copy link"
-            getText={() =>
-              webLink(
-                ticketAddress(projectId, {
-                  id: ticket.id,
-                  panel: { kind: "run", workerId: worker.id },
-                }),
-              )
-            }
+            text={webLink(
+              ticketAddress(projectId, {
+                id: ticket.id,
+                panel: { kind: "run", workerId: worker.id },
+              }),
+            )}
           />
         )}
         {worker && canStop && (

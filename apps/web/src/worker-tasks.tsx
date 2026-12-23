@@ -1,16 +1,17 @@
 import type { BackgroundTaskId, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
 import type { TaskOwner, TaskStreamEvent } from "@eevee/protocol/client";
-import { ArrowUpRight, ChevronRight, Copy, Square, Terminal } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Square, Terminal } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, useAction, useStream } from "./api.ts";
+import { CopyButton } from "./copy-button.tsx";
+import { copyText } from "./copy-text.ts";
 import { formatBytes } from "./document-text.ts";
 import type { Problem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TaskList } from "./task-list.ts";
 import { LinkedOutput, TaskLog } from "./task-log.tsx";
-import { showError, showToast } from "./toast.tsx";
 import { cleanOutput } from "./transcript.ts";
-import { ErrorLine, useCopyFeedback } from "./ui.tsx";
+import { ErrorLine } from "./ui.tsx";
 import {
   appendTaskOutput,
   isActiveTask,
@@ -24,55 +25,37 @@ import {
   taskElapsed,
 } from "./worker-tasks-core.ts";
 
-function TaskTail({
-  id,
-  projectId,
-  owner,
-  task,
-  onStatus,
-  enabled,
-}: {
-  id: string;
+type TaskStream = {
   projectId: ProjectId;
   owner: TaskOwner;
-  task: BackgroundTaskRecord;
+  taskId: BackgroundTaskId;
   onStatus: (task: BackgroundTaskRecord) => void;
   enabled: boolean;
-}) {
-  const { t } = useI18n();
-  const taskId = task.id;
-  const [output, setOutput] = useState("");
-  const [cut, setCut] = useState(false);
-  const [full, setFull] = useState(false);
-  const { copy } = useCopyFeedback("Output copied");
-  const [ready, setReady] = useState(false);
+};
+
+function useTaskOutput({ projectId, owner, taskId, onStatus, enabled }: TaskStream, bytes: number) {
+  const [output, setOutput] = useState<{ text: string; cut: boolean }>();
   const [endError, setEndError] = useState<Problem>();
-  const viewport = useRef<HTMLPreElement>(null);
-  const pinned = useRef(true);
   const connect = useCallback(
     (signal: AbortSignal) =>
-      api.streamTask(projectId, owner, taskId, {
-        signal,
-        mode: "tail",
-        bytes: TASK_TAIL_LIMIT,
-      }),
-    [projectId, owner, taskId],
+      api.streamTask(projectId, owner, taskId, { signal, mode: "tail", bytes }),
+    [projectId, owner, taskId, bytes],
   );
   const receive = useCallback(
     (event: TaskStreamEvent) => {
       switch (event.type) {
         case "snapshot":
           onStatus(event.task);
-          setOutput(event.output.text);
-          setCut(event.output.fromByte > 0);
-          setReady(true);
+          setOutput({ text: event.output.text, cut: event.output.fromByte > 0 });
           break;
         case "status":
           onStatus(event.task);
           break;
         case "chunk":
-          setCut((already) => already || event.endByte > TASK_TAIL_LIMIT);
-          setOutput((previous) => appendTaskOutput(previous, event.text));
+          setOutput((previous) => ({
+            text: appendTaskOutput(previous?.text ?? "", event.text, bytes),
+            cut: previous?.cut || event.endByte > bytes,
+          }));
           break;
         case "end":
           if (event.reason === "failed")
@@ -84,18 +67,32 @@ function TaskTail({
       }
       return undefined;
     },
-    [onStatus],
+    [bytes, onStatus],
   );
   const error = useStream(connect, receive, enabled);
+  return { output, error: endError || error };
+}
+
+function TaskTail({
+  id,
+  task,
+  ...stream
+}: { id: string; task: BackgroundTaskRecord } & Omit<TaskStream, "taskId">) {
+  const { t } = useI18n();
+  const { projectId, owner } = stream;
+  const { output, error } = useTaskOutput({ ...stream, taskId: task.id }, TASK_TAIL_LIMIT);
+  const [full, setFull] = useState(false);
+  const viewport = useRef<HTMLPreElement>(null);
+  const pinned = useRef(true);
   useLayoutEffect(() => {
     void output;
     const element = viewport.current;
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   }, [output]);
-  const text = cleanOutput(output);
+  const text = cleanOutput(output?.text ?? "");
   return (
     <section id={id} aria-label={t("Task output")}>
-      <ErrorLine message={endError || error} />
+      <ErrorLine message={error} />
       <pre
         ref={viewport}
         className="worker-task-tail scroll"
@@ -104,14 +101,18 @@ function TaskTail({
           pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 12;
         }}
       >
-        {text ? <LinkedOutput text={text} /> : t(ready ? "No task output yet." : "Loading…")}
+        {text ? <LinkedOutput text={text} /> : t(output ? "No task output yet." : "Loading…")}
       </pre>
       {text && (
         <div className="worker-task-output-tools">
-          {cut && (
+          {output?.cut && (
             <span>{t("Showing the last {size}", { size: formatBytes(TASK_TAIL_LIMIT) })}</span>
           )}
-          <button type="button" className="tab" onClick={() => void copy(text)}>
+          <button
+            type="button"
+            className="tab"
+            onClick={() => void copyText(text, "Output copied")}
+          >
             {t("Copy output")}
           </button>
           {task.logPath && (
@@ -128,51 +129,9 @@ function TaskTail({
   );
 }
 
-function TaskLastLine({
-  projectId,
-  owner,
-  taskId,
-  onStatus,
-  enabled,
-}: {
-  projectId: ProjectId;
-  owner: TaskOwner;
-  taskId: BackgroundTaskId;
-  onStatus: (task: BackgroundTaskRecord) => void;
-  enabled: boolean;
-}) {
-  const [output, setOutput] = useState("");
-  const connect = useCallback(
-    (signal: AbortSignal) =>
-      api.streamTask(projectId, owner, taskId, {
-        signal,
-        mode: "tail",
-        bytes: TASK_LAST_LINE_BYTES,
-      }),
-    [projectId, owner, taskId],
-  );
-  const receive = useCallback(
-    (event: TaskStreamEvent) => {
-      switch (event.type) {
-        case "snapshot":
-          onStatus(event.task);
-          setOutput(event.output.text);
-          break;
-        case "status":
-          onStatus(event.task);
-          break;
-        case "chunk":
-          setOutput((previous) => (previous + event.text).slice(-TASK_LAST_LINE_BYTES));
-          break;
-        case "end":
-          return isOutputFinished(event);
-      }
-      return undefined;
-    },
-    [onStatus],
-  );
-  useStream(connect, receive, enabled);
-  const line = lastOutputLine(cleanOutput(output));
+function TaskLastLine(stream: TaskStream) {
+  const { output } = useTaskOutput(stream, TASK_LAST_LINE_BYTES);
+  const line = lastOutputLine(cleanOutput(output?.text ?? ""));
   if (!line) return null;
   return (
     <div className="worker-task-last" title={line}>
@@ -188,6 +147,7 @@ type RunTasksProps = {
   readonly enabled?: boolean;
   readonly taskList: TaskList;
   readonly label?: string;
+  readonly hideLabel?: boolean;
   readonly onOpenTask?: (task: BackgroundTaskRecord) => void;
   readonly liveOutput?: boolean;
 };
@@ -198,6 +158,7 @@ export function RunTasks({
   focusTask,
   enabled = true,
   label,
+  hideLabel = false,
   onOpenTask,
   liveOutput = true,
   taskList,
@@ -250,9 +211,11 @@ export function RunTasks({
   if (!tasks.length) return <ErrorLine message={error} />;
   return (
     <section className="worker-tasks" aria-label={heading}>
-      <h3 className="worker-tasks-heading">
-        <Terminal /> {heading}
-      </h3>
+      {!hideLabel && (
+        <h3 className="worker-tasks-heading">
+          <Terminal /> {heading}
+        </h3>
+      )}
       <ErrorLine message={action.error || error} />
       <ul ref={listRef} className="worker-tasks-list scroll">
         {ordered.map((task) => (
@@ -290,20 +253,11 @@ export function RunTasks({
                   <ArrowUpRight />
                 </button>
               )}
-              <button
-                type="button"
+              <CopyButton
+                label="Copy command"
+                text={task.command}
                 className="icon worker-task-copy"
-                aria-label={t("Copy command")}
-                title={t("Copy command")}
-                onClick={() =>
-                  void navigator.clipboard.writeText(task.command).then(
-                    () => showToast("Command copied"),
-                    () => showError("Copy failed"),
-                  )
-                }
-              >
-                <Copy />
-              </button>
+              />
               {isActiveTask(task) && (
                 <button
                   type="button"

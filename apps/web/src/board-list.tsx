@@ -45,6 +45,7 @@ import {
   togglePin,
 } from "./board-order.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
+import { copyText } from "./copy-text.ts";
 import { problemText } from "./error-messages.ts";
 import { TICKET_DRAG } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
@@ -64,7 +65,7 @@ import {
   localTicketMatches,
   matchSelection,
 } from "./ticket-search-core.ts";
-import { showError, showToast } from "./toast.tsx";
+import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
 import { useFinishedReads } from "./use-finished-reads.ts";
 
@@ -198,14 +199,14 @@ export function BoardList({
   );
 
   function actionLabel(item: BoardListAction): string {
-    if (item.kind === "services") return t("Manage services");
+    if (item.kind === "tasks") return t("Background tasks");
     if (item.kind === "link") return t("Open link");
     return t("Answer");
   }
 
   function runAction(ticketId: TicketId, item: BoardListAction) {
     if (item.kind === "question") openQuestion(item.id);
-    else if (item.kind === "services") open({ id: ticketId, services: true });
+    else if (item.kind === "tasks") open({ id: ticketId, tasks: true });
   }
 
   function endDrag() {
@@ -252,11 +253,7 @@ export function BoardList({
         {
           label: "Copy link",
           icon: <Link />,
-          run: () =>
-            void navigator.clipboard.writeText(webLink(ticketAddress(projectId, ticket))).then(
-              () => showToast("Link copied"),
-              () => showError("Copy failed"),
-            ),
+          run: () => void copyText(webLink(ticketAddress(projectId, ticket)), "Link copied"),
         },
         ...(isStuckTicket(ticket)
           ? [

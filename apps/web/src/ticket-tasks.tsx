@@ -67,11 +67,13 @@ function OwnedRunTasks({
   projectId,
   ticketId,
   group,
+  alone,
   open,
 }: {
   projectId: ProjectId;
   ticketId: TicketId;
   group: TicketTaskGroup;
+  alone: boolean;
   open: (target: TimelineTarget) => void;
 }) {
   const workerId = group.workerId;
@@ -88,6 +90,7 @@ function OwnedRunTasks({
         owner={owner}
         taskList={taskList}
         label={group.worker ? workerDisplayName(group.worker) : group.workerId}
+        hideLabel={alone}
         onOpenTask={openTask}
         liveOutput={false}
       />
@@ -118,12 +121,12 @@ export function TicketTasks({
   return (
     <section
       className="ticket-tasks"
-      aria-label={t("Tasks and services")}
+      aria-label={t("Background tasks")}
       aria-busy={loading || undefined}
     >
       <h3 className="ticket-tasks-heading">
         <SquareTerminal />
-        <span>{t("Tasks and services")}</span>
+        <span>{t("Background tasks")}</span>
       </h3>
       <ErrorLine message={error} />
       {error && (
@@ -142,6 +145,7 @@ export function TicketTasks({
             projectId={projectId}
             ticketId={ticket.id}
             group={group}
+            alone={groups.length === 1}
             open={open}
           />
         ))
@@ -176,8 +180,8 @@ function StopImpactDetails({
         </section>
       )}
       {tasks.length > 0 && (
-        <section aria-label={t("Running tasks and services")}>
-          <h3>{t("Running tasks and services")}</h3>
+        <section aria-label={t("Background tasks")}>
+          <h3>{t("Background tasks")}</h3>
           <ul className="ticket-stop-task-list scroll">
             {tasks.map((task) => (
               <li key={ticketTaskKey(task)}>

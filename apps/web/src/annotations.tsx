@@ -9,7 +9,7 @@ import { useI18n } from "./i18n.tsx";
 import { type Annotation, annotationBlock, type Quote, type QuoteAnchor } from "./quote.ts";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
 import { AskField } from "./thread-card.tsx";
-import { showError } from "./toast.tsx";
+import { showError } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, type useDraft } from "./use-draft.ts";
 

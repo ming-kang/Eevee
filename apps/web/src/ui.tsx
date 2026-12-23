@@ -1,55 +1,10 @@
-import { Check, Copy, X } from "lucide-react";
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { X } from "lucide-react";
+import { type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useRef } from "react";
 import { type Problem, problemDetail, problemText } from "./error-messages.ts";
 import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
 import { ProblemDetails } from "./problem-details.tsx";
-import { showError, showToast, ToastHost } from "./toast.tsx";
-
-export function CopyButton({ label, getText }: { label: LocaleKey; getText: () => string }) {
-  const { t } = useI18n();
-  const { feedback, copy } = useCopyFeedback();
-  const title = t(feedback ?? label);
-  return (
-    <button
-      type="button"
-      className="icon"
-      aria-label={title}
-      title={title}
-      onClick={() => void copy(getText())}
-    >
-      {feedback === "Copied" ? <Check /> : <Copy />}
-    </button>
-  );
-}
-
-export function useCopyFeedback(successToast?: LocaleKey) {
-  const [feedback, setFeedback] = useState<"Copied" | "Copy failed">();
-  const timeout = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timeout.current), []);
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setFeedback("Copied");
-      if (successToast) showToast(successToast);
-    } catch {
-      setFeedback("Copy failed");
-      showError("Copy failed");
-    }
-    window.clearTimeout(timeout.current);
-    timeout.current = window.setTimeout(() => setFeedback(undefined), 1500);
-  }
-  return { feedback, copy };
-}
+import { ToastHost } from "./toast-host.tsx";
 
 export function ErrorLine({ message }: { message?: string | Problem }) {
   const { t } = useI18n();

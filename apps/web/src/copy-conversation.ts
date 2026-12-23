@@ -1,6 +1,6 @@
 import { conversationMarkdown, readConversation } from "./conversation-export.ts";
 import type { Translate } from "./i18n-core.ts";
-import { showError, showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.ts";
 import type { ReadEntries } from "./transcript-history.ts";
 
 export async function copyConversation(read: ReadEntries, t: Translate) {

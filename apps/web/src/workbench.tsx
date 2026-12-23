@@ -105,7 +105,7 @@ import type { SettingsSection } from "./settings.tsx";
 import { ariaShortcut, runShortcut, shortcutHint } from "./shortcuts.ts";
 import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
 import { readStorage, writeStorage } from "./storage.ts";
-import { showError, showToast } from "./toast.tsx";
+import { showError, showToast } from "./toast.ts";
 import { rowOnScreen } from "./transcript-position.ts";
 import { useReplyReads, useReplyWatch } from "./use-reply-watch.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";

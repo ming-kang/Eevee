@@ -395,12 +395,7 @@ export const ModelProfilesDocumentSchema = obj({
 });
 export type ModelProfilesDocument = Static<typeof ModelProfilesDocumentSchema>;
 
-type ModelProfilePreset = {
-  readonly id: string;
-  readonly description: string;
-};
-
-export const DEFAULT_MODEL_PROFILE_PRESETS: readonly ModelProfilePreset[] = [
+export const DEFAULT_MODEL_PROFILE_PRESETS = [
   {
     id: "Quick",
     description: "Fast, lightweight model for simple, well-scoped tasks.",

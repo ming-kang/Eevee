@@ -1,7 +1,7 @@
 import type { ProjectId, TicketId } from "@eevee/protocol";
 import { api } from "./api.ts";
 import { toActionProblem } from "./error-messages.ts";
-import { showToast } from "./toast.tsx";
+import { showToast } from "./toast.ts";
 
 export async function setTicketAside(projectId: ProjectId, ticketId: TicketId, aside: boolean) {
   try {

@@ -53,7 +53,7 @@ import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
 import { RouterTaskStrip } from "./router-tasks.tsx";
 import { shortcutHint } from "./shortcuts.ts";
-import { showToast } from "./toast.tsx";
+import { showToast } from "./toast.ts";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
 import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, useDraft } from "./use-draft.ts";

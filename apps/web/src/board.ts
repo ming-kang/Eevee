@@ -29,7 +29,7 @@ export type BoardSelection = {
   todoId?: TodoId;
   messageFocus?: MessageFocus;
   panel?: TicketPanel;
-  services?: true;
+  tasks?: true;
 };
 
 export function nextTicketTab(key: string, current: TicketTab): TicketTab | undefined {

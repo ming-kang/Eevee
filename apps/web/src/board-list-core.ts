@@ -18,7 +18,7 @@ const QUESTION_SUBJECT_CHARACTERS = 160;
 
 export type BoardListAction =
   | { readonly kind: "question"; readonly id: QuestionId }
-  | { readonly kind: "services" }
+  | { readonly kind: "tasks" }
   | { readonly kind: "link"; readonly href: string };
 
 export type BoardListMessage =
@@ -159,9 +159,9 @@ function selectedWorker(workers: readonly TicketWorkerProgress[] | undefined) {
   return workers.find((worker) => worker.progress?.trim()) ?? workers[0];
 }
 
-function withServiceAndLinkActions(ticket: Ticket, href: string | undefined): BoardListAction[] {
+function withTaskAndLinkActions(ticket: Ticket, href: string | undefined): BoardListAction[] {
   const actions: BoardListAction[] = [];
-  if (ticket.activeTasks > 0) actions.push({ kind: "services" });
+  if (ticket.activeTasks > 0) actions.push({ kind: "tasks" });
   if (href) actions.push({ kind: "link", href });
   return actions;
 }
@@ -206,11 +206,11 @@ export function boardListContent(
         progress: worker.progress?.trim() || undefined,
         more: Math.max(0, (ticket.workerProgress?.length ?? 1) - 1),
       },
-      actions: withServiceAndLinkActions(ticket, outcomeHttpUrl(worker.progress)),
+      actions: withTaskAndLinkActions(ticket, outcomeHttpUrl(worker.progress)),
     };
   }
 
-  const actions = withServiceAndLinkActions(ticket, undefined);
+  const actions = withTaskAndLinkActions(ticket, undefined);
   if (isStuckTicket(ticket)) {
     const { failure, reason, title } = ticket.stuck ?? {};
     return {

@@ -295,7 +295,7 @@ test("board search matches across title, id, conclusion, artifacts and active wo
   );
 });
 
-test("the latest pending question for the Ticket outranks progress and services", () => {
+test("the latest pending question for the Ticket outranks progress and background tasks", () => {
   const running = {
     ...ticket(17, "run", "running", 10),
     activeTasks: 2,
@@ -313,7 +313,7 @@ test("the latest pending question for the Ticket outranks progress and services"
   assert.deepEqual(content.actions, [{ kind: "question", id: newer.id }]);
   const withoutPending = boardListContent(running, [answered, withdrawn, otherTicket]);
   assert.equal(withoutPending.message.kind, "worker");
-  assert.deepEqual(withoutPending.actions, [{ kind: "services" }]);
+  assert.deepEqual(withoutPending.actions, [{ kind: "tasks" }]);
 });
 
 test("accepted work leads with its conclusion and offers the link in it", () => {
@@ -371,7 +371,7 @@ test("a blocked ticket shows its Worker's reason, never the requirements", () =>
   assert.equal(text(worker), "Sign the build");
 });
 
-test("running work shows a Worker title, progress, other Workers, services, and a safe result link", () => {
+test("running work shows a Worker title, progress, other Workers, background tasks, and a safe result link", () => {
   const running = {
     ...ticket(17, "run", "running", 10),
     activeTasks: 1,
@@ -393,7 +393,7 @@ test("running work shows a Worker title, progress, other Workers, services, and 
     more: 1,
   });
   assert.deepEqual(content.actions, [
-    { kind: "services" },
+    { kind: "tasks" },
     { kind: "link", href: "https://example.com/preview" },
   ]);
 });

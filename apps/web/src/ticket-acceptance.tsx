@@ -9,12 +9,12 @@ import { ArrowUpRight, ChevronRight, FileText } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { type BoardSelection, deliveryItems } from "./board.ts";
+import { EarlierRequirements } from "./earlier-requirements.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useViewState } from "./navigation.ts";
 import type { QuoteAnchor } from "./quote.ts";
 import { TicketFold } from "./ticket-fold.tsx";
-import { earlierSpecVersion } from "./ticket-results-core.ts";
 import { ErrorLine } from "./ui.tsx";
 import { workerDisplayName } from "./worker-targets.ts";
 
@@ -111,18 +111,13 @@ export function AcceptedWork({
   if (item !== undefined && !selected)
     return <ErrorLine message={t("This delivery item is unavailable.")} />;
   const evidence = selected?.workerId ? [selected.workerId] : record.reportWorkers;
-  const earlierVersion = earlierSpecVersion(record.specVersion, ticket.specVersion);
   return (
     <article className="ticket-acceptance">
       <div className="ticket-result-meta">
         <time dateTime={at.toISOString()}>
           {at.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
         </time>
-        {earlierVersion !== undefined && (
-          <span className="requirements-note">
-            {t("Earlier requirements (v{version})", { version: earlierVersion })}
-          </span>
-        )}
+        <EarlierRequirements recorded={record.specVersion} current={ticket.specVersion} />
       </div>
       {selected ? (
         <div className="delivery-item">

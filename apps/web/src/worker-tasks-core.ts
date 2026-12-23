@@ -41,8 +41,8 @@ export function taskElapsed(task: BackgroundTaskRecord, now: number): string {
     .join(":");
 }
 
-export function appendTaskOutput(previous: string, chunk: string): string {
-  return (previous + chunk).slice(-TASK_TAIL_LIMIT);
+export function appendTaskOutput(previous: string, chunk: string, limit: number): string {
+  return (previous + chunk).slice(-limit);
 }
 
 type OutputPart = { readonly text: string; readonly href?: string };

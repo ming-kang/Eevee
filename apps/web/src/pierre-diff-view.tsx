@@ -55,7 +55,7 @@ import {
   revealPierreRange,
   serializeFilePatch,
 } from "./pierre-preview.ts";
-import type { Quote as QuoteAction, QuoteAnchor } from "./quote.ts";
+import { QUOTE_INTENTS, type Quote as QuoteAction, type QuoteAnchor } from "./quote.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { useTheme } from "./theme.ts";
 
@@ -300,12 +300,7 @@ function QuotePill({
       ref={pill}
       style={top === undefined ? undefined : { top, bottom: "auto" }}
     >
-      {(
-        [
-          ["ask", "Ask Router"],
-          ["draft", "Add to draft"],
-        ] as const
-      ).map(([intent, label]) => (
+      {QUOTE_INTENTS.map(([intent, label]) => (
         <button
           key={intent}
           type="button"

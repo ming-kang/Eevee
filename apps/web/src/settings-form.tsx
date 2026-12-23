@@ -4,7 +4,7 @@ import type { FormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { refreshReadiness } from "./readiness.tsx";
-import { showToast } from "./toast.tsx";
+import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
 import { useUnsavedForm } from "./unsaved-forms.tsx";
 

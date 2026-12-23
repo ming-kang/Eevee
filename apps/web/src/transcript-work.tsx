@@ -1,14 +1,6 @@
-import {
-  Bookmark,
-  Check,
-  ChevronRight,
-  Copy,
-  Pencil,
-  Reply,
-  RotateCcw,
-  Wrench,
-} from "lucide-react";
+import { Bookmark, ChevronRight, Pencil, Reply, RotateCcw, Wrench } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
+import { CopyButton } from "./copy-button.tsx";
 import { clock, duration } from "./duration.ts";
 import { useI18n } from "./i18n.tsx";
 import { ToolView } from "./tool-step.tsx";
@@ -23,7 +15,6 @@ import {
   workedOpen,
 } from "./transcript.ts";
 import { Thoughts } from "./transcript-awareness.tsx";
-import { useCopyFeedback } from "./ui.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
 import { failedSteps, stepChanges, stepHeading, summarizeWork } from "./work-summary.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
@@ -62,7 +53,6 @@ export const MessageActions = memo(function MessageActions({
   time?: string;
 }) {
   const { t } = useI18n();
-  const { feedback, copy } = useCopyFeedback();
   return (
     <div
       className="message-actions"
@@ -80,17 +70,7 @@ export const MessageActions = memo(function MessageActions({
           <Reply />
         </button>
       )}
-      {text.trim() && (
-        <button
-          className="footer-icon-action"
-          type="button"
-          title={t(feedback ?? "Copy")}
-          aria-label={t(feedback ?? "Copy")}
-          onClick={() => void copy(text)}
-        >
-          {feedback === "Copied" ? <Check /> : <Copy />}
-        </button>
-      )}
+      {text.trim() && <CopyButton label="Copy" text={text} className="footer-icon-action" />}
       {mark && (
         <button
           className="footer-icon-action"
@@ -173,19 +153,10 @@ export const AssistantFooter = memo(function AssistantFooter({
   quote?: (text: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const { feedback, copy } = useCopyFeedback();
   const meta = formatAssistantMeta(t, locale, model, durationMs, speed, tokens);
   return (
     <footer className="assistant-footer">
-      <button
-        className="footer-icon-action"
-        type="button"
-        title={t(feedback ?? "Copy")}
-        aria-label={t(feedback ?? "Copy reply Markdown")}
-        onClick={() => void copy(text)}
-      >
-        {feedback === "Copied" ? <Check /> : <Copy />}
-      </button>
+      <CopyButton label="Copy" text={text} className="footer-icon-action" />
       {quote && (
         <button
           type="button"

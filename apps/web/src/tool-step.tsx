@@ -1,44 +1,26 @@
-import { ArrowUpRight, Check, ChevronRight, Copy, OctagonAlert } from "lucide-react";
+import { ArrowUpRight, ChevronRight, OctagonAlert } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { addressOf } from "./address.ts";
+import { CopyButton } from "./copy-button.tsx";
 import { duration } from "./duration.ts";
 import type { EeveeRef } from "./eevee-links.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
 import { MessageImages } from "./message-images.tsx";
 import { PlaceLink } from "./place-link.tsx";
 import { type RichMarkdownEnv, useRichMarkdown } from "./rich-markdown.tsx";
 import { formatRunError } from "./run-feedback.ts";
 import { stepTarget } from "./step-target.ts";
 import { type ToolStep, toolAnchor } from "./transcript.ts";
-import { useCopyFeedback } from "./ui.tsx";
 import { lastLine, stepChanges, stepContent, stepStatus } from "./work-summary.ts";
 
 const RUNNING_STATUSES = new Set<ToolStep["status"]>(["preparing", "pending", "running"]);
 const PINNED_SLACK_PX = 24;
 
-function CopyText({ text, label }: { text: string; label: LocaleKey }) {
-  const { t } = useI18n();
-  const { feedback, copy } = useCopyFeedback();
-  const title = t(feedback ?? label);
-  return (
-    <button
-      type="button"
-      className="tool-copy"
-      aria-label={title}
-      title={title}
-      onClick={() => void copy(text)}
-    >
-      {feedback === "Copied" ? <Check /> : <Copy />}
-    </button>
-  );
-}
-
 function CommandText({ text }: { text: string }) {
   return (
     <div className="tool-block">
       <pre className="tool-preview tool-command">{text}</pre>
-      <CopyText text={text} label="Copy command" />
+      <CopyButton label="Copy command" text={text} className="tool-copy" />
     </div>
   );
 }
@@ -61,7 +43,7 @@ function OutputText({ text, fromEnd }: { text: string; fromEnd: boolean }) {
       >
         {text}
       </pre>
-      <CopyText text={text} label="Copy output" />
+      <CopyButton label="Copy output" text={text} className="tool-copy" />
     </div>
   );
 }

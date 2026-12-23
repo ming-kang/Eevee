@@ -6,7 +6,7 @@ import {
   requestNotifications,
 } from "./attention.ts";
 import { useI18n } from "./i18n.tsx";
-import { showToast } from "./toast.tsx";
+import { showToast } from "./toast.ts";
 
 export function NotificationOffer({ working }: { working: boolean }) {
   const { t } = useI18n();

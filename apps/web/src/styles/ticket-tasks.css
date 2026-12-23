@@ -1,5 +1,5 @@
 @layer components {
-  .ticket-tasks { @apply max-h-[min(24rem,48dvh)] shrink-0 overflow-auto border-b border-line px-3 py-2; }
+  .ticket-tasks { @apply max-h-[min(24rem,48dvh)] shrink-0 overflow-auto border-b border-line py-2; }
   .ticket-tasks-heading { @apply flex items-center gap-2 pb-1 text-xs font-medium text-muted; }
   .ticket-tasks-heading > svg { @apply size-3.5 shrink-0; }
   .ticket-tasks > .error { @apply mx-0 my-1 text-xs; }

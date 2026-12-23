@@ -5,7 +5,7 @@ import { toActionProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { ModelCascader } from "./model-picker.tsx";
 import { refreshReadiness } from "./readiness.tsx";
-import { showError } from "./toast.tsx";
+import { showError } from "./toast.ts";
 
 export function RouterModel({ model, manage }: { model: ModelChoice; manage: () => void }) {
   const { t } = useI18n();

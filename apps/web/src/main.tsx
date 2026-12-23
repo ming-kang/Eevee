@@ -4,7 +4,7 @@ import { watchForUpdates } from "./app-update.ts";
 import { I18nProvider } from "./i18n.tsx";
 import { enableKeyboardScroll } from "./keyboard-scroll.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
-import { ToastHost } from "./toast.tsx";
+import { ToastHost } from "./toast-host.tsx";
 import { TooltipHost } from "./tooltip.tsx";
 import "./style.css";
 

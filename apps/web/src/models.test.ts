@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ModelChoice, ModelInfo, ModelProfilesDocument, ThinkingLevel } from "@eevee/protocol";
+import {
+  DEFAULT_MODEL_PROFILE_PRESETS,
+  type ModelChoice,
+  type ModelInfo,
+  type ModelProfilesDocument,
+  type ThinkingLevel,
+} from "@eevee/protocol";
 import {
   directModelChoice,
   groupModels,
@@ -9,7 +15,6 @@ import {
   thinkingLevels,
 } from "./model-picker-core.ts";
 import {
-  BUILTIN_MODEL_PROFILES,
   replaceCustomModelProfiles,
   splitModelProfiles,
   updateBuiltinProfileModel,
@@ -126,7 +131,7 @@ test("splitModelProfiles keeps canonical built-in order and descriptions and iso
     ["Quick", "Balanced", "Precise"],
   );
   assert.equal(builtins[2]?.model, preciseModel);
-  assert.equal(builtins[2]?.description, BUILTIN_MODEL_PROFILES[2].description);
+  assert.equal(builtins[2]?.description, DEFAULT_MODEL_PROFILE_PRESETS[2].description);
   assert.deepEqual(custom, [
     { id: "Research", description: "Long context research", model: customModel },
   ]);
@@ -154,7 +159,7 @@ test("setting/clearing built-ins enforces canonical order; custom replace keeps 
   );
   const doc: ModelProfilesDocument = {
     profiles: [
-      { id: "Quick", description: BUILTIN_MODEL_PROFILES[0].description, model: fastModel },
+      { id: "Quick", description: DEFAULT_MODEL_PROFILE_PRESETS[0].description, model: fastModel },
       { id: "OldCustom", description: "Old", model: customModel },
     ],
   };

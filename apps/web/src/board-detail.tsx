@@ -44,6 +44,7 @@ import {
 } from "./board.ts";
 import { ticketTodoProgress } from "./board-list-core.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
+import { CopyButton } from "./copy-button.tsx";
 import { duration } from "./duration.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -69,8 +70,8 @@ import { TicketStopDialog, TicketTasks } from "./ticket-tasks.tsx";
 import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers } from "./ticket-workers.tsx";
-import { showError } from "./toast.tsx";
-import { ConfirmDialog, CopyButton, ErrorLine } from "./ui.tsx";
+import { showError } from "./toast.ts";
+import { ConfirmDialog, ErrorLine } from "./ui.tsx";
 import { useOpenedFinish } from "./use-finished-reads.ts";
 import { TicketSession } from "./worker-site.tsx";
 import {
@@ -378,10 +379,10 @@ function TicketOverview({
   const attention = stuckWorkers(ticket);
   const tasks = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!selection.services) return;
+    if (!selection.tasks) return;
     tasks.current?.focus({ preventScroll: true });
     tasks.current?.scrollIntoView({ block: "nearest" });
-  }, [selection.services]);
+  }, [selection.tasks]);
   const requirements = (
     <TicketRequirements ticket={ticket} quote={quote} todoId={selection.todoId} />
   );
@@ -437,12 +438,12 @@ function TicketOverview({
           })}
         </section>
       )}
-      {(ticket.activeTasks > 0 || selection.services) && (
+      {(ticket.activeTasks > 0 || selection.tasks) && (
         <div ref={tasks} tabIndex={-1}>
           {ticket.activeTasks > 0 ? (
             <TicketTasks projectId={projectId} ticket={ticket} open={open} />
           ) : (
-            <p className="ticket-result-loading loading">{t("No running services.")}</p>
+            <p className="ticket-result-loading loading">{t("No background tasks.")}</p>
           )}
         </div>
       )}
@@ -540,7 +541,7 @@ export function BoardDetail(props: BoardDetailProps) {
     return () => controller.abort();
   }, [projectId, summary.id, failed, inactive]);
   useLayoutEffect(() => {
-    if (inactive || panel || selection.todoId || selection.services) return;
+    if (inactive || panel || selection.todoId || selection.tasks) return;
     const active = document.activeElement;
     if (active?.role === "tab" && scope.current?.contains(active)) return;
     if (scope.current) scope.current.scrollTop = 0;
@@ -687,9 +688,7 @@ export function BoardDetail(props: BoardDetailProps) {
           {ticket && (
             <CopyButton
               label="Copy link"
-              getText={() =>
-                webLink(ticketAddress(projectId, { id: ticket.id, delivery, resultFocus }))
-              }
+              text={webLink(ticketAddress(projectId, { id: ticket.id, delivery, resultFocus }))}
             />
           )}
           {ticket && tabbed && (

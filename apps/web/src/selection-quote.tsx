@@ -4,7 +4,13 @@ import { createPortal } from "react-dom";
 import { composedSelectionRange } from "./document-quote.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
-import { type Quote, type QuoteAnchor, type QuoteIntent, quoteAnchorLabel } from "./quote.ts";
+import {
+  QUOTE_INTENTS,
+  type Quote,
+  type QuoteAnchor,
+  type QuoteIntent,
+  quoteAnchorLabel,
+} from "./quote.ts";
 
 const EDGE_PX = 8;
 const TOUCH_SETTLE_MS = 300;
@@ -133,12 +139,7 @@ export function SelectionQuote({
       data-docked={docked || undefined}
       style={docked ? undefined : { top: y }}
     >
-      {(
-        [
-          ["ask", "Ask Router"],
-          ["draft", "Add to draft"],
-        ] as const
-      ).map(([intent, label]) => (
+      {QUOTE_INTENTS.map(([intent, label]) => (
         <button
           key={intent}
           type="button"

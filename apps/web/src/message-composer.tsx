@@ -57,7 +57,7 @@ import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { RouterModel } from "./router-model.tsx";
 import { ariaShortcut, shortcutHint } from "./shortcuts.ts";
-import { showToast } from "./toast.tsx";
+import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
 import { useLasting } from "./use-lasting.ts";

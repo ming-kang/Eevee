@@ -54,7 +54,7 @@ import { useRichMarkdown } from "./rich-markdown.tsx";
 import { createRowKeys } from "./row-keys.ts";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
 import { TaskNotice } from "./task-notice.tsx";
-import { showError } from "./toast.tsx";
+import { showError } from "./toast.ts";
 import {
   formatMessageTime,
   isGroupedMessage,

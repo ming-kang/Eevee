@@ -1,7 +1,7 @@
 import type { OpenWorkspaceFileRequest, ProjectId, WorkspaceFile } from "@eevee/protocol";
 import { api } from "./api.ts";
 import { toProblem } from "./error-messages.ts";
-import { showError } from "./toast.tsx";
+import { showError } from "./toast.ts";
 
 export async function openNatively(
   projectId: ProjectId,

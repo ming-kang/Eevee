@@ -4,7 +4,7 @@ import { type RefObject, useState } from "react";
 import { queuedAttachments, queuedRowText } from "./composer-queue.ts";
 import { editQueuedDraft, emptyDraft, type QueuedContent, restoreInputs } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
-import { showToast } from "./toast.tsx";
+import { showToast } from "./toast.ts";
 import type { useDraft } from "./use-draft.ts";
 
 export function QueueTray({
