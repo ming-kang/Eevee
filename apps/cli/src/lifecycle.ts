@@ -62,9 +62,9 @@ export function openBrowser(url: string): void {
   child.unref();
 }
 
-export async function getEngineStatus(
-  env: NodeJS.ProcessEnv,
-): Promise<EngineRuntimeState | undefined> {
+export type RunningEngine = EngineRuntimeState & { readonly version: string };
+
+export async function getEngineStatus(env: NodeJS.ProcessEnv): Promise<RunningEngine | undefined> {
   const layout = dataDirLayout(resolveDataDir(env));
   const pid = await readEnginePid(layout.pidFile);
   if (pid === undefined || !isProcessAlive(pid)) return undefined;
@@ -76,8 +76,10 @@ export async function getEngineStatus(
       signal: AbortSignal.timeout(500),
     });
     if (!response.ok) return undefined;
-    const health = (await response.json()) as { ok?: unknown; pid?: unknown };
-    return health.ok === true && health.pid === pid ? state : undefined;
+    const health = (await response.json()) as Record<string, unknown>;
+    return health.ok === true && health.pid === pid
+      ? { ...state, version: String(health.engineVersion) }
+      : undefined;
   } catch {
     return undefined;
   }
@@ -94,7 +96,7 @@ type EngineStatusReport = {
 
 async function buildStatusReport(
   env: NodeJS.ProcessEnv,
-  getStatus: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined> = getEngineStatus,
+  getStatus: typeof getEngineStatus = getEngineStatus,
 ): Promise<EngineStatusReport> {
   const dataDir = dataDirLayout(resolveDataDir(env)).root;
   const state = await getStatus(env);
@@ -108,7 +110,7 @@ async function buildStatusReport(
   const port = portFromUrl(state.url);
   return {
     running: true,
-    version: ENGINE_VERSION,
+    version: state.version,
     dataDir,
     pid: state.pid,
     url: state.url,
@@ -120,7 +122,7 @@ export async function printEngineStatus(
   env: NodeJS.ProcessEnv,
   options: {
     readonly json?: boolean;
-    readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
+    readonly getStatus?: typeof getEngineStatus;
   } = {},
 ): Promise<EngineStatusReport> {
   const report = await buildStatusReport(env, options.getStatus);

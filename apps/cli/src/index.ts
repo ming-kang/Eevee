@@ -19,7 +19,7 @@ export function createProgram(
 ): Command {
   const program = new Command()
     .name("ev")
-    .description("Launch and manage the local Eevee Engine")
+    .description("Run and manage Eevee")
     .version(ENGINE_VERSION, "-v, --version", "Show the version")
     .helpOption("-h, --help", "Show help")
     .helpCommand("help [command]", "Show help for a command")
@@ -27,8 +27,6 @@ export function createProgram(
     .addHelpText(
       "after",
       `
-Running ev with no command is the same as ev start.
-
 Environment:
   EEVEE_HOME  Data directory (default: ~/.eevee)
   EEVEE_PORT  Default port (default: ${DEFAULT_PORT})`,
@@ -36,10 +34,10 @@ Environment:
 
   program
     .command("start")
-    .description("Start Eevee in the background and open the Web UI (default)")
+    .description("Start Eevee and open it in your browser (default)")
     .option("-f, --foreground", "Run in the foreground")
     .option("-p, --port <port>", PORT_HELP, parsePort)
-    .option("--no-open", "Do not open the Web UI in a browser")
+    .option("--no-open", "Do not open your browser")
     .action(
       async ({
         foreground,
@@ -63,7 +61,7 @@ Environment:
 
   program
     .command("stop")
-    .description("Stop the local Engine")
+    .description("Stop Eevee")
     .action(async () => {
       const { stopEngine } = await import("./lifecycle.ts");
       await stopEngine(env);
@@ -71,9 +69,9 @@ Environment:
 
   program
     .command("restart")
-    .description("Restart the local Engine on its current port")
-    .option("-p, --port <port>", "Port to listen on instead", parsePort)
-    .option("--open", "Open the Web UI in a browser after restarting", false)
+    .description("Restart Eevee")
+    .option("-p, --port <port>", "Port to listen on (default: the current port)", parsePort)
+    .option("--open", "Open Eevee in your browser")
     .action(async ({ port, open }: { port?: number; open?: boolean }) => {
       const { restartEngine } = await import("./lifecycle.ts");
       await restartEngine(entry, env, {
@@ -84,7 +82,7 @@ Environment:
 
   program
     .command("open")
-    .description("Open the Eevee Web UI (starting the Engine if stopped)")
+    .description("Open Eevee in your browser, starting it if needed")
     .option("-p, --port <port>", PORT_HELP, parsePort)
     .action(async ({ port }: { port?: number }) => {
       const { openEngine } = await import("./lifecycle.ts");
@@ -93,8 +91,8 @@ Environment:
 
   program
     .command("status")
-    .description("Show the local Engine status")
-    .option("--json", "Output status as JSON")
+    .description("Show the current status")
+    .option("--json", "Output as JSON")
     .action(async ({ json }: { json?: boolean }) => {
       const { printEngineStatus } = await import("./lifecycle.ts");
       await printEngineStatus(env, { json: json === true });
@@ -102,10 +100,10 @@ Environment:
 
   program
     .command("logs")
-    .description("Show the local Engine daemon log")
-    .option("-f, --follow", "Follow appended log output")
+    .description("Show the log")
+    .option("-f, --follow", "Keep showing new lines")
     .option("-n, --lines <n>", "Number of lines to show", parseLineCount, 50)
-    .option("--raw", "Print log lines as written, without formatting")
+    .option("--raw", "Print lines without formatting")
     .action(async ({ follow, lines, raw }: { follow?: boolean; lines: number; raw?: boolean }) => {
       const { showLogs } = await import("./logs.ts");
       await showLogs(env, { follow: follow === true, lines, raw: raw === true });
@@ -113,8 +111,8 @@ Environment:
 
   program
     .command("doctor")
-    .description("Run diagnostics on the local Eevee environment")
-    .option("--json", "Output diagnostics as JSON")
+    .description("Diagnose local setup issues")
+    .option("--json", "Output as JSON")
     .action(async ({ json }: { json?: boolean }) => {
       const { printDoctor } = await import("./doctor.ts");
       await printDoctor(env, { json: json === true });
@@ -124,7 +122,7 @@ Environment:
     .command("update")
     .description("Update Eevee or rebuild a source checkout")
     .option("--check", "Check for updates without installing")
-    .option("--npm", "Check or update via npm instead of the local Git checkout")
+    .option("--npm", "Use npm instead of the local Git checkout")
     .action(async ({ check, npm }: { check?: boolean; npm?: boolean }) => {
       const { update } = await import("./update.ts");
       await update({

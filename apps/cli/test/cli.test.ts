@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   compareVersions,
+  dataDirLayout,
   ENGINE_VERSION,
   type EngineRuntimeState,
   NPM_PACKAGE_NAME,
@@ -214,7 +216,7 @@ test("status --json prints clean machine-readable JSON without consuming crash n
     logs.length = 0;
     await printEngineStatus(env, {
       json: true,
-      getStatus: async () => ({ pid: 4242, url: "http://127.0.0.1:4888" }),
+      getStatus: async () => ({ pid: 4242, url: "http://127.0.0.1:4888", version: "0.0.1" }),
     });
     const runningJson = JSON.parse(logs[0] ?? "") as Record<string, unknown>;
     assert.equal(runningJson.running, true);
@@ -228,6 +230,44 @@ test("status --json prints clean machine-readable JSON without consuming crash n
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("status and doctor report the version that is running, not the one installed", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "eevee-status-version-"));
+  const env = { EEVEE_HOME: root };
+  const server = createHttpServer((request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(
+      JSON.stringify(
+        request.url?.endsWith("/health")
+          ? { ok: true, protocolVersion: 1, engineVersion: "0.0.1", pid: process.pid }
+          : { ready: true, issues: [] },
+      ),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  t.mock.method(console, "log", () => {});
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const layout = dataDirLayout(root);
+  await writeFile(layout.pidFile, String(process.pid));
+  await writeFile(
+    layout.stateFile,
+    JSON.stringify({ pid: process.pid, url: `http://127.0.0.1:${address.port}` }),
+  );
+
+  assert.equal((await printEngineStatus(env)).version, "0.0.1");
+  const report = await runDoctor(env, { nodeVersion: "v26.1.0" });
+  assert.equal(report.engine.version, "0.0.1");
+  assert.equal(report.ok, true);
+  assert.match(
+    formatDoctorReport(report),
+    new RegExp(`\\[warn\\] Engine: running v0\\.0\\.1 .*ev restart.* v${ENGINE_VERSION}`),
+  );
 });
 
 test("logs handles missing file, slicing, JSON formatting/raw, and follow tailing", async () => {
@@ -332,7 +372,7 @@ test("doctor checks Node version, dataDir, engine, non-destructive crashes, and 
     const runningReport = await printDoctor(env, {
       json: true,
       nodeVersion: "v26.2.0",
-      getStatus: async () => ({ pid: 777, url: "http://127.0.0.1:4173" }),
+      getStatus: async () => ({ pid: 777, url: "http://127.0.0.1:4173", version: "0.0.1" }),
       fetch: async (input) => {
         requestedUrl = String(input);
         return Response.json({
@@ -362,7 +402,7 @@ test("doctor checks Node version, dataDir, engine, non-destructive crashes, and 
 
     const formatted = formatDoctorReport(runningReport);
     assert.match(formatted, /\[ok\] Node\.js v26\.2\.0/);
-    assert.match(formatted, /\[warn\] Crash log: 1 recent crash/);
+    assert.match(formatted, /\[warn\] Crash log:\n {2}- /);
     assert.match(formatted, /\[auth\] Provider "openai" is not authenticated/);
 
     process.exitCode = undefined;

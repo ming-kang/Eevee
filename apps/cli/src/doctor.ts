@@ -1,12 +1,7 @@
 import { stat } from "node:fs/promises";
-import {
-  dataDirLayout,
-  ENGINE_VERSION,
-  type EngineRuntimeState,
-  resolveDataDir,
-} from "@eevee/engine/runtime";
-import type { ReadinessIssue, ReadinessReport } from "@eevee/protocol";
-import { API_PREFIX } from "@eevee/protocol";
+import { dataDirLayout, ENGINE_VERSION, resolveDataDir } from "@eevee/engine/runtime";
+import type { ReadinessIssue } from "@eevee/protocol";
+import { createEeveeClient } from "@eevee/protocol/client";
 import { type Crash, listRecentCrashes } from "./crashes.ts";
 import {
   getEngineStatus,
@@ -59,34 +54,9 @@ type DoctorReport = {
 type DoctorOptions = {
   readonly json?: boolean;
   readonly nodeVersion?: string;
-  readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
+  readonly getStatus?: typeof getEngineStatus;
   readonly fetch?: typeof globalThis.fetch;
 };
-
-function isReadinessIssue(value: unknown): value is ReadinessIssue {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "code" in value &&
-    typeof value.code === "string" &&
-    "message" in value &&
-    typeof value.message === "string" &&
-    "area" in value &&
-    typeof value.area === "string"
-  );
-}
-
-function isReadinessReport(value: unknown): value is ReadinessReport {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "ready" in value &&
-    typeof value.ready === "boolean" &&
-    "issues" in value &&
-    Array.isArray(value.issues) &&
-    value.issues.every(isReadinessIssue)
-  );
-}
 
 async function checkDirectoryExists(dirPath: string): Promise<boolean> {
   try {
@@ -97,36 +67,12 @@ async function checkDirectoryExists(dirPath: string): Promise<boolean> {
 }
 
 async function fetchReadiness(
-  url: string,
-  fetchFn: typeof globalThis.fetch,
+  baseUrl: string,
+  fetch: typeof globalThis.fetch,
 ): Promise<DoctorReadiness> {
   try {
-    const response = await fetchFn(`${url}${API_PREFIX}/ready`, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(2_000),
-    });
-    if (!response.ok) {
-      return {
-        checked: true,
-        ready: false,
-        issues: [],
-        error: `HTTP ${response.status} from ${API_PREFIX}/ready`,
-      };
-    }
-    const body: unknown = await response.json();
-    if (!isReadinessReport(body)) {
-      return {
-        checked: true,
-        ready: false,
-        issues: [],
-        error: "Invalid readiness response payload",
-      };
-    }
-    return {
-      checked: true,
-      ready: body.ready,
-      issues: body.issues,
-    };
+    const report = await createEeveeClient({ baseUrl, fetch }).ready(AbortSignal.timeout(2_000));
+    return { checked: true, ...report };
   } catch (error) {
     return {
       checked: true,
@@ -158,7 +104,7 @@ export async function runDoctor(
   const engine = state
     ? {
         running: true,
-        version: ENGINE_VERSION,
+        version: state.version,
         pid: state.pid,
         url: state.url,
         ...(port !== undefined ? { port } : {}),
@@ -200,8 +146,9 @@ export function formatDoctorReport(report: DoctorReport): string {
     `[${report.dataDir.exists ? "ok" : "info"}] Data directory: ${report.dataDir.path}${report.dataDir.exists ? "" : " (not created yet)"}`,
   );
   if (report.engine.running) {
+    const outdated = report.engine.version !== ENGINE_VERSION;
     lines.push(
-      `[ok] Engine: running at ${report.engine.url} (pid ${report.engine.pid}, v${report.engine.version})`,
+      `[${outdated ? "warn" : "ok"}] Engine: running v${report.engine.version} at ${report.engine.url} (pid ${report.engine.pid})${outdated ? `; run "ev restart" to use v${ENGINE_VERSION}` : ""}`,
     );
   } else {
     lines.push(`[info] Engine: stopped (v${report.engine.version})`);
@@ -210,7 +157,7 @@ export function formatDoctorReport(report: DoctorReport): string {
   if (report.crashes.length === 0) {
     lines.push("[ok] Crash log: no recent crashes");
   } else {
-    lines.push(`[warn] Crash log: ${report.crashes.length} recent crash(es)`);
+    lines.push("[warn] Crash log:");
     for (const crash of report.crashes) {
       lines.push(`  - ${crash.at} (pid ${crash.pid}, ${crash.kind})`);
     }
@@ -223,7 +170,7 @@ export function formatDoctorReport(report: DoctorReport): string {
   } else if (report.readiness.ready) {
     lines.push("[ok] Readiness: ready (models, auth, workspaces, engine)");
   } else {
-    lines.push(`[warn] Readiness: ${report.readiness.issues.length} issue(s)`);
+    lines.push("[warn] Readiness:");
     for (const issue of report.readiness.issues) {
       lines.push(`  - [${issue.area}] ${issue.message}`);
     }
