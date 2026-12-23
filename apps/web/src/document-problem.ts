@@ -21,67 +21,55 @@ export type DocumentProblemAction = "browse" | "close" | "download" | "native" |
 export const problemCopy = {
   missing: {
     title: "This file is no longer here",
-    detail: "It may have been moved, renamed or deleted.",
     actions: ["browse", "close"],
   },
   "too-large": {
-    title: "This file is too large to preview",
-    detail: "Previews stop at {limit} MB. Open it in another app to see everything.",
+    title: "Over {limit} MB, too large to preview",
     actions: ["native", "download"],
   },
   encoding: {
     title: "This file isn’t readable text",
-    detail: "It looks like binary data. Open it in another app.",
     actions: ["native", "download"],
   },
   unreadable: {
     title: "Couldn’t read this file",
-    detail: "Make sure Eevee is still running and the file isn’t locked, then try again.",
     actions: ["retry"],
   },
   unsupported: {
     title: "No preview for this file type",
-    detail: "Open it in another app to see it.",
     actions: ["native", "download"],
   },
   image: {
     title: "Couldn’t show this image",
-    detail: "The file may be damaged or in an unsupported format.",
     actions: ["retry", "native", "download"],
   },
   media: {
     title: "This browser can’t play this file",
-    detail: "The format may not be supported. Open it in another app.",
     actions: ["native", "retry", "download"],
   },
   pdf: {
-    title: "Couldn’t open this PDF",
-    detail: "The file may be damaged or password-protected. Open it in another app.",
+    title: "This PDF may be damaged or password-protected",
     actions: ["native", "download"],
   },
   workbook: {
-    title: "Couldn’t open this workbook",
-    detail: "The file may be damaged or password-protected.",
+    title: "This workbook may be damaged or password-protected",
     actions: ["retry", "native", "download"],
   },
   word: {
-    title: "Couldn’t open this document",
-    detail: "The file may be damaged or password-protected.",
+    title: "This document may be damaged or password-protected",
     actions: ["retry", "native", "download"],
   },
   diff: {
     title: "Couldn’t show this diff",
-    detail: "Git may be busy. Try again in a moment.",
     actions: ["retry"],
   },
   code: {
     title: "Couldn’t show this file",
-    detail: "Try again, or open it in another app.",
     actions: ["retry", "native", "download"],
   },
 } as const satisfies Record<
   DocumentProblem,
-  { title: LocaleKey; detail: LocaleKey; actions: readonly DocumentProblemAction[] }
+  { title: LocaleKey; actions: readonly DocumentProblemAction[] }
 >;
 
 type PreviewKind = ReturnType<typeof previewKind>;

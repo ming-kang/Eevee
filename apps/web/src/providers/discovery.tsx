@@ -92,7 +92,6 @@ export function Discovery({
                 <code className="block text-xs text-muted">{model.id}</code>
               )}
             </span>
-            {model.exists && <span className="status">{t("Added")}</span>}
           </label>
         ))}
         {!matches.length && <Empty>{t("No matching models")}</Empty>}

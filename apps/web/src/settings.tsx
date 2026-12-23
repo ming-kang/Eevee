@@ -22,12 +22,10 @@ import {
   Sparkles,
   Trash2,
   Workflow,
-  X,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { type ComponentProps, useEffect, useId, useState } from "react";
 import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
 import { type Problem, problemText } from "./error-messages.ts";
-import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -48,68 +46,109 @@ import type { ReadinessProblem } from "./readiness-core.ts";
 import { SettingsForm } from "./settings-form.tsx";
 import { GeneralTab } from "./settings-general.tsx";
 import { UsageTab } from "./settings-usage.tsx";
-import { showToast } from "./toast.tsx";
 import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
-import { leaveForms, useFormsDirty } from "./unsaved-forms.tsx";
+import { leaveForms, useFormsDirty, useUnsavedForm } from "./unsaved-forms.tsx";
 
-const roles = [
-  ["router", "Router", "Not selected"],
-  ["worker", "Worker", "Default"],
-] as const;
+function ModelRow({ label, ...picker }: ComponentProps<typeof ModelCascader> & { label: string }) {
+  return (
+    <div className="settings-inline-row">
+      <h4>{label}</h4>
+      <ModelCascader label={label} allowDefault {...picker} />
+    </div>
+  );
+}
 
-function Roles({
+function RoleModel({
+  slot,
   settings,
-  models,
-  manage,
+  ...row
 }: {
+  slot: "router" | "worker";
   settings: EngineSettings;
+  label: string;
+  emptyLabel: LocaleKey;
   models: ModelInfo[];
   manage: () => void;
 }) {
-  const { t } = useI18n();
   const action = useAction();
-  const [choices, setChoices] = useState({
-    router: settings.models?.router ?? null,
-    worker: settings.models?.worker ?? null,
-  });
+  const [choice, setChoice] = useState(settings.models?.[slot] ?? null);
 
-  function updateRole(role: (typeof roles)[number][0], model: ModelChoice | null) {
-    const previous = choices[role];
-    setChoices((current) => ({ ...current, [role]: model }));
+  function choose(model: ModelChoice | null) {
+    setChoice(model);
     void action.run(async () => {
       try {
-        const saved = await api.patchSettings({ models: { [role]: model } as ModelSlotsPatch });
-        setChoices({
-          router: saved.models?.router ?? null,
-          worker: saved.models?.worker ?? null,
-        });
+        const saved = await api.patchSettings({ models: { [slot]: model } as ModelSlotsPatch });
+        setChoice(saved.models?.[slot] ?? null);
         refreshReadiness();
-        showToast("Settings saved");
       } catch (error) {
-        setChoices((current) => ({ ...current, [role]: previous }));
+        setChoice(choice);
         throw error;
       }
     });
   }
 
   return (
-    <div className="stack">
-      <div>
-        {roles.map(([role, label, emptyLabel]) => (
-          <section className="settings-inline-row" key={role} aria-label={t(label)}>
-            <h4>{t(label)}</h4>
-            <ModelCascader
-              value={choices[role]}
-              emptyLabel={emptyLabel}
-              models={models}
-              allowDefault
-              disabled={action.busy}
-              manage={manage}
-              onChange={(model) => updateRole(role, model)}
-            />
-          </section>
-        ))}
-      </div>
+    <>
+      <ModelRow {...row} value={choice} disabled={action.busy} onChange={choose} />
+      <ErrorLine message={action.error} />
+    </>
+  );
+}
+
+function ContextLimit({
+  field,
+  settings,
+  fallback,
+}: {
+  field: "routerContextTokens" | "workerContextTokens";
+  settings: EngineSettings;
+  fallback: number;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  const action = useAction();
+  const [saved, setSaved] = useState(settings[field]?.toString() ?? "");
+  const [text, setText] = useState(saved);
+  const next = text.trim();
+  const valid =
+    !next || (/^\d+$/.test(next) && Number.isSafeInteger(Number(next)) && Number(next) > 0);
+  useUnsavedForm(next !== saved);
+
+  function commit() {
+    if (!valid || next === saved) return;
+    setSaved(next);
+    void action.run(async () => {
+      try {
+        await api.patchSettings({ [field]: next ? Number(next) : null });
+      } catch (error) {
+        setSaved(saved);
+        throw error;
+      }
+    });
+  }
+
+  return (
+    <div className="settings-inline-row">
+      <h4 id={id}>{t("Context token limit")}</h4>
+      <input
+        name={field}
+        className="settings-token-input"
+        inputMode="numeric"
+        aria-labelledby={id}
+        aria-invalid={!valid || undefined}
+        aria-describedby={valid ? undefined : `${id}-error`}
+        placeholder={fallback.toLocaleString()}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+        }}
+      />
+      <FieldError
+        id={`${id}-error`}
+        message={valid ? undefined : t("Enter a positive whole number of tokens.")}
+      />
       <ErrorLine message={action.error} />
     </div>
   );
@@ -143,7 +182,6 @@ function ProfileEditor({
         const saved = await api.putModelProfiles(next);
         setPersisted(saved);
         refreshReadiness();
-        showToast("Settings saved");
       } catch (error) {
         setPersisted(previous);
         throw error;
@@ -154,41 +192,24 @@ function ProfileEditor({
   const showCustomForm = custom.length > 0 || persistedCustom.length > 0;
 
   return (
-    <div className="stack">
-      <h3>{t("Worker profiles")}</h3>
-      <div>
-        {builtins.map((profile) => (
-          <section className="settings-inline-row" key={profile.id} aria-label={profile.id}>
-            <h4 title={profile.description}>{profile.id}</h4>
-            <div className="settings-profile-actions">
-              <ModelCascader
-                value={profile.model}
-                models={models}
-                emptyLabel="Not set"
-                disabled={builtinAction.busy}
-                manage={manage}
-                onChange={(model) => saveBuiltin(profile.id, model)}
-              />
-              <button
-                type="button"
-                className="icon"
-                aria-label={`${t("Clear model")}: ${profile.id}`}
-                title={t("Clear model")}
-                disabled={!profile.model || builtinAction.busy}
-                onClick={() => saveBuiltin(profile.id, null)}
-              >
-                <X />
-              </button>
-            </div>
-          </section>
-        ))}
-      </div>
+    <>
+      {builtins.map(({ id, model }) => (
+        <ModelRow
+          key={id}
+          label={id}
+          value={model}
+          models={models}
+          emptyLabel="Not set"
+          disabled={builtinAction.busy}
+          manage={manage}
+          onChange={(next) => saveBuiltin(id, next)}
+        />
+      ))}
       <ErrorLine message={builtinAction.error} />
       <div className="settings-custom-profiles">
         {showCustomForm && (
           <SettingsForm
             form={form}
-            label="Save profiles"
             values={custom}
             disabled={builtinAction.busy}
             save={async () => {
@@ -269,88 +290,7 @@ function ProfileEditor({
           <Plus /> {t("Add profile")}
         </button>
       </div>
-    </div>
-  );
-}
-
-const contextBudgetFields = [
-  {
-    field: "routerContextTokens",
-    label: "Router context tokens",
-    placeholder: DEFAULT_ROUTER_CONTEXT_TOKENS.toLocaleString(),
-  },
-  {
-    field: "workerContextTokens",
-    label: "Worker context tokens",
-    placeholder: DEFAULT_WORKER_CONTEXT_TOKENS.toLocaleString(),
-  },
-] as const satisfies readonly {
-  field: keyof EngineSettings;
-  label: LocaleKey;
-  placeholder: string;
-}[];
-
-type ContextBudgetField = (typeof contextBudgetFields)[number]["field"];
-
-function ContextBudget({ settings }: { settings: EngineSettings }) {
-  const { t } = useI18n();
-  const initial: Record<ContextBudgetField, string> = {
-    routerContextTokens: settings.routerContextTokens?.toString() ?? "",
-    workerContextTokens: settings.workerContextTokens?.toString() ?? "",
-  };
-  const [saved, setSaved] = useState(initial);
-  const [values, setValues] = useState(initial);
-  const form = useFormAction();
-  const isTokenCount = (text: string) =>
-    /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) > 0;
-
-  return (
-    <section>
-      <h3>{t("Context budget")}</h3>
-      <SettingsForm
-        form={form}
-        values={values}
-        save={async () => {
-          const changed = contextBudgetFields
-            .filter(({ field }) => values[field] !== saved[field])
-            .map(({ field }) => [field, values[field].trim()] as const);
-          checkFields(
-            Object.fromEntries(
-              changed.map(([field, text]) => [
-                field,
-                !text || isTokenCount(text)
-                  ? undefined
-                  : t("Enter a positive whole number of tokens."),
-              ]),
-            ),
-          );
-          const patch = Object.fromEntries(
-            changed.map(([field, text]) => [field, text ? Number(text) : null]),
-          );
-          await api.patchSettings(patch);
-          setSaved(values);
-        }}
-      >
-        <div className="grid items-start gap-3 sm:grid-cols-2">
-          {contextBudgetFields.map(({ field, label, placeholder }) => {
-            return (
-              <label key={field}>
-                {t(label)}
-                <input
-                  name={field}
-                  {...form.field(field)}
-                  inputMode="numeric"
-                  placeholder={placeholder}
-                  value={values[field]}
-                  onChange={(event) => setValues({ ...values, [field]: event.target.value })}
-                />
-                <FieldError id={form.errorId(field)} message={form.issues[field]} />
-              </label>
-            );
-          })}
-        </div>
-      </SettingsForm>
-    </section>
+    </>
   );
 }
 
@@ -358,30 +298,51 @@ function ModelsTab({ manage }: { manage: () => void }) {
   const { t } = useI18n();
   const { data: settings, error: settingsError } = useQuery(api.getSettings);
   const { data: profiles, error: profilesError } = useQuery(api.getModelProfiles);
-  const { data: models, error: modelError } = useModelCatalog("available");
+  const { data: catalog, error: modelError } = useModelCatalog("available");
+  const error = settingsError || modelError;
+  if (error) return <ErrorLine message={error} />;
+  if (!settings || !catalog) return <Loading />;
+  const { models } = catalog;
   return (
     <div className="settings-model-sections">
-      <section>
-        <h3>{t("Default models")}</h3>
-        <ErrorLine message={settingsError || modelError} />
-        {settings && models ? (
-          <Roles settings={settings} models={models.models} manage={manage} />
-        ) : (
-          !settingsError && !modelError && <Loading />
-        )}
+      <section aria-label={t("Router")}>
+        <h3>{t("Router")}</h3>
+        <RoleModel
+          slot="router"
+          label={t("Model")}
+          emptyLabel="Not selected"
+          settings={settings}
+          models={models}
+          manage={manage}
+        />
+        <ContextLimit
+          field="routerContextTokens"
+          settings={settings}
+          fallback={DEFAULT_ROUTER_CONTEXT_TOKENS}
+        />
       </section>
-      <section>
-        {profiles && models ? (
-          <ProfileEditor document={profiles} models={models.models} manage={manage} />
+      <section aria-label={t("Worker")}>
+        <h3>{t("Worker")}</h3>
+        <RoleModel
+          slot="worker"
+          label={t("Default model")}
+          emptyLabel="Same as Router"
+          settings={settings}
+          models={models}
+          manage={manage}
+        />
+        <ErrorLine message={profilesError} />
+        {profiles ? (
+          <ProfileEditor document={profiles} models={models} manage={manage} />
         ) : (
-          <>
-            <h3>{t("Worker profiles")}</h3>
-            <ErrorLine message={profilesError} />
-            {!profilesError && !modelError && <Loading />}
-          </>
+          !profilesError && <Loading />
         )}
+        <ContextLimit
+          field="workerContextTokens"
+          settings={settings}
+          fallback={DEFAULT_WORKER_CONTEXT_TOKENS}
+        />
       </section>
-      {settings && <ContextBudget settings={settings} />}
     </div>
   );
 }

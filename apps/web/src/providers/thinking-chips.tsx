@@ -33,13 +33,6 @@ export function ThinkingLevelChips({
         {THINKING_LEVELS.map((level) => {
           const current = value[level];
           const state = chipState(current);
-          const title = !current.enabled
-            ? t("Not in the thinking selector; click to enable {level}", { level })
-            : current.mappedTo
-              ? current.inherited
-                ? t("Inherits {effort}", { effort: current.mappedTo })
-                : t("Maps to {effort}", { effort: current.mappedTo })
-              : t("Enabled");
           return (
             <button
               key={level}
@@ -47,7 +40,9 @@ export function ThinkingLevelChips({
               className="thinking-chip"
               data-state={state}
               aria-pressed={selected === level}
-              title={title}
+              aria-label={[level, current.mappedTo, !current.enabled && t("Disabled")]
+                .filter(Boolean)
+                .join(" · ")}
               onClick={() => {
                 if (selected === level) {
                   setSelected(undefined);
@@ -67,7 +62,6 @@ export function ThinkingLevelChips({
       <fieldset className="thinking-edit-wrap">
         {selected && rule && (
           <div className="thinking-edit">
-            <span className="font-mono">{selected}</span>
             <fieldset className="thinking-segment">
               <legend className="sr-only">{t("{level} behavior", { level: selected })}</legend>
               {(["disabled", "enabled"] as const).map((option) => (

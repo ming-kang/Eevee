@@ -8,7 +8,7 @@
   @keyframes ev-typing { 50% { opacity: 0.4; } }
   .animate-spin { animation-name: ev-spin !important; }
   .animate-spin,
-  .connection-toast p svg,
+  .connection-toast > svg,
   .context-meter-popover[aria-busy="true"] .context-meter-bar > div,
   .jump-latest[data-busy="true"]::before,
   .status-dot:is([data-status="connecting"], [data-status="idle"]),
@@ -57,7 +57,7 @@
     min-width: 2.5rem;
     min-height: 2.5rem;
   }
-  .button, .primary, .tab, .ticket-link, .question-reminders > span, .question-reminders button, .router-model .picker-trigger, .context-meter {
+  .button, .primary, .tab, .ticket-link, .question-reminders button, .router-model .picker-trigger, .context-meter {
     min-height: 2.5rem;
   }
   .action-menu .picker-row, .document-outline .picker-row, .ticket-tabs > button, .ticket-workers > li > button { min-height: 2.75rem; }

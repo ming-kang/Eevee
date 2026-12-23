@@ -2,7 +2,7 @@ import type { LocaleKey, Translate } from "../i18n-core.ts";
 
 const KNOWN: readonly (readonly [RegExp, LocaleKey])[] = [
   [/^Paste the code/i, "Paste the code shown after you sign in"],
-  [/paste .*:$/i, "If the browser is on another machine, paste the code or the final address here"],
+  [/paste .*:$/i, "Or paste the code or redirect URL"],
   [
     /^(?:Complete|Continue) .*in your browser|^A browser window should open/i,
     "Finish signing in on the page that opens",

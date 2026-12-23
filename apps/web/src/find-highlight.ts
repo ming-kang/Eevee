@@ -14,7 +14,8 @@ const SKIPPED = [
   ".message-meta",
   ".message-origin",
   ".assistant-footer",
-  ".question-head",
+  ".question-progress",
+  ".question-ticket",
   ".question-reply > summary",
   ".sr-only",
 ].join(",");

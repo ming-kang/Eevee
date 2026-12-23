@@ -19,7 +19,7 @@ export function AskField({
   setText: (text: string) => void;
   submit: (text: string) => void;
   submitDraft?: (text: string) => void;
-  blocked?: string;
+  blocked?: boolean;
   focus: boolean;
 }) {
   const { t } = useI18n();
@@ -43,7 +43,7 @@ export function AskField({
         rows={1}
         name="askRouter"
         aria-label={label}
-        placeholder={blocked ?? label}
+        placeholder={label}
         value={text}
         onChange={(event) => setText(event.currentTarget.value)}
         onCompositionEnd={() => guard.markCompositionEnd()}
@@ -139,7 +139,7 @@ function Turn({
           </button>
         </div>
       ) : state === "settled" ? (
-        !replies.length && <p className="thread-status">{t("No reply here. See the Router.")}</p>
+        !replies.length && <p className="thread-status">{t("No reply here")}</p>
       ) : (
         !replies.at(-1)?.streaming && (
           <p className="thread-status" role="status">
@@ -148,7 +148,7 @@ function Turn({
               state === "sending"
                 ? "Sending…"
                 : state === "queued"
-                  ? "Queued until the Router finishes its current turn"
+                  ? "Queued"
                   : "Router is working",
             )}
           </p>

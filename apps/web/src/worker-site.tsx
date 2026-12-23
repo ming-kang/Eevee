@@ -6,7 +6,7 @@ import {
   type TicketWorker,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
-import { ArrowLeft, Ellipsis, Square } from "lucide-react";
+import { ArrowLeft, CircleStop } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -23,7 +23,6 @@ import { isStopShortcut } from "./composer-gates.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
-import { usePickerPopover } from "./picker-popover.ts";
 import type { MessageFocus, Quote } from "./quote.ts";
 import { failureSummary } from "./run-feedback.ts";
 import { Select } from "./select.tsx";
@@ -159,60 +158,6 @@ function Execution({
   );
 }
 
-function WorkerMoreMenu({ worker, onStop }: { worker: TicketWorker; onStop: () => void }) {
-  const { t } = useI18n();
-  const { open, setOpen, close, position, trigger, popover } = usePickerPopover(
-    "down",
-    186,
-    180,
-    "end",
-  );
-  useLayoutEffect(() => {
-    if (open) popover.current?.querySelector<HTMLButtonElement>("button")?.focus();
-  }, [open, popover]);
-  const label = t("Stop Worker: {title}", { title: worker.title });
-  return (
-    <>
-      <button
-        type="button"
-        className="icon"
-        ref={trigger}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        aria-label={t("More actions")}
-        title={t("More actions")}
-        onClick={() => setOpen(!open)}
-      >
-        <Ellipsis />
-      </button>
-      {open && (
-        <div
-          popover="manual"
-          className="picker-surface picker-popover worker-more-menu"
-          ref={popover}
-          style={position}
-          role="menu"
-          aria-label={t("More actions")}
-        >
-          <button
-            type="button"
-            className="picker-row"
-            role="menuitem"
-            aria-label={label}
-            onClick={() => {
-              close(true);
-              onStop();
-            }}
-          >
-            <Square />
-            {t("Stop Worker")}
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-
 export function TicketSession(props: SessionProps) {
   const { projectId, ticket, panel, setPanel, inactive, quote, close } = props;
   const { t } = useI18n();
@@ -280,7 +225,6 @@ export function TicketSession(props: SessionProps) {
         {worker && (
           <CopyButton
             label="Copy link"
-            successToast="Link copied"
             getText={() =>
               webLink(
                 ticketAddress(projectId, {
@@ -292,7 +236,15 @@ export function TicketSession(props: SessionProps) {
           />
         )}
         {worker && canStop && (
-          <WorkerMoreMenu worker={worker} onStop={() => setConfirmingStop(true)} />
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Stop Worker")}
+            title={t("Stop Worker")}
+            onClick={() => setConfirmingStop(true)}
+          >
+            <CircleStop />
+          </button>
         )}
         <span className="worker-site-single">{props.placement}</span>
       </header>

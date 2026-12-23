@@ -85,8 +85,8 @@ export function CommandPalette({
   const scrollSelected = useRef(false);
   useOverlay(true, close);
   useModal(dialog);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll only when keyboard selection changes.
   useEffect(() => {
+    void selected;
     if (!scrollSelected.current) return;
     scrollSelected.current = false;
     activeRow.current?.scrollIntoView({ block: "nearest" });
@@ -130,7 +130,7 @@ export function CommandPalette({
           aria-controls={listId}
           aria-activedescendant={selected >= 0 ? `${listId}-${selected}` : undefined}
           aria-label={t("Search commands")}
-          placeholder={t("Search tickets, projects, or commands…")}
+          placeholder={t("Search…")}
           autoComplete="off"
           value={query}
           onChange={(event) => {
@@ -172,11 +172,7 @@ export function CommandPalette({
             </fieldset>
           ))}
         </div>
-        {search.more && (
-          <p className="palette-note">
-            {t("More tickets match. Add a word to narrow the search.")}
-          </p>
-        )}
+        {search.more && <p className="palette-note">{t("More tickets match.")}</p>}
         {search.error && (
           <p className="palette-note" role="alert">
             {t("Couldn’t search older tickets.")} {problemText(search.error, t)}
@@ -273,8 +269,8 @@ export function QuickOpen({
 
   const selected = items.length ? Math.min(index, items.length - 1) : -1;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll only when keyboard selection changes.
   useEffect(() => {
+    void selected;
     if (!scrollSelected.current) return;
     scrollSelected.current = false;
     activeRow.current?.scrollIntoView({ block: "nearest" });
@@ -367,7 +363,7 @@ export function QuickOpen({
         </div>
         {(found?.length ?? 0) >= QUICK_OPEN_LIMIT && (
           <p className="palette-note">
-            {t("Showing the first {count} files. Type more to narrow them down.", {
+            {t("Showing the first {count} files.", {
               count: QUICK_OPEN_LIMIT,
             })}
           </p>

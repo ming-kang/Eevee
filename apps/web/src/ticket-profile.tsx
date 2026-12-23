@@ -1,12 +1,8 @@
 import type { ModelChoice, TicketWorker } from "@eevee/protocol";
 import { useI18n } from "./i18n.tsx";
-import { thinkingLevelLabel } from "./model-picker-core.ts";
 
 function modelLabel(model: ModelChoice, full = false) {
-  return [
-    full ? `${model.provider}/${model.modelId}` : model.modelId,
-    model.thinkingLevel && thinkingLevelLabel(model.thinkingLevel),
-  ]
+  return [full ? `${model.provider}/${model.modelId}` : model.modelId, model.thinkingLevel]
     .filter(Boolean)
     .join(" · ");
 }

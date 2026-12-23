@@ -1,6 +1,6 @@
 @layer components {
   .board-search-note { @apply py-4 text-center text-sm text-muted; }
-  .board-search-error { @apply ml-auto flex min-w-0 items-center text-xs font-normal; color: var(--ev-danger); }
+  .board-search-error { @apply flex min-w-0 items-center justify-between text-xs; color: var(--ev-danger); }
   .board-search-note[data-pending] { animation: ev-modal-fade var(--ev-fast) 0.4s backwards; }
   .board-list-content { @apply flex-1 overscroll-contain px-3 pb-4; }
   .board-list-section { @apply grid grid-cols-1 gap-2; }
@@ -29,6 +29,7 @@
   .ticket-row .ticket-state { @apply size-4; }
   .ticket-title { @apply line-clamp-2 text-sm leading-5 font-medium text-ink wrap-anywhere; }
   .ticket-age { @apply flex items-center gap-1 text-xs leading-5 text-subtle tabular-nums; }
+  .ticket-age > .board-list-item-actions { @apply ml-1; }
   .ticket-age > svg { @apply size-3 text-accent; }
   .ticket-summary { @apply col-start-2 col-end-4 flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1; }
   .ticket-preview { @apply line-clamp-2 min-w-0 grow basis-44 text-[0.8125rem] leading-5 text-muted wrap-anywhere; }

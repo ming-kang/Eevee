@@ -38,7 +38,7 @@ export function UpdateCheck({ version }: { version: string }) {
       {found?.updateAvailable && (
         <div className="update-found" role="status">
           <p>
-            {t("Version {version} is available. To install it, run this in a terminal:", {
+            {t("To install version {version}, run this in a terminal:", {
               version: found.latestVersion,
             })}
           </p>

@@ -268,8 +268,8 @@ export function useQuery<T>(
       }),
     [],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a reconnect repeats an unanswered request.
   useEffect(() => {
+    void reconnects;
     const loadChanged = lastLoad.current !== load;
     const keyChanged = lastCacheKey.current !== cacheKey;
     if (loadChanged || keyChanged) {

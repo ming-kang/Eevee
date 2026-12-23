@@ -4,7 +4,7 @@ import type {
   ProviderCatalogResponse,
   ProviderDetail,
 } from "@eevee/protocol";
-import { CircleAlert, Plus, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, invalidateModelCatalog, useAction, useQuery } from "../api.ts";
 import { describeApiProblem, ProblemError } from "../error-messages.ts";
@@ -13,8 +13,7 @@ import type { LocaleKey, Translate } from "../i18n-core.ts";
 import { ProblemDetails } from "../problem-details.tsx";
 import { configuredProviders, SEARCH_THRESHOLD } from "../provider-form.ts";
 import { refreshReadiness } from "../readiness.tsx";
-import { showToast } from "../toast.tsx";
-import { Empty, ErrorLine, Loading } from "../ui.tsx";
+import { ConfirmDialog, Empty, ErrorLine, Loading } from "../ui.tsx";
 import { leaveForms } from "../unsaved-forms.tsx";
 import { AddProvider, AddProviderDialog } from "./add-provider.tsx";
 import { ProviderAuth } from "./auth.tsx";
@@ -39,7 +38,6 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
   function added(provider: ProviderDetail) {
     invalidateModelCatalog();
     refreshReadiness();
-    if (provider.configured) showToast("Provider saved");
     setCreated(provider);
     setSelection(provider.id);
     setSearch("");
@@ -49,7 +47,6 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
   if (data && !data.diagnostics?.length && !id && !search.trim())
     return (
       <div className="provider-first scroll">
-        <p className="text-sm text-muted">{t("Connect a provider so Eevee can use its models.")}</p>
         <AddProvider catalog={catalog.data} taken={taken} added={added} error={catalog.error} />
       </div>
     );
@@ -104,24 +101,14 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
               </span>
             </button>
           ))}
-          {!items.length && (
-            <Empty>
-              {data
-                ? search.trim()
-                  ? t("No matching providers.")
-                  : t("No providers configured yet.")
-                : t("Loading providers…")}
-            </Empty>
-          )}
+          {!data && <Empty>{t("Loading providers…")}</Empty>}
+          {!items.length && search.trim() && <Empty>{t("No matching providers.")}</Empty>}
         </div>
       </aside>
       <div className="settings-split-detail scroll">
         <ErrorLine message={initial.error || catalog.error} />
         {!!data?.diagnostics?.length && (
           <aside className="provider-diagnostics" role="status">
-            <p className="flex items-center gap-2 font-semibold">
-              <CircleAlert className="size-4" /> {t("Configuration diagnostics")}
-            </p>
             <ul>
               {data.diagnostics.map(({ path, message, line, column }) => (
                 <li key={JSON.stringify([path, line, column, message])}>
@@ -267,7 +254,7 @@ function ProviderPane({
               type="button"
               className="button danger"
               disabled={action.busy}
-              onClick={() => setConfirm(!confirm)}
+              onClick={() => setConfirm(true)}
             >
               <Trash2 /> {deleteLabel}
             </button>
@@ -275,48 +262,32 @@ function ProviderPane({
         </div>
       </header>
       {confirm && (
-        <div className="provider-diagnostics flex flex-wrap items-center justify-between gap-2">
-          <p>
-            {t(
-              provider.kind === "custom"
-                ? "Delete {provider} and its saved credentials? This may affect assigned roles."
-                : "Revert overrides for {provider}? This may affect assigned roles.",
-              { provider: provider.name },
-            )}
-          </p>
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="button"
-              disabled={action.busy}
-              onClick={() => setConfirm(false)}
-            >
-              {t("Cancel")}
-            </button>
-            <button
-              type="button"
-              className="button danger"
-              disabled={action.busy}
-              onClick={() =>
-                void action.run(async () => {
-                  const response = await api.deleteProvider(id);
-                  refreshReadiness();
-                  setConfirm(false);
-                  if (provider.kind === "custom") {
-                    invalidateModelCatalog();
-                    await deleted();
-                  } else {
-                    setAffected(response.affectedRoles ?? []);
-                    await refresh();
-                    setConfigRevision((value) => value + 1);
-                  }
-                })
+        <ConfirmDialog
+          title={deleteLabel}
+          message={t(
+            provider.kind === "custom"
+              ? "Delete {provider} and its saved credentials? This may affect assigned roles."
+              : "Revert overrides for {provider}? This may affect assigned roles.",
+            { provider: provider.name },
+          )}
+          confirm={deleteLabel}
+          onClose={() => setConfirm(false)}
+          onConfirm={() => {
+            setConfirm(false);
+            void action.run(async () => {
+              const response = await api.deleteProvider(id);
+              refreshReadiness();
+              if (provider.kind === "custom") {
+                invalidateModelCatalog();
+                await deleted();
+              } else {
+                setAffected(response.affectedRoles ?? []);
+                await refresh();
+                setConfigRevision((value) => value + 1);
               }
-            >
-              {t("Confirm")}
-            </button>
-          </div>
-        </div>
+            });
+          }}
+        />
       )}
       <ErrorLine message={action.error} />
       {notice && (

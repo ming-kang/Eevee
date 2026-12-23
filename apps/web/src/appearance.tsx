@@ -123,11 +123,6 @@ export function Appearance() {
       <div className="settings-inline-row">
         <h3 id="appearance-font-size">{t("Reading size")}</h3>
         <FontSizeStepper value={fontSize} change={setFontSize} />
-        <p className="settings-row-note">
-          {t(
-            "Text in the conversation, Tickets, documents and code. To enlarge everything, zoom the page in your browser.",
-          )}
-        </p>
         <div className="appearance-sample" aria-hidden="true">
           <Markdown
             source={t("**Tests pass.** Retries now back off to 60 seconds, set in `retry.ts`.")}

@@ -90,7 +90,6 @@ function FileCard({
         {subtitle && <span className="eevee-card-subtitle">{subtitle}</span>}
       </span>
       <span className="eevee-card-action">
-        {t(refData.diff ? "Diff" : folder ? "Open" : "Preview")}
         <ChevronRight aria-hidden="true" />
       </span>
     </PlaceLink>
@@ -226,7 +225,6 @@ export const EeveeCardGroup = memo(function EeveeCardGroup({
   items: readonly RichCardItem[];
   env: RichMarkdownEnv;
 }) {
-  const { t } = useI18n();
   return (
     <div className="eevee-card-group">
       {items.map((item) => {
@@ -249,7 +247,6 @@ export const EeveeCardGroup = memo(function EeveeCardGroup({
                 <span className="eevee-card-subtitle">{externalHost(item.href)}</span>
               </span>
               <span className="eevee-card-action">
-                {t("Open")}
                 <ArrowUpRight aria-hidden="true" />
               </span>
             </a>
@@ -318,18 +315,8 @@ const WorkspaceImageCard = memo(function WorkspaceImageCard({
         <img src={image.url} alt={caption} loading="lazy" onError={() => setFailed(true)} />
       </button>
       <figcaption className="eevee-image-caption">
-        <span className="eevee-image-caption-text">
-          {item.alt && <span className="eevee-image-alt">{item.alt}</span>}
-          <span className="eevee-image-path">{item.ref.path}</span>
-        </span>
-        <button
-          type="button"
-          className="eevee-image-open"
-          onClick={() => env.openFileRef(image.ref)}
-        >
-          {t("Preview")}
-          <ChevronRight aria-hidden="true" />
-        </button>
+        {item.alt && <span className="eevee-image-alt">{item.alt}</span>}
+        <span className="eevee-image-path">{item.ref.path}</span>
       </figcaption>
     </figure>
   );

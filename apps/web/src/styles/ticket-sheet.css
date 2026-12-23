@@ -18,8 +18,7 @@
   .ticket-question-answer { @apply inline-flex shrink-0 items-center gap-0.5 font-medium text-accent; }
   .ticket-question-answer > svg { @apply size-3.5; }
   .ticket-failures { @apply mx-5 mb-4 flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm; background: var(--ev-danger-soft); color: var(--ev-danger); }
-  .ticket-failures > span:last-child { @apply inline-flex shrink-0 items-center gap-0.5 font-medium; }
-  .ticket-failures svg { @apply size-3.5; }
+  .ticket-failures svg { @apply size-3.5 shrink-0; }
   .ticket-tabs { @apply sticky top-0 z-[2] mb-4 flex gap-4 border-b border-line bg-canvas px-5; }
   .ticket-tabs > button {
     @apply relative min-w-0 truncate py-2 text-[0.8125rem] font-medium text-muted transition-colors can-hover-or-open:text-ink;
@@ -51,21 +50,17 @@
   .ticket-sheet-scroll { @apply min-w-0 flex-1 overscroll-contain; scroll-padding-top: 0.75rem; }
   .board-context { @apply grid grid-cols-1 gap-5 px-5 pb-5; }
   .board-context:empty { @apply hidden; }
-  .board-context > section > h3, .ticket-fold-body > section > h3 {
-    @apply mb-1 flex min-h-6 items-center justify-between gap-2 p-0 text-[0.8125rem] font-medium text-ink;
-  }
-  .board-context h3 > span { @apply text-xs font-normal text-subtle tabular-nums; }
   .board-context > .ticket-acceptance { @apply border-l-2 border-accent pl-3; }
   .ticket-progress-worker, .ticket-worker-link {
     @apply flex w-full min-w-0 gap-2 rounded-lg px-2 py-1.5 text-left text-sm can-hover-or-open:bg-fill;
   }
+  .ticket-progress { @apply -mx-2; }
   .ticket-progress-worker { @apply flex-col items-start gap-0.5 wrap-anywhere; }
   .ticket-progress-heading { @apply flex w-full items-center justify-between gap-1 font-medium; }
   .ticket-progress-heading > svg, .ticket-open-record > svg { @apply size-3.5 shrink-0 text-subtle; }
   .ticket-progress-text { @apply text-[0.8125rem] leading-5 text-muted; }
   .ticket-attention { @apply rounded-xl px-2 py-2; background: var(--ev-danger-soft); }
   .ticket-attention[data-status="blocked"] { background: var(--ev-warning-soft); }
-  .board-context > .ticket-attention > h3 { @apply px-2; }
   .ticket-attention-reason { @apply text-[0.8125rem] leading-5; color: var(--ev-danger); }
   .ticket-attention[data-status="blocked"] .ticket-attention-reason { color: var(--ev-warning-fg); }
   .ticket-attention-actions { @apply flex flex-wrap gap-2 px-2 pt-2 pb-1 empty:hidden; }
@@ -88,9 +83,7 @@
   .ticket-worker-name { @apply font-medium wrap-anywhere; }
   .ticket-worker-note { @apply col-span-full leading-5 text-muted wrap-anywhere; }
   .ticket-workers > li[data-status="failed"] .ticket-worker-note { color: var(--ev-danger); }
-  .ticket-worker-report { @apply flex min-w-0 gap-2 text-muted; }
-  .ticket-worker-report > span:first-child { @apply shrink-0 text-ink; }
-  .ticket-worker-summary { @apply truncate; }
+  .ticket-worker-summary { @apply truncate text-muted; }
   .ticket-mentions { @apply grid gap-2; }
   .ticket-mention-row {
     @apply flex w-full min-w-0 flex-col gap-1 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm transition-colors can-hover-or-open:border-accent/40 can-hover-or-open:bg-fill;

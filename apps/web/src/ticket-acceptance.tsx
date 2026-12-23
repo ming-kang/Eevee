@@ -115,13 +115,12 @@ export function AcceptedWork({
   return (
     <article className="ticket-acceptance">
       <div className="ticket-result-meta">
-        <span>{t("Accepted by Router")}</span>
         <time dateTime={at.toISOString()}>
           {at.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
         </time>
         {earlierVersion !== undefined && (
           <span className="requirements-note">
-            {t("Based on earlier requirements (v{version})", { version: earlierVersion })}
+            {t("Earlier requirements (v{version})", { version: earlierVersion })}
           </span>
         )}
       </div>

@@ -50,7 +50,7 @@ export function DocumentNotice({
   actions: DocumentNoticeActions;
 }) {
   const { t } = useI18n();
-  const { title, detail, actions: offered } = problemCopy[problem];
+  const { title, actions: offered } = problemCopy[problem];
   const Icon = icons[problem];
   const button = (action: DocumentProblemAction) => {
     switch (action) {
@@ -96,8 +96,7 @@ export function DocumentNotice({
   return (
     <div className="inspector-empty scroll" role="status">
       <Icon aria-hidden="true" />
-      <h2>{t(title)}</h2>
-      <p>{t(detail, { limit: actions.limit / (1024 * 1024) })}</p>
+      <h2>{t(title, { limit: actions.limit / (1024 * 1024) })}</h2>
       <div className="document-notice-actions">{offered.map(button)}</div>
     </div>
   );

@@ -31,9 +31,7 @@ export function BroadDirectoryNote() {
   const { t } = useI18n();
   return (
     <p className="field-note" role="status">
-      {t(
-        "This is your whole home folder or drive, and Eevee can change any file in it. A folder for this project is safer.",
-      )}
+      {t("Eevee can change any file in this whole home folder or drive.")}
     </p>
   );
 }
@@ -68,7 +66,7 @@ function DirectoryPanel({
   const location = data?.resolvedDir;
   const missing: Problem | undefined =
     path && data?.exactDirectory === null
-      ? { text: "Can’t find {path}. It may have been moved or deleted.", params: { path } }
+      ? { text: "Can’t find {path}.", params: { path } }
       : undefined;
   useLayoutEffect(() => {
     const element = breadcrumb.current;

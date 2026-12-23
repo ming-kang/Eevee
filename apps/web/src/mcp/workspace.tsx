@@ -84,7 +84,6 @@ export function McpTab() {
           (selected === undefined ? (
             <>
               <header className="settings-split-head">
-                <h4 className="settings-split-title">{t("New server")}</h4>
                 <fieldset className="segments" aria-label={t("New server")}>
                   {(["form", "json"] as const).map((item) => (
                     <button

@@ -23,8 +23,7 @@ export function TicketWorkers({
 }) {
   const { t } = useI18n();
   const { results } = useTicketResultIndex(projectId, ticket.id);
-  if (!ticket.workers.length)
-    return <Empty>{t("No Workers yet. They appear here once Router starts one.")}</Empty>;
+  if (!ticket.workers.length) return <Empty>{t("No Workers yet.")}</Empty>;
   return (
     <ul className="ticket-workers">
       {ticket.workers
@@ -57,12 +56,9 @@ export function TicketWorkers({
               </button>
               {workerHasReport(worker) && (
                 <button type="button" onClick={() => report(worker.id)}>
-                  <FileText />
-                  <span className="ticket-worker-report">
-                    <span>{t("Report")}</span>
-                    {worker.reportSummary && (
-                      <span className="ticket-worker-summary">{worker.reportSummary}</span>
-                    )}
+                  <FileText role="img" aria-label={t("Report")} />
+                  <span className="ticket-worker-summary">
+                    {worker.reportSummary ?? t("Report")}
                   </span>
                   <ChevronRight />
                 </button>

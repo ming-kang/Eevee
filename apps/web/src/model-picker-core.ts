@@ -32,10 +32,6 @@ export function thinkingLevels(model?: ModelInfo): readonly ThinkingLevel[] {
   return model?.reasoning ? (model.supportedThinkingLevels ?? []) : [];
 }
 
-export function thinkingLevelLabel(level: ThinkingLevel) {
-  return level;
-}
-
 export function directModelChoice(model: ModelInfo, previous?: ModelChoice | null): ModelChoice {
   const levels = thinkingLevels(model);
   const level = previous?.thinkingLevel;

@@ -11,7 +11,6 @@ import {
   trimTextPage,
 } from "./document-text.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
 import { Loading } from "./ui.tsx";
 
 const ATTEMPTS = 3;
@@ -61,7 +60,6 @@ export function LargeTextPreview({
   revision,
   wrap,
   start = 0,
-  label = "Large file ({size}) · Part {page} of {count}",
   render = (text) => text,
   failed,
   unreadable,
@@ -71,7 +69,6 @@ export function LargeTextPreview({
   revision: number;
   wrap: boolean;
   start?: 0 | "last";
-  label?: LocaleKey;
   render?: (text: string) => ReactNode;
   failed: ReactNode;
   unreadable: ReactNode;
@@ -113,7 +110,11 @@ export function LargeTextPreview({
         <span>
           {count === 1
             ? formatBytes(shown.size)
-            : t(label, { size: formatBytes(shown.size), page: shown.page + 1, count })}
+            : t("{size} · Part {page} of {count}", {
+                size: formatBytes(shown.size),
+                page: shown.page + 1,
+                count,
+              })}
         </span>
         <div hidden={count === 1}>
           {steps.map(([label, Icon, target, disabled]) => (

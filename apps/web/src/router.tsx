@@ -13,14 +13,7 @@ import {
   type TicketSummary as Ticket,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
-import {
-  ArrowUpRight,
-  ChevronRight,
-  FolderSearch,
-  ListChecks,
-  Map as MapIcon,
-  Square,
-} from "lucide-react";
+import { ChevronRight, FolderSearch, ListChecks, Map as MapIcon, Square } from "lucide-react";
 import {
   type ComponentProps,
   memo,
@@ -36,7 +29,14 @@ import { api, useAction } from "./api.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { pendingUserInputs } from "./composer-queue.ts";
 import { Transcript } from "./conversation.tsx";
-import { editSentDraft, type QueuedContent, restoreInputs, routerDraftKey } from "./drafts.ts";
+import {
+  draftMessage,
+  editSentDraft,
+  leaveDraft,
+  type QueuedContent,
+  restoreInputs,
+  routerDraftKey,
+} from "./drafts.ts";
 import { type RouterFocus, resolveRouterFocus } from "./eevee-links.ts";
 import { type Problem, toActionProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
@@ -89,15 +89,13 @@ function WelcomeEmptySurface({
   return (
     <section className="router-welcome" aria-label={t("Start a conversation")}>
       <ProjectAvatar icon={icon} />
-      <h2>{t("What would you like to work on?")}</h2>
       <div className="router-starters">
         {starters
           .filter(({ label }) => label !== "Review open tickets" || hasOpenTickets)
           .map(({ label, prompt, icon: Icon }) => (
-            <button key={label} type="button" title={t(prompt)} onClick={() => onStart(t(prompt))}>
+            <button key={label} type="button" onClick={() => onStart(t(prompt))}>
               <Icon aria-hidden="true" />
               {t(label)}
-              <ArrowUpRight aria-hidden="true" />
             </button>
           ))}
       </div>
@@ -125,10 +123,17 @@ const RouterComposer = memo(function RouterComposer({
 }) {
   const { t } = useI18n();
   const input = useDraft(routerDraftKey(context.projectId));
-  const { replaces } = input.draft;
+  const { paused, replaces, withdrawn } = input.draft;
   const replacing =
     replaces !== undefined &&
     (input.busy || input.error?.offline || !context.entries || replaces === replaceable);
+
+  function cancelEdit() {
+    input.store.swap((current) => leaveDraft(current, !withdrawn && replaces === undefined));
+    if (withdrawn) void resend(draftMessage(withdrawn.content), withdrawn.mode);
+    context.textarea.current?.focus();
+  }
+
   return (
     <MessageComposer
       {...context}
@@ -136,25 +141,36 @@ const RouterComposer = memo(function RouterComposer({
       replacing={replacing}
       disabled={stopping || queueBusy}
       actions={
-        stop && (
-          <button
-            type="button"
-            className="icon stop-router"
-            aria-label={t("Stop Router")}
-            title={shortcutHint(t("Stop Router"), "stop")}
-            disabled={stopping || input.busy}
-            onClick={stop}
-          >
-            <Square />
-          </button>
-        )
+        <>
+          {paused && (
+            <button
+              type="button"
+              className="button cancel-edit"
+              disabled={input.busy || queueBusy}
+              onClick={cancelEdit}
+            >
+              {t("Cancel edit")}
+            </button>
+          )}
+          {stop && (
+            <button
+              type="button"
+              className="icon stop-router"
+              aria-label={t("Stop Router")}
+              title={shortcutHint(t("Stop Router"), "stop")}
+              disabled={stopping || input.busy}
+              onClick={stop}
+            >
+              <Square />
+            </button>
+          )}
+        </>
       }
     >
       <QueueTray
         queued={queued}
         input={input}
         locked={input.busy || queueBusy}
-        replacing={replacing}
         textarea={context.textarea}
         withdraw={withdraw}
         resend={resend}
@@ -444,18 +460,13 @@ export const Router = memo(function Router({
             className="question-reminders"
             aria-label={t("{count} pending questions", { count })}
           >
-            <span className="inline-flex items-center gap-2 shrink-0">
-              <span className="attention-dot" />
-              {t("{count} pending questions", { count })}
-            </span>
-            <div className="min-w-0 flex-1 overflow-auto">
-              {reminders.map((item) => (
-                <button type="button" key={item.id} onClick={() => openQuestion(item.id)}>
-                  <span className="truncate">{plainText(item.items[0]?.question ?? "")}</span>
-                  <ChevronRight />
-                </button>
-              ))}
-            </div>
+            {reminders.map((item) => (
+              <button type="button" key={item.id} onClick={() => openQuestion(item.id)}>
+                <span className="attention-dot" aria-hidden="true" />
+                <span className="truncate">{plainText(item.items[0]?.question ?? "")}</span>
+                <ChevronRight />
+              </button>
+            ))}
           </nav>
         )}
         <TurnAnnouncement busy={liveBusy} failed={!!parsed.live.runFailure} />

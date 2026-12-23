@@ -1,15 +1,8 @@
 import type { InputMode, QueuedConversationInput } from "@eevee/protocol";
-import { ArrowUp, ChevronRight, Clock, Paperclip, Pencil, X } from "lucide-react";
+import { ArrowUp, ChevronRight, Paperclip, Pencil, X } from "lucide-react";
 import { type RefObject, useState } from "react";
 import { queuedAttachments, queuedRowText } from "./composer-queue.ts";
-import {
-  draftMessage,
-  editQueuedDraft,
-  emptyDraft,
-  leaveDraft,
-  type QueuedContent,
-  restoreInputs,
-} from "./drafts.ts";
+import { editQueuedDraft, emptyDraft, type QueuedContent, restoreInputs } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { showToast } from "./toast.tsx";
 import type { useDraft } from "./use-draft.ts";
@@ -18,7 +11,6 @@ export function QueueTray({
   queued,
   input,
   locked,
-  replacing,
   textarea,
   withdraw,
   resend,
@@ -26,7 +18,6 @@ export function QueueTray({
   queued: readonly QueuedConversationInput[];
   input: ReturnType<typeof useDraft>;
   locked: boolean;
-  replacing: boolean;
   textarea: RefObject<HTMLTextAreaElement | null>;
   withdraw: (id: number) => Promise<QueuedContent | undefined>;
   resend: (content: QueuedContent, mode: InputMode) => Promise<void>;
@@ -37,7 +28,7 @@ export function QueueTray({
   const [expanded, setExpanded] = useState<string>();
   const editing = !!draft.paused;
   const detached = draft.detached ?? [];
-  if (!queued.length && !detached.length && !editing) return null;
+  if (!queued.length && !detached.length) return null;
 
   const label = [
     queued.length ? t("{count} queued messages", { count: queued.length }) : "",
@@ -67,13 +58,6 @@ export function QueueTray({
     if (content) await resend(content, "steer");
   }
 
-  function cancelEdit() {
-    const { withdrawn, replaces } = draft;
-    store.swap((current) => leaveDraft(current, !withdrawn && replaces === undefined));
-    if (withdrawn) void resend(draftMessage(withdrawn.content), withdrawn.mode);
-    textarea.current?.focus();
-  }
-
   const text = (key: string, value: string) => (
     <button
       type="button"
@@ -88,31 +72,23 @@ export function QueueTray({
 
   return (
     <section className="composer-queue queue-tray" aria-label={t("Pending messages")}>
-      {label && (
-        <button
-          type="button"
-          className="queue-tray-toggle"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <ChevronRight className={open ? "rotate-90" : undefined} aria-hidden="true" />
-          <Clock aria-hidden="true" />
-          <span>{label}</span>
-        </button>
-      )}
-      {open && label && (
+      <button
+        type="button"
+        className="queue-tray-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <ChevronRight className={open ? "rotate-90" : undefined} aria-hidden="true" />
+        <span>{label}</span>
+      </button>
+      {open && (
         <ul>
           {queued.map((item) => {
             const later = item.mode === "followUp";
             const files = queuedAttachments(item);
             return (
               <li key={item.id}>
-                <span
-                  className="queue-tray-timing"
-                  title={t(
-                    later ? "Delivered when this turn ends" : "Delivered at the Router’s next step",
-                  )}
-                >
+                <span className="queue-tray-timing">
                   {t(later ? "After this turn" : "Next step")}
                 </span>
                 {text(`${item.id}`, queuedRowText(item, t("Attachment")))}
@@ -129,7 +105,7 @@ export function QueueTray({
                 {later && (
                   <button
                     type="button"
-                    className="icon queue-tray-action"
+                    className="icon"
                     aria-label={t("Send now")}
                     title={t("Send now")}
                     disabled={locked}
@@ -140,7 +116,7 @@ export function QueueTray({
                 )}
                 <button
                   type="button"
-                  className="icon queue-tray-action"
+                  className="icon"
                   aria-label={t("Edit queued message")}
                   title={t("Edit queued message")}
                   disabled={locked || editing}
@@ -150,7 +126,7 @@ export function QueueTray({
                 </button>
                 <button
                   type="button"
-                  className="icon queue-tray-action"
+                  className="icon"
                   aria-label={t("Remove queued message")}
                   title={t("Remove queued message")}
                   disabled={locked}
@@ -171,7 +147,7 @@ export function QueueTray({
               )}
               <button
                 type="button"
-                className="icon queue-tray-action"
+                className="icon"
                 aria-label={t("Edit draft")}
                 title={t("Edit draft")}
                 disabled={locked || editing}
@@ -184,7 +160,7 @@ export function QueueTray({
               </button>
               <button
                 type="button"
-                className="icon queue-tray-action"
+                className="icon"
                 aria-label={t("Dismiss")}
                 title={t("Dismiss")}
                 disabled={locked}
@@ -210,24 +186,6 @@ export function QueueTray({
             </li>
           ))}
         </ul>
-      )}
-      {editing && (
-        <div className="queue-editing">
-          <span role="status">
-            {t(
-              replacing
-                ? "Editing your last message. Sending replaces it and the reply."
-                : draft.replaces !== undefined
-                  ? "The conversation has moved on, so this will be sent as a new message."
-                  : draft.withdrawn
-                    ? "Editing a queued message"
-                    : "Editing a draft",
-            )}
-          </span>
-          <button type="button" className="button" disabled={locked} onClick={cancelEdit}>
-            {t("Cancel edit")}
-          </button>
-        </div>
       )}
     </section>
   );

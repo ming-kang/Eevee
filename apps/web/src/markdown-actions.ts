@@ -18,10 +18,8 @@ async function copyCode(button: HTMLButtonElement, fence: Element, t: Translate)
   try {
     await navigator.clipboard.writeText(code);
     button.textContent = `✓ ${t("Copied")}`;
-    showToast("Code copied");
   } catch {
     button.textContent = t("Copy failed");
-    showError("Copy failed");
   }
   button.setAttribute("aria-label", button.textContent);
   window.setTimeout(() => {
@@ -30,7 +28,7 @@ async function copyCode(button: HTMLButtonElement, fence: Element, t: Translate)
   }, 1500);
 }
 
-export function tableMarkdown(rows: readonly (readonly string[])[]): string {
+function tableMarkdown(rows: readonly (readonly string[])[]): string {
   const [header = [], ...body] = rows.map((cells) =>
     cells.map((cell) => cell.trim().replace(/\s+/g, " ").replaceAll("|", "\\|")),
   );

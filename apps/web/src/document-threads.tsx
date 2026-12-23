@@ -280,7 +280,7 @@ export function DocumentThreads({
         >
           <AskField
             focus
-            label={t(item.excerpt ? "Ask about this passage…" : "Ask about this file…")}
+            label={t("Ask Router…")}
             text={texts[key] ?? ""}
             setText={setText(key)}
             submit={(text) => {
@@ -317,7 +317,7 @@ export function DocumentThreads({
           label={t("Follow up…")}
           text={texts[shown.key] ?? ""}
           setText={setText(shown.key)}
-          blocked={target === undefined ? t("Waiting for the Router to receive this…") : undefined}
+          blocked={target === undefined}
           submit={(feedback) => {
             ask({ source, excerpt, feedback, replyTo: `eevee:m-${target}` });
             setText(shown.key)("");
@@ -376,7 +376,7 @@ export function DocumentThreads({
             <button
               type="button"
               data-ask-document
-              title={shortcutHint(t("Ask about this file…"), "composer")}
+              title={shortcutHint(t("Ask Router…"), "composer")}
               onClick={() => setOpen({ kind: "ask", item: whole })}
             >
               <MessageSquareText />

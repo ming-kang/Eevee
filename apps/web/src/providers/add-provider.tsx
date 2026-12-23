@@ -113,7 +113,6 @@ function Builtin({
       }}
     >
       <div className="field" data-autofocus data-invalid={form.issues.provider ? true : undefined}>
-        <span>{t("Provider")}</span>
         <Select
           variant="field"
           searchable
@@ -125,7 +124,7 @@ function Builtin({
           options={candidates.map((item) => ({
             value: item.id,
             label: item.name,
-            ...(item.configured ? { hint: t("Configured") } : {}),
+            ...(item.configured && { hint: t("Configured") }),
           }))}
           onChange={(next) => {
             setId(next);
@@ -135,29 +134,8 @@ function Builtin({
         />
         <FieldError message={form.issues.provider} />
       </div>
-      {provider && (
-        <>
-          <div className="flex flex-wrap gap-2">
-            <span className="status">{t("{count} models", { count: provider.modelCount })}</span>
-            {provider.apis.map((apiType) => (
-              <span className="status" key={apiType}>
-                {apiType}
-              </span>
-            ))}
-          </div>
-          {provider.authMethods.apiKey && (
-            <div className="grid gap-1.5">
-              <p className="font-medium">{t("API key")}</p>
-              <SecretInput
-                key={id}
-                value={key}
-                change={setKey}
-                placeholder={t("Optional")}
-                error={form.issues.key}
-              />
-            </div>
-          )}
-        </>
+      {provider?.authMethods.apiKey && (
+        <SecretInput key={id} value={key} change={setKey} error={form.issues.key} />
       )}
       <ErrorLine message={form.error} />
       <button type="submit" className="primary justify-self-end" disabled={form.busy}>
@@ -289,25 +267,21 @@ function Custom({
             <input
               name="displayName"
               value={name}
-              placeholder={t("Provider name")}
+              placeholder={resolvedId}
               onChange={(event) => {
                 setName(event.target.value);
               }}
             />
           </label>
         </div>
-        <div className="grid gap-1.5">
-          <p className="font-medium">{t("API key")}</p>
-          <SecretInput
-            value={key}
-            change={(value) => {
-              setKey(value);
-              resetProbe();
-            }}
-            placeholder={t("Optional")}
-            error={form.issues.key}
-          />
-        </div>
+        <SecretInput
+          value={key}
+          change={(value) => {
+            setKey(value);
+            resetProbe();
+          }}
+          error={form.issues.key}
+        />
         <details className="provider-advanced">
           <summary>{t("Advanced options")}</summary>
           <label className="settings-switch">
@@ -325,7 +299,6 @@ function Custom({
               }}
             />
           </label>
-          <p className="font-medium">{t("Custom headers")}</p>
           <HeadersEditor
             rows={headers}
             change={(rows) => {
@@ -364,7 +337,7 @@ function Custom({
               .finally(() => setProbing(false));
           }}
         >
-          <ScanSearch /> {t(probing ? "Probing…" : "Probe draft")}
+          <ScanSearch /> {t(probing ? "Discovering models…" : "Import models")}
         </button>
         <button type="submit" className="primary" disabled={form.busy}>
           {t("Add provider")}

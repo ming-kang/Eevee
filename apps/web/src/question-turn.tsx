@@ -108,9 +108,6 @@ function PendingQuestionLoading({
       aria-label={t("Waiting for you")}
       aria-busy={!error || undefined}
     >
-      <header className="question-head">
-        <span className="question-waiting">{t("Waiting for you")}</span>
-      </header>
       <ErrorLine message={error} />
       <div className="question-collapsed">
         <p className="question-folded-subject" role="status">

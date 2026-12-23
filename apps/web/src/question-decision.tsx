@@ -1,6 +1,7 @@
 import { type ProjectId, plainText, type RouterQuestion } from "@eevee/protocol";
 import { ChevronLeft, ChevronRight, KanbanSquare, LoaderCircle } from "lucide-react";
-import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api, useAction } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -90,6 +91,7 @@ export function QuestionDecision({
   const rich = useRichMarkdown();
   const ticket = item.ticketId && rich?.tickets.get(item.ticketId);
   const id = useId();
+  const promptId = `${id}-prompt`;
   const { draft, setDraft } = useQuestionDraft(projectId, item, reveal, match);
   const [done, setDone] = useState(false);
   const requestActive = useRef(false);
@@ -104,12 +106,9 @@ export function QuestionDecision({
   const listed = draft.selections[questionIndex] ?? [];
   const ownChosen = draft.ownChosen[questionIndex] ?? false;
   const own = draft.own[questionIndex] ?? "";
-  const body = useRef<HTMLDivElement>(null);
-  const focusNext = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the next question's controls appear with its index.
-  useLayoutEffect(() => {
-    if (!focusNext.current) return;
-    focusNext.current = false;
+  const body = useRef<HTMLFormElement>(null);
+
+  function focusAnswer() {
     const controls = body.current?.querySelectorAll<HTMLElement>(
       ".question-options input, .question-free-text",
     );
@@ -117,7 +116,7 @@ export function QuestionDecision({
       (control) => control instanceof HTMLInputElement && control.checked,
     );
     (chosen ?? controls?.[0])?.focus();
-  }, [questionIndex]);
+  }
 
   async function run(request: () => Promise<unknown>) {
     if (item.partial || requestActive.current || completed.current) return;
@@ -153,22 +152,8 @@ export function QuestionDecision({
       return;
     }
     if (!answers[questionIndex]?.trim()) return;
-    focusNext.current = true;
-    setDraft((current) => ({ ...current, questionIndex: questionIndex + 1 }));
-  }
-
-  function advanceOnEnter(event: KeyboardEvent<HTMLElement>) {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-    if (event.nativeEvent.keyCode === 229) return;
-    const target = event.target;
-    const modified = event.metaKey || event.ctrlKey;
-    if (
-      !(target instanceof HTMLInputElement) &&
-      !(target instanceof HTMLTextAreaElement && modified)
-    )
-      return;
-    event.preventDefault();
-    advance();
+    flushSync(() => setDraft((current) => ({ ...current, questionIndex: questionIndex + 1 })));
+    focusAnswer();
   }
 
   const later = (
@@ -188,33 +173,23 @@ export function QuestionDecision({
       data-collapsed={draft.collapsed || undefined}
       aria-label={t("Waiting for you")}
     >
-      <header className="question-head">
-        <span className="question-waiting">
-          {t("Waiting for you")}
-          {questions.length > 1 && (
-            <span className="question-progress">
-              {questionIndex + 1} / {questions.length}
-            </span>
-          )}
-        </span>
-        {ticket && (
-          <button
-            type="button"
-            className="question-ticket"
-            title={ticket.title}
-            onClick={() =>
-              rich?.openBoardRef({
-                kind: "ticket",
-                ticketId: ticket.id,
-                selection: { id: ticket.id },
-              })
-            }
-          >
-            <KanbanSquare aria-hidden="true" />
-            <span className="truncate">{ticket.title}</span>
-          </button>
-        )}
-      </header>
+      {ticket && (
+        <button
+          type="button"
+          className="question-ticket"
+          title={ticket.title}
+          onClick={() =>
+            rich?.openBoardRef({
+              kind: "ticket",
+              ticketId: ticket.id,
+              selection: { id: ticket.id },
+            })
+          }
+        >
+          <KanbanSquare aria-hidden="true" />
+          <span className="truncate">{ticket.title}</span>
+        </button>
+      )}
       <ErrorLine message={action.error} />
       {draft.collapsed ? (
         <div className="question-collapsed">
@@ -230,9 +205,22 @@ export function QuestionDecision({
         </div>
       ) : (
         question && (
-          // biome-ignore lint/a11y/noStaticElementInteractions: Enter moves on from any field inside.
-          <div className="question-body" ref={body} onKeyDown={advanceOnEnter}>
-            <div className="question-prompt" data-question-index={questionIndex}>
+          <form
+            className="question-body"
+            ref={body}
+            onSubmit={(event) => {
+              event.preventDefault();
+              advance();
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+              if (event.nativeEvent.isComposing || event.target instanceof HTMLButtonElement)
+                return;
+              event.preventDefault();
+              advance();
+            }}
+          >
+            <div id={promptId} className="question-prompt" data-question-index={questionIndex}>
               <Markdown source={question.question} />
             </div>
             {choices.length ? (
@@ -240,9 +228,7 @@ export function QuestionDecision({
                 <fieldset
                   className="question-options"
                   disabled={unavailable}
-                  aria-label={t(
-                    question.multiSelect ? "Choose one or more options" : "Choose an option",
-                  )}
+                  aria-labelledby={promptId}
                 >
                   {choices.map((choice, optionIndex) => {
                     const optionId = `${id}-${questionIndex}-${optionIndex}`;
@@ -305,8 +291,8 @@ export function QuestionDecision({
                   <input
                     className="question-note"
                     type="text"
-                    aria-label={t("Add a note (optional)")}
-                    placeholder={t("Add a note (optional)")}
+                    aria-label={t("Add a note")}
+                    placeholder={t("Add a note")}
                     value={draft.notes[questionIndex] ?? ""}
                     disabled={unavailable}
                     onChange={(event) =>
@@ -321,8 +307,7 @@ export function QuestionDecision({
             ) : (
               <textarea
                 className="question-free-text"
-                aria-label={t("Answer {count}", { count: questionIndex + 1 })}
-                placeholder={t("Answer")}
+                aria-labelledby={promptId}
                 rows={3}
                 value={own}
                 disabled={unavailable}
@@ -332,6 +317,11 @@ export function QuestionDecision({
             <div className="question-footer">
               {later}
               <div className="question-nav">
+                {questions.length > 1 && (
+                  <span className="question-progress">
+                    {questionIndex + 1} / {questions.length}
+                  </span>
+                )}
                 {questions.length > 1 && (
                   <button
                     type="button"
@@ -349,20 +339,18 @@ export function QuestionDecision({
                 )}
                 {!last ? (
                   <button
-                    type="button"
+                    type="submit"
                     className="button"
                     disabled={unavailable || !answers[questionIndex]?.trim()}
-                    onClick={advance}
                   >
                     {t("Next question")} <ChevronRight aria-hidden="true" />
                   </button>
                 ) : (
                   <button
-                    type="button"
+                    type="submit"
                     className="primary"
                     disabled={unavailable || !answersComplete(answers)}
                     aria-busy={action.busy}
-                    onClick={advance}
                   >
                     {action.busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
                     {t(action.busy ? "Submitting…" : "Submit answers")}
@@ -370,7 +358,7 @@ export function QuestionDecision({
                 )}
               </div>
             </div>
-          </div>
+          </form>
         )
       )}
     </section>

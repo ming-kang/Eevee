@@ -241,36 +241,36 @@ export function App() {
       ...THEME_PRESETS.map((id) => ({
         id,
         group: t("Appearance"),
-        label: t("Switch theme: {theme}", { theme: t(THEME_PRESET_LABELS[id]) }),
-        keywords: `Theme ${id} ${THEME_PRESET_LABELS[id]}`,
+        label: t(THEME_PRESET_LABELS[id]),
+        keywords: `switch theme ${THEME_PRESET_LABELS[id]} 切换 主题`,
         run: () => setPreset(id),
       })),
       {
         id: "scheme-light",
         group: t("Appearance"),
-        label: t("Switch to light mode"),
-        keywords: "theme light color scheme",
+        label: t("Light"),
+        keywords: "switch theme light mode color scheme 切换 主题",
         run: () => setPreference("light"),
       },
       {
         id: "scheme-dark",
         group: t("Appearance"),
-        label: t("Switch to dark mode"),
-        keywords: "theme dark color scheme",
+        label: t("Dark"),
+        keywords: "switch theme dark mode color scheme 切换 主题",
         run: () => setPreference("dark"),
       },
       {
         id: "scheme-system",
         group: t("Appearance"),
-        label: t("Use system theme"),
-        keywords: "theme system auto color scheme",
+        label: t("System"),
+        keywords: "switch theme system auto color scheme 切换 主题",
         run: () => setPreference("system"),
       },
       {
         id: "locale",
         group: t("Appearance"),
-        label: t("Switch to {language}", { language: nextLocale === "en" ? "English" : "中文" }),
-        keywords: "Language 语言 中文 English",
+        label: nextLocale === "en" ? "English" : "中文",
+        keywords: "switch language 切换 语言 中文 English",
         run: () => setLocale(nextLocale),
       },
     ];
@@ -334,7 +334,6 @@ export function App() {
     select(saved.id);
     closeDialog();
     refreshReadiness();
-    showToast("Project saved");
     if (created) setComposerFocus(saved.id);
   }
   return (

@@ -2,13 +2,7 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
-import {
-  EditorView,
-  highlightActiveLineGutter,
-  keymap,
-  lineNumbers,
-  placeholder,
-} from "@codemirror/view";
+import { EditorView, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { editorSelections } from "./document-quote.ts";
@@ -100,7 +94,6 @@ const editorTheme = EditorView.theme({
     borderRadius: "6px",
   },
   ".cm-button:hover": { background: "var(--ev-fill)" },
-  ".cm-placeholder": { color: "var(--ev-subtle)" },
   "&.cm-focused .cm-matchingBracket, .cm-selectionMatch": {
     backgroundColor: "var(--ev-selected)",
   },
@@ -159,7 +152,6 @@ export default function CodeEditor({
   language,
   label,
   disabled,
-  hint = "",
   reveal,
 }: {
   value: string;
@@ -168,7 +160,6 @@ export default function CodeEditor({
   language: string;
   label: string;
   disabled: boolean;
-  hint?: string;
   reveal?: { start: number; end: number };
 }) {
   const { locale } = useI18n();
@@ -195,7 +186,6 @@ export default function CodeEditor({
           highlightSelectionMatches(),
           editorTheme,
           syntax,
-          placeholder(hint),
           syntaxLanguage.of([]),
           initialState.value.includes("\r\n") && !/(?<!\r)\n/.test(initialState.value)
             ? EditorState.lineSeparator.of("\r\n")
@@ -251,7 +241,7 @@ export default function CodeEditor({
       editorSelections.delete(element);
       instance.destroy();
     };
-  }, [language, label, locale, hint]);
+  }, [language, label, locale]);
   useEffect(() => {
     const instance = view.current;
     if (instance && instance.state.sliceDoc() !== value) {

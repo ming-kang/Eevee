@@ -30,18 +30,18 @@ export const SHORTCUT_SHEET: ReadonlyArray<{
   {
     title: "Navigate",
     rows: [
-      ["palette", "Open command palette"],
-      ["quickOpen", "Quick open file"],
-      ["router", "Open Router"],
-      ["board", "Open Board"],
-      ["history", "Open history tree"],
-      ["files", "Search workspace files"],
-      ["find", "Find in conversation or document"],
-      ["settings", "Open settings"],
-      ["projectSettings", "Open project settings"],
+      ["palette", "Command palette"],
+      ["quickOpen", "Quick open"],
+      ["router", "Router"],
+      ["board", "Board"],
+      ["history", "History tree"],
+      ["files", "Search files"],
+      ["find", "Find"],
+      ["settings", "Settings"],
+      ["projectSettings", "Project settings"],
       ["shortcuts", "Keyboard shortcuts"],
-      [{ keys: "↑ / ↓" }, "Navigate results or references"],
-      [{ keys: "Esc" }, "Close dialog, Find, or drawer"],
+      [{ keys: "↑ / ↓" }, "Move through results"],
+      [{ keys: "Esc" }, "Close"],
     ],
   },
   {
@@ -50,19 +50,19 @@ export const SHORTCUT_SHEET: ReadonlyArray<{
       ["sidebar", "Toggle sidebar"],
       ["inspector", "Toggle inspector"],
       ["focusMode", "Focus mode"],
-      ["moveTicket", "Move the ticket up or down"],
-      [{ keys: "← / →" }, "Resize focused divider"],
-      [{ keys: "Enter" }, "Reset focused divider"],
+      ["moveTicket", "Move ticket"],
+      [{ keys: "← / →" }, "Resize divider"],
+      [{ keys: "Enter" }, "Reset divider"],
     ],
   },
   {
     title: "Create",
     rows: [
       ["composer", "Focus composer"],
-      ["stop", "Stop active conversation"],
+      ["stop", "Stop"],
       ["sendLater", "Send after this turn"],
-      [{ keys: "Enter / Shift+Enter" }, "Send message / insert a line break"],
-      [{ keys: "Tab" }, "Choose a composer reference"],
+      [{ keys: "Enter / Shift+Enter" }, "Send / new line"],
+      [{ keys: "Tab" }, "Insert reference"],
       ["save", "Save"],
     ],
   },
@@ -79,8 +79,8 @@ const CODES: Record<string, string> = { ",": "Comma", ".": "Period" };
 function pressed({ key: typed, code }: Keystroke, key: string) {
   if (/^\d$/.test(key)) return code === `Digit${key}`;
   if (key.length > 1 || key === "?") return typed === key;
-  // A layout or modifier that types no Latin letter leaves only the physical key to go by.
-  if (/^[a-z]$/i.test(typed)) return typed.toUpperCase() === key;
+  const typesLatinLetter = /^[a-z]$/i.test(typed);
+  if (typesLatinLetter) return typed.toUpperCase() === key;
   return typed === key || code === (CODES[key] ?? `Key${key}`);
 }
 

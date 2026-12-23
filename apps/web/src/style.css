@@ -46,7 +46,6 @@
   .document-mode { @apply text-xs font-medium; }
   .document-save { @apply mx-1 min-h-7 px-3 py-0.5 text-[0.8125rem]; }
   .document-tools { @apply hidden; }
-  .document-menu-path { @apply px-2.5 pt-1.5 pb-2 text-xs leading-5 text-muted select-text wrap-anywhere; }
   .document-menu .picker-row > svg { @apply size-4 shrink-0 text-muted; }
   .document-menu .picker-row:disabled { @apply cursor-default; }
   .document-menu-tools { @apply m-0 mt-1 border-0 border-t border-line p-0 pt-1; }
@@ -64,18 +63,15 @@
   .search { @apply relative; }
   .search svg { @apply pointer-events-none absolute left-5 size-4 text-subtle; }
   .search input { @apply py-1.5 pl-8; }
-  .file-explorer-header { @apply flex h-9 shrink-0 items-center gap-0.5 pr-2 pl-4; }
-  .file-explorer-header > h2 { @apply mr-auto text-xs font-medium text-muted; }
-  .file-explorer-header .icon { @apply size-7; }
-  .file-explorer-header .icon > svg { @apply size-3.5; }
-  .file-explorer-search { @apply flex shrink-0 px-2 pb-2; }
+  .file-explorer-search { @apply flex shrink-0 items-center gap-1 px-2 py-2; }
+  .file-explorer-search > .icon { @apply size-7; }
+  .file-explorer-search > button > svg { @apply size-3.5; }
   .file-tree-viewport { @apply flex min-h-0 flex-1 flex-col overflow-hidden; }
   .file-tree-host { @apply min-h-0 flex-1 overflow-hidden; }
   .file-tree-footer {
     @apply shrink-0 border-t border-line bg-surface px-3 py-1.5 text-xs text-muted;
   }
   details.file-tree-footer > summary { @apply cursor-pointer; }
-  details.file-tree-footer > p { @apply mt-1.5 text-subtle; }
   details.file-tree-footer > ul { @apply mt-1.5 max-h-32 font-mono text-[0.6875rem] wrap-anywhere; }
   .file-search-results { @apply h-full px-2 py-1; }
   .file-search-results > button { @apply flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[0.8125rem] can-hover-or-open:bg-fill; }
@@ -118,11 +114,6 @@
     @apply inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs text-muted tabular-nums whitespace-nowrap transition-colors can-hover-or-open:text-ink;
   }
   .git-changed-chip { @variant hover { background: var(--ev-hover); } }
-  .git-changed-count {
-    @apply min-w-4 rounded-full px-1 text-center text-[0.6875rem] leading-4;
-    color: var(--ev-warning-fg);
-    background: color-mix(in oklab, var(--ev-warning) 16%, transparent);
-  }
   .git-changed-chip[aria-pressed="true"] { color: var(--ev-fg); background: var(--ev-selected); }
   .file-diff-banner {
     @apply shrink-0 border-b border-line bg-surface px-3 py-1.5 text-xs text-muted;
@@ -142,7 +133,7 @@
   .document-conflict.modal[open] { @apply flex flex-col overflow-hidden; }
   .document-conflict > .bar { @apply shrink-0; }
   .document-conflict .dialog-body { @apply flex min-h-0 flex-1 flex-col gap-3; }
-  .document-conflict .dialog-body > p { @apply flex flex-wrap items-center gap-2 text-sm text-muted; }
+  .document-conflict .dialog-body > p { @apply flex flex-wrap items-center gap-3 text-sm text-muted; }
   .document-conflict-diff { @apply flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-line; }
   .pierre-diff-stat { @apply mr-1 shrink-0 text-xs tabular-nums; }
   .pierre-diff-scroll {
@@ -159,13 +150,11 @@
   .pierre-quote-btn {
     @apply inline-flex h-8 items-center gap-1.5 px-2 text-xs font-medium text-ink transition-colors can-hover-or-open:bg-fill;
   }
-  .pierre-quote-pill > span { @apply pr-1 pl-2.5 text-muted tabular-nums; }
   .pierre-quote-clear {
     @apply grid size-8 place-items-center border-l border-line text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
   .pierre-quote-clear svg { @apply size-3; }
-  .workspace-switcher { @apply grid gap-1 px-2 pb-2; }
-  .workspace-path { @apply pl-6 text-xs text-muted; }
+  .workspace-switcher { @apply px-2 pt-2; }
   .document-editor { @apply min-h-0 flex-1 text-sm; }
   .document-dirty { @apply size-1.5 shrink-0 rounded-full bg-accent; }
   .file-conflict { @apply flex flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2 text-sm; }
@@ -187,7 +176,6 @@
   .image-zoom .tab { @apply min-w-12 tabular-nums; }
   .media-preview { @apply grid min-h-0 flex-1 place-content-center justify-items-center gap-3 p-4 text-sm; }
   .media-preview > svg { @apply size-10 text-subtle; }
-  .media-preview > p { @apply max-w-full text-center text-muted wrap-anywhere; }
   .media-preview > audio { @apply w-[min(28rem,80cqw)] max-w-full; }
   .media-preview > video { @apply max-h-full max-w-full rounded-lg bg-black; }
   .large-text { @apply flex min-h-0 flex-1 flex-col; }
@@ -320,7 +308,6 @@
   .ticket-result-failure p { @apply mt-1 whitespace-pre-wrap wrap-anywhere; }
   .ticket-result-files { @apply mt-4 border-t border-line pt-2 text-xs; }
   .ticket-result-files h4 { @apply font-medium text-muted; }
-  .ticket-result-files p { @apply mt-1 text-subtle; }
   .ticket-result-files ul { @apply mt-1 grid grid-cols-1 gap-1; }
   .ticket-result-files li { @apply flex items-baseline justify-between gap-2; }
   .ticket-result-files code { @apply wrap-anywhere text-xs; }
@@ -336,7 +323,7 @@
   .welcome { @apply grid min-h-dvh grid-cols-[minmax(0,26rem)] place-content-center justify-items-center gap-4 bg-canvas p-6; }
   .welcome .project-avatar { @apply size-16; }
   .welcome h1 { @apply text-2xl font-medium; }
-  .welcome-steps { @apply mt-2 grid w-full; }
+  .welcome-steps { @apply mt-2 grid max-w-full has-[form]:w-full; }
   .welcome-step { @apply relative flex min-w-0 items-start gap-3 pb-5 last:pb-0; }
   .welcome-step:not(:last-child)::before { @apply absolute top-8 bottom-1 left-3 w-px bg-line; content: ""; }
   .welcome-step-marker { @apply grid size-6 shrink-0 place-items-center rounded-full border border-line-strong text-xs text-muted tabular-nums; }
@@ -349,6 +336,7 @@
   .welcome-step[data-state="upcoming"] h2 { @apply text-muted; }
   .welcome-step-body form { @apply grid gap-3 pt-2; }
   .welcome-step-body .primary { @apply mt-2 min-h-9 justify-self-start; }
+  .welcome-step-body h2 > .primary { @apply -mt-2; }
   .welcome-step-body .picker-trigger { @apply min-h-9 w-full justify-between; }
   .welcome-step > .button { @apply border-transparent text-muted; }
   .welcome-test { @apply mt-1 flex flex-wrap items-center gap-2 text-xs text-muted; }
@@ -599,7 +587,6 @@
   .workbench { @apply flex-col; }
   .center-tab { @apply h-10; }
   .document-tab { @apply h-10; }
-  .file-explorer-header { @apply h-12; }
   .file-explorer .icon { @apply size-10; }
   .workbench > .board-detail { @apply absolute inset-0; }
   .workbench > .board-detail[data-expanded="false"] { margin: 0; }

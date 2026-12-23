@@ -142,7 +142,7 @@ test("Settings lists every problem with the place that fixes it", () => {
         "{provider} needs an API key or sign-in before the {role} can use “{model}”.",
         { section: "providers", provider: "private" },
       ],
-      ["Can’t find {path}. It may have been moved or deleted.", { projectId: projectA }],
+      ["Can’t find {path}.", { projectId: projectA }],
     ],
   );
 });
@@ -190,6 +190,18 @@ test("Settings and a blocked draft point to providers only after confirming an e
     summary: "No models are available.",
     section: "providers",
   });
+});
+
+test("a Worker that follows an unset Router model is not a second problem", () => {
+  const attention = readinessAttention({
+    ready: false,
+    issues: [
+      { area: "router_model", code: "model_unconfigured", message: "No Router model." },
+      { area: "worker_model", code: "model_unconfigured", message: "No Worker model." },
+    ],
+  });
+  assert.equal(attention?.extra, 0);
+  assert.equal(attention?.problems.length, 1);
 });
 
 test("the Router setup action distinguishes missing models from missing providers", () => {

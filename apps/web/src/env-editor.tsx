@@ -81,11 +81,6 @@ export function EnvEditor({
       >
         <Plus /> {t("Add variable")}
       </button>
-      {rows.length > 0 && (
-        <p className="text-xs text-muted">
-          {t("Paste a whole .env file into a name field to add every variable at once.")}
-        </p>
-      )}
     </div>
   );
 }

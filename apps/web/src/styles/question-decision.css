@@ -1,16 +1,13 @@
 @layer components {
   .question-root { @apply relative min-w-0 rounded-2xl border border-line bg-surface p-4 font-sans text-sm text-ink; }
-  .question-head { @apply flex min-h-7 min-w-0 items-center gap-2; }
-  .question-waiting { @apply inline-flex min-w-0 shrink-0 items-center gap-2 text-xs font-medium text-accent; }
-  .question-waiting::before { @apply size-1.5 shrink-0 rounded-full bg-accent; content: ""; }
   .question-ticket > svg { @apply size-3.5 shrink-0; }
-  .question-ticket { @apply ml-auto flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
-  .question-progress { @apply border-l border-line pl-2 text-[0.6875rem] font-normal text-subtle tabular-nums; }
+  .question-ticket { @apply mb-1.5 -ml-1.5 flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  .question-progress { @apply mr-1 text-xs text-subtle tabular-nums; }
   .question-resume, .question-later {
     @apply inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
   .question-root > .error { @apply mt-2 mb-0 text-xs; }
-  .question-body { @apply mt-2 min-w-0; }
+  .question-body { @apply min-w-0; }
   .question-prompt { @apply min-w-0; }
   :is(.question-prompt .markdown, .question-choice-text, .question-free-text) {
     font-family: var(--ev-font-prose);
@@ -49,30 +46,26 @@
   .question-note { @apply mt-2 h-auto min-h-9; font-size: var(--ev-reading-size-sm); }
   .question-free-text { @apply mt-2 min-h-20 resize-y; }
   .question-footer { @apply mt-3 flex flex-wrap items-center justify-between gap-2; }
-  .question-footer > .primary { @apply ml-auto; }
   .question-nav { @apply ml-auto flex min-w-0 items-center justify-end gap-2; }
   .question-nav > :is(.button, .primary) { @apply min-h-8 text-xs; }
   .question-nav svg { @apply size-3.5; }
-  .question-collapsed { @apply mt-1 flex min-w-0 items-center gap-3; }
+  .question-collapsed { @apply flex min-w-0 items-center gap-3; }
   .question-folded-subject { @apply m-0 min-w-0 flex-1 truncate text-xs text-subtle; }
   .question-resume { @apply text-accent; }
   @media (pointer: coarse) {
     .question-choice { @apply min-h-11 py-2.5; }
     .question-resume, .question-later { @apply min-h-10; }
-    .question-nav > :is(.button, .primary), .question-footer > .primary { @apply min-h-10; }
+    .question-nav > :is(.button, .primary) { @apply min-h-10; }
   }
   @media (max-width: 520px) {
     .question-root { @apply p-3; }
     .question-nav { @apply w-full; }
     .question-nav > :is(.button, .primary) { @apply min-w-0 flex-1; }
-    .question-footer > .primary { @apply min-w-0 flex-1; }
   }
 }
 
 @layer components {
-  .question-reminders { @apply mx-auto flex w-full max-w-(--ev-chat-max) items-start px-(--ev-gutter) text-xs text-muted; }
-  .question-reminders > span { @apply min-h-8 pl-2; }
-  .question-reminders > div { max-height: min(18dvh, 7rem); }
+  .question-reminders { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 overflow-auto px-(--ev-gutter) text-xs text-muted; max-height: min(18dvh, 7rem); }
   .question-reminders button { @apply flex min-h-8 w-full items-center gap-2 rounded-lg px-2 can-hover-or-open:bg-fill; }
   .question-reminders button svg {@apply ml-auto size-3.5 shrink-0;}
 }

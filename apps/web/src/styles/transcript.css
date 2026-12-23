@@ -41,16 +41,13 @@
   .router:has(.router-welcome):not(:has(.transcript-find)) .composer { @apply mb-auto; }
   .router-welcome { @apply mx-auto grid w-full min-w-0 justify-items-center gap-4 text-center; }
   .router-welcome .project-avatar { @apply size-16 bg-transparent; box-shadow: none; }
-  .router-welcome h2 { @apply text-balance text-[1.625rem] leading-tight font-medium; font-family: var(--ev-font-prose); }
   .router-starters { @apply mt-2 flex flex-wrap justify-center gap-2; }
   .router-starters button {
     @apply flex min-h-10 items-center gap-2 rounded-xl border border-line bg-surface px-3 text-[0.8125rem] text-muted transition-colors can-hover-or-open:border-accent/40 can-hover-or-open:text-ink;
   }
-  .router-starters svg:first-child { @apply text-accent; }
-  .router-starters svg:last-child { @apply size-3.5 text-subtle; }
+  .router-starters svg { @apply text-accent; }
   @container (max-width: 460px) {
     .router-starters { @apply grid w-full max-w-72 grid-cols-1; }
-    .router-starters svg:last-child { @apply ml-auto; }
   }
   .message { @apply relative min-w-0 break-words; contain: style; }
   .transcript-frame[data-mode="chat"] .message[data-grouped="true"] { @apply -mt-2.5; }
@@ -106,7 +103,6 @@
   @media (pointer: coarse) { .message-origin > a { @apply -my-1.5 inline-block leading-8; } }
   .message-references { @apply mt-1 flex flex-wrap gap-1.5 text-xs; }
   .message-references li { @apply max-w-full rounded-lg border border-line bg-canvas px-2 py-1 wrap-anywhere; }
-  .message-references li > span { @apply mr-0.5 text-muted; }
   .notice-action { @apply mt-2 -ml-2 inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium; color: var(--ev-link); }
   .notice-action { @variant can-hover-or-open { background: var(--ev-hover); } }
   .notice-action > svg { @apply size-3.5; }
@@ -149,7 +145,6 @@
     width: 16px;
     background: linear-gradient(to right, transparent, var(--ev-row-time-bg, var(--ev-canvas)));
   }
-  .worked-toggle { position: relative; }
   .worked-toggle > .row-time { top: 0; bottom: 0; }
   .message-actions > .row-time {
     position: static;
@@ -174,7 +169,6 @@
   .message-meta { @apply mt-1 -mb-1.5 -ml-1.5 flex min-w-0 items-center gap-2 text-xs text-subtle select-none; }
   .message-detail { @apply min-w-0 truncate; }
   .message-actions { @apply flex shrink-0 items-center gap-0.5; }
-  .footer-icon-action.message-retry { @apply w-auto gap-1 px-1.5 text-xs whitespace-nowrap text-muted; }
   @media (hover: hover) {
     .message-actions, .message-detail { @apply opacity-0 transition-opacity; }
     .message:is(:hover, :focus-within) :is(.message-actions, .message-detail),
@@ -198,12 +192,7 @@
       & + .message-detail { @apply pl-3; }
     }
     .message-actions .footer-icon-action { @apply size-10; }
-    .message-actions .message-retry { @apply w-auto gap-1.5 px-2.5; }
     .message-actions > .row-time { @apply px-2; }
-  }
-  @container (max-width: 480px) {
-    .message-meta:has(.message-retry) { @apply flex-wrap gap-y-0; }
-    .message-meta:has(.message-retry) .message-detail { @apply pl-1.5 pointer-coarse:pb-2 pointer-coarse:pl-3; }
   }
   .typing-dots { @apply inline-flex h-6 w-fit items-center gap-1; }
   .typing-dots > span {

@@ -224,7 +224,6 @@ export function ImageMarkup({ file, leave }: { file: MarkedImage; leave: () => v
       {leaving && (
         <ConfirmDialog
           title={t("Discard these marks?")}
-          message={t("The marks you just drew will be lost.")}
           confirm={t("Discard marks")}
           onClose={() => setLeaving(false)}
           onConfirm={leave}

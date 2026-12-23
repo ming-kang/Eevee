@@ -72,6 +72,7 @@ function ContextMeterButton({
 }) {
   const { t } = useI18n();
   const id = useId();
+  const label = compacting ? t("Compacting") : t("Context used {percent}%", { percent });
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover<HTMLElement>(
     "up",
     160,
@@ -87,7 +88,8 @@ function ContextMeterButton({
         ref={trigger}
         data-warm={warm || undefined}
         aria-busy={compacting}
-        aria-label={compacting ? t("Compacting") : t("Context used {percent}%", { percent })}
+        aria-label={label}
+        title={label}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => (open ? close() : setOpen(true))}
@@ -108,7 +110,7 @@ function ContextMeterButton({
             />
           )}
         </svg>
-        <span>{compacting ? t("Compacting") : `${percent}%`}</span>
+        {compacting && <span>{label}</span>}
       </button>
       {open && (
         <section

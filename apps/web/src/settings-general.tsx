@@ -1,6 +1,6 @@
 import { type EngineSettings, isValidProxyUrl, type NetworkProxy } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import {
@@ -70,9 +70,7 @@ function NotificationsToggle() {
       />
       {blocked && (
         <p id="browser-notifications-blocked" className="settings-row-note" role="status">
-          {t(
-            "Your browser is blocking notifications. Click the icon to the left of the address bar, allow Notifications for this site, then turn this on again.",
-          )}
+          {t("Allow notifications for this site from the icon left of the address bar.")}
         </p>
       )}
     </div>
@@ -168,7 +166,6 @@ function RouterInstructionsForm({ instructions }: { instructions: string | undef
   const { t } = useI18n();
   const [text, setText] = useState(instructions ?? "");
   const form = useFormAction();
-  const noteId = useId();
   return (
     <SettingsForm
       form={form}
@@ -177,20 +174,15 @@ function RouterInstructionsForm({ instructions }: { instructions: string | undef
         await api.patchSettings({ routerInstructions: text.trim() ? text : null });
       }}
     >
-      <textarea
-        name="routerInstructions"
-        rows={5}
-        aria-label={t("Router instructions")}
-        aria-describedby={noteId}
-        placeholder={t("For example: answer in Chinese and keep reports short.")}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-      />
-      <p id={noteId} className="text-xs text-muted">
-        {t(
-          "The Router follows these in every project, on top of its built-in guidance. A project’s own Router instructions replace them.",
-        )}
-      </p>
+      <label>
+        {t("Default Router instructions")}
+        <textarea
+          name="routerInstructions"
+          rows={5}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
     </SettingsForm>
   );
 }
@@ -221,7 +213,6 @@ function Group({
   }, [target, id]);
   return (
     <section ref={ref} className="settings-group" aria-label={t(title)}>
-      <h4>{t(title)}</h4>
       {children}
     </section>
   );
@@ -230,10 +221,10 @@ function Group({
 function SavedSettings({ children }: { children: (settings: EngineSettings) => ReactNode }) {
   const { data, error } = useQuery(api.getSettings);
   return (
-    <>
+    <div className="settings-block">
       <ErrorLine message={error} />
       {data && children(data)}
-    </>
+    </div>
   );
 }
 
@@ -262,13 +253,12 @@ export function GeneralTab({ target }: { target?: string }) {
       </Group>
       <Group id="diagnostics" title="Diagnostics" target={target}>
         <details
-          className="group"
           open={diagnosticsOpen}
           onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}
         >
-          <summary className="flex cursor-pointer list-none items-center gap-2 py-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="text-muted group-open:rotate-90" />
-            {t("Version, status and recent log")}
+          <summary className="settings-inline-row">
+            <h3>{t("Diagnostics")}</h3>
+            <ChevronRight />
           </summary>
           {diagnosticsOpen && <DiagnosticsPanel />}
         </details>

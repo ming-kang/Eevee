@@ -474,19 +474,19 @@ const FilePreview = memo(function FilePreview({
     focus?.deliveredAt === undefined
       ? undefined
       : dirty || (result.data?.mtimeMs !== undefined && result.data.mtimeMs > focus.deliveredAt)
-        ? t("File modified after delivery. Showing the current version.")
+        ? t("Changed since delivery")
         : !textKind || result.data?.mtimeMs === undefined
-          ? t("Current workspace file, not a snapshot.")
+          ? t("May have changed since delivery")
           : undefined;
   const diffNotice =
     preview.mode === "dirty"
-      ? t("Diff not opened. Your unsaved edits are still in the editor.")
+      ? t("Save or discard your edits to see the diff.")
       : preview.mode === "unavailable"
         ? t("Diff content is unavailable.")
         : showDiff && gitStatus === "D"
-          ? t("This file was deleted. Showing what was removed.")
+          ? t("Deleted")
           : showDiff && focus?.deliveredAt !== undefined
-            ? t("Current difference from the last commit, not a snapshot of that run.")
+            ? t("Compared with the last commit")
             : undefined;
   const focusNotice =
     diffNotice ??
@@ -495,12 +495,12 @@ const FilePreview = memo(function FilePreview({
       ? undefined
       : focus.revision === "HEAD"
         ? dirty || !gitStatus
-          ? t("The quoted version is no longer different from the last commit.")
+          ? t("The quoted change is no longer there")
           : undefined
         : showDiff
           ? undefined
           : focusResolution?.kind === "changed" || focusMissing
-            ? t("The quoted text has changed. Showing the current file.")
+            ? t("The quoted text has changed")
             : focusHasTarget &&
                 problem !== "missing" &&
                 !readsPdf &&
@@ -570,7 +570,6 @@ const FilePreview = memo(function FilePreview({
         setComparing(false);
         bumpRevision();
         onGitRefresh?.();
-        showToast("File saved");
       } catch (error) {
         if (isApiError(error, "file_conflict")) setConflict(true);
         else if (isApiError(error, "file_not_found")) {
@@ -768,7 +767,7 @@ const FilePreview = memo(function FilePreview({
       )}
       {conflict && (
         <div className="file-conflict" role="alert">
-          <span>{t("File changed on disk. Reload or overwrite with your edits.")}</span>
+          <span>{t("This file changed on disk.")}</span>
           <button
             className="tab"
             type="button"

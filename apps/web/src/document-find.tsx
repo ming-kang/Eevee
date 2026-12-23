@@ -198,8 +198,7 @@ export function useDocumentFind({
     <FindBar
       input={input}
       name="documentFind"
-      label={t("Find in document")}
-      placeholder={t(source === "part" ? "Find in this part" : "Find in document")}
+      label={t(source === "part" ? "Find in this part" : "Find in document")}
       query={query}
       change={(next) => {
         setQuery(next);

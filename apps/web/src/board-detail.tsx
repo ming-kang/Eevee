@@ -52,7 +52,7 @@ import { useProjectSignal } from "./project-events.tsx";
 import { mergeTicketDetail } from "./project-events-core.ts";
 import type { Annotation, Quote } from "./quote.ts";
 import { RelativeTime } from "./relative-time.tsx";
-import { failureLabels, failureSummary } from "./run-feedback.ts";
+import { failureSummary } from "./run-feedback.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import {
@@ -69,7 +69,7 @@ import { TicketStopDialog, TicketTasks } from "./ticket-tasks.tsx";
 import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers } from "./ticket-workers.tsx";
-import { showError, showToast } from "./toast.tsx";
+import { showError } from "./toast.tsx";
 import { ConfirmDialog, CopyButton, ErrorLine } from "./ui.tsx";
 import { useOpenedFinish } from "./use-finished-reads.ts";
 import { TicketSession } from "./worker-site.tsx";
@@ -112,7 +112,6 @@ function TicketRequirements({
   todoId?: TodoId;
 }) {
   const { t } = useI18n();
-  const { completed, total } = ticketTodoProgress(ticket);
   const target = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
     if (!todoId) return;
@@ -130,37 +129,32 @@ function TicketRequirements({
           <Markdown source={ticket.body} />
         </div>
       )}
-      {!!total && (
-        <section>
-          <h3>
-            {t("To-dos")} <span>{t("{completed} of {total} done", { completed, total })}</span>
-          </h3>
-          <ul className="ticket-todos" aria-label={t("To-dos")}>
-            {ticket.todos.map((todo) => (
-              <li
-                key={todo.id}
-                data-todo={todo.id}
-                data-done={todo.done || undefined}
-                tabIndex={-1}
-                ref={todo.id === todoId ? target : undefined}
+      {ticket.todos.length > 0 && (
+        <ul className="ticket-todos" aria-label={t("To-dos")}>
+          {ticket.todos.map((todo) => (
+            <li
+              key={todo.id}
+              data-todo={todo.id}
+              data-done={todo.done || undefined}
+              tabIndex={-1}
+              ref={todo.id === todoId ? target : undefined}
+            >
+              <label>
+                <input type="checkbox" checked={todo.done} disabled readOnly />
+                <span>{todo.text}</span>
+              </label>
+              <button
+                className="icon"
+                type="button"
+                title={t("Ask Router")}
+                aria-label={t("Ask Router")}
+                onClick={() => quote(todo.text, ticketAnchor(ticket, todo.id))}
               >
-                <label>
-                  <input type="checkbox" checked={todo.done} disabled readOnly />
-                  <span>{todo.text}</span>
-                </label>
-                <button
-                  className="icon"
-                  type="button"
-                  title={t("Ask Router")}
-                  aria-label={t("Ask Router")}
-                  onClick={() => quote(todo.text, ticketAnchor(ticket, todo.id))}
-                >
-                  <MessageSquareText />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+                <MessageSquareText />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </>
   );
@@ -232,8 +226,8 @@ function TicketControls({
       )}
       {confirmingDelete && (
         <ConfirmDialog
-          title={t("Delete ticket")}
-          message={t("Delete this ticket? This can’t be undone.")}
+          title={t("Delete “{name}”?", { name: ticket.title })}
+          message={t("This can’t be undone.")}
           confirm={t("Delete")}
           onClose={() => setConfirmingDelete(false)}
           onConfirm={() => {
@@ -242,7 +236,6 @@ function TicketControls({
               await api.deleteTicket(projectId, ticket.id, {
                 expectedRevision: ticket.revision,
               });
-              showToast("Ticket deleted");
               deleted();
             });
           }}
@@ -308,11 +301,13 @@ function TicketAttention({
 }) {
   const { t } = useI18n();
   return (
-    <section className="ticket-attention" data-status={ticket.status}>
-      <h3>{t(ticket.aside ? "Set aside" : "Needs attention")}</h3>
+    <section
+      className="ticket-attention"
+      data-status={ticket.status}
+      aria-label={t(ticket.aside ? "Set aside" : "Needs attention")}
+    >
       {workers.map((worker) => {
         const { failure } = worker;
-        const hint = failure && failureLabels(failure.reason, failure.detail)[1];
         return (
           <button
             type="button"
@@ -333,7 +328,6 @@ function TicketAttention({
                 ? failureSummary(failure, t)
                 : (worker.reportSummary ?? t(workerStatusLabel(worker)))}
             </span>
-            {hint && <span className="ticket-progress-text">{t(hint)}</span>}
           </button>
         );
       })}
@@ -379,6 +373,8 @@ function TicketOverview({
 }) {
   const { t } = useI18n();
   const workers = ticketProgressRows(ticket, progress);
+  const phase = idlePhase({ status: ticket.status, workerProgress: progress });
+  const ticketLabel = workerStatusLabel({ status: ticket.status, phase });
   const attention = stuckWorkers(ticket);
   const tasks = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -418,25 +414,27 @@ function TicketOverview({
       )}
       {ticket.status === "done" && resume}
       {!!workers.length && (
-        <section className="ticket-progress">
-          <h3>{t("Progress")}</h3>
-          {workers.map((worker) => (
-            <button
-              type="button"
-              className="ticket-progress-worker"
-              key={worker.workerId}
-              onClick={() => open({ kind: "run", workerId: worker.workerId })}
-            >
-              <span className="ticket-progress-heading">
-                {workerDisplayName(worker)}
-                <ChevronRight />
-              </span>
-              <span className="ticket-progress-text">
-                {t(workerStatusLabel(worker))}
-                {worker.progress && ` · ${worker.progress}`}
-              </span>
-            </button>
-          ))}
+        <section className="ticket-progress" aria-label={t("Progress")}>
+          {workers.map((worker) => {
+            const label = workerStatusLabel(worker);
+            const note = [label !== ticketLabel && t(label), worker.progress].filter(Boolean);
+            return (
+              <button
+                type="button"
+                className="ticket-progress-worker"
+                key={worker.workerId}
+                onClick={() => open({ kind: "run", workerId: worker.workerId })}
+              >
+                <span className="ticket-progress-heading">
+                  {workerDisplayName(worker)}
+                  <ChevronRight />
+                </span>
+                {note.length > 0 && (
+                  <span className="ticket-progress-text">{note.join(" · ")}</span>
+                )}
+              </button>
+            );
+          })}
         </section>
       )}
       {(ticket.activeTasks > 0 || selection.services) && (
@@ -678,7 +676,6 @@ export function BoardDetail(props: BoardDetailProps) {
           {ticket && (
             <CopyButton
               label="Copy link"
-              successToast="Link copied"
               getText={() =>
                 webLink(ticketAddress(projectId, { id: ticket.id, delivery, resultFocus }))
               }
@@ -721,10 +718,11 @@ export function BoardDetail(props: BoardDetailProps) {
                     <button
                       type="button"
                       className="ticket-link"
+                      aria-label={`${t("To-dos")} ${todos.completed}/${todos.total}`}
                       onClick={() => navigate({ ...root, todoId: nextTodo?.id })}
                     >
                       <ListChecks />
-                      {t("To-dos")} {todos.completed}/{todos.total}
+                      {todos.completed}/{todos.total}
                     </button>
                   )}
                   <TicketUsageBadge usage={usage} detailed />
@@ -764,11 +762,8 @@ export function BoardDetail(props: BoardDetailProps) {
                 selectTab("timeline");
               }}
             >
-              <span>{t("{count} background tasks failed", { count: failures })}</span>
-              <span>
-                {t("Open timeline")}
-                <ChevronRight />
-              </span>
+              {t("{count} background tasks failed", { count: failures })}
+              <ChevronRight />
             </button>
           )}
           {tabbed && <TicketTabs id={id} current={tab} select={selectTab} />}

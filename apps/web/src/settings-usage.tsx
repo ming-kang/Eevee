@@ -56,7 +56,7 @@ function DailyUsage({ daily }: { daily: UsageReport["daily"] }) {
     (held, day) => ({ tokens: held.tokens + day.tokens, cost: held.cost + day.cost }),
     { tokens: 0, cost: 0 },
   );
-  const shown = days[at];
+  const shown = picked === undefined ? undefined : days[at];
   function move(event: KeyboardEvent) {
     const next = DAY_KEYS[event.key]?.(at, last);
     if (next === undefined) return;
@@ -87,7 +87,9 @@ function DailyUsage({ daily }: { daily: UsageReport["daily"] }) {
         </fieldset>
       </div>
       <p className="usage-note">
-        {describe(t("Last {count} days, in UTC", { count: range }), total)}
+        {shown
+          ? describe(dateLabel(shown.date), shown)
+          : describe(t("Last {count} days, in UTC", { count: range }), total)}
       </p>
       <div
         ref={chart}
@@ -104,7 +106,7 @@ function DailyUsage({ daily }: { daily: UsageReport["daily"] }) {
             key={day.date}
             tabIndex={index === at ? 0 : -1}
             aria-label={describe(dateLabel(day.date), day)}
-            data-picked={(picked !== undefined && index === at) || undefined}
+            data-picked={day === shown || undefined}
             onPointerEnter={() => setPicked(day.date)}
             onFocus={() => setPicked(day.date)}
             onClick={() => setPicked(day.date)}
@@ -117,9 +119,6 @@ function DailyUsage({ daily }: { daily: UsageReport["daily"] }) {
           </button>
         ))}
       </div>
-      <p className="usage-note" aria-hidden="true">
-        {shown && describe(dateLabel(shown.date), shown)}
-      </p>
     </section>
   );
 }
@@ -162,29 +161,22 @@ function UsageDetails({ responses }: { responses: readonly ProjectUsageResponse[
     <>
       <dl className="usage-totals">
         <div>
-          <dt>{t("Total tokens, all time")}</dt>
+          <dt>{t("Total tokens")}</dt>
           <dd title={new Intl.NumberFormat(locale).format(report.tokens)}>
             {formatTokens(report.tokens)}
           </dd>
         </div>
         <div>
-          <dt>{t("Estimated cost, all time")}</dt>
+          <dt>{t("Estimated cost")}</dt>
           <dd>
             {!report.unpriced ? cost : report.cost ? t("At least {cost}", { cost }) : t("No price")}
           </dd>
         </div>
       </dl>
-      {report.unpriced && (
-        <p className="usage-note">
-          {t(
-            "Some models have no price, so their use isn’t in the cost. Add one in the model’s settings.",
-          )}
-        </p>
-      )}
       <DailyUsage daily={report.daily} />
-      <UsageTable title={t("By model, all time")} rows={report.models} />
+      <UsageTable title={t("By model")} rows={report.models} />
       <UsageTable
-        title={t("By role, all time")}
+        title={t("By role")}
         rows={roles.map(([role, label]) => ({
           name: t(label),
           tokens: report.byRole[role].totalTokens,

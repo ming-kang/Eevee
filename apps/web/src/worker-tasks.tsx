@@ -273,7 +273,7 @@ export function RunTasks({
                 {t(TASK_STATUS_LABELS[task.status])}
               </span>
               {task.detached && <span className="worker-task-service">{t("Service")}</span>}
-              {task.exitCode !== undefined && !isActiveTask(task) && (
+              {!!task.exitCode && !isActiveTask(task) && (
                 <span className="tabular-nums text-muted worker-task-exit">
                   {t("Exit code {code}", { code: task.exitCode })}
                 </span>
@@ -284,7 +284,7 @@ export function RunTasks({
                   type="button"
                   className="icon worker-task-open"
                   aria-label={`${t("Show task")}: ${task.command}`}
-                  title={task.command}
+                  title={t("Show task")}
                   onClick={() => onOpenTask(task)}
                 >
                   <ArrowUpRight />

@@ -19,7 +19,6 @@ import {
   repeatedVersionNote,
 } from "../provider-form.ts";
 import { Select } from "../select.tsx";
-import { showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { useUnsavedForm } from "../unsaved-forms.tsx";
 import { buildCompatPayload, compatDraftError, compatDraftFrom } from "./compat-draft.ts";
@@ -97,8 +96,7 @@ export function ProviderConfig({
     <details className="group settings-section" open={isCustom || provider.hasConfigOverride}>
       <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
         <h4>
-          <ChevronRight className="size-4 text-muted group-open:rotate-90" />{" "}
-          {t("Advanced configuration")}
+          <ChevronRight className="size-4 text-muted group-open:rotate-90" /> {t("Connection")}
         </h4>
       </summary>
       <form
@@ -121,7 +119,6 @@ export function ProviderConfig({
             change(response.provider, response.affectedRoles);
             setEdited(false);
             setSaved(true);
-            showToast("Provider saved");
           });
         }}
       >
@@ -184,7 +181,6 @@ export function ProviderConfig({
             draft={fields.compat}
             change={(compat) => edit({ compat })}
           />
-          <p className="font-medium">{t("Custom headers")}</p>
           <HeadersEditor
             rows={fields.headers}
             previous={provider.config?.headers}
@@ -193,19 +189,13 @@ export function ProviderConfig({
         </fieldset>
         <ErrorLine message={form.error} />
         <div className="settings-actions">
-          {dirty ? (
-            <span className="status" role="status" data-status="degraded">
-              {t("Unsaved changes")}
+          {saved && !dirty && (
+            <span className="status" role="status" data-status="finished">
+              {t("Saved")}
             </span>
-          ) : (
-            saved && (
-              <span className="status" role="status" data-status="finished">
-                {t("Saved")}
-              </span>
-            )
           )}
           <button type="submit" className="primary" disabled={form.busy || !dirty}>
-            {t("Save configuration")}
+            {t("Save")}
           </button>
         </div>
       </form>

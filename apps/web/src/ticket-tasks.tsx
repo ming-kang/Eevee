@@ -8,7 +8,6 @@ import type {
 import { SquareTerminal } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
-import { TICKET_STATUS_LABELS } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import { useProjectSignal } from "./project-events.tsx";
 import { type TimelineTarget, ticketTasksStale } from "./project-events-core.ts";
@@ -25,10 +24,9 @@ import {
   ticketTaskKey,
   ticketTaskOwner,
 } from "./ticket-tasks-core.ts";
-import { Dialog, Empty, ErrorLine } from "./ui.tsx";
+import { Dialog, ErrorLine } from "./ui.tsx";
 import { workerDisplayName } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
-import { TASK_STATUS_LABELS } from "./worker-tasks-core.ts";
 
 async function requestActiveTicketTasks(
   projectId: ProjectId,
@@ -116,6 +114,7 @@ export function TicketTasks({
   const { data: tasks, error } = useQuery(load, refresh);
   const groups = useMemo(() => tasks && groupTicketTasks(tasks, ticket), [tasks, ticket]);
   const loading = !tasks && !error;
+  if (!loading && !error && !groups?.length) return null;
   return (
     <section
       className="ticket-tasks"
@@ -125,7 +124,6 @@ export function TicketTasks({
       <h3 className="ticket-tasks-heading">
         <SquareTerminal />
         <span>{t("Tasks and services")}</span>
-        {tasks && <span className="ticket-tasks-count tabular-nums">{tasks.length}</span>}
       </h3>
       <ErrorLine message={error} />
       {error && (
@@ -135,10 +133,8 @@ export function TicketTasks({
       )}
       {loading ? (
         <p className="ticket-tasks-status" role="status">
-          {t("Loading tasks and services…")}
+          {t("Loading…")}
         </p>
-      ) : groups?.length === 0 && !error ? (
-        <Empty>{t("No active tasks or services.")}</Empty>
       ) : (
         groups?.map((group) => (
           <OwnedRunTasks
@@ -162,33 +158,26 @@ function StopImpactDetails({
   target?: TicketWorkerStopTarget;
 }) {
   const { t } = useI18n();
-  const workers = affectedStopWorkers(impact.ticket, target);
+  const workers = target ? [] : affectedStopWorkers(impact.ticket);
   const tasks = stopScopeTasks(impact.tasks, impact.ticket.id, target);
   const owners = new Map(
     impact.ticket.workers.map((worker) => [worker.id, workerDisplayName(worker)]),
   );
   return (
     <div className="ticket-stop-impact">
-      <section aria-label={t("Active Workers")}>
-        <h3>{t("Active Workers")}</h3>
-        {workers.length ? (
+      {workers.length > 0 && (
+        <section aria-label={t("Active Workers")}>
+          <h3>{t("Active Workers")}</h3>
           <ul className="ticket-stop-workers">
             {workers.map((worker) => (
-              <li key={worker.id}>
-                <span>{workerDisplayName(worker)}</span>
-                <span className="status" data-status={worker.status}>
-                  {t(TICKET_STATUS_LABELS[worker.status])}
-                </span>
-              </li>
+              <li key={worker.id}>{workerDisplayName(worker)}</li>
             ))}
           </ul>
-        ) : (
-          <p>{t("No active Workers.")}</p>
-        )}
-      </section>
-      <section aria-label={t("Running tasks and services")}>
-        <h3>{t("Running tasks and services")}</h3>
-        {tasks.length ? (
+        </section>
+      )}
+      {tasks.length > 0 && (
+        <section aria-label={t("Running tasks and services")}>
+          <h3>{t("Running tasks and services")}</h3>
           <ul className="ticket-stop-task-list scroll">
             {tasks.map((task) => (
               <li key={ticketTaskKey(task)}>
@@ -196,19 +185,16 @@ function StopImpactDetails({
                   <code>{task.command}</code>
                   {task.detached && <span className="worker-task-service">{t("Service")}</span>}
                 </div>
-                <div className="ticket-stop-task-meta">
-                  <span>{owners.get(task.workerId) ?? task.workerId}</span>
-                  <span className="status" data-status={task.status}>
-                    {t(TASK_STATUS_LABELS[task.status])}
-                  </span>
-                </div>
+                {!target && (
+                  <div className="ticket-stop-task-meta">
+                    {owners.get(task.workerId) ?? task.workerId}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
-        ) : (
-          <p>{t("No active tasks or services.")}</p>
-        )}
-      </section>
+        </section>
+      )}
     </div>
   );
 }
@@ -262,29 +248,15 @@ export function TicketStopDialog({
       onClose={close}
       className="ticket-stop-dialog"
     >
-      <p className="ticket-stop-scope">
-        {t(
-          worker
-            ? "Stop only this Worker's current run and its active tasks and services?"
-            : "Stop all Workers and background services for this ticket?",
-        )}
-      </p>
-      <p className="ticket-stop-note">
-        {t(
-          worker
-            ? "Other Workers and their tasks and services will not be affected."
-            : "All active Workers are affected. Router and other tickets are not affected.",
-        )}
-      </p>
       {impact && <StopImpactDetails impact={impact} target={target} />}
       {changed && (
         <p className="ticket-stop-changed" role="status">
-          {t("The work changed. Review the updated list, then confirm again.")}
+          {t("This list changed, so confirm again.")}
         </p>
       )}
       {loading && (
         <p className="ticket-stop-status" role="status">
-          {t("Loading tasks and services…")}
+          {t("Loading…")}
         </p>
       )}
       {!loading && impact && !request && !error && (

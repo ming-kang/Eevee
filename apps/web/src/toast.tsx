@@ -78,15 +78,14 @@ export function showError(key: LocaleKey, message?: string | Problem) {
 function CopyCommand({ command }: { command: string }) {
   const { t } = useI18n();
   const { copied, copy } = useCopyText();
-  const label = copied ? t("Copied") : t("Copy {command}", { command });
   return (
     <button
       type="button"
-      className="icon"
-      aria-label={label}
-      title={label}
+      className="toast-command"
+      aria-label={copied ? t("Copied") : t("Copy {command}", { command })}
       onClick={() => void copy(command)}
     >
+      <code>{command}</code>
       {copied ? <Check /> : <Copy />}
     </button>
   );
@@ -112,19 +111,14 @@ export function ToastHost({ inDialog = false }: { inDialog?: boolean }) {
     >
       {offline && (
         <div className="toast connection-toast">
-          <div>
-            <p>
-              <LoaderCircle aria-hidden="true" />
-              {t("Eevee isn’t responding. Reconnecting…")}
-            </p>
-            <p>{t("Everything saved is safe. If this takes long, run ev start in a terminal.")}</p>
-          </div>
+          <LoaderCircle className="toast-mark" aria-hidden="true" />
+          <span>{t("Eevee isn’t responding")}</span>
           <CopyCommand command="ev start" />
         </div>
       )}
       {update === "available" && (
         <div className="toast">
-          <span>{t("Eevee was updated. Reload the page to use the new version.")}</span>
+          <span>{t("Eevee was updated")}</span>
           <button type="button" className="toast-action" onClick={() => location.reload()}>
             {t("Reload page")}
           </button>

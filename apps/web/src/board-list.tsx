@@ -27,7 +27,7 @@ import {
 import { useId, useMemo, useRef, useState } from "react";
 import { ActionMenu, type MenuAction } from "./action-menu.tsx";
 import { ticketAddress, webLink } from "./address.ts";
-import { type BoardSelection, idlePhase, workerStatusLabel } from "./board.ts";
+import { type BoardSelection, idlePhase } from "./board.ts";
 import {
   type BoardListAction,
   type BoardListMessage,
@@ -73,8 +73,16 @@ function messageText(message: BoardListMessage, t: Translate): string | undefine
   if (message.kind === "stuck" && message.failure) return failureSummary(message.failure, t);
   if (message.kind === "worker")
     return [message.title, message.progress].filter(Boolean).join(": ");
-  return message.text || (message.kind === "services" ? t("Background tasks") : undefined);
+  return message.text;
 }
+
+const EXPLAINED_BY_ICON: ReadonlySet<Ticket["status"]> = new Set([
+  "draft",
+  "running",
+  "blocked",
+  "failed",
+  "done",
+]);
 
 const MATCH_LABELS = {
   requirements: "Requirements",
@@ -165,11 +173,6 @@ export function BoardList({
       <section className="inspector-empty scroll" aria-label={t("Board")}>
         <KanbanSquare aria-hidden="true" />
         <h2>{t("No tickets yet")}</h2>
-        <p>
-          {t(
-            "Tell the Router what you want done. It opens tickets for the work and keeps them updated here.",
-          )}
-        </p>
         <button type="button" className="button" onClick={visitDraft}>
           <MessageSquareText /> {t("Message Router")}
         </button>
@@ -287,13 +290,19 @@ export function BoardList({
     });
   }
 
-  function ticketCard(ticket: Ticket, impliedStatus?: Ticket["status"], match?: TicketMatch) {
+  function ticketCard(ticket: Ticket, match?: TicketMatch) {
     const { message, actions } = boardListContent(ticket, questions);
     const todos = ticketTodoProgress(ticket);
     const showTodos = todos.total > 0 && ticket.status !== "done";
     const pinned = boardOrder.pinned.includes(ticket.id);
     const waitingForUser = message.kind === "question";
     const text = messageText(message, t);
+    const phase = message.kind === "worker" ? message.phase : undefined;
+    const statusImplied =
+      waitingForUser ||
+      (!phase &&
+        EXPLAINED_BY_ICON.has(ticket.status) &&
+        (message.kind !== "stuck" || Boolean(text)));
     const moreWorkers = message.kind === "worker" ? message.more : 0;
     const zone = filtered ? undefined : zones.get(ticket.id);
     const reorderable = zone !== undefined && zone.length > 1;
@@ -399,16 +408,12 @@ export function BoardList({
         </span>
         <div className="ticket-summary">
           <span id={summaryId} className="ticket-preview">
-            <span
-              className={ticket.status === impliedStatus && !waitingForUser ? "sr-only" : undefined}
-            >
-              {message.kind === "worker" && message.phase ? (
-                <span className="ticket-status" data-status={ticket.status}>
-                  {t(workerStatusLabel({ status: ticket.status, phase: message.phase }))}
-                </span>
-              ) : (
-                <TicketStatus status={ticket.status} waitingForUser={waitingForUser} />
-              )}{" "}
+            <span className={statusImplied ? "sr-only" : undefined}>
+              <TicketStatus
+                status={ticket.status}
+                waitingForUser={waitingForUser}
+                phase={phase}
+              />{" "}
             </span>
             {match ? (
               <>
@@ -488,7 +493,7 @@ export function BoardList({
     );
   }
 
-  function ticketGroup(label: string, group: readonly Ticket[], impliedStatus?: Ticket["status"]) {
+  function ticketGroup(label: string, group: readonly Ticket[]) {
     if (!group.length) return null;
     return (
       <section
@@ -496,11 +501,8 @@ export function BoardList({
         aria-label={label}
         data-active={group === active || undefined}
       >
-        <h2 className="board-list-heading">
-          {label}
-          <span className="board-group-count">{group.length}</span>
-        </h2>
-        {group.map((ticket) => ticketCard(ticket, impliedStatus))}
+        <h2 className="board-list-heading">{label}</h2>
+        {group.map((ticket) => ticketCard(ticket))}
       </section>
     );
   }
@@ -520,22 +522,17 @@ export function BoardList({
         </button>
         <span className="ticket-age">
           <RelativeTime at={question.createdAt} />
+          <span className="board-list-item-actions">
+            <button
+              type="button"
+              className="board-list-action"
+              data-primary
+              onClick={() => openQuestion(question.id)}
+            >
+              {t("Answer")}
+            </button>
+          </span>
         </span>
-        <div className="ticket-summary">
-          <span className="ticket-preview">{t("The Router is waiting for your answer")}</span>
-          <div className="ticket-side">
-            <span className="board-list-item-actions">
-              <button
-                type="button"
-                className="board-list-action"
-                data-primary
-                onClick={() => openQuestion(question.id)}
-              >
-                {t("Answer")}
-              </button>
-            </span>
-          </div>
-        </div>
       </article>
     );
   }
@@ -549,7 +546,7 @@ export function BoardList({
             ref={searchInput}
             type="search"
             value={query}
-            placeholder={t("Search tickets, questions, files…")}
+            placeholder={t("Search tickets")}
             aria-label={t("Search tickets")}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -582,29 +579,19 @@ export function BoardList({
       <div key={query} ref={reader} className="board-list-content scroll">
         {filtered ? (
           <section className="board-list-section" aria-label={t("Matching tickets")}>
-            <div className="board-list-heading">
-              <h2>{t("Matching tickets")}</h2>
-              {filtered.length > 0 && (
-                <span className="board-group-count">
-                  {search.more ? `${filtered.length}+` : filtered.length}
+            {search.error && (
+              <div className="board-search-error">
+                <span role="alert" title={problemText(search.error, t)}>
+                  {t("Couldn’t search older tickets.")}
                 </span>
-              )}
-              {search.error && (
-                <div className="board-search-error">
-                  <span role="alert" title={problemText(search.error, t)}>
-                    {t("Couldn’t search older tickets.")}
-                  </span>
-                  <button type="button" className="transcript-action" onClick={search.retry}>
-                    {t("Retry")}
-                  </button>
-                </div>
-              )}
-            </div>
-            {filtered.map(({ ticket, match }) => ticketCard(ticket, undefined, match))}
+                <button type="button" className="transcript-action" onClick={search.retry}>
+                  {t("Retry")}
+                </button>
+              </div>
+            )}
+            {filtered.map(({ ticket, match }) => ticketCard(ticket, match))}
             {search.more ? (
-              <p className="board-search-note">
-                {t("More tickets match. Add a word to narrow the search.")}
-              </p>
+              <p className="board-search-note">{t("More tickets match.")}</p>
             ) : (
               !filtered.length &&
               !search.error && (
@@ -618,16 +605,13 @@ export function BoardList({
           <>
             {asked.length + attention.length > 0 && (
               <section className="board-list-section" aria-label={t("Needs attention")}>
-                <h2 className="board-list-heading">
-                  {t("Needs attention")}
-                  <span className="board-group-count">{asked.length + attention.length}</span>
-                </h2>
+                <h2 className="board-list-heading">{t("Needs attention")}</h2>
                 {asked.map(questionCard)}
                 {attention.map((ticket) => ticketCard(ticket))}
               </section>
             )}
             {ticketGroup(t("In progress"), active)}
-            {ticketGroup(t("Not started"), drafts, "draft")}
+            {ticketGroup(t("Not started"), drafts)}
             {aside.length > 0 && (
               <section className="board-list-section" aria-label={t("Set aside")}>
                 <button
@@ -643,7 +627,7 @@ export function BoardList({
                 {asideOpen && aside.map((ticket) => ticketCard(ticket))}
               </section>
             )}
-            {ticketGroup(t("Recently finished"), recent, "done")}
+            {ticketGroup(t("Recently finished"), recent)}
             {(earlier.length > 0 || hasMoreTickets) && (
               <section
                 className="board-list-section board-list-earlier"
@@ -672,7 +656,7 @@ export function BoardList({
                 </button>
                 {earlierOpen && (
                   <>
-                    {earlier.map((ticket) => ticketCard(ticket, "done"))}
+                    {earlier.map((ticket) => ticketCard(ticket))}
                     {loadMoreTickets}
                   </>
                 )}

@@ -53,10 +53,8 @@ export const MessageActions = memo(function MessageActions({
   edit,
   retry,
   time,
-  own,
 }: {
   text: string;
-  own?: boolean;
   quote?: (text: string) => void;
   mark?: () => void;
   edit?: () => void;
@@ -64,7 +62,7 @@ export const MessageActions = memo(function MessageActions({
   time?: string;
 }) {
   const { t } = useI18n();
-  const { feedback, copy } = useCopyFeedback(own ? "Message copied" : "Reply copied");
+  const { feedback, copy } = useCopyFeedback();
   return (
     <div
       className="message-actions"
@@ -118,14 +116,15 @@ export const MessageActions = memo(function MessageActions({
       )}
       {retry && (
         <button
-          className="footer-icon-action message-retry"
+          className="footer-icon-action"
           type="button"
+          title={t(retry.busy ? "Regenerating…" : "Regenerate reply")}
+          aria-label={t(retry.busy ? "Regenerating…" : "Regenerate reply")}
           aria-busy={retry.busy}
           disabled={retry.busy}
           onClick={retry.run}
         >
-          <RotateCcw aria-hidden="true" />
-          {t(retry.busy ? "Regenerating…" : "Regenerate reply")}
+          <RotateCcw />
         </button>
       )}
       {time && (
@@ -174,7 +173,7 @@ export const AssistantFooter = memo(function AssistantFooter({
   quote?: (text: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const { feedback, copy } = useCopyFeedback("Reply copied");
+  const { feedback, copy } = useCopyFeedback();
   const meta = formatAssistantMeta(t, locale, model, durationMs, speed, tokens);
   return (
     <footer className="assistant-footer">
@@ -219,16 +218,14 @@ function LiveDuration({ startedAt }: { startedAt?: number }) {
 
 const QUIET_MS = 120_000;
 
-function QuietNote({ activity }: { activity: string }) {
+function QuietNote() {
   const { t } = useI18n();
   const [quiet, setQuiet] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: any new activity restarts the count.
   useEffect(() => {
     const since = Date.now();
-    setQuiet(0);
     const interval = window.setInterval(() => setQuiet(Date.now() - since), 10_000);
     return () => window.clearInterval(interval);
-  }, [activity]);
+  }, []);
   if (quiet < QUIET_MS) return null;
   return (
     <span className="shrink-0">
@@ -317,26 +314,7 @@ export const WorkedGroup = memo(function WorkedGroup({
       data-transcript-key={item.key}
       data-match={matchKey === item.key || undefined}
     >
-      {/* biome-ignore lint/a11y/useSemanticElements: role=button lets nested controls opt out via the click guard; a native button cannot contain them. */}
-      <div
-        className="worked-toggle"
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        onClick={(event) => {
-          const interactive = (event.target as HTMLElement).closest(
-            "a[href],button,input,select,textarea,summary",
-          );
-          if (interactive) return;
-          toggle();
-        }}
-        onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          toggle();
-        }}
-      >
+      <button type="button" className="worked-toggle" aria-expanded={open} onClick={toggle}>
         <span className="worked-icon-swap" aria-hidden="true">
           {open ? (
             <ChevronRight className="rotate-90" />
@@ -362,7 +340,7 @@ export const WorkedGroup = memo(function WorkedGroup({
                 duration(item.durationMs ?? 0)
               )}
             </span>
-            {item.live && <QuietNote activity={activity} />}
+            {item.live && <QuietNote key={activity} />}
           </>
         )}
         {diff.added + diff.removed > 0 && (
@@ -376,7 +354,7 @@ export const WorkedGroup = memo(function WorkedGroup({
         <span className="row-time" aria-hidden="true">
           {formatMessageTime(item.startedAt)}
         </span>
-      </div>
+      </button>
       {open && (
         <div className="worked-body">
           <div className="worked-rail" role="presentation" aria-hidden="true" onClick={toggle}>

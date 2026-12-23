@@ -1,5 +1,11 @@
 import { ListTree } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useLayoutEffect, useState } from "react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { outlineDepths } from "./heading-anchor.ts";
 import { useI18n } from "./i18n.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
@@ -41,12 +47,13 @@ export function DocumentOutline({ scope }: { scope: RefObject<HTMLElement | null
   const [entries, setEntries] = useState<readonly OutlineEntry[]>([]);
   const [current, setCurrent] = useState(0);
   const rows = () => Array.from(popover.current?.querySelectorAll<HTMLElement>("button") ?? []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: focus moves only when the menu opens.
-  useLayoutEffect(() => {
-    if (!open) return;
+  const focusCurrent = useEffectEvent(() => {
     const row = rows()[current];
     row?.focus();
     row?.scrollIntoView({ block: "center" });
+  });
+  useLayoutEffect(() => {
+    if (open) focusCurrent();
   }, [open]);
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const items = rows();

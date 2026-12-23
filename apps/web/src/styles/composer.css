@@ -36,8 +36,6 @@
   .queue-tray-text[aria-expanded="true"] { @apply max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere; }
   .queue-tray-timing { @apply shrink-0 rounded-md px-1.5 py-px text-[0.6875rem] text-muted; background: var(--ev-hover); }
   .queue-tray-files { @apply inline-flex shrink-0 items-center gap-0.5 text-subtle tabular-nums; }
-  .queue-editing { @apply flex items-center justify-between gap-2 px-1.5 py-1 text-xs text-muted; }
-  .queue-editing .button { @apply min-h-6 px-2 text-xs; }
   .composer-box .error { @apply mt-2 mb-0; }
   .composer-box {
     @apply relative min-w-0 rounded-3xl border-0;
@@ -65,7 +63,6 @@
     background:var(--ev-raised);box-shadow:var(--ev-shadow-panel);
   }
   .annotation-prompt > .row { @apply text-sm; }
-  .annotation-prompt > .row > span { @apply ml-auto text-accent; }
   .annotation-prompt svg { @apply size-3.5; }
   .annotation-tray { @apply min-w-0 px-2 pt-2; }
   .annotation-tray ul { @apply max-h-[min(14rem,26dvh)] overflow-auto; }
@@ -88,20 +85,17 @@
   }
   .composer-box textarea:focus-visible { box-shadow: none; }
   .composer-tools, .composer-actions { @apply flex min-w-0 items-center gap-1; }
-  .composer-tools .icon { @apply w-auto min-w-8 gap-1.5 px-2 text-xs text-muted; }
   .composer-tools .icon[aria-expanded="true"] { @apply text-accent; background: var(--ev-accent-soft); }
   .composer-tools .icon > svg { @apply size-4; }
   .composer-actions { @apply justify-end; }
   .router-model { @apply min-w-0; }
   .router-model .picker-trigger { @apply min-h-7 max-w-44 rounded-full border-0 bg-transparent px-2 text-xs font-normal text-subtle shadow-none can-hover-or-open:text-ink; }
   .router-model .picker-trigger { @variant can-hover-or-open { background: var(--ev-hover); } }
-  @container (max-width: 539px) {
-    .composer-tools .icon > span { display: none; }
-  }
   .composer-actions > .icon { @apply size-8 shrink-0 rounded-full; }
-  .composer-send.primary.icon { background: var(--ev-accent); color: var(--ev-accent-fg); }
-  .composer-send.primary.icon:not(:disabled) { @variant can-hover-or-open { background: var(--ev-accent-hover); color: var(--ev-accent-fg); } }
-  .composer-send.primary.icon:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }
+  .composer-actions > :is(.cancel-edit, .composer-send):not(.icon) { @apply min-h-8 shrink-0 rounded-full px-3 text-xs; }
+  .composer-send.primary { background: var(--ev-accent); color: var(--ev-accent-fg); }
+  .composer-send.primary:not(:disabled) { @variant can-hover-or-open { background: var(--ev-accent-hover); color: var(--ev-accent-fg); } }
+  .composer-send.primary:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }
   .composer-notice {
     @apply mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-x-2 rounded-2xl py-1 pr-1.5 pl-3 text-[0.8125rem] leading-snug;
     color: var(--ev-warning-fg);
@@ -121,6 +115,7 @@
   @container (max-width: 479px) {
     .context-meter > span, span.context-meter { display: none; }
     .router-model .picker-trigger { @apply max-w-28 px-1.5; }
+    .composer-actions:has(> .cancel-edit) > :is(.router-model, .context-meter) { display: none; }
   }
   @container (max-width: 319px) {
     .context-meter, .router-model { display: none; }
@@ -146,10 +141,9 @@
     bottom: calc(var(--ev-mobile-nav-h, 0px) + 0.75rem);
     transform: translateX(-50%);
   }
-  .quote-selection > button { @apply flex items-center gap-1 rounded-md px-2 py-1; }
+  .quote-selection > button { @apply rounded-md px-2 py-1; }
   .quote-selection[data-docked="true"] > button { @apply min-h-11 px-4 text-sm; }
   .quote-selection > button { @variant hover { background: color-mix(in srgb, currentColor 16%, transparent); } }
-  .quote-selection svg { @apply size-3; }
   .quote-anchor {
     @apply inline-flex min-w-0 max-w-full items-center gap-1 justify-self-start text-xs leading-4 text-muted;
     font-family: var(--ev-font-mono);
@@ -172,8 +166,7 @@
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
   .suggestion-group + .suggestion-group { @apply mt-1 border-t border-line pt-1; }
-  .suggestion-group h2 { @apply flex items-center gap-1.5 px-2.5 py-1 text-xs font-normal text-subtle; }
-  .suggestion-group h2 svg { @apply size-3.5; }
+  .suggestion-group h2 { @apply px-2.5 py-1 text-xs font-normal text-subtle; }
   .suggestion-group .row { @apply min-h-8 gap-2 px-2.5 text-sm; }
   .suggestion-group .row[aria-selected="true"] { background: var(--ev-selected); }
   .suggestion-group .row > span { @apply max-w-[70%] shrink-0; }

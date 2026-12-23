@@ -58,13 +58,7 @@ function PanelFallback({ reload, detail }: { reload: () => void; detail?: string
   const outdated = useSyncExternalStore(watchAppUpdate, appUpdate) !== "none";
   return (
     <div className="empty" role="alert">
-      <p>
-        {t(
-          outdated
-            ? "Eevee was updated. Reload the page to use the new version."
-            : "This panel encountered an error",
-        )}
-      </p>
+      <p>{t(outdated ? "Eevee was updated" : "This panel encountered an error")}</p>
       <div className="mt-3 flex flex-wrap justify-center gap-2">
         {!outdated && (
           <button className="button" type="button" onClick={reload}>

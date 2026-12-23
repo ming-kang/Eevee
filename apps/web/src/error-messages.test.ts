@@ -39,7 +39,7 @@ test("the server's own wording stays available as a detail, never as the message
     message: "Unknown project p-1234",
     params: {},
   });
-  assert.equal(problemText(known, zh), "这个项目已不存在，可能在别处被删除了。");
+  assert.equal(problemText(known, zh), "这个项目已不存在。");
   assert.equal(known.detail, undefined);
 
   const unknown = describeApiProblem({

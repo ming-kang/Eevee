@@ -57,7 +57,13 @@ export function readinessAttention(
   available?: readonly ModelInfo[],
 ): ReadinessAttention | undefined {
   if (!report || report.ready) return undefined;
-  const issues = report.issues.filter(({ code }) => code !== "recovery_pending");
+  const routerUnconfigured = report.issues.some(
+    ({ area, code }) => area === "router_model" && code === "model_unconfigured",
+  );
+  const issues = report.issues.filter(({ area, code }) => {
+    const followsRouter = area === "worker_model" && code === "model_unconfigured";
+    return code !== "recovery_pending" && !(followsRouter && routerUnconfigured);
+  });
   const first = issues[0];
   if (!first) return undefined;
   const router = issues.find(

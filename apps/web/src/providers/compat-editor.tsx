@@ -150,13 +150,11 @@ export function CompatEditor({
   draft,
   change,
   inherited,
-  disabled,
 }: {
   compatFields: readonly CompatFieldInfo[];
   draft: CompatDraft;
   change: (draft: CompatDraft) => void;
   inherited?: Readonly<Record<string, unknown>>;
-  disabled?: boolean;
 }) {
   const { t } = useI18n();
   const uid = useId();
@@ -180,20 +178,7 @@ export function CompatEditor({
   }
 
   return (
-    <fieldset className="compat-editor" disabled={disabled}>
-      <div className="compat-head">
-        <span className="field-label">{t("Compatibility options")}</span>
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            setAdding(true);
-            requestAnimationFrame(() => addRef.current?.focus());
-          }}
-        >
-          <Plus /> {t("Add option")}
-        </button>
-      </div>
+    <fieldset className="compat-editor" aria-label={t("Compatibility options")}>
       {inheritedRows.map(([key, value]) => (
         <div className="compat-row compat-inherited" key={`inherited-${key}`}>
           <div className="compat-key">
@@ -263,6 +248,16 @@ export function CompatEditor({
           </button>
         </div>
       )}
+      <button
+        type="button"
+        className="button provider-inline-add justify-self-start"
+        onClick={() => {
+          setAdding(true);
+          requestAnimationFrame(() => addRef.current?.focus());
+        }}
+      >
+        <Plus /> {t("Add compatibility option")}
+      </button>
     </fieldset>
   );
 }

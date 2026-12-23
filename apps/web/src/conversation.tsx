@@ -177,8 +177,7 @@ function MessageOrigin({ sources }: { sources: readonly TicketSource[] }) {
   const rest = titled.slice(SHOWN_SOURCES);
   return (
     <div className="message-origin">
-      <KanbanSquare aria-hidden="true" />
-      <span>{t("From ticket")}</span>
+      <KanbanSquare role="img" aria-label={t("From ticket")} />
       {titled.slice(0, SHOWN_SOURCES).map(({ ticketId, title }) => (
         <PlaceLink
           key={ticketId}
@@ -315,7 +314,6 @@ const Message = memo(function Message({
                   edit={edit}
                   retry={retry}
                   time={time}
-                  own
                 />
               )}
               {item.images && <MessageImages images={item.images} />}
@@ -388,7 +386,7 @@ const Message = memo(function Message({
         <ul className="message-references">
           {item.references.map((reference) => (
             <li key={userReferenceKey(reference)} title={reference.detail}>
-              <span>{t(reference.kind === "file" ? "File" : "Ticket")}</span> {reference.label}
+              {reference.label}
             </li>
           ))}
         </ul>
@@ -454,9 +452,7 @@ function ReplacedRow({ item }: { item: ReplacedTurn }) {
       data-transcript-key={item.key}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>
-        {t("Edited")} · {t("Show the earlier version")}
-      </summary>
+      <summary>{t("Edited")}</summary>
       {open &&
         item.items.map((row) =>
           row.kind === "user" ? (

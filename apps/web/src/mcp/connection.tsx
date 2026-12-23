@@ -47,7 +47,6 @@ export function McpConnection({
   const presets = savedName === undefined ? availableMcpPresets(taken) : [];
   return (
     <SettingsForm
-      label="Save server"
       form={form}
       values={{ name, fields }}
       save={async () => {
@@ -66,8 +65,7 @@ export function McpConnection({
       }}
     >
       {presets.length > 0 && (
-        <fieldset className="mcp-presets">
-          <legend>{t("Common servers")}</legend>
+        <fieldset className="mcp-presets" aria-label={t("Common servers")}>
           {presets.map((preset) => (
             <button
               key={preset.name}
@@ -80,7 +78,6 @@ export function McpConnection({
               }}
             >
               {preset.label}
-              <span>{t(preset.hint)}</span>
             </button>
           ))}
         </fieldset>
@@ -157,10 +154,7 @@ export function McpConnection({
             />
             <FieldError id={form.errorId("url")} message={form.issues.url} />
           </label>
-          <div className="grid gap-2">
-            <span className="font-medium">{t("Headers")}</span>
-            <HeadersEditor rows={[...fields.headers]} change={(headers) => update({ headers })} />
-          </div>
+          <HeadersEditor rows={[...fields.headers]} change={(headers) => update({ headers })} />
         </>
       )}
       <label>

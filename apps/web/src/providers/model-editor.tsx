@@ -13,12 +13,14 @@ import { checkFields } from "../form-errors.ts";
 import { FieldError, useFormAction } from "../form-fields.tsx";
 import { useI18n } from "../i18n.tsx";
 import { isJsonObject, parseHeaders, providerBaseUrlError } from "../provider-form.ts";
-import { showToast } from "../toast.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
 import { compatDraftError } from "./compat-draft.ts";
 import { CompatEditor } from "./compat-editor.tsx";
 import { ApiSelect, HeadersEditor } from "./fields.tsx";
 import {
+  ADVANCED_FIELDS,
+  ADVANCED_LABELS,
+  type AdvancedField,
   emptyThinkingLevels,
   inheritedCompat,
   matchModelFields,
@@ -29,20 +31,6 @@ import {
 import { ThinkingLevelChips } from "./thinking-chips.tsx";
 
 type ProviderChange = (response: Awaited<ReturnType<typeof api.createProviderModel>>) => void;
-
-const ADVANCED_JSON_FIELDS = [
-  "samplingParams",
-  "samplingParamsByThinkingLevel",
-  "promptCache",
-  "inputLimits",
-] as const;
-
-const ADVANCED_LABELS = {
-  samplingParams: "Sampling params (JSON)",
-  samplingParamsByThinkingLevel: "Sampling params by thinking level (JSON)",
-  promptCache: "Prompt cache (JSON)",
-  inputLimits: "Input limits (JSON)",
-} as const;
 
 export function ModelEditor({
   provider,
@@ -59,7 +47,7 @@ export function ModelEditor({
 }) {
   const { t } = useI18n();
   const [fields, setFields] = useState(() => modelFields(model, provider));
-  const [openAdvanced, setOpenAdvanced] = useState<(typeof ADVANCED_JSON_FIELDS)[number][]>([]);
+  const [openAdvanced, setOpenAdvanced] = useState<AdvancedField[]>([]);
   const [matchQuery, setMatchQuery] = useState("");
   const [candidates, setCandidates] = useState<BuiltinModelCandidate[]>();
   const [confirm, setConfirm] = useState(false);
@@ -76,10 +64,10 @@ export function ModelEditor({
   const defaults = modelProviderDefaults(provider, model);
   const effectiveApi = fields.api.trim() || defaults.api || model?.api || "";
   const compatFields = catalog?.compatSchemas[effectiveApi] ?? [];
-  const activeAdvanced = ADVANCED_JSON_FIELDS.filter(
+  const activeAdvanced = ADVANCED_FIELDS.filter(
     (key) => fields.advanced[key].trim() || openAdvanced.includes(key),
   );
-  const availableAdvanced = ADVANCED_JSON_FIELDS.filter(
+  const availableAdvanced = ADVANCED_FIELDS.filter(
     (key) => !fields.advanced[key].trim() && !openAdvanced.includes(key),
   );
   const baseUrlError =
@@ -87,7 +75,7 @@ export function ModelEditor({
       ? providerBaseUrlError(fields.baseUrl, model !== undefined && !defaults.baseUrl, t)
       : undefined) ?? form.issues.baseUrl;
   const compatError = compatDraftError(fields.compat, compatFields, t);
-  const advancedError = (key: (typeof ADVANCED_JSON_FIELDS)[number]) =>
+  const advancedError = (key: AdvancedField) =>
     fields.advanced[key].trim() && !isJsonObject(fields.advanced[key])
       ? t("{label} must be a JSON object.", { label: t(ADVANCED_LABELS[key]) })
       : undefined;
@@ -122,7 +110,6 @@ export function ModelEditor({
               : await api.createProviderModel(provider.id, input);
             invalidateModelCatalog();
             changed(response);
-            showToast("Model saved");
           });
         }}
       >
@@ -148,7 +135,7 @@ export function ModelEditor({
               <input
                 name="modelName"
                 value={fields.name}
-                placeholder={fields.id || t("Optional")}
+                placeholder={fields.id}
                 onChange={(event) => setFields({ ...fields, name: event.target.value })}
               />
             </label>
@@ -228,7 +215,7 @@ export function ModelEditor({
               <ApiSelect
                 apis={catalog?.supportedApis ?? []}
                 value={fields.api}
-                fallback={defaults.api ? t("Inherit: {value}", { value: defaults.api }) : undefined}
+                fallback={defaults.api ? `${t("Default")} · ${defaults.api}` : undefined}
                 error={form.issueText("api")}
                 change={(value) => {
                   setFields({ ...fields, api: value });
@@ -242,9 +229,7 @@ export function ModelEditor({
                   {...form.field("baseUrl", baseUrlError)}
                   value={fields.baseUrl}
                   placeholder={
-                    defaults.baseUrl
-                      ? t("Inherit: {value}", { value: defaults.baseUrl })
-                      : providerBaseUrlPlaceholder(effectiveApi || undefined)
+                    defaults.baseUrl || providerBaseUrlPlaceholder(effectiveApi || undefined)
                   }
                   onChange={(event) => setFields({ ...fields, baseUrl: event.target.value })}
                 />
@@ -282,45 +267,31 @@ export function ModelEditor({
               <FieldError id={form.errorId("maxTokens")} message={form.issues.maxTokens} />
             </label>
           </div>
-          <div className="provider-fields">
-            <fieldset>
-              <legend>{t("Input types")}</legend>
-              <div className="flex gap-4">
-                {(["text", "image"] as const).map((type) => (
-                  <label key={type} className="flex items-center capitalize">
-                    <input
-                      type="checkbox"
-                      name={`inputType-${type}`}
-                      {...form.field("input")}
-                      checked={fields.input.includes(type)}
-                      onChange={(event) =>
-                        setFields({
-                          ...fields,
-                          input: event.target.checked
-                            ? [...fields.input, type]
-                            : fields.input.filter((item) => item !== type),
-                        })
-                      }
-                    />{" "}
-                    {t(type === "text" ? "Text" : "Image")}
-                  </label>
-                ))}
-              </div>
-              <FieldError id={form.errorId("input")} message={form.issues.input} />
-            </fieldset>
-            <fieldset>
-              <legend>{t("Capabilities")}</legend>
-              <label className="flex items-center">
-                <input
-                  type="checkbox"
-                  name="reasoning"
-                  checked={fields.reasoning}
-                  onChange={(event) => setFields({ ...fields, reasoning: event.target.checked })}
-                />{" "}
-                {t("Reasoning")}
-              </label>
-            </fieldset>
-          </div>
+          <fieldset>
+            <legend>{t("Input types")}</legend>
+            <div className="flex gap-4">
+              {(["text", "image"] as const).map((type) => (
+                <label key={type} className="flex items-center capitalize">
+                  <input
+                    type="checkbox"
+                    name={`inputType-${type}`}
+                    {...form.field("input")}
+                    checked={fields.input.includes(type)}
+                    onChange={(event) =>
+                      setFields({
+                        ...fields,
+                        input: event.target.checked
+                          ? [...fields.input, type]
+                          : fields.input.filter((item) => item !== type),
+                      })
+                    }
+                  />{" "}
+                  {t(type === "text" ? "Text" : "Image")}
+                </label>
+              ))}
+            </div>
+            <FieldError id={form.errorId("input")} message={form.issues.input} />
+          </fieldset>
           <div className="field">
             <span>{t("Cost per 1M tokens")}</span>
             <div className="provider-cost">
@@ -342,7 +313,6 @@ export function ModelEditor({
                     min="0"
                     step="any"
                     value={fields.cost[key]}
-                    aria-label={label}
                     placeholder="0"
                     onChange={(event) =>
                       setFields({
@@ -359,29 +329,34 @@ export function ModelEditor({
               ))}
             </div>
           </div>
-          {fields.reasoning && (
-            <div className="field">
-              <span>{t("Thinking levels")}</span>
+          <div className="field">
+            <label className="flex items-center">
+              <input
+                type="checkbox"
+                name="reasoning"
+                checked={fields.reasoning}
+                onChange={(event) => setFields({ ...fields, reasoning: event.target.checked })}
+              />{" "}
+              {t("Reasoning")}
+            </label>
+            {fields.reasoning && (
               <ThinkingLevelChips
                 value={thinking}
                 change={(next) => setFields({ ...fields, thinkingLevels: next })}
               />
-            </div>
-          )}
+            )}
+          </div>
           <CompatEditor
             compatFields={compatFields}
             draft={fields.compat}
             inherited={inheritedCompat(model, provider)}
             change={(next) => setFields({ ...fields, compat: next })}
           />
-          <div className="field">
-            <span>{t("Custom headers")}</span>
-            <HeadersEditor
-              rows={fields.headers}
-              previous={model?.headers}
-              change={(rows) => setFields({ ...fields, headers: rows })}
-            />
-          </div>
+          <HeadersEditor
+            rows={fields.headers}
+            previous={model?.headers}
+            change={(rows) => setFields({ ...fields, headers: rows })}
+          />
           {activeAdvanced.map((key) => {
             const error = advancedError(key);
             return (
@@ -425,7 +400,7 @@ export function ModelEditor({
               {availableAdvanced.map((key) => (
                 <button
                   type="button"
-                  className="button"
+                  className="button provider-inline-add"
                   key={key}
                   onClick={() => setOpenAdvanced([...openAdvanced, key])}
                 >
@@ -474,7 +449,7 @@ export function ModelEditor({
             {t("Cancel")}
           </button>
           <button className="primary" type="submit" disabled={busy || confirm}>
-            {t(model ? "Save model" : "Add model")}
+            {t(model ? "Save" : "Add model")}
           </button>
         </div>
       </form>

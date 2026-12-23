@@ -92,17 +92,7 @@ function TimelineGroup({
             return (
               <li key={itemKey(item)} data-tone={timelineItemTone(item)}>
                 {resultWorker !== undefined ? (
-                  <TicketResultLink
-                    workerId={resultWorker}
-                    label={
-                      item.kind === "event" &&
-                      item.event.type === "run.ended" &&
-                      item.event.data.reportRef
-                        ? `${resultWorker} · ${label}`
-                        : label
-                    }
-                    at={at}
-                  />
+                  <TicketResultLink workerId={resultWorker} label={label} at={at} />
                 ) : target ? (
                   <button type="button" className="timeline-item" onClick={() => open(target)}>
                     {content}

@@ -65,7 +65,7 @@ export function settingsCommands(
     [
       ["appearance", "Appearance", "theme font reading size width language 外观 字号 字体 语言"],
       ["input", "Input and notifications", "send shortcut notifications enter 发送 快捷键 通知"],
-      ["router", "Router instructions", "router instructions prompt 指令 提示词"],
+      ["router", "Default Router instructions", "router instructions prompt 指令 提示词"],
       ["network", "Network proxy", "network proxy http 网络 代理"],
       ["backup", "Backup", "backup export import config 导出 导入 备份"],
       ["diagnostics", "Diagnostics", "diagnostics logs version 日志 版本 诊断"],
@@ -73,27 +73,27 @@ export function settingsCommands(
   ).map(([target, label, keywords]) => ({
     id: `settings-general-${target}`,
     group: t("Settings"),
-    label: t("Settings: {section}", { section: t(label) }),
+    label: t(label),
     keywords,
     searchOnly: true,
     run: () => open("general", target),
   }));
   const tabs = (
     [
-      ["general", "settings-general", "Open settings", "general settings"],
-      ["providers", "settings-providers", "Open provider settings", "providers api key oauth"],
-      ["models", "settings-models", "Open model settings", "models router worker"],
-      ["models", "settings-profiles", "Open profile settings", "profiles worker custom profile"],
-      ["mcp", "settings-mcp", "Open MCP settings", "mcp servers tools"],
-      ["skills", "settings-skills", "Open skills settings", "skills"],
-      ["usage", "settings-usage", "Open usage settings", "usage tokens cost"],
+      ["general", "settings-general", "General", "settings"],
+      ["providers", "settings-providers", "Providers", "api key oauth"],
+      ["models", "settings-models", "Models", "router worker"],
+      ["models", "settings-profiles", "Worker profiles", "custom profile"],
+      ["mcp", "settings-mcp", "MCP", "servers tools"],
+      ["skills", "settings-skills", "Skills", ""],
+      ["usage", "settings-usage", "Usage", "tokens cost"],
     ] as const
   ).map(([tab, id, label, keywords]) => ({
     id,
     group: t("Settings"),
     label: t(label),
     shortcut: id === "settings-general" ? ("settings" as const) : undefined,
-    keywords: `${label} ${keywords}`,
+    keywords: `open ${label} settings ${keywords} 打开`,
     run: () => open(tab),
   }));
   return [...tabs, ...general];

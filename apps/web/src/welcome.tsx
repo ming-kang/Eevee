@@ -158,37 +158,20 @@ function Steps({
           state={stepState("connect", step, models.length > 0)}
           detail={connected}
           change={() => openSettings("providers")}
-        >
-          <p>{t("Use an API key or sign in to a model provider.")}</p>
-          <button
-            type="button"
-            className="primary"
-            data-step-action
-            onClick={() => setConnecting(true)}
-          >
-            <Plug /> {t("Connect a model")}
-          </button>
-        </Step>
+          action={{ icon: <Plug />, run: () => setConnecting(true) }}
+        />
         <Step
           index={2}
-          title={t("Choose a directory")}
+          title={t("Choose a project directory")}
           state={stepState("directory", step, !!draft?.directory)}
           detail={draft?.directory}
           note={isBroadDirectory(draft?.directory ?? "") && <BroadDirectoryNote />}
           change={() => setBrowsing(true)}
+          action={{ icon: <FolderOpen />, run: () => setBrowsing(true) }}
         >
-          <p>{t("Eevee reads and writes files in this directory.")}</p>
           <FieldError message={unusable} />
-          <button
-            type="button"
-            className="primary"
-            data-step-action
-            onClick={() => setBrowsing(true)}
-          >
-            <FolderOpen /> {t("Choose a directory")}
-          </button>
         </Step>
-        <Step index={3} title={t("Start")} state={stepState("start", step, false)}>
+        <Step index={3} title={t("New project")} state={stepState("start", step, false)}>
           {draft && (
             <StartForm
               key={draft.directory}
@@ -264,6 +247,7 @@ function Step({
   detail,
   note,
   change,
+  action,
   children,
 }: {
   index: number;
@@ -272,7 +256,8 @@ function Step({
   detail?: string;
   note?: ReactNode;
   change?: () => void;
-  children: ReactNode;
+  action?: { icon: ReactNode; run: () => void };
+  children?: ReactNode;
 }) {
   const { t } = useI18n();
   return (
@@ -286,7 +271,13 @@ function Step({
       </span>
       <div className="welcome-step-body">
         <h2>
-          {title}
+          {state === "current" && action ? (
+            <button type="button" className="primary" data-step-action onClick={action.run}>
+              {action.icon} {title}
+            </button>
+          ) : (
+            title
+          )}
           {state === "done" && <span className="sr-only"> · {t("Done")}</span>}
         </h2>
         {state === "done" && detail && <p className="wrap-anywhere">{detail}</p>}
@@ -314,11 +305,7 @@ function TryModel({ choice }: { choice: ModelChoice }) {
     <>
       <div className="welcome-test">
         <ModelTestButton test={test} label={t("Test {model}", { model: choice.modelId })} />
-        {test.result || test.problem ? (
-          <ModelTestResult {...test} />
-        ) : (
-          <span>{t("Optional. Sends one short request.")}</span>
-        )}
+        <ModelTestResult {...test} />
       </div>
       <ErrorLine message={test.problem} />
     </>

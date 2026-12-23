@@ -201,10 +201,6 @@ function useNarrow(shell: RefObject<HTMLElement | null>) {
   return narrow;
 }
 
-function formatLineBadge(start: number, end: number): string {
-  return start === end ? `L${start}` : `L${start}–L${end}`;
-}
-
 function useLineReveal(target?: SelectedLineRange, found?: SelectedLineRange) {
   const virtualizer = useVirtualizer();
   const [view, setView] = useState<VirtualizedFile | VirtualizedFileDiff>();
@@ -298,14 +294,12 @@ function QuotePill({
   const { t } = useI18n();
   const pill = useRef<HTMLDivElement>(null);
   const top = usePillTop(pill, selection.end, anchor.revision === "HEAD");
-  const badge = formatLineBadge(selection.start, selection.end);
   return (
     <div
       className="pierre-quote-pill"
       ref={pill}
       style={top === undefined ? undefined : { top, bottom: "auto" }}
     >
-      <span>{anchor.revision ? `${badge} · ${anchor.revision}` : badge}</span>
       {(
         [
           ["ask", "Ask Router"],
@@ -566,7 +560,7 @@ export const PierreDiffView = memo(function PierreDiffView({
         )}
         {(focusResolution?.kind === "changed" || focusResolution?.kind === "unavailable") && (
           <div className="file-diff-banner" role="status">
-            {t("The quoted text has changed. Showing the current diff.")}
+            {t("The quoted text has changed")}
           </div>
         )}
         {fileDiff || patchFiles.length ? (

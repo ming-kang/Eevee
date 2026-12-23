@@ -10,7 +10,7 @@ import {
   type UpsertProviderModelRequest,
 } from "@eevee/protocol";
 import { FieldErrors } from "../form-errors.ts";
-import { type Translate, translate } from "../i18n-core.ts";
+import { type LocaleKey, type Translate, translate } from "../i18n-core.ts";
 import {
   headerRows,
   headerValues,
@@ -158,6 +158,17 @@ export function matchModelFields(
   return next;
 }
 
+export const ADVANCED_LABELS = {
+  samplingParams: "Sampling params",
+  samplingParamsByThinkingLevel: "Sampling params by thinking level",
+  promptCache: "Prompt cache",
+  inputLimits: "Input limits",
+} as const satisfies Partial<Record<keyof UpsertProviderModelRequest, LocaleKey>>;
+
+export type AdvancedField = keyof typeof ADVANCED_LABELS;
+
+export const ADVANCED_FIELDS = Object.keys(ADVANCED_LABELS) as AdvancedField[];
+
 const COST_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "imageOutput"] as const;
 
 function parseCost(
@@ -241,14 +252,8 @@ export function modelPatch(
   if (!deepEqualJson(headers, headerValues(initial.headers, t, model?.headers)))
     request.headers = headers;
 
-  const advancedLabels = {
-    inputLimits: t("Input limits"),
-    promptCache: t("Prompt cache"),
-    samplingParams: t("Sampling params"),
-    samplingParamsByThinkingLevel: t("Sampling params by thinking level"),
-  } as const;
-  for (const key of Object.keys(advancedLabels) as (keyof typeof advancedLabels)[]) {
-    const parsed = jsonObject(fields.advanced[key], advancedLabels[key]);
+  for (const key of ADVANCED_FIELDS) {
+    const parsed = jsonObject(fields.advanced[key], t(ADVANCED_LABELS[key]));
     if (!deepEqualJson(parsed ?? undefined, model?.[key])) request[key] = parsed;
   }
   return request;

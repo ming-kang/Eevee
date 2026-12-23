@@ -17,9 +17,9 @@ import { lastLine, stepChanges, stepContent, stepStatus } from "./work-summary.t
 const RUNNING_STATUSES = new Set<ToolStep["status"]>(["preparing", "pending", "running"]);
 const PINNED_SLACK_PX = 24;
 
-function CopyText({ text, label, copied }: { text: string; label: LocaleKey; copied: LocaleKey }) {
+function CopyText({ text, label }: { text: string; label: LocaleKey }) {
   const { t } = useI18n();
-  const { feedback, copy } = useCopyFeedback(copied);
+  const { feedback, copy } = useCopyFeedback();
   const title = t(feedback ?? label);
   return (
     <button
@@ -38,7 +38,7 @@ function CommandText({ text }: { text: string }) {
   return (
     <div className="tool-block">
       <pre className="tool-preview tool-command">{text}</pre>
-      <CopyText text={text} label="Copy command" copied="Command copied" />
+      <CopyText text={text} label="Copy command" />
     </div>
   );
 }
@@ -46,11 +46,10 @@ function CommandText({ text }: { text: string }) {
 function OutputText({ text, fromEnd }: { text: string; fromEnd: boolean }) {
   const output = useRef<HTMLPreElement>(null);
   const pinned = useRef(true);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new output keeps the end in view.
   useLayoutEffect(() => {
     const node = output.current;
     if (node && fromEnd && pinned.current) node.scrollTop = node.scrollHeight;
-  }, [text, fromEnd]);
+  });
   return (
     <div className="tool-block">
       <pre
@@ -62,7 +61,7 @@ function OutputText({ text, fromEnd }: { text: string; fromEnd: boolean }) {
       >
         {text}
       </pre>
-      <CopyText text={text} label="Copy output" copied="Output copied" />
+      <CopyText text={text} label="Copy output" />
     </div>
   );
 }

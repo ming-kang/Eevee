@@ -74,7 +74,7 @@ export function useDocumentLeave(
     confirm: pending && (
       <ConfirmDialog
         title={t("Discard unsaved changes?")}
-        message={t("Edits to {name} since the last save will be lost. This can’t be undone.", {
+        message={t("Unsaved edits to {name} will be lost.", {
           name: pending.name,
         })}
         confirm={t("Discard changes")}

@@ -69,7 +69,6 @@ export function TaskLog({
         revision={revision}
         wrap
         start="last"
-        label="{size} · Part {page} of {count}"
         render={(text) =>
           text ? <LinkedOutput text={cleanOutput(text)} /> : t("No task output yet.")
         }

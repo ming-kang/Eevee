@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import type { Ref } from "react";
 import { MatchedText } from "./matched-text.tsx";
 
 export type MenuRow = {
@@ -11,7 +11,6 @@ export type MenuRow = {
 export type MenuGroup = {
   readonly key: string;
   readonly label?: string;
-  readonly icon?: ReactNode;
   readonly rows: readonly MenuRow[];
 };
 
@@ -42,15 +41,11 @@ export function ComposerMenu({
   return (
     <div className="suggestions" ref={ref}>
       <div role="listbox" id={id} aria-label={label}>
-        {groups.map(({ key, label, icon, rows }) => {
+        {groups.map(({ key, label, rows }) => {
           if (!rows.length) return null;
           return (
             <fieldset className="suggestion-group" aria-label={label} key={key}>
-              {label && (
-                <h2 role="presentation">
-                  {icon} {label}
-                </h2>
-              )}
+              {label && <h2 role="presentation">{label}</h2>}
               {rows.map((item) => {
                 const index = row++;
                 return (

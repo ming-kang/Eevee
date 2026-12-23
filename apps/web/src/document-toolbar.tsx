@@ -159,7 +159,6 @@ function DocumentMenu({
           aria-label={t("More actions")}
           onKeyDown={onKeyDown}
         >
-          <p className="document-menu-path">{fullPath}</p>
           <button
             type="button"
             className="picker-row"

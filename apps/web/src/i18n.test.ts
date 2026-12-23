@@ -69,7 +69,7 @@ test("translations preserve placeholders and leave missing params intact", () =>
     );
   }
   assert.equal(translate("en", "{count} tools", { count: 5 }), "5 tools");
-  assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
+  assert.equal(translate("en", "Can’t find {path}."), "Can’t find {path}.");
   assert.equal(
     translate("zh-CN", "{count} tools", { count: 5 }),
     zhCN["{count} tools"].replace("{count}", "5"),

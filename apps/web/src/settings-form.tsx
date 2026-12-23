@@ -25,7 +25,6 @@ export function SettingsForm({
 }) {
   const { t } = useI18n();
   const [baseline, setBaseline] = useState(values);
-  const [saved, setSaved] = useState(false);
   const dirty = !deepEqualJson(values, baseline);
   useUnsavedForm(dirty);
   return (
@@ -37,7 +36,6 @@ export function SettingsForm({
         void form.run(async () => {
           await save();
           setBaseline(values);
-          setSaved(true);
           refreshReadiness();
           showToast("Settings saved");
         });
@@ -47,16 +45,9 @@ export function SettingsForm({
         {children}
       </fieldset>
       <ErrorLine message={form.error} />
-      <div className="flex items-center justify-end gap-2">
-        {(dirty || saved) && (
-          <span className="status" role="status" data-status={dirty ? "degraded" : undefined}>
-            {t(dirty ? "Unsaved changes" : "Saved")}
-          </span>
-        )}
-        <button className="primary" type="submit" disabled={form.busy || disabled || !dirty}>
-          {t(label)}
-        </button>
-      </div>
+      <button className="primary self-end" type="submit" disabled={form.busy || disabled || !dirty}>
+        {t(label)}
+      </button>
     </form>
   );
 }

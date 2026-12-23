@@ -12,7 +12,7 @@ export function DocumentEncoding({
   const { t } = useI18n();
   return (
     <div className="file-diff-banner document-encoding">
-      <span>{t("Not UTF-8, so it’s read-only here. Read as")}</span>
+      <span>{t("Not UTF-8, read-only")}</span>
       <Select
         variant="compact"
         className="w-44"

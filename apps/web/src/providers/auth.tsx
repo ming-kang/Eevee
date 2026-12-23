@@ -75,7 +75,6 @@ export function OAuthPanel({
   client,
   refresh,
   promptLabel,
-  onComplete,
 }: {
   providerId: string;
   label: string;
@@ -85,11 +84,10 @@ export function OAuthPanel({
   >;
   refresh: () => void | Promise<void>;
   promptLabel?: string;
-  onComplete?: () => void;
 }) {
   const { t } = useI18n();
   const active = useRef<{ controller: AbortController; id?: string } | undefined>(undefined);
-  const [status, setStatus] = useState<"idle" | "active" | "completed" | "cancelled">("idle");
+  const [signingIn, setSigningIn] = useState(false);
   const [events, setEvents] = useState<Array<{ id: number; event: LoginAuthEvent }>>([]);
   const [prompt, setPrompt] = useState<LoginPromptEvent>();
   const [input, setInput] = useState("");
@@ -112,7 +110,7 @@ export function OAuthPanel({
   async function start() {
     const session: NonNullable<typeof active.current> = { controller: new AbortController() };
     active.current = session;
-    setStatus("active");
+    setSigningIn(true);
     setError(undefined);
     setEvents([]);
     setPrompt(undefined);
@@ -137,9 +135,8 @@ export function OAuthPanel({
         } else if (event.type === "complete") {
           setPrompt(undefined);
           setEvents([]);
-          setStatus("completed");
+          setSigningIn(false);
           await refresh();
-          onComplete?.();
           return;
         } else {
           throw new ProblemError(describeApiProblem(event.error));
@@ -150,7 +147,7 @@ export function OAuthPanel({
       if (active.current === session) {
         setError(toProblem(err));
         setPrompt(undefined);
-        setStatus("idle");
+        setSigningIn(false);
         if (session.id) void client.cancelLoginSession(providerId, session.id).catch(() => {});
       }
     } finally {
@@ -164,7 +161,7 @@ export function OAuthPanel({
     session?.controller.abort();
     setPrompt(undefined);
     setEvents([]);
-    setStatus("cancelled");
+    setSigningIn(false);
     if (session?.id)
       void client
         .cancelLoginSession(providerId, session.id)
@@ -173,32 +170,15 @@ export function OAuthPanel({
 
   return (
     <div className="provider-oauth">
-      <div className="flex flex-wrap items-center gap-2">
-        {status === "active" ? (
-          <button type="button" className="button" onClick={cancel}>
-            {t("Cancel login")}
-          </button>
-        ) : (
-          <button type="button" className="button" onClick={() => void start()}>
-            {label}
-          </button>
-        )}
-        {status !== "idle" && (
-          <span
-            role="status"
-            className="status"
-            data-status={status === "completed" ? "finished" : undefined}
-          >
-            {t(
-              status === "active"
-                ? "Sign-in in progress"
-                : status === "completed"
-                  ? "Signed in"
-                  : "Login cancelled",
-            )}
-          </span>
-        )}
-      </div>
+      {signingIn ? (
+        <button type="button" className="button justify-self-start" onClick={cancel}>
+          {t("Cancel login")}
+        </button>
+      ) : (
+        <button type="button" className="button justify-self-start" onClick={() => void start()}>
+          {label}
+        </button>
+      )}
       {events.map(({ id, event }) => (
         <LoginEvent key={id} event={event} />
       ))}
@@ -272,7 +252,9 @@ export function ProviderAuth({
   const [key, setKey] = useState("");
   const [saved, setSaved] = useState<"Key saved" | "Key removed" | "Signed out">();
   const action = useFormAction({ api_key_required: "key" });
-  const source = credentialSource(provider);
+  const credential =
+    provider.authAccountLabel ??
+    (provider.configured && !provider.canSignOut ? credentialSource(provider) : undefined);
   const usesKey = provider.authType === "api_key";
   const [confirming, setConfirming] = useState(false);
   const signOut = () =>
@@ -283,27 +265,9 @@ export function ProviderAuth({
     });
   return (
     <section className="settings-section">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4>{t("Authentication")}</h4>
-        <span
-          className="status"
-          data-status={provider.configured ? "finished" : undefined}
-          title={source}
-        >
-          {provider.configured
-            ? provider.authType === "oauth"
-              ? t("OAuth connected")
-              : t("Configured")
-            : t("Not configured")}
-        </span>
-      </div>
-      {provider.authAccountLabel && (
-        <p className="text-xs text-muted">{provider.authAccountLabel}</p>
-      )}
       {provider.authMethods.apiKey && (
         <form
           {...action.props}
-          className="provider-key-form"
           onSubmit={(event) => {
             event.preventDefault();
             void action.run(async () => {
@@ -311,7 +275,6 @@ export function ProviderAuth({
               setKey("");
               await refresh();
               setSaved("Key saved");
-              showToast("Provider saved");
             });
           }}
         >
@@ -322,12 +285,13 @@ export function ProviderAuth({
               setSaved(undefined);
               action.reset();
             }}
-            placeholder={provider.authPreview ?? t("Enter API key")}
+            placeholder={provider.authPreview}
             error={action.issues.key}
-          />
-          <button type="submit" className="button" disabled={action.busy || !key.trim()}>
-            {t("Save key")}
-          </button>
+          >
+            <button type="submit" className="button" disabled={action.busy || !key.trim()}>
+              {t("Save key")}
+            </button>
+          </SecretInput>
         </form>
       )}
       {provider.authMethods.oauth && (
@@ -342,18 +306,22 @@ export function ProviderAuth({
           }
           client={api}
           refresh={refresh}
-          onComplete={() => showToast("Provider saved")}
         />
       )}
-      {provider.canSignOut && (
-        <button
-          type="button"
-          className="button justify-self-start"
-          disabled={action.busy}
-          onClick={usesKey ? () => setConfirming(true) : signOut}
-        >
-          {t(usesKey ? "Remove key" : "Sign out")}
-        </button>
+      {(provider.canSignOut || credential) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          {provider.canSignOut && (
+            <button
+              type="button"
+              className="button"
+              disabled={action.busy}
+              onClick={usesKey ? () => setConfirming(true) : signOut}
+            >
+              {t(usesKey ? "Remove key" : "Sign out")}
+            </button>
+          )}
+          {credential}
+        </div>
       )}
       {saved && (
         <span role="status" className="text-xs text-muted">

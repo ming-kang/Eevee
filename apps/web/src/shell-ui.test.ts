@@ -81,7 +81,7 @@ const commands = [
   { group: "Projects", label: "UI Overhaul" },
   { group: "Navigate", label: "Documents" },
   { group: "Navigate", label: "Board", keywords: "Board" },
-  { group: "Appearance", label: "Switch theme: Slate" },
+  { group: "Appearance", label: "Slate", keywords: "switch theme" },
 ];
 
 test("command palette preserves order on blank, groups once, and matches fuzzy/group/label/aliases", () => {

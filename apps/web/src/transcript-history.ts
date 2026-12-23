@@ -25,6 +25,9 @@ export function entryIdFromKey(key: string): number | undefined {
 const first = (window: HistoryWindow) => window.entries[0]?.id ?? Infinity;
 const last = (window: HistoryWindow) => window.entries.at(-1)?.id ?? 0;
 
+const leavesGap = (previous: HistoryWindow, page: HistoryWindow) =>
+  page.before !== undefined && last(previous) < page.before;
+
 export function mergeWindow(
   windows: readonly HistoryWindow[],
   incoming: HistoryWindow,
@@ -36,8 +39,7 @@ export function mergeWindow(
   const merged: HistoryWindow[] = [];
   function append(page: HistoryWindow) {
     const previous = merged.at(-1);
-    // before is the actual predecessor in this conversation; IDs can skip entire branches.
-    if (!previous || (page.before !== undefined && last(previous) < page.before)) {
+    if (!previous || leavesGap(previous, page)) {
       merged.push(page);
     } else if (last(page) > last(previous)) {
       const start = page.entries.findIndex((entry) => entry.id > last(previous));

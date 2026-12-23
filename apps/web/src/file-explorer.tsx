@@ -3,7 +3,6 @@ import {
   ChevronsDownUp,
   FileDiff,
   FileText,
-  Folder,
   FolderOpen,
   LocateFixed,
   RefreshCw,
@@ -21,9 +20,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { useContextMenu } from "./action-menu.tsx";
+import { ActionMenu, useContextMenu } from "./action-menu.tsx";
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
+import { problemText } from "./error-messages.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { fileActions } from "./file-actions.tsx";
 import { FileIcon } from "./file-icon.tsx";
@@ -32,7 +32,6 @@ import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import type { PierreFileTreeHandle } from "./pierre-file-tree.tsx";
 import { Select } from "./select.tsx";
-import { shortcutKeys } from "./shortcuts.ts";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import { useSettled } from "./workspace-git.ts";
 
@@ -75,7 +74,6 @@ export const FileExplorer = memo(function FileExplorer({
   const [changedOnly, setChangedOnly] = useState(false);
   const [reveal, setReveal] = useState<ExplorerTarget>();
   const [settledNeedle, setSettledNeedle] = useState("");
-  const [refreshing, setRefreshing] = useState(false);
   const [hasExpandedSubfolders, setHasExpandedSubfolders] = useState(false);
 
   const forceRefreshRef = useRef(false);
@@ -98,14 +96,10 @@ export const FileExplorer = memo(function FileExplorer({
       const refresh = forceRefreshRef.current || loadedPulse.current !== latestPulse.current;
       forceRefreshRef.current = false;
       loadedPulse.current = latestPulse.current;
-      try {
-        return await api.listProjectFileTree(project.id, {
-          ...(refresh ? { refresh: true } : {}),
-          signal,
-        });
-      } finally {
-        if (refresh) setRefreshing(false);
-      }
+      return api.listProjectFileTree(project.id, {
+        ...(refresh ? { refresh: true } : {}),
+        signal,
+      });
     },
     [project.id],
   );
@@ -263,7 +257,6 @@ export const FileExplorer = memo(function FileExplorer({
 
   const handleRefresh = useCallback(() => {
     forceRefreshRef.current = true;
-    setRefreshing(true);
     invalidateWorkspaceFiles(project.id);
     onRefreshGit();
   }, [project.id, onRefreshGit]);
@@ -287,79 +280,23 @@ export const FileExplorer = memo(function FileExplorer({
 
   return (
     <section className="pane file-explorer" aria-label={t("Workspace files")}>
-      <header className="file-explorer-header">
-        <h2>{t("Files")}</h2>
-        {changedCount > 0 && (
-          <button
-            type="button"
-            className="git-changed-chip"
-            aria-label={t("Show only changed files")}
-            aria-pressed={filterChanged}
-            onClick={() => setChangedOnly((current) => !current)}
-          >
-            {t("Changes")}
-            <span className="git-changed-count">{changedCount}</span>
-          </button>
-        )}
-        {activeFile && (
-          <button
-            type="button"
-            className="icon"
-            aria-label={t("Reveal active file")}
-            title={t("Reveal active file")}
-            onClick={() => show({ ...activeFile })}
-          >
-            <LocateFixed />
-          </button>
-        )}
-        {!needle && (
-          <button
-            type="button"
-            className="icon"
-            aria-label={t("Collapse folders")}
-            title={t("Collapse folders")}
-            disabled={!hasExpandedSubfolders}
-            onClick={handleCollapseAll}
-          >
-            <ChevronsDownUp />
-          </button>
-        )}
-        <button
-          type="button"
-          className="icon"
-          aria-label={t("Refresh files")}
-          title={t("Refresh files")}
-          aria-busy={refreshing}
-          onClick={handleRefresh}
-        >
-          <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} />
-        </button>
-      </header>
       {project.workspaces.length > 1 && (
         <div className="workspace-switcher">
-          <div className="flex items-center gap-2">
-            <Folder className="size-4 shrink-0 text-muted" aria-hidden="true" />
-            <Select
-              variant="compact"
-              className="min-w-0 flex-1"
-              ariaLabel={t("Switch workspace")}
-              value={selectedWorkspace ?? ""}
-              options={[
-                { value: "", label: t("All workspaces") },
-                ...project.workspaces.map((directory) => ({
-                  value: directory,
-                  label: directoryName(directory),
-                  title: directory,
-                })),
-              ]}
-              onChange={setWorkspacePath}
-            />
-          </div>
-          {selectedWorkspace && (
-            <div className="workspace-path truncate" title={selectedWorkspace}>
-              {selectedWorkspace}
-            </div>
-          )}
+          <Select
+            variant="compact"
+            className="w-full min-w-0"
+            ariaLabel={t("Switch workspace")}
+            value={selectedWorkspace ?? ""}
+            options={[
+              { value: "", label: t("All workspaces") },
+              ...project.workspaces.map((directory) => ({
+                value: directory,
+                label: directoryName(directory),
+                title: directory,
+              })),
+            ]}
+            onChange={setWorkspacePath}
+          />
         </div>
       )}
       <div className="file-explorer-search">
@@ -405,6 +342,42 @@ export const FileExplorer = memo(function FileExplorer({
             }}
           />
         </div>
+        {changedCount > 0 && (
+          <button
+            type="button"
+            className="git-changed-chip"
+            aria-label={t("Show only changed files")}
+            title={t("Show only changed files")}
+            aria-pressed={filterChanged}
+            onClick={() => setChangedOnly((current) => !current)}
+          >
+            <FileDiff />
+            {changedCount}
+          </button>
+        )}
+        <ActionMenu
+          label={t("More actions")}
+          groups={[
+            [
+              ...(activeFile
+                ? [
+                    {
+                      label: "Reveal active file" as const,
+                      icon: <LocateFixed />,
+                      run: () => show({ ...activeFile }),
+                    },
+                  ]
+                : []),
+              {
+                label: "Collapse folders",
+                icon: <ChevronsDownUp />,
+                disabled: Boolean(needle) || !hasExpandedSubfolders,
+                run: handleCollapseAll,
+              },
+              { label: "Refresh files", icon: <RefreshCw />, run: handleRefresh },
+            ],
+          ]}
+        />
       </div>
       {treePaths.length > 0 && <ErrorLine message={treeQuery.error} />}
       {searching && <ErrorLine message={searchResult.error} />}
@@ -441,14 +414,7 @@ export const FileExplorer = memo(function FileExplorer({
         ) : !treePaths.length && !needle && !filterChanged ? (
           <div className="inspector-empty scroll">
             <FolderOpen aria-hidden="true" />
-            <h2>{t(treeQuery.error ? "Couldn’t load the file list" : "No files to show")}</h2>
-            <p>
-              {t(
-                treeQuery.error
-                  ? "Make sure Eevee is still running, then try again."
-                  : "Add files to your workspace, then refresh to see them here.",
-              )}
-            </p>
+            <h2>{treeQuery.error ? problemText(treeQuery.error, t) : t("No files to show")}</h2>
             <button type="button" className="button" onClick={handleRefresh}>
               {t(treeQuery.error ? "Retry" : "Refresh files")}
             </button>
@@ -479,21 +445,13 @@ export const FileExplorer = memo(function FileExplorer({
               </Suspense>
             </div>
             {treeData.truncated && !filterChanged && (
-              <div className="file-tree-footer">
-                {t("File list is incomplete. Search to find more files.")}
-              </div>
+              <div className="file-tree-footer">{t("File list is incomplete.")}</div>
             )}
             {hiddenDirectories.length > 0 && !filterChanged && !needle && (
               <details className="file-tree-footer">
                 <summary>
                   {t("{count} directories not listed", { count: hiddenDirectories.length })}
                 </summary>
-                <p>
-                  {t(
-                    "Build output, dependencies and ignored directories are left out. To open a file in one, type its full path after {shortcut}.",
-                    { shortcut: shortcutKeys("quickOpen") },
-                  )}
-                </p>
                 <ul className="scroll">
                   {hiddenDirectories.map((path) => (
                     <li key={path}>{path}</li>

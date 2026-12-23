@@ -57,7 +57,6 @@ function RouterTab({
       {presence && (
         <span className="router-presence">
           <span className="ev-dot" aria-hidden="true" />
-          {selected && <span className="router-phase">{presence}</span>}
         </span>
       )}
       {waiting ? (
@@ -98,18 +97,13 @@ function ClosableTab({
     node?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, []);
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: a shortcut to actions the buttons inside also offer.
-    <div
-      className="document-tab"
-      data-active={selected}
-      ref={selected ? reveal : undefined}
-      onContextMenu={showMenu}
-    >
+    <div className="document-tab" data-active={selected} ref={selected ? reveal : undefined}>
       <button
         type="button"
         aria-pressed={selected}
         title={hint}
         onClick={open}
+        onContextMenu={showMenu}
         onMouseDown={(event) => {
           if (event.button === 1) event.preventDefault();
         }}
@@ -136,6 +130,7 @@ function ClosableTab({
         aria-label={t("Close {name}", { name: title })}
         title={t("Close {name}", { name: title })}
         onClick={close}
+        onContextMenu={showMenu}
       >
         <X />
       </button>

@@ -65,35 +65,38 @@ export function DocumentConflict({
   const same = disk?.text === mine;
   return (
     <Dialog title={t("Compare your edits")} onClose={close} className="document-conflict">
-      <p>
-        {same
-          ? t("Your edits match the file on disk.")
-          : t("Removed lines are on disk now. Added lines are your unsaved edits.")}
-        {!same && summary && (
-          <span className="pierre-diff-stat">
-            <span data-added>+{summary.additions}</span>{" "}
-            <span data-removed>−{summary.deletions}</span>
-          </span>
-        )}
-      </p>
-      {!same && (
-        <div className="document-conflict-diff">
-          {error ? (
-            <ErrorLine message={t("Couldn’t read this file")} />
-          ) : data ? (
-            <Suspense fallback={<Loading />}>
-              <PierreDiffView
-                projectId={projectId}
-                data={data}
-                quoteRoot={directory}
-                wrap
-                publish={setSummary}
-              />
-            </Suspense>
-          ) : (
-            <Loading />
+      {same ? (
+        <p>{t("Your edits match the file on disk.")}</p>
+      ) : (
+        <>
+          {summary && (
+            <p className="pierre-diff-stat">
+              <span data-removed>
+                {t("On disk")} −{summary.deletions}
+              </span>
+              <span data-added>
+                {t("Your edits")} +{summary.additions}
+              </span>
+            </p>
           )}
-        </div>
+          <div className="document-conflict-diff">
+            {error ? (
+              <ErrorLine message={t("Couldn’t read this file")} />
+            ) : data ? (
+              <Suspense fallback={<Loading />}>
+                <PierreDiffView
+                  projectId={projectId}
+                  data={data}
+                  quoteRoot={directory}
+                  wrap
+                  publish={setSummary}
+                />
+              </Suspense>
+            ) : (
+              <Loading />
+            )}
+          </div>
+        </>
       )}
       <div className="dialog-actions">
         <button type="button" className="button" data-autofocus onClick={close}>

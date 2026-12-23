@@ -1,4 +1,4 @@
-import { FileText, MessageSquareText, Plus } from "lucide-react";
+import { FileText } from "lucide-react";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { composedSelectionRange } from "./document-quote.ts";
@@ -135,17 +135,17 @@ export function SelectionQuote({
     >
       {(
         [
-          ["ask", "Ask Router", MessageSquareText],
-          ["draft", "Add to draft", Plus],
+          ["ask", "Ask Router"],
+          ["draft", "Add to draft"],
         ] as const
-      ).map(([intent, label, Icon]) => (
+      ).map(([intent, label]) => (
         <button
           key={intent}
           type="button"
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => choose(intent)}
         >
-          <Icon /> {t(label)}
+          {t(label)}
         </button>
       ))}
     </div>,

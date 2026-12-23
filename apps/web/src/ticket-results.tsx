@@ -2,7 +2,6 @@ import type {
   EeveeEvent,
   ProjectId,
   TicketId,
-  TicketResult,
   TicketResultSummary,
   TicketResultsResponse,
   WorkerId,
@@ -58,13 +57,9 @@ export const ReportActions = createContext<
 >(undefined);
 
 function ChangeCounts({ entry }: { entry: WorkspaceGitEntry | undefined }) {
-  const { t } = useI18n();
   if (entry?.additions === undefined || entry.deletions === undefined) return null;
   return (
-    <span
-      className="pierre-diff-stat"
-      title={t("Current difference from the last commit, not a snapshot of that run.")}
-    >
+    <span className="pierre-diff-stat">
       <span data-added>+{entry.additions}</span> <span data-removed>−{entry.deletions}</span>
     </span>
   );
@@ -185,19 +180,6 @@ export function TicketResultLink({
   );
 }
 
-function resultUnavailableLabel(result: TicketResult): LocaleKey | undefined {
-  switch (ticketResultUnavailable(result)) {
-    case "failed":
-      return "This run failed, so no report was recorded.";
-    case "stopped":
-      return "This run was stopped before a report was recorded.";
-    case "missing":
-      return "The report text for this run is unavailable.";
-    default:
-      return undefined;
-  }
-}
-
 export function TicketResultDetails({
   id,
   projectId,
@@ -233,7 +215,7 @@ export function TicketResultDetails({
   );
   const { data: result, error } = useQuery(load, attempt);
   const busy = result === undefined && !error;
-  const unavailable = result ? resultUnavailableLabel(result) : undefined;
+  const unavailable = result ? ticketResultUnavailable(result) : undefined;
   const earlierVersion = result
     ? earlierSpecVersion(result.specVersion, currentSpecVersion)
     : undefined;
@@ -261,7 +243,9 @@ export function TicketResultDetails({
       {result && (
         <>
           <div className="ticket-result-meta">
-            <span data-outcome={result.outcome}>{t(outcomeLabel(result, !unavailable))}</span>
+            {!(reviewStatus && result.outcome === "review") && (
+              <span data-outcome={result.outcome}>{t(outcomeLabel(result, !unavailable))}</span>
+            )}
             {reviewStatus && (
               <span data-review={reviewStatus}>{t(RESULT_REVIEW_LABELS[reviewStatus])}</span>
             )}
@@ -270,7 +254,7 @@ export function TicketResultDetails({
             </time>
             {earlierVersion !== undefined && (
               <span className="requirements-note">
-                {t("Based on earlier requirements (v{version})", { version: earlierVersion })}
+                {t("Earlier requirements (v{version})", { version: earlierVersion })}
               </span>
             )}
           </div>
@@ -279,7 +263,6 @@ export function TicketResultDetails({
           )}
           {result.failure && (
             <div className="ticket-result-failure">
-              <strong>{t("Failure reason")}</strong>
               <p>{failureTitle(result.failure, t)}</p>
               {failureDetail(result.failure) && <p>{failureDetail(result.failure)}</p>}
             </div>
@@ -300,7 +283,11 @@ export function TicketResultDetails({
               <p className="ticket-result-unavailable">{t("The report for this run is empty.")}</p>
             )
           ) : (
-            unavailable && <p className="ticket-result-unavailable">{t(unavailable)}</p>
+            unavailable === "missing" && (
+              <p className="ticket-result-unavailable">
+                {t("The report text for this run is unavailable.")}
+              </p>
+            )
           )}
           {actions && record && (
             <button
@@ -316,9 +303,9 @@ export function TicketResultDetails({
               {t("The original execution record is unavailable.")}
             </p>
           )}
-          <section className="ticket-result-files" aria-label={t("Changed files")}>
-            <h4>{t("Changed files")}</h4>
-            {result.editedPaths.length ? (
+          {result.editedPaths.length > 0 && (
+            <section className="ticket-result-files" aria-label={t("Changed files")}>
+              <h4>{t("Changed files")}</h4>
               <ul>
                 {result.editedPaths.map((path) => (
                   <li key={path}>
@@ -333,10 +320,8 @@ export function TicketResultDetails({
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p>{t("No file changes recorded.")}</p>
-            )}
-          </section>
+            </section>
+          )}
         </>
       )}
     </section>
@@ -344,10 +329,11 @@ export function TicketResultDetails({
 }
 
 function historyLabel(result: TicketResultSummary, t: Translate) {
-  const heading = `${result.workerId} · ${t(outcomeLabel(result))}`;
   const review = resultReviewLabel(result, t);
+  const outcome = !(review && result.outcome === "review") && t(outcomeLabel(result));
   const preview = reportSummaryText(result);
-  return `${heading}${review ? ` · ${review}` : ""}${preview ? ` — ${preview}` : ""}`;
+  const heading = [result.workerId, outcome, review].filter(Boolean).join(" · ");
+  return preview ? `${heading} — ${preview}` : heading;
 }
 
 export function TicketResultHistory({

@@ -43,7 +43,6 @@ export const Inspector = memo(function Inspector({
   close?: () => void;
 }) {
   const { t } = useI18n();
-  const openCount = counts?.openTickets ?? 0;
   return (
     <aside
       id="workbench-inspector"
@@ -57,11 +56,6 @@ export const Inspector = memo(function Inspector({
           <h2>
             <KanbanSquare aria-hidden="true" />
             {t("Board")}
-            {openCount > 0 && (
-              <span className="board-count" title={t("Open Tickets")}>
-                {openCount}
-              </span>
-            )}
           </h2>
           <button
             type="button"

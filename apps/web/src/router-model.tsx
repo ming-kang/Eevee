@@ -5,7 +5,7 @@ import { toActionProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { ModelCascader } from "./model-picker.tsx";
 import { refreshReadiness } from "./readiness.tsx";
-import { showError, showToast } from "./toast.tsx";
+import { showError } from "./toast.tsx";
 
 export function RouterModel({ model, manage }: { model: ModelChoice; manage: () => void }) {
   const { t } = useI18n();
@@ -20,7 +20,6 @@ export function RouterModel({ model, manage }: { model: ModelChoice; manage: () 
     try {
       await api.patchSettings({ models: { router: to } });
       refreshReadiness();
-      showToast("Router model changed in every project");
     } catch (error) {
       setChange(undefined);
       showError("Action failed: {message}", toActionProblem(error));

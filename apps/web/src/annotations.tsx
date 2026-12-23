@@ -1,5 +1,5 @@
 import type { ProjectId } from "@eevee/protocol";
-import { ChevronRight, X } from "lucide-react";
+import { Check, ChevronRight, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, useAction } from "./api.ts";
@@ -18,10 +18,10 @@ type Prompt = {
   x: number;
   y: number;
   parent: HTMLElement;
-  drafted?: number;
+  drafted: boolean;
 };
 
-type Outcome = { sent: true } | { sent?: undefined; count: number };
+type Outcome = "sent" | "drafted";
 
 function position({ x, y }: Prompt) {
   return {
@@ -45,7 +45,7 @@ function AnnotationPrompt({
 }) {
   const { t } = useI18n();
   const [outcome, setOutcome] = useState<Outcome | undefined>(
-    prompt.drafted === undefined ? undefined : { count: prompt.drafted },
+    prompt.drafted ? "drafted" : undefined,
   );
   const [text, setText] = useState("");
   const [draftBusy, setDraftBusy] = useState(false);
@@ -69,9 +69,8 @@ function AnnotationPrompt({
   }, [outcome, prompt, close]);
   const item = (feedback: string) => ({ ...prompt.item, ...(feedback && { feedback }) });
   function save(feedback: string) {
-    const count = add(item(feedback));
-    if (count === undefined) setDraftBusy(true);
-    else setOutcome({ count });
+    if (add(item(feedback)) === undefined) setDraftBusy(true);
+    else setOutcome("drafted");
   }
   function send(feedback: string) {
     const message = annotationBlock([item(feedback)]);
@@ -80,7 +79,7 @@ function AnnotationPrompt({
     const { id: requestId } = request.current;
     void sending.run(async () => {
       await api.sendRouterMessage(projectId, { text: message, mode: "followUp", requestId });
-      setOutcome({ sent: true });
+      setOutcome("sent");
     });
   }
   return createPortal(
@@ -94,11 +93,9 @@ function AnnotationPrompt({
             visit();
           }}
         >
-          {outcome.sent
-            ? t("Sent to Router")
-            : t("Added · {count} annotations", { count: outcome.count })}{" "}
-          <span>{t(outcome.sent ? "View conversation" : "View draft")}</span>
-          <ChevronRight />
+          <Check />
+          {t(outcome === "sent" ? "View conversation" : "View draft")}
+          <ChevronRight className="ml-auto" />
         </button>
       ) : (
         <>
@@ -110,12 +107,12 @@ function AnnotationPrompt({
           </div>
           <AskField
             focus
-            label={t("Ask about this passage…")}
+            label={t("Ask Router…")}
             text={text}
             setText={setText}
             submit={send}
             submitDraft={save}
-            blocked={sending.busy ? t("Sending…") : undefined}
+            blocked={sending.busy}
           />
           <ErrorLine
             message={
@@ -147,8 +144,8 @@ export function useAnnotations(projectId: ProjectId, visit: () => void) {
       const excerpt = text.trim();
       if (!excerpt) return;
       const item: Annotation = { excerpt, ...(source ? { source } : {}) };
-      const drafted = intent === "draft" ? add(item) : undefined;
-      if (intent === "draft" && drafted === undefined) {
+      const drafted = intent === "draft";
+      if (drafted && add(item) === undefined) {
         showError("Draft busy. Try again in a moment.");
         return;
       }
@@ -258,7 +255,7 @@ export function DraftAnnotations({
                 <textarea
                   rows={1}
                   aria-label={t("Feedback {index}", { index: index + 1 })}
-                  placeholder={t("Add feedback (optional)")}
+                  placeholder={t("Add feedback…")}
                   disabled={locked}
                   value={item.feedback ?? ""}
                   onChange={(event) => update(index, event.currentTarget.value)}

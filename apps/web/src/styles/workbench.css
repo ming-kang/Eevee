@@ -284,10 +284,9 @@
   .center-tab-list button > svg { @apply size-3.5 shrink-0; }
   .center-tab-list button:focus-visible { @apply outline-offset-[-2px]; }
   .router-tab[aria-pressed="true"] > svg { @apply text-accent; }
-  .router-phase { @apply max-w-40 truncate font-normal; }
   .center-tab-count { @apply h-4 min-w-4 text-[0.6875rem]; }
   .unread-dot { @apply size-1.5 shrink-0 rounded-full bg-accent; }
-  .board-count, .board-group-count {
+  .board-group-count {
     @apply inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-md bg-fill px-1 text-[0.6875rem] font-medium text-muted tabular-nums;
   }
   .inspector-empty {

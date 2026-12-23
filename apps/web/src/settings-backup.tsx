@@ -6,6 +6,7 @@ import { ProblemError } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { configImportSummary } from "./settings-general-core.ts";
+import { showToast } from "./toast.tsx";
 import { ErrorLine } from "./ui.tsx";
 
 async function downloadConfig(includeSecrets: boolean) {
@@ -23,19 +24,13 @@ export function ConfigBackup() {
   const { t } = useI18n();
   const [includeSecrets, setIncludeSecrets] = useState(false);
   const [pending, setPending] = useState<{ fileName: string; bundle: ConfigBundle }>();
-  const [feedback, setFeedback] = useState<"Config exported" | "Config imported">();
   const fileInput = useRef<HTMLInputElement>(null);
   const action = useAction();
-  const exportConfig = () =>
-    void action.run(async () => {
-      setFeedback(undefined);
-      await downloadConfig(includeSecrets);
-      setFeedback("Config exported");
-    });
+  const exportConfig = () => void action.run(() => downloadConfig(includeSecrets));
   return (
     <>
       <div className="settings-inline-row">
-        <h3>{t("Export config")}</h3>
+        <h3>{t("Backup")}</h3>
         <span className="settings-row-actions">
           <label className="settings-switch">
             {t("Include secrets")}
@@ -52,18 +47,15 @@ export function ConfigBackup() {
           <button className="button" type="button" disabled={action.busy} onClick={exportConfig}>
             <Download /> {t("Export")}
           </button>
+          <button
+            className="button"
+            type="button"
+            disabled={action.busy || Boolean(pending)}
+            onClick={() => fileInput.current?.click()}
+          >
+            <Upload /> {t("Import")}
+          </button>
         </span>
-      </div>
-      <div className="settings-inline-row">
-        <h3>{t("Import config")}</h3>
-        <button
-          className="button ml-auto"
-          type="button"
-          disabled={action.busy || Boolean(pending)}
-          onClick={() => fileInput.current?.click()}
-        >
-          <Upload /> {t("Import")}
-        </button>
         <input
           ref={fileInput}
           type="file"
@@ -75,7 +67,6 @@ export function ConfigBackup() {
             event.currentTarget.value = "";
             if (!file) return;
             void action.run(async () => {
-              setFeedback(undefined);
               try {
                 const data: unknown = JSON.parse(await file.text());
                 const bundle = parseConfigBackup(data);
@@ -106,17 +97,12 @@ export function ConfigBackup() {
                 refreshReadiness();
               });
               setPending(undefined);
-              setFeedback("Config imported");
+              showToast("Config imported");
             })
           }
         />
       )}
       <ErrorLine message={action.error} />
-      {feedback && (
-        <p className="text-sm text-muted" role="status">
-          {t(feedback)}
-        </p>
-      )}
     </>
   );
 }
@@ -141,7 +127,7 @@ function ImportPreview({
   return (
     <section className="config-import" aria-label={t("Import config")}>
       <p className="wrap-anywhere">
-        {t("Import {file}? It replaces your global settings and everything listed here.", {
+        {t("Importing {file} replaces your global settings and everything listed here.", {
           file: fileName,
         })}
       </p>
@@ -155,7 +141,7 @@ function ImportPreview({
       </dl>
       {keysLeftOut && (
         <p className="text-xs text-muted">
-          {t("Keys were left out of this file. Those already saved here are kept.")}
+          {t("This file has no keys, so the ones saved here are kept.")}
         </p>
       )}
       <div className="flex flex-wrap gap-2">

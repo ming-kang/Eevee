@@ -19,8 +19,8 @@ export function useTicketSearch(projectId: ProjectId | undefined, input: string)
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt repeats an unchanged search.
   useEffect(() => {
+    void attempt;
     if (!projectId || !query) {
       setResult(undefined);
       return;

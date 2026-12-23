@@ -22,8 +22,7 @@ export function NotificationOffer({ working }: { working: boolean }) {
   async function accept() {
     const result = await requestNotifications();
     close();
-    if (result === "on") showToast("Notifications are on");
-    else if (result === "blocked") showToast("Your browser is blocking notifications");
+    if (result === "blocked") showToast("Your browser is blocking notifications");
   }
   return (
     <section className="notification-offer" aria-label={t("System notifications")}>

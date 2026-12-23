@@ -19,7 +19,6 @@ import {
   isPointInSafeTriangle,
   modelKey,
   pickerKey,
-  thinkingLevelLabel,
   thinkingLevels,
 } from "./model-picker-core.ts";
 import { usePickerPopover } from "./picker-popover.ts";
@@ -89,9 +88,7 @@ export function ModelCascader({
   );
   const label = [
     current?.name ?? value?.modelId ?? t(emptyLabel ?? (allowDefault ? "Default" : "Choose model")),
-    value?.thinkingLevel && (current ? current.reasoning : true)
-      ? thinkingLevelLabel(value.thinkingLevel)
-      : undefined,
+    value?.thinkingLevel && (current ? current.reasoning : true) ? value.thinkingLevel : undefined,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -154,7 +151,6 @@ export function ModelCascader({
 
   function choose(row: number, level?: ThinkingLevel) {
     const model = rows[row];
-    if (model && !model.available) return;
     clearTimeout(pending.current);
     close(true);
     if (model === null) onChange(null);
@@ -218,7 +214,7 @@ export function ModelCascader({
     if (!command) {
       if (event.key === "Enter" && event.target === search.current) {
         event.preventDefault();
-        if (query.trim()) choose(rows.findIndex((model) => model?.available));
+        if (query.trim()) choose(0);
       }
       return;
     }
@@ -260,13 +256,12 @@ export function ModelCascader({
             key={level}
             data-level={index}
             aria-pressed={isCurrent(model) && value?.thinkingLevel === level}
-            disabled={!model.available}
             onClick={() => choose(submenu.row, level)}
           >
             <span className="picker-check">
               {isCurrent(model) && value?.thinkingLevel === level && <Check />}
             </span>
-            {thinkingLevelLabel(level)}
+            {level}
           </button>
         ))}
       </fieldset>
@@ -283,12 +278,7 @@ export function ModelCascader({
             className="picker-row"
             data-model-row={row}
             aria-pressed={isCurrent(model)}
-            aria-disabled={model?.available === false}
-            title={
-              model
-                ? `${model.provider}/${model.id}${model.available ? "" : ` · ${t("Unavailable")}`}`
-                : undefined
-            }
+            title={model ? `${model.provider}/${model.id}` : undefined}
             onClick={() => choose(row)}
           >
             <span className="picker-check">{isCurrent(model) && <Check />}</span>
@@ -301,7 +291,6 @@ export function ModelCascader({
               aria-label={`${model?.name} · ${t("Reasoning")}`}
               aria-expanded={submenu?.row === row}
               data-picker-action
-              disabled={model?.available === false}
               onClick={() => {
                 if (submenu?.row === row) setSubmenu(undefined);
                 else setMenu(row);

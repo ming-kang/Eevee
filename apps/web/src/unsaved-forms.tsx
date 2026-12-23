@@ -31,7 +31,7 @@ export function UnsavedFormsGuard() {
   return (
     <ConfirmDialog
       title={t("Discard unsaved changes?")}
-      message={t("What you changed here hasn’t been saved. This can’t be undone.")}
+      message={t("This can’t be undone.")}
       confirm={t("Discard changes")}
       onClose={() => forms.settle(false)}
       onConfirm={() => forms.settle(true)}

@@ -61,7 +61,6 @@
   .model-slot { @apply flex rounded-xl; }
   .model-slot .picker-row { @apply flex-1; }
   .model-slot .picker-row { @variant hover { background: transparent; } }
-  .model-slot .picker-row[aria-disabled="true"] { @apply cursor-not-allowed text-subtle; }
   .model-level-toggle { @apply shrink-0 text-subtle can-hover-or-open:text-ink; }
   .model-level-toggle > svg { @apply size-3.5; }
   .picker-manage {

@@ -1,5 +1,12 @@
 import { Ellipsis, type LucideIcon } from "lucide-react";
-import { Fragment, type KeyboardEvent, type ReactNode, useLayoutEffect, useState } from "react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { type PickerAnchor, usePickerPopover } from "./picker-popover.ts";
@@ -23,9 +30,9 @@ function useMenu<Anchor extends PickerAnchor>(width: number, align: "start" | "e
   >("down", width, width, align);
   const items = () =>
     Array.from(popover.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: focus moves only when the menu opens.
+  const focusFirst = useEffectEvent(() => items()[0]?.focus());
   useLayoutEffect(() => {
-    if (open) items()[0]?.focus();
+    if (open) focusFirst();
   }, [open]);
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const rows = items();

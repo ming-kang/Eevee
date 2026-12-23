@@ -41,8 +41,8 @@ export function useDiskChange({
   const busy = useRef(loading);
   busy.current = loading;
   const report = useEffectEvent(changed);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a pulse means the files may have changed.
   useEffect(() => {
+    void pulse;
     if (!active || busy.current) return;
     const controller = new AbortController();
     readDiskState(url, controller.signal).then(

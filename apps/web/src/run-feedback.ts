@@ -64,14 +64,14 @@ export function classifyFailure(reason = "", detail = "") {
 
 const failureCopy = {
   rateLimit: ["Rate limited"],
-  auth: ["Authentication failed", "Check the provider credentials in Settings."],
+  auth: ["Authentication failed"],
   context: [
     "Context too large",
     "Compact the conversation or switch to a model with more context.",
   ],
   network: ["Connection problem"],
   model: ["Model error"],
-  noModel: ["No model configured", "Choose a model in Settings."],
+  noModel: ["No model configured"],
   turnLimit: ["Turn limit reached"],
   interrupted: ["Run interrupted"],
 } satisfies Record<ReturnType<typeof classifyFailure>, [LocaleKey, LocaleKey?]>;

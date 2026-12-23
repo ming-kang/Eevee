@@ -6,7 +6,7 @@ import {
 } from "@eevee/protocol";
 import { FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import { api, deleteProject } from "./api.ts";
+import { api, deleteProject, useQuery } from "./api.ts";
 import { characters } from "./characters.ts";
 import { BroadDirectoryNote, DirectoryBrowser } from "./directory-browser.tsx";
 import {
@@ -19,7 +19,7 @@ import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import { type EnvRow, envRowsFromRecord, projectEnvFromRows } from "./project-env.ts";
-import { ConfirmDialog, Dialog, ErrorLine } from "./ui.tsx";
+import { ConfirmDialog, Dialog, ErrorLine, Loading } from "./ui.tsx";
 import { useUnsavedForm } from "./unsaved-forms.tsx";
 
 export function ProjectEditor({
@@ -43,7 +43,7 @@ export function ProjectEditor({
   const [picking, setPicking] = useState(false);
   const character = characters.find(({ id }) => id === selected) ?? characters[0];
   const nameId = useId();
-  const routerNoteId = useId();
+  const { data: settings } = useQuery(api.getSettings);
   const [paths, setPaths] = useState(
     (project?.workspaces ?? [""]).map((value, id) => ({ id, value })),
   );
@@ -248,11 +248,7 @@ export function ProjectEditor({
             </div>
             <fieldset className="stack">
               <legend>{t("Environment variables")}</legend>
-              {envLoad === "loading" && (
-                <p className="text-sm text-muted" role="status">
-                  {t("Loading environment variables…")}
-                </p>
-              )}
+              {envLoad === "loading" && <Loading />}
               {envLoad === "failed" && (
                 <ErrorLine
                   message={t("Couldn't load environment variables. Saving keeps them unchanged.")}
@@ -261,7 +257,7 @@ export function ProjectEditor({
               {envLoad === "ready" && <EnvEditor rows={envRows} change={setEnvRows} />}
             </fieldset>
             <label>
-              {t("Shared project instructions")}
+              {t("Router and Worker instructions")}
               <textarea
                 name="sharedInstructions"
                 rows={6}
@@ -274,16 +270,11 @@ export function ProjectEditor({
               <textarea
                 name="routerInstructions"
                 rows={4}
-                aria-describedby={routerNoteId}
+                placeholder={settings?.routerInstructions}
                 value={routerInstructions}
                 onChange={(event) => setRouterInstructions(event.target.value)}
               />
             </label>
-            <p id={routerNoteId} className="-mt-2 text-xs text-muted">
-              {t(
-                "Only the Router follows these. They replace the Router instructions in Settings for this project.",
-              )}
-            </p>
             <ErrorLine message={form.error} />
           </div>
           <footer className="project-form-footer">
@@ -307,7 +298,7 @@ export function ProjectEditor({
         <ConfirmDialog
           title={t("Delete “{name}”?", { name: project.title })}
           message={t(
-            "Its conversation, tickets, reports and usage are deleted from Eevee, and any running work stops. The files in your directories stay as they are. This can’t be undone.",
+            "This stops running work and permanently deletes the conversation, tickets, reports and usage, but not the files in your directories.",
           )}
           confirm={t("Delete project")}
           onClose={() => setConfirmDelete(false)}

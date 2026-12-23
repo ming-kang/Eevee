@@ -33,9 +33,9 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   config_pending: "Earlier settings are still being applied. Try again in a moment.",
   recovery_pending: "Eevee is still restoring your projects. Try again in a moment.",
   recovery_failed: "Some projects could not be restored. Restart Eevee to try again.",
-  project_not_found: "This project no longer exists. It may have been deleted in another window.",
+  project_not_found: "This project no longer exists.",
   project_closed: "This project is being closed. Try again in a moment.",
-  workspace_missing: "Can’t find {path}. It may have been moved or deleted.",
+  workspace_missing: "Can’t find {path}.",
   workspace_not_directory: "{path} is a file. Choose a directory.",
   workspace_unreadable: "Eevee can’t read {path}. Check its permissions.",
   directory_name_invalid:
@@ -45,10 +45,10 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   directory_create_failed:
     "Can’t create a folder in {path}. Check its permissions or choose another directory.",
   workspace_not_found: "This project no longer uses that directory. Reload the page.",
-  file_not_found: "{path} is no longer here. It may have been moved, renamed or deleted.",
+  file_not_found: "{path} is no longer here.",
   file_conflict: "{path} changed on disk. Reload it before saving.",
   not_a_file: "{path} is not a file.",
-  path_outside_workspace: "{path} is outside this project’s directories, so Eevee won’t open it.",
+  path_outside_workspace: "{path} is outside this project’s directories.",
   update_check_failed:
     "Couldn’t reach the npm registry. Check the network or proxy, then try again.",
   native_open_failed:
@@ -66,7 +66,7 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   revision_conflict: "This changed while you were looking at it. Check the latest and try again.",
   ticket_not_found: "This ticket no longer exists.",
   ticket_busy: "This ticket still has work running. Stop it first.",
-  ticket_completed: "This ticket is already done, so there is nothing to stop.",
+  ticket_completed: "This ticket is already done.",
   worker_not_running: "This Worker has already finished.",
   question_not_found: "This question no longer exists.",
   question_closed: "This question was already answered or withdrawn.",

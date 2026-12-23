@@ -16,11 +16,7 @@ export function TaskNotice({ task }: { task: TaskNotification }) {
       </p>
       <code>{command}</code>
       {status === "interrupted" && (
-        <p>
-          {t(
-            "Eevee restarted and can no longer follow this command. It may still be running or be half done, so check before running it again.",
-          )}
-        </p>
+        <p>{t("Eevee restarted, so this command may still be running or be half done.")}</p>
       )}
       {status === "failed" && <ProblemDetails detail={error} />}
     </div>

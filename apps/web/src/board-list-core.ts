@@ -33,7 +33,6 @@ export type BoardListMessage =
       readonly progress?: string;
       readonly more: number;
     }
-  | { readonly kind: "services"; readonly text?: string }
   | { readonly kind: "stuck"; readonly failure?: RunFailureSummary; readonly text?: string }
   | { readonly kind: "preview"; readonly text?: string };
 
@@ -224,12 +223,6 @@ export function boardListContent(
     return {
       message: { kind: "stuck", ...(failure ? { failure } : { text: reason ?? title }) },
       actions: [...actions, { kind: "aside", aside: !ticket.aside }],
-    };
-  }
-  if (actions.some((action) => action.kind === "services")) {
-    return {
-      message: { kind: "services", text: plainText(ticket.preview ?? "") || undefined },
-      actions,
     };
   }
   return {

@@ -28,18 +28,11 @@ export function useModelTest(provider: string, id: string) {
 
 export function ModelTestResult({ result, problem }: ReturnType<typeof useModelTest>) {
   const { t, locale } = useI18n();
-  if (!problem && !result) return null;
+  if (problem || !result) return null;
   return (
-    <span
-      className="provider-model-result"
-      role="status"
-      data-status={problem ? "failed" : "finished"}
-    >
-      {problem || !result
-        ? t("Failed")
-        : `${t("Passed")} · ${t("{count} ms", {
-            count: Math.round(result.totalMs).toLocaleString(locale),
-          })}`}
+    <span className="provider-model-result" role="status">
+      {t("Passed")} ·{" "}
+      {t("{count} ms", { count: Math.round(result.totalMs).toLocaleString(locale) })}
     </span>
   );
 }

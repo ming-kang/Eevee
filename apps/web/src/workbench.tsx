@@ -936,7 +936,7 @@ export function Workbench({
     {
       id: "quick-open",
       group: t("Navigate"),
-      label: t("Quick open file"),
+      label: t("Quick open"),
       shortcut: "quickOpen",
       keywords: "quick open file go to",
       run: () => setOverlay("quick-open"),
@@ -958,9 +958,9 @@ export function Workbench({
     {
       id: "history-tree",
       group: t("Navigate"),
-      label: t("Open history tree"),
+      label: t("History tree"),
       shortcut: "history",
-      keywords: "history tree mark bookmark 历史树 标记",
+      keywords: "open history tree mark bookmark 历史树 标记",
       run: openTree,
     },
     ...(lastClosed
@@ -1049,7 +1049,7 @@ export function Workbench({
     {
       id: "project-settings",
       group: t("Settings"),
-      label: t("Open project settings"),
+      label: t("Project settings"),
       shortcut: "projectSettings",
       keywords: "Open Project Settings",
       run: () => edit(),
@@ -1088,11 +1088,12 @@ export function Workbench({
   useEffect(() => {
     document.title = pageTitle;
   }, [pageTitle]);
+  const boardOutOfSight = !layout.mobile && (inspectorClosed || detailDocked);
   const findInRouter = useRef<() => void>(null);
   const routerActions = useMemo(
     () => (
       <>
-        {activeWork && (
+        {activeWork && boardOutOfSight && (
           <button
             type="button"
             className="running-pill"
@@ -1129,7 +1130,7 @@ export function Workbench({
         )}
       </>
     ),
-    [activeWork, openBoardItem, showActiveWork, openTree, removed, t],
+    [activeWork, boardOutOfSight, openBoardItem, showActiveWork, openTree, removed, t],
   );
   const { ticket: tabbedTicket } = tabs;
   const ticketTab = useMemo<TicketTab | undefined>(() => {

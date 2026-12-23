@@ -22,7 +22,8 @@
   }
   .tree-main { @apply flex min-h-8 min-w-0 flex-1 items-baseline gap-2 rounded-md px-2 py-1.5 text-left; }
   .tree-main[aria-pressed="true"] { @apply text-accent; }
-  .tree-check { @apply shrink-0 text-accent; }
+  .tree-check { @apply shrink-0 self-start text-accent; }
+  .tree-check > svg { @apply mt-1 size-3; }
   .tree-time { @apply text-xs text-subtle tabular-nums; }
   .tree-source { @apply shrink-0 text-xs font-medium text-muted; }
   .tree-preview { @apply line-clamp-2 min-w-0 wrap-anywhere; }
@@ -33,7 +34,6 @@
   .tree-mark button, .mark-links button { @apply ml-1 inline-flex items-center gap-0.5 rounded-md bg-fill px-1.5 text-xs text-accent can-hover-or-open:underline; }
   .mark-editor { @apply grid max-h-[50%] shrink-0 gap-2 overflow-auto border-t border-line px-4 py-3 text-xs text-muted; }
   .mark-editor textarea { @apply max-h-40 min-h-14 resize-y text-sm; }
-  .mark-editor strong { @apply font-medium text-ink; }
   .mark-links { @apply flex flex-wrap items-center gap-y-1; }
   .mark-links svg { @apply size-3; }
   @media (max-width: 540px) {

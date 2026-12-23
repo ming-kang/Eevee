@@ -5,7 +5,7 @@ import {
   type McpServerEntryInput,
   type McpServerSnapshot,
 } from "@eevee/protocol";
-import { ChevronRight, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronRight, LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useAction, useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
@@ -62,6 +62,21 @@ export function McpServerPane({
       <header className="settings-split-head">
         <h4 className="settings-split-title">{name}</h4>
         <div className="settings-actions">
+          {server?.signedIn && (
+            <button
+              type="button"
+              className="button"
+              disabled={action.busy}
+              onClick={() =>
+                void action.run(async () => {
+                  await globalMcp.logoutProvider(name);
+                  refresh();
+                })
+              }
+            >
+              <LogOut /> {t("Sign out")}
+            </button>
+          )}
           {enabled && (
             <button
               type="button"
@@ -102,27 +117,6 @@ export function McpServerPane({
           )}
         </div>
       </header>
-      {server && (
-        <p className="mcp-status">
-          <McpStatusDot status={server.status} />
-          {t(MCP_STATUS_LABELS[server.status])}
-          {server.signedIn && (
-            <button
-              type="button"
-              className="button"
-              disabled={action.busy}
-              onClick={() =>
-                void action.run(async () => {
-                  await globalMcp.logoutProvider(name);
-                  refresh();
-                })
-              }
-            >
-              {t("Sign out")}
-            </button>
-          )}
-        </p>
-      )}
       {server?.error && server.status !== "auth_required" && (
         <ErrorLine message={{ text: "Couldn’t connect to this server.", detail: server.error }} />
       )}
@@ -132,9 +126,7 @@ export function McpServerPane({
           providerId={name}
           label={t("Sign in")}
           client={globalMcp}
-          promptLabel={t(
-            "Paste the redirect URL if your browser can’t open the page after signing in.",
-          )}
+          promptLabel={t("Or paste the redirect URL")}
           refresh={refresh}
         />
       )}
@@ -164,7 +156,6 @@ export function McpServerPane({
       )}
       {config && (
         <section className="settings-section">
-          <h4>{t("Connection")}</h4>
           <McpConnection name={name} config={config} saved={refresh} />
         </section>
       )}
@@ -299,7 +290,7 @@ function McpLogLines({ name, revision }: { name: string; revision: number }) {
         className="button justify-self-start"
         onClick={() => setRefreshed((value) => value + 1)}
       >
-        <RefreshCw /> {t("Refresh logs")}
+        <RefreshCw /> {t("Refresh")}
       </button>
     </>
   );

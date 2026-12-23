@@ -4,12 +4,11 @@ import type {
   ProviderCatalogResponse,
   ProviderDetail,
 } from "@eevee/protocol";
-import { Pencil, Plus, ScanSearch, Search } from "lucide-react";
+import { Pencil, Plus, RefreshCw, ScanSearch, Search } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, invalidateModelCatalog, useAction, useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { SEARCH_THRESHOLD } from "../provider-form.ts";
-import { showToast } from "../toast.tsx";
 import { Dialog, Empty, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
 import { ApiSelect } from "./fields.tsx";
@@ -42,22 +41,8 @@ function ProbeModels({
   const { data, error } = useQuery(load, revision, ready);
   const action = useAction();
   return (
-    <Dialog title={t("Probe & import models")} className="provider-modal" onClose={close}>
+    <Dialog title={t("Import models")} className="provider-modal" onClose={close}>
       <div className="provider-modal-body">
-        <div className="flex items-center justify-between gap-2">
-          <strong>{provider.name}</strong>
-          <button
-            className="button"
-            type="button"
-            disabled={action.busy || (!data && !error)}
-            onClick={() => {
-              setSelected([]);
-              setRevision((value) => value + 1);
-            }}
-          >
-            <ScanSearch /> {t("Probe again")}
-          </button>
-        </div>
         {!provider.api && (
           <ApiSelect
             apis={apis}
@@ -73,6 +58,17 @@ function ProbeModels({
         <ErrorLine message={error || action.error} />
         {data && <Discovery result={data} selected={selected} change={setSelected} />}
         <div className="settings-actions">
+          <button
+            className="button mr-auto"
+            type="button"
+            disabled={action.busy || (!data && !error)}
+            onClick={() => {
+              setSelected([]);
+              setRevision((value) => value + 1);
+            }}
+          >
+            <RefreshCw /> {t("Refresh")}
+          </button>
           <button type="button" className="button" onClick={close}>
             {t("Cancel")}
           </button>
@@ -89,14 +85,13 @@ function ProbeModels({
                 });
                 invalidateModelCatalog();
                 change(updated);
-                showToast("Model saved");
                 close();
               })
             }
           >
             {selected.length > 0
               ? t("Import {count} models", { count: selected.length })
-              : t("Import models")}
+              : t("Import")}
           </button>
         </div>
       </div>
@@ -174,7 +169,7 @@ export function ProviderModels({
         </h4>
         <div className="settings-actions">
           <button type="button" className="button" onClick={() => setProbe(true)}>
-            <ScanSearch /> {t("Probe & import")}
+            <ScanSearch /> {t("Import models")}
           </button>
           <button type="button" className="button" onClick={() => setEditor("new")}>
             <Plus /> {t("Add model")}

@@ -7,7 +7,7 @@ import {
   type TreeQuery,
   type TreeRow,
 } from "@eevee/protocol";
-import { Bookmark, ChevronRight, Search, X } from "lucide-react";
+import { Bookmark, Check, ChevronRight, Link, Search, X } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import {
@@ -340,7 +340,7 @@ function HistoryRow({
           {link && (
             <span className="tree-check">
               <span className="sr-only">{t("Link message {id}", { id: entryId })}</span>
-              {linked ? "✓" : "+"}
+              {linked ? <Check aria-hidden="true" /> : <Link aria-hidden="true" />}
             </span>
           )}
           <span className="tree-time">{formatMessageTime(row.at)}</span>
@@ -369,7 +369,8 @@ function HistoryRow({
         <div className="tree-mark" key={author}>
           <Bookmark aria-hidden="true" />
           <div>
-            <strong>{t(author === "user" ? "You" : "Router")}</strong> · {text || t("Bookmark")}
+            <strong>{t(author === "user" ? "You" : "Router")}</strong>
+            {text && ` · ${text}`}
             {references.map((id) => (
               <button
                 type="button"
@@ -404,39 +405,38 @@ function MarkEditor({
   const { t } = useI18n();
   return (
     <div className="mark-editor">
-      <div className="truncate">
-        <strong>{t("Mark message")}</strong> · {treePreview(draft.target)}
-      </div>
+      <div className="truncate">{treePreview(draft.target)}</div>
       <textarea
         ref={focusEditor}
         rows={2}
         maxLength={MARK_TEXT_LIMIT}
         disabled={action.busy}
         aria-label={t("Edit mark")}
-        placeholder={t("Why does this matter? Leave blank to bookmark.")}
+        placeholder={t("Add a note")}
         value={draft.text}
         onChange={(event) => setDraft({ ...draft, text: event.target.value })}
       />
-      <div className="mark-links">
-        {t("Select related messages above.")}
-        {draft.references.map((id) => (
-          <button
-            type="button"
-            key={id}
-            disabled={action.busy}
-            aria-label={t("Remove {name}", { name: `m-${id}` })}
-            onClick={() =>
-              setDraft({
-                ...draft,
-                references: draft.references.filter((value) => value !== id),
-              })
-            }
-          >
-            m-{id}
-            <X />
-          </button>
-        ))}
-      </div>
+      {draft.references.length > 0 && (
+        <div className="mark-links">
+          {draft.references.map((id) => (
+            <button
+              type="button"
+              key={id}
+              disabled={action.busy}
+              aria-label={t("Remove {name}", { name: `m-${id}` })}
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  references: draft.references.filter((value) => value !== id),
+                })
+              }
+            >
+              m-{id}
+              <X />
+            </button>
+          ))}
+        </div>
+      )}
       <ErrorLine message={action.error} />
       <div className="flex justify-end gap-2">
         {draft.target.marks.some((mark) => mark.author === "user") && (

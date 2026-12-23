@@ -377,8 +377,10 @@ export const Markdown = memo(function Markdown({
     revealHeading(documentRef.current, `#${jump.heading}`);
   }, [jump, html, settled]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new text can bring new diagrams.
   useEffect(() => {
+    void source;
+    void segments;
+    void documentView;
     if (!needsDiagram) return;
     for (const code of documentRef.current?.querySelectorAll("[data-diagram] > pre > code") ?? [])
       requestDrawing(code.textContent ?? "", `${preset} ${scheme}`);

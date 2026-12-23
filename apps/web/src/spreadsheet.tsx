@@ -47,7 +47,7 @@ export default function Spreadsheet({
         <Empty>{t("Empty table.")}</Empty>
       )}
       {sheet.truncated && (
-        <div className="spreadsheet-caption">{t("Showing up to 500 rows and 50 columns.")}</div>
+        <div className="spreadsheet-caption">{t("First 500 rows and 50 columns")}</div>
       )}
       <nav className="sheet-strip" aria-label={t("Workbook sheets")}>
         {sheets.data?.map(({ name }, index) => (

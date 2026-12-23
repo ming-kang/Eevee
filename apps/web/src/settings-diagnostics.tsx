@@ -80,9 +80,7 @@ export function DiagnosticsPanel() {
           <RefreshCw /> {t("Refresh")}
         </button>
       </div>
-      <p className="text-xs text-muted">
-        {t("The copy includes directory paths and log lines. Look it over before you share it.")}
-      </p>
+      <p className="text-xs text-muted">{t("The copy includes directory paths and log lines.")}</p>
     </div>
   );
 }

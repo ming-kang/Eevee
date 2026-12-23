@@ -8,16 +8,7 @@ import {
   type ProjectId,
   type TicketSummary,
 } from "@eevee/protocol";
-import {
-  ArrowUp,
-  AtSign,
-  Clock,
-  File,
-  LoaderCircle,
-  Paperclip,
-  SquareSlash,
-  Ticket as TicketIcon,
-} from "lucide-react";
+import { ArrowUp, AtSign, Clock, LoaderCircle, Paperclip, SquareSlash } from "lucide-react";
 import {
   type ClipboardEvent,
   type KeyboardEvent,
@@ -82,8 +73,6 @@ export async function compactRouter(projectId: ProjectId, request?: CompactConve
   if (result.compacted) showToast("Context compacted");
   else showToast(COMPACTION_SKIPPED[result.reason]);
 }
-
-const categoryIcons = { ticket: TicketIcon, file: File };
 
 function suggestionRow(item: Suggestion): MenuRow {
   if (item.kind === "ticket") return { key: item.key, main: item.label, title: item.label };
@@ -232,10 +221,11 @@ export function MessageComposer({
   const menuOpen = count > 0 || !!note;
   const menuGroups: MenuGroup[] = slashOpen
     ? [{ key: "commands", rows: commands.map(commandRow) }]
-    : groups.map(({ label, kind, items }) => {
-        const Icon = categoryIcons[kind];
-        return { key: label, label: t(label), icon: <Icon />, rows: items.map(suggestionRow) };
-      });
+    : groups.map(({ label, items }) => ({
+        key: label,
+        label: t(label),
+        rows: items.map(suggestionRow),
+      }));
   const { model } = agent;
   const { data: catalog } = useModelCatalog(readiness ? undefined : model);
   const currentModel = useMemo(
@@ -255,11 +245,13 @@ export function MessageComposer({
   const canFollowUp = liveBusy && gate.kind === "message" && !draft.requestId;
   const sending = useLasting(busy);
   const withdrawnMode = draft.withdrawn?.mode;
-  const sendLabel: LocaleKey =
-    !liveBusy || gate.kind === "compact"
-      ? replacing && gate.kind !== "compact"
-        ? "Replace and resend"
-        : "Send message"
+  const resending = draft.replaces !== undefined && gate.kind !== "compact";
+  const sendLabel: LocaleKey = resending
+    ? replacing
+      ? "Replace and resend"
+      : "Send as a new message"
+    : !liveBusy || gate.kind === "compact"
+      ? "Send message"
       : withdrawnMode === "followUp"
         ? "Save and keep in the queue"
         : withdrawnMode
@@ -510,8 +502,7 @@ export function MessageComposer({
         ) : error ? (
           <div className="composer-notice" role="alert" id={noticeId}>
             <span>
-              {t("Send not confirmed. Your draft is still here.")}{" "}
-              {!error.offline && problemText(error, t)}
+              {t("Send not confirmed.")} {!error.offline && problemText(error, t)}
               <ProblemDetails detail={error.detail} />
             </span>
             <button type="button" className="button" disabled={sendDisabled} onClick={() => send()}>
@@ -547,13 +538,7 @@ export function MessageComposer({
             aria-autocomplete="list"
             aria-controls={menuOpen ? menuId : undefined}
             aria-activedescendant={selected >= 0 ? menuRowId(menuId, selected) : undefined}
-            placeholder={t(
-              liveBusy
-                ? "Steer the current work…"
-                : entries?.length
-                  ? "Message Router…"
-                  : "Message Router… Type @ for files and Tickets, / for commands",
-            )}
+            placeholder={t("Message Router…")}
             value={text}
             readOnly={locked}
             onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
@@ -574,7 +559,7 @@ export function MessageComposer({
           <div className="composer-tools">
             <button
               type="button"
-              className="icon composer-attach"
+              className="icon"
               aria-label={t("Attach files")}
               title={t("Attach files")}
               disabled={locked}
@@ -593,7 +578,6 @@ export function MessageComposer({
               onClick={startReference}
             >
               <AtSign />
-              <span>{t("Mention")}</span>
             </button>
             <button
               type="button"
@@ -610,7 +594,6 @@ export function MessageComposer({
               }}
             >
               <SquareSlash />
-              <span>{t("Commands")}</span>
             </button>
           </div>
           <div className="composer-actions">
@@ -639,13 +622,19 @@ export function MessageComposer({
             )}
             <button
               type="submit"
-              className="primary icon composer-send"
+              className={`primary composer-send ${resending ? "" : "icon"}`}
               aria-label={t(sendLabel)}
               aria-busy={sending}
               title={t(blocked?.summary ?? sendLabel)}
               disabled={sendDisabled}
             >
-              {sending ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
+              {sending ? (
+                <LoaderCircle className="animate-spin" />
+              ) : resending ? (
+                t(sendLabel)
+              ) : (
+                <ArrowUp />
+              )}
             </button>
           </div>
         </div>

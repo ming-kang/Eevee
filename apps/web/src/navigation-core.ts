@@ -54,10 +54,6 @@ export type LeaveOptions = {
   readonly project?: string;
 };
 
-// Browser entries are numbered by `index`; `depth` counts guard entries on top of the first one, so
-// that going back closes an overlay there instead of leaving. Traversal is asynchronous: visits
-// change at once and `sync` brings the browser in line whenever it is not moving. Browsers drop the
-// oldest entries of a long trail, so a traversal can find nothing below `floor`.
 export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStack) {
   const listeners = new Set<() => void>();
   const visits: Visit<Frame>[] = [];
@@ -66,14 +62,14 @@ export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStac
     depth: 0,
     ...parseAddress(port.hash),
   };
-  let at = { index: opened.index, depth: opened.depth };
+  let browserAt = { index: opened.index, depth: opened.depth };
   let { index } = opened;
   let current = arrival(opened);
   let unsent = Number.POSITIVE_INFINITY;
   let wanted: number | undefined;
   let moving: "settle" | "visit" | undefined;
   let written = "";
-  let floor = 0;
+  let oldestIndex = 0;
   let epoch = 0;
   let leaving: (entry: ReadingEntry<Frame>) => void = () => {};
 
@@ -96,29 +92,29 @@ export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStac
     const next = JSON.stringify([mark, hash]);
     if (step === "push" || next !== written) port[step](mark, hash);
     written = next;
-    at = { index: target, depth };
+    browserAt = { index: target, depth };
   }
 
   function travel(target: number, depth: number, kind: "settle" | "visit") {
     moving = kind;
-    port.go(target + depth - at.index - at.depth, () => {
+    port.go(target + depth - browserAt.index - browserAt.depth, () => {
       if (!moving) return;
       moving = undefined;
       written = "";
-      floor = index;
-      at = { index, depth: 0 };
+      oldestIndex = index;
+      browserAt = { index, depth: 0 };
       unsent = Number.POSITIVE_INFINITY;
-      sync();
+      syncBrowser();
     });
   }
 
-  function sync() {
+  function syncBrowser() {
     if (moving) return;
     if (unsent <= index) {
       const base = unsent - 1;
-      if (at.index !== base) return travel(base, 0, "settle");
-      if (at.depth > 1) return travel(base, 1, "settle");
-      for (; unsent <= index; unsent += 1) put(at.depth ? "replace" : "push", unsent, 0);
+      if (browserAt.index !== base) return travel(base, 0, "settle");
+      if (browserAt.depth > 1) return travel(base, 1, "settle");
+      for (; unsent <= index; unsent += 1) put(browserAt.depth ? "replace" : "push", unsent, 0);
       unsent = Number.POSITIVE_INFINITY;
     }
     if (wanted !== undefined) {
@@ -126,11 +122,11 @@ export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStac
       wanted = undefined;
       return travel(target, 0, "visit");
     }
-    if (at.index !== index) return travel(index, 0, "settle");
-    const depth = index > floor ? 0 : overlays.count;
-    if (at.depth > depth) return travel(index, depth, "settle");
-    put("replace", index, at.depth);
-    while (at.depth < depth) put("push", index, at.depth + 1);
+    if (browserAt.index !== index) return travel(index, 0, "settle");
+    const depth = index > oldestIndex ? 0 : overlays.count;
+    if (browserAt.depth > depth) return travel(index, depth, "settle");
+    put("replace", index, browserAt.depth);
+    while (browserAt.depth < depth) put("push", index, browserAt.depth + 1);
   }
 
   function arrive(mark: Mark) {
@@ -140,7 +136,7 @@ export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStac
     const known = visits[index];
     if (known) known.entry.returning = true;
     show(known ?? arrival(mark));
-    sync();
+    syncBrowser();
   }
 
   function moved() {
@@ -150,39 +146,39 @@ export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStac
     const mark = readMark(port.state, port.hash);
     if (!mark) {
       if (port.hash && !isAddress(port.hash)) {
-        at = { index: at.index, depth: at.depth + 1 };
-        return sync();
+        browserAt = { index: browserAt.index, depth: browserAt.depth + 1 };
+        return syncBrowser();
       }
       const typed = parseAddress(port.hash);
-      const { index: from } = at;
-      if (formatAddress(current.project, current.place) === port.hash) return sync();
+      const { index: from } = browserAt;
+      if (formatAddress(current.project, current.place) === port.hash) return syncBrowser();
       visits.length = from + 1;
-      at = { index: from + 1, depth: 0 };
-      return arrive({ ...at, ...typed });
+      browserAt = { index: from + 1, depth: 0 };
+      return arrive({ ...browserAt, ...typed });
     }
-    at = { index: mark.index, depth: mark.depth };
-    floor = Math.min(floor, mark.index);
-    if (was === "settle") return sync();
+    browserAt = { index: mark.index, depth: mark.depth };
+    oldestIndex = Math.min(oldestIndex, mark.index);
+    if (was === "settle") return syncBrowser();
     if (was === "visit") return arrive(mark);
     if (mark.index === index) {
       if (overlays.count > mark.depth) overlays.closeTop();
-      port.later(sync);
+      port.later(syncBrowser);
     } else if (overlays.count) {
       overlays.closeTop();
-      port.later(sync);
+      port.later(syncBrowser);
     } else arrive(mark);
   }
 
   visits[index] = current;
   port.listen(moved);
-  overlays.subscribe(() => port.later(sync));
-  sync();
+  overlays.subscribe(() => port.later(syncBrowser));
+  syncBrowser();
 
   function update(patch: PlacePatch) {
     const { entry, project, place } = current;
     const changes = typeof patch === "function" ? patch(place) : patch;
     show({ entry, project, place: { ...place, ...changes } });
-    sync();
+    syncBrowser();
   }
 
   const across = (project: string | undefined, patch: Partial<Place>): Visit<Frame> => ({
@@ -225,13 +221,13 @@ export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStac
       visits.length = index;
       unsent = Math.min(unsent, index);
       show(visit);
-      sync();
+      syncBrowser();
     },
     back() {
-      if (index <= floor) return false;
+      if (index <= oldestIndex) return false;
       if (moving !== "visit" && wanted === undefined) {
         wanted = index - 1;
-        sync();
+        syncBrowser();
       }
       return true;
     },
@@ -251,11 +247,11 @@ export function createNavigation<Frame>(port: HistoryPort, overlays: OverlayStac
       const prior = visits[target];
       if (prior && prior.project === project && same(prior.place, place)) wanted = target;
       else show(stays ? { ...current, place } : across(project, patch));
-      sync();
+      syncBrowser();
     },
     reset() {
       show(across(undefined, START));
-      sync();
+      syncBrowser();
     },
     pending() {
       epoch += 1;
