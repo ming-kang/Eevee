@@ -55,7 +55,13 @@ import {
   revealPierreRange,
   serializeFilePatch,
 } from "./pierre-preview.ts";
-import { QUOTE_INTENTS, type Quote as QuoteAction, type QuoteAnchor } from "./quote.ts";
+import {
+  QUOTE_INTENTS,
+  type Quote as QuoteAction,
+  type QuoteAnchor,
+  type QuoteIntent,
+} from "./quote.ts";
+import { useSelectionOffer } from "./selection-quote.tsx";
 import { readStorage, writeStorage } from "./storage.ts";
 import { useTheme } from "./theme.ts";
 
@@ -241,11 +247,15 @@ function FocusedDiff({
 
 const PILL_ROOM = 44;
 
-function usePillTop(pill: RefObject<HTMLElement | null>, line: number, removed: boolean) {
+function usePillTop(
+  pill: RefObject<HTMLElement | null>,
+  line: number | undefined,
+  removed: boolean,
+) {
   const [top, setTop] = useState<number>();
   useLayoutEffect(() => {
     const shell = pill.current?.parentElement;
-    if (!shell) return;
+    if (!shell || line === undefined) return;
     let frame: number | undefined;
     const place = () => {
       frame = undefined;
@@ -293,10 +303,29 @@ function QuotePill({
 }) {
   const { t } = useI18n();
   const pill = useRef<HTMLDivElement>(null);
-  const top = usePillTop(pill, selection.end, anchor.revision === "HEAD");
+  const { text: excerpt, start, end } = selection;
+  const source = { ...anchor, start, end };
+  const choose = (intent?: QuoteIntent) => {
+    if (intent) quote(excerpt, source, intent);
+    clear();
+  };
+  const offered = useSelectionOffer({ excerpt, source }, choose);
+  const top = usePillTop(pill, offered ? undefined : end, anchor.revision === "HEAD");
+  useEffect(() => {
+    function dismiss({ target }: PointerEvent) {
+      if (
+        target instanceof Element &&
+        !target.closest(".pierre-quote-pill, .selection-preview, #routerMessage")
+      )
+        clear();
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [clear]);
   return (
     <div
       className="pierre-quote-pill"
+      hidden={offered}
       ref={pill}
       style={top === undefined ? undefined : { top, bottom: "auto" }}
     >
@@ -305,12 +334,8 @@ function QuotePill({
           key={intent}
           type="button"
           className="pierre-quote-btn"
-          onClick={(event) => {
-            const { left, top } = event.currentTarget.getBoundingClientRect();
-            const { text, start, end } = selection;
-            quote(text, { ...anchor, start, end }, { x: left, y: top }, intent);
-            clear();
-          }}
+          data-quote-selection={intent === "ask" || undefined}
+          onClick={() => choose(intent)}
         >
           {t(label)}
         </button>
@@ -609,7 +634,7 @@ export const PierreDiffView = memo(function PierreDiffView({
             )}
           </div>
         )}
-        {quote && extracted && (
+        {quote && extracted && selection !== requested && (
           <QuotePill
             anchor={anchor}
             selection={extracted}
@@ -692,7 +717,7 @@ export const PierreCodeView = memo(function PierreCodeView({
             style={hostStyle}
           />
         </Virtualizer>
-        {quote && extracted && (
+        {quote && extracted && selectedLines !== focusRange && (
           <QuotePill
             anchor={{ kind: "file", workspace: quoteRoot, path: relPath }}
             selection={extracted}

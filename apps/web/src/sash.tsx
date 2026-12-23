@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useEscapeLayer } from "./escape-stack.ts";
-import { isBeyondSashDeadZone } from "./layout.ts";
+import { isBeyondSashDeadZone, resolveWidthCommit } from "./layout.ts";
 
 export function Sash({
   side,
@@ -11,6 +11,7 @@ export function Sash({
   width,
   preview,
   commit,
+  collapse,
   reset,
   stop,
 }: {
@@ -21,7 +22,8 @@ export function Sash({
   max: number;
   width: number;
   preview: (width: number) => void;
-  commit: (width: number, dragged: boolean) => void;
+  commit: (width: number) => void;
+  collapse: () => void;
   reset: () => void;
   stop: () => void;
 }) {
@@ -45,6 +47,11 @@ export function Sash({
     [stop],
   );
 
+  function resize(width: number, dragged: boolean) {
+    const result = resolveWidthCommit(side, width, dragged, max);
+    if (result.collapse) collapse();
+    else commit(result.width);
+  }
   function finish(x?: number) {
     const current = drag.current;
     if (!current) return;
@@ -52,7 +59,7 @@ export function Sash({
     cancelAnimationFrame(current.frame);
     setActive(false);
     if (x !== undefined && current.moved) {
-      commit(current.width + direction * (x - current.x), true);
+      resize(current.width + direction * (x - current.x), true);
     }
     stop();
   }
@@ -105,7 +112,7 @@ export function Sash({
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           event.preventDefault();
-          commit(width + direction * (event.key === "ArrowLeft" ? -16 : 16), false);
+          resize(width + direction * (event.key === "ArrowLeft" ? -16 : 16), false);
         } else if (event.key === "Enter") {
           event.preventDefault();
           reset();

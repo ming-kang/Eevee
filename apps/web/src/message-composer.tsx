@@ -21,7 +21,7 @@ import {
   useState,
 } from "react";
 import { quoteWebLinks } from "./address.ts";
-import { DraftAnnotations } from "./annotations.tsx";
+import { DraftAnnotations, SelectionPreview } from "./annotations.tsx";
 import { api, useModelCatalog, useQuery } from "./api.ts";
 import {
   AttachmentProblems,
@@ -56,6 +56,7 @@ import type { QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { RouterModel } from "./router-model.tsx";
+import { useSelectionPreview } from "./selection-quote.tsx";
 import { ariaShortcut, shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
@@ -168,6 +169,7 @@ export function MessageComposer({
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = input;
   const locked = busy || disabled;
+  const selection = useSelectionPreview();
   const { text } = draft;
   useLayoutEffect(() => {
     const node = textarea.current;
@@ -482,6 +484,7 @@ export function MessageComposer({
         )}
         <DraftAnnotations input={input} locked={locked} open={openQuoteAnchor} />
         <DraftAttachments input={input} locked={locked} projectId={projectId} />
+        <SelectionPreview locked={locked} />
         {blocked ? (
           <div className="composer-notice" role="status" id={noticeId}>
             <span>{t(blocked.summary)}</span>
@@ -547,6 +550,9 @@ export function MessageComposer({
               if (reference) setReference(referenceAt(text, event.currentTarget.selectionStart));
               if (slashOpen && event.currentTarget.selectionStart !== text.length)
                 setSlash(undefined);
+            }}
+            onPointerDown={(event) => {
+              if (event.button === 0 && !locked) selection?.choose("ask");
             }}
             onFocus={() => setFocused(true)}
             onBlur={() => {

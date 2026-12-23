@@ -1,27 +1,28 @@
-const NARROW_MAX = 880;
-const DRAWER_MAX = 1200;
-const CENTER_MIN = 440;
-const SPLIT_PANE_MIN = 360;
-export const NAV_DEFAULT = 280;
+const WIDE_MIN = 1040;
+const DRAWER_MIN = 800;
+const MOBILE_MAX = 880;
+export const CENTER_MIN = 440;
+export const NAV_DEFAULT = 240;
 export const NAV_MIN = 200;
 export const NAV_MAX = 480;
-const NAV_COLLAPSE_THRESHOLD = 150;
-export const INSPECTOR_DEFAULT = 380;
-export const INSPECTOR_MIN = 300;
-export const INSPECTOR_MAX = 800;
-const INSPECTOR_COLLAPSE_THRESHOLD = INSPECTOR_MIN - (NAV_MIN - NAV_COLLAPSE_THRESHOLD);
+export const CHAT_DEFAULT = 460;
+export const CHAT_MIN = 360;
+const NAV_COLLAPSE_THRESHOLD = NAV_MIN - 50;
+const CHAT_COLLAPSE_THRESHOLD = CHAT_MIN - 50;
 const SASH_DEAD_ZONE_PX = 4;
 
 export type LayoutKind = "wide" | "drawer" | "compact" | "mobile";
+export type PaneFocus = { nav: boolean; chat: boolean } | null;
 
 export function layoutKind(viewportWidth: number, coarsePointer: boolean): LayoutKind {
-  if (viewportWidth > DRAWER_MAX) return "wide";
-  if (viewportWidth > NARROW_MAX) return "drawer";
-  return coarsePointer ? "mobile" : "compact";
+  if (viewportWidth >= WIDE_MIN) return "wide";
+  if (coarsePointer && viewportWidth <= MOBILE_MAX) return "mobile";
+  if (viewportWidth >= DRAWER_MIN) return "drawer";
+  return "compact";
 }
 
 export function collapsesOnDrag(side: "left" | "right", width: number): boolean {
-  return width < (side === "left" ? NAV_COLLAPSE_THRESHOLD : INSPECTOR_COLLAPSE_THRESHOLD);
+  return width < (side === "left" ? NAV_COLLAPSE_THRESHOLD : CHAT_COLLAPSE_THRESHOLD);
 }
 
 export function isBeyondSashDeadZone(startX: number, clientX: number): boolean {
@@ -36,55 +37,73 @@ export function clampWidth(width: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(width)));
 }
 
-export function parseStoredWidth(value: string | null, fallback: number, min: number, max: number) {
+export function parseStoredWidth(
+  value: string | null,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
   const width = Number(value);
   return Number.isFinite(width) && width > 0 ? clampWidth(width, min, max) : fallback;
+}
+
+export function parseNavWidth(value: string | null): number {
+  return parseStoredWidth(value, NAV_DEFAULT, NAV_MIN, NAV_MAX);
+}
+
+export function parseChatWidth(value: string | null): number {
+  return parseStoredWidth(value, CHAT_DEFAULT, CHAT_MIN, Number.POSITIVE_INFINITY);
 }
 
 export function parseStoredCollapsed(value: string | null): boolean {
   return value === "1";
 }
 
-export function resolveEffectivePanelWidths({
-  viewportWidth,
-  navWidth,
-  inspectorWidth,
-  navCollapsed,
-  inspectorCollapsed,
-}: {
-  viewportWidth: number;
-  navWidth: number;
-  inspectorWidth: number;
-  navCollapsed: boolean;
-  inspectorCollapsed: boolean;
-}) {
-  const budget = Math.max(0, viewportWidth - CENTER_MIN);
-  const navMax = Math.min(maxNavWidth(viewportWidth), budget);
-  let nav = navCollapsed || viewportWidth <= NARROW_MAX ? 0 : clampWidth(navWidth, NAV_MIN, navMax);
-  const inspectorDocked = !inspectorCollapsed && viewportWidth > DRAWER_MAX;
-  let inspector = inspectorDocked ? clampWidth(inspectorWidth, INSPECTOR_MIN, INSPECTOR_MAX) : 0;
-
-  if (inspectorDocked) {
-    inspector = Math.max(INSPECTOR_MIN, Math.min(inspector, budget - nav));
-    nav = Math.min(nav, budget - inspector);
-  }
-
-  return {
-    nav,
-    inspector,
-    navMax: inspectorDocked ? Math.min(navMax, budget - INSPECTOR_MIN) : navMax,
-    inspectorMax: Math.min(INSPECTOR_MAX, budget - nav),
-  };
+export function resolveWidthCommit(
+  side: "left" | "right",
+  width: number,
+  dragged: boolean,
+  max: number,
+): { collapse: true } | { collapse: false; width: number } {
+  if (dragged && collapsesOnDrag(side, width)) return { collapse: true };
+  const min = side === "left" ? NAV_MIN : CHAT_MIN;
+  return { collapse: false, width: clampWidth(width, min, max) };
 }
 
-export function splitFits({
+export function nextPaneFocus(current: PaneFocus): PaneFocus {
+  return current?.nav && current.chat ? null : { nav: true, chat: true };
+}
+
+export function revealPaneInFocus(current: PaneFocus, side: "left" | "right"): PaneFocus {
+  if (!current) return current;
+  return side === "left" ? { ...current, nav: false } : { ...current, chat: false };
+}
+
+export function resolveEffectivePanelWidths({
   viewportWidth,
-  nav,
-  inspector,
+  kind,
+  navWidth,
+  chatWidth,
+  navCollapsed,
+  chatCollapsed,
 }: {
   viewportWidth: number;
-  nav: number;
-  inspector: number;
-}): boolean {
-  return viewportWidth - nav - inspector >= SPLIT_PANE_MIN * 2;
+  kind: LayoutKind;
+  navWidth: number;
+  chatWidth: number;
+  navCollapsed: boolean;
+  chatCollapsed: boolean;
+}) {
+  const budget = Math.max(0, viewportWidth - CENTER_MIN);
+  const navDocked = kind === "wide";
+  const chatDocked = kind === "wide" || kind === "drawer";
+  const navMax = Math.max(
+    NAV_MIN,
+    Math.min(maxNavWidth(viewportWidth), budget - (chatDocked && !chatCollapsed ? CHAT_MIN : 0)),
+  );
+  const nav = navDocked && !navCollapsed ? clampWidth(navWidth, NAV_MIN, navMax) : 0;
+  const chatMax = Math.max(CHAT_MIN, budget - nav);
+  const chat = chatDocked && !chatCollapsed ? clampWidth(chatWidth, CHAT_MIN, chatMax) : 0;
+
+  return { nav, chat, navMax, chatMax };
 }

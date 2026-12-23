@@ -58,12 +58,15 @@
   }
   .composer-reply > svg { @apply mt-0.5 size-3.5 shrink-0 text-subtle; }
   .composer-reply-body { @apply grid min-w-0 flex-1 gap-0.5; }
-  .annotation-prompt {
-    @apply fixed z-[80] grid w-[min(19.5rem,calc(100vw-1rem))] gap-2 rounded-2xl p-3 text-sm;
-    background:var(--ev-raised);box-shadow:var(--ev-shadow-panel);
+  .selection-preview {
+    @apply items-center gap-0.5;
+    background: color-mix(in oklab, var(--ev-accent) 5%, transparent);
+    box-shadow: none;
+    outline: 1px dashed color-mix(in oklab, var(--ev-accent) 30%, var(--ev-border-faint));
+    outline-offset: -1px;
   }
-  .annotation-prompt > .row { @apply text-sm; }
-  .annotation-prompt svg { @apply size-3.5; }
+  .selection-preview .composer-reply-body { @apply text-left; }
+  .selection-preview .composer-reply-body:hover .quote-anchor { @apply text-accent; }
   .annotation-tray { @apply min-w-0 px-2 pt-2; }
   .annotation-tray ul { @apply max-h-[min(14rem,26dvh)] overflow-auto; }
   .annotation-tray .composer-reply { @apply mx-0 mt-1; }

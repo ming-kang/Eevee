@@ -41,7 +41,7 @@ import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { navigation, useVisit } from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
-import { routerPlace, START } from "./place.ts";
+import { chatPlace, START, ticketPlace } from "./place.ts";
 import { type ProjectActivity, updateProjectActivity } from "./project-activity.ts";
 import { cleanupProjectClientState, getProjectIcon, setProjectIcon } from "./project-client.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
@@ -156,10 +156,10 @@ export function App() {
     const open = () => {
       const here = projectSlug(projectId) === navigation.current.project;
       navigation.go(
-        {
-          ...(here ? routerPlace(navigation.current.place) : START),
-          ...(question && { message: { kind: "question", id: question.id } }),
-        },
+        chatPlace(
+          here ? navigation.current.place : START,
+          question && { kind: "question", id: question.id },
+        ),
         projectSlug(projectId),
       );
     };
@@ -313,11 +313,12 @@ export function App() {
       return;
     }
     const slug = projectSlug(id);
-    if (selection) navigation.go({ selection, surface: "inspector" }, slug);
+    if (selection) navigation.go(ticketPlace(selection), slug);
     else if (slug !== navigation.current.project) {
       const target = shownProjects.current.find((item) => item.id === id);
       const asked = shownActivity.current[id]?.pendingQuestionCount;
-      navigation.go(target && !asked ? rememberedProject(target) : START, slug);
+      const place = target ? rememberedProject(target) : START;
+      navigation.go(asked ? { ...place, ...chatPlace(place) } : place, slug);
     }
   }, []);
   function saveProject(saved: ProjectSummary, icon: string) {
@@ -334,7 +335,10 @@ export function App() {
     select(saved.id);
     closeDialog();
     refreshReadiness();
-    if (created) setComposerFocus(saved.id);
+    if (created) {
+      navigation.update({ surface: "chat" });
+      setComposerFocus(saved.id);
+    }
   }
   return (
     <>

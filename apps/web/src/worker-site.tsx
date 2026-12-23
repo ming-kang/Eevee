@@ -7,15 +7,7 @@ import {
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
 import { ArrowLeft, CircleStop } from "lucide-react";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ticketAddress, webLink } from "./address.ts";
 import { api, useQuery } from "./api.ts";
 import type { TicketPanel } from "./board.ts";
@@ -37,14 +29,13 @@ import { workerDisplayName, workerOutcome } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 type SessionProps = {
-  placement: ReactNode;
   projectId: ProjectId;
   ticket: Ticket;
   panel: TicketPanel;
   setPanel: (panel: TicketPanel) => void;
   openTicket: () => void;
   openSettings: (section?: SettingsSection, provider?: string) => void;
-  close: () => void;
+  closePanel: () => void;
   quote: Quote;
   messageFocus?: MessageFocus;
   inactive: boolean;
@@ -160,21 +151,38 @@ function Execution({
 }
 
 export function TicketSession(props: SessionProps) {
-  const { projectId, ticket, panel, setPanel, inactive, quote, close } = props;
+  const { projectId, ticket, panel, setPanel, inactive, quote, closePanel } = props;
   const { t } = useI18n();
   const [confirmingStop, setConfirmingStop] = useState(false);
+  const site = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
+    if (inactive) return;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      !active.closest(".board-detail")
+    )
+      return;
     back.current?.focus({ preventScroll: true });
-  }, []);
+  }, [inactive]);
   const worker = ticket.workers.find((item) => item.id === panel.workerId);
   const outcome = worker && workerOutcome(ticket, worker);
   const canStop = worker?.status === "running" && ticket.status === "running";
   useEffect(() => {
     if (inactive || !canStop) return;
     function shortcut(event: KeyboardEvent) {
-      if (!isStopShortcut(event) || document.querySelector("dialog[open]")) return;
-      if (!(event.target instanceof Element && event.target.closest(".worker-site"))) return;
+      const root = site.current;
+      if (
+        !isStopShortcut(event) ||
+        document.querySelector("dialog[open]") ||
+        !root ||
+        root.closest("[inert], [hidden]") ||
+        !(event.target instanceof Element) ||
+        !root.contains(event.target)
+      )
+        return;
       event.preventDefault();
       setConfirmingStop(true);
     }
@@ -184,22 +192,21 @@ export function TicketSession(props: SessionProps) {
   const record = panel.kind === "record";
   return (
     <section
+      ref={site}
       className="worker-site pane"
       aria-label={worker ? workerDisplayName(worker) : t("Unavailable Worker")}
     >
       <header className="worker-site-header">
-        <span className="worker-site-single">
-          <button
-            ref={back}
-            className="icon"
-            type="button"
-            title={t("Back")}
-            aria-label={t("Back")}
-            onClick={close}
-          >
-            <ArrowLeft />
-          </button>
-        </span>
+        <button
+          ref={back}
+          className="icon worker-site-back"
+          type="button"
+          title={t("Back")}
+          aria-label={t("Back")}
+          onClick={closePanel}
+        >
+          <ArrowLeft />
+        </button>
         {!record && ticket.workers.length > 1 ? (
           <Select
             className="worker-target-picker"
@@ -245,7 +252,6 @@ export function TicketSession(props: SessionProps) {
             <CircleStop />
           </button>
         )}
-        <span className="worker-site-single">{props.placement}</span>
       </header>
       {worker && confirmingStop && (
         <TicketStopDialog

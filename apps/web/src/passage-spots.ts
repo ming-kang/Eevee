@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import type { PreviewRange } from "./preview-focus.ts";
 import { type LocatedQuote, readDocumentText } from "./quote-locator.ts";
 
-type PassageTone = "thread" | "open" | "draft" | "focus";
+type PassageTone = "thread" | "draft" | "focus";
 
 export type Passage = {
   readonly id: string;
@@ -19,7 +19,7 @@ type Placement = {
   readonly missing: ReadonlySet<string>;
 };
 
-const TONES: readonly PassageTone[] = ["thread", "open", "draft", "focus"];
+const TONES: readonly PassageTone[] = ["thread", "draft", "focus"];
 const EMPTY: Placement = { spots: new Map(), missing: new Set() };
 
 const shadowOf = (view: HTMLElement) =>
@@ -147,7 +147,11 @@ export function usePassageSpots({
 
 export function passageAt(ranges: ReadonlyMap<string, Range>, x: number, y: number) {
   const point = document.caretPositionFromPoint?.(x, y);
-  if (!point) return;
+  if (point) {
+    for (const [id, range] of ranges)
+      if (range.isPointInRange(point.offsetNode, point.offset)) return id;
+  }
   for (const [id, range] of ranges)
-    if (range.isPointInRange(point.offsetNode, point.offset)) return id;
+    for (const rect of range.getClientRects())
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return id;
 }

@@ -107,7 +107,6 @@ export function BoardList({
   total,
   questions,
   ticketsHistory,
-  selection,
   open,
   openQuestion,
   askAbout,
@@ -118,7 +117,6 @@ export function BoardList({
   total: number;
   questions: readonly RouterQuestion[];
   ticketsHistory?: ProjectHistoryLoader;
-  selection?: BoardSelection;
   open: (selection: BoardSelection) => void;
   openQuestion: (id: QuestionId) => void;
   askAbout: (ticket: Ticket) => void;
@@ -170,22 +168,24 @@ export function BoardList({
 
   if (!tickets.length && !hasMoreTickets && !asked.length) {
     return (
-      <section className="inspector-empty scroll" aria-label={t("Board")}>
-        <KanbanSquare aria-hidden="true" />
+      <div className="board-empty">
+        <span className="board-empty-icon" aria-hidden="true">
+          <KanbanSquare />
+        </span>
         <h2>{t("No tickets yet")}</h2>
-        <button type="button" className="button" onClick={visitDraft}>
-          <MessageSquareText /> {t("Message Router")}
+        <button type="button" className="button board-empty-action" onClick={visitDraft}>
+          <MessageSquareText aria-hidden="true" /> {t("Message Router")}
         </button>
-      </section>
+      </div>
     );
   }
 
   const loadMoreTickets = hasMoreTickets && ticketsHistory && (
-    <>
+    <div className="board-load-more">
       <ErrorLine message={ticketsHistory.error} />
       <button
         type="button"
-        className="transcript-action timeline-earlier"
+        className="button"
         disabled={ticketsHistory.loading}
         onClick={() => void ticketsHistory.loadMore()}
       >
@@ -195,7 +195,7 @@ export function BoardList({
             ? t("Retry")
             : t("Load earlier tickets")}
       </button>
-    </>
+    </div>
   );
 
   function actionLabel(item: BoardListAction): string {
@@ -306,6 +306,7 @@ export function BoardList({
     return (
       <article
         className="ticket-row"
+        data-attention={waitingForUser || undefined}
         data-dragging={(zone && dragId === ticket.id) || undefined}
         data-drop={dropId === ticket.id ? drop?.side : undefined}
         key={ticket.id}
@@ -364,18 +365,19 @@ export function BoardList({
             <GripVertical />
           </button>
         )}
-        <TicketStateIcon
-          status={ticket.status}
-          waitingForUser={waitingForUser}
-          phase={idlePhase(ticket)}
-        />
+        <span className="ticket-state-slot">
+          <TicketStateIcon
+            status={ticket.status}
+            waitingForUser={waitingForUser}
+            phase={idlePhase(ticket)}
+          />
+        </span>
         <PlaceLink
           className="ticket-open"
           href={ticketAddress(projectId, destination)}
           title={[ticket.title, text].filter(Boolean).join("\n")}
           aria-label={ticket.title}
           aria-describedby={summaryId}
-          aria-current={selection?.id === ticket.id}
           open={() => open(destination)}
         >
           <span className="ticket-title">
@@ -478,8 +480,11 @@ export function BoardList({
         aria-label={label}
         data-active={group === active || undefined}
       >
-        <h2 className="board-list-heading">{label}</h2>
-        {group.map((ticket) => ticketCard(ticket))}
+        <h2 className="board-list-heading">
+          {label}
+          <span className="board-count">{group.length}</span>
+        </h2>
+        <div className="board-list-items">{group.map((ticket) => ticketCard(ticket))}</div>
       </section>
     );
   }
@@ -487,8 +492,10 @@ export function BoardList({
   function questionCard(question: RouterQuestion) {
     const subject = questionSubject(question);
     return (
-      <article className="ticket-row" key={question.id}>
-        <TicketStateIcon status="draft" waitingForUser />
+      <article className="ticket-row board-question-row" data-attention key={question.id}>
+        <span className="ticket-state-slot">
+          <TicketStateIcon status="draft" waitingForUser />
+        </span>
         <button
           type="button"
           className="ticket-open"
@@ -499,25 +506,25 @@ export function BoardList({
         </button>
         <span className="ticket-age">
           <RelativeTime at={question.createdAt} />
-          <span className="board-list-item-actions">
-            <button
-              type="button"
-              className="board-list-action"
-              data-primary
-              onClick={() => openQuestion(question.id)}
-            >
-              {t("Answer")}
-            </button>
-          </span>
+        </span>
+        <span className="board-list-item-actions board-question-action">
+          <button
+            type="button"
+            className="board-list-action"
+            data-primary
+            onClick={() => openQuestion(question.id)}
+          >
+            {t("Answer")}
+          </button>
         </span>
       </article>
     );
   }
 
   return (
-    <section className="board-list pane" aria-label={t("Board")}>
-      <div className="inspector-tools">
-        <div className="inspector-search board-search">
+    <div className="board-list">
+      <div className="board-list-tools">
+        <div className="board-search">
           <Search aria-hidden="true" />
           <input
             ref={searchInput}
@@ -530,8 +537,9 @@ export function BoardList({
           {query && (
             <button
               type="button"
-              className="icon"
+              className="board-search-clear"
               aria-label={t("Clear search")}
+              title={t("Clear search")}
               onClick={() => {
                 setQuery("");
                 searchInput.current?.focus();
@@ -554,94 +562,119 @@ export function BoardList({
         )}
       </div>
       <div key={query} ref={reader} className="board-list-content scroll">
-        {filtered ? (
-          <section className="board-list-section" aria-label={t("Matching tickets")}>
-            {search.error && (
-              <div className="board-search-error">
-                <span role="alert" title={problemText(search.error, t)}>
-                  {t("Couldn’t search older tickets.")}
-                </span>
-                <button type="button" className="transcript-action" onClick={search.retry}>
-                  {t("Retry")}
-                </button>
+        <div className="board-list-measure">
+          {filtered ? (
+            <section className="board-list-section" aria-label={t("Matching tickets")}>
+              {search.error && (
+                <div className="board-search-error">
+                  <span role="alert" title={problemText(search.error, t)}>
+                    {t("Couldn’t search older tickets.")}
+                  </span>
+                  <button
+                    type="button"
+                    className="button board-search-retry"
+                    onClick={search.retry}
+                  >
+                    {t("Retry")}
+                  </button>
+                </div>
+              )}
+              <div className="board-list-items">
+                {filtered.map(({ ticket, match }) => ticketCard(ticket, match))}
               </div>
-            )}
-            {filtered.map(({ ticket, match }) => ticketCard(ticket, match))}
-            {search.more ? (
-              <p className="board-search-note">{t("More tickets match.")}</p>
-            ) : (
-              !filtered.length &&
-              !search.error && (
-                <p className="board-search-note" data-pending={search.pending || undefined}>
-                  {t(search.pending ? "Searching…" : "No matching tickets.")}
-                </p>
-              )
-            )}
-          </section>
-        ) : (
-          <>
-            {asked.length + attention.length > 0 && (
-              <section className="board-list-section" aria-label={t("Needs attention")}>
-                <h2 className="board-list-heading">{t("Needs attention")}</h2>
-                {asked.map(questionCard)}
-                {attention.map((ticket) => ticketCard(ticket))}
-              </section>
-            )}
-            {ticketGroup(t("In progress"), active)}
-            {ticketGroup(t("Not started"), drafts)}
-            {aside.length > 0 && (
-              <section className="board-list-section" aria-label={t("Set aside")}>
-                <button
-                  type="button"
-                  className="board-group"
-                  aria-expanded={asideOpen}
-                  onClick={() => setAsideOpen(!asideOpen)}
+              {search.more ? (
+                <p className="board-search-note">{t("More tickets match.")}</p>
+              ) : (
+                !filtered.length &&
+                !search.error && (
+                  <p className="board-search-note" data-pending={search.pending || undefined}>
+                    {t(search.pending ? "Searching…" : "No matching tickets.")}
+                  </p>
+                )
+              )}
+            </section>
+          ) : (
+            <>
+              {asked.length + attention.length > 0 && (
+                <section
+                  className="board-list-section"
+                  data-tone="attention"
+                  aria-label={t("Needs attention")}
                 >
-                  {t("Set aside")}
-                  <span className="board-group-count">{aside.length}</span>
-                  <ChevronDown />
-                </button>
-                {asideOpen && aside.map((ticket) => ticketCard(ticket))}
-              </section>
-            )}
-            {ticketGroup(t("Recently finished"), recent)}
-            {(earlier.length > 0 || hasMoreTickets) && (
-              <section
-                className="board-list-section board-list-earlier"
-                aria-label={t("Earlier work")}
-              >
-                <button
-                  type="button"
-                  className="board-group"
-                  aria-expanded={earlierOpen}
-                  onClick={() => {
-                    const next = !earlierOpen;
-                    setEarlierOpen(next);
-                    if (
-                      next &&
-                      !earlier.length &&
-                      ticketsHistory?.hasMore &&
-                      !ticketsHistory.loading
-                    ) {
-                      void ticketsHistory.loadMore();
-                    }
-                  }}
+                  <h2 className="board-list-heading">
+                    {t("Needs attention")}
+                    <span className="board-count">{asked.length + attention.length}</span>
+                  </h2>
+                  <div className="board-list-items">
+                    {asked.map(questionCard)}
+                    {attention.map((ticket) => ticketCard(ticket))}
+                  </div>
+                </section>
+              )}
+              {ticketGroup(t("In progress"), active)}
+              {ticketGroup(t("Not started"), drafts)}
+              {aside.length > 0 && (
+                <section className="board-list-section" aria-label={t("Set aside")}>
+                  <button
+                    type="button"
+                    className="board-group"
+                    aria-expanded={asideOpen}
+                    onClick={() => setAsideOpen(!asideOpen)}
+                  >
+                    {t("Set aside")}
+                    <span className="board-group-count">{aside.length}</span>
+                    <ChevronDown />
+                  </button>
+                  {asideOpen && (
+                    <div className="board-list-items">
+                      {aside.map((ticket) => ticketCard(ticket))}
+                    </div>
+                  )}
+                </section>
+              )}
+              {ticketGroup(t("Recently finished"), recent)}
+              {(earlier.length > 0 || hasMoreTickets) && (
+                <section
+                  className="board-list-section board-list-earlier"
+                  aria-label={t("Earlier work")}
                 >
-                  {t("Earlier work")}
-                  <span className="board-group-count">{earlierCount}</span>
-                  <ChevronDown />
-                </button>
-                {earlierOpen && (
-                  <>
-                    {earlier.map((ticket) => ticketCard(ticket))}
-                    {loadMoreTickets}
-                  </>
-                )}
-              </section>
-            )}
-          </>
-        )}
+                  <button
+                    type="button"
+                    className="board-group"
+                    aria-expanded={earlierOpen}
+                    onClick={() => {
+                      const next = !earlierOpen;
+                      setEarlierOpen(next);
+                      if (
+                        next &&
+                        !earlier.length &&
+                        ticketsHistory?.hasMore &&
+                        !ticketsHistory.loading
+                      ) {
+                        void ticketsHistory.loadMore();
+                      }
+                    }}
+                  >
+                    {t("Earlier work")}
+                    <span className="board-group-count">{earlierCount}</span>
+                    <ChevronDown />
+                  </button>
+                  {earlierOpen && (
+                    <>
+                      {earlier.length > 0 && (
+                        <div className="board-list-items">
+                          {earlier.map((ticket) => ticketCard(ticket))}
+                        </div>
+                      )}
+                      {loadMoreTickets}
+                    </>
+                  )}
+                </section>
+              )}
+            </>
+          )}
+        </div>
       </div>
-    </section>
+    </div>
   );
 }

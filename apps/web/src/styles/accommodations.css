@@ -31,7 +31,7 @@
   input:not([type="checkbox"], [type="radio"]):focus-visible, select:focus-visible, textarea:focus-visible {
     outline: 2px solid Highlight;
   }
-  :is(.modal, .attachment-preview, .picker-surface, .model-levels, .tooltip, .toast, .suggestions, .composer-box, .jump-latest, .thread-card, .document-ask, .annotation-prompt, .quote-selection, .theme-preview) {
+  :is(.modal, .attachment-preview, .picker-surface, .model-levels, .tooltip, .toast, .suggestions, .composer-box, .jump-latest, .quote-selection, .theme-preview) {
     outline: 1px solid CanvasText;
   }
   .composer-box:focus-within { outline: 2px solid Highlight; }

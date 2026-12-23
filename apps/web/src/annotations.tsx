@@ -1,180 +1,36 @@
 import type { ProjectId } from "@eevee/protocol";
-import { Check, ChevronRight, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { api, useAction } from "./api.ts";
+import { ChevronRight, Plus, X } from "lucide-react";
+import { useCallback, useState } from "react";
 import { appendAnnotation, routerDraftKey } from "./drafts.ts";
-import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
-import { type Annotation, annotationBlock, type Quote, type QuoteAnchor } from "./quote.ts";
-import { QuoteAnchorLabel } from "./selection-quote.tsx";
-import { AskField } from "./thread-card.tsx";
-import { showError } from "./toast.ts";
-import { ErrorLine } from "./ui.tsx";
+import type { Annotation, Quote, QuoteAnchor, QuoteIntent } from "./quote.ts";
+import { QuoteAnchorLabel, useSelectionPreview } from "./selection-quote.tsx";
+import { shortcutHint } from "./shortcuts.ts";
+import { showError, showToast } from "./toast.ts";
 import { getDraftStore, type useDraft } from "./use-draft.ts";
 
-type Prompt = {
-  item: Annotation;
-  x: number;
-  y: number;
-  parent: HTMLElement;
-  drafted: boolean;
-};
-
-type Outcome = "sent" | "drafted";
-
-function position({ x, y }: Prompt) {
-  return {
-    left: Math.max(8, Math.min(x - 156, window.innerWidth - 320)),
-    top: Math.max(8, Math.min(y + 8, window.innerHeight - 212)),
-  };
-}
-
-function AnnotationPrompt({
-  projectId,
-  prompt,
-  add,
-  close,
-  visit,
-}: {
-  projectId: ProjectId;
-  prompt: Prompt;
-  add: (item: Annotation) => number | undefined;
-  close: () => void;
-  visit: () => void;
-}) {
-  const { t } = useI18n();
-  const [outcome, setOutcome] = useState<Outcome | undefined>(
-    prompt.drafted ? "drafted" : undefined,
-  );
-  const [text, setText] = useState("");
-  const [draftBusy, setDraftBusy] = useState(false);
-  const request = useRef<{ text: string; id: string }>(undefined);
-  const sending = useAction();
-  const popup = useRef<HTMLDivElement>(null);
-  useOverlay(true, close);
-  useEffect(() => {
-    function outside(event: PointerEvent) {
-      if (event.target instanceof Node && !popup.current?.contains(event.target)) close();
-    }
-    const timer = outcome ? window.setTimeout(close, 3200) : undefined;
-    const parent = prompt.parent;
-    document.addEventListener("pointerdown", outside, true);
-    parent.addEventListener("close", close);
-    return () => {
-      window.clearTimeout(timer);
-      parent.removeEventListener("close", close);
-      document.removeEventListener("pointerdown", outside, true);
-    };
-  }, [outcome, prompt, close]);
-  const item = (feedback: string) => ({ ...prompt.item, ...(feedback && { feedback }) });
-  function save(feedback: string) {
-    if (add(item(feedback)) === undefined) setDraftBusy(true);
-    else setOutcome("drafted");
-  }
-  function send(feedback: string) {
-    const message = annotationBlock([item(feedback)]);
-    if (request.current?.text !== message)
-      request.current = { text: message, id: crypto.randomUUID() };
-    const { id: requestId } = request.current;
-    void sending.run(async () => {
-      await api.sendRouterMessage(projectId, { text: message, mode: "followUp", requestId });
-      setOutcome("sent");
-    });
-  }
-  return createPortal(
-    <div ref={popup} className="annotation-prompt" style={position(prompt)}>
-      {outcome ? (
-        <button
-          className="row"
-          type="button"
-          onClick={() => {
-            close();
-            visit();
-          }}
-        >
-          <Check />
-          {t(outcome === "sent" ? "View conversation" : "View draft")}
-          <ChevronRight className="ml-auto" />
-        </button>
-      ) : (
-        <>
-          <div className="flex items-center gap-1">
-            <span className="truncate grow text-xs text-muted">{prompt.item.excerpt}</span>
-            <button type="button" className="icon" onClick={close} aria-label={t("Cancel")}>
-              <X />
-            </button>
-          </div>
-          <AskField
-            focus
-            label={t("Ask Router…")}
-            text={text}
-            setText={setText}
-            submit={send}
-            submitDraft={save}
-            blocked={sending.busy}
-          />
-          <ErrorLine
-            message={
-              sending.error || (draftBusy ? t("Draft busy. Try again in a moment.") : undefined)
-            }
-          />
-        </>
-      )}
-    </div>,
-    prompt.parent,
-  );
-}
-
 export function useAnnotations(projectId: ProjectId, visit: () => void) {
-  const [prompt, setPrompt] = useState<Prompt>();
-  const seq = useRef(0);
-  const close = useCallback(() => setPrompt(undefined), []);
-  const add = useCallback(
-    (item: Annotation) => {
+  const ask = useCallback(
+    (item: Annotation, intent: QuoteIntent = "ask") => {
       const store = getDraftStore(routerDraftKey(projectId));
-      if (store.snapshot().busy) return;
-      store.change((current) => appendAnnotation(current, item));
-      return store.snapshot().draft.annotations?.length;
-    },
-    [projectId],
-  );
-  const quote = useCallback<Quote>(
-    (text, source, point, intent = "ask") => {
-      const excerpt = text.trim();
-      if (!excerpt) return;
-      const item: Annotation = { excerpt, ...(source ? { source } : {}) };
-      const drafted = intent === "draft";
-      if (drafted && add(item) === undefined) {
+      if (store.snapshot().busy) {
         showError("Draft busy. Try again in a moment.");
         return;
       }
-      const rect = document.activeElement?.getBoundingClientRect();
-      seq.current++;
-      setPrompt({
-        item,
-        drafted,
-        x: point?.x ?? rect?.left ?? 0,
-        y: point?.y ?? rect?.bottom ?? 0,
-        parent: document.querySelector<HTMLDialogElement>("dialog[open]") ?? document.body,
-      });
+      store.change((current) => appendAnnotation(current, item));
+      if (intent === "ask") visit();
+      else showToast("Added to draft");
     },
-    [add],
+    [projectId, visit],
   );
-  return {
-    quote,
-    add,
-    prompt: prompt && (
-      <AnnotationPrompt
-        key={seq.current}
-        projectId={projectId}
-        prompt={prompt}
-        add={add}
-        close={close}
-        visit={visit}
-      />
-    ),
-  };
+  const quote = useCallback<Quote>(
+    (text, source, intent) => {
+      const excerpt = text.trim();
+      if (excerpt) ask({ excerpt, source }, intent);
+    },
+    [ask],
+  );
+  return { quote, ask };
 }
 
 type OpenSource = (source: QuoteAnchor, excerpt?: string) => void;
@@ -190,6 +46,49 @@ function Excerpt({ item, open }: { item: Annotation; open?: OpenSource }) {
       )}
       {item.excerpt && <span title={item.excerpt}>{item.excerpt}</span>}
     </>
+  );
+}
+
+export function SelectionPreview({ locked }: { locked: boolean }) {
+  const { t } = useI18n();
+  const preview = useSelectionPreview();
+  if (!preview) return null;
+  return (
+    <div className="composer-reply selection-preview">
+      <button
+        className="composer-reply-body"
+        data-quote-selection
+        type="button"
+        title={shortcutHint(t("Ask Router"), "composer")}
+        aria-label={t("Quote selection")}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => preview.choose("ask")}
+        disabled={locked}
+      >
+        <Excerpt item={preview.item} />
+      </button>
+      <button
+        type="button"
+        className="composer-reply-dismiss"
+        aria-label={t("Add to draft")}
+        title={t("Add to draft")}
+        disabled={locked}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => preview.choose("draft")}
+      >
+        <Plus />
+      </button>
+      <button
+        type="button"
+        className="composer-reply-dismiss"
+        aria-label={t("Clear selection")}
+        title={t("Clear selection")}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => preview.choose()}
+      >
+        <X />
+      </button>
+    </div>
   );
 }
 
@@ -234,6 +133,24 @@ export function DraftAnnotations({
         i !== index ? [item] : feedback === undefined ? [] : [{ ...item, feedback }],
       ),
     }));
+  }
+  if (items.length === 1 && items[0] && items[0].feedback === undefined) {
+    return (
+      <div className="composer-reply">
+        <div className="composer-reply-body">
+          <Excerpt item={items[0]} open={open} />
+        </div>
+        <button
+          type="button"
+          className="composer-reply-dismiss"
+          aria-label={t("Remove annotation")}
+          disabled={locked}
+          onClick={() => update(0)}
+        >
+          <X />
+        </button>
+      </div>
+    );
   }
   return (
     <div className="annotation-tray">

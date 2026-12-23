@@ -5,14 +5,16 @@ import { projectSlug } from "./address.ts";
 import { createOverlayStack } from "./escape-stack.ts";
 import type { LayoutKind } from "./layout.ts";
 import { createNavigation } from "./navigation-core.ts";
-import { mobileView, type Place, START, screenOf } from "./place.ts";
+import { chatPlace, mobileView, type Place, START, screenOf } from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const a = projectSlug(projectA);
 const b = projectSlug(projectB);
-const board: Place = { ...START, surface: "inspector" };
-const ticket = (serial: number) => ({ selection: { id: TicketId.from(serial) } });
-const inspect = (serial: number) => ({ ...ticket(serial), surface: "inspector" as const });
+const inspect = (serial: number) => ({
+  selection: { id: TicketId.from(serial) },
+  center: "ticket" as const,
+  surface: "center" as const,
+});
 
 function createBrowser(hash = "") {
   let entries: { state: unknown; hash: string }[] = [{ state: null, hash }];
@@ -142,8 +144,8 @@ test("a step taken while the browser is still travelling lands after it", () => 
 
 test("after a reload the trail still works from the addresses alone", () => {
   const { browser, history } = opened();
-  history.go({ ...inspect(1), center: "ticket", surface: "center" });
-  history.go({ ...START, selection: undefined, message: { kind: "message", entryId: 27 } });
+  history.go(inspect(1));
+  history.go(chatPlace(history.current.place, { kind: "message", entryId: 27 }));
   const reloaded = browser.open();
   assert.equal(browser.at, 2);
   assert.deepEqual(reloaded.current.place.message, { kind: "message", entryId: 27 });
@@ -196,17 +198,17 @@ test("switching projects is a step that starts fresh and leads back to the earli
 
 test("closing returns to the matching step below instead of stacking another one", () => {
   const { browser, history } = opened();
-  const same = (x: Place, y: Place) => screenOf(x, "drawer") === screenOf(y, "drawer");
-  history.go({ surface: "inspector" });
-  history.go(inspect(1));
-  const inside = (place: Place) => place.surface === "inspector";
-  history.leave({ surface: "center" }, { same, inside });
+  const same = (x: Place, y: Place) => screenOf(x, "compact") === screenOf(y, "compact");
+  history.go({ surface: "chat" });
+  history.go({ surface: "chat", message: { kind: "message", entryId: 1 } });
+  const inside = (place: Place) => place.surface === "chat";
+  history.leave({ surface: "center", message: undefined }, { same, inside });
   browser.settle();
   assert.equal(browser.at, 0);
   browser.travel(1);
-  history.go({ surface: "center", selection: undefined, message: { kind: "message", entryId: 1 } });
-  history.go(inspect(2));
-  history.leave({ surface: "center", selection: undefined }, { same });
+  history.go(inspect(1));
+  history.go({ surface: "chat" });
+  history.leave({ surface: "center" }, { same });
   browser.settle();
   assert.equal(browser.at, 2);
 });
@@ -216,14 +218,15 @@ test("a place that no longer exists collapses into the step below it", () => {
   history.go(inspect(1));
   history.go(inspect(2));
   browser.travel(-1);
-  history.leave({ selection: undefined });
+  history.leave({ ...START, selection: undefined });
   browser.settle();
   assert.equal(browser.at, 0);
   browser.type(`#/${b}/t-1`);
   history.leave(START, { project: a });
+  browser.settle();
   assert.equal(history.current.project, a);
   assert.equal(history.current.place.selection, undefined);
-  assert.equal(browser.trail.at(-1), "/");
+  assert.equal(browser.trail[browser.at], "/");
 });
 
 test("on the first step, back closes overlays one by one and then leaves the app", () => {
@@ -319,7 +322,7 @@ test("a slower navigation is abandoned once a newer one happens, but in-place ch
   const first = history.pending();
   const second = history.pending();
   assert.equal(first(), false);
-  history.update({ surface: "inspector" });
+  history.update({ surface: "chat" });
   assert.equal(second(), true);
   history.go({
     selection: {
@@ -338,13 +341,11 @@ test("a step is worth taking only when the screen of that layout changes", () =>
     (["wide", "drawer", "compact", "mobile"] satisfies LayoutKind[]).filter(
       (layout) => screenOf(x, layout) === screenOf(y, layout),
     );
-  const beside = { ...board, ...ticket(1) };
-  assert.deepEqual(same(beside, { ...beside, surface: "center" }), ["wide"]);
-  assert.deepEqual(same(START, { ...START, surface: "sidebar" }), ["wide", "drawer"]);
-  assert.deepEqual(same({ ...START, surface: "sidebar" }, board), ["wide"]);
-  assert.deepEqual(same(START, { ...START, ...ticket(1) }), ["drawer", "compact", "mobile"]);
-  assert.deepEqual(same(beside, { ...beside, center: "ticket", surface: "center" }), ["mobile"]);
-  assert.deepEqual(same(beside, { ...board, ...ticket(2) }), []);
+  const beside = { ...START, ...inspect(1) };
+  assert.deepEqual(same(beside, { ...beside, surface: "chat" }), ["wide", "drawer"]);
+  assert.deepEqual(same(START, { ...START, surface: "sidebar" }), ["wide"]);
+  assert.deepEqual(same(START, beside), []);
+  assert.deepEqual(same(beside, { ...START, ...inspect(2) }), []);
   const file: Place = { ...START, center: "document", file: { path: "a.md" } };
   assert.deepEqual(same(file, { ...file, file: { path: "a.md", start: 3 } }), [
     "wide",
@@ -353,20 +354,33 @@ test("a step is worth taking only when the screen of that layout changes", () =>
     "mobile",
   ]);
   assert.deepEqual(same(file, { ...file, file: { path: "b.md" } }), []);
+  assert.equal(screenOf({ ...file, file: undefined }, "wide"), screenOf(START, "wide"));
 });
 
-test("the center falls back to the Router when no document is open", () => {
-  const reading: Place = { ...START, center: "document", file: { path: "a.md" } };
-  assert.notEqual(screenOf(reading, "wide"), screenOf(START, "wide"));
-  assert.equal(screenOf({ ...reading, file: undefined }, "wide"), screenOf(START, "wide"));
+test("jumping to chat keeps the source tab, its location and the ticket being reviewed", () => {
+  const { history, browser } = opened();
+  const file = { path: "a.md", start: 7 };
+  const fileFocus = { ...file, workspace: 0, excerpt: "DHCP" };
+  history.go({ center: "document", file, fileFocus });
+  history.go(chatPlace(history.current.place, { kind: "message", entryId: 27 }));
+  assert.equal(browser.trail.at(-1), "/m-27");
+  assert.equal(history.current.place.center, "document");
+  assert.deepEqual(history.current.place.file, file);
+  assert.deepEqual(history.current.place.fileFocus, fileFocus);
+  history.go(inspect(1));
+  history.go(chatPlace(history.current.place));
+  assert.equal(history.current.place.center, "ticket");
+  assert.deepEqual(history.current.place.selection, inspect(1).selection);
+  browser.travel(-1);
+  assert.equal(history.current.place.surface, "center");
+  assert.equal(browser.trail[browser.at], "/t-1");
 });
 
 test("the mobile bar highlights the view on screen", () => {
-  assert.equal(mobileView({ ...board, surface: "sidebar" }), "projects");
-  assert.equal(mobileView(board), "board");
+  assert.equal(mobileView({ ...START, surface: "sidebar" }), "projects");
+  assert.equal(mobileView(START), "board");
   assert.equal(mobileView({ ...START, center: "document" }), "document");
-  assert.equal(mobileView(START), "conversation");
-  const beside = { ...START, ...ticket(1) };
-  assert.equal(mobileView(beside), "conversation");
-  assert.equal(mobileView({ ...beside, center: "ticket" }), "board");
+  assert.equal(mobileView({ ...START, surface: "chat" }), "conversation");
+  assert.equal(mobileView(inspect(1)), "board");
+  assert.equal(mobileView({ ...inspect(1), surface: "chat" }), "conversation");
 });

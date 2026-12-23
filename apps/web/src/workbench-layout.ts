@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import {
-  clampWidth,
-  collapsesOnDrag,
-  INSPECTOR_DEFAULT,
-  INSPECTOR_MAX,
-  INSPECTOR_MIN,
+  CHAT_DEFAULT,
   layoutKind,
   NAV_DEFAULT,
-  NAV_MAX,
-  NAV_MIN,
+  nextPaneFocus,
+  type PaneFocus,
+  parseChatWidth,
+  parseNavWidth,
   parseStoredCollapsed,
-  parseStoredWidth,
   resolveEffectivePanelWidths,
-  splitFits,
+  revealPaneInFocus,
 } from "./layout.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
@@ -30,9 +27,6 @@ function usePreference<T>(
 
 const widthString = String;
 const collapsedString = (value: boolean) => (value ? "1" : "0");
-const parseNav = (value: string | null) => parseStoredWidth(value, NAV_DEFAULT, NAV_MIN, NAV_MAX);
-const parseInspector = (value: string | null) =>
-  parseStoredWidth(value, INSPECTOR_DEFAULT, INSPECTOR_MIN, INSPECTOR_MAX);
 
 function readScreen() {
   const viewportWidth = window.innerWidth;
@@ -42,47 +36,35 @@ function readScreen() {
 
 export function useWorkbenchLayout() {
   const [{ viewportWidth, kind }, setScreen] = useState(readScreen);
-  const [navWidth, setNavWidth] = usePreference("eevee:nav-width", parseNav, widthString);
-  const [inspectorWidth, setInspectorWidth] = usePreference(
-    "eevee:inspector-width",
-    parseInspector,
-    widthString,
-  );
+  const [navWidth, setNavWidth] = usePreference("eevee:nav-width", parseNavWidth, widthString);
+  const [chatWidth, setChatWidth] = usePreference("eevee:chat-width", parseChatWidth, widthString);
   const [navCollapsed, setNavCollapsed] = usePreference(
     "eevee:nav-collapsed",
     parseStoredCollapsed,
     collapsedString,
   );
-  const [inspectorCollapsed, setInspectorCollapsed] = usePreference(
-    "eevee:inspector-collapsed",
+  const [chatCollapsed, setChatCollapsed] = usePreference(
+    "eevee:chat-collapsed",
     parseStoredCollapsed,
     collapsedString,
   );
-  const [splitWanted, setSplitWanted] = usePreference(
-    "eevee:center-split",
-    parseStoredCollapsed,
-    collapsedString,
-  );
-  const [focused, setFocused] = useState(false);
+  const [focusHidden, setFocusHidden] = useState<PaneFocus>(null);
   const [drag, setDrag] = useState<{ side: "left" | "right"; width: number }>();
   const mobile = kind === "mobile";
-  const wide = kind === "wide";
-  const navHidden = navCollapsed || focused;
-  const inspectorHidden = inspectorCollapsed || focused;
-  const navClosed = !mobile && navHidden;
-  const inspectorClosed = wide && inspectorHidden;
+  const navOverlays = kind === "drawer" || kind === "compact";
+  const chatOverlays = kind === "compact";
+  const navDocked = kind === "wide";
+  const chatDocked = kind === "wide" || kind === "drawer";
+  const navHidden = navCollapsed || (focusHidden?.nav ?? false);
+  const chatHidden = chatCollapsed || (focusHidden?.chat ?? false);
   const widths = resolveEffectivePanelWidths({
     viewportWidth,
+    kind,
     navWidth: drag?.side === "left" ? drag.width : navWidth,
-    inspectorWidth: drag?.side === "right" ? drag.width : inspectorWidth,
+    chatWidth: drag?.side === "right" ? drag.width : chatWidth,
     navCollapsed: navHidden,
-    inspectorCollapsed: inspectorHidden,
+    chatCollapsed: chatHidden,
   });
-
-  const { nav, inspector } = widths;
-  const splitNow = !mobile && splitFits({ viewportWidth, nav, inspector });
-  const splitAlone = !mobile && splitFits({ viewportWidth, nav, inspector: 0 });
-  const split = splitWanted && splitNow;
 
   useEffect(() => {
     const pointer = window.matchMedia("(pointer: coarse)");
@@ -104,67 +86,48 @@ export function useWorkbenchLayout() {
   }, [kind]);
 
   const stopResize = useCallback(() => setDrag(undefined), []);
-
-  const openInspector = useCallback(() => {
-    if (!wide) return;
-    setFocused(false);
-    setInspectorCollapsed(false);
-  }, [wide, setInspectorCollapsed]);
-
-  const closeInspector = useCallback(() => {
-    if (wide) setInspectorCollapsed(true);
-  }, [wide, setInspectorCollapsed]);
-
+  const openChat = useCallback(() => {
+    if (!chatDocked) return;
+    setChatCollapsed(false);
+    setFocusHidden((current) => revealPaneInFocus(current, "right"));
+  }, [chatDocked, setChatCollapsed]);
+  const closeChat = useCallback(() => {
+    if (chatDocked) setChatCollapsed(true);
+  }, [chatDocked, setChatCollapsed]);
   const openNav = useCallback(() => {
-    setFocused(false);
     setNavCollapsed(false);
+    setFocusHidden((current) => revealPaneInFocus(current, "left"));
   }, [setNavCollapsed]);
-  const toggleFocus = useCallback(() => setFocused((current) => !current), []);
   const closeNav = useCallback(() => setNavCollapsed(true), [setNavCollapsed]);
-
-  const toggleSplit = useCallback(() => {
-    if (!split && !splitNow) setInspectorCollapsed(true);
-    setSplitWanted(!split);
-  }, [split, splitNow, setInspectorCollapsed, setSplitWanted]);
+  const toggleFocus = useCallback(() => setFocusHidden((current) => nextPaneFocus(current)), []);
 
   const previewNav = useCallback((width: number) => setDrag({ side: "left", width }), []);
-  const previewInspector = useCallback((width: number) => setDrag({ side: "right", width }), []);
+  const previewChat = useCallback((width: number) => setDrag({ side: "right", width }), []);
   const resetNav = useCallback(() => setNavWidth(NAV_DEFAULT), [setNavWidth]);
-  const resetInspector = useCallback(
-    () => setInspectorWidth(INSPECTOR_DEFAULT),
-    [setInspectorWidth],
-  );
+  const resetChat = useCallback(() => setChatWidth(CHAT_DEFAULT), [setChatWidth]);
 
   return {
     ...widths,
     kind,
     mobile,
-    boardOverlays: kind === "drawer" || kind === "compact",
+    navOverlays,
+    chatOverlays,
+    navClosed: navDocked && navHidden,
+    chatClosed: chatDocked && chatHidden,
     navDrawerWidth: navWidth,
-    boardDrawerWidth: inspectorWidth,
+    chatDrawerWidth: chatWidth,
     resizing: Boolean(drag),
-    navClosed,
-    inspectorClosed,
-    split,
-    canSplit: splitAlone,
-    toggleSplit,
     toggleFocus,
     openNav,
     closeNav,
-    openInspector,
-    closeInspector,
+    openChat,
+    closeChat,
     stopResize,
     previewNav,
-    previewInspector,
-    commitNav: (width: number, dragged: boolean) => {
-      if (dragged && collapsesOnDrag("left", width)) setNavCollapsed(true);
-      else setNavWidth(clampWidth(width, NAV_MIN, widths.navMax));
-    },
-    commitInspector: (width: number, dragged: boolean) => {
-      if (dragged && collapsesOnDrag("right", width)) setInspectorCollapsed(true);
-      else setInspectorWidth(clampWidth(width, INSPECTOR_MIN, widths.inspectorMax));
-    },
+    previewChat,
+    setNavWidth,
+    setChatWidth,
     resetNav,
-    resetInspector,
+    resetChat,
   };
 }

@@ -14,7 +14,7 @@ import { overlays } from "./escape-stack.ts";
 import { createNavigation, type ReadingEntry } from "./navigation-core.ts";
 import { placeAnchor, type ReadingAnchor, readingAnchor } from "./transcript-position.ts";
 
-type ReadingFrame = { readonly inspectorClosed: boolean };
+type ReadingFrame = { readonly chatClosed: boolean };
 
 export const navigation = createNavigation<ReadingFrame>(
   {

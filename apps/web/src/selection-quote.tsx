@@ -1,10 +1,24 @@
 import { FileText } from "lucide-react";
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type Dispatch,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
-import { composedSelectionRange } from "./document-quote.ts";
+import { composedSelectionRange, holdPassagePosition } from "./document-quote.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import {
+  type Annotation,
   QUOTE_INTENTS,
   type Quote,
   type QuoteAnchor,
@@ -14,6 +28,44 @@ import {
 
 const EDGE_PX = 8;
 const TOUCH_SETTLE_MS = 300;
+
+type Preview = {
+  item: Annotation;
+  choose: (intent?: QuoteIntent) => void;
+};
+const PreviewContext = createContext<Preview | undefined>(undefined);
+const OfferContext = createContext<Dispatch<SetStateAction<Preview | undefined>> | undefined>(
+  undefined,
+);
+
+export function SelectionProvider({
+  enabled,
+  children,
+}: {
+  enabled: boolean;
+  children: ReactNode;
+}) {
+  const [preview, offer] = useState<Preview>();
+  return (
+    <OfferContext value={enabled ? offer : undefined}>
+      <PreviewContext value={enabled ? preview : undefined}>{children}</PreviewContext>
+    </OfferContext>
+  );
+}
+
+export const useSelectionPreview = () => useContext(PreviewContext);
+
+export function useSelectionOffer(item: Annotation | undefined, choose: Preview["choose"]) {
+  const offer = useContext(OfferContext);
+  useEscapeLayer(!!item, choose);
+  useLayoutEffect(() => {
+    if (!item || !offer) return;
+    const preview = { item, choose };
+    offer(preview);
+    return () => offer((current) => (current === preview ? undefined : current));
+  }, [offer, item, choose]);
+  return !!offer;
+}
 
 export function SelectionQuote({
   scope,
@@ -25,7 +77,17 @@ export function SelectionQuote({
   format?: (range: Range, text: string) => { text: string; source?: QuoteAnchor } | undefined;
 }) {
   const { t } = useI18n();
-  const [selected, setSelected] = useState<{ text: string; range: Range; x: number; y: number }>();
+  const [selected, setSelected] = useState<{
+    item: Annotation;
+    range: Range;
+    x: number;
+    y: number;
+  }>();
+  const describe = useEffectEvent((range: Range, text: string) => {
+    const picked = format ? format(range, text) : { text };
+    const excerpt = picked?.text.trim();
+    return excerpt ? { excerpt, source: picked?.source } : undefined;
+  });
   const hasSelection = useRef(false);
   const bar = useRef<HTMLDivElement>(null);
   const [docked] = useState(() => window.matchMedia("(pointer: coarse)").matches);
@@ -65,10 +127,12 @@ export function SelectionQuote({
         clearSelection();
         return;
       }
+      const item = describe(range, text);
+      if (!item) return clearSelection();
       hasSelection.current = true;
       setSelected({
-        text,
-        range: range.cloneRange(),
+        item,
+        range,
         x: rect.left + rect.width / 2,
         y: Math.max(bounds.top + 28, rect.top - 6),
       });
@@ -113,25 +177,27 @@ export function SelectionQuote({
       window.removeEventListener("resize", scheduleUpdate);
     };
   }, [scope, docked]);
+  const choose = useCallback(
+    (intent?: QuoteIntent) => {
+      if (!selected) return;
+      const { excerpt, source } = selected.item;
+      if (intent === "ask") holdPassagePosition(selected.range);
+      if (intent && excerpt) quote(excerpt, source, intent);
+      window.getSelection()?.removeAllRanges();
+      hasSelection.current = false;
+      setSelected(undefined);
+    },
+    [selected, quote],
+  );
+  const offered = useSelectionOffer(selected?.item, choose);
   useLayoutEffect(() => {
     const node = bar.current;
-    if (!node || !selected || docked) return;
+    if (!node || !selected || docked || offered) return;
     const reach = node.offsetWidth / 2 + EDGE_PX;
     node.style.left = `${Math.max(reach, Math.min(window.innerWidth - reach, selected.x))}px`;
-  }, [selected, docked]);
-  useEscapeLayer(!!selected, () => {
-    hasSelection.current = false;
-    setSelected(undefined);
-  });
-  if (!selected) return null;
-  const { text, range, x, y } = selected;
-  const choose = (intent: QuoteIntent) => {
-    const item = format ? format(range, text) : { text };
-    if (item) quote(item.text, item.source, { x, y }, intent);
-    window.getSelection()?.removeAllRanges();
-    hasSelection.current = false;
-    setSelected(undefined);
-  };
+  }, [selected, docked, offered]);
+  if (!selected || offered) return null;
+  const { y } = selected;
   return createPortal(
     <div
       ref={bar}
@@ -142,6 +208,7 @@ export function SelectionQuote({
       {QUOTE_INTENTS.map(([intent, label]) => (
         <button
           key={intent}
+          data-quote-selection={intent === "ask" || undefined}
           type="button"
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => choose(intent)}

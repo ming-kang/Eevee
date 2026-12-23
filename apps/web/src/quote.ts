@@ -30,12 +30,7 @@ export const QUOTE_INTENTS = [
   ["draft", "Add to draft"],
 ] as const;
 export type QuoteIntent = (typeof QUOTE_INTENTS)[number][0];
-export type Quote = (
-  text: string,
-  source?: QuoteAnchor,
-  point?: { x: number; y: number },
-  intent?: QuoteIntent,
-) => void;
+export type Quote = (text: string, source?: QuoteAnchor, intent?: QuoteIntent) => void;
 
 export function quoteAnchorLabel(anchor: QuoteAnchor) {
   if (anchor.kind === "ticket")

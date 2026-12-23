@@ -1,74 +1,106 @@
 @layer components {
-  .board-search-note { @apply py-4 text-center text-sm text-muted; }
-  .board-search-error { @apply flex min-w-0 items-center justify-between text-xs; color: var(--ev-danger); }
-  .board-search-note[data-pending] { animation: ev-modal-fade var(--ev-fast) 0.4s backwards; }
-  .board-list-content { @apply flex-1 overscroll-contain px-3 pb-4; }
-  .board-list-section { @apply grid grid-cols-1 gap-2; }
-  .board-list-section + .board-list-section { @apply mt-5; }
-  .board-list-heading, .board-group {
-    @apply sticky top-0 z-2 -mx-1 flex min-h-7 items-center gap-2 bg-canvas px-2 text-[0.8125rem] font-medium text-muted;
+  .board-list { @apply flex min-h-0 min-w-0 flex-1 flex-col bg-canvas; container: board / inline-size; }
+  .board-list-tools, .board-list-measure { @apply mx-auto; width: min(calc(100% - 2.5rem), 52rem); }
+  .board-list-tools { @apply flex shrink-0 items-center gap-2 pt-3 pb-2.5; }
+  .board-search {
+    @apply flex h-8.5 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-surface pr-1.5 pl-2.5 text-subtle transition-colors;
   }
-  .board-group { @apply can-hover-or-open:text-ink; }
-  .board-group > svg { @apply ml-auto size-3.5 text-subtle transition-transform; }
+  .board-search:focus-within { @apply border-accent; box-shadow: 0 0 0 3px var(--ev-accent-soft); }
+  .board-search > svg, .ticket-order-reset > svg { @apply size-3.5 shrink-0; }
+  .board-search > input { @apply min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-[0.8125rem] text-ink placeholder:text-subtle; }
+  .board-search > input:focus-visible { box-shadow: none; }
+  .board-search-clear { @apply grid size-6 shrink-0 place-items-center rounded-md can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  .board-search-clear > svg { @apply size-3.5; }
+  .ticket-order-reset { @apply size-8 shrink-0; }
+
+  .board-list-content { @apply min-h-0 flex-1 overscroll-contain pt-0.5 pb-8; }
+  .board-list-section, .board-list-items { @apply grid grid-cols-1 gap-2; }
+  .board-list-section + .board-list-section { @apply mt-6; }
+  .board-list-heading, .board-group {
+    @apply sticky top-0 z-[2] flex min-h-8 items-center gap-2 bg-canvas text-[0.8125rem] leading-5 font-medium text-muted;
+  }
+  .board-group { @apply w-full rounded-md text-left can-hover-or-open:text-ink; }
+  .board-group > svg { @apply size-3.5 text-subtle transition-transform; }
   .board-group[aria-expanded="false"] > svg { @apply -rotate-90; }
+  .board-count { @apply text-xs font-normal text-subtle tabular-nums; }
+  .board-group-count { @apply ml-auto inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-sm bg-fill px-1 text-[0.6875rem] tabular-nums; }
 
   .ticket-row {
-    @apply relative grid items-start gap-x-2 gap-y-0.5 rounded-xl border border-line bg-surface px-3 py-2.5 transition-colors;
-    grid-template-columns: 1rem minmax(0, 1fr) auto;
+    @apply relative grid items-start gap-x-2.5 gap-y-1.5 rounded-xl border border-line bg-surface px-3.5 py-3 transition-colors;
+    grid-template-columns: 1rem minmax(0, 1fr) auto 1.25rem 1.75rem;
   }
   .ticket-row:is(:hover, :focus-within) { @apply border-line-strong; }
-  .ticket-row:has(.ticket-open[aria-current="true"]) { @apply border-accent; }
+  .ticket-row[data-attention] { border-color: color-mix(in oklab, var(--ev-accent) 30%, var(--ev-border)); }
+  .ticket-row[data-attention]:is(:hover, :focus-within) { @apply border-accent/50; }
   .ticket-row[data-dragging="true"] { @apply opacity-50; }
   .ticket-row[data-drop="before"] { box-shadow: 0 -2px 0 var(--ev-accent); }
   .ticket-row[data-drop="after"] { box-shadow: 0 2px 0 var(--ev-accent); }
-  .ticket-open { @apply min-w-0 text-left; }
-  .ticket-open::after { @apply absolute inset-0 rounded-xl; content: ""; }
-  .ticket-open:focus-visible { @apply outline-none; }
-  .ticket-open:focus-visible::after { @apply outline-2 outline-offset-2 outline-accent; }
-  .ticket-row > .ticket-toggle { @apply flex h-5 items-center; }
+  .ticket-state-slot { @apply col-start-1 row-start-1 flex h-5 items-center; }
+  .ticket-state-slot .ticket-toggle { @apply inline-flex items-center; }
   .ticket-row .ticket-state { @apply size-4; }
+  .ticket-open { @apply col-start-2 row-start-1 block min-w-0 cursor-pointer text-left no-underline; }
+  .ticket-open::after { @apply absolute inset-0 rounded-xl; content: ""; }
+  .ticket-open:focus-visible { outline: none; }
+  .ticket-open:focus-visible::after { outline: 2px solid var(--ev-accent); outline-offset: 2px; }
   .ticket-title { @apply line-clamp-2 text-sm leading-5 font-medium text-ink wrap-anywhere; }
-  .ticket-age { @apply flex items-center gap-1 text-xs leading-5 text-subtle tabular-nums; }
-  .ticket-age > .board-list-item-actions { @apply ml-1; }
+  .ticket-age { @apply col-start-3 row-start-1 flex min-h-5 items-center justify-self-end gap-1.5 text-xs leading-5 whitespace-nowrap text-subtle tabular-nums; }
   .ticket-age > svg { @apply size-3 text-accent; }
-  .ticket-summary { @apply col-start-2 col-end-4 flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1; }
+  .ticket-summary { @apply col-start-2 -col-end-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5; }
   .ticket-preview { @apply line-clamp-2 min-w-0 grow basis-44 text-[0.8125rem] leading-5 text-muted wrap-anywhere; }
-  .ticket-preview .ticket-status { @apply mr-1; }
-  .ticket-side { @apply ml-auto flex min-h-5 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-subtle; }
-  .ticket-row [data-status="done"]:is(.ticket-status, .ticket-toggle) { color: var(--ev-positive); }
+  .ticket-side { @apply ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5 text-xs text-subtle; }
+  .ticket-row .ticket-status[data-status="done"] { color: var(--ev-positive); }
   .ticket-failed-tasks { color: var(--ev-danger); }
   .ticket-todo-count { @apply inline-flex shrink-0 items-center gap-1.5 tabular-nums; }
-  .ticket-todo-count progress { @apply h-1 w-9 appearance-none overflow-hidden rounded-full border-0 bg-fill; }
-  .ticket-todo-count progress::-webkit-progress-bar { background: var(--ev-fill); }
-  .ticket-todo-count progress::-webkit-progress-value { background: var(--ev-accent); }
-  .ticket-todo-count progress::-moz-progress-bar { background: var(--ev-accent); }
-  .board-list-item-actions { @apply relative z-1 flex items-center gap-1; }
+  .ticket-todo-count progress { @apply h-1 w-11 appearance-none overflow-hidden rounded-full border-0 bg-fill; }
+  .ticket-todo-count progress::-webkit-progress-bar { @apply bg-fill; }
+  .ticket-todo-count progress::-webkit-progress-value { @apply bg-accent; }
+  .ticket-todo-count progress::-moz-progress-bar { @apply bg-accent; }
+
+  .board-list-item-actions { @apply relative z-[1] inline-flex items-center gap-1; }
   .board-list-action {
-    @apply inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-accent transition-colors;
+    @apply inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs leading-5 font-medium whitespace-nowrap text-accent no-underline transition-colors;
     background: var(--ev-accent-soft);
   }
   .board-list-action > svg { @apply size-3.5; }
-  .board-list-action:hover, .board-list-action[data-primary] {
-    @apply bg-accent;
-    color: var(--ev-accent-fg);
-  }
-  .board-list-action[data-primary] { @variant hover { background: var(--ev-accent-hover); } }
-
-  .ticket-row .ticket-grip {
-    @apply absolute top-1.5 -left-3 z-1 h-7 w-4 cursor-grab text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink active:cursor-grabbing;
-  }
+  .board-list-action:hover, .board-list-action[data-primary] { @apply bg-accent; color: var(--ev-accent-fg); }
+  .board-list-action[data-primary]:hover { background: var(--ev-accent-hover); }
+  .ticket-row :is(.ticket-grip, .ticket-menu) { @apply relative z-[1] row-start-1 text-subtle opacity-0 transition-opacity; }
+  .ticket-row .ticket-grip { @apply col-start-4 size-5 cursor-grab active:cursor-grabbing; }
   .ticket-grip > svg { @apply size-3.5; }
-  .ticket-row:hover .ticket-grip, .ticket-grip:focus-visible { @apply opacity-100; }
-  .ticket-match { @apply font-medium text-ink; }
-  .ticket-row mark { @apply rounded-sm; background: color-mix(in oklab, var(--ev-warning) 28%, transparent); color: inherit; }
-  .ticket-row .ticket-menu {
-    @apply pointer-events-none absolute top-1.5 right-1.5 z-1 size-7 text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink;
+  .ticket-row .ticket-menu { @apply pointer-events-none col-start-5 -mt-1 size-7; }
+  .ticket-row:is(:hover, :focus-within) :is(.ticket-grip, .ticket-menu), .ticket-row .ticket-menu[aria-expanded="true"] {
+    @apply pointer-events-auto text-ink opacity-100;
   }
-  .ticket-row:hover .ticket-menu, .ticket-menu:is(:focus-visible, [aria-expanded="true"]) { @apply pointer-events-auto opacity-100; }
-  .ticket-row:has(.ticket-menu):hover .ticket-age, .ticket-row:has(.ticket-menu:is(:focus-visible, [aria-expanded="true"])) .ticket-age { @apply invisible; }
+  .ticket-row.board-question-row { grid-template-columns: 1rem minmax(0, 1fr) auto auto; }
+  .board-question-action { @apply col-start-4 row-start-1 -mt-0.5 place-self-center; }
+
+  .ticket-match { @apply font-medium text-ink; }
+  .ticket-row mark { @apply rounded-xs text-inherit; background: color-mix(in oklab, var(--ev-warning) 28%, transparent); }
+  .board-search-note { @apply py-4 text-center text-[0.8125rem] text-muted; }
+  .board-search-note[data-pending] { animation: ev-modal-fade var(--ev-fast) 0.4s backwards; }
+  .board-search-error { @apply flex min-w-0 items-center justify-between gap-3 text-xs; color: var(--ev-danger); }
+  .board-search-retry { @apply min-h-7 px-2.5 text-xs; }
+  .board-load-more { @apply grid justify-items-start gap-2 pt-1; }
+  .board-load-more > .error { @apply w-full; }
+  .board-empty { @apply m-auto flex min-h-0 w-full max-w-[22rem] flex-col items-center gap-3 px-5 py-8 text-center; }
+  .board-empty-icon { @apply mb-1 grid size-12 place-items-center rounded-2xl text-accent; background: var(--ev-accent-soft); }
+  .board-empty-icon > svg { @apply size-5.5; stroke-width: 1.5; }
+  .board-empty h2 { @apply text-[0.9375rem] font-medium text-ink; }
+  .board-empty-action { @apply mt-1.5 text-[0.8125rem]; }
+
+  @container board (max-width: 34rem) {
+    .board-list-tools, .board-list-measure { width: calc(100% - 1.5rem); }
+    .board-list-tools { @apply py-2; }
+    .ticket-row { @apply gap-x-2 px-3 py-2.5; }
+    .ticket-side { @apply ml-0; }
+  }
+
   @media (hover: none) {
-    .ticket-row .ticket-menu { @apply pointer-events-auto top-0.5 right-0.5 opacity-100; }
-    .ticket-row:has(.ticket-menu) .ticket-age { @apply visible! pr-7; }
-    .board-list-action { @apply px-2; }
+    .ticket-row { @apply gap-x-2; grid-template-columns: 1rem minmax(0, 1fr) auto 2.5rem; }
+    .ticket-row .ticket-grip { @apply hidden; }
+    .ticket-row .ticket-menu { @apply pointer-events-auto col-start-4 -mt-2.5 -mr-1 size-10 opacity-100; }
+    .board-list-action { @apply px-2.5; }
+    .board-search { @apply h-10; }
+    .board-search-clear { @apply size-8; }
   }
 }

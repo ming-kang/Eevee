@@ -184,7 +184,9 @@ test("a project comes back to the tab that was open", () => {
     ),
     { ...START, center: "ticket", selection: ticket },
   );
-  assert.deepEqual(rememberedPlace(saved({ shown: "router", ticket }), workspaces), START);
+  assert.deepEqual(rememberedPlace(saved({ shown: "board", ticket }), workspaces), START);
+  const legacy = parseOpenTabs(JSON.stringify({ shown: "router", ticket }));
+  assert.deepEqual(rememberedPlace(legacy, workspaces), START);
 });
 
 test("restoring tabs drops duplicate and invalid ones", () => {

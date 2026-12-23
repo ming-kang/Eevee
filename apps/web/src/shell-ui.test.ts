@@ -12,69 +12,136 @@ import {
 import { createEscapeStack } from "./escape-stack.ts";
 import { type Command, commandGroups, ticketCommands } from "./global-commands-core.ts";
 import {
+  CENTER_MIN,
+  CHAT_DEFAULT,
+  CHAT_MIN,
   clampWidth,
+  collapsesOnDrag,
   layoutKind,
+  NAV_DEFAULT,
+  NAV_MAX,
+  NAV_MIN,
+  nextPaneFocus,
+  parseChatWidth,
+  parseNavWidth,
   parseStoredCollapsed,
   parseStoredWidth,
   resolveEffectivePanelWidths,
-  splitFits,
+  resolveWidthCommit,
+  revealPaneInFocus,
 } from "./layout.ts";
 import { crashDetail } from "./panel-reset.ts";
 
 const base = {
   viewportWidth: 1440,
-  navWidth: 240,
-  inspectorWidth: 380,
+  kind: "wide" as const,
+  navWidth: NAV_DEFAULT,
+  chatWidth: CHAT_DEFAULT,
   navCollapsed: false,
-  inspectorCollapsed: false,
+  chatCollapsed: false,
 };
 
-test("effective widths keep preferences, trim inspector first, and honor collapsed panes", () => {
-  const { nav, inspector } = resolveEffectivePanelWidths(base);
-  assert.equal(nav, 240);
-  assert.equal(inspector, 380);
-  const prefs = { ...base, viewportWidth: 1201, navWidth: 400, inspectorWidth: 900 };
-  const trimmed = resolveEffectivePanelWidths(prefs);
-  assert.equal(trimmed.nav, 400);
-  assert.equal(trimmed.inspector, 361);
-  assert.equal(trimmed.inspectorMax, 361);
-  assert.equal(resolveEffectivePanelWidths({ ...prefs, viewportWidth: 1920 }).inspector, 800);
-  const collapsed = resolveEffectivePanelWidths({
-    ...prefs,
-    navCollapsed: true,
-    inspectorCollapsed: true,
+test("desktop tucks away navigation before chat; touch screens use bottom navigation", () => {
+  assert.equal(layoutKind(1040, false), "wide");
+  assert.equal(layoutKind(1039, false), "drawer");
+  assert.equal(layoutKind(800, false), "drawer");
+  assert.equal(layoutKind(799, false), "compact");
+  assert.equal(layoutKind(881, true), "drawer");
+  assert.equal(layoutKind(880, true), "mobile");
+  for (const kind of ["compact", "mobile"] as const) {
+    const { nav, chat } = resolveEffectivePanelWidths({ ...base, viewportWidth: 640, kind });
+    assert.deepEqual({ nav, chat }, { nav: 0, chat: 0 });
+  }
+});
+
+test("docked panes preserve a readable center even with oversized stored widths", () => {
+  for (const viewportWidth of [800, 900, 1039, 1040, 1200, 1440, 1920]) {
+    const kind = layoutKind(viewportWidth, false);
+    for (const navWidth of [NAV_MIN, NAV_DEFAULT, NAV_MAX]) {
+      for (const chatWidth of [CHAT_MIN, CHAT_DEFAULT, 1600]) {
+        const { nav, chat } = resolveEffectivePanelWidths({
+          ...base,
+          kind,
+          viewportWidth,
+          navWidth,
+          chatWidth,
+        });
+        if (kind === "drawer") assert.equal(nav, 0);
+        else assert.ok(nav >= NAV_MIN && nav <= NAV_MAX);
+        assert.ok(chat >= CHAT_MIN);
+        assert.ok(viewportWidth - nav - chat >= CENTER_MIN);
+      }
+    }
+  }
+  assert.deepEqual(resolveEffectivePanelWidths({ ...base, viewportWidth: 1040 }), {
+    nav: 240,
+    chat: 360,
+    navMax: 240,
+    chatMax: 360,
   });
-  assert.equal(collapsed.nav, 0);
-  assert.equal(collapsed.inspector, 0);
 });
 
-test("only a narrow touch screen gets the phone layout, however narrow a desktop window is", () => {
-  const kinds = (coarse: boolean) =>
-    [390, 880, 881, 1200, 1201].map((width) => layoutKind(width, coarse));
-  assert.deepEqual(kinds(true), ["mobile", "mobile", "drawer", "drawer", "wide"]);
-  assert.deepEqual(kinds(false), ["compact", "compact", "drawer", "drawer", "wide"]);
+test("each pane collapses independently and chat can use all spare space", () => {
+  const widths = (patch: Partial<typeof base>) => {
+    const { nav, chat } = resolveEffectivePanelWidths({ ...base, ...patch });
+    return [nav, chat];
+  };
+  assert.deepEqual(widths({}), [240, 460]);
+  assert.deepEqual(widths({ chatCollapsed: true }), [240, 0]);
+  assert.deepEqual(widths({ navCollapsed: true }), [0, 460]);
+  assert.deepEqual(widths({ chatCollapsed: true, navCollapsed: true }), [0, 0]);
+  assert.deepEqual(widths({ chatWidth: 1200 }), [240, 760]);
+  assert.deepEqual(widths({ chatWidth: 1200, viewportWidth: 1920 }), [240, 1200]);
+  assert.deepEqual(widths({ navCollapsed: true, chatWidth: 1600, viewportWidth: 1920 }), [0, 1480]);
 });
 
-test("the Router fits beside a document once each side has 360 px", () => {
-  assert.equal(splitFits({ viewportWidth: 720, nav: 0, inspector: 0 }), true);
-  assert.equal(splitFits({ viewportWidth: 719, nav: 0, inspector: 0 }), false);
-  assert.equal(splitFits({ viewportWidth: 1300, nav: 280, inspector: 380 }), false);
+test("only dragging past the threshold collapses a pane, keyboard resizing clamps", () => {
+  for (const [side, min] of [
+    ["left", NAV_MIN],
+    ["right", CHAT_MIN],
+  ] as const) {
+    assert.equal(collapsesOnDrag(side, min - 50), false);
+    assert.deepEqual(resolveWidthCommit(side, min - 51, true, 480), { collapse: true });
+    assert.deepEqual(resolveWidthCommit(side, min - 51, false, 480), {
+      collapse: false,
+      width: min,
+    });
+    assert.deepEqual(resolveWidthCommit(side, min - 50, true, 480), {
+      collapse: false,
+      width: min,
+    });
+    assert.deepEqual(resolveWidthCommit(side, 760, true, 480), { collapse: false, width: 480 });
+  }
 });
 
-test("panes over the page claim no docked width; widths clamp and malformed prefs use defaults", () => {
-  const narrow = resolveEffectivePanelWidths({ ...base, viewportWidth: 880 });
-  assert.equal(narrow.nav, 0);
-  assert.equal(narrow.inspector, 0);
+test("revealing either side in focus mode leaves the other one hidden", () => {
+  const focused = nextPaneFocus(null);
+  assert.deepEqual(focused, { nav: true, chat: true });
+  const afterOpenNav = revealPaneInFocus(focused, "left");
+  assert.deepEqual(afterOpenNav, { nav: false, chat: true });
+  assert.deepEqual(revealPaneInFocus(focused, "right"), { nav: true, chat: false });
+  assert.deepEqual(nextPaneFocus(afterOpenNav), focused);
+  assert.equal(nextPaneFocus(focused), null);
+  assert.equal(revealPaneInFocus(null, "left"), null);
+});
+
+test("stored widths clamp and malformed preferences use defaults", () => {
   assert.equal(clampWidth(152, 200, 360), 200);
   assert.equal(clampWidth(271.7, 200, 360), 272);
   assert.equal(clampWidth(812, 200, 360), 360);
-  for (const value of [null, "", "  ", "bad", "Infinity", "-42", "0"])
-    assert.equal(parseStoredWidth(value, 380, 300, 800), 380);
-  assert.equal(parseStoredWidth("280", 380, 300, 800), 300);
-  assert.equal(parseStoredWidth("900", 380, 300, 800), 800);
-  assert.equal(parseStoredWidth("406.5", 380, 300, 800), 407);
+  for (const value of [null, "", "  ", "bad", "NaN", "Infinity", "-Infinity", "-42", "0"]) {
+    assert.equal(parseStoredWidth(value, 460, 360, Number.POSITIVE_INFINITY), 460);
+    assert.equal(parseNavWidth(value), NAV_DEFAULT);
+    assert.equal(parseChatWidth(value), CHAT_DEFAULT);
+  }
+  assert.equal(parseNavWidth("150"), NAV_MIN);
+  assert.equal(parseNavWidth("9999"), NAV_MAX);
+  assert.equal(parseChatWidth("100"), CHAT_MIN);
+  assert.equal(parseChatWidth("1400"), 1400);
+  assert.equal(parseStoredWidth("406.5", 460, 360, 800), 407);
   assert.equal(parseStoredCollapsed("1"), true);
-  for (const value of [null, "", "0", "true"]) assert.equal(parseStoredCollapsed(value), false);
+  for (const value of [null, "", "0", "true", "yes", "2"])
+    assert.equal(parseStoredCollapsed(value), false);
 });
 
 const commands = [

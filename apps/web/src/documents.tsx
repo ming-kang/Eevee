@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Copy,
   Eye,
+  MessageSquarePlus,
   Pencil,
   RefreshCw,
   Search,
@@ -65,7 +66,7 @@ import {
   syncPreviewRevision,
 } from "./document-tabs.ts";
 import { decodeText, formatBytes, looksBinary, type TextEncoding } from "./document-text.ts";
-import { type AskAbout, DocumentThreads } from "./document-threads.tsx";
+import { DocumentThreads } from "./document-threads.tsx";
 import { type DocumentTool, DocumentToolbar, type NativeActions } from "./document-toolbar.tsx";
 import { ProblemError } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
@@ -91,6 +92,7 @@ import {
 import type { Annotation, Quote } from "./quote.ts";
 import { useScrollMemory } from "./scroll-memory.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
+import { shortcutHint } from "./shortcuts.ts";
 import { useStoredFlag, wrapLines } from "./stored-flag.ts";
 import { TablePreview } from "./table-preview.tsx";
 import { showError, showToast } from "./toast.ts";
@@ -251,7 +253,7 @@ const FilePreview = memo(function FilePreview({
   pulse,
   changes,
   openChange,
-  addDraft,
+  ask,
 }: {
   projectId: ProjectId;
   file: WorkspaceFile;
@@ -269,19 +271,10 @@ const FilePreview = memo(function FilePreview({
   pulse: number;
   changes: readonly WorkspaceChange[];
   openChange: OpenChange;
-  addDraft: (item: Annotation) => boolean;
+  ask: (item: Annotation) => void;
 }) {
   const { t } = useI18n();
-  const threads = useRef<AskAbout>(null);
   const [focusMissing, setFocusMissing] = useState(false);
-  const askOrQuote = useCallback<Quote>(
-    (text, source, point, intent) => {
-      const here = source?.kind === "file" && source.path === file.path;
-      if (intent === "ask" && here && threads.current) threads.current(source, text);
-      else quote?.(text, source, point, intent);
-    },
-    [quote, file.path],
-  );
   const scope = useRef<HTMLElement>(null);
   const url = workspaceUrl(projectId, file);
   const serveUrl = workspaceServeUrl(projectId, file);
@@ -643,6 +636,7 @@ const FilePreview = memo(function FilePreview({
     : kind === "markdown"
       ? (content?.match(/^#{1,6}\s/gm)?.length ?? 0)
       : 0;
+  const [threadTools, setThreadTools] = useState<HTMLDivElement | null>(null);
   const outlined = showFile && !draft && !problem && headings >= OUTLINE_HEADINGS;
   return (
     <section
@@ -744,6 +738,23 @@ const FilePreview = memo(function FilePreview({
           >
             {draft ? <Eye /> : <Pencil />}
           </button>
+        )}
+        {!draft && (
+          <>
+            <div ref={setThreadTools} className="contents" />
+            <button
+              type="button"
+              className="icon"
+              data-ask-document
+              aria-label={t("Ask Router about this file")}
+              title={shortcutHint(t("Ask Router about this file"), "composer")}
+              onClick={() =>
+                ask({ source: { kind: "file", workspace: directory, path: file.path } })
+              }
+            >
+              <MessageSquarePlus />
+            </button>
+          </>
         )}
         {draft && (
           <button
@@ -849,9 +860,9 @@ const FilePreview = memo(function FilePreview({
           }
           content={readsPdf || readsWord ? "" : content}
           focus={visitFocus}
-          draft={addDraft}
+          ask={ask}
+          tools={threadTools}
           reportMissing={setFocusMissing}
-          handle={threads}
         >
           {showDiff ? (
             <DiffView
@@ -860,7 +871,7 @@ const FilePreview = memo(function FilePreview({
               relPath={file.path}
               revision={revision}
               quoteRoot={directory}
-              quote={quote && askOrQuote}
+              quote={quote}
               focus={visitFocus}
               found={find.target}
               wrap={wrap}
@@ -966,7 +977,7 @@ const FilePreview = memo(function FilePreview({
                   name={file.name}
                   content={content}
                   quoteRoot={directory}
-                  quote={quote && askOrQuote}
+                  quote={quote}
                   focusRange={focusRange}
                   found={find.target}
                   wrap={wrap}
@@ -976,10 +987,10 @@ const FilePreview = memo(function FilePreview({
           )}
         </DocumentThreads>
       )}
-      {quote && (
+      {active && quote && (
         <SelectionQuote
           scope={scope}
-          quote={showFile && !draft ? askOrQuote : quote}
+          quote={quote}
           format={(range, text) => {
             const picked = selectedSource(range, readsPdf ? selectedLines(range) : text);
             const { text: source, start, end, context } = picked;
@@ -1017,7 +1028,7 @@ export const Documents = memo(function Documents({
   close,
   back,
   quote,
-  addDraft,
+  ask,
   fileFocus,
   children,
 }: {
@@ -1035,7 +1046,7 @@ export const Documents = memo(function Documents({
   close: (id: string, name: string) => void;
   back: () => void;
   quote?: Quote;
-  addDraft: (item: Annotation) => boolean;
+  ask: (item: Annotation) => void;
   fileFocus?: FileFocus;
   children?: ReactNode;
 }) {
@@ -1078,8 +1089,8 @@ export const Documents = memo(function Documents({
                 leave={leave}
                 close={close}
                 back={back}
-                quote={quote}
-                addDraft={addDraft}
+                quote={selected && !hidden && !inert ? quote : undefined}
+                ask={ask}
                 active={selected && !hidden}
                 pulse={pulse}
                 changes={changes}
@@ -1110,7 +1121,7 @@ function DocumentPane({
   close: (id: string, name: string) => void;
   back: () => void;
   quote?: Quote;
-  addDraft: (item: Annotation) => boolean;
+  ask: (item: Annotation) => void;
   active: boolean;
   pulse: number;
   changes: readonly WorkspaceChange[];

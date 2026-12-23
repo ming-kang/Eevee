@@ -18,38 +18,38 @@ import { projectA, projectB } from "./test-projects.ts";
 const project = projectSlug(projectA);
 const id = TicketId.from(17);
 const workerId = WorkerId.from(42);
-const inspector: Place = { ...START, surface: "inspector" };
+const ticket: Place = { ...START, center: "ticket" };
 
 test("every main place has a short address that leads back to it", () => {
   const files: Place = { ...START, center: "document" };
   const places: readonly (readonly [string, Place])[] = [
     ["", START],
-    ["/m-27", { ...START, message: { kind: "message", entryId: 27 } }],
-    ["/q-4", { ...START, message: { kind: "question", id: QuestionId.from(4) } }],
-    ["/board", inspector],
-    ["/w-42/report", { ...inspector, worker: { workerId, view: "report" } }],
-    ["/t-17", { ...inspector, selection: { id } }],
-    ["/t-17/timeline", { ...inspector, selection: { id, section: "timeline" } }],
-    ["/t-17/w-42", { ...inspector, selection: { id, panel: { kind: "run", workerId } } }],
+    ["/m-27", { ...START, surface: "chat", message: { kind: "message", entryId: 27 } }],
+    ["/q-4", { ...START, surface: "chat", message: { kind: "question", id: QuestionId.from(4) } }],
+    ["/chat", { ...START, surface: "chat" }],
+    ["/w-42/report", { ...START, worker: { workerId, view: "report" } }],
+    ["/t-17", { ...ticket, selection: { id } }],
+    ["/t-17/timeline", { ...ticket, selection: { id, section: "timeline" } }],
+    ["/t-17/w-42", { ...ticket, selection: { id, panel: { kind: "run", workerId } } }],
     [
       "/t-17/w-42/task-5",
       {
-        ...inspector,
+        ...ticket,
         selection: { id, panel: { kind: "task", workerId, taskId: BackgroundTaskId.from(5) } },
       },
     ],
     [
       "/t-17/w-42/m-318",
-      { ...inspector, selection: { id, panel: { kind: "record", workerId, entryId: 318 } } },
+      { ...ticket, selection: { id, panel: { kind: "record", workerId, entryId: 318 } } },
     ],
     [
       "/t-17/w-42/report",
-      { ...inspector, selection: { id, resultFocus: { workerId, view: "report" } } },
+      { ...ticket, selection: { id, resultFocus: { workerId, view: "report" } } },
     ],
-    ["/t-17/delivery/9", { ...inspector, selection: { id, delivery: { revision: 9 } } }],
+    ["/t-17/delivery/9", { ...ticket, selection: { id, delivery: { revision: 9 } } }],
     [
       "/t-17/delivery/9/item/2",
-      { ...inspector, selection: { id, delivery: { revision: 9, item: 2 } } },
+      { ...ticket, selection: { id, delivery: { revision: 9, item: 2 } } },
     ],
     ["/files", files],
     ["/files/docs/export.md", { ...files, file: { path: "docs/export.md" } }],
@@ -74,12 +74,10 @@ test("every main place has a short address that leads back to it", () => {
 });
 
 test("the address follows what the reader is looking at", () => {
-  const beside: Place = { ...inspector, selection: { id } };
-  assert.equal(formatAddress(project, { ...beside, surface: "center" }), `#/${project}`);
-  assert.equal(
-    formatAddress(project, { ...beside, surface: "center", center: "ticket" }),
-    `#/${project}/t-17`,
-  );
+  const beside: Place = { ...ticket, selection: { id } };
+  assert.deepEqual(parseAddress(`#/${project}/board`), { project, place: START });
+  assert.equal(formatAddress(project, beside), `#/${project}/t-17`);
+  assert.equal(formatAddress(project, { ...beside, surface: "chat" }), `#/${project}/chat`);
   const message = { kind: "message", conversationId: 9, key: "27:0" } as const;
   assert.equal(formatAddress(project, { ...START, message }), `#/${project}/m-27`);
   assert.equal(

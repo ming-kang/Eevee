@@ -1,9 +1,11 @@
 @layer components {
-  .router-bar { @apply px-4; }
-  .router-contact-info { @apply grid min-w-0 grid-cols-1 gap-0.5; }
+  .router-bar { @apply pr-2.5 pl-4; }
+  .router-contact-info { @apply flex min-w-0 items-center gap-3; }
+  .router-contact-info h2 > svg { @apply text-muted; }
+  .router-bar .header-actions { @apply gap-0.5; }
+  .router-presence { @apply flex min-w-0 items-center gap-1.5 text-xs leading-tight text-subtle; }
+  :root[data-layout="mobile"] .router-contact-info { @apply grid grid-cols-1 gap-0.5; }
   .router-contact-info h1 { @apply text-sm leading-tight font-medium; }
-  .router-bar .header-actions { @apply gap-1; }
-  .router-presence { @apply flex items-center gap-1.5 text-xs leading-tight text-subtle; }
   .router-presence .ev-dot { color: var(--ev-accent); }
   .transcript-frame { @apply relative flex min-h-0 min-w-0 flex-1 flex-col; container-type: inline-size; }
   .transcript { @apply flex-1 overscroll-contain; overflow-anchor: none; }
@@ -37,8 +39,7 @@
   @keyframes ev-row-in {
     from { opacity: 0; }
   }
-  .transcript-frame:has(.router-welcome):not(:has(.transcript-find)) { @apply mt-auto flex-none shrink; }
-  .router:has(.router-welcome):not(:has(.transcript-find)) .composer { @apply mb-auto; }
+  .transcript:has(.router-welcome) .transcript-inner { @apply min-h-full justify-center; }
   .router-welcome { @apply mx-auto grid w-full min-w-0 justify-items-center gap-4 text-center; }
   .router-welcome .project-avatar { @apply size-16 bg-transparent; box-shadow: none; }
   .router-starters { @apply mt-2 flex flex-wrap justify-center gap-2; }

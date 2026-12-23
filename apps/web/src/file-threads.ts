@@ -2,6 +2,7 @@ import {
   type ConversationViewPayload,
   extractContentText,
   type FileExchange,
+  formatEeveeRef,
   parseConversationView,
   repliedEntry,
 } from "@eevee/protocol";
@@ -10,27 +11,15 @@ import { resolveFileFocus } from "./document-quote.ts";
 import { type Annotation, splitAnnotations } from "./quote.ts";
 import { retriedEntries } from "./transcript.ts";
 
-export type PendingAsk = {
-  readonly requestId: string;
-  readonly text: string;
-  readonly after: number;
-  readonly failed?: true;
-};
-
-type ThreadReply = { readonly key: string; readonly text: string; readonly streaming?: true };
-
-type ExchangeState = "sending" | "failed" | "queued" | "answering" | "settled";
+type ExchangeState = "queued" | "answering" | "settled";
 
 type Exchange = {
   readonly text: string;
   readonly entryId?: number;
-  readonly requestId?: string;
-  readonly replies: readonly ThreadReply[];
   readonly state: ExchangeState;
 };
 
-export type ThreadTurn = Omit<Exchange, "text"> & {
-  readonly key: string;
+type ThreadTurn = Omit<Exchange, "text"> & {
   readonly question: string;
 };
 
@@ -40,89 +29,34 @@ export type FileThread = {
   readonly turns: readonly ThreadTurn[];
 };
 
-function liveExchanges(view: ConversationViewPayload): Exchange[] {
-  const { live } = parseConversationView(view);
-  const retried = retriedEntries([view]);
-  const exchanges: (Exchange & { replies: ThreadReply[] })[] = [];
-  let open: (typeof exchanges)[number] | undefined;
-  for (const { id, kind, model } of view.entries) {
-    const text = () => (model ?? []).map(({ content }) => extractContentText(content)).join("\n");
-    if (kind === "pi.user" && retried.has(id)) open = undefined;
-    else if (kind === "pi.user") {
-      open = { entryId: id, text: text(), replies: [], state: "settled" };
-      exchanges.push(open);
-    } else if (kind === "eevee.notice") open = undefined;
-    else if (kind === "pi.assistant" && open && !retried.has(id) && text().trim())
-      open.replies.push({ key: String(id), text: text() });
-  }
-  if (!open || !live.busy) return exchanges;
-  const partial = live.partialText.trim()
-    ? [{ key: "live", text: live.partialText, streaming: true } as const]
-    : [];
-  return exchanges.map((exchange) =>
-    exchange === open
-      ? { ...exchange, state: "answering", replies: [...exchange.replies, ...partial] }
-      : exchange,
-  );
-}
-
-function settledExchange({ entryId, text, replies }: FileExchange): Exchange {
-  return {
-    entryId,
-    text,
-    replies: replies.map((reply) => ({ key: String(reply.entryId), text: reply.text })),
-    state: "settled",
-  };
-}
-
-const queuedTexts = (view: ConversationViewPayload | undefined) =>
-  pendingUserInputs(parseConversationView(view).queuedInputs).map(({ text }) => text);
-
-export function hasArrived(ask: PendingAsk, view: ConversationViewPayload | undefined): boolean {
-  if (!view || ask.failed) return false;
-  return (
-    queuedTexts(view).includes(ask.text) ||
-    view.entries.some(
-      ({ id, kind, model }) =>
-        id > ask.after &&
-        kind === "pi.user" &&
-        model?.some(({ content }) => extractContentText(content) === ask.text),
-    )
-  );
-}
-
 export function mergeExchanges(
   recorded: readonly FileExchange[],
   view: ConversationViewPayload | undefined,
-  asks: readonly PendingAsk[],
 ): Exchange[] {
-  const live = view ? liveExchanges(view) : [];
-  const shown = new Set(live.map(({ entryId }) => entryId));
-  for (const id of retriedEntries(view ? [view] : [])) shown.add(id);
-  return [...recorded.filter(({ entryId }) => !shown.has(entryId)).map(settledExchange), ...live]
-    .sort((a, b) => (a.entryId ?? 0) - (b.entryId ?? 0))
-    .concat(
-      queuedTexts(view).map((text) => ({ text, replies: [], state: "queued" })),
-      asks
-        .filter((ask) => !hasArrived(ask, view))
-        .map(({ text, requestId, failed }) => ({
-          text,
-          requestId,
-          replies: [],
-          state: failed ? "failed" : "sending",
-        })),
-    );
+  const { live, queuedInputs } = parseConversationView(view);
+  const seen = retriedEntries(view ? [view] : []);
+  const entries = view?.entries ?? [];
+  const latest = live.busy
+    ? entries.findLast(({ kind }) => kind === "pi.user" || kind === "eevee.notice")
+    : undefined;
+  const exchanges: Exchange[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== "pi.user" || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    exchanges.push({
+      entryId: entry.id,
+      text: (entry.model ?? []).map(({ content }) => extractContentText(content)).join("\n"),
+      state: entry === latest ? "answering" : "settled",
+    });
+  }
+  for (const { entryId, text } of recorded)
+    if (!seen.has(entryId)) exchanges.push({ entryId, text, state: "settled" });
+  exchanges.sort((a, b) => (a.entryId ?? 0) - (b.entryId ?? 0));
+  for (const { text } of pendingUserInputs(queuedInputs)) exchanges.push({ text, state: "queued" });
+  return exchanges;
 }
 
 const passage = ({ source, excerpt }: Annotation) => JSON.stringify([source, excerpt]);
-
-export function threadKey(threads: readonly FileThread[], root: Annotation): string {
-  const base = JSON.stringify([root.source, root.excerpt, root.feedback]);
-  const count = threads.filter(({ root: { source, excerpt, feedback } }) => {
-    return JSON.stringify([source, excerpt, feedback]) === base;
-  }).length;
-  return `${base}#${count}`;
-}
 
 export function inFile(
   { source }: Annotation,
@@ -140,25 +74,29 @@ export function groupThreads(
   file: { readonly path: string; readonly workspace: string },
 ): FileThread[] {
   const threads: (FileThread & { turns: ThreadTurn[] })[] = [];
-  for (const { text, ...exchange } of exchanges) {
+  const byEntry = new Map<number, typeof threads>();
+  for (const [index, { text, ...exchange }] of exchanges.entries()) {
     const { annotations, body } = splitAnnotations(text);
-    for (const annotation of annotations) {
+    for (const [position, annotation] of annotations.entries()) {
       if (!inFile(annotation, file)) continue;
       const replied = repliedEntry(annotation.replyTo);
-      const earlier =
-        replied === undefined
-          ? []
-          : threads.filter(({ turns }) => turns.some(({ entryId }) => entryId === replied));
-      let thread = earlier.find(({ root }) => passage(root) === passage(annotation)) ?? earlier[0];
+      const earlier = replied === undefined ? undefined : byEntry.get(replied);
+      let thread =
+        earlier?.find(({ root }) => passage(root) === passage(annotation)) ?? earlier?.[0];
       if (!thread) {
-        thread = { key: threadKey(threads, annotation), root: annotation, turns: [] };
+        const key = `${exchange.entryId ?? `queued:${index}`}:${position}`;
+        thread = { key, root: annotation, turns: [] };
         threads.push(thread);
       }
       thread.turns.push({
         ...exchange,
-        key: `${thread.key}/${thread.turns.length}`,
         question: [annotation.feedback, body].filter(Boolean).join("\n\n"),
       });
+      if (exchange.entryId !== undefined) {
+        const origins = byEntry.get(exchange.entryId) ?? [];
+        origins.push(thread);
+        byEntry.set(exchange.entryId, origins);
+      }
     }
   }
   return threads;
@@ -166,6 +104,16 @@ export function groupThreads(
 
 export function replyTarget({ turns }: FileThread): number | undefined {
   return turns.findLast(({ entryId }) => entryId !== undefined)?.entryId;
+}
+
+export function followUpItem(thread: FileThread): Annotation {
+  const { source, excerpt } = thread.root;
+  const target = replyTarget(thread);
+  return {
+    ...(source && { source }),
+    ...(excerpt && { excerpt }),
+    ...(target !== undefined && { replyTo: formatEeveeRef({ kind: "message", entryId: target }) }),
+  };
 }
 
 export function passageLines(

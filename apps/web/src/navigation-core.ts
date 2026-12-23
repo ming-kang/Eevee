@@ -43,7 +43,13 @@ function readMark(state: unknown, hash: string): Mark | undefined {
   if (!Number.isSafeInteger(index) || !Number.isSafeInteger(depth)) return;
   const position = { index: Number(index), depth: Number(depth) };
   try {
-    if (place && formatAddress(project, place) === hash) return { ...position, project, place };
+    if (
+      place &&
+      ["board", "document", "ticket"].includes(place.center) &&
+      ["sidebar", "center", "chat"].includes(place.surface) &&
+      formatAddress(project, place) === hash
+    )
+      return { ...position, project, place };
   } catch {}
   return { ...position, ...parseAddress(hash) };
 }

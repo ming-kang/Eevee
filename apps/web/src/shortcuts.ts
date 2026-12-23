@@ -12,7 +12,7 @@ export const SHORTCUTS = {
   projectSettings: ["Mod+Shift+,"],
   shortcuts: ["?"],
   sidebar: ["Mod+B"],
-  inspector: ["Mod+Alt+B"],
+  chat: ["Mod+Alt+B"],
   focusMode: ["Mod+."],
   moveTicket: ["Alt+ArrowUp", "Alt+ArrowDown"],
   composer: ["Mod+I"],
@@ -48,7 +48,7 @@ export const SHORTCUT_SHEET: ReadonlyArray<{
     title: "Layout",
     rows: [
       ["sidebar", "Toggle sidebar"],
-      ["inspector", "Toggle inspector"],
+      ["chat", "Toggle chat"],
       ["focusMode", "Focus mode"],
       ["moveTicket", "Move ticket"],
       [{ keys: "← / →" }, "Resize divider"],

@@ -13,7 +13,14 @@ import {
   type TicketSummary as Ticket,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
-import { ChevronRight, FolderSearch, ListChecks, Map as MapIcon, Square } from "lucide-react";
+import {
+  ChevronRight,
+  FolderSearch,
+  ListChecks,
+  Map as MapIcon,
+  MessageSquareText,
+  Square,
+} from "lucide-react";
 import {
   type ComponentProps,
   memo,
@@ -207,6 +214,7 @@ export const Router = memo(function Router({
   openQuoteAnchor,
   hidden,
   header,
+  mobile,
   findRef,
   readiness,
   openModels,
@@ -228,7 +236,8 @@ export const Router = memo(function Router({
   markMessage: (entryId: number) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   hidden: boolean;
-  header?: ReactNode;
+  header: ReactNode;
+  mobile: boolean;
   findRef: RefObject<(() => void) | null>;
   readiness?: ReadinessNotice;
   openModels: ComposerContext["openModels"];
@@ -409,20 +418,25 @@ export const Router = memo(function Router({
   );
   return (
     <section className="pane router" hidden={hidden} aria-label={t("Router")}>
-      {header && (
-        <header className="bar router-bar">
-          <div className="router-contact-info">
+      <header className="bar router-bar">
+        <div className="router-contact-info">
+          {mobile ? (
             <h1 className="truncate">{project.title}</h1>
-            {presence && (
-              <span className="router-presence" role="status">
-                <span className="ev-dot" aria-hidden="true" />
-                {presence}
-              </span>
-            )}
-          </div>
-          <div className="header-actions">{header}</div>
-        </header>
-      )}
+          ) : (
+            <h2>
+              <MessageSquareText aria-hidden="true" />
+              {t("Router")}
+            </h2>
+          )}
+          {presence && (
+            <span className="router-presence" role="status">
+              <span className="ev-dot" aria-hidden="true" />
+              <span className="truncate">{presence}</span>
+            </span>
+          )}
+        </div>
+        <div className="header-actions">{header}</div>
+      </header>
       <ErrorLine message={actionError || error || connectionError} />
       <QuestionVisibility value={markVisible}>
         <PanelBoundary resetKeys={[projectId, view?.conversation.id]}>

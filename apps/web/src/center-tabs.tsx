@@ -1,13 +1,5 @@
-import { type ProjectSummary, parseConversationView } from "@eevee/protocol";
-import {
-  ChevronDown,
-  Columns2,
-  Folder,
-  History,
-  MessageSquareText,
-  SquareX,
-  X,
-} from "lucide-react";
+import type { ProjectSummary } from "@eevee/protocol";
+import { ChevronDown, Folder, History, KanbanSquare, SquareX, X } from "lucide-react";
 import { type MouseEvent, memo, type ReactNode, useCallback, useMemo } from "react";
 import { ActionMenu, type MenuAction, useContextMenu } from "./action-menu.tsx";
 import { type DocumentTab, documentTabId, documentTabLabels } from "./document-tabs.ts";
@@ -15,8 +7,7 @@ import { fileActions } from "./file-actions.tsx";
 import { FileIcon } from "./file-icon.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { CenterView } from "./place.ts";
-import { useRouterConversation } from "./router-conversation.tsx";
-import { useStableLivePhase } from "./transcript-awareness.tsx";
+import { shortcutHint } from "./shortcuts.ts";
 
 export type TicketTab = {
   readonly title: string;
@@ -24,54 +15,6 @@ export type TicketTab = {
   readonly open: () => void;
   readonly close: () => void;
 };
-
-function RouterTab({
-  selected,
-  unread,
-  pendingQuestions,
-  open,
-}: {
-  selected: boolean;
-  unread: boolean;
-  pendingQuestions: number;
-  open: () => void;
-}) {
-  const { t } = useI18n();
-  const { live } = parseConversationView(useRouterConversation().view);
-  const phase = useStableLivePhase(live);
-  const presence = live.busy && live.retryAt === undefined ? t(phase) : undefined;
-  const waiting = pendingQuestions
-    ? t("{count} pending questions", { count: pendingQuestions })
-    : undefined;
-  const notes = [waiting, unread ? t("New reply") : undefined, presence].filter(Boolean);
-  return (
-    <button
-      type="button"
-      className="center-tab router-tab"
-      aria-pressed={selected}
-      title={[t("Router"), ...notes].join("\n")}
-      onClick={open}
-    >
-      <MessageSquareText aria-hidden="true" />
-      <span>{t("Router")}</span>
-      {presence && (
-        <span className="router-presence">
-          <span className="ev-dot" aria-hidden="true" />
-        </span>
-      )}
-      {waiting ? (
-        <span className="project-pending center-tab-count" aria-hidden="true">
-          {pendingQuestions}
-        </span>
-      ) : (
-        unread && <span className="unread-dot" aria-hidden="true" />
-      )}
-      <span className="sr-only" role="status">
-        {notes.join(" · ")}
-      </span>
-    </button>
-  );
-}
 
 function ClosableTab({
   title,
@@ -141,15 +84,11 @@ function ClosableTab({
 export const CenterTabs = memo(function CenterTabs({
   project,
   shown,
-  split,
-  toggleSplit,
+  openBoard,
   documents,
   active,
   dirty,
   ticket,
-  pendingQuestions,
-  unreadReply,
-  openRouter,
   browse,
   openDocument,
   closeDocument,
@@ -162,15 +101,11 @@ export const CenterTabs = memo(function CenterTabs({
 }: {
   project: ProjectSummary;
   shown: CenterView;
-  split: boolean;
-  toggleSplit?: () => void;
+  openBoard?: () => void;
   documents: readonly DocumentTab[];
   active?: string;
   dirty: ReadonlySet<string>;
   ticket?: TicketTab;
-  pendingQuestions: number;
-  unreadReply: boolean;
-  openRouter?: () => void;
   browse?: () => void;
   openDocument: (tab: DocumentTab) => void;
   closeDocument: (id: string, name: string) => void;
@@ -204,13 +139,17 @@ export const CenterTabs = memo(function CenterTabs({
     <header className="center-tabs" inert={inert}>
       {start}
       <nav className="center-tab-list" aria-label={t("Open tabs")}>
-        {openRouter && (
-          <RouterTab
-            selected={shown === "router"}
-            unread={unreadReply}
-            pendingQuestions={pendingQuestions}
-            open={openRouter}
-          />
+        {openBoard && (
+          <button
+            type="button"
+            className="center-tab board-tab"
+            aria-pressed={shown === "board"}
+            title={shortcutHint(t("Board"), "board")}
+            onClick={openBoard}
+          >
+            <KanbanSquare aria-hidden="true" />
+            {t("Board")}
+          </button>
         )}
         {browse && (
           <button
@@ -299,18 +238,6 @@ export const CenterTabs = memo(function CenterTabs({
       </nav>
       <div className="header-actions">
         {actions}
-        {toggleSplit && (
-          <button
-            type="button"
-            className="icon"
-            aria-pressed={split}
-            aria-label={t("Show Router alongside")}
-            title={t("Show Router alongside")}
-            onClick={toggleSplit}
-          >
-            <Columns2 />
-          </button>
-        )}
         {end}
       </div>
     </header>

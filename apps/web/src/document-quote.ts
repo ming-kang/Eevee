@@ -71,6 +71,30 @@ export function composedSelectionRange(
   }
 }
 
+export function holdPassagePosition(range: Range | undefined) {
+  if (!range) return;
+  const scroller = elementOf(range.startContainer)?.closest(".scroll");
+  if (!scroller) return;
+  const grid = scroller.closest(".workbench");
+  const passage = range.cloneRange();
+  const top = passage.getBoundingClientRect().top;
+  const align = () => {
+    if (!scroller.clientWidth || passage.collapsed) return;
+    scroller.scrollTop += passage.getBoundingClientRect().top - top;
+    if (
+      grid
+        ?.getAnimations()
+        .some(
+          (animation) =>
+            animation instanceof CSSTransition &&
+            animation.transitionProperty === "grid-template-columns",
+        )
+    )
+      requestAnimationFrame(align);
+  };
+  requestAnimationFrame(align);
+}
+
 export function selectedSource(range: Range, text: string): SelectedSource {
   const editor = sharedAncestor(range, ".document-editor");
   if (editor) {

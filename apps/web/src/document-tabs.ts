@@ -146,7 +146,7 @@ export function parseOpenTabs(raw: string | null): OpenTabs {
     return {
       documents: [...tabs.values()],
       ...(TicketId.is(id) && { ticket: { id } }),
-      ...((shown === "document" || shown === "ticket") && { shown }),
+      ...((shown === "board" || shown === "document" || shown === "ticket") && { shown }),
       ...(typeof file === "string" && { file }),
     };
   } catch {

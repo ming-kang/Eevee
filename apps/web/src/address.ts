@@ -14,7 +14,7 @@ import {
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { RouterFocus } from "./eevee-links.ts";
-import { dockedTicket, type FileSpot, type Place, START, type WorkerSpot } from "./place.ts";
+import { type FileSpot, type Place, START, ticketPlace, type WorkerSpot } from "./place.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 import { questionIdFromKey } from "./transcript-position.ts";
 
@@ -35,13 +35,13 @@ export const projectSlug = (id: ProjectId) => id.slice(0, 10);
 type Whereabouts = "conversation" | "ticket" | "board" | "files";
 
 export function whereabouts(place: Place): Whereabouts {
-  if (place.surface === "inspector") return dockedTicket(place) ? "ticket" : "board";
+  if (place.surface === "chat" || place.message) return "conversation";
   if (place.center === "document") return "files";
-  return place.center === "ticket" && place.selection ? "ticket" : "conversation";
+  return place.center === "ticket" && place.selection ? "ticket" : "board";
 }
 
 function messageStep(message: RouterFocus | undefined) {
-  if (!message) return [];
+  if (!message) return ["chat"];
   if ("id" in message) return [QuestionId.parse(message.id)];
   const entryId = "key" in message ? entryIdFromKey(message.key) : message.entryId;
   if (entryId !== undefined) return [`m-${entryId}`];
@@ -96,17 +96,13 @@ export function formatAddress(project: string | undefined, place: Place): string
       case "files":
         return [fileSteps(place.file ?? place.folder)];
       case "board":
-        return place.worker ? workerSteps(place.worker) : ["board"];
+        return place.worker ? workerSteps(place.worker) : [];
     }
   };
   return `#/${[project, ...steps()].join("/")}`;
 }
 
-const board = (place: Partial<Place> = {}): Place => ({
-  ...START,
-  surface: "inspector",
-  ...place,
-});
+const chat: Place = { ...START, surface: "chat" };
 
 const inFile = (file?: FileSpot): Place => ({
   ...START,
@@ -115,7 +111,7 @@ const inFile = (file?: FileSpot): Place => ({
 });
 
 const inTicket = (id: TicketId, selection: Omit<BoardSelection, "id"> = {}) =>
-  board({ selection: { id, ...selection } });
+  ticketPlace({ id, ...selection });
 
 const isView = (value: string | undefined) => value === "report" || value === "result";
 
@@ -175,13 +171,14 @@ function parsePlace(steps: readonly string[], query: string): Place | undefined 
   if (WorkerId.is(first)) {
     const [view, extra] = rest;
     if (extra !== undefined || (view !== undefined && !isView(view))) return;
-    return board({ worker: { workerId: first, ...(view && { view }) } });
+    return { ...START, worker: { workerId: first, ...(view && { view }) } };
   }
   if (rest.length) return;
-  if (first === "board") return board();
-  if (QuestionId.is(first)) return { ...START, message: { kind: "question", id: first } };
+  if (first === "board") return START;
+  if (first === "chat") return chat;
+  if (QuestionId.is(first)) return { ...chat, message: { kind: "question", id: first } };
   const entryId = messageEntry(first);
-  return entryId === undefined ? undefined : { ...START, message: { kind: "message", entryId } };
+  return entryId === undefined ? undefined : { ...chat, message: { kind: "message", entryId } };
 }
 
 export const isAddress = (hash: string) => hash.startsWith("#/");
@@ -215,12 +212,12 @@ export function addressOf(
   const project = projectSlug(("projectId" in ref && ref.projectId) || origin);
   switch (ref.kind) {
     case "message":
-      return formatAddress(project, { ...START, message: ref });
+      return formatAddress(project, { ...chat, message: ref });
     case "worker":
-      return formatAddress(
-        project,
-        board({ worker: { workerId: ref.workerId, ...(ref.view && { view: ref.view }) } }),
-      );
+      return formatAddress(project, {
+        ...START,
+        worker: { workerId: ref.workerId, ...(ref.view && { view: ref.view }) },
+      });
     case "ticket":
       return formatAddress(
         project,
@@ -241,7 +238,7 @@ export function addressOf(
 }
 
 export const ticketAddress = (id: ProjectId, selection: BoardSelection) =>
-  formatAddress(projectSlug(id), board({ selection }));
+  formatAddress(projectSlug(id), ticketPlace(selection));
 
 export const projectAddress = (id: ProjectId) => formatAddress(projectSlug(id), START);
 

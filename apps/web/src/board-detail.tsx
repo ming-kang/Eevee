@@ -15,9 +15,7 @@ import {
   ChevronUp,
   CircleStop,
   ListChecks,
-  Maximize2,
   MessageSquareText,
-  Minimize2,
   Trash2,
 } from "lucide-react";
 import {
@@ -88,18 +86,16 @@ type BoardDetailProps = {
   projectId: ProjectId;
   ticket: TicketSummary;
   selection: BoardSelection;
-  navigate: (next: BoardSelection, expand?: boolean, push?: boolean) => void;
+  navigate: (next: BoardSelection, push?: boolean) => void;
   questions: readonly RouterQuestion[];
   openQuestion: (id: QuestionId) => void;
   openSource: DeliveryActions["openSource"];
   quote: Quote;
   continueWork: (item: Annotation) => void;
   openSettings: (section?: SettingsSection, provider?: string) => void;
-  expanded: boolean;
   inactive: boolean;
   close: () => void;
   forget: () => void;
-  togglePlacement: () => void;
   neighbors: { readonly previous?: TicketSummary; readonly next?: TicketSummary };
 };
 
@@ -486,11 +482,9 @@ export function BoardDetail(props: BoardDetailProps) {
     quote,
     openSource,
     openSettings,
-    expanded,
     inactive,
     close,
     forget,
-    togglePlacement,
     neighbors,
   } = props;
   const { t } = useI18n();
@@ -523,12 +517,15 @@ export function BoardDetail(props: BoardDetailProps) {
     openSource,
   };
   function open(next: TicketPanel) {
-    navigate({ ...selection, panel: next, messageFocus: undefined }, undefined, !panel);
+    navigate({ ...selection, panel: next, messageFocus: undefined }, !panel);
+  }
+  function closePanel() {
+    navigate({ ...root, section }, false);
   }
   function selectTab(next: TicketTab) {
     if (next === tab) return;
     scope.current?.scrollTo({ top: 0 });
-    navigate({ ...root, section: next === "overview" ? undefined : next, panel }, undefined, false);
+    navigate({ ...root, section: next === "overview" ? undefined : next, panel }, false);
   }
   const failed = summary.failedTasks;
   const [failures, setFailures] = useState(failed);
@@ -543,22 +540,21 @@ export function BoardDetail(props: BoardDetailProps) {
   useLayoutEffect(() => {
     if (inactive || panel || selection.todoId || selection.tasks) return;
     const active = document.activeElement;
-    if (active?.role === "tab" && scope.current?.contains(active)) return;
+    if (active instanceof HTMLElement && active.closest("dialog[open]")) return;
+    const inSheet = active instanceof HTMLElement && Boolean(scope.current?.contains(active));
+    if (!inSheet && active !== document.body && active !== null) return;
     if (scope.current) scope.current.scrollTop = 0;
+    if (
+      inSheet &&
+      (active.role === "tab" ||
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLSelectElement ||
+        active.isContentEditable)
+    )
+      return;
     back.current?.focus({ preventScroll: true });
   }, [selection, panel, inactive]);
-  const placementLabel = t(expanded ? "Dock to right" : "Expand to center");
-  const placement = (
-    <button
-      type="button"
-      className="icon ticket-placement"
-      aria-label={placementLabel}
-      title={placementLabel}
-      onClick={togglePlacement}
-    >
-      {expanded ? <Minimize2 /> : <Maximize2 />}
-    </button>
-  );
   const title = ticket?.title ?? summary.title;
   const todos = ticketTodoProgress(summary);
   const nextTodo = summary.todos.find(({ done }) => !done) ?? summary.todos[0];
@@ -625,7 +621,6 @@ export function BoardDetail(props: BoardDetailProps) {
   return (
     <section
       className="pane board-detail"
-      data-expanded={expanded}
       data-panel={ticket && panel?.kind}
       aria-label={t("Board detail")}
       aria-hidden={inactive || undefined}
@@ -669,7 +664,7 @@ export function BoardDetail(props: BoardDetailProps) {
                 aria-label={t(label)}
                 title={target ? `${t(label)}\n${target.title}` : t(label)}
                 disabled={!target}
-                onClick={() => target && navigate({ id: target.id, section }, undefined, false)}
+                onClick={() => target && navigate({ id: target.id, section }, false)}
               >
                 <Icon />
               </button>
@@ -694,7 +689,6 @@ export function BoardDetail(props: BoardDetailProps) {
           {ticket && tabbed && (
             <TicketControls ticket={ticket} projectId={projectId} deleted={forget} />
           )}
-          {placement}
         </header>
         <ErrorLine message={error} />
         {error && (
@@ -703,102 +697,107 @@ export function BoardDetail(props: BoardDetailProps) {
           </button>
         )}
         <div ref={sheet} className="ticket-sheet-scroll scroll">
-          <div className="board-detail-title">
-            {tabbed && (
-              <TicketStateIcon
-                status={summary.status}
-                waitingForUser={waitingForUser}
-                phase={idlePhase(summary)}
-              />
-            )}
-            <div className="board-detail-heading">
-              <h2>{heading}</h2>
+          <div className="ticket-sheet-measure">
+            <div className="board-detail-title">
               {tabbed && (
-                <div className="board-detail-meta">
-                  <TicketStatus
-                    status={summary.status}
-                    waitingForUser={waitingForUser}
-                    phase={idlePhase(summary)}
-                  />
-                  <RelativeTime at={summary.updatedAt} />
-                  {took !== undefined && (
-                    <span>{t("Took {duration}", { duration: duration(took) })}</span>
-                  )}
-                  {todos.total > 0 && summary.status !== "done" && (
-                    <button
-                      type="button"
-                      className="ticket-link"
-                      aria-label={`${t("To-dos")} ${todos.completed}/${todos.total}`}
-                      onClick={() => navigate({ ...root, todoId: nextTodo?.id })}
-                    >
-                      <ListChecks />
-                      {todos.completed}/{todos.total}
-                    </button>
-                  )}
-                  <TicketUsageBadge usage={usage} detailed />
-                </div>
+                <TicketStateIcon
+                  status={summary.status}
+                  waitingForUser={waitingForUser}
+                  phase={idlePhase(summary)}
+                />
               )}
+              <div className="board-detail-heading">
+                <h2>{heading}</h2>
+                {tabbed && (
+                  <div className="board-detail-meta">
+                    <TicketStatus
+                      status={summary.status}
+                      waitingForUser={waitingForUser}
+                      phase={idlePhase(summary)}
+                    />
+                    <RelativeTime at={summary.updatedAt} />
+                    {took !== undefined && (
+                      <span>{t("Took {duration}", { duration: duration(took) })}</span>
+                    )}
+                    {todos.total > 0 && summary.status !== "done" && (
+                      <button
+                        type="button"
+                        className="ticket-link"
+                        aria-label={`${t("To-dos")} ${todos.completed}/${todos.total}`}
+                        onClick={() => navigate({ ...root, todoId: nextTodo?.id })}
+                      >
+                        <ListChecks />
+                        {todos.completed}/{todos.total}
+                      </button>
+                    )}
+                    <TicketUsageBadge usage={usage} detailed />
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-          {tabbed && waitingForUser && (
-            <div className="ticket-questions">
-              {pending.map((item) => (
-                <button key={item.id} type="button" onClick={() => openQuestion(item.id)}>
-                  <span>{item.items[0]?.question}</span>
-                  <span className="ticket-question-answer">
-                    {t("Answer")}
-                    <ChevronRight />
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-          {tabbed && failures > 0 && tab !== "timeline" && (
-            <button
-              type="button"
-              className="ticket-failures"
-              onClick={() => {
-                setFailures(0);
-                selectTab("timeline");
-              }}
-            >
-              {t("{count} background tasks failed", { count: failures })}
-              <ChevronRight />
-            </button>
-          )}
-          {tabbed && <TicketTabs id={id} current={tab} select={selectTab} />}
-          <div
-            className="board-context"
-            {...(tabbed && {
-              role: "tabpanel",
-              id: `${id}-panel`,
-              "aria-labelledby": `${id}-${tab}`,
-            })}
-          >
-            {ticket ? (
-              <ReportActions
-                value={{
-                  open,
-                  quote,
-                  report: (workerId, view) =>
-                    navigate({ ...root, resultFocus: { workerId, view } }),
-                  change: (path, workerId) =>
-                    findChange(path, ticket.workers.find(({ id }) => id === workerId)?.cwd)?.entry,
-                  file: (path, at, workerId) => {
-                    const workspace = ticket.workers.find((worker) => worker.id === workerId)?.cwd;
-                    openSource(
-                      { kind: "file", path, diff: true, ...(workspace && { workspace }) },
-                      undefined,
-                      at,
-                    );
-                  },
+            {tabbed && waitingForUser && (
+              <div className="ticket-questions">
+                {pending.map((item) => (
+                  <button key={item.id} type="button" onClick={() => openQuestion(item.id)}>
+                    <span>{item.items[0]?.question}</span>
+                    <span className="ticket-question-answer">
+                      {t("Answer")}
+                      <ChevronRight />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {tabbed && failures > 0 && tab !== "timeline" && (
+              <button
+                type="button"
+                className="ticket-failures"
+                onClick={() => {
+                  setFailures(0);
+                  selectTab("timeline");
                 }}
               >
-                {content(ticket)}
-              </ReportActions>
-            ) : (
-              !error && <p className="ticket-result-loading loading">{t("Loading…")}</p>
+                {t("{count} background tasks failed", { count: failures })}
+                <ChevronRight />
+              </button>
             )}
+            {tabbed && <TicketTabs id={id} current={tab} select={selectTab} />}
+            <div
+              className="board-context"
+              {...(tabbed && {
+                role: "tabpanel",
+                id: `${id}-panel`,
+                "aria-labelledby": `${id}-${tab}`,
+              })}
+            >
+              {ticket ? (
+                <ReportActions
+                  value={{
+                    open,
+                    quote,
+                    report: (workerId, view) =>
+                      navigate({ ...root, resultFocus: { workerId, view } }),
+                    change: (path, workerId) =>
+                      findChange(path, ticket.workers.find(({ id }) => id === workerId)?.cwd)
+                        ?.entry,
+                    file: (path, at, workerId) => {
+                      const workspace = ticket.workers.find(
+                        (worker) => worker.id === workerId,
+                      )?.cwd;
+                      openSource(
+                        { kind: "file", path, diff: true, ...(workspace && { workspace }) },
+                        undefined,
+                        at,
+                      );
+                    },
+                  }}
+                >
+                  {content(ticket)}
+                </ReportActions>
+              ) : (
+                !error && <p className="ticket-result-loading loading">{t("Loading…")}</p>
+              )}
+            </div>
           </div>
         </div>
         {ticket && !inactive && (
@@ -845,12 +844,11 @@ export function BoardDetail(props: BoardDetailProps) {
           projectId={projectId}
           ticket={ticket}
           panel={panel}
-          placement={placement}
           messageFocus={selection.messageFocus}
           setPanel={open}
           openTicket={() => navigate(root)}
           openSettings={openSettings}
-          close={close}
+          closePanel={closePanel}
           inactive={inactive}
           quote={quote}
         />
