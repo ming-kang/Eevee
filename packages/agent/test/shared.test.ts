@@ -230,11 +230,14 @@ test("writeFileAtomic and withFileLock write, serialize, break stale locks, and 
     const abortFile = join(dir, "abort-queue.txt");
     const events: string[] = [];
     const { promise: gate, resolve: releaseFirst } = Promise.withResolvers<void>();
+    const { promise: held, resolve: markHeld } = Promise.withResolvers<void>();
     const holder = withFileLock(abortFile, async () => {
       events.push("first:start");
+      markHeld();
       await gate;
       events.push("first:end");
     });
+    await held;
     const abortedWaiter = withFileLock(
       abortFile,
       async () => {
