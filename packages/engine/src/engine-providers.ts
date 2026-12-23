@@ -210,17 +210,14 @@ export async function setProviderApiKey(
 export async function refreshModels(
   deps: ProviderDeps,
   input: RefreshModelsRequest = {},
-  reloadRuntime: () => Promise<void> = async () => {
-    await deps.runtime?.().reload();
-  },
+  signal?: AbortSignal,
 ): Promise<RefreshModelsResponse> {
-  await reloadRuntime();
-  const models = deps.models();
-  const result = await models.refresh({
+  const result = await deps.models().refresh({
     ...(input.providers === undefined ? {} : { providers: input.providers }),
     ...(input.force === undefined ? {} : { force: input.force }),
+    ...(signal === undefined ? {} : { signal }),
   });
-  if (models === deps.models()) deps.onModelsRefreshed?.();
+  if (!result.aborted) deps.onModelsRefreshed?.();
   const errors: RefreshModelsResponse["errors"] = {};
   for (const [provider, error] of result.errors) {
     errors[provider] = new EngineError(

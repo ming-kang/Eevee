@@ -4,7 +4,6 @@ import {
   deleteModelOverride,
   deleteProviderConfig,
   encodeThinkingLevelConfig,
-  getBuiltinProviderInfo,
   importCustomModels,
   isBuiltinProviderId,
   type ModelEntryConfig,
@@ -58,6 +57,7 @@ import {
   listProviders,
   matchBuiltinModel,
 } from "./engine-providers-read.ts";
+import type { ModelAutoRefresh } from "./model-auto-refresh.ts";
 import type { LoginSessionManager } from "./provider-login.ts";
 import type { KeyedSerialQueue } from "./serial-queue.ts";
 
@@ -230,11 +230,12 @@ type ProvidersHandleDeps = {
   readonly providerDeps: ProviderDeps;
   readonly loginSessions: LoginSessionManager;
   readonly mutationQueue: KeyedSerialQueue;
+  readonly modelAutoRefresh?: ModelAutoRefresh;
   readonly assertOpen: () => void;
 };
 
 export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandle {
-  const { providerDeps, loginSessions, mutationQueue, assertOpen } = deps;
+  const { providerDeps, loginSessions, mutationQueue, modelAutoRefresh, assertOpen } = deps;
   const edit = <T>(
     mutation: ModelsMutation<T>,
     changeCredential?: (models: Models) => Promise<void>,
@@ -340,7 +341,8 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
         if (input.id !== undefined && input.id !== modelId) {
           throw new EngineError("invalid_request", "Model id cannot be changed");
         }
-        const config = requireModelRuntime(providerDeps).config().providers[providerId];
+        const runtime = requireModelRuntime(providerDeps);
+        const config = runtime.config().providers[providerId];
         const custom = config?.models?.find((entry) => entry.id === modelId);
         if (custom !== undefined) {
           const patch = buildCustomModelPatch(
@@ -350,9 +352,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
           );
           await edit(patchCustomModel(providerId, modelId, patch));
         } else {
-          const reference = getBuiltinProviderInfo(providerId)?.models.find(
-            (candidate) => candidate.id === modelId,
-          );
+          const reference = runtime.builtinModel({ provider: providerId, modelId });
           const existingHeaders =
             config?.modelOverrides?.[modelId]?.headers ?? currentModel.headers;
           await edit(
@@ -422,9 +422,11 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       testProviderModel(providerDeps, providerId, modelId, input, signal),
     ),
     list: guardAsync(assertOpen, () => listProviders(providerDeps)),
-    setApiKey: guardAsync(assertOpen, (providerId, input) =>
-      changeAuth(providerId, saveKey(providerId, input)),
-    ),
+    setApiKey: guardAsync(assertOpen, async (providerId, input) => {
+      const saved = await changeAuth(providerId, saveKey(providerId, input));
+      await modelAutoRefresh?.signedIn(providerId);
+      return saved;
+    }),
     logout: guardAsync(assertOpen, (providerId) =>
       changeAuth(providerId, (models) => models.logout(providerId)),
     ),
@@ -432,7 +434,9 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       inGlobalMutation(() =>
         mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {
           assertOpen();
-          return loginSessions.start(providerDeps.models(), providerId, input.type);
+          return loginSessions.start(providerDeps.models(), providerId, input.type, () =>
+            modelAutoRefresh?.signedIn(providerId),
+          );
         }),
       ),
     ),
@@ -446,13 +450,12 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       loginSessions.cancel(providerId, sessionId),
     ),
     listModels: guardAsync(assertOpen, (opts) => listModels(providerDeps, opts)),
-    refreshModels: guardAsync(assertOpen, (input = {}) =>
-      refreshModels(providerDeps, input, () =>
-        inGlobalMutation(async () => {
-          await providerDeps.runtime?.().reload();
-        }),
-      ),
-    ),
+    refreshModels: guardAsync(assertOpen, async (input) => {
+      await inGlobalMutation(async () => {
+        await providerDeps.runtime?.().reload();
+      });
+      return refreshModels(providerDeps, input);
+    }),
     reloadModels: guardAsync(assertOpen, () =>
       inGlobalMutation(async () => {
         const currentRuntime = requireModelRuntime(providerDeps);

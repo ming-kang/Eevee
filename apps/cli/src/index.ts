@@ -29,7 +29,8 @@ export function createProgram(
       `
 Environment:
   EEVEE_HOME  Data directory (default: ~/.eevee)
-  EEVEE_PORT  Default port (default: ${DEFAULT_PORT})`,
+  EEVEE_PORT  Default port (default: ${DEFAULT_PORT})
+  PI_OFFLINE  Set to 1 to stop checking for new models automatically`,
     );
 
   program

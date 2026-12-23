@@ -65,6 +65,7 @@ export function createTestEnvironment(base: NodeJS.ProcessEnv, home: string): No
   for (const name of CREDENTIAL_VARIABLES) delete env[name];
   for (const name of PROXY_VARIABLES) delete env[name];
 
+  env.PI_OFFLINE = "1";
   env.HOME = home;
   env.USERPROFILE = home;
   env.XDG_CONFIG_HOME = join(home, ".config");

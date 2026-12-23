@@ -37,9 +37,11 @@ import {
   wrapApiKeyAuth,
   wrapOAuthAuth,
 } from "./provider-auth.ts";
+import type { RemoteCatalogs } from "./remote-catalogs.ts";
 
 export type ComposeOptions = {
   readonly env?: ComposeEnvironment;
+  readonly remoteCatalogs?: RemoteCatalogs;
 };
 
 export type PreparedModelsConfig = {
@@ -276,7 +278,7 @@ function composeSingleProvider(
   providerId: string,
   providerConfig: ProviderConfig,
   builtin: Provider | undefined,
-  env: ComposeEnvironment | undefined,
+  { env, remoteCatalogs }: ComposeOptions,
 ): Provider {
   const customRadius = builtin
     ? providerId === "radius" && providerConfig.baseUrl !== undefined
@@ -284,17 +286,20 @@ function composeSingleProvider(
   const base = customRadius ? createRadiusProvider(providerId, providerConfig) : builtin;
   if (!base) return createCustomProvider(providerId, providerConfig, env);
 
-  const wrapped = wrapProvider(base, providerConfig, env);
-  const transformed = wrapped.getAllModels?.() ?? wrapped.getModels();
-  validateAuthHeaderApis(providerId, providerConfig, transformed);
-  return wrapped;
+  const shipped = base.getAllModels?.() ?? base.getModels();
+  validateAuthHeaderApis(
+    providerId,
+    providerConfig,
+    transformModels(shipped, providerConfig, base.id),
+  );
+  return wrapProvider(remoteCatalogs?.extend(base) ?? base, providerConfig, env);
 }
 
 export function prepareModelsConfig(
   config: ModelsConfig,
-  options?: ComposeOptions & { readonly lenient?: boolean },
+  options: ComposeOptions & { readonly lenient?: boolean } = {},
 ): PreparedModelsConfig {
-  const lenient = options?.lenient ?? false;
+  const { lenient = false, remoteCatalogs } = options;
   const builtins = new Map(builtinProviders().map((provider) => [provider.id, provider]));
   const configured = new Map<string, Provider>();
   const validEntries: [string, ProviderConfig][] = [];
@@ -303,7 +308,7 @@ export function prepareModelsConfig(
   for (const [providerId, providerConfig] of Object.entries(config.providers)) {
     const builtin = builtins.get(providerId);
     try {
-      const composed = composeSingleProvider(providerId, providerConfig, builtin, options?.env);
+      const composed = composeSingleProvider(providerId, providerConfig, builtin, options);
       configured.set(providerId, composed);
       if (lenient) validEntries.push([providerId, providerConfig]);
       if (builtin !== undefined) builtins.delete(providerId);
@@ -313,8 +318,11 @@ export function prepareModelsConfig(
     }
   }
 
+  const unconfigured = [...builtins.values()].map(
+    (provider) => remoteCatalogs?.extend(provider) ?? provider,
+  );
   return {
-    providers: [...builtins.values(), ...configured.values()],
+    providers: [...unconfigured, ...configured.values()],
     config: lenient ? { providers: Object.fromEntries(validEntries) } : config,
     diagnostics,
   };

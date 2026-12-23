@@ -117,7 +117,12 @@ export class LoginSessionManager {
     return this.#registry.hasActive((session) => session.providerId === providerId);
   }
 
-  async start(models: Models, providerId: string, type: AuthType): Promise<StartLoginResponse> {
+  async start(
+    models: Models,
+    providerId: string,
+    type: AuthType,
+    signedIn?: () => Promise<void> | undefined,
+  ): Promise<StartLoginResponse> {
     const provider = models.getProvider(providerId);
     if (provider === undefined) {
       throw unknownProvider(providerId);
@@ -144,6 +149,7 @@ export class LoginSessionManager {
       } finally {
         restorePage();
       }
+      await signedIn?.();
     });
   }
 

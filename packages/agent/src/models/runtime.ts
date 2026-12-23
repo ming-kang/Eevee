@@ -18,6 +18,7 @@ import { isEnoent, isRecord } from "../shared/guards.ts";
 import { expandHome } from "../shared/paths.ts";
 import { REQUEST_AUTH_HEADER_NAMES } from "./auth-headers.ts";
 import { AuthStorage } from "./auth-storage.ts";
+import { getBuiltinProviderInfo } from "./catalog.ts";
 import {
   type LenientModelsConfigParseResult,
   type ModelsConfig,
@@ -29,6 +30,7 @@ import { type ModelsMutation, mutateModelsJson, writeModelsJsonFile } from "./mo
 import { FileModelsStore } from "./models-store.ts";
 import { withConfigHeaders } from "./provider-auth.ts";
 import { type PreparedModelsConfig, prepareModelsConfig } from "./provider-composer.ts";
+import { RemoteCatalogs } from "./remote-catalogs.ts";
 
 const AUTH_FILE = "auth.json";
 const MODELS_FILE = "models.json";
@@ -41,6 +43,7 @@ type ModelRuntimeOptions = {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly identity?: ClientIdentity;
   readonly strict?: boolean;
+  readonly fetch?: typeof globalThis.fetch;
   readonly onPublished?: (models: Models) => void;
 };
 
@@ -116,6 +119,7 @@ export class ModelRuntime {
   readonly #identity?: ClientIdentity;
   readonly #authContext: AuthContext;
   readonly #strict: boolean;
+  readonly #remoteCatalogs: RemoteCatalogs;
   #config: ModelsConfig;
   #models: MutableModels;
   #diagnostics: readonly ModelsConfigDiagnostic[];
@@ -131,6 +135,7 @@ export class ModelRuntime {
     this.#identity = options.identity;
     this.#authContext = runtimeAuthContext(options.env);
     this.#strict = options.strict ?? false;
+    this.#remoteCatalogs = new RemoteCatalogs(options.fetch);
     const composed = this.#prepare(loaded, this.#strict);
     this.#config = composed.config;
     this.#models = this.buildModels(composed.providers);
@@ -181,6 +186,7 @@ export class ModelRuntime {
     return this.#serialize(async () => {
       const { value } = await mutateModelsJson(join(this.dir, MODELS_FILE), edit, {
         env: this.#env,
+        remoteCatalogs: this.#remoteCatalogs,
         apply: (prepared) => this.#install(prepared, changeCredential),
       });
       return value;
@@ -194,6 +200,7 @@ export class ModelRuntime {
     return this.#serialize(async () => {
       await writeModelsJsonFile(join(this.dir, MODELS_FILE), build, {
         env: this.#env,
+        remoteCatalogs: this.#remoteCatalogs,
         stage: transaction?.stage,
         apply: (prepared) => this.#install(prepared, transaction?.commit),
       });
@@ -277,6 +284,13 @@ export class ModelRuntime {
     return this.#models.getModel(ref.provider, ref.modelId);
   }
 
+  builtinModel(ref: ModelRef): Model<Api> | undefined {
+    return (
+      this.#remoteCatalogs.getModel(ref.provider, ref.modelId) ??
+      getBuiltinProviderInfo(ref.provider)?.models.find((model) => model.id === ref.modelId)
+    );
+  }
+
   private buildModels(providers: readonly Provider[]): MutableModels {
     const models = createModels({
       credentials: this.credentials,
@@ -293,6 +307,7 @@ export class ModelRuntime {
   #prepare(loaded: LenientModelsConfigParseResult, strict: boolean): PreparedModelsConfig {
     const prepared = prepareModelsConfig(loaded.config, {
       env: this.#env,
+      remoteCatalogs: this.#remoteCatalogs,
       lenient: !strict,
     });
     return {

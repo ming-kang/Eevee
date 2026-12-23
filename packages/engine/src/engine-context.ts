@@ -27,6 +27,7 @@ import { createProvidersHandle, type ProvidersHandle } from "./engine-providers-
 import { createSkillsHandle, type SkillsDeps, type SkillsHandle } from "./engine-skills.ts";
 import { notify } from "./event-hub.ts";
 import { EngineMcpRuntime } from "./mcp-runtime.ts";
+import { type ModelAutoRefresh, startModelAutoRefresh } from "./model-auto-refresh.ts";
 import { bindProcessNetworkProxy, type ProcessNetworkProxy } from "./network-proxy.ts";
 import { type OpenProjectStorage, ProjectPool } from "./project-pool.ts";
 import { LoginSessionManager } from "./provider-login.ts";
@@ -44,6 +45,7 @@ export type EngineOptions = EngineDefaults & {
   readonly projectIdleMs?: number;
   readonly createMcpTransport?: McpTransportFactory;
   readonly fetch?: typeof globalThis.fetch;
+  readonly autoRefreshModels?: boolean;
   readonly onReport?: (projectId: ProjectId, report: Report) => void;
   readonly onPumpError?: (projectId: ProjectId, error: unknown) => void;
 };
@@ -60,6 +62,7 @@ export type EngineContext = {
   readonly pool: ProjectPool;
   readonly workspaceIndex: WorkspaceFileIndex;
   readonly loginSessions: LoginSessionManager;
+  readonly modelAutoRefresh: ModelAutoRefresh | undefined;
   readonly networkProxy: ProcessNetworkProxy;
   readonly mutationQueue: KeyedSerialQueue;
   readonly knobs: EngineKnobs;
@@ -73,6 +76,7 @@ export type EngineContext = {
 };
 
 export async function disposeEngineContext(ctx: EngineContext): Promise<void> {
+  ctx.modelAutoRefresh?.stop();
   ctx.workspaceIndex.clear();
   await ctx.loginSessions.close().catch(() => undefined);
   await ctx.mutationQueue.drainAll().catch(() => undefined);
@@ -106,6 +110,7 @@ export async function openEngineContext(
     const modelRuntime = await ModelRuntime.open({
       dir: layout.root,
       env: options.env,
+      fetch: options.fetch,
       ...(options.models === undefined && { onPublished: publishCatalog }),
     });
     mcpRuntime = new EngineMcpRuntime({
@@ -203,10 +208,15 @@ export async function openEngineContext(
       requireProject,
     };
 
+    const modelAutoRefresh = options.autoRefreshModels
+      ? startModelAutoRefresh(providerDeps)
+      : undefined;
+
     const providers = createProvidersHandle({
       providerDeps,
       loginSessions,
       mutationQueue,
+      modelAutoRefresh,
       assertOpen,
     });
 
@@ -246,6 +256,7 @@ export async function openEngineContext(
       pool,
       workspaceIndex,
       loginSessions,
+      modelAutoRefresh,
       networkProxy: proxy,
       mutationQueue,
       knobs,

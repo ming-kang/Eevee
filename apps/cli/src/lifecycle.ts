@@ -204,6 +204,7 @@ export async function runForegroundEngine(
     const handle = await startForegroundEngine({
       env,
       port,
+      autoRefreshModels: !env.PI_OFFLINE,
       onShutdown: () => stop.resolve(),
     });
     process.on("SIGINT", shutdown);

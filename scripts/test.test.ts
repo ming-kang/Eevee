@@ -10,6 +10,7 @@ const home = "/isolated/home";
 
 test("createTestEnvironment redirects home and temp variables to the isolated home", () => {
   const env = createTestEnvironment({}, home);
+  assert.equal(env.PI_OFFLINE, "1");
   assert.equal(env.HOME, home);
   assert.equal(env.USERPROFILE, home);
   assert.equal(env.TMPDIR, join(home, "tmp"));

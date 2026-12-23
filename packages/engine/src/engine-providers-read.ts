@@ -151,15 +151,12 @@ function toModelDetail(
   model: Model<Api>,
   available: boolean,
   config: ProviderConfig | undefined,
-  builtin: boolean,
+  reference: Model<Api> | undefined,
 ): ModelDetail {
   const custom = config?.models?.find((entry) => entry.id === model.id);
   const override = config?.modelOverrides?.[model.id];
-  const reference = getBuiltinProviderInfo(model.provider)?.models.find(
-    (candidate) => candidate.id === model.id,
-  );
   const isCustom = custom !== undefined;
-  const baseline = !isCustom && builtin ? reference?.thinkingLevelMap : undefined;
+  const baseline = isCustom ? undefined : reference?.thinkingLevelMap;
   const ownMap = isCustom ? custom.thinkingLevelMap : override?.thinkingLevelMap;
   const headers = redactHeaders(model.headers ?? custom?.headers ?? override?.headers);
   const redactedOverride =
@@ -187,7 +184,7 @@ function toModelDetail(
     cost: model.cost,
     available,
     isCustom,
-    isBuiltin: builtin && reference !== undefined && !isCustom,
+    isBuiltin: reference !== undefined && !isCustom,
     hasOverride: override !== undefined,
     supportedThinkingLevels: getSupportedThinkingLevels(model),
     thinkingLevels: decodeThinkingLevelConfig(model.thinkingLevelMap, baseline, ownMap),
@@ -207,13 +204,19 @@ export async function getProviderDetail(
 ): Promise<ProviderDetailResponse> {
   const provider = providerOrThrow(deps.models(), providerId);
   const summary = await summarizeProvider(deps, provider);
-  const config = deps.runtime?.().config().providers[providerId];
+  const runtime = deps.runtime?.();
+  const config = runtime?.config().providers[providerId];
   const available = new Set(
     (await deps.models().getAvailable(providerId)).map((model) => model.id),
   );
   const rawModels = providerModels(provider);
   const models = rawModels.map((model) =>
-    toModelDetail(model, available.has(model.id), config, isBuiltinProviderId(providerId)),
+    toModelDetail(
+      model,
+      available.has(model.id),
+      config,
+      runtime?.builtinModel({ provider: providerId, modelId: model.id }),
+    ),
   );
   const apiKeyRef =
     config?.apiKey !== undefined && /^[$!]/.test(config.apiKey) ? config.apiKey : undefined;

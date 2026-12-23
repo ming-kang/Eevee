@@ -805,6 +805,7 @@ test("getProviderDetail only inspects the requested provider without scanning un
   const spiedRuntime = {
     config: () => ({ providers: {} }),
     getAuthSummary: async () => ({ configured: false }),
+    builtinModel: () => undefined,
   } as unknown as ModelRuntime;
   const deps: ProviderDeps = {
     models: () => spiedModels,
