@@ -39,6 +39,23 @@ export const ticketPlace = (selection: BoardSelection): Place => ({
   selection,
 });
 
+export const BOARD: Partial<Place> = { ...START, selection: undefined };
+
+export const documentPlace = (file?: FileSpot): Place => ({
+  center: "document",
+  surface: "center",
+  file,
+  selection: undefined,
+});
+
+export const withoutFile = (layout: LayoutKind): Partial<Place> => ({
+  file: undefined,
+  ...(layout !== "mobile" && { center: "board" }),
+});
+
+export type EnterPlace = (patch: Partial<Place>) => void;
+export type LeavePlace = (patch: Partial<Place>, inside?: (place: Place) => boolean) => void;
+
 export type MobileView = "conversation" | "board" | "document" | "projects";
 
 export function mobileView({ surface, center }: Place): MobileView {
@@ -47,16 +64,24 @@ export function mobileView({ surface, center }: Place): MobileView {
   return center === "document" ? "document" : "board";
 }
 
+export function centerView(
+  { center, selection }: Pick<Place, "center" | "selection">,
+  hasDocument: boolean,
+): CenterView {
+  if (center === "ticket" && selection) return "ticket";
+  return center === "document" && hasDocument ? "document" : "board";
+}
+
 export function screenOf(place: Place, layout: LayoutKind): string {
-  const { center, selection, file, surface } = place;
-  const shown =
-    center === "ticket" && selection
-      ? ["ticket", selection]
-      : center === "document" && (file || layout === "mobile")
-        ? ["document", file?.workspace, file?.path]
-        : "board";
+  const { selection, file, surface } = place;
   if (layout === "mobile" && surface !== "center") return surface;
+  const view = centerView(place, Boolean(file) || layout === "mobile");
+  const subject = {
+    ticket: [selection],
+    document: [file?.workspace, file?.path],
+    board: [],
+  }[view];
   const overlay =
     (surface === "sidebar" && layout !== "wide") || (surface === "chat" && layout === "compact");
-  return JSON.stringify([shown, overlay ? surface : null]);
+  return JSON.stringify([view, subject, overlay ? surface : null]);
 }

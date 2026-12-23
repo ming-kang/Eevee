@@ -33,7 +33,7 @@ import {
 } from "./attention.ts";
 import { useAttentionIcon } from "./attention-icon.ts";
 import type { BoardSelection } from "./board.ts";
-import { openTabsKey, parseOpenTabs, rememberedPlace } from "./document-tabs.ts";
+import { openTabsKey, parseSavedTabs, rememberedPlace } from "./document-tabs.ts";
 import { useStrayDropGuard } from "./file-drop.ts";
 import { CommandPalette, ShortcutsDialog } from "./global-commands.tsx";
 import { type Command, settingsCommands } from "./global-commands-core.ts";
@@ -63,7 +63,7 @@ const Settings = lazyPart(() => import("./settings.tsx").then((m) => ({ default:
 const projectKey = "eevee:selected-project";
 
 const rememberedProject = ({ id, workspaces }: ProjectSummary) =>
-  rememberedPlace(parseOpenTabs(readStorage(openTabsKey(id))), workspaces);
+  rememberedPlace(parseSavedTabs(readStorage(openTabsKey(id))), workspaces);
 
 type AppDialog =
   | { kind: "new" }

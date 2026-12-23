@@ -5,7 +5,7 @@ import { projectSlug } from "./address.ts";
 import { createOverlayStack } from "./escape-stack.ts";
 import type { LayoutKind } from "./layout.ts";
 import { createNavigation } from "./navigation-core.ts";
-import { chatPlace, mobileView, type Place, START, screenOf } from "./place.ts";
+import { centerView, chatPlace, mobileView, type Place, START, screenOf } from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const a = projectSlug(projectA);
@@ -383,4 +383,11 @@ test("the mobile bar highlights the view on screen", () => {
   assert.equal(mobileView({ ...START, surface: "chat" }), "conversation");
   assert.equal(mobileView(inspect(1)), "board");
   assert.equal(mobileView({ ...inspect(1), surface: "chat" }), "conversation");
+});
+
+test("the center shows the board when its ticket or document is missing", () => {
+  assert.equal(centerView(inspect(1), false), "ticket");
+  assert.equal(centerView({ center: "ticket" }, true), "board");
+  assert.equal(centerView({ center: "document" }, true), "document");
+  assert.equal(centerView({ center: "document" }, false), "board");
 });

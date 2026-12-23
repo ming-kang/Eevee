@@ -8,14 +8,21 @@ import {
   type DocumentTab,
   documentTabId,
   documentTabLabels,
+  followPlace,
+  forgetTicketTab,
+  lastClosedTab,
   type OpenTabs,
   openDocumentTab,
-  parseOpenTabs,
+  parseSavedTabs,
   pruneDocumentTabs,
   rememberClosed,
   rememberedPlace,
-  serializeOpenTabs,
+  restoreTabs,
+  type SavedTabs,
+  serializeTabs,
   spotId,
+  stepToChange,
+  type TabPlace,
 } from "./document-tabs.ts";
 import { ancestorDirPaths, buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
 import { START } from "./place.ts";
@@ -33,6 +40,8 @@ function treeData(
     changedOnly,
   });
 }
+const empty = restoreTabs({ documents: [] }, { center: "board" });
+const paths = ({ documents }: OpenTabs) => documents.map(({ file }) => file.path);
 const git = (entries: [string, GitFileStatusCode][]): WorkspaceGitInfo => ({
   isGitRepo: true,
   statusByPath: new Map(entries),
@@ -73,8 +82,11 @@ test("tabs with the same file name show just enough of the folder to tell them a
 
 test("closing other tabs keeps the ones named, and the newest closed tabs can come back", () => {
   const [a, b, c] = [openTab("a.md"), openTab("b.md"), openTab("c.md")];
-  const kept = closeOtherTabs({ documents: [a, b, c] }, new Set([documentTabId(b)]));
+  const kept = closeOtherTabs({ ...empty, documents: [a, b, c] }, new Set([documentTabId(b)]));
   assert.deepEqual(kept.documents, [b]);
+  assert.equal(lastClosedTab(kept, [a.workspaceId]), a);
+  assert.equal(lastClosedTab(openDocumentTab(kept, a), [a.workspaceId]), c);
+  assert.equal(lastClosedTab(kept, []), undefined);
   assert.deepEqual(rememberClosed([a, b], [c]), [c, a, b]);
   assert.deepEqual(rememberClosed([a, b], [b]), [b, a]);
   const many = Array.from({ length: 12 }, (_, index) => openTab(`${index}.md`));
@@ -135,7 +147,6 @@ test("multi-workspace tree disambiguates duplicate names and supports changedOnl
   assert.deepEqual(treeData(snaps, gitMap, true).paths, ["app/src/index.ts", "app (2)/src/new.ts"]);
 });
 
-const empty: OpenTabs = { documents: [] };
 const file = {
   workspaceId: "workspace-a",
   file: {
@@ -162,37 +173,96 @@ test("closing a tab offers its neighbor, and tabs of removed workspaces go away"
   const docs = [file, otherFile].reduce(openDocumentTab, empty);
   const first = openDocumentTab(empty, file);
   const [opened] = first.documents;
-  assert.deepEqual(closeDocumentTab(docs, documentTabId(otherFile)), { tabs: first, next: opened });
-  assert.deepEqual(closeDocumentTab(first, documentTabId(file)), { tabs: empty, next: undefined });
+  const closed = closeDocumentTab(docs, documentTabId(otherFile));
+  assert.deepEqual(closed.tabs.documents, [opened]);
+  assert.equal(closed.next, docs.documents[0]);
+  assert.equal(closeDocumentTab(docs, documentTabId(file)).next, docs.documents[1]);
+  assert.equal(closeDocumentTab(first, documentTabId(file)).next, undefined);
   assert.deepEqual(pruneDocumentTabs(docs, new Set(["workspace-a"])), first);
 });
 
 test("a project comes back to the tab that was open", () => {
   const workspaces = [file.workspaceId, otherFile.workspaceId];
   const ticket = { id: TicketId.from(3) };
-  const saved = (tabs: Partial<OpenTabs>) =>
-    parseOpenTabs(serializeOpenTabs({ documents: [file, otherFile], ...tabs }));
-  const reading = saved({ shown: "document", file: documentTabId(otherFile) });
+  const saved = (place: TabPlace, tabs: Partial<SavedTabs> = {}) =>
+    parseSavedTabs(
+      serializeTabs(restoreTabs({ documents: [file, otherFile], ...tabs }, place), place),
+    );
+  const reading = saved({ center: "document", documentId: documentTabId(otherFile) });
   const place = rememberedPlace(reading, workspaces);
   assert.equal(place.center, "document");
   assert.equal(spotId(workspaces, place.file), documentTabId(otherFile));
   assert.deepEqual(rememberedPlace(reading, [file.workspaceId]), START);
   assert.deepEqual(
     rememberedPlace(
-      saved({ shown: "ticket", ticket: { ...ticket, section: "workers" } }),
+      saved({ center: "ticket", selection: { ...ticket, section: "workers" } }),
       workspaces,
     ),
     { ...START, center: "ticket", selection: ticket },
   );
-  assert.deepEqual(rememberedPlace(saved({ shown: "board", ticket }), workspaces), START);
-  const legacy = parseOpenTabs(JSON.stringify({ shown: "router", ticket }));
+  assert.deepEqual(rememberedPlace(saved({ center: "board" }, { ticket }), workspaces), START);
+  const legacy = parseSavedTabs(JSON.stringify({ shown: "router", ticket }));
   assert.deepEqual(rememberedPlace(legacy, workspaces), START);
 });
 
+test("saved tabs keep their stored form, and the last document outlives the file list", () => {
+  const stored = {
+    documents: [file, otherFile],
+    ticket: { id: TicketId.from(3) },
+    shown: "document",
+    file: documentTabId(otherFile),
+  };
+  const raw = JSON.stringify(stored);
+  const fileList: TabPlace = { center: "document" };
+  assert.equal(serializeTabs(restoreTabs(parseSavedTabs(raw), fileList), fileList), raw);
+});
+
+test("the last ticket keeps its tab until it is closed, even while history is still leaving it", () => {
+  const selection = { id: TicketId.from(1) };
+  const onTicket: TabPlace = { center: "ticket", selection };
+  const reviewing = followPlace(empty, onTicket);
+  const onBoard = followPlace(reviewing, { center: "board" });
+  assert.equal(onBoard.ticket, selection);
+  assert.equal(forgetTicketTab(onBoard, TicketId.from(2)).ticket, selection);
+
+  const closing = followPlace(forgetTicketTab(reviewing), { ...onTicket });
+  assert.equal(closing.ticket, undefined);
+  const arrived = followPlace(closing, { center: "board" });
+  assert.equal(arrived.ticket, undefined);
+  assert.equal(followPlace(arrived, onTicket).ticket, selection);
+});
+
+test("the view beneath a ticket is the last other view, however it was reached", () => {
+  const ticket = (serial: number): TabPlace => ({
+    center: "ticket",
+    selection: { id: TicketId.from(serial) },
+  });
+  const visit = (...places: TabPlace[]) => places.reduce(followPlace, empty).beneathTicket;
+  const reading: TabPlace = { center: "document", documentId: documentTabId(file) };
+  assert.equal(visit(ticket(1)), "board");
+  assert.equal(visit(reading, ticket(1), ticket(2)), "document");
+  assert.equal(visit(reading, ticket(1), { center: "board" }, ticket(1)), "board");
+});
+
+test("stepping through changes replaces only the clean tab the last step opened", () => {
+  const [a, b, c] = [openTab("a.md"), openTab("b.md"), openTab("c.md")];
+  const [idA, idB, idC] = [documentTabId(a), documentTabId(b), documentTabId(c)];
+  const clean = new Set<string>();
+  const start = openDocumentTab(empty, a);
+  const atB = stepToChange(start, b, clean, idA);
+  assert.deepEqual(paths(atB), ["a.md", "b.md"]);
+  const atC = stepToChange(atB, c, clean, idB);
+  assert.deepEqual(paths(atC), ["a.md", "c.md"]);
+  assert.deepEqual(paths(stepToChange(atB, c, new Set([idB]), idB)), ["a.md", "b.md", "c.md"]);
+  const backAtA = stepToChange(atC, a, clean, idC);
+  assert.deepEqual(paths(backAtA), ["a.md"]);
+  assert.deepEqual(paths(stepToChange(backAtA, b, clean, idA)), ["a.md", "b.md"]);
+});
+
 test("restoring tabs drops duplicate and invalid ones", () => {
-  for (const raw of [null, "{", "[]"]) assert.deepEqual(parseOpenTabs(raw), empty);
+  for (const raw of [null, "{", "[]"]) assert.deepEqual(parseSavedTabs(raw), { documents: [] });
   const documents = [file, file, null, { workspaceId: 1 }];
-  assert.deepEqual(parseOpenTabs(JSON.stringify({ documents, ticket: { id: "nope" } })), {
+  assert.deepEqual(parseSavedTabs(JSON.stringify({ documents, ticket: { id: "nope" } })), {
     documents: [file],
   });
 });
