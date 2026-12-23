@@ -147,7 +147,6 @@
     @apply flex h-(--ev-header-h) shrink-0 items-center justify-between gap-2 border-b border-line px-4;
   }
   .bar h1, .bar h2 { @apply flex items-center gap-2 text-sm font-medium; }
-  .header-lead { @apply flex min-w-0 items-center gap-2; }
   .header-actions { @apply flex shrink-0 items-center gap-1.5; }
   .panel-tools {
     @apply flex h-(--ev-subheader-h) shrink-0 items-center gap-2 border-b border-line bg-canvas px-3;

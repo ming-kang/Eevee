@@ -61,7 +61,7 @@ export type EeveeClientOptions = {
   readonly fetch?: typeof globalThis.fetch;
 };
 
-export function parseJsonString(text: string, label: string): unknown {
+function parseJsonString(text: string, label: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch (error) {

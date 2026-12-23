@@ -41,7 +41,7 @@ const PREVIEW_TYPES = new Set([
   "video/webm",
 ]);
 
-export function parseByteRange(
+function parseByteRange(
   header: string | undefined,
   size: number,
 ): { start: number; end: number } | "unsatisfiable" | undefined {

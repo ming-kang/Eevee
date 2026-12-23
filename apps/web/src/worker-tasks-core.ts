@@ -45,7 +45,7 @@ export function appendTaskOutput(previous: string, chunk: string): string {
   return (previous + chunk).slice(-TASK_TAIL_LIMIT);
 }
 
-export type OutputPart = { readonly text: string; readonly href?: string };
+type OutputPart = { readonly text: string; readonly href?: string };
 
 export function splitOutputLinks(output: string): OutputPart[] {
   const parts: OutputPart[] = [];

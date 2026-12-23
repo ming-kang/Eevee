@@ -21,7 +21,7 @@ export const encodingNames: Readonly<Record<TextEncoding, string>> = {
   "utf-16be": "UTF-16 BE",
 };
 
-export type DecodedText = { readonly text: string; readonly encoding?: TextEncoding };
+type DecodedText = { readonly text: string; readonly encoding?: TextEncoding };
 
 function hasControlBytes(bytes: Uint8Array) {
   return bytes.some((byte) => byte < 9 || (byte > 13 && byte < 27) || (byte > 27 && byte < 32));

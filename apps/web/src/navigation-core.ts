@@ -10,16 +10,16 @@ export type ReadingEntry<Frame> = {
   landing?: boolean;
 };
 
-export type Visit<Frame> = {
+type Visit<Frame> = {
   readonly entry: ReadingEntry<Frame>;
   readonly project?: string;
   readonly place: Place;
   readonly lost?: true;
 };
 
-export type PlacePatch = Partial<Place> | ((place: Place) => Partial<Place>);
+type PlacePatch = Partial<Place> | ((place: Place) => Partial<Place>);
 
-export type HistoryPort = {
+type HistoryPort = {
   readonly state: unknown;
   readonly hash: string;
   push(state: unknown, hash: string): void;
@@ -48,7 +48,7 @@ function readMark(state: unknown, hash: string): Mark | undefined {
   return { ...position, ...parseAddress(hash) };
 }
 
-export type LeaveOptions = {
+type LeaveOptions = {
   readonly same?: (a: Place, b: Place) => boolean;
   readonly inside?: (place: Place) => boolean;
   readonly project?: string;

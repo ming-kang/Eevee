@@ -216,7 +216,7 @@ const DiffView = memo(function DiffView({
   );
 });
 
-export type OpenChange = (file: WorkspaceFile, from?: string) => void;
+type OpenChange = (file: WorkspaceFile, from?: string) => void;
 
 type LoadedFile = {
   problem?: DocumentProblem;

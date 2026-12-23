@@ -8,7 +8,7 @@ const PICTURE = /^data:image\/(?:png|jpeg|gif|webp|bmp);base64,/i;
 
 export const WORD_ID = "word-";
 
-export type WordRule =
+type WordRule =
   | { readonly as: "drop" }
   | { readonly as: "unwrap" }
   | { readonly as: "text"; readonly text: string }

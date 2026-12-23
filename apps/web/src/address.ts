@@ -18,7 +18,7 @@ import { dockedTicket, type FileSpot, type Place, START, type WorkerSpot } from 
 import { entryIdFromKey } from "./transcript-history.ts";
 import { questionIdFromKey } from "./transcript-position.ts";
 
-export type Address = {
+type Address = {
   readonly project?: string;
   readonly place: Place;
   readonly lost?: true;
@@ -32,7 +32,7 @@ const COUNT = /^[1-9]\d{0,14}$/;
 
 export const projectSlug = (id: ProjectId) => id.slice(0, 10);
 
-export type Whereabouts = "conversation" | "ticket" | "board" | "files";
+type Whereabouts = "conversation" | "ticket" | "board" | "files";
 
 export function whereabouts(place: Place): Whereabouts {
   if (place.surface === "inspector") return dockedTicket(place) ? "ticket" : "board";

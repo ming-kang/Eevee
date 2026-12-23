@@ -26,7 +26,7 @@ export type OpenTabs = {
 
 export const openTabsKey = (projectId: ProjectId) => `eevee:open-tabs:${projectId}`;
 
-export const documentId = (workspaceId: string, path: string) =>
+const documentId = (workspaceId: string, path: string) =>
   `${encodeURIComponent(workspaceId)}:${path}`;
 export const documentTabId = (tab: DocumentTab) => documentId(tab.workspaceId, tab.file.path);
 

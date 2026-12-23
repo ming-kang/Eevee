@@ -23,7 +23,7 @@ export type UsageReport = {
   readonly daily: readonly Pick<DailyUsageBucket, "date" | "totalTokens" | "cost">[];
 };
 
-export type UsageDay = Usage & { readonly date: string };
+type UsageDay = Usage & { readonly date: string };
 
 const isUsed = ({ tokens, cost }: Usage) => tokens > 0 || cost > 0;
 const isUnpriced = ({ tokens, cost }: Usage) => tokens > 0 && cost === 0;

@@ -226,7 +226,7 @@ const fileActions = {
   write: { doing: "Creating {name}", done: "Created {name}" },
 } satisfies Record<string, ToolActionLabel>;
 
-export function toolOperandVerb(
+function toolOperandVerb(
   name: string,
   step: Pick<ToolStep, "args" | "details"> & { status?: ToolStep["status"] },
   inProgress: boolean,

@@ -5,7 +5,7 @@ import type { TicketMatch } from "./schemas/events.ts";
 import type { RouterQuestion } from "./schemas/question.ts";
 import type { TicketAcceptance, TicketTodo } from "./schemas/ticket.ts";
 
-export type SearchableTicket = {
+type SearchableTicket = {
   readonly id: TicketId;
   readonly title: string;
   readonly updatedAt: number;

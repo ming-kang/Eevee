@@ -1,5 +1,5 @@
 export const NPM_PACKAGE_NAME = "@astralyn/eevee";
-export const NPM_REGISTRY_LATEST_URL = `https://registry.npmjs.org/${NPM_PACKAGE_NAME}/latest`;
+const NPM_REGISTRY_LATEST_URL = `https://registry.npmjs.org/${NPM_PACKAGE_NAME}/latest`;
 const CHECK_TIMEOUT_MS = 10_000;
 
 type ParsedVersion = {

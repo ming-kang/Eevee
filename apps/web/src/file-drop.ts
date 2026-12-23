@@ -3,7 +3,7 @@ import { type RefObject, useEffect, useEffectEvent, useState } from "react";
 
 export const TICKET_DRAG = "application/x-eevee-ticket";
 
-export type DropKind = "files" | "ticket";
+type DropKind = "files" | "ticket";
 type Dropped = { readonly files: readonly File[]; readonly ticket?: TicketId };
 
 function dropKind({ dataTransfer }: DragEvent): DropKind | undefined {

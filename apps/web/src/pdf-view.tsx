@@ -46,7 +46,7 @@ type PageLink = {
   readonly dest?: Destination;
 };
 
-export type PdfFocus = {
+type PdfFocus = {
   readonly page: number;
   readonly excerpt?: string;
   readonly context?: QuoteContext;

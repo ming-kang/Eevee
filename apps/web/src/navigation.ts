@@ -14,7 +14,7 @@ import { overlays } from "./escape-stack.ts";
 import { createNavigation, type ReadingEntry } from "./navigation-core.ts";
 import { placeAnchor, type ReadingAnchor, readingAnchor } from "./transcript-position.ts";
 
-export type ReadingFrame = { readonly inspectorClosed: boolean };
+type ReadingFrame = { readonly inspectorClosed: boolean };
 
 export const navigation = createNavigation<ReadingFrame>(
   {

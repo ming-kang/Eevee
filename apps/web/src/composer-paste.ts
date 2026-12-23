@@ -10,7 +10,7 @@ export function filesInPaste<T extends NamedFile>(files: readonly T[], text: str
   return namesOnly ? files : [];
 }
 
-export const isPhoto = ({ type }: Pick<NamedFile, "type">) =>
+const isPhoto = ({ type }: Pick<NamedFile, "type">) =>
   type === "image/jpeg" || type === "image/webp";
 
 export function sortAttachments<T extends NamedFile>(files: readonly T[], room: number) {

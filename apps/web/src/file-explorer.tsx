@@ -43,7 +43,7 @@ const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const directoryName = (directory: string) =>
   directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
 
-export type ExplorerTarget = { readonly workspace: number; readonly path: string };
+type ExplorerTarget = { readonly workspace: number; readonly path: string };
 
 export const FileExplorer = memo(function FileExplorer({
   project,

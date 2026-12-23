@@ -1,4 +1,4 @@
-export type FormLeave = { readonly proceed: () => void };
+type FormLeave = { readonly proceed: () => void };
 
 export function createUnsavedForms() {
   const dirty = new Set<string>();

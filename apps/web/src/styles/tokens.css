@@ -20,7 +20,6 @@
   --ev-control-border: color-mix(in oklab, var(--ev-fg) 50%, var(--ev-canvas));
   --ev-segment-track: var(--ev-fill);
   --ev-segment-active: var(--ev-surface);
-  --ev-separator: color-mix(in oklab, var(--ev-fg) 6.5%, transparent);
   --ev-hover: color-mix(in oklab, var(--ev-fg) 4.5%, transparent);
   --ev-selected: color-mix(in oklab, var(--ev-fg) 7.5%, transparent);
   --ev-ink: var(--ev-accent);
@@ -121,7 +120,6 @@
   --ev-control-bg: color-mix(in oklab, var(--ev-canvas) 42%, var(--ev-surface));
   --ev-segment-track: color-mix(in oklab, var(--ev-canvas) 82%, var(--ev-sidebar));
   --ev-segment-active: var(--ev-fill);
-  --ev-separator: color-mix(in oklab, var(--ev-fg) 9%, transparent);
   --ev-hover: color-mix(in oklab, var(--ev-fg) 6.5%, transparent);
   --ev-selected: color-mix(in oklab, var(--ev-fg) 10.5%, transparent);
   --ev-accent-soft: color-mix(in oklab, var(--ev-accent) 11%, transparent);

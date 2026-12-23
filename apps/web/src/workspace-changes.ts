@@ -65,6 +65,6 @@ export function findChange(
   });
 }
 
-export type FindChange = (path: string, directory?: string) => WorkspaceChange | undefined;
+type FindChange = (path: string, directory?: string) => WorkspaceChange | undefined;
 
 export const ChangesContext = createContext<FindChange>(() => undefined);

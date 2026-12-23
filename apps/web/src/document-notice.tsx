@@ -27,7 +27,7 @@ const icons: Record<DocumentProblem, LucideIcon> = {
   code: FileCode,
 };
 
-export type DocumentNoticeActions = {
+type DocumentNoticeActions = {
   readonly native: NativeActions;
   readonly limit: number;
   readonly close: () => void;

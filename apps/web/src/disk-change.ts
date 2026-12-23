@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { workspaceFetch } from "./api.ts";
 
-export type DiskState = number | "missing";
+type DiskState = number | "missing";
 
 export async function readDiskState(
   url: string,

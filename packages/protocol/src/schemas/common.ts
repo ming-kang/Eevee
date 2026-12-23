@@ -175,12 +175,9 @@ export const ApiErrorSchema = obj({
 });
 export type ApiError = Static<typeof ApiErrorSchema>;
 
-const ReadinessAreaSchema = oneOf(["workspace", "router_model", "worker_model", "auth", "engine"]);
-export type ReadinessArea = Static<typeof ReadinessAreaSchema>;
-
 const ReadinessIssueSchema = obj({
   ...API_PROBLEM_FIELDS,
-  area: ReadinessAreaSchema,
+  area: oneOf(["workspace", "router_model", "worker_model", "auth", "engine"]),
   role: opt(oneOf(AGENT_ROLES)),
   provider: opt(str({ minLength: 1 })),
   projectId: opt(ProjectId.schema),

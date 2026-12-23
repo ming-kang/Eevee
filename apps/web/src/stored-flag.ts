@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { readStorage, writeStorage } from "./storage.ts";
 
-export function createStoredFlag(key: string) {
+function createStoredFlag(key: string) {
   const listeners = new Set<() => void>();
   let value: boolean | undefined;
   const get = () => {
@@ -23,7 +23,7 @@ export function createStoredFlag(key: string) {
   };
 }
 
-export type StoredFlag = ReturnType<typeof createStoredFlag>;
+type StoredFlag = ReturnType<typeof createStoredFlag>;
 
 export const wrapLines = createStoredFlag("eevee-wrap-lines");
 
