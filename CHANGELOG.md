@@ -143,6 +143,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Fixed
 - Usage by day and by role says when models have no price instead of showing `$0`.
+- A custom provider at an IP address or an `api.` host gets an ID that identifies it, such as `127-0-0-1`, instead of `127` or `api`.
 - A conversation stays at the latest message while images load, both after you send one and when you open it.
 - On Windows, a diff no longer marks every line as changed when Git converts line endings.
 - Cancelling the file picker in Settings no longer closes Settings, and the notification switch follows the browser’s permission.

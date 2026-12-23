@@ -31,7 +31,7 @@ import {
   modelFields,
   modelPatch,
 } from "./model-form.ts";
-import { providerPresetForUrl } from "./provider-presets.ts";
+import { providerPresetForUrl, providerSlugFromUrl } from "./provider-presets.ts";
 
 const ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, imageOutput: 0 };
 const diff = (field: BuiltinFieldDiff["field"], value: unknown): BuiltinFieldDiff => ({
@@ -347,4 +347,16 @@ test("headers round-trip, reject duplicates, and guard redacted secrets", () => 
     () => headerValues(headerRows({ "X-New": "[REDACTED]" }), (k) => k, preserved),
     /real value/,
   );
+});
+
+test("a new provider is named after its host", () => {
+  const names = {
+    "http://127.0.0.1:1234/v1": "127-0-0-1",
+    "http://localhost:11434/v1": "localhost",
+    "https://api.example.com/v1": "example",
+    "https://www.example.com": "example",
+    "https://gateway.example.com": "gateway",
+    "not a url": "",
+  };
+  for (const [url, name] of Object.entries(names)) assert.equal(providerSlugFromUrl(url), name);
 });

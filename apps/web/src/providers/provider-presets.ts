@@ -80,5 +80,7 @@ export function providerPresetForUrl(
 export function providerSlugFromUrl(rawUrl: string): string {
   const host = hostnameOf(rawUrl);
   if (!host) return "";
-  return providerSlug(host.split(".")[0] ?? "");
+  const name = host.replace(/^(api|www)\./, "");
+  const isAddress = /^[\d.]+$/.test(name);
+  return providerSlug(isAddress ? name : (name.split(".")[0] ?? ""));
 }
