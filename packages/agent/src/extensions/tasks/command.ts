@@ -169,7 +169,7 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
       headOffset = 0;
       return result;
     }
-    const parts = headOffset === 0 ? chunks.slice(head) : chunks.slice(head);
+    const parts = chunks.slice(head);
     if (headOffset > 0 && parts[0] !== undefined) {
       parts[0] = parts[0].subarray(headOffset);
     }
@@ -242,6 +242,12 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
     };
   };
 
+  const fail = (code: string, message: string): CommandOutcome => {
+    settled = true;
+    resolveReady();
+    return { kind: "error", code, message };
+  };
+
   const runExec = (target: string | readonly string[]): Promise<CommandOutcome> => {
     let execPromise: Promise<Result<ShellExecResult, ExecutionError>>;
     try {
@@ -250,13 +256,7 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
           ? env.execPrepared(target, execOptions, context)
           : env.exec(target, execOptions, context);
     } catch (error) {
-      settled = true;
-      resolveReady();
-      return Promise.resolve({
-        kind: "error",
-        code: "unknown",
-        message: errorMessage(error),
-      });
+      return Promise.resolve(fail("unknown", errorMessage(error)));
     }
     const outcomePromise = execPromise.then(
       (result) => {
@@ -264,15 +264,7 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
         resolveReady();
         return outcome;
       },
-      (error) => {
-        settled = true;
-        resolveReady();
-        return {
-          kind: "error",
-          code: "unknown",
-          message: errorMessage(error),
-        } satisfies CommandOutcome;
-      },
+      (error) => fail("unknown", errorMessage(error)),
     );
     void Promise.resolve().then(resolveReady);
     return outcomePromise;
@@ -291,33 +283,18 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
     const resolvePs =
       options.resolvePowerShell ?? (() => resolvePowerShellCached(options.platform, options.env));
     return resolvePs().then((ps) => {
-      if (context.abortSignal?.aborted) {
-        settled = true;
-        resolveReady();
-        return { kind: "error", code: "aborted", message: "aborted" } satisfies CommandOutcome;
-      }
+      if (context.abortSignal?.aborted) return fail("aborted", "aborted");
       if (ps === undefined) {
-        settled = true;
-        resolveReady();
-        return {
-          kind: "error",
-          code: "shell_unavailable",
-          message: "PowerShell executable (pwsh or powershell) is unavailable on this system.",
-        } satisfies CommandOutcome;
+        return fail(
+          "shell_unavailable",
+          "PowerShell executable (pwsh or powershell) is unavailable on this system.",
+        );
       }
       return runExec([ps.executable, ...ps.buildArgs(options.command)]);
     });
   };
 
-  const done = startExec().catch((error): CommandOutcome => {
-    settled = true;
-    resolveReady();
-    return {
-      kind: "error",
-      code: "unknown",
-      message: errorMessage(error),
-    };
-  });
+  const done = startExec().catch((error) => fail("unknown", errorMessage(error)));
 
   return {
     shell,

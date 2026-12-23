@@ -310,18 +310,13 @@ export async function stopEngine(env: NodeJS.ProcessEnv): Promise<boolean> {
   return true;
 }
 
-export type RestartOptions = {
+type RestartOptions = {
   readonly port?: number;
   readonly open?: boolean;
   readonly openBrowser?: (url: string) => void;
   readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
-  readonly stop?: (env: NodeJS.ProcessEnv) => Promise<boolean>;
-  readonly start?: (
-    entry: string,
-    env: NodeJS.ProcessEnv,
-    port: number,
-    options?: StartOptions,
-  ) => Promise<EngineRuntimeState>;
+  readonly stop?: typeof stopEngine;
+  readonly start?: typeof startEngine;
 };
 
 export async function restartEngine(
@@ -354,12 +349,7 @@ type OpenOptions = {
   readonly port?: number;
   readonly openBrowser?: (url: string) => void;
   readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
-  readonly start?: (
-    entry: string,
-    env: NodeJS.ProcessEnv,
-    port: number,
-    options?: StartOptions,
-  ) => Promise<EngineRuntimeState>;
+  readonly start?: typeof startEngine;
 };
 
 export async function openEngine(

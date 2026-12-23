@@ -9,7 +9,7 @@ import {
   fetchLatestVersion,
   NPM_PACKAGE_NAME,
 } from "@eevee/engine/runtime";
-import { getEngineStatus, type RestartOptions, restartEngine } from "./lifecycle.ts";
+import { getEngineStatus, restartEngine } from "./lifecycle.ts";
 
 type CommandRunner = (command: string, args: readonly string[], cwd?: string) => void;
 
@@ -52,11 +52,7 @@ type UpdateOptions = {
   readonly fetch?: typeof globalThis.fetch;
   readonly runCommand?: CommandRunner;
   readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
-  readonly restart?: (
-    entry: string,
-    env: NodeJS.ProcessEnv,
-    options?: RestartOptions,
-  ) => Promise<EngineRuntimeState>;
+  readonly restart?: typeof restartEngine;
 };
 
 type UpdateResult =

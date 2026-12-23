@@ -172,14 +172,21 @@ export const ProjectSummaryRemovedEventSchema = obj({
   projectId: ProjectId.schema,
 });
 
-const DailyUsageBucketSchema = obj({
-  date: str({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
+const TOKEN_USAGE_FIELDS = {
   input: num({ minimum: 0 }),
   output: num({ minimum: 0 }),
   cacheRead: num({ minimum: 0 }),
   cacheWrite: num({ minimum: 0 }),
   totalTokens: num({ minimum: 0 }),
   cost: num({ minimum: 0 }),
+};
+
+const TicketUsageSchema = obj(TOKEN_USAGE_FIELDS);
+export type TicketUsage = Static<typeof TicketUsageSchema>;
+
+const DailyUsageBucketSchema = obj({
+  date: str({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
+  ...TOKEN_USAGE_FIELDS,
   turns: int({ minimum: 0 }),
 });
 export type DailyUsageBucket = Static<typeof DailyUsageBucketSchema>;
@@ -199,16 +206,6 @@ export const ProjectUsageResponseSchema = obj({
   daily: arr(DailyUsageBucketSchema),
 });
 export type ProjectUsageResponse = Static<typeof ProjectUsageResponseSchema>;
-
-const TicketUsageSchema = obj({
-  input: num({ minimum: 0 }),
-  output: num({ minimum: 0 }),
-  cacheRead: num({ minimum: 0 }),
-  cacheWrite: num({ minimum: 0 }),
-  totalTokens: num({ minimum: 0 }),
-  cost: num({ minimum: 0 }),
-});
-export type TicketUsage = Static<typeof TicketUsageSchema>;
 
 export const ProjectTicketUsageResponseSchema = obj({
   projectId: ProjectId.schema,

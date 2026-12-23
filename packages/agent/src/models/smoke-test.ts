@@ -54,6 +54,14 @@ export async function runModelSmokeTest(
   let sawToolCall = false;
   let reply = "";
   let usage: ModelSmokeTestResult["usage"];
+  const observed = () => ({
+    ...(ttftMs === undefined ? {} : { ttftMs }),
+    totalMs: Date.now() - started,
+    sawReasoning,
+    sawToolCall,
+    ...(usage ? { usage } : {}),
+    replyPreview: reply.slice(0, 500),
+  });
 
   return withAbortTimeout(timeoutMs, options.signal, async ({ signal, timedOut }) => {
     try {
@@ -123,15 +131,7 @@ export async function runModelSmokeTest(
       }
 
       if (failure) throw new Error(failure);
-      return {
-        ok: true,
-        ...(ttftMs === undefined ? {} : { ttftMs }),
-        totalMs: Date.now() - started,
-        sawReasoning,
-        sawToolCall,
-        ...(usage ? { usage } : {}),
-        replyPreview: reply.slice(0, 500),
-      };
+      return { ok: true, ...observed() };
     } catch (error) {
       const prefix = timedOut()
         ? `Model smoke test timed out after ${timeoutMs}ms`
@@ -140,12 +140,7 @@ export async function runModelSmokeTest(
           : errorMessage(error);
       return {
         ok: false,
-        ...(ttftMs === undefined ? {} : { ttftMs }),
-        totalMs: Date.now() - started,
-        sawReasoning,
-        sawToolCall,
-        ...(usage ? { usage } : {}),
-        replyPreview: reply.slice(0, 500),
+        ...observed(),
         error: redactSecrets(prefix, secrets, MAX_SMOKE_ERROR_CHARS),
       };
     }

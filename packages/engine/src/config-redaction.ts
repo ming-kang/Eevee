@@ -2,16 +2,11 @@ import {
   type EngineSettings,
   isMcpOverrideEntry,
   type McpServerEntryInput,
-  type ModelEntryConfig,
-  type ModelEntryConfigPayload,
-  type ModelOverrideConfig,
-  type ModelOverrideConfigPayload,
   type ModelsConfig,
   type ModelsConfigInput,
   mergeRedactedHeaders,
   mergeRedactedRecord,
   type ProviderConfig,
-  type ProviderConfigPayload,
   REDACTED_SECRET,
   redactEnvMap,
   redactHeaders,
@@ -113,70 +108,20 @@ export function restoreMcpServerMap<T extends McpServerEntryInput>(
   return out;
 }
 
-function toModelEntryPayload(model: ModelEntryConfig, redact: boolean): ModelEntryConfigPayload {
-  const { input, headers, ...rest } = structuredClone(model);
-  const nextHeaders =
-    headers === undefined ? undefined : redact ? redactHeaders(headers) : { ...headers };
-  return {
-    ...rest,
-    ...(input === undefined ? {} : { input: [...input] }),
-    ...(nextHeaders === undefined ? {} : { headers: nextHeaders }),
-  };
-}
-
-function toModelOverridePayload(
-  override: ModelOverrideConfig,
-  redact: boolean,
-): ModelOverrideConfigPayload {
-  const { input, headers, ...rest } = structuredClone(override);
-  const nextHeaders =
-    headers === undefined ? undefined : redact ? redactHeaders(headers) : { ...headers };
-  return {
-    ...rest,
-    ...(input === undefined ? {} : { input: [...input] }),
-    ...(nextHeaders === undefined ? {} : { headers: nextHeaders }),
-  };
-}
-
-function toProviderPayload(provider: ProviderConfig, redact: boolean): ProviderConfigPayload {
-  const { apiKey, headers, models, modelOverrides, ...rest } = structuredClone(provider);
-  const nextApiKey = apiKey === undefined ? undefined : redact ? redactSecretValue(apiKey) : apiKey;
-  const nextHeaders =
-    headers === undefined ? undefined : redact ? redactHeaders(headers) : { ...headers };
-  const nextModels = models?.map((model) => toModelEntryPayload(model, redact));
-  const nextOverrides =
-    modelOverrides === undefined
-      ? undefined
-      : Object.fromEntries(
-          Object.entries(modelOverrides).map(([modelId, override]) => [
-            modelId,
-            toModelOverridePayload(override, redact),
-          ]),
-        );
-
-  return {
-    ...rest,
-    ...(nextApiKey === undefined ? {} : { apiKey: nextApiKey }),
-    ...(nextHeaders === undefined ? {} : { headers: nextHeaders }),
-    ...(nextModels === undefined ? {} : { models: nextModels }),
-    ...(nextOverrides === undefined ? {} : { modelOverrides: nextOverrides }),
-  };
-}
-
 export function toModelsConfigInput(config: ModelsConfig): ModelsConfigInput {
-  const providers: Record<string, ProviderConfigPayload> = {};
-  for (const [providerId, provider] of Object.entries(config.providers)) {
-    providers[providerId] = toProviderPayload(provider, false);
-  }
-  return { providers };
+  return { providers: structuredClone(config.providers) as ModelsConfigInput["providers"] };
 }
 
 export function redactModelsConfig(config: ModelsConfig): ModelsConfigInput {
-  const providers: Record<string, ProviderConfigPayload> = {};
-  for (const [providerId, provider] of Object.entries(config.providers)) {
-    providers[providerId] = toProviderPayload(provider, true);
+  const copy = toModelsConfigInput(config);
+  for (const provider of Object.values(copy.providers ?? {})) {
+    if (provider.apiKey) provider.apiKey = redactSecretValue(provider.apiKey);
+    const models = [...(provider.models ?? []), ...Object.values(provider.modelOverrides ?? {})];
+    for (const entry of [provider, ...models]) {
+      if (entry.headers) entry.headers = redactHeaders(entry.headers);
+    }
   }
-  return { providers };
+  return copy;
 }
 
 function restoreHeadersField<T extends { headers?: Record<string, string> }>(

@@ -320,42 +320,45 @@ async function buildWorkspaceSnapshot(
         const subdirs: PendingDir[] = [];
         const symlinks = [];
         let visibleChildCount = 0;
+        const pathOf = (name: string) =>
+          current.relDir === "" ? name : `${current.relDir}/${name}`;
+        const addDirectory = (dir: string, relDir: string) => {
+          visibleChildCount += 1;
+          if (current.depth + 1 <= MAX_DEPTH) {
+            subdirs.push({ dir, relDir, depth: current.depth + 1, rules });
+          } else {
+            scanCapped = true;
+          }
+        };
+        const addFile = (name: string, absPath: string, relPath: string) => {
+          if (isIgnoredByRules(rules, relPath, false)) return;
+          visibleChildCount += 1;
+          files.push({
+            relPath,
+            lowerRelPath: relPath.toLowerCase(),
+            name,
+            lowerName: name.toLowerCase(),
+            relDir: current.relDir,
+            depth: current.depth,
+            absPath,
+            mimeType: mimeForFilename(name),
+            size: undefined,
+          });
+        };
 
         for (const entry of entries) {
           if (entry.name === ".git") continue;
-          const relPath = current.relDir === "" ? entry.name : `${current.relDir}/${entry.name}`;
+          const relPath = pathOf(entry.name);
           if (entry.isDirectory()) {
             if (SKIP_DIRS.has(entry.name) || isIgnoredByRules(rules, relPath, true)) {
               hidden.push(relPath);
               continue;
             }
-            visibleChildCount += 1;
-            if (current.depth + 1 <= MAX_DEPTH) {
-              subdirs.push({
-                dir: join(current.dir, entry.name),
-                relDir: relPath,
-                depth: current.depth + 1,
-                rules,
-              });
-            } else {
-              scanCapped = true;
-            }
+            addDirectory(join(current.dir, entry.name), relPath);
             continue;
           }
           if (entry.isFile()) {
-            if (isIgnoredByRules(rules, relPath, false)) continue;
-            visibleChildCount += 1;
-            files.push({
-              relPath,
-              lowerRelPath: relPath.toLowerCase(),
-              name: entry.name,
-              lowerName: entry.name.toLowerCase(),
-              relDir: current.relDir,
-              depth: current.depth,
-              absPath: join(current.dir, entry.name),
-              mimeType: mimeForFilename(entry.name),
-              size: undefined,
-            });
+            addFile(entry.name, join(current.dir, entry.name), relPath);
             continue;
           }
           if (entry.isSymbolicLink()) {
@@ -373,37 +376,15 @@ async function buildWorkspaceSnapshot(
           } catch {
             continue;
           }
-          const relPath = current.relDir === "" ? entry.name : `${current.relDir}/${entry.name}`;
+          const relPath = pathOf(entry.name);
           if (info.isDirectory()) {
             if (SKIP_DIRS.has(entry.name)) continue;
             if (isIgnoredByRules(rules, relPath, true)) continue;
             if (visitedRealDirs.has(absPath)) continue;
             visitedRealDirs.add(absPath);
-            visibleChildCount += 1;
-            if (current.depth + 1 <= MAX_DEPTH) {
-              subdirs.push({
-                dir: absPath,
-                relDir: relPath,
-                depth: current.depth + 1,
-                rules,
-              });
-            } else {
-              scanCapped = true;
-            }
+            addDirectory(absPath, relPath);
           } else if (info.isFile()) {
-            if (isIgnoredByRules(rules, relPath, false)) continue;
-            visibleChildCount += 1;
-            files.push({
-              relPath,
-              lowerRelPath: relPath.toLowerCase(),
-              name: entry.name,
-              lowerName: entry.name.toLowerCase(),
-              relDir: current.relDir,
-              depth: current.depth,
-              absPath,
-              mimeType: mimeForFilename(entry.name),
-              size: undefined,
-            });
+            addFile(entry.name, absPath, relPath);
           }
         }
 
