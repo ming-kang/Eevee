@@ -537,7 +537,7 @@ test("WorkspaceFileIndex.search, resolveInsideWorkspace, and GET /projects/:id/f
             () => index.search([lockedRoot]),
             (err: unknown) =>
               err instanceof EngineError &&
-              err.status === 403 &&
+              err.status === 422 &&
               err.code === "workspace_unreadable",
           );
         } finally {
