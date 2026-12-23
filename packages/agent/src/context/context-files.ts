@@ -118,10 +118,9 @@ export async function discoverContextFilesForWorkspaces(
       const dir = workspace.rootToLeafAncestors[index];
       if (dir === undefined) continue;
       const canonicalDir = await canonicalizeCached(dir);
-      // Compare the directory's real path: a worktree context file symlinked to the main repo resolves to the shadowed path.
+      const pathBeforeFileSymlink = join(canonicalDir, basename(candidate.path));
       const isShadowed =
-        shadowedContextFile !== undefined &&
-        pathsEqual(join(canonicalDir, basename(candidate.path)), shadowedContextFile);
+        shadowedContextFile !== undefined && pathsEqual(pathBeforeFileSymlink, shadowedContextFile);
       if (isShadowed) continue;
 
       const canonical = pathKey(await canonicalizeCached(candidate.path));

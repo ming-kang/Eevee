@@ -1,9 +1,6 @@
 name: CI and publish
 
-# Every push to main runs CI here. Only a release commit ("chore: release <version>") for a version
-# npm does not have yet publishes the verified tarball via npm Trusted Publishing (OIDC). Once npm
-# serves that version as latest, the tag job creates v<version>.
-# npm trusted publishing is bound to this file name, so keep it.
+# npm trusted publishing is bound to this file name.
 
 on:
   push:

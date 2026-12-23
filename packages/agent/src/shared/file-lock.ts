@@ -16,7 +16,6 @@ function isContention(error: unknown): boolean {
 }
 
 async function releaseLock(path: string, owner: string) {
-  // A competing reaper may have already removed this exact marker and installed another.
   await rmdir(join(path, owner));
   await rmdir(path);
 }
@@ -38,7 +37,7 @@ async function acquireLockDir(lockPath: string, signal?: AbortSignal) {
   const deadline = Date.now() + MAX_WAIT_MS;
   const owner = `${process.pid}-${randomUUID()}`;
   const candidate = `${lockPath}.${owner}`;
-  // Publish the directory and its owner together: rename cannot replace a nonempty directory.
+  // POSIX rename replaces an empty directory, so the candidate must already contain its owner.
   await mkdir(join(candidate, owner), { recursive: true, mode: 0o700 });
   try {
     for (;;) {
@@ -81,8 +80,8 @@ export async function withFileLock<T>(
   const lockPath = `${filePath}.lock`;
   const previous = inProcessQueues.get(filePath) ?? Promise.resolve();
   const { promise: current, resolve: releaseQueue } = Promise.withResolvers<void>();
-  const chained = previous.then(() => current);
-  inProcessQueues.set(filePath, chained);
+  const queueTail = previous.then(() => current);
+  inProcessQueues.set(filePath, queueTail);
 
   try {
     await waitForPrevious(previous, signal);
@@ -94,9 +93,8 @@ export async function withFileLock<T>(
     }
   } finally {
     releaseQueue();
-    // Defer map cleanup until `chained` settles so an aborted waiter cannot drop an active predecessor's queue tail.
-    void chained.then(() => {
-      if (inProcessQueues.get(filePath) === chained) {
+    void queueTail.then(() => {
+      if (inProcessQueues.get(filePath) === queueTail) {
         inProcessQueues.delete(filePath);
       }
     });

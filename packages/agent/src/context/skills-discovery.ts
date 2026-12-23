@@ -382,7 +382,6 @@ export async function discoverSkillsWithDiagnosticsForWorkspaces(
     globalSkillsDir === undefined
       ? Promise.resolve(undefined)
       : canonicalizePath(globalSkillsDir).then(pathKey),
-    // Never treat the host ~/.agents/skills as a workspace skill when walking non-git temp/home ancestors.
     canonicalizePath(join(resolve(homedir()), AGENTS_SKILLS_DIR)).then(pathKey),
   ]);
 

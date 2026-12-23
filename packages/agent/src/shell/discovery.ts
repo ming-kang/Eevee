@@ -47,7 +47,7 @@ type ResolvePowerShellOptions = {
 
 async function defaultPathExists(path: string): Promise<boolean> {
   try {
-    // Store execution aliases fail existsSync() stat checks on Windows; access(F_OK) succeeds.
+    // Windows Store execution aliases fail stat() and existsSync() but pass access().
     await access(path, constants.F_OK);
     return true;
   } catch {
@@ -225,9 +225,9 @@ function buildResolvedPowerShell(
     executable,
     kind,
     buildArgs: (command: string) => {
-      // A trailing backtick would continue the user's last line into the exit suffix.
+      const endsInLineContinuation = command.endsWith("`");
       const suffix =
-        kind === "windows-powershell" && !command.endsWith("`")
+        kind === "windows-powershell" && !endsInLineContinuation
           ? WINDOWS_POWERSHELL_EXIT_SUFFIX
           : "";
       return [...baseArgs, `${POWERSHELL_UTF8_PREAMBLE}${command}${suffix}`];

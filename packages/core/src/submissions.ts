@@ -55,7 +55,7 @@ export function replayRouterMessage(
 async function anchorRouterDate(harness: Harness, root: Conversation, context: Context) {
   const { date, weekday, timeZone } = localCalendarDate();
   if ((await harness.snapshot(ProjectIndexDoc, context))?.routerInputDate === date) return;
-  // Pi admits once per transaction; the date must precede the input.
+  // Durable admits once per commit.
   await harness.commit(async (tx) => {
     const index = await tx.doc(ProjectIndexDoc);
     if (index.routerInputDate === date) return;

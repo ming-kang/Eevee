@@ -11,7 +11,7 @@ import { REPLY_RECOVERY_ENTRY_KIND } from "@eevee/protocol";
 
 const completed = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 
-// An onYield continuation would be recorded as a new user message. Keep recovery typed instead.
+// Pi records an `onYield` continuation as a user message, so recovery admits its own entry kind.
 export const replyRecoveryTask = defineTask<
   { reason: "truncated" | "empty" },
   { phase: "retry" },

@@ -426,8 +426,8 @@ export class ProjectRuntime {
       this.#configError = undefined;
     } catch (error) {
       this.#configError = error;
-      // Throwing would replace the newer pending pass with a retry of this failure.
-      if (generation === this.#desiredGeneration) throw error;
+      const newerPassPending = generation !== this.#desiredGeneration;
+      if (!newerPassPending) throw error;
     }
   }
 

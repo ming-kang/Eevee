@@ -8,6 +8,7 @@ import {
   modify,
   type ParseError,
   parseTree,
+  type SyntaxKind,
 } from "jsonc-parser";
 import { withFileLock, writeFileAtomic } from "../shared/file-lock.ts";
 import { isEnoent, isRecord } from "../shared/guards.ts";
@@ -71,9 +72,8 @@ function pruneDraft(draft: MutableModelsConfig): void {
   }
 }
 
-// jsonc-parser exposes these token kinds only as an ambient const enum.
-const JSON_SCAN_STRING = 10;
-const JSON_SCAN_EOF = 17;
+const JSON_SCAN_STRING: SyntaxKind.StringLiteral = 10;
+const JSON_SCAN_EOF: SyntaxKind.EOF = 17;
 
 function formattingOptions(text: string): {
   readonly insertSpaces: boolean;

@@ -54,7 +54,7 @@ function scriptReadsOnly(details: unknown): boolean {
     try {
       return readsOnly(name, typeof args === "string" && args ? JSON.parse(args) : undefined);
     } catch {
-      // Long arguments are cut for display and no longer parse.
+      // Pi cuts `args` to a preview, which may not be valid JSON.
       return readsOnly(name, undefined);
     }
   });

@@ -46,7 +46,6 @@ export function ImagePreview({
       const node = viewport.current;
       const image = framed.current;
       if (next === current || !node || !image) return next;
-      // offsetWidth is the layout size, unaffected by the view transform.
       const offset = clampPan(
         next,
         { width: image.offsetWidth * next.scale, height: image.offsetHeight * next.scale },

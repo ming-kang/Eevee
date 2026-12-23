@@ -60,7 +60,7 @@ export function rewriteMsysPath(path: string, mounts: readonly Mount[] = []): st
   return path;
 }
 
-function readMounts(shell: string, args: readonly string[] = ["-c"]): Promise<Mount[]> {
+function readMsysMounts(shell: string, args: readonly string[] = ["-c"]): Promise<Mount[]> {
   return new Promise((resolve, reject) => {
     execFile(
       shell,
@@ -89,9 +89,8 @@ export function createMountLoader(
           findOnPath: options.findOnPath,
         });
     if (shell === undefined) return [];
-    // Legacy WSL mounts live in drvfs inside Linux rather than an MSYS mount table.
     if (isLegacyWslBashPath(shell, env.SystemRoot)) return [];
-    return readMounts(shell, options.shellArgs ?? ["-c"]);
+    return readMsysMounts(shell, options.shellArgs ?? ["-c"]);
   };
 
   return async () => {

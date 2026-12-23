@@ -44,7 +44,7 @@ const recordFileOperations = hook(ToolTask, {
     if (call.name !== CODEMODE_TOOL_NAME || !isRecord(details) || !Array.isArray(details.calls))
       return;
 
-    // Code Mode truncates arguments in its preview. The nested result survives replay until the parent settles.
+    // Pi cuts the arguments in `details.calls` to a preview, so the full path comes from the nested result.
     const fileOps: FileOperation[] = [];
     for (const row of details.calls) {
       if (

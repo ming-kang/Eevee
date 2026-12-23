@@ -50,7 +50,7 @@ export async function admitWorkerInputs(
       throw new Error("Initial Worker input was not placed.");
     state.assignmentEntryId = run.first;
   }
-  // Durable admits once per commit; append the rest to the same opening turn.
+  // Durable admits once per commit.
   for (const text of rest) {
     const { entry, content } = workerInput(text);
     await tx.appendEntry(conversation.id, {

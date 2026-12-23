@@ -104,7 +104,6 @@ export type RunningCommand = {
 };
 
 export function startCommand(env: ExecutionEnv, options: StartCommandOptions): RunningCommand {
-  // Detached from caller context so background commands survive tool calls and host turns until kill().
   const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
   const shell: TaskShell = options.shell ?? "bash";
   let killed = false;

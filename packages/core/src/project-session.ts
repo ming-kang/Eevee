@@ -4,7 +4,7 @@ import { ProjectId, QuestionId, TicketId } from "@eevee/protocol";
 import { lastSerialCounter, ProjectIndexDoc, RouterQuestionDoc, TicketIndexDoc } from "./docs.ts";
 import { indexedTicketIds } from "./ticket-store.ts";
 
-// Harness.open can persist recovery transitions for running tasks before resume.
+// Harness.open writes task recovery to storage, so ownership is checked before it.
 export async function inspectProjectSession(
   storage: Storage,
   projectId: ProjectId,

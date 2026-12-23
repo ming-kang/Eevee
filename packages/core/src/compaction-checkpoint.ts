@@ -82,9 +82,9 @@ async function storedAssignment(
   const run = await api.snapshot(WorkerRunDoc, api.conversationId, context);
   const id = run?.assignmentEntryId;
   if (id === undefined || id >= firstKept) return;
-  // A reset can be hidden behind earlier compactions.
   while (head?.head && head.head > id) {
-    if (head.id === head.head) return;
+    const isReset = head.id === head.head;
+    if (isReset) return;
     head = await findHead(api.conversationId, head.head, context);
   }
   const entry = await api.entry(RouterMessageEntry, id, context);

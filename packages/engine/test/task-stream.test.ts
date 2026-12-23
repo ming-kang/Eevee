@@ -21,7 +21,7 @@ import { BackgroundTaskId, TicketId, WorkerId } from "@eevee/protocol";
 import { createEeveeClient, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
 import type { Engine } from "../src/engine.ts";
 import { startEngineHttpServer } from "../src/http.ts";
-import { terminateProcessTree } from "../src/process-tree.ts";
+import { PROCESS_TREE_SPAWN_OPTIONS, terminateProcessTree } from "../src/process-tree.ts";
 import { TEST_PROJECT_ID, waitFor, withTempDir } from "./helpers.ts";
 
 const TASK_ID = BackgroundTaskId.from(1);
@@ -486,9 +486,8 @@ function isAlive(pid: number): boolean {
 
 test("terminateProcessTree stops a launcher together with the worker it started", async () => {
   const launcher = spawn(process.execPath, ["-e", launcherScript], {
-    detached: process.platform !== "win32",
+    ...PROCESS_TREE_SPAWN_OPTIONS,
     stdio: ["ignore", "pipe", "ignore"],
-    windowsHide: true,
   });
   const [firstLine] = await once(launcher.stdout.setEncoding("utf8"), "data");
   const workerPid = Number(String(firstLine).trim());

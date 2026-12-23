@@ -9,7 +9,7 @@ import type {
   WorkspaceGitStatus,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import { terminateProcessTree } from "./process-tree.ts";
+import { PROCESS_TREE_SPAWN_OPTIONS, terminateProcessTree } from "./process-tree.ts";
 import {
   fileNotFound,
   isContainedIn,
@@ -48,9 +48,6 @@ type TextBlobResult =
   | { readonly kind: "missing" }
   | { readonly kind: "failed" };
 
-// Resolves only once every process holding git's pipes has exited. On Windows, PATH's git.exe
-// is often a launcher whose real git.exe outlives it and keeps workspace files mapped, so an
-// early stop must end the whole tree, never just the launcher.
 function spawnGit(
   cwd: string,
   args: readonly string[],
@@ -58,10 +55,9 @@ function spawnGit(
 ): Promise<GitProcessResult> {
   return new Promise((resolvePromise) => {
     const child = spawn("git", args, {
+      ...PROCESS_TREE_SPAWN_OPTIONS,
       cwd,
-      detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     });
     const stdout: Buffer[] = [];
@@ -75,6 +71,7 @@ function spawnGit(
       if (stopping) return;
       stopping = true;
       clearTimeout(timer);
+      // Git for Windows puts a launcher on PATH; the real git.exe outlives it.
       void terminateProcessTree(child).then(() => {
         setTimeout(() => {
           child.stdout.destroy();
@@ -323,7 +320,7 @@ async function findGitStatusEntry(cwd: string, prefix: string, relPath: string) 
   const entry = parseGitStatusPorcelain(scoped.stdout, prefix).find(
     (item) => item.relPath === relPath,
   );
-  // A staged rename can look like an add/delete when only one side is in the pathspec.
+  // Git reports a staged rename as an add or delete when the pathspec covers one side.
   if (entry?.status === "R" || /(?:^|\0)[AD]. /.test(scoped.stdout)) {
     const tracked = await runGit(cwd, [...args, "-uno", "--", "."]);
     if (tracked.ok) {

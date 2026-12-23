@@ -3,7 +3,11 @@ import { join } from "node:path";
 
 const TASKKILL = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
 
-// POSIX callers must spawn with `detached: true` so the child leads its own process group.
+export const PROCESS_TREE_SPAWN_OPTIONS = {
+  detached: process.platform !== "win32",
+  windowsHide: true,
+} as const;
+
 export function terminateProcessTree(child: ChildProcess): Promise<void> {
   const { pid } = child;
   if (pid === undefined || child.exitCode !== null || child.signalCode !== null) {

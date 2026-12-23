@@ -1,5 +1,5 @@
 import { type EeveeRef, parseEeveeRef, TicketId, ticketMentions } from "@eevee/protocol";
-import { Marked } from "marked";
+import { Marked, type Token } from "marked";
 
 const markdown = new Marked({ gfm: true });
 const userMarkdown = new Marked({
@@ -23,6 +23,10 @@ const userMarkdown = new Marked({
   ],
 });
 
+function skipLabelRefs(link: { tokens?: Token[] }): void {
+  link.tokens = [];
+}
+
 export function extractMarkdownRefs(
   source: string,
   role: "assistant" | "user" = "assistant",
@@ -38,8 +42,7 @@ export function extractMarkdownRefs(
       for (const { ticketId } of ticketMentions(token.text))
         refs.push({ kind: "ticket", ticketId });
     } else if (token.type === "link" || token.type === "image") {
-      // A label like @t-1 may refer to a different project in the link destination.
-      token.tokens = [];
+      skipLabelRefs(token);
       const ref = parseEeveeRef(token.href);
       if (ref && (token.type === "link" || ref.kind === "file")) refs.push(ref);
     }

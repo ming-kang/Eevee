@@ -1,6 +1,5 @@
 name: CI
 
-# Pushes to main run this through publish-npm.yml, which publishes a release commit after it passes.
 on:
   pull_request:
     branches: [main]

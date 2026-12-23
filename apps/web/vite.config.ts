@@ -13,7 +13,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: [
-      // Diagrams use dagre; leaving ELK out keeps 1.5 MB and its EPL license out of the package.
+      // Mermaid imports elkjs, which adds 1.6 MB under EPL or GPL.
       { find: /^elkjs(?:\/.*)?$/, replacement: resolve(here, "src/no-elk.ts") },
       {
         find: /^@eevee\/protocol\/client$/,

@@ -194,7 +194,6 @@ export class McpServerConnection {
       return Promise.resolve(this.state.client);
     }
     const connectPromise = this.connect(false);
-    // Keep background connect rejections handled if ready timeout fires first.
     connectPromise.catch(() => undefined);
     return raceTimeout(
       connectPromise,

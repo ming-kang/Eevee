@@ -169,7 +169,7 @@ export class RunScheduler extends DocumentPass {
       return;
     }
     if (snapshot?.resumeTaskId !== undefined) {
-      // Durable requires separate commits for input admission and signalling a parked tool.
+      // Durable rejects a signal in the commit that admitted the input.
       await harness.commit(async (tx) => {
         const state = await tx.doc(WorkerRunDoc, conversation.id);
         if (state.resumeTaskId === undefined || !(await scheduledWorker(tx, run))) return;

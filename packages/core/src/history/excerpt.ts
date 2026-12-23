@@ -14,21 +14,23 @@ function fit(text: string, budget: number, slice: (length: number) => string): s
   return low ? slice(low) : "";
 }
 
+function originalOffset(text: string, lowercasedOffset: number): number {
+  let offset = 0;
+  let original = 0;
+  for (const char of text) {
+    if (offset >= lowercasedOffset) break;
+    offset += char.toLowerCase().length;
+    original += char.length;
+  }
+  return original;
+}
+
 function matchCenter(text: string, needle: string): number {
   const lower = text.toLowerCase();
   const index = lower.indexOf(needle);
   if (index < 0) return 0;
   const center = index + needle.length / 2;
-  if (lower.length === text.length) return center;
-  // Lowercasing can expand a character, e.g. İ → i + combining dot.
-  let offset = 0;
-  let original = 0;
-  for (const char of text) {
-    if (offset >= center) break;
-    offset += char.toLowerCase().length;
-    original += char.length;
-  }
-  return original;
+  return lower.length === text.length ? center : originalOffset(text, center);
 }
 
 function around(text: string, center: number, length: number) {

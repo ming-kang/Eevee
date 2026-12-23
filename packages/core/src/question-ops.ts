@@ -22,6 +22,7 @@ import {
   ProjectIndexDoc,
   type ProjectIndexState,
   RouterQuestionDoc,
+  type StoredTicket,
   TicketDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -68,6 +69,10 @@ function removePendingQuestionId(
 ): void {
   const at = index.pendingQuestionIds.indexOf(questionId);
   if (at !== -1) index.pendingQuestionIds.splice(at, 1);
+}
+
+function republishTicket(ticket: StoredTicket, at: number): void {
+  ticket.updatedAt = at;
 }
 
 function questionResolvedEvent(
@@ -163,8 +168,7 @@ export async function createRouterQuestion(
     index.lastQuestion = serial;
     index.pendingQuestionIds.push(id);
     if (ticketId !== undefined) doc.ticketId = ticketId;
-    // The Ticket change republishes a closed Ticket that has already left the project view.
-    if (ticket) ticket.updatedAt = now;
+    if (ticket) republishTicket(ticket, now);
     doc.items = items;
     doc.createdAt = now;
     doc.updatedAt = now;

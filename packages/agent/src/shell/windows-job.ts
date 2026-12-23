@@ -13,7 +13,7 @@ let binding: Promise<typeof Job | undefined> | undefined;
 async function loadJob(): Promise<typeof Job | undefined> {
   const native = await import("@seydx/win-job").catch(() => undefined);
   if (!native?.supported) return undefined;
-  // Pi owns spawn, so claim only the expected executable inside this command's async scope.
+  // Pi's Shell.exec does not expose the process it spawns.
   channel("child_process").subscribe((message) => {
     const launch = launches.getStore();
     if (!launch?.attach || !isRecord(message) || !(message.process instanceof ChildProcess)) return;
@@ -40,9 +40,7 @@ export async function withWindowsJob(
   const terminate = () => {
     try {
       job?.terminate();
-    } catch {
-      // Pi still cancels its own shell.
-    }
+    } catch {}
   };
   const launch: Launch = {
     program,
@@ -52,10 +50,9 @@ export async function withWindowsJob(
         job = new WindowsJob({ killOnClose: false, allowBreakaway: false });
         job.assign(child.pid);
       } catch {
-        // A nested job or missing rights leaves the command to Pi's own cancellation.
         return;
       }
-      // Pi stops the root by PID. Reap descendants only once the root has exited.
+      // Pi cancels with `taskkill /T /PID`, which needs the root process still alive.
       child.once("exit", () => {
         if (signal?.aborted) terminate();
         else signal?.addEventListener("abort", terminate, { once: true });

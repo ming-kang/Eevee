@@ -107,19 +107,20 @@ function clipToolResult(message: Message): Message {
   return { ...message, content: [{ type: "text", text: clipped }] };
 }
 
-function notify(listener: () => void) {
+function notifyIgnoringErrors(listener: () => void) {
   try {
     listener();
-  } catch {
-    // A listener failure must not discard a valid handoff or trigger another model call.
-  }
+  } catch {}
 }
 
-function outputBudget(model: Model<Api>, messages: readonly Message[], cached: boolean) {
+function outputBudget(
+  model: Model<Api>,
+  messages: readonly Message[],
+  recordedUsageApplies: boolean,
+) {
   const max = Math.min(SUMMARY_MAX_TOKENS, model.maxTokens || SUMMARY_MAX_TOKENS);
   if (model.contextWindow <= 0) return max;
-  // Recorded usage only describes the unmodified prefix, not a clipped transcript.
-  const input = cached
+  const input = recordedUsageApplies
     ? estimateContextTokens(messages).tokens
     : messages.reduce((n, message) => n + estimateMessageTokens(message), 0);
   return Math.min(max, model.contextWindow - input);
@@ -154,7 +155,8 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
           timestamp: api.now(),
         },
       ];
-      const maxTokens = outputBudget(model, messages, kept !== undefined);
+      const usesUnmodifiedPrefix = kept !== undefined;
+      const maxTokens = outputBudget(model, messages, usesUnmodifiedPrefix);
       if (maxTokens <= 0) return;
       const attempt = async () => {
         const response = await api.models.completeSimple(
@@ -172,7 +174,7 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
             ...(thinking === "off" ? {} : { reasoning: thinking }),
           },
         );
-        notify(() => options.onUsage?.(ref, response.usage));
+        notifyIgnoringErrors(() => options.onUsage?.(ref, response.usage));
         return response;
       };
       const response = await retryAssistantCall(
@@ -203,7 +205,7 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
     const { text, usage } = result;
     const files = extractFileOps(compaction.entries);
     const { summary, readFiles, modifiedFiles } = checkpointSummary(text, files, blocks);
-    notify(() =>
+    notifyIgnoringErrors(() =>
       options.onCompact?.({
         conversationId: api.conversationId,
         reason: compaction.reason,

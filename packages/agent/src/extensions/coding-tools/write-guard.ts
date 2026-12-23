@@ -119,8 +119,7 @@ export function createWriteGuard() {
     async execute(args, api, context) {
       const env = api.env;
       if (env === undefined) return tool.execute(args, api, context);
-      // Pi Durable runs writeFile inside its shared per-path edit/write queue, so the
-      // revision check and the write stay atomic against edits in the same environment.
+      // Pi calls writeFile inside its per-file mutation queue, so no edit lands between check and write.
       const guarded = overrideEnv(env, "writeFile", async (path, content, ctx) => {
         const versions = reads.get(api.conversationId)?.versions;
         const key = await canonicalKey(env, path, ctx);

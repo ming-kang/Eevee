@@ -53,7 +53,7 @@ export function parseByteRange(
   return start > end ? "unsatisfiable" : { start, end };
 }
 
-// An opaque sandbox's CORS requests cannot prove their origin. Give each workspace an unguessable asset prefix instead.
+// Sandboxed pages send `Origin: null`, so an unguessable path authorizes their requests.
 const serveSecret = randomBytes(32);
 const sandbox = "sandbox allow-scripts allow-forms allow-modals allow-downloads";
 

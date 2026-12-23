@@ -8,7 +8,6 @@ export function isPinnedToBottom(panel: Panel): boolean {
   return panel.scrollHeight - panel.scrollTop - panel.clientHeight <= BOTTOM_PIN_THRESHOLD_PX;
 }
 
-// Content can grow between a scroll event and the frame that handles it.
 export function grewWhilePinned(panel: Panel, wasPinned: boolean, previousTop: number): boolean {
   return wasPinned && panel.scrollTop >= previousTop && !isPinnedToBottom(panel);
 }

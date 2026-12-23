@@ -73,7 +73,7 @@ function findCodeRanges(text: string): CodeRange[] {
           const lineEndRaw = text.indexOf("\n", pos + fenceLen);
           const lineEnd = lineEndRaw === -1 ? text.length : lineEndRaw;
           const info = text.slice(pos + fenceLen, lineEnd);
-          // CommonMark: backtick fence info strings cannot contain backticks (those are inline spans).
+          // CommonMark: the info string of a backtick fence cannot contain backticks.
           if (fenceChar !== "`" || !info.includes("`")) {
             let scan = lineEndRaw === -1 ? text.length : lineEndRaw + 1;
             let fenceEnd = text.length;
