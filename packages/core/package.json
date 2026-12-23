@@ -16,12 +16,12 @@
     "test": "node ../../scripts/test.ts packages/core"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-durable": "1.10.0",
-    "@earendil-works/pi-schema": "1.10.0",
+    "@earendil-works/chord": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-durable": "1.11.0",
+    "@earendil-works/pi-schema": "1.11.0",
     "@eevee/agent": "0.0.4",
     "@eevee/protocol": "0.0.4",
-    "marked": "18.4.1"
+    "marked": "18.4.4"
   }
 }

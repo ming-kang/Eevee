@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { CodemodeToolDetails } from "@earendil-works/pi-durable/codemode";
 import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import { recordedFileOps } from "../src/shared/file-ops.ts";
@@ -34,15 +35,13 @@ test("codemode records real successful file paths despite previews, failures, an
     assert.equal(await readFile(join(th.dir, longPath), "utf8"), "sensitive body");
     assert.equal(await readFile(join(th.dir, "seed.txt"), "utf8"), "after");
 
-    const details = result.details as {
-      calls?: { name: string; args: string; status: string }[];
-    };
-    assert.equal(details.calls?.length, 4);
-    const writeCall = details.calls?.find((call) => call.name === "write");
+    const { calls } = result.details as CodemodeToolDetails;
+    assert.equal(calls.length, 4);
+    const writeCall = calls.find((call) => call.name === "write");
     assert.ok(writeCall);
     assert.equal(writeCall.args.includes(longPath), false);
     assert.match(writeCall.args, /\.\.\.$/);
-    assert.deepEqual(recordedFileOps(result.details), [
+    assert.deepEqual(recordedFileOps({ calls }), [
       { name: "write", path: longPath },
       { name: "read", path: "seed.txt" },
       { name: "edit", path: "seed.txt" },
@@ -92,7 +91,7 @@ test("codemode keeps file operations isolated per outer call", async () => {
   }
 });
 
-test("recordedFileOps parses only minimal valid operations", () => {
+test("recordedFileOps still reads file operations stored before Pi 1.11", () => {
   assert.deepEqual(recordedFileOps(undefined), []);
   assert.deepEqual(recordedFileOps({ calls: [] }), []);
   assert.deepEqual(

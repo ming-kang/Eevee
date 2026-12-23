@@ -38,6 +38,7 @@ function lazyPhotonImages(): ImageProcessor {
 export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
   const guard = createWriteGuard();
   const read = createReadTool({ images: options.images ?? lazyPhotonImages() });
+  read.subject ??= ({ path }) => ({ path });
   const readTool = withToolPromptMeta(guard.read(read), {
     promptSnippet: "Read file contents",
     promptGuidelines: ["Use read for file contents, with offset and limit for large files."],

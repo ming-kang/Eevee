@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
@@ -43,6 +44,44 @@ test("Router regeneration restores the prompt lost to compaction without duplica
     "Retry this prompt.",
     "Fresh answer.",
   ]);
+});
+
+test("Stop restores the original of a message queued just before the abort commits", async (t) => {
+  const started = Promise.withResolvers<void>();
+  const fixture = await openTestProject({
+    responses: [
+      async (_, options) => {
+        assert.ok(options?.signal);
+        started.resolve();
+        await once(options.signal, "abort");
+        return reply("", { stopReason: "aborted" });
+      },
+    ],
+  });
+  t.after(() => fixture.close());
+  const { router, root } = fixture.project;
+  await router.send("Start work.");
+  await started.promise;
+
+  const original = { text: "/review notes" };
+  const abort = root.abort.bind(root);
+  let id: number | undefined;
+  root.abort = async (...args) => {
+    await root.submit(
+      { type: "input", content: "Internal", entry: { kind: "test.notice" } },
+      context,
+    );
+    const sent = await router.send("Review the notes in detail.", context, {
+      mode: "followUp",
+      original,
+      request: { requestId: "late", fingerprint: "late" },
+    });
+    id = sent.submissionId;
+    return abort(...args);
+  };
+
+  const { restored } = await router.restoreInputs();
+  assert.deepEqual(restored, [{ id, ...original }]);
 });
 
 const image = (data: string) => ({ type: "image" as const, mimeType: "image/png", data });

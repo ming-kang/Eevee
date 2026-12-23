@@ -278,19 +278,16 @@ function composeSingleProvider(
   builtin: Provider | undefined,
   env: ComposeEnvironment | undefined,
 ): Provider {
-  if (builtin !== undefined) {
-    const wrapped = wrapProvider(builtin, providerConfig, env);
-    const transformed = wrapped.getAllModels?.() ?? wrapped.getModels();
-    validateAuthHeaderApis(providerId, providerConfig, transformed);
-    return wrapped;
-  }
-  if (providerConfig.oauth === "radius") {
-    const base = createRadiusProvider(providerId, providerConfig);
-    const wrapped = wrapProvider(base, providerConfig, env);
-    wrapped.getModels();
-    return wrapped;
-  }
-  return createCustomProvider(providerId, providerConfig, env);
+  const customRadius = builtin
+    ? providerId === "radius" && providerConfig.baseUrl !== undefined
+    : providerConfig.oauth === "radius";
+  const base = customRadius ? createRadiusProvider(providerId, providerConfig) : builtin;
+  if (!base) return createCustomProvider(providerId, providerConfig, env);
+
+  const wrapped = wrapProvider(base, providerConfig, env);
+  const transformed = wrapped.getAllModels?.() ?? wrapped.getModels();
+  validateAuthHeaderApis(providerId, providerConfig, transformed);
+  return wrapped;
 }
 
 export function prepareModelsConfig(

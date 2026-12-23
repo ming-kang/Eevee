@@ -46,18 +46,26 @@ async function authFor(runtime: ModelRuntime, provider: string, modelId?: string
   return runtime.models().getAuth(model);
 }
 
-function modelForStore(provider: string, id: string): ModelsStoreEntry["models"][number] {
+const radiusOrigin = "https://radius.test";
+
+function radiusCatalog(id: string): ModelsStoreEntry {
   return {
-    id,
-    name: id,
-    api: "openai-completions",
-    provider,
-    baseUrl: "https://openrouter.ai/api/v1",
-    input: ["text"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    reasoning: false,
-    contextWindow: 1000,
-    maxTokens: 100,
+    source: radiusOrigin,
+    checkedAt: Date.now(),
+    models: [
+      {
+        id,
+        name: id,
+        api: "pi-messages",
+        provider: "radius",
+        baseUrl: `${radiusOrigin}/v1`,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        reasoning: false,
+        contextWindow: 1000,
+        maxTokens: 100,
+      },
+    ],
   };
 }
 
@@ -591,19 +599,22 @@ test("custom providers wrap ApiKeyAuth once without double-executing commands or
   });
 });
 
-test("provider models refresh after catalog hydrate replaces memoized models", async () => {
+test("Radius only replaces memoized models with a catalog from the configured gateway", async () => {
   await withTempDir(async (dir) => {
-    const runtime = await runtimeFor(join(dir, "radius"), {
-      radius: { oauth: "radius", baseUrl: "https://radius.test", compat: { customFlag: true } },
+    const runtime = await runtimeFor(dir, {
+      radius: { baseUrl: `${radiusOrigin}/v1`, compat: { customFlag: true } },
     });
     const radius = runtime.models().getProvider("radius");
     assert.ok(radius);
     const before = radius.getModels();
-    assert.equal(before, radius.getModels());
-    await runtime.modelsStore.write("radius", {
-      models: [modelForStore("radius", "refreshed-radius-model")],
-      checkedAt: Date.now(),
-    });
+    assert.deepEqual(before, []);
+    const catalog = radiusCatalog("refreshed-radius-model");
+    for (const source of [undefined, "https://other.test"]) {
+      await runtime.modelsStore.write("radius", { ...catalog, source });
+      await runtime.hydrateStoredCatalogs();
+      assert.equal(radius.getModels(), before);
+    }
+    await runtime.modelsStore.write("radius", catalog);
     await runtime.hydrateStoredCatalogs();
     const after = radius.getModels();
     assert.notEqual(after, before);
@@ -812,12 +823,9 @@ test("ModelRuntime.replaceConfig builds from the current file, hydrates stored c
     assert.deepEqual(Object.keys(runtime.config().providers), ["imported"]);
     assert.equal((await authFor(runtime, "imported", "m2"))?.auth.apiKey, "import-secret");
 
-    await runtime.modelsStore.write("radius", {
-      models: [modelForStore("radius", "stored-radius")],
-      checkedAt: Date.now(),
-    });
+    await runtime.modelsStore.write("radius", radiusCatalog("stored-radius"));
     await runtime.replaceConfig(() => ({
-      providers: { radius: { oauth: "radius", baseUrl: "https://radius.test" } },
+      providers: { radius: { oauth: "radius", baseUrl: radiusOrigin } },
     }));
     assert.ok(runtime.resolveModel({ provider: "radius", modelId: "stored-radius" }));
     const radiusText = await readFile(file, "utf8");

@@ -1,16 +1,21 @@
 import { isRecord } from "./guards.ts";
 
-export type FileOperation = { name: "read" | "write" | "edit"; path: string };
+type FileOperation = { name: "read" | "write" | "edit"; path: string };
 
-export function isFileTool(name: unknown): name is FileOperation["name"] {
-  return name === "read" || name === "write" || name === "edit";
+function fileOperation(name: unknown, path: unknown): FileOperation[] {
+  if (name !== "read" && name !== "write" && name !== "edit") return [];
+  return typeof path === "string" && path ? [{ name, path }] : [];
 }
 
 export function recordedFileOps(details: unknown): readonly FileOperation[] {
-  if (!isRecord(details) || !Array.isArray(details.fileOps)) return [];
-  return details.fileOps.flatMap((op) =>
-    isRecord(op) && isFileTool(op.name) && typeof op.path === "string" && op.path
-      ? [{ name: op.name, path: op.path }]
+  if (!isRecord(details)) return [];
+  if (Array.isArray(details.fileOps)) {
+    return details.fileOps.flatMap((op) => (isRecord(op) ? fileOperation(op.name, op.path) : []));
+  }
+  if (!Array.isArray(details.calls)) return [];
+  return details.calls.flatMap((call) =>
+    isRecord(call) && call.status === "ok" && isRecord(call.subject)
+      ? fileOperation(call.name, call.subject.path)
       : [],
   );
 }

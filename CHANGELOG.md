@@ -142,6 +142,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- A custom Radius gateway now handles both sign-in and model refresh. Refresh models after upgrading if your cached catalog has no gateway recorded.
+- Stopping the Router restores messages queued just before it stops, including their original text and attachments.
+- The file tools preserve a leading `@` and Unicode spaces in file names.
 - Usage by day and by role says when models have no price instead of showing `$0`.
 - Every copy button says when copying fails.
 - `ev status` and `ev doctor` report the version of the running Engine instead of the installed one, and `ev doctor` says when a restart is needed.

@@ -128,6 +128,21 @@ test("codemode resolves schema-less tools to text and discovers APIs with api()"
   assert.match(apiValue.searched, /tools\.grep\(/);
 });
 
+test("a direct call to a script-only tool explains how to call it through codemode", async (t) => {
+  const codemode = createCodemodeExtension();
+  const th = await createTestHarness({
+    extensions: [codemode, createCodingToolsExtension({ searchTools: true })],
+  });
+  t.after(() => th.cleanup());
+  const conversation = await th.createConversation({ modelTools: codemode.tools });
+  const [result] = await runTurn(th, conversation, [
+    toolMessage("find", { pattern: "*.txt" }),
+    textMessage("done"),
+  ]);
+  assert.equal(result?.isError, true);
+  assert.match(resultText(result), /await tools\.find\(args\)/);
+});
+
 test("codemode store/load persists across calls in a conversation", async () => {
   const th = await createTestHarness({
     extensions: [createCodemodeExtension(), createCodingToolsExtension({ searchTools: true })],

@@ -4,6 +4,7 @@ import {
   type EntryId,
   type Harness,
   InboxDoc,
+  type InboxItem,
   ROOT_CONVERSATION_ID,
   type SubmissionId,
   type Tx,
@@ -190,53 +191,44 @@ export async function readRouterMessage(
   return writtenMessage(message.content, undefined);
 }
 
+type QueuedInput = Exclude<InboxItem, { mode: "write" }>;
+
+function isUserInput(item: InboxItem): item is QueuedInput {
+  return item.mode !== "write" && (item.entry === undefined || item.entry.kind === UserEntry.kind);
+}
+
 export async function restoreRouterInputs(
   harness: Harness,
   root: Conversation,
   id: number | undefined,
   context: Context,
 ): Promise<RestoreRouterInputsResponse> {
-  const [inbox, submissions] = await Promise.all([
-    harness.snapshot(InboxDoc, root.id, context),
-    harness.snapshot(RouterSubmissionsDoc, context),
-  ]);
-  const originals = submissions?.originals;
-  async function release(withdrawn: readonly { id: number }[]) {
-    if (!originals) return;
+  let inputs: QueuedInput[];
+  if (id === undefined) {
+    const { withdrawn } = await root.abort(context);
+    inputs = withdrawn.filter((item) => item.conversationId === root.id && isUserInput(item));
+  } else {
+    const inbox = await harness.snapshot(InboxDoc, root.id, context);
+    const input = inbox?.items.find((item) => item.id === id);
+    if (!input || !isUserInput(input)) return { restored: [] };
+    const result = await harness.abortSubmission(input.id, context, root.id);
+    inputs = result === "aborted" ? [input] : [];
+  }
+  if (!inputs.length) return { restored: [] };
+
+  const { originals } = (await harness.snapshot(RouterSubmissionsDoc, context)) ?? {};
+  if (originals) {
     await harness.commit(async (tx) => {
       const doc = await tx.doc(RouterSubmissionsDoc);
-      await keepDrafts(tx, doc, { withdrawn: withdrawn.map((input) => input.id) });
+      await keepDrafts(tx, doc, { withdrawn: inputs.map((input) => input.id) });
     }, context);
   }
-  const inputs = (inbox?.items ?? []).flatMap((item) =>
-    item.mode !== "write" && (item.entry === undefined || item.entry.kind === "pi.user")
-      ? [{ id: item.id, ...writtenMessage(item.content, originals?.[item.id]) }]
-      : [],
-  );
-  if (id !== undefined) {
-    const input = inputs.find((item) => item.id === id);
-    const result = input && (await harness.abortSubmission(input.id, context, root.id));
-    const restored = result === "aborted" && input ? [input] : [];
-    await release(restored);
-    return { restored };
-  }
-  await root.abort(context);
-  const records = await Promise.all(
-    inputs.map(async (input) => ({
-      input,
-      record: await (await harness.submission(input.id, context))?.status(context),
+  return {
+    restored: inputs.map(({ id, content }) => ({
+      id,
+      ...writtenMessage(content, originals?.[id]),
     })),
-  );
-  const restored = records.flatMap(({ input, record }) =>
-    record?.type === "input" &&
-    record.status === "unanswered" &&
-    record.reason === "aborted" &&
-    record.entry === undefined
-      ? [input]
-      : [],
-  );
-  await release(restored);
-  return { restored };
+  };
 }
 
 const LIMIT = 200;
