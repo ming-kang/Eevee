@@ -119,8 +119,8 @@ function main(): void {
   }
 
   const home = mkdtempSync(join(tmpdir(), "eevee-test-home-"));
-  mkdirSync(join(home, "tmp"));
   try {
+    mkdirSync(join(home, "tmp"));
     const result = spawnSync(
       process.execPath,
       ["--conditions=eevee-source", "--test", ...passthrough, ...files],
@@ -130,7 +130,7 @@ function main(): void {
         env: createTestEnvironment(process.env, home),
       },
     );
-    process.exit(result.status ?? 1);
+    process.exitCode = result.status ?? 1;
   } finally {
     rmSync(home, { recursive: true, force: true, maxRetries: 3 });
   }

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempDisposableSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createTestEnvironment } from "./test.ts";
@@ -36,4 +39,25 @@ test("createTestEnvironment strips EEVEE_HOME, credentials, and proxy variables 
   assert.equal(env.https_proxy, undefined);
   assert.equal(env.PATH, "/usr/bin");
   assert.equal(env.SYSTEMROOT, "C:\\Windows");
+});
+
+test("the test runner removes its isolated home and returns the suite's exit code", () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "eevee-runner-"));
+  const file = join(dir.path, "fixture.test.ts");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    TEMP: dir.path,
+    TMP: dir.path,
+    TMPDIR: dir.path,
+  };
+  delete env.NODE_TEST_CONTEXT;
+  for (const status of [0, 1]) {
+    writeFileSync(file, status === 0 ? "" : 'throw new Error("fixture failure");');
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, "test.ts"), file], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, status, result.stderr + result.stdout);
+    assert.deepEqual(readdirSync(dir.path), ["fixture.test.ts"]);
+  }
 });
