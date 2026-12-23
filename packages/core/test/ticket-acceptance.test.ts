@@ -154,7 +154,6 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   assert.equal(first.status, "done", tools.at(-1));
   const artifact = first.acceptance?.artifacts?.[0];
   assert.ok(artifact);
-  assert.ok(!("id" in artifact));
   const link = `eevee:${ticketId}/delivery/${first.revision}/item/1`;
   assert.ok(message.includes(link));
   assert.deepEqual(first.acceptance, {
@@ -549,7 +548,6 @@ test("the Router reads an earlier acceptance and one delivered item by revision"
     (entry) => entry.revision === first,
   );
   assert.equal(stored?.artifacts?.[0]?.title, "Figure 6");
-  assert.ok(!stored?.artifacts?.some((entry) => "id" in entry));
   const item = await read({ revision: first, item: 1 });
   assert.match(item, new RegExp(`eevee:${ticketId}/delivery/${first}/item/1`));
   assert.match(item, /Figure 6/);

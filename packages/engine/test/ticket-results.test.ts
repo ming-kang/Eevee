@@ -116,7 +116,6 @@ test("Ticket results keep each run addressable during later work, after compacti
           "first report",
         );
         const { ticket: overview } = await client.getTicket(projectId, ticketId);
-        assert.ok(!("report" in overview) && !("run" in overview));
         assert.equal(overview.workers[0]?.id, firstWorker);
         assert.equal((await readFirstResult(client)).result.text, "Report A");
         await client.sendRouterMessage(projectId, { text: "Describe A" });

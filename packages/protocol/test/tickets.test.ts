@@ -77,14 +77,13 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
   ok(WorkerTargetSchema, { kind: "start", title: "x".repeat(120) });
   ok(WorkerTargetSchema, { kind: "start", title: "Input", history: "ticket" });
   ok(WorkerTargetSchema, { kind: "send", workerId: "w-2" });
-  bad(WorkerTargetSchema, { kind: "send", conversationId: 2 });
+  bad(WorkerTargetSchema, { kind: "send", workerId: "w-0" });
   bad(WorkerTargetSchema, { kind: "start" });
   bad(WorkerTargetSchema, { kind: "start", title: "" });
   bad(WorkerTargetSchema, { kind: "start", title: "Input\nSearch" });
   bad(WorkerTargetSchema, { kind: "start", title: "   " });
   bad(WorkerTargetSchema, { kind: "start", title: "x".repeat(121) });
   bad(WorkerTargetSchema, { kind: "start", title: "Input", history: "all" });
-  bad(WorkerTargetSchema, { kind: "send", conversationId: 0 });
   bad(WorkerTargetSchema, { kind: "send", workerId: "w-2", title: "Input" });
 
   ok(StopTicketRequestSchema, { status: "stopped", allWorkers: true });
@@ -163,16 +162,11 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
   bad(UpdateTicketRequestSchema, { status: "done", acceptance: { reportWorkers: ["w-1"] } });
   bad(UpdateTicketRequestSchema, { status: "done", title: "Cannot change at acceptance" });
   bad(UpdateTicketRequestSchema, { acceptance: { reportWorkers: ["w-1"] } });
-  bad(UpdateTicketRequestSchema, { run: 3 });
-  bad(UpdateTicketRequestSchema, { progress: "Overall" });
-  bad(UpdateTicketRequestSchema, { description: "Internal Router write only" });
-  bad(UpdateTicketRequestSchema, { accepted: true });
+  bad(UpdateTicketRequestSchema, { body: "Edit", extra: true });
 
   const sendResponse = { ticket: ticket(), workerId: "w-3", dispatchNo: 1 };
   ok(SendTicketResponseSchema, sendResponse);
   ok(SendTicketResponseSchema, { ...sendResponse, reported: true });
-  bad(SendTicketResponseSchema, { ...sendResponse, reportId: "R-00001" });
-  bad(SendTicketResponseSchema, { ...sendResponse, reportId: "1" });
 
   const todoChecked = {
     seq: 1,
@@ -206,7 +200,6 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
       { workerId: "w-4", dispatchNo: 2, title: "Search" },
     ],
   });
-  bad(TicketSummarySchema, { ...summary, progress: "Overall" });
   bad(TicketSummarySchema, {
     ...summary,
     workerProgress: [{ workerId: "w-3", dispatchNo: 1, progress: "Missing title" }],

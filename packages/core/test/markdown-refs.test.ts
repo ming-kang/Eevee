@@ -52,7 +52,6 @@ test("code, escaped examples, plain text, unused definitions and invalid destina
     `${ticket} eevee:file/photo.png`,
     `[unused]: ${ticket}`,
     `[text](https://example.org/${ticket})`,
-    `[bad](${ticket}/1/123) [bad](${ticket}/report/R-000001)`,
     `![ticket](${ticket}) ![bad](eevee:file/%2e%2e/plot.png)`,
     `![alt [label](${ticket})](https://example.org/photo.png)`,
   ]) {

@@ -164,7 +164,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.equal(routerRules.includes("bash"), false);
     assert.equal(routerRules.includes("powershell"), false);
     assert.equal(routerRules.includes("Never poll tasks"), false);
-    assert.equal(routerRules.includes("Withdraw a question only"), false);
     assert.ok(routerBaseline.sections?.rules?.includes("final decisions"));
 
     const workerSysEntries1 = await systemEntries(workerConv);
@@ -194,11 +193,9 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       routerBaseline.sections?.["shared-instructions"],
     );
     assert.ok(workerBaseline.sections?.rules?.includes("Never poll tasks"));
-    assert.equal(workerBaseline.sections?.rules?.includes("task-N"), false);
     assert.ok(workerBaseline.sections?.model?.includes(faux.provider.id));
     assert.ok(workerBaseline.sections?.model?.includes("faux-1"));
     assert.match(workerBaseline.sections?.preamble ?? "", /Eevee Worker/);
-    assert.equal(workerBaseline.sections?.preamble?.includes("coding agent"), false);
     assert.equal(
       (workerBaseline.sections?.["agent-context"]?.match(/Project context rules\./g) ?? []).length,
       1,

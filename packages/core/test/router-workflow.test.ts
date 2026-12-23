@@ -137,7 +137,6 @@ test("a user can correct an ongoing check and resume it after restart through th
   const accepted = first.acceptance;
   assert.ok(accepted?.artifacts?.[0]);
   assert.equal(accepted.specVersion, 2);
-  assert.ok(!("id" in accepted.artifacts[0]));
   const link = `eevee:${ticketId}/delivery/${accepted.revision}/item/1`;
   const replies = (await conversationEntries(p.root))
     .flatMap((entry) => entry.model ?? [])

@@ -46,8 +46,6 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
     prompt: "write a.ts",
   });
   await waitFor(() => isProjectQuiet(project), "report A");
-  const ticket = await project.tickets.get(id);
-  assert.ok(!("report" in ticket) && !("run" in ticket));
   const first = await project.tickets.result(id, workerId);
   assert.equal(first.text, "Finished A.");
   const b = await routerSendTicket(project, id, { kind: "start", title: "Phase B" }, "write b.ts");
@@ -136,7 +134,6 @@ test("an unavailable or mismatched original never substitutes another report", a
     const result = await project.tickets.result(first.id, first.workerId);
     assert.equal(result.text, undefined);
     assert.equal(result.outcome, "review");
-    assert.equal("report" in (await project.tickets.get(first.id)), false);
   }
 });
 

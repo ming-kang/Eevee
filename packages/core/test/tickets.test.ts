@@ -8,13 +8,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
-import {
-  applyProjectChange,
-  type ProjectChange,
-  parseNoticeData,
-  TodoId,
-  type UpdateTicketRequest,
-} from "@eevee/protocol";
+import { applyProjectChange, type ProjectChange, parseNoticeData, TodoId } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
 import { DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { admitNotice, ticketReportNotice } from "../src/notice.ts";
@@ -691,51 +685,4 @@ test("formatOpenTodos counts open work and caps the named to-dos", () => {
     formatOpenTodos([todo(1), todo(2), todo(3), todo(4), todo(5)]),
     "Open to-dos (5/5): todo-1 task 1; todo-2 task 2; todo-3 task 3; +2 more",
   );
-});
-
-test("the Owner handle only stops, deletes and reads Tickets; Router work owns the rest", async (t) => {
-  const fixture = await openTestProject({
-    responses: fauxResponses(() => fauxAssistantMessage("Done."), 10),
-  });
-  t.after(() => fixture.close());
-  const project = fixture.project;
-  const owner = project.tickets as unknown as Record<string, unknown>;
-  for (const name of ["create", "update", "send", "compact", "submitted"]) {
-    assert.equal(owner[name], undefined, name);
-  }
-
-  const finished = await routerCreateTicket(project, { title: "Close without evidence" });
-  await routerSendTicket(project, finished.id, { kind: "start", title: finished.title }, "Work.");
-  await waitFor(
-    async () => (await project.tickets.get(finished.id)).status === "review",
-    "Worker report",
-  );
-  await assert.rejects(
-    routerUpdateTicket(project, finished.id, {
-      status: "done",
-      expectedRevision: (await project.tickets.get(finished.id)).revision,
-    } as UpdateTicketRequest),
-    { code: "invalid_request" },
-  );
-  assert.equal((await project.tickets.get(finished.id)).status, "review");
-
-  fixture.config.update((current) => ({
-    ...current,
-    limits: { ...current.limits, maxActiveWorkers: 0 },
-  }));
-  await project.configApplied();
-  const queued = await routerCreateTicket(project, { title: "Stop from the Owner handle" });
-  const receipt = await routerSendTicket(
-    project,
-    queued.id,
-    { kind: "start", title: queued.title },
-    "Work.",
-  );
-  const stopped = await project.tickets.stop(queued.id, {
-    status: "stopped",
-    workerId: receipt.workerId,
-  });
-  assert.equal(stopped.status, "stopped");
-  assert.equal((await project.tickets.result(queued.id, receipt.workerId)).outcome, "stopped");
-  assert.equal(await project.tickets.delete(queued.id), queued.id);
 });

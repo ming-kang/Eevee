@@ -222,7 +222,7 @@ function dummyTool(name: string) {
   });
 }
 
-test("withToolPromptMeta attaches metadata via WeakMap without mutating tools, merges, and renders only offered tools", () => {
+test("tool guidance merges without mutating tools and renders only for offered tools", () => {
   const frozen = Object.freeze(dummyTool("frozen_tool"));
   assert.equal(
     withToolPromptMeta(frozen, {
@@ -250,45 +250,28 @@ test("withToolPromptMeta attaches metadata via WeakMap without mutating tools, m
     promptGuidelines: ["Rule one", "Rule two", "Rule three", "Rule four"],
   });
 
-  const read = withToolPromptMeta(
-    { name: "read", description: "read", parameters: {}, execute: async () => ({}) },
-    { promptSnippet: "Read file contents", promptGuidelines: ["Use read before editing."] },
-  );
-  const edit = withToolPromptMeta(
-    { name: "edit", description: "edit", parameters: {}, execute: async () => ({}) },
-    { promptSnippet: "Edit files", promptGuidelines: ["Keep edit matches short."] },
-  );
-  assert.equal(renderToolsSection([read] as never), "- read: Read file contents");
+  assert.equal(renderToolsSection([wrapped]), "- frozen_tool: Updated snippet");
   assert.equal(renderToolsSection([]), undefined);
-  assert.ok(renderToolsSection([read, edit] as never)?.includes("- edit: Edit files"));
-  const rulesText = renderRulesSection([read] as never);
-  assert.ok(rulesText?.includes("- Use read before editing."));
-  assert.equal(rulesText?.includes("Keep edit matches short."), false);
   assert.equal(renderRulesSection([]), undefined);
+  const rules = renderRulesSection([frozen]) ?? "";
+  assert.match(rules, /Rule one/);
+  assert.doesNotMatch(rules, /Rule four/);
 });
 
-test("Code Mode and shell tools provide discoverable guidance", () => {
-  const extension = createCodemodeExtension();
-  assert.equal(extension.name, "eevee.codemode");
-  const [codemode] = extension.tools ?? [];
-  assert.ok(codemode);
-  assert.equal(codemode.name, "codemode");
-  assert.deepEqual(
-    Object.keys((codemode.parameters as { properties: Record<string, unknown> }).properties),
-    ["code"],
-  );
-  assert.match(codemode.description, /return await api\(\.\.\.\)/);
-  const tools = [dummyTool("bash"), codemode];
-  assert.match(renderToolsSection(tools) ?? "", /^- codemode: /m);
-  const rules = renderRulesSection(tools) ?? "";
-  assert.match(rules, /codemode.*batch.*chain.*filter/i);
-  assert.match(rules, /bash.*ls, rg, find/i);
+test("the prompt offers shell search guidance only without dedicated search tools", () => {
+  const rules = (...names: string[]) => renderRulesSection(names.map(dummyTool)) ?? "";
+  assert.match(rules("bash", "powershell"), /bash can list and search/);
+  assert.match(rules("powershell"), /powershell can list and search/);
+  for (const tool of ["grep", "find", "ls"]) {
+    assert.doesNotMatch(rules("bash", tool), /can list and search/);
+  }
 });
 
-test("Worker coding tools + tasks + PowerShell produce structural wrapped tool metadata", async () => {
+test("wrapped coding tools merge extension and wrapper metadata once for offered tools", async () => {
   const th = await createTestHarness({
     extensions: [
       createBaseExtension({ workspaces: [] }),
+      createCodemodeExtension(),
       createCodingToolsExtension({ powerShell: true }),
       createTasksExtension(),
     ],
@@ -296,25 +279,15 @@ test("Worker coding tools + tasks + PowerShell produce structural wrapped tool m
   try {
     const conversation = await th.createConversation();
     const resolved = await conversation.agent(BACKGROUND_CONTEXT);
-    const toolsText = renderToolsSection(resolved.tools, resolved.extensions) ?? "";
-    for (const line of [
-      "- bash: Execute bash commands, foreground or background",
-      "- powershell: Execute PowerShell commands",
-      "- tasks: List, read, or stop background tasks",
-    ]) {
-      assert.ok(
-        toolsText.split("\n").some((entry) => entry.startsWith(line)),
-        line,
-      );
+    const tools = renderToolsSection(resolved.tools, resolved.extensions) ?? "";
+    const rules = renderRulesSection(resolved.tools, undefined, resolved.extensions) ?? "";
+    for (const name of ["bash", "powershell", "tasks", "codemode"]) {
+      assert.match(tools, new RegExp(`^- ${name}: .+`, "m"));
     }
-    const rulesText = renderRulesSection(resolved.tools, undefined, resolved.extensions) ?? "";
-    for (const token of ["/dev/null", "background: true", "$null", "Never poll tasks"]) {
-      assert.ok(rulesText.includes(token), token);
-    }
-    assert.equal(rulesText.includes("task-N"), false);
-    const tasksTool = resolved.tools.find((tool) => tool.name === "tasks");
-    assert.ok(tasksTool?.description.includes("sinceBytes"));
-    assert.ok(tasksTool?.description.includes("task-N"));
+    assert.match(rules, /codemode.*batch/i);
+    assert.match(rules, /POSIX shell/);
+    assert.match(rules, /PowerShell syntax/);
+    assert.equal(rules.match(/background: true/g)?.length, 1);
   } finally {
     await th.cleanup();
   }

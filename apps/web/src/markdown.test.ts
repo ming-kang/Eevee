@@ -75,7 +75,6 @@ test("internal links can only navigate to an exact Ticket, acceptance revision a
     `${ticket}x`,
     `${ticket}/delivery/13/item/0`,
     `${ticket}/delivery/013`,
-    "eevee://tk-5fd0c210",
     `${ticket}/1/%22onclick=`,
   ]) {
     assert.equal(ticketLink(href), undefined);

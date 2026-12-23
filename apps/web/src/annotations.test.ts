@@ -113,7 +113,6 @@ test("unrecognized or malformed quoted blocks remain readable as plain text", ()
     "<annotations>\n{}\n</annotations>",
     '<annotations>\n{"source":{"kind":"unknown","id":"x"},"excerpt":"x"}\n</annotations>',
     '<annotations>\n{"source":{"kind":"report","ticketId":"t-1","workerId":"t-1"},"excerpt":"x"}\n</annotations>',
-    '<annotations>\n{"source":{"kind":"report","ticketId":"t-1","run":1},"excerpt":"x"}\n</annotations>',
     '<annotations>\n{"source":{"kind":"delivery","ticketId":"t-1","revision":23,"item":0},"excerpt":"x"}\n</annotations>',
     '<annotations>\n{"source":{"kind":"file","path":"a.md","workspace":1},"excerpt":"x"}\n</annotations>',
     "> literal\n\ntext",

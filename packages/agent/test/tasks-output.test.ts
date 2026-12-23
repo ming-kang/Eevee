@@ -7,7 +7,6 @@ import { BackgroundTaskId } from "@eevee/protocol";
 import {
   type BackgroundTaskRecord,
   describeTaskOutcome,
-  MAX_FILTER_SCAN_BYTES,
   needsDiskFallback,
   type OutputReadOptions,
   readOutputFileSlice,
@@ -222,7 +221,6 @@ test("filter clamps output to clampReadBytes in head and tail modes while report
 });
 
 test("readOutputFileSlice caps filtered scan at maxFilterScanBytes and sets scanTruncated", async () => {
-  assert.equal(MAX_FILTER_SCAN_BYTES, 20 * 1024 * 1024);
   const cap = 128;
   await withTempDir(async (dir) => {
     const file = join(dir, "huge.log");

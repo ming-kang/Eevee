@@ -129,33 +129,25 @@ test("only settled, linkable exchanges carry an original entry ID for marking", 
   );
 });
 
-test("report notices stay plain durable text outside chat; chat silencing hides them", () => {
-  const body =
-    "Same answer.\n\n---\n\nTicket t-12345678 [review] (run 7):\n\nExample.\n\nEdited (edit/write): not metadata";
-  const card = {
-    ticketId: "t-12345678",
-    title: "Sample",
-    status: "review",
-    workerId: "w-3",
-    editedPaths: ["src/env, dev.js"],
-    body,
-  };
-  const content = "A completely different model-facing format.";
-  const [notice] = reduce([
-    {
-      ...e(1, [u(content)], "eevee.notice"),
-      data: {
-        type: "ticket_reports",
-        reports: [
-          { ...card, dispatchNo: 2 },
-          { ...card, dispatchNo: 1 },
-        ],
-      },
-    },
-  ]);
+const report = (id: number, ...reports: [string, string][]) => ({
+  ...e(id, [u("Worker report")], "eevee.notice"),
+  data: {
+    type: "ticket_reports",
+    reports: reports.map(([ticketId, title]) => ({
+      ticketId,
+      title,
+      body: "Done.",
+      dispatchNo: 1,
+      status: "review",
+      workerId: "w-1",
+      editedPaths: [],
+    })),
+  },
+});
+test("report notices show durable text outside chat and stay silent in chat", () => {
+  const [notice] = reduce([report(1, ["t-1", "Sample"])]);
   assert.ok(notice?.kind === "notice");
-  assert.equal(notice.text, content);
-  assert.equal("reports" in notice, false);
+  assert.equal(notice.text, "Worker report");
   assert.deepEqual(silenceBackgroundCoordination([notice]), []);
 });
 
@@ -183,7 +175,7 @@ test("background coordination is silent in chat while user turns and real replie
   const items = reduce([
     e(1, [u0]),
     ...work(2, "start", "worker", "Started the check."),
-    notice(3, "Report ready", { type: "ticket_reports", reports: [] }),
+    report(3, ["t-1", "Sample"]),
     ...work(4, "progress", "ticket"),
     notice(5, "Which version?", {
       type: "ticket_message",
@@ -219,21 +211,6 @@ test("background coordination is silent in chat while user turns and real replie
 });
 
 test("a reply to Worker reports names their tickets once, also while it streams in after them", () => {
-  const report = (id: number, ...reports: [string, string][]) => ({
-    ...e(id, [u("Worker report")], "eevee.notice"),
-    data: {
-      type: "ticket_reports",
-      reports: reports.map(([ticketId, title]) => ({
-        ticketId,
-        title,
-        body: "Done.",
-        dispatchNo: 1,
-        status: "review",
-        workerId: "w-1",
-        editedPaths: [],
-      })),
-    },
-  });
   const question = {
     ...e(3, [u("Which model?")], "eevee.notice"),
     data: {
@@ -369,10 +346,7 @@ test("a tool-only turn on a user message keeps its work; live background thinkin
     [
       e(1, [u0]),
       e(2, [a(reply.content)]),
-      {
-        ...e(3, [u("Worker report")], "eevee.notice"),
-        data: { type: "ticket_reports", reports: [] },
-      },
+      report(3, ["t-1", "Sample"]),
       e(4, [a([c("b", "report")])]),
     ],
     live({

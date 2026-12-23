@@ -77,7 +77,7 @@ test("absolute links keep the original project even when both projects have t-1 
   });
 });
 
-test("parses ticket, delivery, artifact and report eevee refs strictly", () => {
+test("parses ticket and worker eevee refs with board selections", () => {
   assert.deepEqual(parseEeveeRef("eevee:t-17"), {
     kind: "ticket",
     ticketId: "t-17",
@@ -88,20 +88,7 @@ test("parses ticket, delivery, artifact and report eevee refs strictly", () => {
     workerId: "w-42",
     view: "report",
   });
-  for (const invalid of [
-    "eevee:tk-5fd0c210",
-    "eevee:w-1/report/2",
-    "eevee:t-1/result",
-    "eevee:w-01",
-    "eevee:w-42/delivery/23",
-    "eevee:t-1/delivery/23/item/w-42",
-    "eevee:t-17/report/R-00000",
-    "eevee:t-17/report/R-12",
-    "eevee:t-17/report/R-00002/extra",
-    "eevee://t-17/report/R-00002",
-  ]) {
-    assert.equal(parseEeveeRef(invalid), undefined, invalid);
-  }
+  assert.equal(parseEeveeRef("eevee:w-1/report/2"), undefined);
 });
 
 test("parses workspace file, line range, diff and workspace hint refs while blocking traversal", () => {

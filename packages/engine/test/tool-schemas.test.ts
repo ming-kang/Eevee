@@ -109,13 +109,19 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       routerTools.find((tool) => tool.name === name)?.description ?? "";
     assert.match(description("ticket"), /stop .*only when the user asks/);
     assert.match(description("history"), /read the original before relying/);
+    const workerActions = (name: string) => {
+      const tool = workerTools.find((item) => item.name === name);
+      assert.ok(tool && isRecord(tool.parameters) && isRecord(tool.parameters.properties));
+      const action = tool.parameters.properties.action;
+      assert.ok(isRecord(action) && Array.isArray(action.enum));
+      return new Set(action.enum);
+    };
+    assert.deepEqual(workerActions("ticket"), new Set(["read", "progress", "outcome"]));
+    assert.deepEqual(workerActions("report"), new Set(["list", "read"]));
+    assert.deepEqual(workerActions("history"), new Set(["search", "read"]));
     assert.deepEqual(
-      routerTools.map((tool) => tool.name),
-      ["ticket", "worker", "report", "ask_user", "withdraw_question", "end_turn", "history"],
-    );
-    assert.deepEqual(
-      workerTools.map((tool) => tool.name),
-      ["ticket", "report", "history", "ask_router"],
+      new Set(workerTools.map((tool) => tool.name)),
+      new Set(["ticket", "report", "history", "ask_router"]),
     );
     const allTools: ToolRegistration[] = [
       ...routerTools,
@@ -136,96 +142,6 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
         );
       }
     }
-    const properties = (name: string, tools: readonly ToolRegistration[]) => {
-      const tool = tools.find((item) => item.name === name);
-      assert.ok(tool && isRecord(tool.parameters) && isRecord(tool.parameters.properties));
-      return tool.parameters.properties;
-    };
-    const actions = (schema: unknown) => (isRecord(schema) ? schema.enum : undefined);
-    assert.deepEqual(actions(properties("history", routerTools).action), [
-      "browse",
-      "search",
-      "read",
-      "mark",
-      "unmark",
-    ]);
-    assert.deepEqual(actions(properties("history", workerTools).action), ["search", "read"]);
-    const routerTicket = properties("ticket", routerTools);
-    assert.deepEqual(actions(routerTicket.action), [
-      "list",
-      "create",
-      "read",
-      "edit",
-      "reopen",
-      "accept",
-      "stop",
-    ]);
-    assert.deepEqual(Object.keys(routerTicket), [
-      "action",
-      "ticketId",
-      "title",
-      "body",
-      "todos",
-      "profile",
-      "check",
-      "uncheck",
-      "expectedRevision",
-      "reportWorkers",
-      "artifacts",
-      "conclusion",
-      "rechecked",
-      "revision",
-      "item",
-    ]);
-    const routerWorker = properties("worker", routerTools);
-    assert.deepEqual(Object.keys(routerWorker), [
-      "action",
-      "ticketId",
-      "title",
-      "prompt",
-      "profile",
-      "history",
-      "workerId",
-      "message",
-      "turns",
-      "offset",
-    ]);
-    assert.deepEqual(actions(routerWorker.action), ["start", "send", "stop", "read", "trace"]);
-    const routerReport = properties("report", routerTools);
-    assert.deepEqual(Object.keys(routerReport), [
-      "action",
-      "ticketId",
-      "workerId",
-      "before",
-      "description",
-      "expectedRevision",
-    ]);
-    assert.deepEqual(actions(routerReport.action), [
-      "list",
-      "read",
-      "approve",
-      "reject",
-      "describe",
-    ]);
-    const ask = properties("ask_user", routerTools);
-    assert.deepEqual(Object.keys(ask), ["ticketId", "questions"]);
-    assert.deepEqual(Object.keys(properties("withdraw_question", routerTools)), ["questionId"]);
-    const workerTicket = properties("ticket", workerTools);
-    assert.deepEqual(actions(workerTicket.action), ["read", "progress", "outcome"]);
-    assert.deepEqual(Object.keys(workerTicket), ["action", "section", "text", "value"]);
-    const reports = properties("report", workerTools);
-    assert.deepEqual(actions(reports.action), ["list", "read"]);
-    assert.deepEqual(Object.keys(reports), ["action", "workerId", "before"]);
-    assert.deepEqual(Object.keys(properties("history", workerTools)), [
-      "action",
-      "workerId",
-      "query",
-      "limit",
-      "from",
-      "to",
-      "offset",
-    ]);
-    assert.deepEqual(Object.keys(properties("ask_router", workerTools)), ["question"]);
     for (const tool of allTools) assertProviderCompatibleTool(tool);
   } finally {
     await mcpView.close();

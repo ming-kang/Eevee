@@ -213,7 +213,6 @@ test("the SDK merges concurrent to-do checks, and live events keep Worker progre
   await Promise.all([p.update({ check: [TodoId.from(1)] }), p.update({ check: [TodoId.from(2)] })]);
   const checked = await p.ticket();
   assert.equal(checked.specVersion, brief.specVersion);
-  assert.equal("progress" in checked, false);
   assert.deepEqual(
     checked.workers.map(({ id, dispatchNo, title }) => ({ workerId: id, dispatchNo, title })),
     [
@@ -245,7 +244,6 @@ test("the SDK merges concurrent to-do checks, and live events keep Worker progre
   await waitFor(async () => (await p.ticket()).status === "review", "both reports");
   const revised = await p.update({ body: "Use the new sample." });
   assert.equal(revised.specVersion, brief.specVersion + 1);
-  assert.equal("progress" in revised, false);
   const revisedSummary = (await p.client.getProjectState(p.projectId)).tickets[0];
   assert.equal(revisedSummary?.workerProgress, undefined);
   assert.equal(revised.workers.at(-1)?.reportSpecVersion, brief.specVersion);

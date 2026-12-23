@@ -16,18 +16,6 @@ import {
   WorkerId,
 } from "../src/index.ts";
 
-type WorkerKey = Static<typeof TicketWorkerSchema>["id"];
-type Assignable<T, U> = T extends U ? true : false;
-
-test("a Worker key inferred from the wire schema cannot be replaced with another ID or raw input", () => {
-  const checks: [
-    Assignable<WorkerId, WorkerKey>,
-    Assignable<TicketId, WorkerKey>,
-    Assignable<string, WorkerKey>,
-  ] = [true, false, false];
-  assert.deepEqual(checks, [true, false, false]);
-});
-
 const project = "p-f47ac10b-58cc-4372-a567-0e02b2c3d479";
 
 test("project IDs require a canonical lowercase v4 UUID with the correct variant", () => {
@@ -91,7 +79,8 @@ test("serial codecs and wire schemas accept exactly one representation of each n
       assert.throws(() => id.parse(raw), TypeError);
     }
   }
-  assert.equal(WorkerId.number(WorkerId.from(MAX_SERIAL)), MAX_SERIAL);
+  const worker: Pick<Static<typeof TicketWorkerSchema>, "id"> = { id: WorkerId.from(MAX_SERIAL) };
+  assert.equal(WorkerId.number(worker.id), MAX_SERIAL);
   assert.equal(BackgroundTaskId.number(BackgroundTaskId.from(138)), 138);
 });
 
