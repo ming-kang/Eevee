@@ -240,6 +240,7 @@ for (const native of [false, true]) {
             [
               call("worker", {
                 action: "start",
+                profile: "Balanced",
                 ticketId,
                 title: "API",
                 prompt: "Check Windows paths.",

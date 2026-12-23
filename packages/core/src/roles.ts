@@ -1,4 +1,4 @@
-import type { Models, ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type {
   AgentChange,
   CompactionSettings,
@@ -94,15 +94,6 @@ export function formatRouterReferences(workspaceCount: number): string {
     lines.push("Add ?workspace=<index-or-name> to target a specific workspace.");
   }
   return lines.join("\n");
-}
-
-export function parseModelSpec(spec: string, models: Models): ModelChoice | undefined {
-  const separator = spec.indexOf("/");
-  if (separator <= 0 || separator === spec.length - 1) return undefined;
-  const provider = spec.slice(0, separator);
-  const modelId = spec.slice(separator + 1);
-  if (models.getModel(provider, modelId) === undefined) return undefined;
-  return { provider, modelId };
 }
 
 export function resolveRoleExtensions(role: AgentRole, selection: RoleSelection): Extension[] {

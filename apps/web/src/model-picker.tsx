@@ -84,12 +84,10 @@ export function ModelCascader({
         : undefined,
     [models, value],
   );
-  const label = [
-    current?.name ?? value?.modelId ?? t(emptyLabel ?? (allowDefault ? "Default" : "Choose model")),
-    value?.thinkingLevel && (current ? current.reasoning : true) ? value.thinkingLevel : undefined,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const name =
+    current?.name ?? value?.modelId ?? t(emptyLabel ?? (allowDefault ? "Default" : "Choose model"));
+  const level = !current || current.reasoning ? value?.thinkingLevel : undefined;
+  const label = [name, level].filter(Boolean).join(" · ");
   const rowButton = (row: number) =>
     popover.current?.querySelector<HTMLButtonElement>(`[data-model-row="${row}"]`);
   const isCurrent = (model: ModelInfo | null) =>
@@ -324,7 +322,10 @@ export function ModelCascader({
           setOpen(!open);
         }}
       >
-        <span className="truncate">{label}</span>
+        <span className="model-label">
+          <span className="truncate">{name}</span>
+          {level && <span>· {level}</span>}
+        </span>
         <ChevronDown />
       </button>
       {open && (

@@ -1,26 +1,38 @@
-import type { ModelChoice, ProjectSummary, ProviderDetail } from "@eevee/protocol";
-import { Check, FolderOpen, Languages, Plug, RotateCw } from "lucide-react";
+import type {
+  ModelChoice,
+  ModelInfo,
+  ModelProfilesDocument,
+  ProjectSummary,
+  ProviderDetail,
+} from "@eevee/protocol";
+import { ArrowLeft, ChevronRight, FolderOpen, Languages, Plug, Plus, RotateCw } from "lucide-react";
 import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
 import { api, invalidateModelCatalog, useModelCatalog, useQuery } from "./api.ts";
 import { ThemeToggle } from "./appearance.tsx";
 import { BroadDirectoryNote, DirectoryBrowser } from "./directory-browser.tsx";
 import {
+  directoryName,
   directoryProblems,
   isBroadDirectory,
   resolveProjectTitle,
 } from "./directory-browser-core.ts";
 import type { Problem } from "./error-messages.ts";
 import { checkFields } from "./form-errors.ts";
-import { FieldError, useFormAction } from "./form-fields.tsx";
+import { FieldError, type FormAction, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { ModelCascader } from "./model-picker.tsx";
 import {
+  firstUnfinishedStep,
   isModelAvailable,
+  ONBOARDING_STEPS,
   type OnboardingDraft,
   type OnboardingStep,
-  onboardingStep,
+  onboardingProfiles,
+  type PickedProfiles,
   readOnboardingDraft,
+  saveOnboardingProfiles,
+  shownStep,
   writeOnboardingDraft,
 } from "./onboarding-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
@@ -29,6 +41,7 @@ import { ModelTestButton, ModelTestResult, useModelTest } from "./providers/mode
 import { refreshReadiness } from "./readiness.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
+import { WelcomePreview } from "./welcome-preview.tsx";
 import { SettingsButton } from "./workbench-sidebar.tsx";
 
 const AddProviderDialog = lazyPart(() =>
@@ -40,6 +53,8 @@ const SignInDialog = lazyPart(() =>
 );
 
 type OpenSettings = (section?: SettingsSection, provider?: string) => void;
+
+type SetupConfig = { router: ModelChoice | null; profiles: ModelProfilesDocument };
 
 export function Welcome({
   ready,
@@ -58,86 +73,271 @@ export function Welcome({
 }) {
   const { t, locale, setLocale } = useI18n();
   const catalog = useModelCatalog("available");
-  const failure = error || catalog.error;
+  const [revision, setRevision] = useState(0);
+  const settings = useQuery(api.getSettings, revision);
+  const profiles = useQuery(api.getModelProfiles, revision);
+  const [config, setConfig] = useState<SetupConfig>();
+  const wasCovered = useRef(covered);
+  useEffect(() => {
+    if (wasCovered.current && !covered) setRevision((current) => current + 1);
+    wasCovered.current = covered;
+  }, [covered]);
+  useEffect(() => {
+    if (settings.data && profiles.data)
+      setConfig({ router: settings.data.models?.router ?? null, profiles: profiles.data });
+  }, [settings.data, profiles.data]);
+  const failure = error || catalog.error || settings.error || profiles.error;
   return (
     <main className="welcome">
-      <ProjectAvatar logo />
-      <h1>Eevee</h1>
-      <ErrorLine message={failure} />
-      {failure ? (
+      <header className="welcome-bar">
+        <span className="welcome-brand">
+          <ProjectAvatar logo /> Eevee
+        </span>
+        <SettingsButton className="welcome-tool" open={() => openSettings()} />
         <button
           type="button"
-          className="primary"
-          onClick={() => {
-            invalidateModelCatalog();
-            retry();
-          }}
-        >
-          <RotateCw /> {t("Retry")}
-        </button>
-      ) : ready && catalog.data ? (
-        <Steps
-          models={catalog.data.models}
-          covered={covered}
-          openSettings={openSettings}
-          created={created}
-        />
-      ) : (
-        <Empty>{t("Connecting…")}</Empty>
-      )}
-      <div className="welcome-footer">
-        <SettingsButton className="welcome-settings" open={() => openSettings()} />
-        <button
-          type="button"
-          className="welcome-settings"
+          className="welcome-tool"
           lang={locale === "en" ? "zh-CN" : "en"}
           onClick={() => setLocale(locale === "en" ? "zh-CN" : "en")}
         >
           <Languages aria-hidden="true" /> {locale === "en" ? "中文" : "English"}
         </button>
         <ThemeToggle />
-      </div>
+      </header>
+      {!failure && ready && catalog.data && config ? (
+        <Setup
+          models={catalog.data.models}
+          config={config}
+          setConfig={setConfig}
+          covered={covered}
+          openSettings={openSettings}
+          created={created}
+        />
+      ) : (
+        <div className="welcome-pending">
+          <ErrorLine message={failure} />
+          {failure ? (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                invalidateModelCatalog();
+                setRevision((current) => current + 1);
+                retry();
+              }}
+            >
+              <RotateCw /> {t("Retry")}
+            </button>
+          ) : (
+            <Empty>{t("Connecting…")}</Empty>
+          )}
+        </div>
+      )}
     </main>
   );
 }
 
-function Steps({
+function Setup({
   models,
+  config,
+  setConfig,
   covered,
   openSettings,
   created,
 }: {
-  models: NonNullable<ReturnType<typeof useModelCatalog>["data"]>["models"];
+  models: readonly ModelInfo[];
+  config: SetupConfig;
+  setConfig: (config: SetupConfig) => void;
   covered: boolean;
   openSettings: OpenSettings;
   created: (project: ProjectSummary, icon: string) => void;
 }) {
-  const { t } = useI18n();
   const [draft, setDraft] = useState(readOnboardingDraft);
-  const [unusable, setUnusable] = useState<Problem>();
-  const [connecting, setConnecting] = useState(false);
-  const [signingIn, setSigningIn] = useState<ProviderDetail>();
-  const [browsing, setBrowsing] = useState(false);
-  const providers = useQuery(api.listProviders, models.length);
-  const step = onboardingStep(models, draft?.directory);
-  const list = useRef<HTMLOListElement>(null);
+  const [pickedRouter, setPickedRouter] = useState<ModelChoice>();
+  const [picked, setPicked] = useState<PickedProfiles>({});
+  const [back, setBack] = useState(false);
+  const unfinished = firstUnfinishedStep(models, config.router, config.profiles);
+  const step = shownStep(draft.step, unfinished);
+  const reached = ONBOARDING_STEPS.indexOf(step);
+  const [only] = models.length === 1 ? models : [];
+  const router =
+    [pickedRouter, config.router, only && { provider: only.provider, modelId: only.id }].find(
+      (choice) => isModelAvailable(choice, models),
+    ) ?? null;
+  const profiles = onboardingProfiles(config.profiles, picked, router, models);
+  const manage = () => openSettings("providers");
+  const stage = useRef<HTMLDivElement>(null);
   const previousStep = useRef(step);
-  const busy = covered || connecting || !!signingIn || browsing;
   useEffect(() => {
-    if (busy || previousStep.current === step) return;
+    if (covered || previousStep.current === step) return;
     previousStep.current = step;
-    list.current?.querySelector<HTMLElement>("[data-step-action]")?.focus();
-  }, [busy, step]);
-  const used = new Set(models.map(({ provider }) => provider));
-  const connected = providers.data?.providers
-    .filter(({ id }) => used.has(id))
-    .map(({ name }) => name)
-    .join(" · ");
+    stage.current?.querySelector("h1")?.focus({ preventScroll: true });
+  }, [covered, step]);
 
-  function save(next: OnboardingDraft | undefined) {
+  function save(next: OnboardingDraft) {
     setDraft(next);
     writeOnboardingDraft(next);
   }
+
+  function go(next: OnboardingStep) {
+    setBack(ONBOARDING_STEPS.indexOf(next) < reached);
+    save({ ...draft, step: next });
+  }
+
+  function screen() {
+    switch (step) {
+      case "providers":
+        return (
+          <ProvidersScreen models={models} openSettings={openSettings} next={() => go("router")} />
+        );
+      case "router":
+        return (
+          <RouterScreen
+            models={models}
+            choice={router}
+            choose={setPickedRouter}
+            manage={manage}
+            back={() => go("providers")}
+            save={async (choice) => {
+              const saved = await api.patchSettings({ models: { router: choice } });
+              setConfig({ ...config, router: saved.models?.router ?? null });
+              refreshReadiness();
+              go("workers");
+            }}
+          />
+        );
+      case "workers":
+        return (
+          <WorkersScreen
+            models={models}
+            profiles={profiles}
+            choose={(id, model) => setPicked({ ...picked, [id]: model })}
+            manage={manage}
+            back={() => go("router")}
+            save={async () => {
+              const saved = await api.putModelProfiles(
+                saveOnboardingProfiles(await api.getModelProfiles(), profiles.rows, picked),
+              );
+              setConfig({ ...config, profiles: saved });
+              setPicked({});
+              refreshReadiness();
+              go("project");
+            }}
+          />
+        );
+      case "project":
+        return (
+          <ProjectScreen
+            draft={draft}
+            change={save}
+            back={() => go("workers")}
+            created={(project) => {
+              writeOnboardingDraft(undefined);
+              created(project, "eevee");
+            }}
+          />
+        );
+    }
+  }
+
+  const title = draft.directory ? resolveProjectTitle(draft.title, draft.directory) : draft.title;
+  return (
+    <div className="welcome-stage" ref={stage}>
+      <div className="welcome-screen" key={step} data-back={back || undefined}>
+        {screen()}
+      </div>
+      <WelcomePreview
+        step={step}
+        models={models}
+        router={reached >= ONBOARDING_STEPS.indexOf("router") ? router : undefined}
+        profiles={reached >= ONBOARDING_STEPS.indexOf("workers") ? profiles.rows : undefined}
+        project={title}
+        directory={draft.directory}
+      />
+    </div>
+  );
+}
+
+function Screen({
+  step,
+  title,
+  description,
+  form,
+  submit,
+  action,
+  disabled,
+  back,
+  children,
+}: {
+  step: OnboardingStep;
+  title: string;
+  description: string;
+  form: FormAction;
+  submit: () => Promise<void>;
+  action: ReactNode;
+  disabled?: boolean;
+  back?: () => void;
+  children?: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <form
+      {...form.props}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!form.busy && !disabled) void form.run(submit);
+      }}
+    >
+      <div className="welcome-heading">
+        <span>
+          {t("Step {step} of {total}", {
+            step: ONBOARDING_STEPS.indexOf(step) + 1,
+            total: ONBOARDING_STEPS.length,
+          })}
+        </span>
+        <h1 tabIndex={-1}>{title}</h1>
+        <p>{description}</p>
+      </div>
+      <div className="welcome-content">
+        {children}
+        <ErrorLine message={form.error} />
+      </div>
+      <footer className="welcome-actions">
+        {back && (
+          <button type="button" className="welcome-tool" disabled={form.busy} onClick={back}>
+            <ArrowLeft aria-hidden="true" /> {t("Back")}
+          </button>
+        )}
+        <button type="submit" className="primary" disabled={disabled || form.busy}>
+          {action}
+        </button>
+      </footer>
+    </form>
+  );
+}
+
+function ProvidersScreen({
+  models,
+  openSettings,
+  next,
+}: {
+  models: readonly ModelInfo[];
+  openSettings: OpenSettings;
+  next: () => void;
+}) {
+  const { t } = useI18n();
+  const form = useFormAction();
+  const [connecting, setConnecting] = useState(false);
+  const [signingIn, setSigningIn] = useState<ProviderDetail>();
+  const providers = useQuery(api.listProviders, models.length);
+  const connected = Array.from(
+    Map.groupBy(models, ({ provider }) => provider),
+    ([id, offered]) => ({
+      id,
+      name: providers.data?.providers.find((provider) => provider.id === id)?.name ?? id,
+      count: offered.length,
+    }),
+  );
 
   function added(provider: ProviderDetail) {
     invalidateModelCatalog();
@@ -151,46 +351,49 @@ function Steps({
 
   return (
     <>
-      <ol className="welcome-steps" ref={list}>
-        <Step
-          index={1}
-          title={t("Connect a model")}
-          state={stepState("connect", step, models.length > 0)}
-          detail={connected}
-          change={() => openSettings("providers")}
-          action={{ icon: <Plug />, run: () => setConnecting(true) }}
-        />
-        <Step
-          index={2}
-          title={t("Choose a project directory")}
-          state={stepState("directory", step, !!draft?.directory)}
-          detail={draft?.directory}
-          note={isBroadDirectory(draft?.directory ?? "") && <BroadDirectoryNote />}
-          change={() => setBrowsing(true)}
-          action={{ icon: <FolderOpen />, run: () => setBrowsing(true) }}
-        >
-          <FieldError message={unusable} />
-        </Step>
-        <Step index={3} title={t("New project")} state={stepState("start", step, false)}>
-          {draft && (
-            <StartForm
-              key={draft.directory}
-              draft={draft}
-              models={models}
-              change={save}
-              manage={() => openSettings("providers")}
-              unreachable={(problem) => {
-                save({ ...draft, directory: "" });
-                setUnusable(problem);
-              }}
-              created={(project) => {
-                writeOnboardingDraft(undefined);
-                created(project, "eevee");
-              }}
-            />
-          )}
-        </Step>
-      </ol>
+      <Screen
+        step="providers"
+        title={t("Connect a provider")}
+        description={t(
+          "Eevee is BYOK: bring your own key, and connect as many providers as you like.",
+        )}
+        form={form}
+        submit={async () => next()}
+        action={t("Continue")}
+        disabled={!connected.length}
+      >
+        {connected.length === 0 ? (
+          <button type="button" className="welcome-tile" onClick={() => setConnecting(true)}>
+            <Plug aria-hidden="true" />
+            <span>
+              <strong>{t("Add provider")}</strong>
+              <span>{t("Use an API key or sign in")}</span>
+            </span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+        ) : (
+          <>
+            <ul className="welcome-card">
+              {connected.map(({ id, name, count }) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    className="welcome-provider"
+                    onClick={() => openSettings("providers", id)}
+                  >
+                    <strong>{name}</strong>
+                    <span>{t("{count} models", { count })}</span>
+                    <ChevronRight aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button type="button" className="welcome-tool" onClick={() => setConnecting(true)}>
+              <Plus aria-hidden="true" /> {t("Add provider")}
+            </button>
+          </>
+        )}
+      </Screen>
       {connecting && (
         <PanelBoundary dialog={{ title: t("Add provider"), close: () => setConnecting(false) }}>
           <Suspense fallback={null}>
@@ -204,17 +407,6 @@ function Steps({
             <SignInDialog provider={signingIn} close={() => setSigningIn(undefined)} done={added} />
           </Suspense>
         </PanelBoundary>
-      )}
-      {browsing && (
-        <DirectoryBrowser
-          initialPath={draft?.directory ?? ""}
-          close={() => setBrowsing(false)}
-          select={(directory) => {
-            save({ ...draft, directory });
-            setUnusable(undefined);
-            setBrowsing(false);
-          }}
-        />
       )}
     </>
   );
@@ -233,71 +425,6 @@ function ConnectDialog(props: { close: () => void; added: (provider: ProviderDet
   );
 }
 
-type StepState = "done" | "current" | "upcoming";
-
-function stepState(own: OnboardingStep, current: OnboardingStep, done: boolean): StepState {
-  if (own === current) return "current";
-  return done ? "done" : "upcoming";
-}
-
-function Step({
-  index,
-  title,
-  state,
-  detail,
-  note,
-  change,
-  action,
-  children,
-}: {
-  index: number;
-  title: string;
-  state: StepState;
-  detail?: string;
-  note?: ReactNode;
-  change?: () => void;
-  action?: { icon: ReactNode; run: () => void };
-  children?: ReactNode;
-}) {
-  const { t } = useI18n();
-  return (
-    <li
-      className="welcome-step"
-      data-state={state}
-      aria-current={state === "current" ? "step" : undefined}
-    >
-      <span className="welcome-step-marker" aria-hidden="true">
-        {state === "done" ? <Check /> : index}
-      </span>
-      <div className="welcome-step-body">
-        <h2>
-          {state === "current" && action ? (
-            <button type="button" className="primary" data-step-action onClick={action.run}>
-              {action.icon} {title}
-            </button>
-          ) : (
-            title
-          )}
-          {state === "done" && <span className="sr-only"> · {t("Done")}</span>}
-        </h2>
-        {state === "done" && detail && <p className="wrap-anywhere">{detail}</p>}
-        {state === "done" && note}
-        {state === "current" && children}
-      </div>
-      {state === "done" && change && (
-        <button
-          type="button"
-          className="button"
-          aria-label={`${t("Change")} · ${title}`}
-          onClick={change}
-        >
-          {t("Change")}
-        </button>
-      )}
-    </li>
-  );
-}
-
 function TryModel({ choice }: { choice: ModelChoice }) {
   const { t } = useI18n();
   const test = useModelTest(choice.provider, choice.modelId);
@@ -312,89 +439,212 @@ function TryModel({ choice }: { choice: ModelChoice }) {
   );
 }
 
-function StartForm({
-  draft,
+function RouterScreen({
   models,
-  change,
+  choice,
+  choose,
   manage,
-  unreachable,
+  back,
+  save,
+}: {
+  models: readonly ModelInfo[];
+  choice: ModelChoice | null;
+  choose: (choice: ModelChoice | undefined) => void;
+  manage: () => void;
+  back: () => void;
+  save: (choice: ModelChoice) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const form = useFormAction();
+  return (
+    <Screen
+      step="router"
+      title={t("Choose the Router model")}
+      description={t(
+        "The Router talks with you, plans the work and reviews what comes back. Pick a model you trust.",
+      )}
+      form={form}
+      submit={async () => {
+        checkFields({ model: choice ? undefined : t("Choose a model.") });
+        if (choice) await save(choice);
+      }}
+      action={t("Continue")}
+      back={back}
+    >
+      <ModelCascader
+        label={t("Router model")}
+        models={models}
+        value={choice}
+        manage={manage}
+        error={form.issueText("model")}
+        disabled={form.busy}
+        onChange={(next) => {
+          choose(next ?? undefined);
+          form.clear("model");
+        }}
+      />
+      <FieldError message={form.issues.model} />
+      {choice && <TryModel key={`${choice.provider}/${choice.modelId}`} choice={choice} />}
+    </Screen>
+  );
+}
+
+function WorkersScreen({
+  models,
+  profiles,
+  choose,
+  manage,
+  back,
+  save,
+}: {
+  models: readonly ModelInfo[];
+  profiles: ReturnType<typeof onboardingProfiles>;
+  choose: (id: keyof PickedProfiles, model: ModelChoice | null) => void;
+  manage: () => void;
+  back: () => void;
+  save: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const form = useFormAction();
+  return (
+    <Screen
+      step="workers"
+      title={t("Set up Worker profiles")}
+      description={t(
+        "Workers do the hands-on work. The Router picks a profile for each task, and only sees the ones with a model.",
+      )}
+      form={form}
+      submit={async () => {
+        checkFields({
+          model: profiles.ready ? undefined : t("Choose a model for at least one Worker profile."),
+        });
+        await save();
+      }}
+      action={t("Continue")}
+      back={back}
+    >
+      <ul className="welcome-card">
+        {profiles.rows.map(({ id, description, model }) => (
+          <li key={id} className="welcome-profile">
+            <div>
+              <strong>{id}</strong>
+              <span>{t(description)}</span>
+            </div>
+            <ModelCascader
+              label={id}
+              allowDefault
+              emptyLabel="Not set"
+              models={models}
+              value={model}
+              manage={manage}
+              disabled={form.busy}
+              onChange={(next) => {
+                choose(id, next);
+                form.clear("model");
+              }}
+            />
+          </li>
+        ))}
+        {profiles.custom.map(({ id, description }) => (
+          <li key={id} className="welcome-profile">
+            <div>
+              <strong>{id}</strong>
+              <span>{description}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <FieldError message={form.issues.model} />
+    </Screen>
+  );
+}
+
+function ProjectScreen({
+  draft,
+  change,
+  back,
   created,
 }: {
   draft: OnboardingDraft;
-  models: Parameters<typeof isModelAvailable>[1];
   change: (draft: OnboardingDraft) => void;
-  manage: () => void;
-  unreachable: (problem: Problem) => void;
+  back: () => void;
   created: (project: ProjectSummary) => void;
 }) {
   const { t } = useI18n();
   const form = useFormAction();
   const nameId = useId();
-  const settings = useQuery(api.getSettings);
-  const [picked, setPicked] = useState<ModelChoice>();
-  const saved = settings.data?.models?.router;
-  const [only] = models.length === 1 ? models : [];
-  const chosen = [picked, saved, only && { provider: only.provider, modelId: only.id }].find(
-    (choice) => isModelAvailable(choice, models),
-  );
-  const defaultTitle = resolveProjectTitle(undefined, draft.directory);
+  const [browsing, setBrowsing] = useState(false);
+  const { directory = "" } = draft;
+  const defaultTitle = resolveProjectTitle(undefined, directory);
   return (
-    <form
-      {...form.props}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (form.busy) return;
-        void form.run(async () => {
-          const title = resolveProjectTitle(draft.title, draft.directory);
+    <>
+      <Screen
+        step="project"
+        title={t("Pick a project to start with")}
+        description={t("Eevee reads and changes files in the folder you choose.")}
+        form={form}
+        submit={async () => {
+          const title = resolveProjectTitle(draft.title, directory);
           checkFields({
-            title: title ? undefined : t("Project title is required."),
-            model: chosen ? undefined : t("Choose a model."),
+            directory: directory ? undefined : t("Choose a directory."),
+            title: title || !directory ? undefined : t("Project title is required."),
           });
-          if (chosen !== saved) await api.patchSettings({ models: { router: chosen } });
           try {
-            const { project } = await api.createProject({ title, workspaces: [draft.directory] });
+            const { project } = await api.createProject({ title, workspaces: [directory] });
             created(project);
           } catch (error) {
-            const problem = directoryProblems(error).get(draft.directory);
+            const problem = directoryProblems(error).get(directory);
             if (!problem) throw error;
-            unreachable(problem);
+            checkFields({ directory: problem });
           }
-        });
-      }}
-    >
-      <label htmlFor={nameId}>
-        {t("Project name")}
-        <input
-          id={nameId}
-          name="projectTitle"
-          {...form.field("title")}
-          value={draft.title ?? defaultTitle}
-          placeholder={defaultTitle}
-          onChange={(event) => change({ ...draft, title: event.target.value })}
-        />
-        <FieldError id={form.errorId("title")} message={form.issues.title} />
-      </label>
-      <div className="field">
-        <span>{t("Model")}</span>
-        <ModelCascader
-          label={t("Model")}
-          models={models}
-          value={chosen ?? null}
-          manage={manage}
-          error={form.issueText("model")}
-          disabled={!settings.data && !settings.error}
-          onChange={(next) => {
-            setPicked(next ?? undefined);
-            form.clear("model");
+        }}
+        action={t("Start")}
+        back={back}
+      >
+        <button
+          type="button"
+          className="welcome-tile"
+          {...form.field("directory")}
+          data-invalid={form.issues.directory ? true : undefined}
+          onClick={() => setBrowsing(true)}
+        >
+          <FolderOpen aria-hidden="true" />
+          <span>
+            <strong>
+              {directory ? directoryName(directory) || directory : t("Choose a folder")}
+            </strong>
+            <span>{directory || t("Anywhere on this computer")}</span>
+          </span>
+          <ChevronRight aria-hidden="true" />
+        </button>
+        <FieldError id={form.errorId("directory")} message={form.issues.directory} />
+        {isBroadDirectory(directory) && <BroadDirectoryNote />}
+        {directory && (
+          <label htmlFor={nameId}>
+            {t("Project name")}
+            <input
+              id={nameId}
+              name="projectTitle"
+              {...form.field("title")}
+              value={draft.title ?? defaultTitle}
+              placeholder={defaultTitle}
+              onChange={(event) => change({ ...draft, title: event.target.value })}
+            />
+            <FieldError id={form.errorId("title")} message={form.issues.title} />
+          </label>
+        )}
+      </Screen>
+      {browsing && (
+        <DirectoryBrowser
+          initialPath={directory}
+          close={() => setBrowsing(false)}
+          select={(selected) => {
+            change({ ...draft, directory: selected });
+            form.clear("directory");
+            setBrowsing(false);
           }}
         />
-        <FieldError message={form.issues.model} />
-        {chosen && <TryModel key={`${chosen.provider}/${chosen.modelId}`} choice={chosen} />}
-      </div>
-      <ErrorLine message={form.error} />
-      <button type="submit" className="primary" data-step-action disabled={form.busy}>
-        {t("Start")}
-      </button>
-    </form>
+      )}
+    </>
   );
 }

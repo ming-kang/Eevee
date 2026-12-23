@@ -38,6 +38,7 @@ test("a user can correct an ongoing check and resume it after restart through th
           ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
           return tool("worker", {
             action: "start",
+            profile: "Balanced",
             ticketId,
             title: "Data",
             prompt: "Compare Figure 6.",
@@ -78,6 +79,7 @@ test("a user can correct an ongoing check and resume it after restart through th
         if (text.startsWith("Updated t-") && text.includes("[draft]"))
           return tool("worker", {
             action: "start",
+            profile: "Balanced",
             ticketId,
             title: "Recheck",
             prompt: "Verify correction.",

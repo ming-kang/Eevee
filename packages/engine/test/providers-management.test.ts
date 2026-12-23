@@ -330,7 +330,7 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
   }
 });
 
-test("provider and model update/delete report affectedRoles across settings slots and model profiles", async () => {
+test("provider and model update/delete report affectedRoles across the Router and model profiles", async () => {
   const { client } = shared;
   await client.createProvider({
     id: "role-provider",
@@ -347,7 +347,6 @@ test("provider and model update/delete report affectedRoles across settings slot
   await client.putSettings({
     models: {
       router: { provider: "role-provider", modelId: "m-main" },
-      worker: { provider: "role-provider", modelId: "m-side" },
     },
   });
   await client.putModelProfiles({
@@ -375,7 +374,6 @@ test("provider and model update/delete report affectedRoles across settings slot
   ]);
   const providerRoles = [
     { role: "router", target: "settings.models.router", modelId: "m-main" },
-    { role: "worker", target: "settings.models.worker", modelId: "m-side" },
     { role: "profile", target: "profile:fast", modelId: "m-side" },
   ];
   const providerUpdated = await client.updateProvider("role-provider", {
@@ -384,14 +382,13 @@ test("provider and model update/delete report affectedRoles across settings slot
   assert.deepEqual(rolesOf(providerUpdated), providerRoles);
   const sideDeleted = await client.deleteProviderModel("role-provider", "m-side");
   assert.deepEqual(rolesOf(sideDeleted), [
-    { role: "worker", target: "settings.models.worker", modelId: "m-side" },
     { role: "profile", target: "profile:fast", modelId: "m-side" },
   ]);
   assert.ok(sideDeleted.affectedRoles?.every((r) => r.impact === "missing"));
 
   const providerDeleted = await client.deleteProvider("role-provider");
   assert.deepEqual(rolesOf(providerDeleted), providerRoles);
-  await client.patchSettings({ models: { router: null, worker: null } });
+  await client.patchSettings({ models: { router: null } });
   await client.putModelProfiles({ profiles: [] });
 });
 
@@ -950,7 +947,10 @@ test("catalog updates, reload and import reconcile open roles with fresh project
       await client.putSettings({
         routerContextTokens: 64_000,
         workerContextTokens: 64_000,
-        models: { router: choice, worker: choice },
+        models: { router: choice },
+      });
+      await client.putModelProfiles({
+        profiles: [{ id: "Balanced", description: "Everyday work", model: choice }],
       });
       const open = async () => {
         const { project } = await client.createProject({ workspaces: [dir] });
@@ -1015,11 +1015,9 @@ test("catalog updates, reload and import reconcile open roles with fresh project
   );
 });
 
-test("default profiles track the published catalog and stop refreshing on close", async () => {
+test("the Router sees only saved profiles, and a closed project stops refreshing", async () => {
   await withTestEngine(
     async ({ client, engine, dir }) => {
-      const worker = { provider: "new-model", modelId: "m" };
-      await client.putSettings({ models: { worker } });
       const { id } = await engine.projects.create({ workspaces: [dir] });
       using lease = await engine.acquireProject(id);
       const { handle } = lease;
@@ -1038,16 +1036,14 @@ test("default profiles track the published catalog and stop refreshing on close"
             BACKGROUND_CONTEXT,
           );
       };
-      assert.equal(await profiles(), undefined);
-      await client.createProvider({
-        id: worker.provider,
-        name: "Profiles",
-        baseUrl: "http://127.0.0.1:1/v1",
-        api: "openai-completions",
-        models: [{ id: "m" }],
+      assert.match((await profiles()) ?? "", /No Worker profile has a model/);
+      await client.putModelProfiles({
+        profiles: [
+          { id: "Quick", description: "Small tasks", model: { provider: "p", modelId: "m" } },
+        ],
       });
       await handle.configApplied();
-      assert.match((await profiles()) ?? "", /- Quick:/);
+      assert.match((await profiles()) ?? "", /- Quick: Small tasks/);
       await client.deleteProject(id);
       const previous = handle.configStatus;
       await client.reloadModels();

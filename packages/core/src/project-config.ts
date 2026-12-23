@@ -1,4 +1,4 @@
-import { DEFAULT_BACKGROUND_AFTER_MS, type ModelChoice } from "@eevee/agent";
+import { DEFAULT_BACKGROUND_AFTER_MS } from "@eevee/agent";
 import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_WORKER_CONTEXT_TOKENS,
@@ -63,24 +63,17 @@ export type ProjectConfigSource = {
   subscribe(listener: () => void): () => void;
 };
 
-export function defaultWorkerModel(config: ProjectConfig): ModelChoice | undefined {
-  return config.modelSlots?.worker ?? config.modelSlots?.router;
-}
-
-export function formatModelProfiles(doc: ModelProfilesDocument | undefined): string | undefined {
-  if (doc === undefined) return undefined;
-  const notes = doc.notes?.trim();
-  if (doc.profiles.length === 0 && !notes) return undefined;
-  const lines: string[] = [];
-  if (doc.profiles.length > 0) {
-    lines.push("Configured Worker model profiles (set `profile` on `worker start`):");
-    for (const profile of doc.profiles) {
-      lines.push(`- ${profile.id}: ${profile.description}`);
-    }
-  }
-  if (notes) {
-    if (lines.length > 0) lines.push("");
-    lines.push(notes);
-  }
+export function formatModelProfiles(doc: ModelProfilesDocument | undefined): string {
+  const profiles = doc?.profiles ?? [];
+  const notes = doc?.notes?.trim();
+  const lines = profiles.length
+    ? [
+        "Worker model profiles (every Worker needs one: set `profile` on `worker start` or the Ticket):",
+        ...profiles.map(({ id, description }) => `- ${id}: ${description}`),
+      ]
+    : [
+        "No Worker profile has a model, so Workers can't be started. When work needs one, ask the user to choose a model for a Worker profile in Settings → Models.",
+      ];
+  if (notes) lines.push("", notes);
   return lines.join("\n");
 }

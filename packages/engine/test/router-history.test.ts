@@ -326,6 +326,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
           [
             fauxToolCall("worker", {
               action: "start",
+              profile: "Balanced",
               ticketId: TicketId.from(999),
               title: "Failed send",
               prompt: failed,
@@ -339,6 +340,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
           [
             fauxToolCall("worker", {
               action: "start",
+              profile: "Balanced",
               ticketId,
               title: "Direct dispatch",
               prompt: direct,
@@ -351,7 +353,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
         return reply(
           [
             fauxToolCall("codemode", {
-              code: `await tools.worker(${JSON.stringify({ action: "start", ticketId, title: "Nested dispatch", prompt: nested })}); throw new Error("later failure");`,
+              code: `await tools.worker(${JSON.stringify({ action: "start", profile: "Balanced", ticketId, title: "Nested dispatch", prompt: nested })}); throw new Error("later failure");`,
             }),
           ],
           { stopReason: "toolUse" },

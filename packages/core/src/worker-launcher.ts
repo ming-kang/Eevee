@@ -4,10 +4,10 @@ import type { AgentChange, CompactionSettings, Registry } from "@earendil-works/
 import type { ModelChoice } from "@eevee/agent";
 import type { AgentRole } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
-import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
+import type { ProjectConfig } from "./project-config.ts";
 import { workerCompaction } from "./role-config.ts";
 import { buildRoleAgent, roleTools } from "./roles.ts";
-import { resolveWorkerModelChoice, type WorkerModelChoice } from "./worker-profile.ts";
+import { resolveWorkerProfile } from "./worker-profile.ts";
 
 export type AssertReadyFn = (
   target: AgentRole,
@@ -18,15 +18,10 @@ export type AssertReadyFn = (
   },
 ) => void | Promise<void>;
 
-type WorkerModelSelection = {
-  readonly profile?: string;
-  readonly model?: ModelChoice;
-};
-
 export type WorkerLaunchPlan = {
   readonly cwd: string;
-  readonly profileId?: string;
-  readonly model?: ModelChoice;
+  readonly profileId: string;
+  readonly model: ModelChoice;
   readonly agent: AgentChange;
 };
 
@@ -46,24 +41,25 @@ export class WorkerLauncher {
     this.#deps = deps;
   }
 
-  async planStart(
-    input: WorkerModelSelection & { readonly cwd?: string },
-  ): Promise<WorkerLaunchPlan> {
+  async planStart(input: {
+    readonly profile?: string;
+    readonly cwd?: string;
+  }): Promise<WorkerLaunchPlan> {
     const config = this.#deps.config();
-    const choice = this.#resolveChoice(input, defaultWorkerModel(config));
+    const { id: profileId, model } = resolveWorkerProfile(
+      config.modelProfiles?.profiles ?? [],
+      input.profile,
+      this.#deps.models(),
+    );
     const cwd = resolve(config.workspaces[0], input.cwd ?? ".");
-    await this.#deps.assertReady?.("worker", {
-      cwd,
-      ...(choice.profileId === undefined ? {} : { profile: choice.profileId }),
-      ...(choice.model === undefined ? {} : { model: choice.model }),
-    });
+    await this.#deps.assertReady?.("worker", { cwd, profile: profileId, model });
     const compaction = workerCompaction(
       {
         config,
         models: this.#deps.models(),
         settingsCompaction: this.#deps.settingsCompaction,
       },
-      choice.model,
+      model,
     );
     const tools = roleTools("worker", {
       snapshot: this.#deps.registry.snapshot(),
@@ -72,26 +68,13 @@ export class WorkerLauncher {
     });
     return {
       cwd,
-      ...(choice.profileId === undefined ? {} : { profileId: choice.profileId }),
-      ...(choice.model === undefined ? {} : { model: choice.model }),
+      profileId,
+      model,
       agent: buildRoleAgent(tools, {
-        ...(choice.model === undefined ? {} : { model: choice.model }),
+        model,
         ...(compaction == null ? {} : { compaction }),
         cwd,
       }),
     };
-  }
-
-  #resolveChoice(
-    selection: WorkerModelSelection,
-    defaultModel: ModelChoice | undefined,
-  ): WorkerModelChoice {
-    return resolveWorkerModelChoice({
-      profiles: this.#deps.config().modelProfiles?.profiles ?? [],
-      models: this.#deps.models(),
-      ...(selection.profile === undefined ? {} : { profile: selection.profile }),
-      ...(selection.model === undefined ? {} : { model: selection.model }),
-      ...(defaultModel === undefined ? {} : { defaultModel }),
-    });
   }
 }

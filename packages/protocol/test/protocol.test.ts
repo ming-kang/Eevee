@@ -650,15 +650,14 @@ test("config backups and PATCH schemas reject malformed fields", () => {
     settings: {
       models: {
         router: { provider: "custom", modelId: "main" },
-        worker: { provider: "custom", modelId: "fast" },
       },
     },
   };
   assert.deepEqual(parseConfigBackup(modelsBackup), modelsBackup);
   ok(ModelSlotsSchema, { router: { provider: "custom", modelId: "main" } });
   bad(ModelSlotsSchema, { router: null });
-  ok(ModelSlotsPatchSchema, { router: null, worker: { provider: "custom", modelId: "fast" } });
-  bad(ModelSlotsPatchSchema, { worker: "custom/fast" });
+  ok(ModelSlotsPatchSchema, { router: null });
+  bad(ModelSlotsPatchSchema, { router: "custom/fast" });
   bad(ConfigBundleSchema, { ...bundle, modelsConfig: { providers: "no" } });
   bad(ConfigBundleSchema, { ...bundle, modelsConfig: { providers: { bad: { oauth: "x" } } } });
   bad(ConfigBundleSchema, {

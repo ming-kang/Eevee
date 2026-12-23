@@ -29,7 +29,9 @@ function notice(issue: ReadinessIssue, available?: readonly ModelInfo[]): Readin
       const router = issue.area === "router_model";
       if (issue.code === "model_unconfigured") {
         return {
-          summary: router ? "Choose a default Router model." : "Choose a default Worker model.",
+          summary: router
+            ? "Choose a default Router model."
+            : "Choose a model for at least one Worker profile.",
           section: "models",
         };
       }
@@ -87,6 +89,10 @@ export function readinessAttention(
   };
 }
 
-export function problemsElsewhere(problems: readonly ReadinessProblem[], page: string) {
-  return problems.filter(({ unset, section }) => !(unset && section === page));
+export function problemsElsewhere(
+  problems: readonly ReadinessProblem[],
+  page: string,
+  settingUp = false,
+) {
+  return problems.filter(({ unset, section }) => !(unset && (settingUp || section === page)));
 }

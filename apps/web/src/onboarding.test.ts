@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ModelInfo } from "@eevee/protocol";
+import type { ModelInfo, ModelProfilesDocument } from "@eevee/protocol";
 import { directoryName, isBroadDirectory, resolveProjectTitle } from "./directory-browser-core.ts";
 import { checkFields, FieldErrors } from "./form-errors.ts";
 import { translate } from "./i18n-core.ts";
 import { mcpConfigFromForm, mcpFormFromConfig } from "./mcp/form.ts";
 import { validateCustomProfiles } from "./model-profiles-core.ts";
 import {
+  firstUnfinishedStep,
   isModelAvailable,
-  onboardingStep,
+  onboardingProfiles,
   readOnboardingDraft,
+  saveOnboardingProfiles,
+  shownStep,
   writeOnboardingDraft,
 } from "./onboarding-core.ts";
 import { parseHeaders } from "./provider-form.ts";
@@ -73,11 +76,56 @@ test("a typed name survives a directory change, and clearing it falls back to th
   assert.equal(resolveProjectTitle("  ", "/work/second"), "second");
 });
 
-test("setup goes connect, directory, start, and skips connecting when a model is available", () => {
-  assert.equal(onboardingStep([]), "connect");
-  assert.equal(onboardingStep([], "/work/notes"), "connect");
-  assert.equal(onboardingStep(models), "directory");
-  assert.equal(onboardingStep(models, "/work/notes"), "start");
+const small = { provider: "local", modelId: "small" };
+const gone = { provider: "gone", modelId: "small" };
+const noProfiles = { profiles: [] } as unknown as ModelProfilesDocument;
+const withProfile = (id: string, model = small): ModelProfilesDocument => ({
+  ...noProfiles,
+  profiles: [{ id, description: "Work", model }],
+});
+
+test("setup asks for a provider, the Router model, a Worker profile, then the project", () => {
+  assert.equal(firstUnfinishedStep([], small, withProfile("Balanced")), "providers");
+  assert.equal(firstUnfinishedStep(models, undefined, noProfiles), "router");
+  assert.equal(firstUnfinishedStep(models, gone, withProfile("Balanced")), "router");
+  assert.equal(firstUnfinishedStep(models, small, noProfiles), "workers");
+  assert.equal(firstUnfinishedStep(models, small, withProfile("Balanced", gone)), "workers");
+  assert.equal(firstUnfinishedStep(models, small, withProfile("Mine")), "project");
+});
+
+test("setup starts with providers and reopens where it was left, but never past an unfinished step", () => {
+  assert.equal(shownStep(undefined, "router"), "providers");
+  assert.equal(shownStep(undefined, "project"), "project");
+  assert.equal(shownStep("providers", "project"), "providers");
+  assert.equal(shownStep("project", "router"), "router");
+});
+
+test("Balanced starts with the Router model until a Worker profile is usable", () => {
+  const chosen = (...args: Parameters<typeof onboardingProfiles>) =>
+    Object.fromEntries(onboardingProfiles(...args).rows.map(({ id, model }) => [id, model]));
+  const suggested = { Quick: null, Balanced: small, Precise: null };
+  assert.deepEqual(chosen(noProfiles, {}, small, models), suggested);
+  assert.deepEqual(chosen(withProfile("Balanced", gone), {}, small, models), suggested);
+  assert.equal(chosen(withProfile("Quick"), {}, small, models).Balanced, null);
+  assert.equal(onboardingProfiles(noProfiles, { Balanced: null }, small, models).ready, false);
+  assert.equal(onboardingProfiles(withProfile("Mine"), {}, small, models).ready, true);
+});
+
+test("saving setup keeps custom profiles and ones it could not show", () => {
+  const stored: ModelProfilesDocument = {
+    ...noProfiles,
+    profiles: [...withProfile("Precise", gone).profiles, ...withProfile("Mine").profiles],
+  };
+  const picked = { Quick: small };
+  const { rows } = onboardingProfiles(stored, picked, small, models);
+  assert.deepEqual(
+    saveOnboardingProfiles(stored, rows, picked).profiles.map(({ id, model }) => [id, model]),
+    [
+      ["Quick", small],
+      ["Precise", gone],
+      ["Mine", small],
+    ],
+  );
 });
 
 test("setup resumes from storage and ignores damaged values", () => {
@@ -87,13 +135,14 @@ test("setup resumes from storage and ignores damaged values", () => {
     setItem: (key: string, value: string) => void values.set(key, value),
     removeItem: (key: string) => void values.delete(key),
   };
-  assert.equal(readOnboardingDraft(storage), undefined);
-  writeOnboardingDraft({ directory: "/work/notes", title: "Notes" }, storage);
-  assert.deepEqual(readOnboardingDraft(storage), { directory: "/work/notes", title: "Notes" });
+  const draft = { step: "project", directory: "/work/notes", title: "Notes" } as const;
+  assert.deepEqual(readOnboardingDraft(storage), {});
+  writeOnboardingDraft(draft, storage);
+  assert.deepEqual(readOnboardingDraft(storage), draft);
   writeOnboardingDraft(undefined, storage);
   assert.equal(values.size, 0);
-  for (const broken of ["{", "null", "[]", '{"directory":" "}', '{"directory":3}'])
-    assert.equal(readOnboardingDraft({ getItem: () => broken }), undefined, broken);
+  for (const broken of ["{", "null", "[]", '{"directory":" "}', '{"directory":3,"step":"gone"}'])
+    assert.deepEqual(readOnboardingDraft({ getItem: () => broken }), {}, broken);
 });
 
 test("a saved model counts only while its provider still offers it", () => {

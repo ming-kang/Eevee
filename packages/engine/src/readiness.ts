@@ -5,7 +5,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import { errorCode, errorMessage, expandHome } from "@eevee/agent";
 import { type AssertReadyFn, ProjectError } from "@eevee/core";
 import type { AgentRole, ModelChoice, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
-import type { EngineKnobs } from "./engine-config.ts";
+import { type EngineKnobs, readModelProfiles } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import type { EngineStore } from "./store.ts";
 
@@ -89,9 +89,8 @@ export async function assertWorkspacesReady(workspaces: readonly string[]): Prom
 async function checkModelSlotReady(
   models: Models,
   choice: ModelChoice | undefined,
-  role: AgentRole,
+  label: string,
 ): Promise<ProjectError | undefined> {
-  const label = role === "router" ? "Router" : "Worker";
   if (choice === undefined) {
     return new ProjectError("model_unconfigured", `${label} model is not configured.`, {
       params: { role: label },
@@ -122,6 +121,10 @@ async function checkModelSlotReady(
   return undefined;
 }
 
+function workerLabel(profile: string | undefined): string {
+  return profile === undefined ? "Worker" : `Worker (${profile})`;
+}
+
 function modelIssue(
   error: ProjectError,
   role: AgentRole,
@@ -141,9 +144,9 @@ type ProjectAssertReadyDeps = {
 export function createProjectAssertReady(deps: ProjectAssertReadyDeps): AssertReadyFn {
   return async (target, options) => {
     const models = deps.models();
-    const slots = deps.knobs.current().modelSlots;
     if (target === "router") {
-      const issue = await checkModelSlotReady(models, slots.router, "router");
+      const { router } = deps.knobs.current().modelSlots;
+      const issue = await checkModelSlotReady(models, router, "Router");
       if (issue !== undefined) throw issue;
       return;
     }
@@ -151,8 +154,7 @@ export function createProjectAssertReady(deps: ProjectAssertReadyDeps): AssertRe
       const workspaceIssue = await checkWorkspaceDir(options.cwd);
       if (workspaceIssue !== undefined) throw workspaceIssue;
     }
-    const choice = options?.model ?? slots.worker;
-    const issue = await checkModelSlotReady(models, choice, "worker");
+    const issue = await checkModelSlotReady(models, options?.model, workerLabel(options?.profile));
     if (issue !== undefined) throw issue;
   };
 }
@@ -182,7 +184,8 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
   }
 
   const models = deps.models();
-  const slots = deps.knobs.current().modelSlots;
+  const { router } = deps.knobs.current().modelSlots;
+  const { profiles } = readModelProfiles(deps.store);
   const projects = deps.store.listProjects();
 
   const workspaceChecks = new Map<string, Promise<ProjectError | undefined>>();
@@ -200,13 +203,21 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
     }
   }
 
-  const workerInheritsRouter = slots.worker === undefined && slots.router !== undefined;
-  const [routerIssue, workerIssue] = await Promise.all([
-    checkModelSlotReady(models, slots.router, "router"),
-    workerInheritsRouter ? undefined : checkModelSlotReady(models, slots.worker, "worker"),
+  const [routerIssue, ...workerIssues] = await Promise.all([
+    checkModelSlotReady(models, router, "Router"),
+    ...(profiles.length
+      ? profiles.map(({ id, model }) => checkModelSlotReady(models, model, workerLabel(id)))
+      : [checkModelSlotReady(models, undefined, workerLabel(undefined))]),
   ]);
-  if (routerIssue) issues.push(modelIssue(routerIssue, "router", slots.router?.provider));
-  if (workerIssue) issues.push(modelIssue(workerIssue, "worker", slots.worker?.provider));
+  if (routerIssue) issues.push(modelIssue(routerIssue, "router", router?.provider));
+  for (const [index, error] of workerIssues.entries()) {
+    if (!error) continue;
+    const issue = modelIssue(error, "worker", profiles[index]?.model.provider);
+    const reported = issues.some(
+      ({ area, provider }) => area === "auth" && provider === issue.provider,
+    );
+    if (issue.area !== "auth" || !reported) issues.push(issue);
+  }
 
   for (const project of projects) {
     for (const dir of project.workspaces) {

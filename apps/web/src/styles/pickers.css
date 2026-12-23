@@ -78,6 +78,8 @@
     backdrop-filter: none;
     box-shadow: none;
   }
+  .model-label { @apply flex min-w-0 gap-1; }
+  .model-label > span + span { @apply shrink-0; }
   .model-levels .picker-row { font-family: var(--ev-font-mono); }
   .picker-hover-bridge { @apply absolute w-2 bg-transparent; }
   .worker-profile-pill {

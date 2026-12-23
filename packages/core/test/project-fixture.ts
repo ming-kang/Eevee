@@ -114,7 +114,7 @@ export function routerCreateTicket(
   input: CreateTicketRequest,
   context?: Context,
 ): Promise<Ticket> {
-  return project.router.work.create(input, context);
+  return project.router.work.create({ profile: "Balanced", ...input }, context);
 }
 
 export function routerUpdateTicket(
@@ -282,7 +282,8 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
   const slot = { provider: faux.provider.id, modelId };
   const config = createProjectConfigCell({
     workspaces: [dir] as [string, ...string[]],
-    modelSlots: { router: slot, worker: slot },
+    modelSlots: { router: slot },
+    modelProfiles: { profiles: [{ id: "Balanced", description: "Everyday work", model: slot }] },
     ...(typeof options.config === "function" ? options.config(dir) : options.config),
   });
   const projectId = ProjectId.parse(`p-${randomUUID()}`);

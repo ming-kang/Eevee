@@ -30,6 +30,7 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
           ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
           return tool("worker", {
             action: "start",
+            profile: "Balanced",
             ticketId,
             title: "Env check",
             prompt: "Verify LaTeX environment.",
@@ -125,7 +126,8 @@ test("listTicketMentions indexes Router links and User annotations/references wi
       if (last?.role === "user" && text.startsWith("[Router]\n<ticket ")) return reply("Done.");
       if (last?.role === "user") {
         step += 1;
-        if (step === 1) return tool("ticket", { action: "create", title: "Paper check" });
+        if (step === 1)
+          return tool("ticket", { action: "create", title: "Paper check", profile: "Balanced" });
         if (step === 2) return tool("ticket", { action: "create", title: "Other work" });
         if (step === 3) {
           return reply(

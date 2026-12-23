@@ -15,6 +15,7 @@ import {
   lastMessage,
   MODEL_ID,
   messageText,
+  seedWorkerProfile,
   waitFor,
   withTempDir,
 } from "./helpers.ts";
@@ -35,6 +36,7 @@ async function startHomeEngine(
   const models = createModels();
   models.setProvider(faux.provider);
   const slot = { provider: faux.provider.id, modelId: MODEL_ID };
+  seedWorkerProfile(home, slot);
   const openedIds: string[] = [];
   const foreground = await startForegroundEngine({
     ...options,
@@ -42,7 +44,7 @@ async function startHomeEngine(
     port: 0,
     userHomeDir: null,
     models,
-    defaultModelSlots: { router: slot, worker: slot },
+    defaultModelSlots: { router: slot },
     openProjectStorage: async (sessionDbPath, project) => {
       openedIds.push(project.id);
       return openNodeSqliteStorage(sessionDbPath);

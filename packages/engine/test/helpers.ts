@@ -21,6 +21,7 @@ import {
 import type { ProjectHandle } from "@eevee/core";
 import type {
   CreateTicketRequest,
+  ModelChoice,
   SendTicketResponse,
   Ticket,
   TicketId,
@@ -29,9 +30,12 @@ import type {
 } from "@eevee/protocol";
 import { ProjectId } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
+import { dataDirLayout } from "../src/data-dir.ts";
 import type { Engine } from "../src/engine.ts";
+import { readModelProfiles } from "../src/engine-config.ts";
 import { startForegroundEngine } from "../src/index.ts";
 import type { ForegroundEngineHandle, StartForegroundEngineOptions } from "../src/server.ts";
+import { EngineStore } from "../src/store.ts";
 
 export const MODEL_ID = "faux-1";
 export const TEST_PROJECT_ID = ProjectId.parse("p-00000000-0000-4000-8000-000000000001");
@@ -60,7 +64,7 @@ export async function createRouterWork(
   return {
     handle,
     [Symbol.dispose]: release,
-    create: (input) => handle.router.work.create(input),
+    create: (input) => handle.router.work.create({ profile: "Balanced", ...input }),
     update: (ticketId, input) => handle.router.work.update(ticketId, input),
     send: (ticketId, target, content) => {
       const taskId = nextRouterTaskId++;
@@ -333,6 +337,18 @@ export type TestEngineContext = {
   close(): Promise<void>;
 };
 
+export function seedWorkerProfile(home: string, model: ModelChoice) {
+  const store = EngineStore.open(dataDirLayout(home).engineDb);
+  try {
+    if (readModelProfiles(store).profiles.length === 0)
+      store.setKv("model_profiles", {
+        profiles: [{ id: "Balanced", description: "Everyday work", model }],
+      });
+  } finally {
+    store.close();
+  }
+}
+
 export async function startTestEngine(options: TestEngineOptions = {}): Promise<TestEngineContext> {
   const callerDir = options.dir !== undefined;
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "eevee-engine-test-")));
@@ -360,7 +376,7 @@ export async function startTestEngine(options: TestEngineOptions = {}): Promise<
   }
 
   const slot = faux && { provider: faux.provider.id, modelId: MODEL_ID };
-  const defaultModelSlots = options.defaultModelSlots ?? (slot && { router: slot, worker: slot });
+  const defaultModelSlots = options.defaultModelSlots ?? (slot && { router: slot });
 
   const {
     dir: _dir,
@@ -372,6 +388,8 @@ export async function startTestEngine(options: TestEngineOptions = {}): Promise<
     models: _models,
     ...engineOptions
   } = options;
+  const model = defaultModelSlots?.router;
+  if (model) seedWorkerProfile(home, model);
   const foreground = await startForegroundEngine({
     ...engineOptions,
     port: 0,

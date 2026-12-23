@@ -296,7 +296,16 @@ test("running and queued Workers retain their selected model when the context bu
   });
   const fixture = await openTestProject({
     faux,
-    config: { limits: { maxActiveWorkers: 1, workerContextTokens: 64_000 } },
+    config: {
+      limits: { maxActiveWorkers: 1, workerContextTokens: 64_000 },
+      modelProfiles: {
+        profiles: ["faux-1", "small"].map((modelId) => ({
+          id: modelId === "small" ? "Quick" : "Balanced",
+          description: modelId,
+          model: { provider: faux.provider.id, modelId },
+        })),
+      },
+    },
     responses: fauxResponses(async () => {
       entered.resolve();
       await release.promise;
@@ -310,14 +319,19 @@ test("running and queued Workers retain their selected model when the context bu
     const queued = await startTicket(project, {
       title: "Queued",
       prompt: "Wait",
-      profile: `${faux.provider.id}/small`,
+      profile: "Quick",
     });
     config.update((current) => ({
       ...current,
       limits: { ...current.limits, workerContextTokens: 16_000 },
-      modelSlots: {
-        ...current.modelSlots,
-        worker: { provider: faux.provider.id, modelId: "small" },
+      modelProfiles: {
+        profiles: [
+          {
+            id: "Balanced",
+            description: "Everyday work",
+            model: { provider: faux.provider.id, modelId: "small" },
+          },
+        ],
       },
     }));
     await project.configApplied();

@@ -5,7 +5,6 @@ import {
   type ModelChoice,
   type ModelInfo,
   type ModelProfilesDocument,
-  type ModelSlotsPatch,
   type ProjectId,
   type ProjectSummary,
   type SkillsListResponse,
@@ -17,14 +16,13 @@ import {
   Cpu,
   Plug,
   Plus,
-  RotateCcw,
   Search,
   Settings2,
   Sparkles,
   Trash2,
   Workflow,
 } from "lucide-react";
-import { type ComponentProps, useEffect, useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
 import { type Problem, problemText } from "./error-messages.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
@@ -50,36 +48,25 @@ import { UsageTab } from "./settings-usage.tsx";
 import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
 import { leaveForms, useFormsDirty, useUnsavedForm } from "./unsaved-forms.tsx";
 
-function ModelRow({ label, ...picker }: ComponentProps<typeof ModelCascader> & { label: string }) {
-  return (
-    <div className="settings-inline-row">
-      <h4>{label}</h4>
-      <ModelCascader label={label} allowDefault {...picker} />
-    </div>
-  );
-}
-
-function RoleModel({
-  slot,
+function RouterModel({
   settings,
-  ...row
+  models,
+  manage,
 }: {
-  slot: "router" | "worker";
   settings: EngineSettings;
-  label: string;
-  emptyLabel: LocaleKey;
   models: ModelInfo[];
   manage: () => void;
 }) {
+  const { t } = useI18n();
   const action = useAction();
-  const [choice, setChoice] = useState(settings.models?.[slot] ?? null);
+  const [choice, setChoice] = useState(settings.models?.router ?? null);
 
   function choose(model: ModelChoice | null) {
     setChoice(model);
     void action.run(async () => {
       try {
-        const saved = await api.patchSettings({ models: { [slot]: model } as ModelSlotsPatch });
-        setChoice(saved.models?.[slot] ?? null);
+        const saved = await api.patchSettings({ models: { router: model } });
+        setChoice(saved.models?.router ?? null);
         refreshReadiness();
       } catch (error) {
         setChoice(choice);
@@ -90,7 +77,19 @@ function RoleModel({
 
   return (
     <>
-      <ModelRow {...row} value={choice} disabled={action.busy} onChange={choose} />
+      <div className="settings-inline-row">
+        <h4>{t("Model")}</h4>
+        <ModelCascader
+          label={t("Model")}
+          allowDefault
+          emptyLabel="Not selected"
+          value={choice}
+          models={models}
+          manage={manage}
+          disabled={action.busy}
+          onChange={choose}
+        />
+      </div>
       <ErrorLine message={action.error} />
     </>
   );
@@ -155,11 +154,13 @@ function ContextLimit({
   );
 }
 
-function ProfileEditor({
+function WorkerSection({
+  settings,
   document,
   models,
   manage,
 }: {
+  settings: EngineSettings;
   document: ModelProfilesDocument;
   models: ModelInfo[];
   manage: () => void;
@@ -193,9 +194,9 @@ function ProfileEditor({
   const showCustomForm = custom.length > 0 || persistedCustom.length > 0;
 
   return (
-    <section aria-label={t("Worker Profile")}>
+    <section aria-label={t("Worker")}>
       <header className="settings-section-head">
-        <h3>{t("Worker Profile")}</h3>
+        <h3>{t("Worker")}</h3>
         <button
           type="button"
           className="button"
@@ -207,22 +208,15 @@ function ProfileEditor({
           <Plus /> {t("Add profile")}
         </button>
       </header>
+      <ContextLimit
+        field="workerContextTokens"
+        settings={settings}
+        fallback={DEFAULT_WORKER_CONTEXT_TOKENS}
+      />
       {builtins.map(({ id, description, model }) => (
         <div key={id} className="settings-profile">
           <h4>{id}</h4>
-          <p>{description}</p>
-          {model && (
-            <button
-              type="button"
-              className="icon"
-              aria-label={`${t("Reset")} · ${id}`}
-              title={t("Reset")}
-              disabled={builtinAction.busy}
-              onClick={() => saveBuiltin(id, null)}
-            >
-              <RotateCcw />
-            </button>
-          )}
+          <p>{t(description)}</p>
           <ModelCascader
             label={id}
             allowDefault
@@ -316,50 +310,22 @@ function ModelsTab({ manage }: { manage: () => void }) {
   const { data: settings, error: settingsError } = useQuery(api.getSettings);
   const { data: profiles, error: profilesError } = useQuery(api.getModelProfiles);
   const { data: catalog, error: modelError } = useModelCatalog("available");
-  const error = settingsError || modelError;
+  const error = settingsError || profilesError || modelError;
   if (error) return <ErrorLine message={error} />;
-  if (!settings || !catalog) return <Loading />;
+  if (!settings || !profiles || !catalog) return <Loading />;
   const { models } = catalog;
   return (
     <div className="settings-model-sections">
       <section aria-label={t("Router")}>
         <h3>{t("Router")}</h3>
-        <RoleModel
-          slot="router"
-          label={t("Model")}
-          emptyLabel="Not selected"
-          settings={settings}
-          models={models}
-          manage={manage}
-        />
+        <RouterModel settings={settings} models={models} manage={manage} />
         <ContextLimit
           field="routerContextTokens"
           settings={settings}
           fallback={DEFAULT_ROUTER_CONTEXT_TOKENS}
         />
       </section>
-      <section aria-label={t("Worker")}>
-        <h3>{t("Worker")}</h3>
-        <RoleModel
-          slot="worker"
-          label={t("Default model")}
-          emptyLabel="Same as Router"
-          settings={settings}
-          models={models}
-          manage={manage}
-        />
-        <ContextLimit
-          field="workerContextTokens"
-          settings={settings}
-          fallback={DEFAULT_WORKER_CONTEXT_TOKENS}
-        />
-      </section>
-      <ErrorLine message={profilesError} />
-      {profiles ? (
-        <ProfileEditor document={profiles} models={models} manage={manage} />
-      ) : (
-        !profilesError && <Loading />
-      )}
+      <WorkerSection settings={settings} document={profiles} models={models} manage={manage} />
     </div>
   );
 }
@@ -586,7 +552,7 @@ export function Settings({
           {t(label)}
         </h3>
         <NeedsAttention
-          problems={problemsElsewhere(problems, tab)}
+          problems={problemsElsewhere(problems, tab, !projects.length)}
           tab={tab}
           projects={projects}
           open={open}

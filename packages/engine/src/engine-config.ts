@@ -1,16 +1,13 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { clampThinkingLevel, type Models } from "@earendil-works/pi-ai";
 import { obj, str } from "@earendil-works/pi-schema";
 import { isEnoent } from "@eevee/agent";
 import { type ModelRuntime, parseModelsConfig } from "@eevee/agent/models";
 import { type ProjectLimits, resolveProjectLimits } from "@eevee/core";
 import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
-  AGENT_ROLES,
   type ConfigBundle,
   ConfigBundleSchema,
-  DEFAULT_MODEL_PROFILE_PRESETS,
   type EngineSettings,
   type EngineSettingsPatch,
   EngineSettingsPatchSchema,
@@ -84,14 +81,8 @@ function mergeModelSlots(
   patch: EngineSettingsPatch["models"],
 ): ModelSlots | undefined {
   if (patch === null) return undefined;
-  if (patch === undefined) return base;
-  const slots = { ...base };
-  for (const role of AGENT_ROLES) {
-    const model = patch[role];
-    if (model === null) delete slots[role];
-    else if (model !== undefined) slots[role] = model;
-  }
-  return slots.router || slots.worker ? slots : undefined;
+  if (patch?.router === undefined) return base;
+  return patch.router === null ? undefined : { router: patch.router };
 }
 
 function mergeEngineSettings(current: EngineSettings, patch: EngineSettingsPatch): EngineSettings {
@@ -154,14 +145,9 @@ type EngineKnobsSnapshot = {
 
 export type EngineKnobs = {
   current(): EngineKnobsSnapshot;
-  modelProfiles(): ModelProfilesDocument;
 };
 
-export function engineKnobs(
-  store: EngineStore,
-  defaults: EngineDefaults,
-  models: () => Models,
-): EngineKnobs {
+export function engineKnobs(store: EngineStore, defaults: EngineDefaults): EngineKnobs {
   let cachedRev = -1;
   let cachedSnapshot: EngineKnobsSnapshot | undefined;
   const current = () => {
@@ -179,31 +165,6 @@ export function engineKnobs(
   };
   return {
     current,
-    modelProfiles: () => {
-      const profiles = store.getKvParsed(KV_MODEL_PROFILES, ModelProfilesDocumentSchema);
-      if (profiles) return profiles;
-      const slots = current().modelSlots;
-      const choice = slots.worker ?? slots.router;
-      const model = choice && models().getModel(choice.provider, choice.modelId);
-      if (model === undefined) return { profiles: [] };
-      return {
-        profiles: DEFAULT_MODEL_PROFILE_PRESETS.map((preset) => ({
-          ...preset,
-          model: {
-            provider: model.provider,
-            modelId: model.id,
-            ...(model.reasoning
-              ? {
-                  thinkingLevel: clampThinkingLevel(
-                    model,
-                    preset.id === "Quick" ? "low" : preset.id === "Precise" ? "high" : "medium",
-                  ),
-                }
-              : {}),
-          },
-        })),
-      };
-    },
   };
 }
 
@@ -366,9 +327,7 @@ export type SettingsHandle = {
   importConfig(input: ConfigBundle): Promise<ConfigBundle>;
 };
 
-export function createSettingsHandle(
-  deps: ImportConfigDeps & { readonly knobs: EngineKnobs },
-): SettingsHandle {
+export function createSettingsHandle(deps: ImportConfigDeps): SettingsHandle {
   return {
     get: guardSync(deps.assertOpen, () => readEngineSettings(deps.store)),
     patch: guardAsync(deps.assertOpen, (patch) =>
@@ -377,7 +336,7 @@ export function createSettingsHandle(
     put: guardAsync(deps.assertOpen, (next) =>
       commitConfig(deps, undefined, () => putEngineSettings(deps.store, next)),
     ),
-    getModelProfiles: guardSync(deps.assertOpen, deps.knobs.modelProfiles),
+    getModelProfiles: guardSync(deps.assertOpen, () => readModelProfiles(deps.store)),
     putModelProfiles: guardAsync(deps.assertOpen, (doc) =>
       commitConfig(deps, undefined, () => putModelProfiles(deps.store, doc)),
     ),

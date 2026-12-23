@@ -192,22 +192,33 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         await client.patchSettings({
           models: { router: { provider: "unauth-prov", modelId: "unauth-1" } },
         });
-        const inherited = await client.ready();
         assert.deepEqual(
-          inherited.issues.map((issue) => issue.role),
-          ["router"],
+          (await client.ready()).issues.map(({ area, code }) => [area, code]),
+          [
+            ["auth", "provider_unauthenticated"],
+            ["worker_model", "model_unconfigured"],
+          ],
         );
 
         await client.patchSettings({
           models: {
             router: { provider: faux.provider.id, modelId: MODEL_ID },
-            worker: { provider: "unauth-prov", modelId: "unauth-1" },
           },
+        });
+        await client.putModelProfiles({
+          profiles: [
+            {
+              id: "Balanced",
+              description: "Everyday work",
+              model: { provider: "unauth-prov", modelId: "unauth-1" },
+            },
+          ],
         });
         const authReady = await client.ready();
         const workerAuth = authReady.issues.find((issue) => issue.area === "auth");
         assert.equal(workerAuth?.role, "worker");
         assert.equal(workerAuth?.provider, "unauth-prov");
+        assert.equal(workerAuth?.params?.role, "Worker (Balanced)");
         assert.deepEqual(await client.sendRouterMessage(projectId, { text: "hello router" }), {
           ok: true,
         });
@@ -219,8 +230,16 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         await client.patchSettings({
           models: {
             router: { provider: "unauth-prov", modelId: "unauth-1" },
-            worker: { provider: faux.provider.id, modelId: MODEL_ID },
           },
+        });
+        await client.putModelProfiles({
+          profiles: [
+            {
+              id: "Balanced",
+              description: "Everyday work",
+              model: { provider: faux.provider.id, modelId: MODEL_ID },
+            },
+          ],
         });
         const routerAuth = (await client.ready()).issues.find((issue) => issue.area === "auth");
         assert.equal(routerAuth?.role, "router");
@@ -273,7 +292,6 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         models,
         defaultModelSlots: {
           router: { provider: faux.provider.id, modelId: MODEL_ID },
-          worker: { provider: faux.provider.id, modelId: MODEL_ID },
         },
         openProjectStorage: async (sessionDbPath) => {
           recoveryStarted();
@@ -649,7 +667,7 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
   );
 });
 
-test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, ticket revisions, and blobs share one engine", async () => {
+test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, ticket revisions, and blobs share one engine", async () => {
   const model = { provider: "faux", modelId: MODEL_ID };
   await withTestEngine(
     async ({ client, engine, url, dir }) => {
@@ -692,14 +710,6 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
       assert.equal(compacted.compacted, false);
       assert.equal(compacted.reason, "too_short");
       await client.patchSettings({ models: { router: model } });
-      assert.deepEqual(
-        (await client.getModelProfiles()).profiles.map((p) => [p.id, p.model]),
-        [
-          ["Quick", model],
-          ["Balanced", model],
-          ["Precise", model],
-        ],
-      );
       using work = await createRouterWork(engine, projectId);
       const draft = await work.create({ title: "Work", profile: "Balanced" });
       const profiled = await work.send(
@@ -708,23 +718,18 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
         "Do work",
       );
       assert.equal(profiled.ticket.workers[0]?.profile, "Balanced");
-      const reasoning = { ...model, modelId: "reasoning" };
-      await client.patchSettings({ models: { worker: reasoning } });
-      assert.deepEqual(
-        (await client.getModelProfiles()).profiles.map((p) => p.model),
-        ["low", "medium", "high"].map((thinkingLevel) => ({ ...reasoning, thinkingLevel })),
-      );
-      await client.putModelProfiles({ profiles: [] });
+      const fallback = await work.send(draft.id, { kind: "start", title: "More" }, "Do more");
+      assert.equal(fallback.ticket.workers.at(-1)?.profile, "Balanced");
       await assert.rejects(
         (async () => {
-          const ticket = await work.create({ title: "More work", profile: "Balanced" });
+          const ticket = await work.create({ title: "More work", profile: "Missing" });
           await work.send(
             ticket.id,
-            { kind: "start", title: "Do more work", profile: "Balanced" },
+            { kind: "start", title: "Do more work", profile: "Missing" },
             "Do more work",
           );
         })(),
-        /Unknown model profile "Balanced"/,
+        /Unknown model profile "Missing"/,
       );
       const dedupeProject = (await client.createProject({ workspaces: [ws], title: "Dedupe" }))
         .project.id;
@@ -850,13 +855,11 @@ test("HTTP controls: settings patch, project merge and context settings, env val
         backgroundAfterMs: 5,
         models: {
           router: { provider: "faux", modelId: MODEL_ID },
-          worker: null,
         },
         tools: { worker: { powershell: true } },
         merge: false,
       });
       assert.equal(patchedSlice.backgroundAfterMs, 5);
-      assert.equal(patchedSlice.models?.worker, undefined);
       assert.deepEqual(patchedSlice.models?.router, { provider: "faux", modelId: MODEL_ID });
       assert.equal(patchedSlice.routerInstructions, "Prefer concise bullet answers.");
       const patchedContext = await client.patchSettings({
@@ -1031,7 +1034,7 @@ test("Router retries failed and aborted turns and regenerates completed turns wi
         );
       }
     },
-    { models, faux, defaultModelSlots: { router: normalSlot, worker: normalSlot } },
+    { models, faux, defaultModelSlots: { router: normalSlot } },
   );
 });
 

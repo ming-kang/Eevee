@@ -57,7 +57,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Failed and blocked Tickets show which Worker had the problem, why, and what to check, next to **Continue this work** and the relevant provider or model settings. **Continue this work** is now available for stopped Tickets too.
 - Questions show what each option means before you choose, and link to their Ticket.
 - If projects fail to load, retry from the welcome screen instead of reloading the page.
-- First-time setup walks you through connecting a model, choosing a directory and starting, and resumes where you left off. New projects take their name from the directory.
+- First-time setup goes one step at a time: connect a provider, choose the Router model, set up Worker profiles and pick a project. A live preview shows what each choice affects, **Back** revisits a step, and setup resumes where you left off. New projects take their name from the directory.
 - Switch projects and browse files on the left, open Tickets and documents beside the permanent Board tab in the center, and talk to the Router on the right. Resize or collapse either side independently. Eevee remembers both; double-click a divider to reset its width. On narrower desktops the sidebar becomes a drawer before chat does.
 - Switch projects from the top of the sidebar. The menu lists what needs you first: pending questions and failed or blocked Tickets, then new replies. A dot marks a new reply or running work. Each project reopens with the documents and tab you left. On phones, a bottom bar switches between the conversation, Board, documents and projects.
 - A Ticket opens on one page with Overview, Workers and reports, and Timeline tabs. Open it as a tab to read a Worker beside it.
@@ -136,10 +136,11 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Screens carry less text: explanations, repeated titles and notices that only confirmed what you could already see are gone, and each action has one name throughout.
 - Settings → General can reset the reading size. The **Chat width** setting is gone, since the chat now has its own resizable pane.
 - Typing `、` at the start of a message no longer opens the slash command menu.
-- Settings → Models lists every Worker profile with its description, separately from the default Worker model, and can reset the built-in ones you don’t use.
+- Settings → Models lists every Worker profile with its description. The Router sees and uses only the profiles you choose a model for, and picks up changes on its next request. First-time setup suggests the Router model for **Balanced**.
 - Context Size and the network proxy in Settings save when you leave the field or press Enter. Collapsing, revealing and refreshing project files are in the file list’s menu. **Ask Router** is in an open Ticket’s toolbar.
 
 ### Removed
+- **Breaking:** Removed the default Worker model (`settings.models.worker`). Every Worker now starts from a profile, and the Router can no longer name a model directly. Choose a model for at least one profile, or no Worker can start.
 - **Breaking:** Removed Today and its tools and API.
 - **Breaking:** Removed the Dreamer role and its model slot in Settings → Models. Settings, config imports and provider affected-role reports no longer accept or report `settings.models.dreamer`, and Usage no longer shows a Dreamer breakdown.
 - **Breaking:** Removed Inbox, its shortcut, dedicated review and failure forms, and the old Inbox API. Questions and answers stay in the Router conversation.

@@ -205,6 +205,11 @@ test("Settings asks for a missing model only away from the page that offers it",
   assert.equal(shown("general")[0], "Choose a default Router model.");
   assert.equal(shown("general").length, 2);
   assert.deepEqual(shown("models"), shown("general").slice(1));
+  const settingUp = problemsElsewhere(attention?.problems ?? [], "providers", true);
+  assert.deepEqual(
+    settingUp.map(({ problem }) => problem.text),
+    shown("models"),
+  );
 });
 
 test("a Worker that follows an unset Router model is not a second problem", () => {

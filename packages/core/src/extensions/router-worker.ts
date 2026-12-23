@@ -33,7 +33,11 @@ const workerParameters = obj({
     }),
   ),
   profile: opt(
-    str({ minLength: 1, description: "start: model profile ID (default: the Ticket's profile)." }),
+    str({
+      minLength: 1,
+      description:
+        "start: model profile ID (default: the Ticket's profile; one of them is required).",
+    }),
   ),
   history: opt(
     StringEnum(WORKER_HISTORIES, {
@@ -101,7 +105,7 @@ const workerResult = obj({
 function describeWorkerParameterError(args: Record<string, unknown>): string {
   switch (args.action) {
     case "start":
-      return "start requires ticketId, title, and prompt (optional profile, history) without workerId, message, turns, or offset.";
+      return "start requires ticketId, title, and prompt (optional history; profile may be omitted only if the Ticket has one) without workerId, message, turns, or offset.";
     case "read":
     case "stop":
       return `${args.action} requires only workerId.`;

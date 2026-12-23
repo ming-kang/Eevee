@@ -132,7 +132,7 @@ export async function openEngineContext(
       return modelRuntime.models();
     };
 
-    const knobs = engineKnobs(store, options, models);
+    const knobs = engineKnobs(store, options);
 
     const assertOpen = () => {
       if (state.closed) {
@@ -223,7 +223,6 @@ export async function openEngineContext(
     const settings = createSettingsHandle({
       layout,
       store,
-      knobs,
       modelRuntime,
       mutationQueue,
       assertOpen,

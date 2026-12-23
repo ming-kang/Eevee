@@ -5,6 +5,7 @@
 
 @import "./styles/tokens.css";
 @import "./styles/settings.css";
+@import "./styles/welcome.css";
 @import "./styles/global-commands.css";
 @import "./styles/history-tree.css";
 @import "./styles/pickers.css";
@@ -319,30 +320,6 @@
   .ticket-result-history-list > li[data-tone="blocked"] .timeline-item { color: var(--ev-warning-fg); }
   .board-context > .empty { @apply rounded-lg border border-dashed border-line-strong bg-surface; }
 
-  .welcome { @apply grid min-h-dvh grid-cols-[minmax(0,26rem)] place-content-center justify-items-center gap-4 bg-canvas p-6; }
-  .welcome .project-avatar { @apply size-16; }
-  .welcome h1 { @apply text-2xl font-medium; }
-  .welcome-steps { @apply mt-2 grid max-w-full has-[form]:w-full; }
-  .welcome-step { @apply relative flex min-w-0 items-start gap-3 pb-5 last:pb-0; }
-  .welcome-step:not(:last-child)::before { @apply absolute top-8 bottom-1 left-3 w-px bg-line; content: ""; }
-  .welcome-step-marker { @apply grid size-6 shrink-0 place-items-center rounded-full border border-line-strong text-xs text-muted tabular-nums; }
-  .welcome-step-marker svg { @apply size-3.5; }
-  .welcome-step[data-state="current"] .welcome-step-marker { @apply border-accent text-accent; }
-  .welcome-step[data-state="done"] .welcome-step-marker { @apply border-transparent; color: var(--ev-positive); background: var(--ev-positive-soft); }
-  .welcome-step-body { @apply grid min-w-0 flex-1 gap-0.5 pt-0.5 text-sm; }
-  .welcome-step-body p:not(.field-error, .field-note, .error) { @apply text-muted; }
-  .welcome-step-body h2 { @apply text-sm; }
-  .welcome-step[data-state="upcoming"] h2 { @apply text-muted; }
-  .welcome-step-body form { @apply grid gap-3 pt-2; }
-  .welcome-step-body .primary { @apply mt-2 min-h-9 justify-self-start; }
-  .welcome-step-body h2 > .primary { @apply -mt-2; }
-  .welcome-step-body .picker-trigger { @apply min-h-9 w-full justify-between; }
-  .welcome-step > .button { @apply border-transparent text-muted; }
-  .welcome-test { @apply mt-1 flex flex-wrap items-center gap-2 text-xs text-muted; }
-  .welcome-test > .button { @apply inline-flex items-center gap-1.5; }
-  .welcome-test svg { @apply size-3.5; }
-  .welcome-footer { @apply mt-4 flex flex-wrap items-center justify-center gap-1; }
-  .welcome-settings { @apply inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 text-sm text-muted can-hover-or-open:text-ink; }
   .modal { @apply fixed overflow-auto border-0 text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-prominent); }
   .modal[open] { animation: ev-modal-fade 200ms var(--ev-ease-out); }
   .modal { @apply inset-0 m-auto max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] rounded-3xl; }

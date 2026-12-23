@@ -35,7 +35,13 @@ test("a Router creates, delegates, approves and accepts without rereading, then 
         return use("ticket", { action: "create", title: "Input", body: "Keep focus." });
       if (text.startsWith("Created draft")) {
         ticketId = TicketId.parse(text.match(/t-\d+/)?.[0]);
-        return use("worker", { action: "start", ticketId, title: "Edge", prompt: "Verify Edge." });
+        return use("worker", {
+          action: "start",
+          profile: "Balanced",
+          ticketId,
+          title: "Edge",
+          prompt: "Verify Edge.",
+        });
       }
       if (text.startsWith("Started Worker ")) workerId = WorkerId.parse(text.match(/w-\d+/)?.[0]);
       if (text.endsWith("Verify Edge.")) return reply("Edge passed.");

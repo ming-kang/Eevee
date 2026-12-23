@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { createRegistry, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, createCodemodeExtension } from "@eevee/agent";
-import {
-  parseModelSpec,
-  ROUTER_EXTENSIONS,
-  resolveRoleExtensions,
-  resolveRoleToolFilters,
-} from "../src/roles.ts";
+import { ROUTER_EXTENSIONS, resolveRoleExtensions, resolveRoleToolFilters } from "../src/roles.ts";
 
 function dummyTool(name: string) {
   return defineTool({
@@ -35,20 +29,6 @@ function policyRegistry() {
 function removedToolNames(filter: ReturnType<typeof resolveRoleToolFilters>["tools"]): string[] {
   return (filter?.remove ?? []).map((tool) => tool.name);
 }
-
-test("parseModelSpec splits provider from model id and validates the catalog", () => {
-  const faux = fauxProvider({ models: [{ id: "faux-1" }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
-
-  assert.deepEqual(parseModelSpec(`${faux.provider.id}/faux-1`, models), {
-    provider: faux.provider.id,
-    modelId: "faux-1",
-  });
-  assert.equal(parseModelSpec("missing-slash", models), undefined);
-  assert.equal(parseModelSpec(`${faux.provider.id}/missing`, models), undefined);
-  assert.equal(parseModelSpec("missing/faux-1", models), undefined);
-});
 
 test("resolveRoleExtensions appends installed MCP extensions named by the MCP source", () => {
   const registry = createRegistry();

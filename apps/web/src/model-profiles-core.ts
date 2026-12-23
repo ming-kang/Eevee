@@ -11,7 +11,7 @@ export type BuiltinProfileId = (typeof DEFAULT_MODEL_PROFILE_PRESETS)[number]["i
 
 type BuiltinProfileEntry = {
   readonly id: BuiltinProfileId;
-  readonly description: string;
+  readonly description: (typeof DEFAULT_MODEL_PROFILE_PRESETS)[number]["description"];
   readonly model: ModelChoice | null;
 };
 

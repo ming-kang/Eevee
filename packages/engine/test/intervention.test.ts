@@ -829,6 +829,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
             [
               fauxToolCall("worker", {
                 action: "start",
+                profile: "Balanced",
                 ticketId,
                 title: "Inspect layout",
                 prompt: "Inspect layout",

@@ -94,6 +94,7 @@ test("Router and Worker prompts state each core rule exactly once", async (t) =>
           [
             fauxToolCall("worker", {
               action: "start",
+              profile: "Balanced",
               ticketId: ticket.id,
               title: "Rules",
               prompt: "Do the work.",

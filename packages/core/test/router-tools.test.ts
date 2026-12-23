@@ -13,6 +13,8 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerSendTicket,
+  systemEntries,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -99,6 +101,7 @@ test("Router ticket, worker and report tools validate parameters and execute end
             fauxToolCall("worker", { action: "send", ticketId: createdTicketId }),
             fauxToolCall("worker", {
               action: "start",
+              profile: "Balanced",
               ticketId: createdTicketId,
               title: "Audit",
               prompt: "ambiguous",
@@ -113,6 +116,7 @@ test("Router ticket, worker and report tools validate parameters and execute end
           [
             fauxToolCall("worker", {
               action: "start",
+              profile: "Balanced",
               ticketId: createdTicketId,
               title: "Audit",
               prompt: "worker-job",
@@ -368,4 +372,52 @@ test("ticket tool returns actionable parameter recovery hints", async (t) => {
   assert.match(results[1]?.text ?? "", /expectedRevision.*reportWorkers/);
   assert.match(results[2]?.text ?? "", /reopen requires ticketId and expectedRevision/);
   assert.match(results[3]?.text ?? "", /list takes no parameters other than action/);
+});
+
+test("the Router starts Workers only from profiles with a model, and sees changes mid-conversation", async () => {
+  const fixture = await openTestProject({
+    config: { modelProfiles: { profiles: [] } },
+    responses: Array.from({ length: 6 }, () => fauxAssistantMessage("ok")),
+  });
+  try {
+    const { project, config, faux } = fixture;
+    const model = { provider: faux.provider.id, modelId: "faux-1" };
+    const section = async () => {
+      await project.router.send("next");
+      await project.root.waitForIdle(BACKGROUND_CONTEXT);
+      const shown = (await systemEntries(project.root)).flatMap(({ model }) =>
+        (model ?? []).map((message) =>
+          message.role === "system" ? message.sections?.["model-profiles"] : undefined,
+        ),
+      );
+      return shown.findLast((text) => text !== undefined) ?? "";
+    };
+    const { id } = await project.router.work.create({ title: "Work" });
+    const start = (profile?: string) =>
+      routerSendTicket(
+        project,
+        id,
+        { kind: "start", title: "Work", ...(profile && { profile }) },
+        "Go",
+      );
+
+    assert.match(await section(), /No Worker profile has a model/);
+    await assert.rejects(start("Quick"), { code: "model_unconfigured" });
+
+    config.update((current) => ({
+      ...current,
+      modelProfiles: { profiles: [{ id: "Quick", description: "Small tasks", model }] },
+    }));
+    await project.configApplied();
+    const updated = await section();
+    assert.match(updated, /- Quick: Small tasks/);
+    assert.doesNotMatch(updated, /No Worker profile|Balanced/);
+    await assert.rejects(start(), /Choose a Worker profile\. Available profiles: Quick\./);
+    await assert.rejects(start(`${model.provider}/${model.modelId}`), /Unknown model profile/);
+    const { ticket } = await start("quick");
+    assert.equal(ticket.workers[0]?.profile, "Quick");
+    assert.deepEqual(ticket.workers[0]?.model, model);
+  } finally {
+    await fixture.close();
+  }
 });

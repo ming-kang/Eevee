@@ -10,7 +10,7 @@ import { ProjectId } from "@eevee/protocol";
 import { dataDirLayout, ENGINE_STATE_FILE, projectPaths, resolveDataDir } from "../src/data-dir.ts";
 import { Engine } from "../src/engine.ts";
 import { EngineError } from "../src/engine-error.ts";
-import { createRouterWork, FakeMcpServer, mcpTool, waitFor } from "./helpers.ts";
+import { createRouterWork, FakeMcpServer, mcpTool, seedWorkerProfile, waitFor } from "./helpers.ts";
 
 async function withEngine(
   run: (engine: Engine, workspace: string) => Promise<void>,
@@ -274,11 +274,13 @@ test("unreadable project documents are isolated from listing, recovery and readi
   const models = createModels();
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
   models.setProvider(faux.provider);
+  const model = { provider: faux.provider.id, modelId: "faux-1" };
+  seedWorkerProfile(dir, model);
   const engine = await Engine.open({
     dataDir: dir,
     userHomeDir: null,
     models,
-    defaultModelSlots: { router: { provider: faux.provider.id, modelId: "faux-1" } },
+    defaultModelSlots: { router: model },
   });
   try {
     assert.throws(() => engine.projects.get(corrupt), isNotFound);
@@ -331,6 +333,11 @@ async function openIdleEngine(
     await engine.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
+  const model = options.defaultModelSlots?.router;
+  if (model)
+    await engine.settings.putModelProfiles({
+      profiles: [{ id: "Balanced", description: "Everyday work", model }],
+    });
   const { id } = await engine.projects.create({ workspaces: [dir] });
   return { engine, id };
 }
@@ -438,7 +445,7 @@ test("pending Worker runs keep an unattended project open", async (t) => {
   const slot = { provider: faux.provider.id, modelId: "faux-1" };
   const { engine, id } = await openIdleEngine(t, {
     models,
-    defaultModelSlots: { router: slot, worker: slot },
+    defaultModelSlots: { router: slot },
   });
   t.after(async () => gate.resolve());
   {

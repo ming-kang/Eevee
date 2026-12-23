@@ -356,7 +356,6 @@ export function findAffectedModelRoles(
   };
 
   inspect("router", "settings.models.router", settingsModels?.router);
-  inspect("worker", "settings.models.worker", settingsModels?.worker);
   for (const profile of profiles) {
     inspect("profile", `profile:${profile.id}`, profile.model);
   }

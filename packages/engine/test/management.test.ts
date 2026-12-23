@@ -426,49 +426,18 @@ test("project deletion closes open handle, removes its storage directory, and le
   });
 });
 
-test("clearing one model slot keeps the other and clearing both removes models", async () => {
-  await withTestEngine(async ({ client }) => {
-    const router = { provider: "faux", modelId: MODEL_ID };
-    const worker = { provider: "faux", modelId: "other" };
-    await client.patchSettings({ models: { router, worker } });
-    assert.deepEqual((await client.patchSettings({ models: { worker: null } })).models, {
-      router,
-    });
-    assert.deepEqual((await client.patchSettings({ models: { worker } })).models, {
-      router,
-      worker,
-    });
-    assert.deepEqual((await client.patchSettings({ models: { router: null } })).models, {
-      worker,
-    });
-    assert.equal((await client.patchSettings({ models: { worker: null } })).models, undefined);
-  });
-});
-
-test("model slot resolution overlays settings on defaults per role", async () => {
+test("the Router model in settings overrides the default until it is cleared", async () => {
   await withTempDir(async (dir) => {
     const store = EngineStore.open(join(dir, "engine.db"));
     try {
-      const defaultRouter = { provider: "faux", modelId: MODEL_ID };
-      const defaultWorker = { provider: "faux", modelId: "default-worker" };
-      const models = createModels();
-      const knobs = engineKnobs(
-        store,
-        { defaultModelSlots: { router: defaultRouter, worker: defaultWorker } },
-        () => models,
-      );
-      assert.deepEqual(knobs.current().modelSlots, {
-        router: defaultRouter,
-        worker: defaultWorker,
-      });
+      const fallback = { provider: "faux", modelId: MODEL_ID };
       const router = { provider: "faux", modelId: "custom-router" };
+      const knobs = engineKnobs(store, { defaultModelSlots: { router: fallback } });
+      assert.deepEqual(knobs.current().modelSlots, { router: fallback });
       store.setKv(KV_SETTINGS, { models: { router } });
-      assert.deepEqual(knobs.current().modelSlots, { router, worker: defaultWorker });
-      const worker = { provider: "faux", modelId: "custom-worker" };
-      store.setKv(KV_SETTINGS, { models: { router, worker } });
-      assert.deepEqual(knobs.current().modelSlots, { router, worker });
-      store.setKv(KV_SETTINGS, { models: { worker } });
-      assert.deepEqual(knobs.current().modelSlots, { router: defaultRouter, worker });
+      assert.deepEqual(knobs.current().modelSlots, { router });
+      store.setKv(KV_SETTINGS, {});
+      assert.deepEqual(knobs.current().modelSlots, { router: fallback });
     } finally {
       store.close();
     }
@@ -639,7 +608,11 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
       );
       using work = await createRouterWork(engine, p1);
       const ticket = await work.create({ title: "Job" });
-      await work.send(ticket.id, { kind: "start", title: "Do job" }, "Do job");
+      await work.send(
+        ticket.id,
+        { kind: "start", title: "Do job", profile: "fast-worker" },
+        "Do job",
+      );
       await waitFor(
         () =>
           events.some(

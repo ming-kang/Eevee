@@ -12,7 +12,7 @@ import type { ModelChoice } from "@eevee/agent";
 import { deepEqualJson, effectiveContextTokens } from "@eevee/protocol";
 import type { StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
+import type { ProjectConfig } from "./project-config.ts";
 import { type RoleSelection, roleTools } from "./roles.ts";
 import { activeTickets } from "./ticket-store.ts";
 import { hasActiveRun, workerConversationId } from "./ticket-workers.ts";
@@ -114,7 +114,7 @@ export function workerCompaction(
 ) {
   return resolveWorkerCompactionSettings({
     models,
-    model: model ?? defaultWorkerModel(config),
+    model,
     workerContextTokens: config.limits.workerContextTokens,
     settingsCompaction,
   });

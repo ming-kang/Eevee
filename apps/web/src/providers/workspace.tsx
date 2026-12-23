@@ -165,7 +165,7 @@ function affectedText(
       role:
         role === "profile"
           ? t("the profile “{name}”", { name: target.replace(/^profile:/, "") })
-          : t(role === "router" ? "the Router" : "the Worker"),
+          : t("the Router"),
     },
   );
 }

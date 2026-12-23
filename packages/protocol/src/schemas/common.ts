@@ -100,13 +100,11 @@ export type ModelChoice = Static<typeof ModelChoiceSchema>;
 
 export const ModelSlotsSchema = obj({
   router: opt(ModelChoiceSchema),
-  worker: opt(ModelChoiceSchema),
 });
 export type ModelSlots = Static<typeof ModelSlotsSchema>;
 
 export const ModelSlotsPatchSchema = obj({
   router: opt(nullable(ModelChoiceSchema)),
-  worker: opt(nullable(ModelChoiceSchema)),
 });
 export type ModelSlotsPatch = Static<typeof ModelSlotsPatchSchema>;
 

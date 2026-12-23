@@ -309,7 +309,13 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
         if (text === "Split the work.")
           return reply(
             ["Check copy", "Check layout"].map((title) =>
-              call("worker", { action: "start", ticketId, title, prompt: title }),
+              call("worker", {
+                action: "start",
+                profile: "Balanced",
+                ticketId,
+                title,
+                prompt: title,
+              }),
             ),
             { stopReason: "toolUse" },
           );

@@ -109,8 +109,8 @@ async function startWorker(
     history: target.history ?? "ticket",
     cwd: plan.cwd,
     activeTasks: 0,
-    ...(plan.profileId && { profile: plan.profileId }),
-    ...(plan.model && { model: plan.model }),
+    profile: plan.profileId,
+    model: plan.model,
     startedAt: now,
     updatedAt: now,
   };

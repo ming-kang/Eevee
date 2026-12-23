@@ -68,6 +68,7 @@ test("the six exchange types preserve attribution without tool noise, failed dis
           "worker",
           {
             action: "start",
+            profile: "Balanced",
             ticketId,
             title: "Wrong",
             prompt: "wrong",
@@ -88,6 +89,7 @@ test("the six exchange types preserve attribution without tool noise, failed dis
           "worker",
           {
             action: "start",
+            profile: "Balanced",
             ticketId,
             title: "Toolbar",
             prompt: "Inspect the toolbar",

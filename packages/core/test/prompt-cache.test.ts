@@ -55,7 +55,11 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       sharedInstructions: "Initial shared directive.",
       modelProfiles: {
         profiles: [
-          { id: "fast", description: "Fast", model: { provider: "faux", modelId: "faux-1" } },
+          {
+            id: "Balanced",
+            description: "Everyday",
+            model: { provider: "faux", modelId: "faux-1" },
+          },
         ],
       },
     },
@@ -77,6 +81,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
             [
               fauxToolCall("worker", {
                 action: "start",
+                profile: "Balanced",
                 ticketId: draft.id,
                 title: draft.title,
                 prompt: "worker-turn-1",

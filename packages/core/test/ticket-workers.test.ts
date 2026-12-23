@@ -179,6 +179,11 @@ test("follow-ups to queued Workers always use the chosen Worker's own model", as
       modelProfiles: {
         profiles: [
           {
+            id: "Balanced",
+            description: "Images",
+            model: { provider: faux.provider.id, modelId: "faux-1" },
+          },
+          {
             id: "writer",
             description: "Text",
             model: { provider: faux.provider.id, modelId: "plain" },
