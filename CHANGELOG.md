@@ -142,6 +142,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- Usage by day and by role says when models have no price instead of showing `$0`.
 - A conversation stays at the latest message while images load, both after you send one and when you open it.
 - On Windows, a diff no longer marks every line as changed when Git converts line endings.
 - Cancelling the file picker in Settings no longer closes Settings, and the notification switch follows the browser’s permission.

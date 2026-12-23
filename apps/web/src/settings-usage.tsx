@@ -3,15 +3,15 @@ import { type KeyboardEvent, useCallback, useMemo, useRef, useState } from "reac
 import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { Select } from "./select.tsx";
-import { lastUsageDays, type UsageReport, usageReport } from "./settings-usage-core.ts";
-import { formatTokens, formatUsageCost } from "./ticket-usage-core.ts";
+import {
+  lastUsageDays,
+  type UsageReport,
+  type UsageRow,
+  usageCostLabel,
+  usageReport,
+} from "./settings-usage-core.ts";
+import { formatTokens } from "./ticket-usage-core.ts";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
-
-const roles = [
-  ["router", "Router"],
-  ["worker", "Worker"],
-  ["compaction", "Compaction"],
-] as const;
 
 const RANGES = [14, 30, 90] as const;
 
@@ -45,11 +45,11 @@ function DailyUsage({ daily }: { daily: UsageReport["daily"] }) {
     picked === undefined ? last : 0,
   );
   const max = Math.max(1, ...days.map(({ tokens }) => tokens));
-  const describe = (label: string, { tokens, cost }: { tokens: number; cost: number }) =>
+  const describe = (label: string, usage: { tokens: number; cost: number }) =>
     t("{date} · {tokens} tokens · {cost}", {
       date: label,
-      tokens: number.format(tokens),
-      cost: formatUsageCost(cost),
+      tokens: number.format(usage.tokens),
+      cost: usageCostLabel(usage, t),
     });
   const dateLabel = (date: string) => dateFormat.format(new Date(date));
   const total = days.reduce(
@@ -123,28 +123,22 @@ function DailyUsage({ daily }: { daily: UsageReport["daily"] }) {
   );
 }
 
-function UsageTable({
-  title,
-  rows,
-}: {
-  title: string;
-  rows: readonly { name: string; tokens: number; cost: number; unpriced?: boolean }[];
-}) {
+function UsageTable({ title, rows }: { title: string; rows: readonly UsageRow[] }) {
   const { t, locale } = useI18n();
   const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   return (
     <section className="settings-section">
       <h4>{title}</h4>
       <dl className="usage-roles">
-        {rows.map(({ name, tokens, cost, unpriced }) => (
-          <div key={name}>
-            <dt className="truncate" title={name}>
-              {name}
+        {rows.map((row) => (
+          <div key={row.name}>
+            <dt className="truncate" title={row.name}>
+              {row.name}
             </dt>
-            <dd title={number.format(tokens)}>
-              {t("{count} tokens", { count: formatTokens(tokens) })}
+            <dd title={number.format(row.tokens)}>
+              {t("{count} tokens", { count: formatTokens(row.tokens) })}
             </dd>
-            <dd>{unpriced ? t("No price") : formatUsageCost(cost)}</dd>
+            <dd>{usageCostLabel(row, t)}</dd>
           </div>
         ))}
       </dl>
@@ -155,7 +149,7 @@ function UsageTable({
 function UsageDetails({ responses }: { responses: readonly ProjectUsageResponse[] }) {
   const { t, locale } = useI18n();
   const report = useMemo(() => usageReport(responses), [responses]);
-  const cost = formatUsageCost(report.cost);
+  const cost = usageCostLabel(report, t);
   if (!report.tokens) return <Empty>{t("Nothing used yet.")}</Empty>;
   return (
     <>
@@ -168,20 +162,14 @@ function UsageDetails({ responses }: { responses: readonly ProjectUsageResponse[
         </div>
         <div>
           <dt>{t("Estimated cost")}</dt>
-          <dd>
-            {!report.unpriced ? cost : report.cost ? t("At least {cost}", { cost }) : t("No price")}
-          </dd>
+          <dd>{report.unpriced && report.cost ? t("At least {cost}", { cost }) : cost}</dd>
         </div>
       </dl>
       <DailyUsage daily={report.daily} />
       <UsageTable title={t("By model")} rows={report.models} />
       <UsageTable
         title={t("By role")}
-        rows={roles.map(([role, label]) => ({
-          name: t(label),
-          tokens: report.byRole[role].totalTokens,
-          cost: report.byRole[role].cost,
-        }))}
+        rows={report.roles.map((role) => ({ ...role, name: t(role.name) }))}
       />
     </>
   );

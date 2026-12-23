@@ -9,14 +9,14 @@ import {
   type ProjectUsageResponse,
   REDACTED_SECRET,
 } from "@eevee/protocol";
-import { readLocale, writeLocale } from "./i18n-core.ts";
+import { readLocale, translate, writeLocale } from "./i18n-core.ts";
 import { parseEnvText, pasteEnvRows, projectEnvFromRows } from "./project-env.ts";
 import {
   configImportSummary,
   type Diagnostics,
   diagnosticsReport,
 } from "./settings-general-core.ts";
-import { lastUsageDays, usageReport } from "./settings-usage-core.ts";
+import { lastUsageDays, usageCostLabel, usageReport } from "./settings-usage-core.ts";
 import { resolveTheme, setChatWidth, setFontSize, setProseFont } from "./theme.ts";
 
 const PROJECT = ProjectId.parse("p-0b8f0c9e-3a55-4c1d-9d7a-6f1f3f0f4a21");
@@ -222,15 +222,21 @@ test("usage adds projects up by model, role and day, and points out models witho
     response({ "local/small": metrics(900, 0) }, "2026-06-02"),
   ]);
   assert.deepEqual(report.models, [
-    { name: "acme/large", tokens: 150, cost: 3, unpriced: false },
-    { name: "local/small", tokens: 900, cost: 0, unpriced: true },
+    { name: "acme/large", tokens: 150, cost: 3 },
+    { name: "local/small", tokens: 900, cost: 0 },
   ]);
   assert.deepEqual([report.tokens, report.cost, report.unpriced], [1050, 3, true]);
-  assert.deepEqual(report.byRole.router, { totalTokens: 1050, cost: 3 });
+  assert.deepEqual(report.roles, [{ name: "Router", tokens: 1050, cost: 3 }]);
   assert.deepEqual(report.daily, [
     { date: "2026-06-01", totalTokens: 150, cost: 3 },
     { date: "2026-06-02", totalTokens: 900, cost: 0 },
   ]);
+  assert.deepEqual(
+    [report.models[1], { tokens: 0, cost: 0 }, report.models[0]].map(
+      (usage) => usage && usageCostLabel(usage, (key, params) => translate("en", key, params)),
+    ),
+    ["No price", "$0", "$3.00"],
+  );
 });
 
 test("the usage chart covers exactly the chosen UTC days, filling gaps and ignoring old buckets", () => {
