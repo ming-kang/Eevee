@@ -1,3 +1,4 @@
+import type { ParsedConversationLive } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import type { ToolStep } from "./transcript.ts";
 
@@ -5,6 +6,65 @@ export function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences contain control characters.
+const ansi = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-_])/g;
+export const cleanOutput = (text: string) =>
+  text
+    .replace(ansi, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/^<\/?harness>(?:\n|$)/gm, "")
+    .trimEnd();
+
+export function nestedSteps(
+  parent: string,
+  details: unknown,
+  live: ParsedConversationLive["nestedTools"] | undefined,
+): ToolStep[] {
+  const record = asRecord(details);
+  const children = new Map<string, ToolStep>();
+  for (const raw of Array.isArray(record.calls) ? record.calls : []) {
+    const { id, name, args, status, error, subject } = asRecord(raw);
+    if (typeof id !== "number" || typeof name !== "string") continue;
+    const callId = `${parent}/c${id}`;
+    let parsed: unknown;
+    if (typeof args === "string" && args !== "") {
+      try {
+        parsed = JSON.parse(args);
+      } catch {
+        parsed = undefined;
+      }
+    }
+    const parameters = asRecord(parsed);
+    const { path } = asRecord(subject);
+    if (
+      typeof path === "string" &&
+      path &&
+      (name === "read" || name === "edit" || name === "write")
+    ) {
+      parameters.path = path;
+    }
+    children.set(callId, {
+      key: callId,
+      name,
+      args: parameters,
+      status: status === "ok" ? "done" : status === "running" ? "running" : "failed",
+      output: typeof error === "string" ? cleanOutput(error) : "",
+    });
+  }
+  for (const slot of live ?? []) {
+    if (slot.parentCallId !== parent) continue;
+    children.set(slot.callId, {
+      key: slot.callId,
+      name: slot.name,
+      args: slot.arguments ?? children.get(slot.callId)?.args,
+      status: slot.summary?.isError ? "failed" : slot.status,
+      output: cleanOutput(slot.output || slot.summary?.error || ""),
+      details: slot.details,
+    });
+  }
+  return [...children.values()];
 }
 
 function argumentValue(value: unknown): string {

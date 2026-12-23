@@ -120,10 +120,11 @@ export function questionRows(
   if (!rows.length) return { rows, seen: previous };
   if (!questions.size && !rows.some((item) => item.kind === "notice" && item.questionId))
     return { rows, seen: previous };
-  const seen = new Set(previous);
+  let seen: Set<QuestionId> | undefined;
   const result: TranscriptItem[] = [];
   function add(item: RouterQuestion, step?: WorkedStep) {
-    if (seen.has(item.id)) return;
+    if ((seen ?? previous).has(item.id)) return;
+    seen ??= new Set(previous);
     seen.add(item.id);
     result.push(step ? { ...row(item), toolAnchor: toolAnchor(step) } : row(item));
   }
@@ -148,7 +149,7 @@ export function questionRows(
     }
     result.push(...workSlice(item, start, item.steps.length));
   }
-  return { rows: result, seen: seen.size === previous.size ? previous : seen };
+  return { rows: result, seen: seen ?? previous };
 }
 
 export function missingQuestion(

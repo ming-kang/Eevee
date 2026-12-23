@@ -10,7 +10,6 @@ import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
 import {
-  cleanOutput,
   formatMessageTime,
   isGroupedMessage,
   isThoughtStep,
@@ -32,7 +31,7 @@ import {
   focusRowKey,
   buildQuotedTargets as quotedTargets,
 } from "./transcript-targets.ts";
-import { diffStats, toolAction, toolSummary } from "./transcript-tools.ts";
+import { cleanOutput, diffStats, toolAction, toolSummary } from "./transcript-tools.ts";
 import { BREAK, visibleText } from "./visible-text.ts";
 import { lastLine, stepChanges, stepHeading, stepStatus, summarizeWork } from "./work-summary.ts";
 
@@ -1119,6 +1118,36 @@ test("timestamps format, same-sender turns group, quoted replies locate their ta
   assert.equal(isGroupedMessage(third, fourth), false);
   const targets = quotedTargets(items, (text) => /^> (.+)\n\n/.exec(text)?.[1]);
   assert.deepEqual(targets.get(fifth.key), { key: fourth.key });
+});
+
+test("replaying the open group keeps earlier calls distinct and each live frame independent", () => {
+  const settled = settledOf([
+    e(1, [a([c("done", "read")]), r("done", "ok"), reply]),
+    e(2, [a([c("open", "write"), c("next", "read")]), r("open", "ok")]),
+  ]);
+  const frame = (output: string) =>
+    splitLiveTranscript(
+      settled,
+      live({
+        activeTools: [
+          { callId: "done", name: "read", status: "done" },
+          { callId: "next", name: "read", status: "running", output },
+          { callId: "live", name: "edit", status: "running", output },
+        ],
+      }),
+    );
+  for (const output of ["first", "second"]) {
+    const { prefix, tail } = frame(output);
+    assert.equal(prefix[0], settled.finalItems[0]);
+    assert.deepEqual(
+      tail.flatMap(stepsOf).map(({ key, output }) => [key, output]),
+      [
+        ["open", "ok"],
+        ["next", output],
+        ["live", output],
+      ],
+    );
+  }
 });
 
 test("live frames preserve settled prefix identities and share the prefix array", () => {

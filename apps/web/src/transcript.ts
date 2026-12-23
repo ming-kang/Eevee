@@ -22,7 +22,7 @@ import { parseUserReferences, type UserReference } from "./message-references.ts
 import { isConversationBlobUrl } from "./preview.ts";
 import { type Annotation, splitAnnotations } from "./quote.ts";
 import { settledTps } from "./tps.ts";
-import { asRecord } from "./transcript-tools.ts";
+import { asRecord, cleanOutput, nestedSteps } from "./transcript-tools.ts";
 
 export type ToolStep = {
   key: string;
@@ -148,61 +148,6 @@ type Live = Pick<
 > &
   Partial<Pick<ParsedConversationLive, "partialThinking" | "nestedTools">>;
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences contain control characters.
-const ansi = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-_])/g;
-export const cleanOutput = (text: string) =>
-  text
-    .replace(ansi, "")
-    .replace(/\r\n?/g, "\n")
-    .replace(/^<\/?harness>(?:\n|$)/gm, "")
-    .trimEnd();
-
-function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]): ToolStep[] {
-  const record = asRecord(details);
-  const children = new Map<string, ToolStep>();
-  for (const raw of Array.isArray(record.calls) ? record.calls : []) {
-    const { id, name, args, status, error, subject } = asRecord(raw);
-    if (typeof id !== "number" || typeof name !== "string") continue;
-    const callId = `${parent}/c${id}`;
-    let parsed: unknown;
-    if (typeof args === "string" && args !== "") {
-      try {
-        parsed = JSON.parse(args);
-      } catch {
-        parsed = undefined;
-      }
-    }
-    const parameters = asRecord(parsed);
-    const { path } = asRecord(subject);
-    if (
-      typeof path === "string" &&
-      path &&
-      (name === "read" || name === "edit" || name === "write")
-    ) {
-      parameters.path = path;
-    }
-    children.set(callId, {
-      key: callId,
-      name,
-      args: parameters,
-      status: status === "ok" ? "done" : status === "running" ? "running" : "failed",
-      output: typeof error === "string" ? cleanOutput(error) : "",
-    });
-  }
-  for (const slot of live ?? []) {
-    if (slot.parentCallId !== parent) continue;
-    children.set(slot.callId, {
-      key: slot.callId,
-      name: slot.name,
-      args: slot.arguments ?? children.get(slot.callId)?.args,
-      status: slot.summary?.isError ? "failed" : slot.status,
-      output: cleanOutput(slot.output || slot.summary?.error || ""),
-      details: slot.details,
-    });
-  }
-  return [...children.values()];
-}
-
 type FlatMessage = {
   markEntryId?: number;
   message: EntryModelMessagePayload;
@@ -220,7 +165,7 @@ const isResultRole = (role: string) => role === "toolResult";
 type LoopState = {
   results: Map<string, EntryModelMessagePayload>;
   pairedResults: Set<string>;
-  used: Set<string>;
+  prefixUsed?: ReadonlySet<string>;
   turnStartedAt?: number;
   lastActivityAt?: number;
 };
@@ -242,12 +187,7 @@ export function streamingThought(thinking: string, thinkingActive: boolean): Pro
   };
 }
 
-function reduceMessagesSlice(
-  messages: readonly FlatMessage[],
-  state: LoopState,
-  live: Live | undefined,
-  trackOpenGroup: boolean,
-) {
+function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState, live?: Live) {
   const active = live?.activeTools.length
     ? new Map(live.activeTools.map((slot) => [slot.callId, slot]))
     : undefined;
@@ -257,27 +197,13 @@ function reduceMessagesSlice(
   let turnStartedAt = state.turnStartedAt;
   let lastActivityAt = state.lastActivityAt;
   let workEndedAt: number | undefined;
-  let openGroupMsgIdx = -1;
-  let openGroupItemCount = 0;
-  let openGroupTurnStartedAt: number | undefined;
-  let openGroupLastActivityAt: number | undefined;
-  let openGroupUsed: Set<string> | undefined;
+  const used = new Set<string>();
+  const cursor = { msgIdx: 0, itemCount: 0, turnStartedAt, lastActivityAt };
+  let openGroup: (typeof cursor & { addedIds: string[] }) | undefined;
 
-  let currentMsgIdx = 0;
-  let currentMsgItemStart = 0;
-  let currentMsgTurnStartedAt: number | undefined;
-  let currentMsgLastActivityAt: number | undefined;
-
-  function appendStep(step: ToolStep, startedAt?: number, justAddedId?: string) {
+  function appendStep(step: ToolStep, startedAt?: number, callId?: string) {
     if (!group) {
-      if (trackOpenGroup) {
-        openGroupMsgIdx = currentMsgIdx;
-        openGroupItemCount = currentMsgItemStart;
-        openGroupTurnStartedAt = currentMsgTurnStartedAt;
-        openGroupLastActivityAt = currentMsgLastActivityAt;
-        openGroupUsed = new Set(state.used);
-        if (justAddedId !== undefined) openGroupUsed.delete(justAddedId);
-      }
+      if (!live) openGroup = { ...cursor, addedIds: [] };
       group = {
         kind: "worked",
         key: `worked:${step.key}`,
@@ -287,6 +213,10 @@ function reduceMessagesSlice(
         startedAt: turnStartedAt ?? startedAt ?? step.at,
       };
       items.push(group);
+    }
+    if (callId !== undefined && !used.has(callId)) {
+      used.add(callId);
+      openGroup?.addedIds.push(callId);
     }
     if (pendingNote) {
       group.steps.push(pendingNote);
@@ -310,8 +240,7 @@ function reduceMessagesSlice(
     }
     group = undefined;
     workEndedAt = undefined;
-    openGroupMsgIdx = -1;
-    openGroupUsed = undefined;
+    openGroup = undefined;
   }
 
   function addCall(
@@ -320,8 +249,7 @@ function reduceMessagesSlice(
     args?: Record<string, unknown>,
     { at, entryKey, preparing }: { at?: number; entryKey?: string; preparing?: boolean } = {},
   ) {
-    if (state.used.has(id)) return;
-    state.used.add(id);
+    if (used.has(id) || state.prefixUsed?.has(id)) return;
     const result = state.results.get(id);
     const slot = active?.get(id);
     const images = messageImages(result?.content);
@@ -359,10 +287,10 @@ function reduceMessagesSlice(
     const entry = messages[i];
     if (!entry) continue;
     const { message, key, kind, notice, compaction, first, data } = entry;
-    currentMsgIdx = i;
-    currentMsgItemStart = items.length;
-    currentMsgTurnStartedAt = turnStartedAt;
-    currentMsgLastActivityAt = lastActivityAt;
+    cursor.msgIdx = i;
+    cursor.itemCount = items.length;
+    cursor.turnStartedAt = turnStartedAt;
+    cursor.lastActivityAt = lastActivityAt;
 
     if (entry.replaced) {
       finishGroup(false);
@@ -584,23 +512,26 @@ function reduceMessagesSlice(
           !live?.partialToolCalls.some((call) => call.id === message.toolCallId))
       ) {
         const images = messageImages(message.content);
-        appendStep({
-          key: message.toolCallId ?? key,
-          entryKey: key,
-          name: message.toolName ?? "Tool",
-          output: cleanOutput(text),
-          ...(images.length ? { images } : {}),
-          details: message.details,
-          ...(message.toolName === "codemode" && message.toolCallId
-            ? {
-                runsCode: Array.isArray(asRecord(message.details).calls),
-                children: nestedSteps(message.toolCallId, message.details, live?.nestedTools),
-              }
-            : {}),
-          status: message.isError ? "failed" : "done",
-          at,
-        });
-        if (message.toolCallId) state.used.add(message.toolCallId);
+        appendStep(
+          {
+            key: message.toolCallId ?? key,
+            entryKey: key,
+            name: message.toolName ?? "Tool",
+            output: cleanOutput(text),
+            ...(images.length ? { images } : {}),
+            details: message.details,
+            ...(message.toolName === "codemode" && message.toolCallId
+              ? {
+                  runsCode: Array.isArray(asRecord(message.details).calls),
+                  children: nestedSteps(message.toolCallId, message.details, live?.nestedTools),
+                }
+              : {}),
+            status: message.isError ? "failed" : "done",
+            at,
+          },
+          undefined,
+          message.toolCallId || undefined,
+        );
       }
       lastActivityAt = at ?? lastActivityAt;
     }
@@ -608,16 +539,7 @@ function reduceMessagesSlice(
       items.push({ kind: "error", key: `error:${key}`, text: message.errorMessage });
   }
 
-  const capturedOpenGroup =
-    trackOpenGroup && openGroupMsgIdx >= 0
-      ? {
-          msgIdx: openGroupMsgIdx,
-          itemCount: openGroupItemCount,
-          turnStartedAt: openGroupTurnStartedAt,
-          lastActivityAt: openGroupLastActivityAt,
-          used: openGroupUsed ?? new Set<string>(),
-        }
-      : undefined;
+  const capturedOpenGroup = openGroup;
 
   const partialThinking = live?.partialThinking?.trim() ? live.partialThinking : undefined;
   if (live?.partialText.trim()) {
@@ -650,6 +572,7 @@ function reduceMessagesSlice(
   return {
     items,
     capturedOpenGroup,
+    used,
     endTurnStartedAt: turnStartedAt,
     endLastActivityAt: lastActivityAt,
   };
@@ -662,7 +585,7 @@ type SettledTranscript = {
   tailMessages: readonly FlatMessage[];
   results: Map<string, EntryModelMessagePayload>;
   pairedResults: Set<string>;
-  prefixUsed: Set<string>;
+  prefixUsed: ReadonlySet<string>;
   tailTurnStartedAt?: number;
   tailLastActivityAt?: number;
   prefixUnpairedCallIds: Set<string>;
@@ -779,17 +702,13 @@ export function reduceSettledTranscript(
     }
   }
 
-  const used = new Set<string>();
-  const { items, capturedOpenGroup, endTurnStartedAt, endLastActivityAt } = reduceMessagesSlice(
-    messages,
-    { results, pairedResults, used },
-    undefined,
-    true,
-  );
-
+  const { items, capturedOpenGroup, used, endTurnStartedAt, endLastActivityAt } =
+    reduceMessagesSlice(messages, { results, pairedResults });
+  if (capturedOpenGroup) {
+    for (const id of capturedOpenGroup.addedIds) used.delete(id);
+  }
   const prefixItems = capturedOpenGroup ? items.slice(0, capturedOpenGroup.itemCount) : items;
   const tailMessages = capturedOpenGroup ? messages.slice(capturedOpenGroup.msgIdx) : [];
-  const prefixUsed = capturedOpenGroup ? capturedOpenGroup.used : used;
   const prefixMsgEnd = capturedOpenGroup ? capturedOpenGroup.msgIdx : messages.length;
 
   const prefixUnpairedCallIds = new Set<string>();
@@ -823,7 +742,7 @@ export function reduceSettledTranscript(
     tailMessages,
     results,
     pairedResults,
-    prefixUsed,
+    prefixUsed: used,
     tailTurnStartedAt: capturedOpenGroup ? capturedOpenGroup.turnStartedAt : endTurnStartedAt,
     tailLastActivityAt: capturedOpenGroup ? capturedOpenGroup.lastActivityAt : endLastActivityAt,
     prefixUnpairedCallIds,
@@ -859,35 +778,20 @@ export function splitLiveTranscript(
     (settled.prefixUnpairedResultIds.size > 0 &&
       live.partialToolCalls.some((call) => settled.prefixUnpairedResultIds.has(call.id)));
 
-  if (touchesPrefix) {
-    return {
-      prefix: NO_TAIL,
-      tail: reduceMessagesSlice(
-        settled.messages,
-        {
-          results: settled.results,
-          pairedResults: settled.pairedResults,
-          used: new Set(),
-        },
-        live,
-        false,
-      ).items,
-    };
-  }
-
-  const { items: tailItems } = reduceMessagesSlice(
-    settled.tailMessages,
+  const { items } = reduceMessagesSlice(
+    touchesPrefix ? settled.messages : settled.tailMessages,
     {
       results: settled.results,
       pairedResults: settled.pairedResults,
-      used: new Set(settled.prefixUsed),
-      turnStartedAt: settled.tailTurnStartedAt,
-      lastActivityAt: settled.tailLastActivityAt,
+      ...(!touchesPrefix && {
+        prefixUsed: settled.prefixUsed,
+        turnStartedAt: settled.tailTurnStartedAt,
+        lastActivityAt: settled.tailLastActivityAt,
+      }),
     },
     live,
-    false,
   );
-  return { prefix: settled.prefixItems, tail: tailItems };
+  return { prefix: touchesPrefix ? NO_TAIL : settled.prefixItems, tail: items };
 }
 
 export function reduceTranscript(entries: readonly EntryRecordPayload[], live?: Live) {

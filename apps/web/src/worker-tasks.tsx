@@ -10,7 +10,7 @@ import type { Problem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TaskList } from "./task-list.ts";
 import { LinkedOutput, TaskLog } from "./task-log.tsx";
-import { cleanOutput } from "./transcript.ts";
+import { cleanOutput } from "./transcript-tools.ts";
 import { ErrorLine } from "./ui.tsx";
 import {
   appendTaskOutput,

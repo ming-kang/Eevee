@@ -4,7 +4,7 @@ import { Download } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { LargeTextPreview } from "./large-text-preview.tsx";
-import { cleanOutput } from "./transcript.ts";
+import { cleanOutput } from "./transcript-tools.ts";
 import { Dialog, ErrorLine } from "./ui.tsx";
 import { isActiveTask, splitOutputLinks } from "./worker-tasks-core.ts";
 

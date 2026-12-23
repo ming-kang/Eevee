@@ -45,21 +45,19 @@ export function useQuestionRows({
   ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
 }) {
   const index = useMemo(() => new Map(questions?.map((item) => [item.id, item])), [questions]);
-  const neededIds = useMemo(
-    () =>
-      ensureQuestion
-        ? questionsNeedingDetails(
-            rows.tail.length ? [...rows.prefix, ...rows.tail] : rows.prefix,
-            index,
-            selected,
-          )
-        : [],
-    [ensureQuestion, rows.prefix, rows.tail, index, selected],
+  const missingPrefix = useMemo(
+    () => (ensureQuestion ? questionsNeedingDetails(rows.prefix, index, selected) : []),
+    [ensureQuestion, rows.prefix, index, selected],
   );
   useEffect(() => {
-    if (!ensureQuestion || !neededIds.length) return;
-    for (const id of neededIds) ensureQuestion(id);
-  }, [ensureQuestion, neededIds]);
+    if (ensureQuestion) for (const id of missingPrefix) ensureQuestion(id);
+  }, [ensureQuestion, missingPrefix]);
+  useEffect(() => {
+    if (!ensureQuestion) return;
+    for (const id of questionsNeedingDetails(rows.tail, index)) {
+      if (!missingPrefix.includes(id)) ensureQuestion(id);
+    }
+  }, [ensureQuestion, rows.tail, index, missingPrefix]);
   const prefix = useMemo(
     () => questionRows(rows.prefix, index, undefined, chat),
     [rows.prefix, index, chat],
