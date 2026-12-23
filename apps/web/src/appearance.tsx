@@ -1,9 +1,10 @@
-import { Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
+import { Minus, Monitor, Moon, Plus, RotateCcw, Sun } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
 import {
+  DEFAULT_FONT_SIZE,
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
   THEME_PRESETS,
@@ -30,11 +31,6 @@ const readingFonts = [
   ["mono", "Mono"],
 ] as const;
 
-const chatWidths = [
-  ["standard", "Standard"],
-  ["wide", "Wide"],
-] as const;
-
 export function Appearance() {
   const { t, locale, setLocale } = useI18n();
   const {
@@ -43,12 +39,10 @@ export function Appearance() {
     preset,
     proseFont,
     fontSize,
-    chatWidth,
     setPreference,
     setPreset,
     setProseFont,
     setFontSize,
-    setChatWidth,
   } = useTheme();
   return (
     <div className="appearance">
@@ -122,7 +116,20 @@ export function Appearance() {
       </div>
       <div className="settings-inline-row">
         <h3 id="appearance-font-size">{t("Reading size")}</h3>
-        <FontSizeStepper value={fontSize} change={setFontSize} />
+        <div className="settings-row-actions">
+          {fontSize !== DEFAULT_FONT_SIZE && (
+            <button
+              type="button"
+              className="icon"
+              aria-label={t("Reset reading size")}
+              title={t("Reset reading size")}
+              onClick={() => setFontSize(DEFAULT_FONT_SIZE)}
+            >
+              <RotateCcw />
+            </button>
+          )}
+          <FontSizeStepper value={fontSize} change={setFontSize} />
+        </div>
         <div className="appearance-sample" aria-hidden="true">
           <Markdown
             source={t("**Tests pass.** Retries now back off to 60 seconds, set in `retry.ts`.")}
@@ -130,23 +137,7 @@ export function Appearance() {
         </div>
       </div>
       <div className="settings-inline-row">
-        <h3 id="appearance-width">{t("Chat width")}</h3>
-        <fieldset className="segments appearance-pair" aria-labelledby="appearance-width">
-          {chatWidths.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              className="tab"
-              aria-pressed={chatWidth === value}
-              onClick={() => setChatWidth(value)}
-            >
-              {t(label)}
-            </button>
-          ))}
-        </fieldset>
-      </div>
-      <div className="settings-inline-row">
-        <h3 id="appearance-language">{t("Language / 语言")}</h3>
+        <h3 id="appearance-language">{t("Language")}</h3>
         <fieldset className="segments appearance-pair" aria-labelledby="appearance-language">
           <button
             type="button"

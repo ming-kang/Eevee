@@ -1,18 +1,17 @@
 <!doctype html>
-<html lang="en" data-theme-preset="paper" data-prose-font="wenkai" data-font-size="15" data-chat-width="standard">
+<html lang="en" data-theme-preset="paper" data-prose-font="wenkai" data-font-size="15">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#f8f6f3" />
     <script>
       (() => {
-        let preference, preset, proseFont, fontSize, chatWidth, locale;
+        let preference, preset, proseFont, fontSize, locale;
         try {
           preference = localStorage.getItem("eevee-theme");
           preset = localStorage.getItem("eevee-theme-preset");
           proseFont = localStorage.getItem("eevee-prose-font");
           fontSize = localStorage.getItem("eevee-font-size");
-          chatWidth = localStorage.getItem("eevee-chat-width");
           locale = localStorage.getItem("eevee:locale");
         } catch {}
         const known = locale === "zh-CN" || locale === "en";
@@ -31,7 +30,6 @@
           themePreset: ["paper", "slate", "graphite", "lagoon"].includes(preset) ? preset : "paper",
           proseFont: proseFont === "sans" || proseFont === "mono" ? proseFont : "wenkai",
           fontSize: String(size),
-          chatWidth: chatWidth === "wide" ? "wide" : "standard",
         });
         document.documentElement.style.setProperty("--ev-reading-size", size / 16 + "rem");
         document.documentElement.style.setProperty("--ev-code-size", (size - 1.5) / 16 + "rem");

@@ -108,7 +108,6 @@
   corner-shape: round;
 }
 
-:root[data-chat-width="wide"] { --ev-chat-max: clamp(820px, 84cqi, 960px); }
 :root[data-prose-font="sans"] { --ev-font-prose: var(--ev-font-system-sans); }
 :root[data-prose-font="mono"] { --ev-font-prose: var(--ev-font-mono); }
 

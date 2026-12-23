@@ -67,11 +67,14 @@
   .file-explorer-search > button > svg { @apply size-3.5; }
   .file-tree-viewport { @apply flex min-h-0 flex-1 flex-col overflow-hidden; }
   .file-tree-host { @apply min-h-0 flex-1 overflow-hidden; }
-  .file-tree-footer {
-    @apply shrink-0 border-t border-line bg-surface px-3 py-1.5 text-xs text-muted;
-  }
-  details.file-tree-footer > summary { @apply cursor-pointer; }
-  details.file-tree-footer > ul { @apply mt-1.5 max-h-32 font-mono text-[0.6875rem] wrap-anywhere; }
+  .file-tree-footer { @apply shrink-0 px-4 py-1.5 text-xs text-subtle; }
+  details.file-tree-footer { @apply px-2 py-1; }
+  details.file-tree-footer > summary { @apply flex min-h-7 list-none items-center gap-1.5 rounded-lg px-2 transition-colors can-hover-or-open:text-ink; }
+  details.file-tree-footer > summary { @variant can-hover-or-open { background: var(--ev-hover); } }
+  details.file-tree-footer > summary::-webkit-details-marker { display: none; }
+  details.file-tree-footer > summary > svg { @apply size-3.5 transition-transform; }
+  details.file-tree-footer[open] > summary > svg { @apply rotate-90; }
+  details.file-tree-footer > ul { @apply max-h-32 pr-2 pb-1 pl-7 leading-6 wrap-anywhere; }
   .file-search-results { @apply h-full px-2 py-1; }
   .file-search-results > button { @apply flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[0.8125rem] can-hover-or-open:bg-fill; }
   .file-search-results > button[aria-selected="true"] { background: var(--ev-selected); }

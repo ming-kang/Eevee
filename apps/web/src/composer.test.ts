@@ -232,9 +232,10 @@ test("a chosen file stays in the sentence as a path the Engine resolves", () => 
   });
 });
 
-test("Chinese punctuation opens the mention and command menus", () => {
+test("full-width @ and / open their menus, but a Chinese comma does not", () => {
   assert.equal(referenceAt("看看＠计划", 5)?.query, "计划");
-  assert.equal(slashQuery("、comp", 5), "comp");
+  assert.equal(slashQuery("、comp", 5), undefined);
+  assert.equal(slashQuery("、", 1), undefined);
   assert.equal(slashQuery("／", 1), "");
   assert.equal(slashQuery("先看、再说", 5), undefined);
 });

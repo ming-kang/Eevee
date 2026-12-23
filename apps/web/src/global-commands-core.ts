@@ -63,7 +63,7 @@ export function settingsCommands(
 ): Command[] {
   const general = (
     [
-      ["appearance", "Appearance", "theme font reading size width language 外观 字号 字体 语言"],
+      ["appearance", "Appearance", "theme font reading size language 外观 字号 字体 语言"],
       ["input", "Input and notifications", "send shortcut notifications enter 发送 快捷键 通知"],
       ["router", "Default Router instructions", "router instructions prompt 指令 提示词"],
       ["network", "Network proxy", "network proxy http 网络 代理"],
@@ -83,7 +83,7 @@ export function settingsCommands(
       ["general", "settings-general", "General", "settings"],
       ["providers", "settings-providers", "Providers", "api key oauth"],
       ["models", "settings-models", "Models", "router worker"],
-      ["models", "settings-profiles", "Worker profiles", "custom profile"],
+      ["models", "settings-profiles", "Worker Profile", "custom profile"],
       ["mcp", "settings-mcp", "MCP", "servers tools"],
       ["skills", "settings-skills", "Skills", ""],
       ["usage", "settings-usage", "Usage", "tokens cost"],

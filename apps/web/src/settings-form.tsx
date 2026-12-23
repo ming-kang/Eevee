@@ -8,12 +8,13 @@ import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
 import { useUnsavedForm } from "./unsaved-forms.tsx";
 
-export function SettingsForm({
+export function SettingsForm<Values>({
   form,
   save,
   children,
   disabled,
   label = "Save",
+  reset,
   values,
 }: {
   form: FormAction;
@@ -21,7 +22,8 @@ export function SettingsForm({
   children: ReactNode;
   disabled?: boolean;
   label?: LocaleKey;
-  values: unknown;
+  reset?: (saved: Values) => void;
+  values: Values;
 }) {
   const { t } = useI18n();
   const [baseline, setBaseline] = useState(values);
@@ -45,9 +47,24 @@ export function SettingsForm({
         {children}
       </fieldset>
       <ErrorLine message={form.error} />
-      <button className="primary self-end" type="submit" disabled={form.busy || disabled || !dirty}>
-        {t(label)}
-      </button>
+      <div className="flex gap-2 self-end">
+        {reset && dirty && (
+          <button
+            className="button"
+            type="button"
+            disabled={form.busy}
+            onClick={() => {
+              reset(baseline);
+              form.reset();
+            }}
+          >
+            {t("Reset")}
+          </button>
+        )}
+        <button className="primary" type="submit" disabled={form.busy || disabled || !dirty}>
+          {t(label)}
+        </button>
+      </div>
     </form>
   );
 }

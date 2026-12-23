@@ -5,7 +5,7 @@ export type SlashCommand = {
 };
 
 export function slashQuery(text: string, cursor: number): string | undefined {
-  return cursor === text.length ? /^[/／、]([^\s/]*)$/.exec(text)?.[1] : undefined;
+  return cursor === text.length ? /^[/／]([^\s/]*)$/.exec(text)?.[1] : undefined;
 }
 
 export function filterSlashCommands(

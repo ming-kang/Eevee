@@ -1,5 +1,6 @@
 import type { ProjectSummary, WorkspaceFile } from "@eevee/protocol";
 import {
+  ChevronRight,
   ChevronsDownUp,
   FileDiff,
   FileText,
@@ -450,6 +451,7 @@ export const FileExplorer = memo(function FileExplorer({
             {hiddenDirectories.length > 0 && !filterChanged && !needle && (
               <details className="file-tree-footer">
                 <summary>
+                  <ChevronRight aria-hidden="true" />
                   {t("{count} directories not listed", { count: hiddenDirectories.length })}
                 </summary>
                 <ul className="scroll">

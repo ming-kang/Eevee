@@ -23,7 +23,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Built-in providers you’re signed in to get new models and updated limits and prices from Pi’s online catalog (pi.dev) without waiting for an Eevee release. Eevee checks when it starts, after you sign in or save a key, and every few hours, and keeps the last catalog for offline use. Your own model settings still take precedence. **Refresh models** checks right away. Set `PI_OFFLINE=1` to turn off the automatic checks.
 - The Router composer explains what blocks a message and opens the relevant model or provider settings. Closing settings returns to the draft and cursor. If delivery is uncertain, retry the same message without sending it twice.
 - Jump from a quote, Ticket or pending question to its original conversation without loading every message in between. Router and Worker conversations remember your reading position after a reload. The marks beside a conversation that jump between turns are easier to click. The composer only reminds you about questions outside the visible conversation.
-- Find messages from the conversation header and use the composer toolbar to reference files or Tickets and open slash commands. The Board shows open Ticket counts, to-do progress and actions separately from summaries, and search now matches pending questions.
+- Find messages from the conversation header. The composer is a single line: **+** attaches files, mentions files or Tickets, opens slash commands and shows the Router’s model, and the context ring is always visible. The Board shows open Ticket counts, to-do progress and actions separately from summaries, and search now matches pending questions.
 - Talk to the Router throughout a project. It creates and revises Tickets, assigns work, reviews reports and delivers results in the conversation. Internal coordination stays out of the chat, and the conversation loads earlier history until your latest visible messages appear. Expand the work summary on your own turns to see tool calls.
 - Router messages render workspace files, line ranges, Git diffs, workspace images, Tickets, deliveries, reports and preview links as native cards and inline chips. Historical file and image links stay tied to the workspace they resolved to at reply time across workspace reordering or removal.
 - Select text in a document, diff, Ticket, report or conversation to preview a quote in the Router composer. Click the input or press `Mod+I` to use it. **Add to draft** collects several passages. If chat is closed, **Ask Router** opens it without replacing what you’re reading.
@@ -84,7 +84,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - A file you mention with `@` stays in the sentence as its path. `@` finds files by any part of the name and also finds closed Tickets once you type. Full-width `＠`, `／` and `、` open the menus too, and both menus work with screen readers.
 - Drop files anywhere on the Router, or drag a Ticket there to mention it. When some files don’t fit, Eevee attaches the rest and names the ones it left out. Photos over 4 MiB are made smaller instead of refused.
 - Pasted long text can be edited or put back in the message, and no longer counts toward the four files. Attached images zoom, and the arrow keys move between them.
-- The composer shows the Router’s model and thinking level and lets you change them. While the Router is working, the send button says the message will steer the current work.
+- While the Router is working, the send button says the message will steer the current work.
 - Press ↑ in an empty composer to bring back a message you sent.
 - Tool steps show the whole command, open the file, Ticket or Worker they name, and have copy buttons. Command output starts at the end, where errors are. When a command has been silent for two minutes, its step says for how long.
 - Find searches the words you see instead of the Markdown behind them, marks every match and opens the thinking that contains one.
@@ -110,7 +110,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Copy diagnostics with the version, status and recent log in one click. If part of the page crashes, you can copy the error or reload the page.
 - Paste a whole `.env` file to add its variables. Values stay hidden until you select them. Eevee points out when a project directory is your whole home folder or drive.
 - Before importing a config, see what it replaces and export the current one. Deleting a project or a saved key says what will be lost.
-- MCP servers with a problem say what it is in the list and open their log. If adding several servers fails partway, the ones left stay in the box. Adding a server starts with common ones, such as Playwright, Context7 and Notion, that fill in the form.
+- MCP servers with a problem say what it is in the list and open their log. If adding several servers fails partway, the ones left stay in the box. Adding a server starts with common ones, such as Playwright, Context7 and Notion, that fill in the form, and **Reset** undoes unsaved changes.
 - Skills can be searched and show where they come from. The welcome page can change the language and theme.
 - Open files keep up with changes on disk. When a run ends, or you return to the window or the tab, the document, its diff and the file list show the latest version. If you have selected text or are watching media, Eevee tells you instead of reloading. Documents reopen where you stopped reading.
 - Preview more files: files without an extension, dotfiles and unfamiliar types that contain text, audio and video, and text in GBK, Big5, Shift JIS and other encodings, which is read-only. Text files over 1 MB open in parts, and you can jump straight to the end.
@@ -134,7 +134,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Edit your last message and send it again: it replaces the old message and its reply, which stay one click away. Not offered once that message has created Tickets, started Workers or changed anything else.
 - The Board labels unfinished work as open Tickets, separate from the count in progress. Tooltips show keyboard shortcuts, and history previews no longer show Markdown syntax.
 - Screens carry less text: explanations, repeated titles and notices that only confirmed what you could already see are gone, and each action has one name throughout.
-- Context token limits in Settings save when you leave the field or press Enter. Collapsing, revealing and refreshing project files are in the file list’s menu. **Ask Router** is in an open Ticket’s toolbar.
+- Settings → General can reset the reading size. The **Chat width** setting is gone, since the chat now has its own resizable pane.
+- Typing `、` at the start of a message no longer opens the slash command menu.
+- Settings → Models lists every Worker profile with its description, separately from the default Worker model, and can reset the built-in ones you don’t use.
+- Context Size and the network proxy in Settings save when you leave the field or press Enter. Collapsing, revealing and refreshing project files are in the file list’s menu. **Ask Router** is in an open Ticket’s toolbar.
 
 ### Removed
 - **Breaking:** Removed Today and its tools and API.
@@ -143,6 +146,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- Provider and MCP server pages in Settings no longer scroll sideways, and narrow windows switch to the stacked Settings layout sooner.
 - File links in Code Mode steps still work after a conversation reloads, even when the arguments are too long to show.
 - A custom Radius gateway now handles both sign-in and model refresh. Refresh models after upgrading if your cached catalog has no gateway recorded.
 - Stopping the Router restores messages queued just before it stops, including their original text and attachments.

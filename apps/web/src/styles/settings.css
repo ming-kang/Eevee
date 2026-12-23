@@ -61,7 +61,8 @@
   :is(.settings-content > h4, .settings-content section:not(.settings-inline-row, .settings-section) > h4) { @apply text-xs font-medium text-subtle; }
   .settings-inline-row h4 { @apply text-sm font-medium text-ink; }
   .settings-inline-row h4 + p { @apply text-xs; }
-  .settings-inline-row > .settings-token-input { @apply ml-auto w-32 text-right tabular-nums; }
+  .settings-inline-row > .settings-token-input { @apply ml-auto w-60 max-w-full tabular-nums; }
+  .settings-inline-row > .settings-text-input { @apply ml-auto w-72 max-w-full; }
   .settings-inline-row > :is(.field-error, .error) { @apply basis-full; }
   .settings-row-actions { @apply ml-auto flex flex-wrap items-center gap-3; }
   .settings-row-note { @apply basis-full text-xs text-muted; }
@@ -111,12 +112,16 @@
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
   }
   .settings-model-sections > section > h3 { @apply mb-2.5; }
-  .settings-custom-profiles { @apply grid gap-2.5 pt-2 pb-4; }
+  .settings-model-sections .settings-section-head { @apply mb-2.5; }
+  .settings-model-sections .picker-trigger { @apply min-h-9 w-60 max-w-full justify-between; }
   .settings-profile {
-    @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)_minmax(0,1.35fr)_auto] items-center gap-2;
+    @apply grid min-h-14 grid-cols-[8rem_minmax(0,1fr)_auto_15rem] items-center gap-x-3 gap-y-2 py-2.5;
+    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
   }
-  .settings-profile-model { @apply min-w-0; }
-  .settings-profile-model > .picker-trigger { @apply min-h-9 w-full justify-between; }
+  .settings-profile > h4 { @apply text-sm font-medium text-ink; }
+  .settings-profile > p { @apply text-xs text-muted; }
+  .settings-profile:not(:has(> .icon)) > p { @apply col-span-2; }
+  .settings-model-sections .settings-form > fieldset { @apply gap-0; }
   .skill-row {
     @apply flex min-h-14 items-center justify-between gap-3 py-2.5;
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
@@ -163,7 +168,7 @@
   .status-dot[data-configured="true"] { background: var(--ev-positive); }
   .settings-list-note { @apply truncate pl-3.5 text-xs font-normal text-muted; }
   .settings-list-count { @apply ml-auto text-xs font-normal text-muted tabular-nums; }
-  .settings-split-detail { @apply flex min-w-0 flex-col gap-3 pt-1 pl-6; }
+  .settings-split-detail { @apply flex min-w-0 flex-col gap-3 pt-1 pr-2.5 pl-6; }
   .settings-split-head { @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-1; }
   .settings-split-head > .segments { @apply flex-none; }
   .settings-split-title { @apply text-xl break-words tracking-tight; }
@@ -320,12 +325,12 @@
   .compat-inherited .compat-key { text-decoration: none; }
   .provider-add-row { @apply flex flex-wrap gap-1.5; }
 
-  @media (min-width: 671px) {
+  @media (min-width: 820px) {
     .settings-modal > .bar { @apply pointer-events-none absolute inset-x-0 top-0 z-10 bg-transparent; }
     .settings-modal > .bar > * { @apply pointer-events-auto; }
     .settings-tabs { @apply pt-14; }
   }
-  @media (max-width: 670px) {
+  @media (max-width: 819px) {
     .settings-content > .settings-page-title { @apply sr-only; }
     .settings-modal > .dialog-body { @apply flex flex-col; }
     .settings-tabs { @apply shrink-0 flex-row border-r-0 border-b p-2; }
@@ -335,11 +340,15 @@
     .settings-split { @apply block overflow-visible; }
     .settings-split-list { @apply border-r-0 border-b pr-0 pb-3; }
     .settings-list { @apply max-h-40; }
-    .settings-split-detail { @apply overflow-visible pt-3 pl-0; }
+    .settings-split-detail { @apply -mx-2.5 overflow-visible px-2.5 pt-3; }
+  }
+  @media (max-width: 640px) {
+    .settings-profile { @apply grid-cols-[minmax(0,1fr)_auto]; }
+    .settings-profile > :is(h4, p, input) { @apply col-span-full; }
+    .settings-profile > .icon { @apply order-1; }
+    .settings-profile > .field-error { @apply order-2; }
   }
   @media (max-width: 450px) {
     .provider-fields { @apply grid-cols-1; }
-    .settings-profile { @apply grid-cols-[minmax(0,1fr)_auto]; }
-    .settings-profile > input { @apply col-span-full; }
   }
 }

@@ -1,7 +1,20 @@
-import { type EngineSettings, isValidProxyUrl, type NetworkProxy } from "@eevee/protocol";
+import {
+  deepEqualJson,
+  type EngineSettings,
+  isValidProxyUrl,
+  type NetworkProxy,
+} from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, useQuery } from "./api.ts";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { api, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import {
   notificationsEnabled,
@@ -9,16 +22,17 @@ import {
   setNotificationsEnabled,
 } from "./attention.ts";
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
-import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { normalizeProxyInput } from "./network-proxy-core.ts";
+import { normalizeProxyInput, proxySetting } from "./network-proxy-core.ts";
+import { refreshReadiness } from "./readiness.tsx";
 import { ConfigBackup } from "./settings-backup.tsx";
 import { DiagnosticsPanel } from "./settings-diagnostics.tsx";
 import { SettingsForm } from "./settings-form.tsx";
 import { shortcutLabel } from "./shortcuts.ts";
 import { ErrorLine } from "./ui.tsx";
+import { useUnsavedForm } from "./unsaved-forms.tsx";
 
 function watchNotificationPermission(changed: () => void) {
   window.addEventListener("focus", changed);
@@ -109,56 +123,78 @@ function SendShortcutSetting() {
   );
 }
 
-function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
+function NetworkProxySetting({ proxy }: { proxy: NetworkProxy | undefined }) {
   const { t } = useI18n();
-  const initial = { url: proxy?.url ?? "", noProxy: proxy?.noProxy ?? "" };
-  const [values, setValues] = useState(initial);
-  const url = normalizeProxyInput(values.url);
-  const form = useFormAction({ invalid_proxy: "url" });
-  const urlError =
-    url !== "" && !isValidProxyUrl(url)
-      ? t("Enter an http:// or https:// proxy URL without a path.")
-      : undefined;
+  const id = useId();
+  const action = useAction();
+  const [saved, setSaved] = useState<NetworkProxy | null>(proxy ?? null);
+  const [values, setValues] = useState({ url: proxy?.url ?? "", noProxy: proxy?.noProxy ?? "" });
+  const next = proxySetting(values);
+  const valid = !next || isValidProxyUrl(next.url);
+  const dirty = !deepEqualJson(next, saved);
+  useUnsavedForm(dirty);
+
+  function commit() {
+    setValues((current) => ({ ...current, url: normalizeProxyInput(current.url) }));
+    if (!valid || !dirty) return;
+    setSaved(next);
+    void action.run(async () => {
+      try {
+        await api.patchSettings({ proxy: next });
+        refreshReadiness();
+      } catch (error) {
+        setSaved(saved);
+        throw error;
+      }
+    });
+  }
+  const commitOnEnter = (event: KeyboardEvent) => {
+    if (event.key === "Enter") commit();
+  };
+
   return (
-    <SettingsForm
-      form={form}
-      values={values}
-      save={async () => {
-        checkFields({ url: urlError });
-        await api.patchSettings({
-          proxy: url === "" ? null : { url, noProxy: values.noProxy },
-        });
-      }}
-    >
-      <div className="grid items-start gap-3 sm:grid-cols-2">
-        <label>
-          {t("Proxy URL")}
-          <input
-            name="proxyUrl"
-            inputMode="url"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="http://127.0.0.1:7890"
-            {...form.field("url", urlError ?? form.issueText("url"))}
-            value={values.url}
-            onChange={(event) => setValues({ ...values, url: event.target.value })}
-            onBlur={() => setValues({ ...values, url })}
-          />
-          <FieldError id={form.errorId("url")} message={urlError ?? form.issues.url} />
-        </label>
-        <label>
-          {t("Bypass proxy for")}
+    <>
+      <div className="settings-inline-row">
+        <h3 id={`${id}-url`}>{t("Network proxy")}</h3>
+        <input
+          name="proxyUrl"
+          className="settings-text-input"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="http://127.0.0.1:7890"
+          aria-labelledby={`${id}-url`}
+          aria-invalid={!valid || undefined}
+          aria-describedby={valid ? undefined : `${id}-error`}
+          value={values.url}
+          onChange={(event) => setValues({ ...values, url: event.target.value })}
+          onBlur={commit}
+          onKeyDown={commitOnEnter}
+        />
+        <FieldError
+          id={`${id}-error`}
+          message={valid ? undefined : t("Enter an http:// or https:// proxy URL without a path.")}
+        />
+        <ErrorLine message={action.error} />
+      </div>
+      {next && (
+        <div className="settings-inline-row">
+          <h3 id={`${id}-bypass`}>{t("Bypass proxy for")}</h3>
           <input
             name="noProxy"
+            className="settings-text-input"
             autoComplete="off"
             spellCheck={false}
             placeholder="corp.example, 192.168.1.10"
+            aria-labelledby={`${id}-bypass`}
             value={values.noProxy}
             onChange={(event) => setValues({ ...values, noProxy: event.target.value })}
+            onBlur={commit}
+            onKeyDown={commitOnEnter}
           />
-        </label>
-      </div>
-    </SettingsForm>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -221,10 +257,10 @@ function Group({
 function SavedSettings({ children }: { children: (settings: EngineSettings) => ReactNode }) {
   const { data, error } = useQuery(api.getSettings);
   return (
-    <div className="settings-block">
+    <>
       <ErrorLine message={error} />
       {data && children(data)}
-    </div>
+    </>
   );
 }
 
@@ -242,11 +278,15 @@ export function GeneralTab({ target }: { target?: string }) {
       </Group>
       <Group id="router" title="Router instructions" target={target}>
         <SavedSettings>
-          {({ routerInstructions }) => <RouterInstructionsForm instructions={routerInstructions} />}
+          {({ routerInstructions }) => (
+            <div className="settings-block">
+              <RouterInstructionsForm instructions={routerInstructions} />
+            </div>
+          )}
         </SavedSettings>
       </Group>
       <Group id="network" title="Network proxy" target={target}>
-        <SavedSettings>{({ proxy }) => <NetworkProxyForm proxy={proxy} />}</SavedSettings>
+        <SavedSettings>{({ proxy }) => <NetworkProxySetting proxy={proxy} />}</SavedSettings>
       </Group>
       <Group id="backup" title="Backup" target={target}>
         <ConfigBackup />

@@ -17,6 +17,7 @@ import {
   Cpu,
   Plug,
   Plus,
+  RotateCcw,
   Search,
   Settings2,
   Sparkles,
@@ -129,7 +130,7 @@ function ContextLimit({
 
   return (
     <div className="settings-inline-row">
-      <h4 id={id}>{t("Context token limit")}</h4>
+      <h4 id={id}>{t("Context Size")}</h4>
       <input
         name={field}
         className="settings-token-input"
@@ -192,96 +193,12 @@ function ProfileEditor({
   const showCustomForm = custom.length > 0 || persistedCustom.length > 0;
 
   return (
-    <>
-      {builtins.map(({ id, model }) => (
-        <ModelRow
-          key={id}
-          label={id}
-          value={model}
-          models={models}
-          emptyLabel="Not set"
-          disabled={builtinAction.busy}
-          manage={manage}
-          onChange={(next) => saveBuiltin(id, next)}
-        />
-      ))}
-      <ErrorLine message={builtinAction.error} />
-      <div className="settings-custom-profiles">
-        {showCustomForm && (
-          <SettingsForm
-            form={form}
-            values={custom}
-            disabled={builtinAction.busy}
-            save={async () => {
-              const validated = validateCustomProfiles(custom, t);
-              const next = replaceCustomModelProfiles(persisted, validated);
-              const saved = await api.putModelProfiles(next);
-              setPersisted(saved);
-            }}
-          >
-            {custom.map((profile, index) => {
-              const errorId = form.errorId(`${index}`);
-              const error =
-                form.issues[`${index}-id`] ??
-                form.issues[`${index}-description`] ??
-                form.issues[`${index}-model`];
-              const update = (fields: Partial<typeof profile>) =>
-                setCustom((current) =>
-                  current.map((item) => (item.key === profile.key ? { ...item, ...fields } : item)),
-                );
-              return (
-                <section key={profile.key} className="settings-profile">
-                  <input
-                    name={`customProfileId-${profile.key}`}
-                    {...form.field(`${index}-id`)}
-                    aria-describedby={form.issues[`${index}-id`] ? errorId : undefined}
-                    aria-label={t("Profile name")}
-                    placeholder={t("Profile name")}
-                    value={profile.id}
-                    onChange={(event) => update({ id: event.target.value })}
-                  />
-                  <input
-                    name={`customProfileDescription-${profile.key}`}
-                    {...form.field(`${index}-description`)}
-                    aria-describedby={form.issues[`${index}-description`] ? errorId : undefined}
-                    aria-label={t("Description")}
-                    placeholder={t("Description")}
-                    value={profile.description}
-                    onChange={(event) => update({ description: event.target.value })}
-                  />
-                  <div className="settings-profile-model">
-                    <ModelCascader
-                      value={profile.model}
-                      models={models}
-                      manage={manage}
-                      error={form.issueText(`${index}-model`)}
-                      onChange={(model) => {
-                        update({ model });
-                        form.clear(`${index}-model`);
-                      }}
-                    />
-                  </div>
-                  <button
-                    className="icon"
-                    type="button"
-                    aria-label={t("Remove profile")}
-                    title={t("Remove profile")}
-                    onClick={() => {
-                      setCustom(custom.filter((item) => item.key !== profile.key));
-                      form.reset();
-                    }}
-                  >
-                    <Trash2 />
-                  </button>
-                  <FieldError id={errorId} message={error} />
-                </section>
-              );
-            })}
-          </SettingsForm>
-        )}
+    <section aria-label={t("Worker Profile")}>
+      <header className="settings-section-head">
+        <h3>{t("Worker Profile")}</h3>
         <button
           type="button"
-          className="button justify-self-start"
+          className="button"
           onClick={() => {
             setCustom([...custom, { key: nextKey, id: "", model: null, description: "" }]);
             setNextKey(nextKey + 1);
@@ -289,8 +206,108 @@ function ProfileEditor({
         >
           <Plus /> {t("Add profile")}
         </button>
-      </div>
-    </>
+      </header>
+      {builtins.map(({ id, description, model }) => (
+        <div key={id} className="settings-profile">
+          <h4>{id}</h4>
+          <p>{description}</p>
+          {model && (
+            <button
+              type="button"
+              className="icon"
+              aria-label={`${t("Reset")} · ${id}`}
+              title={t("Reset")}
+              disabled={builtinAction.busy}
+              onClick={() => saveBuiltin(id, null)}
+            >
+              <RotateCcw />
+            </button>
+          )}
+          <ModelCascader
+            label={id}
+            allowDefault
+            value={model}
+            models={models}
+            emptyLabel="Not set"
+            disabled={builtinAction.busy}
+            manage={manage}
+            onChange={(next) => saveBuiltin(id, next)}
+          />
+        </div>
+      ))}
+      <ErrorLine message={builtinAction.error} />
+      {showCustomForm && (
+        <SettingsForm
+          form={form}
+          values={custom}
+          reset={setCustom}
+          disabled={builtinAction.busy}
+          save={async () => {
+            const validated = validateCustomProfiles(custom, t);
+            const next = replaceCustomModelProfiles(persisted, validated);
+            const saved = await api.putModelProfiles(next);
+            setPersisted(saved);
+          }}
+        >
+          {custom.map((profile, index) => {
+            const errorId = form.errorId(`${index}`);
+            const error =
+              form.issues[`${index}-id`] ??
+              form.issues[`${index}-description`] ??
+              form.issues[`${index}-model`];
+            const update = (fields: Partial<typeof profile>) =>
+              setCustom((current) =>
+                current.map((item) => (item.key === profile.key ? { ...item, ...fields } : item)),
+              );
+            return (
+              <div key={profile.key} className="settings-profile">
+                <input
+                  name={`customProfileId-${profile.key}`}
+                  {...form.field(`${index}-id`)}
+                  aria-describedby={form.issues[`${index}-id`] ? errorId : undefined}
+                  aria-label={t("Profile name")}
+                  placeholder={t("Profile name")}
+                  value={profile.id}
+                  onChange={(event) => update({ id: event.target.value })}
+                />
+                <input
+                  name={`customProfileDescription-${profile.key}`}
+                  {...form.field(`${index}-description`)}
+                  aria-describedby={form.issues[`${index}-description`] ? errorId : undefined}
+                  aria-label={t("Description")}
+                  placeholder={t("Description in English")}
+                  value={profile.description}
+                  onChange={(event) => update({ description: event.target.value })}
+                />
+                <button
+                  className="icon"
+                  type="button"
+                  aria-label={t("Remove profile")}
+                  title={t("Remove profile")}
+                  onClick={() => {
+                    setCustom(custom.filter((item) => item.key !== profile.key));
+                    form.reset();
+                  }}
+                >
+                  <Trash2 />
+                </button>
+                <ModelCascader
+                  value={profile.model}
+                  models={models}
+                  manage={manage}
+                  error={form.issueText(`${index}-model`)}
+                  onChange={(model) => {
+                    update({ model });
+                    form.clear(`${index}-model`);
+                  }}
+                />
+                <FieldError id={errorId} message={error} />
+              </div>
+            );
+          })}
+        </SettingsForm>
+      )}
+    </section>
   );
 }
 
@@ -331,18 +348,18 @@ function ModelsTab({ manage }: { manage: () => void }) {
           models={models}
           manage={manage}
         />
-        <ErrorLine message={profilesError} />
-        {profiles ? (
-          <ProfileEditor document={profiles} models={models} manage={manage} />
-        ) : (
-          !profilesError && <Loading />
-        )}
         <ContextLimit
           field="workerContextTokens"
           settings={settings}
           fallback={DEFAULT_WORKER_CONTEXT_TOKENS}
         />
       </section>
+      <ErrorLine message={profilesError} />
+      {profiles ? (
+        <ProfileEditor document={profiles} models={models} manage={manage} />
+      ) : (
+        !profilesError && <Loading />
+      )}
     </div>
   );
 }

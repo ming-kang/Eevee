@@ -8,7 +8,16 @@ import {
   type ProjectId,
   type TicketSummary,
 } from "@eevee/protocol";
-import { ArrowUp, AtSign, Clock, LoaderCircle, Paperclip, SquareSlash } from "lucide-react";
+import {
+  ArrowUp,
+  AtSign,
+  Clock,
+  LoaderCircle,
+  Paperclip,
+  Plus,
+  SquareSlash,
+  Workflow,
+} from "lucide-react";
 import {
   type ClipboardEvent,
   type KeyboardEvent,
@@ -20,6 +29,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ActionMenu } from "./action-menu.tsx";
 import { quoteWebLinks } from "./address.ts";
 import { DraftAnnotations, SelectionPreview } from "./annotations.tsx";
 import { api, useModelCatalog, useQuery } from "./api.ts";
@@ -55,7 +65,6 @@ import { ProblemDetails } from "./problem-details.tsx";
 import type { QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
-import { RouterModel } from "./router-model.tsx";
 import { useSelectionPreview } from "./selection-quote.tsx";
 import { ariaShortcut, shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.ts";
@@ -84,7 +93,8 @@ function suggestionRow(item: Suggestion): MenuRow {
 function commandRow({ token, argumentHint, description }: SlashCommand): MenuRow {
   return {
     key: token,
-    main: argumentHint ? `${token} ${argumentHint}` : token,
+    main: token,
+    hint: argumentHint,
     aside: description,
     title: description,
   };
@@ -132,7 +142,7 @@ function useSlashCommands(projectId: ProjectId, query: string | undefined) {
   const compact = {
     token: "/compact",
     description: t("Compact conversation"),
-    argumentHint: t("[focus]"),
+    argumentHint: "<optional custom summarization instructions>",
   };
   return {
     commands: filterSlashCommands([compact, ...(data?.commands ?? [])], query),
@@ -299,6 +309,12 @@ export function MessageComposer({
     const next = startMention(text, textarea.current?.selectionStart ?? text.length);
     updateText(next.text, next.cursor);
     focusAt(next.cursor);
+  }
+
+  function startCommand() {
+    const next = text || "/";
+    updateText(next, next.length);
+    focusAt(next.length);
   }
 
   function mentionTicket(ticket: TicketSummary["id"]) {
@@ -531,6 +547,43 @@ export function MessageComposer({
               attachments.add(chosen);
             }}
           />
+          <ActionMenu
+            className="composer-add"
+            label={t("Add to message")}
+            icon={Plus}
+            align="start"
+            width={240}
+            disabled={locked}
+            groups={[
+              [
+                {
+                  label: "Attach files",
+                  icon: <Paperclip />,
+                  run: () => files.current?.click(),
+                },
+                { label: "Mention", icon: <AtSign />, run: startReference },
+                {
+                  label: "Slash commands",
+                  icon: <SquareSlash />,
+                  disabled: !!text && slashQuery(text, text.length) === undefined,
+                  run: startCommand,
+                },
+              ],
+              model && !readiness
+                ? [
+                    {
+                      label: "Router model",
+                      text: currentModel?.name ?? model.modelId,
+                      icon: <Workflow />,
+                      run: () => {
+                        textarea.current?.focus({ preventScroll: true });
+                        openModels("models");
+                      },
+                    },
+                  ]
+                : [],
+            ]}
+          />
           <textarea
             ref={textarea}
             id="routerMessage"
@@ -562,50 +615,7 @@ export function MessageComposer({
             onCompositionEnd={() => compositionGuard.markCompositionEnd()}
             onKeyDown={keyDown}
           />
-          <div className="composer-tools">
-            <button
-              type="button"
-              className="icon"
-              aria-label={t("Attach files")}
-              title={t("Attach files")}
-              disabled={locked}
-              onClick={() => files.current?.click()}
-            >
-              <Paperclip />
-            </button>
-            <button
-              type="button"
-              className="icon"
-              aria-label={t("Mention")}
-              title={`@ · ${t("Mention")}`}
-              aria-expanded={menuOpen && !!reference}
-              aria-controls={menuOpen && reference ? menuId : undefined}
-              disabled={locked}
-              onClick={startReference}
-            >
-              <AtSign />
-            </button>
-            <button
-              type="button"
-              className="icon"
-              aria-label={t("Slash commands")}
-              title={`/ · ${t("Slash commands")}`}
-              aria-expanded={menuOpen && slashOpen}
-              aria-controls={menuOpen && slashOpen ? menuId : undefined}
-              disabled={locked || (!!text && slashQuery(text, text.length) === undefined)}
-              onClick={() => {
-                const next = text || "/";
-                updateText(next, next.length);
-                focusAt(next.length);
-              }}
-            >
-              <SquareSlash />
-            </button>
-          </div>
           <div className="composer-actions">
-            {model && !readiness && (
-              <RouterModel model={model} manage={() => openModels("providers")} />
-            )}
             <ContextUsageMeter
               model={currentModel}
               entries={entries}

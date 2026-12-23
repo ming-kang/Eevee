@@ -43,14 +43,14 @@ export const ContextUsageMeter = memo(function ContextUsageMeter({
     }
     return undefined;
   }, [entries, provider, modelId]);
-  if (!provider || !modelId || !contextWindow || used === undefined || used <= 0)
+  if (!provider || !modelId || !contextWindow)
     return compacting ? (
       <span className="context-meter" data-warm="true">
         {t("Compacting")}
       </span>
     ) : null;
   const state = contextMeterState({
-    used,
+    used: used ?? 0,
     contextWindow,
     provider,
     modelId,
@@ -67,12 +67,16 @@ function ContextMeterButton({
   percent,
   warm,
 }: ReturnType<typeof contextMeterState> & {
-  used: number;
+  used?: number;
   compacting: boolean;
 }) {
   const { t } = useI18n();
   const id = useId();
-  const label = compacting ? t("Compacting") : t("Context used {percent}%", { percent });
+  const label = compacting
+    ? t("Compacting")
+    : used === undefined
+      ? t("Context usage")
+      : t("Context used {percent}%", { percent });
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover<HTMLElement>(
     "up",
     160,
@@ -94,7 +98,7 @@ function ContextMeterButton({
         aria-controls={open ? id : undefined}
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 14 14" fill="none">
           <circle className="context-meter-track" cx="7" cy="7" r="5.5" strokeWidth="2" />
           {percent > 0 && (
             <circle
@@ -124,10 +128,11 @@ function ContextMeterButton({
           aria-label={t("Context usage")}
         >
           <span>
-            {formatTokens(used)} <span className="text-subtle">/ {formatTokens(limit)}</span>
+            {used === undefined ? "—" : formatTokens(used)}{" "}
+            <span className="text-subtle">/ {formatTokens(limit)}</span>
           </span>
           <div className="context-meter-bar" aria-hidden="true">
-            <div style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />
+            <div style={{ width: `${Math.min(100, ((used ?? 0) / limit) * 100)}%` }} />
           </div>
         </section>
       )}

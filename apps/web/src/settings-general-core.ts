@@ -23,7 +23,7 @@ export function configImportSummary({
     parts: (
       [
         ["Providers", modelsConfig && Object.keys(modelsConfig.providers ?? {})],
-        ["Worker profiles", modelProfiles.profiles.map(({ id }) => id)],
+        ["Worker Profile", modelProfiles.profiles.map(({ id }) => id)],
         ["MCP servers", Object.keys(mcpServers)],
         ["Skills", bundle.skillsPolicy && Object.keys(bundle.skillsPolicy)],
       ] as const

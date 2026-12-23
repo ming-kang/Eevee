@@ -10,6 +10,7 @@ import {
   REDACTED_SECRET,
 } from "@eevee/protocol";
 import { readLocale, translate, writeLocale } from "./i18n-core.ts";
+import { proxySetting } from "./network-proxy-core.ts";
 import { parseEnvText, pasteEnvRows, projectEnvFromRows } from "./project-env.ts";
 import {
   configImportSummary,
@@ -17,7 +18,7 @@ import {
   diagnosticsReport,
 } from "./settings-general-core.ts";
 import { lastUsageDays, usageCostLabel, usageReport } from "./settings-usage-core.ts";
-import { resolveTheme, setChatWidth, setFontSize, setProseFont } from "./theme.ts";
+import { resolveTheme, setFontSize, setProseFont } from "./theme.ts";
 
 const PROJECT = ProjectId.parse("p-0b8f0c9e-3a55-4c1d-9d7a-6f1f3f0f4a21");
 
@@ -72,28 +73,24 @@ test("reading preferences persist, apply immediately, and match the index.html b
     matchMedia: () => ({ matches: false }),
     navigator: { language: "zh-TW" },
   };
-  for (const [proseFont, fontSize, chatWidth] of [
-    ["sans", 14, "wide"],
-    ["wenkai", 15, "standard"],
+  for (const [proseFont, fontSize] of [
+    ["sans", 14],
+    ["wenkai", 15],
   ] as const) {
     const size = Math.min(20, Math.max(12, fontSize));
     setProseFont(proseFont);
     setFontSize(fontSize);
-    setChatWidth(chatWidth);
     assert.equal(values.get("eevee-prose-font"), proseFont);
     assert.equal(values.get("eevee-font-size"), String(size));
-    assert.equal(values.get("eevee-chat-width"), chatWidth);
     assert.equal(dataset.theme, "light");
     assert.equal(dataset.proseFont, proseFont);
     assert.equal(dataset.fontSize, String(size));
-    assert.equal(dataset.chatWidth, chatWidth);
     assert.equal(styles["--ev-reading-size"], `${size / 16}rem`);
     assert.equal(styles["--ev-code-size"], `${(size - 1.5) / 16}rem`);
     runInNewContext(boot, bootContext);
     assert.equal(bootDataset.theme, "light");
     assert.equal(bootDataset.proseFont, proseFont);
     assert.equal(bootDataset.fontSize, String(size));
-    assert.equal(bootDataset.chatWidth, chatWidth);
     assert.equal(bootStyles["--ev-reading-size"], styles["--ev-reading-size"]);
     assert.equal(bootStyles["--ev-code-size"], styles["--ev-code-size"]);
   }
@@ -103,15 +100,27 @@ test("reading preferences persist, apply immediately, and match the index.html b
   assert.equal(bootRoot.lang, "en");
   values.set("eevee-prose-font", "invalid");
   values.set("eevee-font-size", "invalid");
-  values.set("eevee-chat-width", "invalid");
   values.set("eevee-theme-preset", "invalid");
   runInNewContext(boot, bootContext);
   assert.equal(bootDataset.themePreset, "paper");
   assert.equal(bootDataset.proseFont, "wenkai");
   assert.equal(bootDataset.fontSize, "15");
-  assert.equal(bootDataset.chatWidth, "standard");
   assert.equal(bootStyles["--ev-reading-size"], "0.9375rem");
   assert.equal(bootStyles["--ev-code-size"], "0.84375rem");
+});
+
+test("a proxy without an address is off, and equivalent input counts as unchanged", () => {
+  assert.equal(proxySetting({ url: " ", noProxy: "corp.example" }), null);
+  assert.deepEqual(proxySetting({ url: "127.0.0.1:7890", noProxy: "" }), {
+    url: "http://127.0.0.1:7890",
+  });
+  assert.deepEqual(
+    proxySetting({ url: "http://127.0.0.1:7890", noProxy: " a.example, 10.0.0.1 " }),
+    {
+      url: "http://127.0.0.1:7890",
+      noProxy: "a.example,10.0.0.1",
+    },
+  );
 });
 
 test("projectEnvFromRows reports the first invalid env row", () => {
@@ -162,7 +171,7 @@ test("an import lists what it replaces, including what it would empty, and says 
   assert.deepEqual(configImportSummary(bundle), {
     parts: [
       { label: "Providers", names: ["acme"] },
-      { label: "Worker profiles", names: [] },
+      { label: "Worker Profile", names: [] },
       { label: "MCP servers", names: [] },
     ],
     keysLeftOut: true,

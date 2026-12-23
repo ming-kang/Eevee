@@ -85,15 +85,19 @@ export function ActionMenu({
   className = "",
   icon: Trigger = Ellipsis,
   width = 208,
+  align = "end",
+  disabled,
   groups,
 }: {
   label: string;
   className?: string;
   icon?: LucideIcon;
   width?: number;
+  align?: "start" | "end";
+  disabled?: boolean;
   groups: MenuGroups;
 }) {
-  const { open, setOpen, trigger, panel } = useMenu<HTMLButtonElement>(width, "end");
+  const { open, setOpen, trigger, panel } = useMenu<HTMLButtonElement>(width, align);
   return (
     <>
       <button
@@ -104,6 +108,7 @@ export function ActionMenu({
         aria-expanded={open}
         aria-label={label}
         title={label}
+        disabled={disabled}
         onClick={() => setOpen(!open)}
       >
         <Trigger />

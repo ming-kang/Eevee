@@ -4,6 +4,7 @@ import { MatchedText } from "./matched-text.tsx";
 export type MenuRow = {
   readonly key: string;
   readonly main: string;
+  readonly hint?: string;
   readonly aside?: string;
   readonly title?: string;
 };
@@ -64,6 +65,7 @@ export function ComposerMenu({
                     <span className="truncate">
                       <MatchedText text={item.main} query={query} />
                     </span>
+                    {item.hint && <span className="suggestion-hint">{item.hint}</span>}
                     {item.aside && <small className="truncate">{item.aside}</small>}
                   </button>
                 );

@@ -76,9 +76,13 @@
   .composer-reply-dismiss { @apply inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-subtle can-hover-or-open:text-ink; }
   .composer-reply-dismiss { @variant hover { background: var(--ev-hover); } }
   .composer-reply-dismiss > svg { @apply size-3.5; }
-  .composer-row { @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 p-2; }
+  .composer-row { @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-1 p-2; }
+  .composer-row:has(.cancel-edit) > .composer-actions { @apply col-span-full; }
+  .composer-row:has(.cancel-edit) > textarea { @apply col-span-2; }
+  .composer-add { @apply shrink-0 rounded-full; }
+  .composer-add[aria-expanded="true"] { @apply text-ink; background: var(--ev-hover); }
   .composer-box .composer-row textarea {
-    @apply col-span-full block min-h-10 min-w-0 resize-none rounded-none border-0 bg-transparent px-2 py-1 outline-none;
+    @apply block min-h-8 min-w-0 resize-none rounded-none border-0 bg-transparent px-2 py-1 outline-none;
     max-height: min(14rem, 28dvh);
     field-sizing: content;
     font-family: var(--ev-font-system-sans);
@@ -87,13 +91,7 @@
     caret-color: var(--ev-accent);
   }
   .composer-box textarea:focus-visible { box-shadow: none; }
-  .composer-tools, .composer-actions { @apply flex min-w-0 items-center gap-1; }
-  .composer-tools .icon[aria-expanded="true"] { @apply text-accent; background: var(--ev-accent-soft); }
-  .composer-tools .icon > svg { @apply size-4; }
-  .composer-actions { @apply justify-end; }
-  .router-model { @apply min-w-0; }
-  .router-model .picker-trigger { @apply min-h-7 max-w-44 rounded-full border-0 bg-transparent px-2 text-xs font-normal text-subtle shadow-none can-hover-or-open:text-ink; }
-  .router-model .picker-trigger { @variant can-hover-or-open { background: var(--ev-hover); } }
+  .composer-actions { @apply flex min-w-0 items-center justify-end gap-1; }
   .composer-actions > .icon { @apply size-8 shrink-0 rounded-full; }
   .composer-actions > :is(.cancel-edit, .composer-send):not(.icon) { @apply min-h-8 shrink-0 rounded-full px-3 text-xs; }
   .composer-send.primary { background: var(--ev-accent); color: var(--ev-accent-fg); }
@@ -117,19 +115,14 @@
   .context-meter[data-warm] { color: var(--ev-warning-fg); }
   @container (max-width: 479px) {
     .context-meter > span, span.context-meter { display: none; }
-    .router-model .picker-trigger { @apply max-w-28 px-1.5; }
-    .composer-actions:has(> .cancel-edit) > :is(.router-model, .context-meter) { display: none; }
   }
   @container (max-width: 319px) {
-    .context-meter, .router-model { display: none; }
     .composer-row { @apply gap-0.5 p-1.5; }
-    .composer-tools, .composer-actions { @apply gap-0.5; }
+    .composer-actions { @apply gap-0.5; }
   }
   :root[data-layout="mobile"] .composer { @apply pb-2; }
-  :root[data-layout="mobile"] .composer-box .composer-row textarea { @apply min-h-8; }
   @media (max-height: 620px) {
     .composer { @apply pb-2; }
-    .composer-box .composer-row textarea { @apply min-h-8; }
   }
   .quote-selection {
     @apply fixed z-30 flex items-center gap-px rounded-lg p-0.5 text-[0.8125rem] font-normal whitespace-nowrap;
@@ -165,7 +158,7 @@
   .attachment-remove { @variant hover { background: var(--ev-hover); } }
   .attachment-remove svg { @apply size-3; }
   .suggestions {
-    @apply absolute bottom-full z-10 mb-2 max-h-[min(22rem,43dvh)] w-full min-w-0 overflow-auto overscroll-contain rounded-2xl p-1;
+    @apply absolute bottom-full z-10 mb-2 max-h-[min(22rem,43dvh)] w-full min-w-0 scroll-p-1 overflow-auto overscroll-contain rounded-2xl p-1;
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
   .suggestion-group + .suggestion-group { @apply mt-1 border-t border-line pt-1; }
@@ -174,6 +167,7 @@
   .suggestion-group .row[aria-selected="true"] { background: var(--ev-selected); }
   .suggestion-group .row > span { @apply max-w-[70%] shrink-0; }
   .suggestion-group .row > span:only-child { @apply max-w-full; }
+  .suggestion-group .row > .suggestion-hint { @apply max-w-full min-w-0 shrink truncate text-subtle; }
   .suggestion-group .row > small { @apply min-w-0 flex-1 text-xs text-subtle; }
   .suggestion-group mark { @apply bg-transparent font-semibold text-inherit; }
   .suggestion-note { @apply m-0 px-2.5 py-1.5 text-xs text-muted; }

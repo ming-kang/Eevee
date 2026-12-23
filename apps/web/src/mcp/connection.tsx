@@ -49,6 +49,10 @@ export function McpConnection({
     <SettingsForm
       form={form}
       values={{ name, fields }}
+      reset={(saved) => {
+        setName(saved.name);
+        setFields(saved.fields);
+      }}
       save={async () => {
         const id = name.trim();
         const nameIssue = savedName === undefined ? mcpNameIssue(id, taken) : undefined;
