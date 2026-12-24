@@ -25,7 +25,7 @@ function readProjectConfig(
   if (primary === undefined) {
     throw new Error(`Project ${project.id} has no workspaces`);
   }
-  const { modelSlots, limits, tools, routerInstructions } = knobs.current();
+  const { modelSlots, limits, tools, routerInstructions, genui } = knobs.current();
   return {
     title: project.title,
     workspaces: [primary, ...rest],
@@ -33,6 +33,7 @@ function readProjectConfig(
     sharedInstructions: project.sharedInstructions,
     routerInstructions:
       project.routerInstructions?.trim() || routerInstructions?.trim() || undefined,
+    genui,
     modelSlots,
     modelProfiles: readModelProfiles(store),
     toolPolicy: mergeToolsSettings(tools, project.tools),

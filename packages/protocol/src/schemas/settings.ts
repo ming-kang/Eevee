@@ -37,6 +37,7 @@ const settingsFields = {
   models: opt(ModelSlotsSchema),
   tools: opt(ToolsSettingsSchema),
   routerInstructions: opt(str()),
+  genui: opt(bool()),
   proxy: opt(NetworkProxySchema),
 };
 export const EngineSettingsSchema = obj(settingsFields);
@@ -51,6 +52,7 @@ export const EngineSettingsPatchSchema = obj({
   tools: opt(nullable(ToolsSettingsSchema)),
   merge: opt(bool()),
   routerInstructions: opt(nullable(str())),
+  genui: opt(bool()),
   proxy: opt(nullable(NetworkProxySchema)),
 });
 export type EngineSettingsPatch = Static<typeof EngineSettingsPatchSchema>;

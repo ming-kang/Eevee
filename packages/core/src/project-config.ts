@@ -51,6 +51,7 @@ export type ProjectConfig = {
   readonly sharedInstructions?: string;
   readonly routerInstructions?: string;
   readonly workerInstructions?: string;
+  readonly genui?: boolean;
   readonly modelSlots?: ModelSlots;
   readonly modelProfiles?: ModelProfilesDocument;
   readonly toolPolicy?: ToolsSettings;

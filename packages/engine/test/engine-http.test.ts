@@ -879,6 +879,9 @@ test("HTTP controls: settings patch, project merge and context settings, env val
         (await client.patchSettings({ routerInstructions: null })).routerInstructions,
         undefined,
       );
+      assert.equal((await client.patchSettings({ genui: false })).genui, false);
+      assert.equal((await client.patchSettings({ backgroundAfterMs: 5 })).genui, false);
+      assert.equal((await client.patchSettings({ genui: true })).genui, true);
 
       const mergeProject = (
         await client.createProject({

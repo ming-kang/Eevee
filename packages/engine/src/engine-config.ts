@@ -104,6 +104,7 @@ function mergeEngineSettings(current: EngineSettings, patch: EngineSettingsPatch
     if (patch.routerInstructions?.trim()) next.routerInstructions = patch.routerInstructions;
     else delete next.routerInstructions;
   }
+  if (patch.genui !== undefined) next.genui = patch.genui;
   if (patch.proxy === null) delete next.proxy;
   else if (patch.proxy) next.proxy = normalizeNetworkProxy(patch.proxy);
   return next;
@@ -141,6 +142,7 @@ type EngineKnobsSnapshot = {
   readonly limits: ProjectLimits;
   readonly tools?: ToolsSettings;
   readonly routerInstructions?: string;
+  readonly genui: boolean;
 };
 
 export type EngineKnobs = {
@@ -159,6 +161,7 @@ export function engineKnobs(store: EngineStore, defaults: EngineDefaults): Engin
       limits: resolveProjectLimits(defaults, settings),
       tools: settings.tools,
       routerInstructions: settings.routerInstructions,
+      genui: settings.genui !== false,
     };
     cachedRev = rev;
     return cachedSnapshot;
