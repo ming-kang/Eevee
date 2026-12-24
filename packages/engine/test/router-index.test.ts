@@ -184,6 +184,28 @@ test("search treats queries literally and handles CJK, short terms, and Latin ca
   });
 });
 
+test("every search word must match the message or its marks, and quotes keep a phrase whole", () => {
+  const index = openRouterIndex(":memory:");
+  const offer = event(0, 1, 10, "面包店 offers to sponsor the poster");
+  const stall = event(1, 2, 20, "The poster names no sponsor; 面包店 stays outside");
+  const colors = event(2, 3, 30, "Poster color is green");
+  const found = (query: string) => index.search({ query, limit: 10 }).map(({ entryId }) => entryId);
+  try {
+    index.replaceTail(0, [offer, stall, colors], 3, {
+      reset: false,
+      hidden: [],
+      activity: [],
+      marks: [{ entryId: 3, author: "user", text: "赞助前先看" }],
+    });
+    assert.deepEqual(found("sponsor  面包店 poster"), [2, 1]);
+    assert.deepEqual(found("面包店 green"), []);
+    assert.deepEqual(found('"sponsor the poster"'), [1]);
+    assert.deepEqual(found("green 赞助"), [3]);
+  } finally {
+    index.close();
+  }
+});
+
 test("search returns the newest matches first, breaking ties by event number before applying the limit", async () => {
   await withTempDir(async (dir) => {
     const index = openRouterIndex(join(dir, "router-index.sqlite"));

@@ -152,7 +152,10 @@ export class ProjectRuntime {
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
-        checkpoint: createCompactionCheckpoint(storage.findLatestHeadMarker.bind(storage)),
+        checkpoint: createCompactionCheckpoint(
+          storage.findLatestHeadMarker.bind(storage),
+          this.historyIndex,
+        ),
         snapshot: async (id, context, at) =>
           (await this.#harness?.conversation(id, context))?.context(context, { at }),
         onCompactionUsage: this.#compactionUsage.record,

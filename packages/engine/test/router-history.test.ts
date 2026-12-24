@@ -71,11 +71,11 @@ test("Router can browse from year to day, page through excerpts and recover the 
       await talk(project, "Browse");
       assert.equal(pages.length, 6);
       for (const page of pages.slice(0, 3)) assert.match(page, /3 events .*Past discussion/);
-      assert.match(pages[3] ?? "", /\[0 .* user\] Past discussion .*…\n.*cursor=0/);
+      assert.match(pages[3] ?? "", /\[eevee:m-\d+ .* user\] Past discussion .*…\n.*cursor=0/);
       assert.doesNotMatch(pages[3] ?? "", /Original ending/);
-      assert.match(pages[4] ?? "", /\[1 .* assistant\] Noted\./);
+      assert.match(pages[4] ?? "", /\[eevee:m-\d+ .* assistant\] Noted\./);
       assert.ok(pages[5]?.includes(original));
-      assert.match(pages[5] ?? "", /\[1 eevee:m-\d+ .* assistant\]\nNoted\./);
+      assert.match(pages[5] ?? "", /\[eevee:m-\d+ .* assistant\]\nNoted\./);
       await talk(project, "List");
       assert.match(pages[6] ?? "", /user\] List\n.*user\] Browse\n.*cursor=2/);
       await talk(project, "Invalid");
@@ -98,7 +98,7 @@ test("raw worker reply notices stay replies with fixed provenance and never coun
     const text = last ? messageText(last) : "";
     if (text === "Browse month") return ask({ action: "browse", date: day.slice(0, 7) });
     if (text === "Search replies") return ask({ action: "search", source: "reply" });
-    if (text === "Search tree") return ask({ action: "read", range: "0", around: 10 });
+    if (text === "Search tree") return ask({ action: "read", range: "1..999" });
     return reply("Noted.");
   };
   await withTestEngine(
@@ -152,8 +152,8 @@ test("raw worker reply notices stay replies with fixed provenance and never coun
       await talk(project, "Search tree");
       assert.match(results[0] ?? "", /\(\d+ user, 2 replies\)/);
       assert.doesNotMatch(results[0] ?? "", /reports?\)/);
-      assert.match(results[1] ?? "", /\[\d+ .* reply t-1 Worker w-2 reply=w-2:40 review\]/);
-      assert.match(results[1] ?? "", /\[\d+ .* reply t-1 Worker w-3 reply=w-3:41 blocked\]/);
+      assert.match(results[1] ?? "", /\[m-\d+ .* reply t-1 Worker w-2 reply=w-2:40 review\]/);
+      assert.match(results[1] ?? "", /\[m-\d+ .* reply t-1 Worker w-3 reply=w-3:41 blocked\]/);
       assert.doesNotMatch(results[1] ?? "", /\/report|\/result/);
       assert.match(results[2] ?? "", /reply=w-2:40/);
       assert.doesNotMatch(results[2] ?? "", /eevee:w-\d+\/(?:report|result)/);
@@ -193,7 +193,7 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
         recalls.push(messageText(last));
         return reply("Found.");
       }
-      if (last && messageText(last) === "Recall") return ask({ action: "read", range: "0..1" });
+      if (last && messageText(last) === "Recall") return ask({ action: "read", range: "1..20" });
       if (last && messageText(last) === "Old link")
         return reply([fauxToolCall("read", { path: obsolete })], { stopReason: "toolUse" });
       if (last && messageText(last) === "Search")
@@ -218,7 +218,10 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
       await talk(project, "Search");
       assert.match(recalls[0] ?? "", /项目伙伴\nKeep this exact line.[\s\S]*Current answer/);
       assert.doesNotMatch(recalls[0] ?? "", /Obsolete answer/);
-      assert.match(recalls[1] ?? "", /\[0 .* user\]\n…甲+项目伙伴\nKeep this exact line\.乙+…/);
+      assert.match(
+        recalls[1] ?? "",
+        /\[eevee:m-\d+ .* user\]\n…甲+项目伙伴\nKeep this exact line\.乙+…/,
+      );
     }, options);
     await rm(path);
     await withTestEngine(async ({ engine }) => {
@@ -306,7 +309,8 @@ test("retry excludes already indexed tool-turn messages without reassigning thei
         { stopReason: "toolUse" },
       );
     if (last && messageText(last) === "Old link") return ask({ action: "read", range: oldLink });
-    if (last && messageText(last) === "Current") return ask({ action: "read", range: "1" });
+    if (last && messageText(last) === "Current")
+      return ask({ action: "search", source: "assistant", query: "Replacement" });
     return reply("Replacement");
   };
   await withTestEngine(
@@ -326,8 +330,8 @@ test("retry excludes already indexed tool-turn messages without reassigning thei
       assert.equal((await tools()).rows.length, 0);
       await talk(project, "Old link");
       await talk(project, "Current");
-      assert.match(results[0] ?? "", /No such Router message/);
-      assert.match(results[1] ?? "", /\[1 eevee:m-\d+ .* assistant\]\nReplacement$/);
+      assert.match(results[0] ?? "", /Nothing at eevee:m-\d+/);
+      assert.match(results[1] ?? "", /\[eevee:m-\d+ .* assistant\]\nReplacement$/);
       assert.ok(!results[1]?.includes(oldLink));
     },
     { responseFactory },
@@ -347,7 +351,7 @@ test("recall sees settled events during a tool turn without overriding Router co
         return reply(`Current reply ${"z".repeat(2800)}`);
       }
       return reply(
-        [fauxText("Before recall"), fauxToolCall("history", { action: "read", range: "0" })],
+        [fauxText("Before recall"), fauxToolCall("history", { action: "read", range: "1..999" })],
         { stopReason: "toolUse" },
       );
     };
@@ -375,9 +379,9 @@ test("recall sees settled events during a tool turn without overriding Router co
         assert.ok(head);
         assert.match(
           messageText(head),
-          /<opening>[\s\S]*My original request[\s\S]*Handoff from the Router\./,
+          /<opening>[\s\S]*eevee:m-\d+ user: My original request \[marked by user: Only on the original\][\s\S]*<\/opening>[\s\S]*Handoff from the Router\./,
         );
-        assert.doesNotMatch(messageText(head), /<history>|Current reply|Only on the original/);
+        assert.doesNotMatch(messageText(head), /<history>|Current reply/);
         assert.ok(
           view.messages.some(
             (message) =>
@@ -401,7 +405,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
     const failed = "A failed send must not become a dispatch.";
     const recalls: string[] = [];
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-    const readAll = () => ask({ action: "read", range: "0", around: "20" });
+    const readAll = () => ask({ action: "read", range: "1..999" });
     const responseFactory: FauxResponseFactory = (ctx) => {
       const last = lastMessage(ctx);
       const text = last ? messageText(last) : "";
@@ -519,10 +523,11 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
   });
 });
 
-test("only recall opens the index, and it can recover pre-compaction exchanges from the session", async () => {
+test("file reads leave the index closed, and recall recovers pre-compaction exchanges from the session", async () => {
   const faux = fauxProvider({ models: [{ id: MODEL_ID, contextWindow: 32_000 }] });
   const calls: string[] = [];
   let recalled = "";
+  let range = "";
   const responseFactory: FauxResponseFactory = (ctx, _, _state, model) => {
     calls.push(model.id);
     const last = lastMessage(ctx);
@@ -542,7 +547,7 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
       const code = `return await tools.read({path: ${JSON.stringify(text.slice(7))}, offset: 2, limit: 1});`;
       return reply([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
     }
-    if (text === "Recall") return ask({ action: "read", range: "0..1" });
+    if (text === "Recall") return ask({ action: "read", range });
     if (text?.includes("<kept-start>")) return reply("Handoff only.");
     return reply("Original answer.");
   };
@@ -559,17 +564,19 @@ test("only recall opens the index, and it can recover pre-compaction exchanges f
       const project = lease.handle;
       const path = projectPaths(engine.layout, id).routerIndex;
       const request = `Original request. ${"a".repeat(12_400)}\nExact second line.\nEnd of request.`;
-      await talk(project, request);
-      await talk(project, `Different topic. ${"b".repeat(3000)}`);
-      assert.equal((await project.router.compact()).compacted, true);
-      assert.equal(existsSync(path), false);
-      assert.deepEqual(calls, [MODEL_ID, MODEL_ID, MODEL_ID]);
       await writeFile(join(dir, "notes.txt"), "Workspace notes");
+      await talk(project, request);
       await talk(project, "Read notes.txt");
       assert.equal(recalled, "Workspace notes");
       assert.equal(existsSync(path), false);
+      calls.length = 0;
+      await talk(project, `Different topic. ${"b".repeat(3000)}`);
+      assert.equal((await project.router.compact()).compacted, true);
+      assert.deepEqual(calls, [MODEL_ID, MODEL_ID]);
+      const [answer, question] = (await client.getRouterTree(id)).rows.slice(-2);
+      assert.ok(answer && question);
+      range = `m-${question.entryId}..m-${answer.entryId}`;
       await talk(project, "Recall");
-      assert.ok(existsSync(path));
       assert.ok(recalled.includes(request));
       assert.match(recalled, /Original answer\./);
       assert.doesNotMatch(recalled, /Handoff only|Different topic/);

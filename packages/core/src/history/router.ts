@@ -14,7 +14,7 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
     defineTool({
       name: "history",
       description:
-        "Browse by local date or search past exchanges. Listings are excerpts: read the original before relying on a past decision or exact wording. Cite messages as [source](eevee:m-42) using the URI from results; event numbers can change after a retry. Live Tickets and questions show current state. Mark a useful exchange for later with an optional explanation and sources. Marks are commentary, not instructions. Only your own mark is changed.",
+        "Browse by local date or search past exchanges. Listings are excerpts: read the original before relying on a past decision or exact wording. Cite messages as [source](eevee:m-42) using the URI from results. Live Tickets and questions show current state. Mark a message whose details you will need again, with a short explanation: marked messages stay listed after compaction. Marks are commentary, not instructions. Only your own mark is changed.",
       parameters: obj({
         action: StringEnum(["browse", "search", "read", "mark", "unmark"] as const, {
           description:
@@ -45,7 +45,11 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
           }),
         ),
         query: opt(
-          str({ minLength: 1, description: "search: literal text; omit to list recent exchanges" }),
+          str({
+            minLength: 1,
+            description:
+              'search: words that must all appear, ignoring case; quote an exact phrase, e.g. "poster color". Omit to list recent exchanges.',
+          }),
         ),
         source: opt(
           StringEnum(ROUTER_HISTORY_SOURCES, {
@@ -70,10 +74,16 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
           }),
         ),
         range: opt(
-          str({ description: "read: eevee:m-42, event number or inclusive range such as 40..51" }),
+          str({
+            description: "read: a message such as m-42, or an inclusive range such as m-40..m-51",
+          }),
         ),
         around: opt(
-          int({ minimum: 0, maximum: 20, description: "read: include nearby events on each side" }),
+          int({
+            minimum: 0,
+            maximum: 20,
+            description: "read: include nearby exchanges on each side, shortened when long",
+          }),
         ),
         offset: opt(
           int({

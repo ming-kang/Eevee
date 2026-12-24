@@ -13,7 +13,8 @@ import {
 import { type CheckpointProvider, runningTasksNote } from "@eevee/agent";
 import { estimateTokens, formatEeveeRef, parseFilePart, routerInputText } from "@eevee/protocol";
 import { RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
-import { ROUTER_CONTINUITY_NOTE, routerOpening } from "./router-opening.ts";
+import type { RouterHistoryAccess } from "./history/records.ts";
+import { LISTED_MARKS, routerOpening } from "./router-opening.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
 import { ticketForConversation } from "./ticket-store.ts";
 import { ticketContent } from "./views.ts";
@@ -182,16 +183,30 @@ async function backgroundTasks(api: HookApi, context: Context): Promise<string |
   return note === undefined ? undefined : `<background-tasks>\n${note}\n</background-tasks>`;
 }
 
-export function createCompactionCheckpoint(findHead: HeadLookup): CheckpointProvider {
+async function markedMessages(history: RouterHistoryAccess | undefined, context: Context) {
+  try {
+    return (await history?.(context))?.search({ marked: true, limit: LISTED_MARKS + 1 });
+  } catch {
+    context.abortSignal?.throwIfAborted();
+    return undefined;
+  }
+}
+
+export function createCompactionCheckpoint(
+  findHead: HeadLookup,
+  history?: RouterHistoryAccess,
+): CheckpointProvider {
   return async (slice, api, context) => {
     const recent = directions(slice, api, context, findHead);
     if (api.conversationId === ROOT_CONVERSATION_ID) {
-      const [opening, recentDirections] = await Promise.all([routerOpening(api, context), recent]);
+      const marked = await markedMessages(history, context);
+      const [opening, recentDirections] = await Promise.all([
+        routerOpening(api, context, marked),
+        recent,
+      ]);
       return {
         outline: ROUTER_HANDOFF,
-        blocks: [`${opening}\n${ROUTER_CONTINUITY_NOTE}`, ...recentDirections].filter(
-          (block) => block !== undefined,
-        ),
+        blocks: [opening, ...recentDirections].filter((block) => block !== undefined),
       };
     }
     const [brief, messages, tasks] = await Promise.all([

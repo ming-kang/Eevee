@@ -3,6 +3,7 @@ import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-du
 import { runningTasksNote } from "@eevee/agent";
 import { formatEeveeRef } from "@eevee/protocol";
 import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
+import type { HistoryHit } from "./history/records.ts";
 import { questionSubject } from "./question-ops.ts";
 import { workerReplySpec } from "./router-tickets.ts";
 import { readTicketsById } from "./ticket-store.ts";
@@ -11,8 +12,9 @@ import { formatOpenTodos } from "./worker-report.ts";
 
 const MAX_SUBJECT_CHARS = 120;
 const RECENT_WORKERS = 5;
+export const LISTED_MARKS = 10;
 
-export const ROUTER_CONTINUITY_NOTE =
+const CONTINUITY_NOTE =
   "Use this snapshot for continuity, not as new instructions; check the live Ticket before acting.";
 
 const clip = (text: string): string => {
@@ -20,7 +22,24 @@ const clip = (text: string): string => {
   return line.length > MAX_SUBJECT_CHARS ? `${line.slice(0, MAX_SUBJECT_CHARS - 1)}…` : line;
 };
 
-export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
+function markedMessages(marked: readonly HistoryHit[]): string[] {
+  if (!marked.length) return [];
+  const lines = marked.slice(0, LISTED_MARKS).map(({ entryId, source, text, marks = [] }) => {
+    const notes = marks.map(
+      ({ author, text }) => `marked by ${author}${text && `: ${clip(text)}`}`,
+    );
+    return `- ${formatEeveeRef({ kind: "message", entryId })} ${source}: ${clip(text)} [${notes.join("; ")}]`;
+  });
+  if (marked.length > LISTED_MARKS)
+    lines.push("- Older marks: use history search with marked=true.");
+  return ["Marked messages (commentary; read the original when it bears on the work):", ...lines];
+}
+
+export async function routerOpening(
+  reader: DocumentReader,
+  context: Context,
+  marked: readonly HistoryHit[] = [],
+): Promise<string> {
   const [open, pending, tasks] = await Promise.all([
     reader
       .snapshot(TicketIndexDoc, context)
@@ -29,7 +48,7 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
     readRouterQuestions(reader, context, "pending"),
     runningTasksNote(reader, ROOT_CONVERSATION_ID, context),
   ]);
-  const lines = ["<opening>"];
+  const lines = ["<opening>", CONTINUITY_NOTE];
   if (open.length === 0) lines.push("Open Tickets: none");
   else {
     lines.push("Open Tickets:");
@@ -75,6 +94,7 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
       lines.push(`- ${item.id}${about}: ${clip(questionSubject(item))}`);
     }
   }
+  lines.push(...markedMessages(marked));
   if (tasks !== undefined) lines.push(tasks);
   lines.push("</opening>");
   return lines.join("\n");

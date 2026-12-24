@@ -241,19 +241,63 @@ test("character paging keeps the message address and never splits a Unicode char
   const header = eventHeader(event);
   event.text = `${"a".repeat(15_999 - header.length)}🚀 end`;
   const index = {
-    countBefore: () => 0,
-    read: () => [event],
+    countBefore: (entryId: number) => (entryId > 27 ? 1 : 0),
+    read: (start: number, end: number) => [event].slice(start, end),
     position: () => ({ count: 1, through: 27 }),
   };
   const first = readRange(index, "eevee:m-27", 0, 0);
   assert.ok(first.isWellFormed());
-  const continuation = /\n\[Continue with range=(eevee:m-27) offset=(\d+)\]$/.exec(first);
+  const continuation = /\n\[Continue with range=(m-27) offset=(\d+)\]$/.exec(first);
   assert.ok(continuation?.[1]);
   const second = readRange(index, continuation[1], 0, Number(continuation[2]));
   assert.equal(first.slice(0, continuation.index) + second, header + event.text);
-  assert.throws(() => readRange(index, "eevee:m-26", 0, 0), /No such Router message/);
-  event.source = "reply";
-  assert.throws(() => readRange(index, "eevee:m-27", 0, 0), /No such Router message/);
+});
+
+function eventIndex(events: readonly Pick<RouterHistoryEvent, "entryId" | "source" | "text">[]) {
+  const rows = events.map((event, id): RouterHistoryEvent => ({ id, at: now, ...event }));
+  return {
+    countBefore: (entryId: number) => rows.filter((row) => row.entryId < entryId).length,
+    read: (start: number, end: number) => rows.slice(start, end),
+    position: () => ({ count: rows.length, through: rows.at(-1)?.entryId ?? 0 }),
+  };
+}
+
+test("history reads address messages by their own number, alone or as a range", () => {
+  const index = eventIndex([
+    { entryId: 12, source: "user", text: "Pick a color" },
+    { entryId: 16, source: "assistant", text: "Two options" },
+    { entryId: 17, source: "user", text: "The second" },
+    { entryId: 21, source: "reply", text: "Worker findings" },
+    { entryId: 21, source: "reply", text: "More findings" },
+  ]);
+  const read = (range: string, around = 0) => readRange(index, range, around, 0);
+  const pair = read("eevee:m-16..eevee:m-17");
+  assert.match(
+    pair,
+    /^\[eevee:m-16 .* assistant\]\nTwo options\n\n\[eevee:m-17 .* user\]\nThe second$/,
+  );
+  for (const range of ["m-16..m-17", "eevee:m-16..m-17", "16..17", "m-15..m-20"])
+    assert.equal(read(range), pair);
+  assert.match(read("m-21"), /^\[m-21 .*\]\nWorker findings\n\n\[m-21 .*\]\nMore findings$/);
+  assert.match(read("m-16", 1), /Pick a color[\s\S]*Two options[\s\S]*The second$/);
+  assert.throws(() => read("m-14"), /Nothing at m-14\. Nearest: m-12 and m-16\./);
+  assert.throws(() => read("m-99"), /Nothing at m-99\. Nearest: m-21\./);
+  assert.throws(() => read("m-17..m-16"), /start at its earliest/);
+  assert.throws(() => read("yesterday"), /such as m-42/);
+});
+
+test("nearby exchanges give way to the requested message, the farthest first", () => {
+  const essay = (name: string) => `${name} ${"字".repeat(9000)} ${name} ending`;
+  const index = eventIndex([
+    { entryId: 1, source: "user", text: "Earlier question" },
+    { entryId: 2, source: "assistant", text: essay("before") },
+    { entryId: 3, source: "user", text: "Explain book repair" },
+    { entryId: 4, source: "assistant", text: essay("after") },
+  ]);
+  const text = readRange(index, "m-3", 2, 0);
+  assert.match(text, /Earlier question/);
+  assert.match(text, /before 字+… \[\+\d+ characters: range=m-2\]/);
+  assert.match(text, /Explain book repair[\s\S]*after ending$/);
 });
 
 test("search shows the matching passage without losing the speaker, Ticket or original spelling", () => {
@@ -271,7 +315,7 @@ test("search shows the matching passage without losing the speaker, Ticket or or
   const preview = searchPreview(hit, "café");
   assert.match(
     preview,
-    /^\[42 .* reply t-1 Worker w-2 reply=w-2:40 review\]\n….*前因🌟 CAFÉ 后果.*…$/,
+    /^\[m-43 .* reply t-1 Worker w-2 reply=w-2:40 review\]\n….*前因🌟 CAFÉ 后果.*…$/,
   );
   assert.doesNotMatch(preview, /\/report|\/result/);
   assert.ok(preview.isWellFormed());

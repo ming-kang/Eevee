@@ -14,7 +14,8 @@ import { RouterMessageEntry } from "../docs.ts";
 import { projectToolError, toolErrorResult } from "../extensions/tool-result.ts";
 import { requireWorkerTicketInTx } from "../ticket-ops.ts";
 import { reportTranscriptInTx } from "../ticket-results.ts";
-import { boundary, excerpt } from "./text.ts";
+import { centeredExcerpt } from "./excerpt.ts";
+import { boundary, searchTerms } from "./text.ts";
 
 const BATCH_SIZE = 32;
 const SEARCH_SCAN_LIMIT = 512;
@@ -28,7 +29,11 @@ const parameters = obj({
     description: "One report's Worker ID, e.g. w-3. Omit for your own conversation.",
   }),
   query: opt(
-    str({ minLength: 1, maxLength: 120, description: "search: literal text, ignoring case" }),
+    str({
+      minLength: 1,
+      maxLength: 120,
+      description: "search: words that must all appear, ignoring case; quote an exact phrase",
+    }),
   ),
   limit: opt(
     int({ minimum: 1, maximum: 30, description: "search: maximum matching entries (default 10)" }),
@@ -125,21 +130,16 @@ async function search(
   limit: number,
   load: (from: number, to: number) => Promise<HistoryPage | undefined>,
 ) {
-  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+  const terms = searchTerms(query);
   const hits: string[] = [];
   for (let scanned = 0; ; scanned += BATCH_SIZE) {
     for (const entry of page.entries) {
       const part = original(entry);
       if (!part) continue;
       const { text, source } = part;
-      const match = pattern.exec(text);
-      if (!match) continue;
-      const preview = excerpt(
-        text,
-        Math.max(0, match.index - 60),
-        match.index + match[0].length + 100,
-      );
-      hits.push(`#${entry.id} ${source}: ${preview}`);
+      const lower = text.toLowerCase();
+      if (!terms.every((term) => lower.includes(term))) continue;
+      hits.push(`#${entry.id} ${source}: ${centeredExcerpt(text, query, 200)}`);
       if (hits.length === limit) {
         const next = entry === page.entries.at(-1) ? page.next : entry.id + 1;
         return { hits, next };

@@ -98,13 +98,10 @@ export function eventDay(at: number): string {
 }
 
 export function eventHeader(event: RouterHistoryEvent): string {
-  const { id, source, at, ticketId } = event;
+  const { source, at, ticketId, entryId } = event;
   const time = new Date(at).toTimeString().slice(0, 5);
   const label = [
-    id,
-    isHistoryMessage(event)
-      ? formatEeveeRef({ kind: "message", entryId: event.entryId })
-      : undefined,
+    isHistoryMessage(event) ? formatEeveeRef({ kind: "message", entryId }) : `m-${entryId}`,
     eventDay(at),
     time,
     source,

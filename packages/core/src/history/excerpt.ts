@@ -1,6 +1,6 @@
 import { estimateTokens } from "@eevee/protocol";
 import { eventHeader, type HistoryHit, type RouterHistoryEvent } from "./records.ts";
-import { boundary, excerpt } from "./text.ts";
+import { boundary, excerpt, searchTerms } from "./text.ts";
 
 function fit(text: string, budget: number, slice: (length: number) => string): string {
   let low = 0;
@@ -25,10 +25,11 @@ function originalOffset(text: string, lowercasedOffset: number): number {
   return original;
 }
 
-function matchCenter(text: string, needle: string): number {
+function matchCenter(text: string, query: string): number {
   const lower = text.toLowerCase();
+  const needle = [query.toLowerCase(), ...searchTerms(query)].find((term) => lower.includes(term));
+  if (needle === undefined) return 0;
   const index = lower.indexOf(needle);
-  if (index < 0) return 0;
   const center = index + needle.length / 2;
   return lower.length === text.length ? center : originalOffset(text, center);
 }
@@ -39,7 +40,7 @@ function around(text: string, center: number, length: number) {
 }
 
 export function centeredExcerpt(text: string, query: string | undefined, length: number) {
-  return around(text, query ? matchCenter(text, query.toLowerCase()) : 0, length);
+  return around(text, query ? matchCenter(text, query) : 0, length);
 }
 
 export function searchPreview(event: HistoryHit, query?: string) {
@@ -60,7 +61,7 @@ function messagePreview(event: RouterHistoryEvent, query?: string): string {
     const preview = text.slice(0, end).replace(/\s+/g, " ").trim();
     return `${header.trimEnd()} ${preview}${end < text.length ? "…" : ""}`;
   }
-  const center = matchCenter(text, query.toLowerCase());
+  const center = matchCenter(text, query);
   const preview = fit(text, 200 - estimateTokens(header), (n) => around(text, center, n));
   return header + preview;
 }

@@ -236,7 +236,7 @@ test("a Worker finds sparse matches beyond the first batch while read still page
       if (last?.role === "user" && messageText(last).endsWith("Instruction 36.")) {
         return reply(
           [
-            call("history", { action: "search", query: "Instruction " }),
+            call("history", { action: "search", query: '"Instruction "' }),
             call("history", search),
             call("history", { action: "read" }),
           ],

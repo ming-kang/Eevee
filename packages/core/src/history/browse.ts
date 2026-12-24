@@ -6,6 +6,7 @@ import {
   type RouterHistoryIndex,
   type RouterHistoryQuery,
 } from "./records.ts";
+import { searchTerms } from "./text.ts";
 
 function midnight(day: string): Date {
   const date = new Date(`${day}T00:00:00`);
@@ -44,7 +45,11 @@ export function listExchanges(index: RouterHistoryIndex, query: RouterHistoryQue
   const last = rows[lines.length - 1];
   if (last && rows.length > lines.length)
     lines.push(`[Continue with the same filters and cursor=${last.id}]`);
-  return lines.join(query.query ? "\n\n" : "\n") || "No matching history.";
+  if (!lines.length)
+    return searchTerms(query.query).length > 1
+      ? "No exchange contains all of these words. Try fewer or other words, or browse by date."
+      : "No matching history.";
+  return lines.join(query.query ? "\n\n" : "\n");
 }
 
 export function browseHistory(

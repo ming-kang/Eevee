@@ -1,14 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
-import type {
-  HistoryHit,
-  HistoryUpdate,
-  RouterHistoryEvent,
-  RouterHistoryFilter,
-  RouterHistoryIndex,
-  RouterHistoryPeriod,
-  RouterHistoryQuery,
-  TreeEntry,
-  TreeSlice,
+import {
+  type HistoryHit,
+  type HistoryUpdate,
+  type RouterHistoryEvent,
+  type RouterHistoryFilter,
+  type RouterHistoryIndex,
+  type RouterHistoryPeriod,
+  type RouterHistoryQuery,
+  searchTerms,
+  type TreeEntry,
+  type TreeSlice,
 } from "@eevee/core";
 import { TicketId } from "@eevee/protocol";
 import { updateMarks, withMarks } from "./router-marks.ts";
@@ -172,8 +173,7 @@ class SqliteRouterIndex implements RouterHistoryIndex {
     if (query.mode === "user") clauses.push("e.source = 'user'");
     if (query.marked || query.mode === "marked")
       clauses.push("e.entry_id IN (SELECT entry_id FROM marks)");
-    const needle = query.query?.toLowerCase();
-    if (needle) {
+    for (const needle of searchTerms(query.query)) {
       const fts = this.#hasFts && [...needle].length >= 3 && !needle.includes("\0");
       if (fts) {
         clauses.push(`e.row_id IN (
