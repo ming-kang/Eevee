@@ -318,7 +318,8 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       finishGroup(false);
       const { date, weekday } = asRecord(data);
       const label = typeof date === "string" && date.trim() ? date.trim() : text.trim();
-      if (label) {
+      const shown = items.findLast((item) => item.kind === "date");
+      if (label && label !== shown?.date) {
         items.push({
           kind: "date",
           key,

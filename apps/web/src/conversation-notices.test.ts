@@ -84,6 +84,9 @@ test("tps estimates density, deducts the opening burst, and reconciles settled t
 
 test("run feedback classifies failures, formats countdowns, and extracts provider messages", () => {
   assert.equal(classifyFailure("model_error", "HTTP 429"), "rateLimit");
+  assert.equal(classifyFailure("model_error", "429 quota exceeded per minute"), "rateLimit");
+  assert.equal(classifyFailure("model_error", "HTTP 429: insufficient_quota"), "quota");
+  assert.equal(classifyFailure("model_error", "HTTP 402: Insufficient balance"), "quota");
   assert.equal(classifyFailure("model_error", "Invalid API key"), "auth");
   assert.equal(classifyFailure("turn_limit"), "turnLimit");
   const key = "Retrying (attempt {attempt}) in {seconds}s…";

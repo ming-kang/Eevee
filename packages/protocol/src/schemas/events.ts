@@ -203,6 +203,13 @@ const StuckWorkerSchema = obj({
   reason: opt(str()),
 });
 
+const WorkerReplySchema = obj({
+  workerId: WorkerId.schema,
+  title: WorkerTitleSchema,
+  text: opt(str()),
+  saved: opt(lit(true)),
+});
+
 export const TicketWorkerProgressSchema = obj({
   workerId: WorkerId.schema,
   dispatchNo: int({ minimum: 1 }),
@@ -224,6 +231,7 @@ export const TicketSummarySchema = obj({
   preview: opt(str()),
   todos: arr(TicketTodoSchema),
   stuck: opt(StuckWorkerSchema),
+  reply: opt(WorkerReplySchema),
   acceptance: opt(TicketAcceptanceSchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),

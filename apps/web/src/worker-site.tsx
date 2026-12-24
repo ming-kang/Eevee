@@ -25,7 +25,12 @@ import { RunProfile } from "./ticket-profile.tsx";
 import { reportRecordView } from "./ticket-results-core.ts";
 import { TicketStopDialog } from "./ticket-tasks.tsx";
 import { ErrorLine } from "./ui.tsx";
-import { workerDisplayName, workerOutcome, workerStopRequest } from "./worker-targets.ts";
+import {
+  workerDisplayName,
+  workerOutcome,
+  workerStopRequest,
+  workerThreads,
+} from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 type SessionProps = {
@@ -190,6 +195,14 @@ export function TicketSession(props: SessionProps) {
     return () => window.removeEventListener("keydown", shortcut);
   }, [inactive, canStop]);
   const record = panel.kind === "record";
+  const threads = workerThreads(ticket.workers);
+  const continuedBy = threads.find(({ earlier }) =>
+    earlier.some(({ id }) => id === worker?.id),
+  )?.latest;
+  const choices = threads.flatMap(({ latest, earlier }) => [
+    latest,
+    ...earlier.filter(({ id }) => id === worker?.id),
+  ]);
   return (
     <section
       ref={site}
@@ -207,7 +220,7 @@ export function TicketSession(props: SessionProps) {
         >
           <ArrowLeft />
         </button>
-        {!record && ticket.workers.length > 1 ? (
+        {!record && choices.length > 1 ? (
           <Select
             className="worker-target-picker"
             ariaLabel={t("Worker")}
@@ -215,7 +228,7 @@ export function TicketSession(props: SessionProps) {
             placeholder={t("Unavailable Worker")}
             minWidth={300}
             onChange={(workerId) => setPanel({ kind: "run", workerId })}
-            options={ticket.workers.map((item) => ({
+            options={choices.map((item) => ({
               value: item.id,
               label: workerDisplayName(item),
               hint: t(workerOutcome(ticket, item).label),
@@ -269,6 +282,15 @@ export function TicketSession(props: SessionProps) {
               {t(outcome.label)}
             </span>
             <RunProfile worker={worker} />
+            {continuedBy && (
+              <button
+                type="button"
+                className="worker-site-next"
+                onClick={() => setPanel({ kind: "run", workerId: continuedBy.id })}
+              >
+                {t("Continued by {worker}", { worker: continuedBy.id })}
+              </button>
+            )}
           </>
         )}
         <button

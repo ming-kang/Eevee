@@ -2,6 +2,7 @@ import {
   type ProjectId,
   type QuestionId,
   type RouterQuestion,
+  repliedWorkers,
   stuckWorkers,
   type Ticket,
   type TicketSummary,
@@ -79,6 +80,7 @@ import {
   ticketStopRequest,
   workerDisplayName,
   workerFailureSettings,
+  workerHasReport,
 } from "./worker-targets.ts";
 import { ChangesContext } from "./workspace-changes.ts";
 
@@ -372,6 +374,7 @@ function TicketOverview({
   const phase = idlePhase({ status: ticket.status, workerProgress: progress });
   const ticketLabel = ticketStatusLabel({ status: ticket.status, phase });
   const attention = stuckWorkers(ticket);
+  const replied = repliedWorkers(ticket).toReversed();
   const tasks = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!selection.tasks) return;
@@ -408,6 +411,30 @@ function TicketOverview({
         <AcceptedWork ticket={ticket} record={ticket.acceptance} actions={actions} />
       )}
       {ticket.status === "done" && resume}
+      {!!replied.length && (
+        <section className="ticket-progress" aria-label={t("Latest replies")}>
+          {replied.map((worker) => (
+            <button
+              type="button"
+              className="ticket-progress-worker"
+              key={worker.id}
+              onClick={() =>
+                workerHasReport(worker)
+                  ? actions.report(worker.id)
+                  : open({ kind: "run", workerId: worker.id })
+              }
+            >
+              <span className="ticket-progress-heading">
+                {workerDisplayName(worker)}
+                <ChevronRight />
+              </span>
+              <span className="ticket-progress-text">
+                {[t(workerStatusLabel(worker)), worker.replySummary].filter(Boolean).join(" · ")}
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
       {!!workers.length && (
         <section className="ticket-progress" aria-label={t("Progress")}>
           {workers.map((worker) => {

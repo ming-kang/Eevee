@@ -144,6 +144,25 @@ const report = (id: number, ...reports: [string, string][]) => ({
     })),
   },
 });
+test("a date divides the transcript once, however many runs start that day", () => {
+  const day = (id: number, date: string) => ({
+    ...e(id, [u(`[Date: ${date}]`)], "eevee.date-anchor"),
+    data: { date },
+  });
+  const { finalItems } = settledOf([
+    day(1, "2026-12-23"),
+    e(2, [u0, reply]),
+    day(3, "2026-12-23"),
+    e(4, [u0, reply]),
+    day(5, "2026-12-24"),
+    e(6, [u0, reply]),
+  ]);
+  assert.deepEqual(
+    finalItems.flatMap((item) => (item.kind === "date" ? [item.date] : [])),
+    ["2026-12-23", "2026-12-24"],
+  );
+});
+
 test("worker reply notices show durable text outside chat and stay silent in chat", () => {
   const [notice] = reduce([report(1, ["t-1", "Sample"])]);
   assert.ok(notice?.kind === "notice");

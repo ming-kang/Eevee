@@ -30,7 +30,7 @@ import { useViewState } from "./navigation.ts";
 import { useProjectSignal } from "./project-events.tsx";
 import { absoluteTime } from "./project-events-core.ts";
 import type { Quote } from "./quote.ts";
-import { RelativeTime } from "./relative-time.tsx";
+import { EventTime } from "./relative-time.tsx";
 import { failureDetail, failureTitle } from "./run-feedback.ts";
 import {
   hasEarlierResults,
@@ -145,7 +145,7 @@ export function TicketResultLink({
       <span className="timeline-label" title={label}>
         {label}
       </span>
-      {at !== undefined && <RelativeTime className="timeline-time" at={at} />}
+      {at !== undefined && <EventTime className="timeline-time" at={at} />}
     </button>
   );
 }

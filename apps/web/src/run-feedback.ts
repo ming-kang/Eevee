@@ -42,6 +42,12 @@ export function classifyFailure(reason = "", detail = "") {
   if (reason === "no_model") return "noModel";
   if (["aborted", "reset", "interrupted", "restart_limit"].includes(reason)) return "interrupted";
   const error = `${reason} ${detail}`;
+  if (
+    /\b402\b|payment.required|insufficient.(?:quota|balance|credits?|funds)|credit balance|billing/i.test(
+      error,
+    )
+  )
+    return "quota";
   if (/\b429\b|rate[_ -]?limit|too many requests|quota|resource.exhausted/i.test(error))
     return "rateLimit";
   if (/\b(?:401|403)\b|unauthori[sz]ed|forbidden|authenticat|api[_ -]?key|credentials/i.test(error))
@@ -63,6 +69,7 @@ export function classifyFailure(reason = "", detail = "") {
 }
 
 const failureCopy = {
+  quota: ["Out of quota"],
   rateLimit: ["Rate limited"],
   auth: ["Authentication failed"],
   context: [
@@ -88,7 +95,7 @@ export function failureSection(
 ): "providers" | "models" | undefined {
   if (reason === "truncated_reply" || reason === "empty_reply") return undefined;
   const kind = classifyFailure(reason, detail);
-  if (kind === "auth") return "providers";
+  if (kind === "auth" || kind === "quota") return "providers";
   return kind === "noModel" || kind === "context" ? "models" : undefined;
 }
 

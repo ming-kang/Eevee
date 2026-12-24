@@ -72,10 +72,14 @@ export function ticketAnchor(
   return { kind: "ticket", ticketId: id, title, specVersion, ...(todoId && { todoId }) };
 }
 
+export type TicketPhase = NonNullable<TicketWorkerProgress["phase"]> | "saved";
+
 export function idlePhase({
   status,
   workerProgress,
-}: Pick<Ticket, "status" | "workerProgress">): TicketWorkerProgress["phase"] {
+  reply,
+}: Pick<Ticket, "status" | "workerProgress" | "reply">): TicketPhase | undefined {
+  if (status === "review") return reply?.saved && "saved";
   if (status !== "running" || !workerProgress?.every(({ phase }) => phase)) return undefined;
   return workerProgress.find(({ phase }) => phase === "waiting")?.phase ?? workerProgress[0]?.phase;
 }
@@ -106,8 +110,9 @@ export function ticketStatusLabel({
   phase,
 }: {
   status: Ticket["status"];
-  phase?: TicketWorkerProgress["phase"];
+  phase?: TicketPhase;
 }) {
+  if (status === "review" && phase === "saved") return "Awaiting acceptance";
   if (status === "running" && phase) return phase === "queued" ? "Queued" : "Waiting for Router";
   return TICKET_STATUS_LABELS[status];
 }

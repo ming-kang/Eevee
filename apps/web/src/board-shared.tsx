@@ -1,4 +1,4 @@
-import type { TicketSummary, TicketWorkerProgress } from "@eevee/protocol";
+import type { TicketSummary } from "@eevee/protocol";
 import {
   CircleAlert,
   CircleCheck,
@@ -11,7 +11,7 @@ import {
   type LucideIcon,
   MessageCircleQuestionMark,
 } from "lucide-react";
-import { ticketStatusLabel } from "./board.ts";
+import { type TicketPhase, ticketStatusLabel } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 
 const statusIcons = {
@@ -28,7 +28,7 @@ const statusIcons = {
 type TicketStatusProps = {
   status: TicketSummary["status"];
   waitingForUser?: boolean;
-  phase?: TicketWorkerProgress["phase"];
+  phase?: TicketPhase;
 };
 
 export function TicketStatus({ status, waitingForUser, phase }: TicketStatusProps) {
@@ -49,7 +49,7 @@ export function TicketStateIcon({
   const { t } = useI18n();
   const StatusIcon = waitingForUser
     ? MessageCircleQuestionMark
-    : phase
+    : phase && phase !== "saved"
       ? Clock
       : statusIcons[status];
   const label = t(waitingForUser ? "Waiting for you" : ticketStatusLabel({ status, phase }));

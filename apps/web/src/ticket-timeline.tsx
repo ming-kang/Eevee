@@ -22,7 +22,7 @@ import {
   timelineItemTarget,
   timelineItemTone,
 } from "./project-events-core.ts";
-import { RelativeTime } from "./relative-time.tsx";
+import { EventTime, RelativeTime } from "./relative-time.tsx";
 import { TicketResultHistory, TicketResultLink } from "./ticket-results.tsx";
 import { ticketResultWorker } from "./ticket-results-core.ts";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
@@ -86,7 +86,7 @@ function TimelineGroup({
                 <span className="timeline-label" title={label}>
                   {label}
                 </span>
-                <RelativeTime className="timeline-time" at={at} />
+                <EventTime className="timeline-time" at={at} />
               </>
             );
             return (

@@ -281,6 +281,13 @@ export function absoluteTime(at: number, locale: string) {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
 }
 
+export function eventTime(at: number, now: number, locale: string) {
+  const clock = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(at);
+  return new Date(at).toDateString() === new Date(now).toDateString()
+    ? clock
+    : `${shortDate(at, now, locale)} ${clock}`;
+}
+
 function shortDate(at: number, now: number, locale: string) {
   const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
   return new Intl.DateTimeFormat(locale, {

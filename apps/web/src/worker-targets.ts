@@ -84,6 +84,34 @@ export function workerFailureSettings(workers: readonly TicketWorker[]) {
   return [...targets.values()];
 }
 
+export type WorkerThread = {
+  latest: TicketWorker;
+  earlier: TicketWorker[];
+  continues: TicketWorker | undefined;
+};
+
+export function workerThreads(workers: readonly TicketWorker[]): WorkerThread[] {
+  const byId = new Map(workers.map((worker) => [worker.id, worker]));
+  const before = ({ continues }: TicketWorker) => continues && byId.get(continues);
+  const threads: WorkerThread[] = [];
+  for (const latest of workers.toSorted((left, right) => right.dispatchNo - left.dispatchNo)) {
+    if (!byId.delete(latest.id)) continue;
+    const earlier: TicketWorker[] = [];
+    let oldest = latest;
+    for (let next = before(latest); next; next = before(next)) {
+      byId.delete(next.id);
+      earlier.push(next);
+      oldest = next;
+    }
+    threads.push({
+      latest,
+      earlier,
+      continues: workers.find(({ id }) => id === oldest.continues),
+    });
+  }
+  return threads;
+}
+
 export function workerDisplayName(
   worker: Pick<TicketWorker, "id" | "title"> | TicketWorkerProgress,
 ) {

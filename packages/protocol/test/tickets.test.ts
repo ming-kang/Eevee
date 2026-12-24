@@ -290,6 +290,35 @@ const emptyState: ProjectState = {
   questions: [],
 };
 
+test("a Ticket in review names the reply to read next, or the last saved report", () => {
+  const first = worker({ status: "review", replySummary: "Draft ready" });
+  const next = worker({ dispatchNo: 2, id: WorkerId.from(4), status: "reported" });
+  const saved = { ...next, title: "Check", replySummary: "Numbers verified" };
+  const replyOf = (workers: TicketWorker[], status: Ticket["status"] = "review") => {
+    const row = summarizeTicket(ticket({ workers, status }));
+    ok(TicketSummarySchema, row);
+    return row.reply;
+  };
+  assert.deepEqual(replyOf([first, saved]), {
+    workerId: first.id,
+    title: "Input",
+    text: "Draft ready",
+  });
+  assert.deepEqual(
+    replyOf([
+      { ...first, status: "failed" },
+      { ...saved, continues: first.id },
+    ]),
+    {
+      workerId: saved.id,
+      title: "Check",
+      text: "Numbers verified",
+      saved: true,
+    },
+  );
+  assert.equal(replyOf([saved], "done"), undefined);
+});
+
 test("commit patches replace authoritative summaries without interpreting timeline events", () => {
   const workers = [
     worker({ dispatchNo: 2, id: WorkerId.from(4), phase: "waiting" }),

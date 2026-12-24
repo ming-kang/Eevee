@@ -251,6 +251,13 @@ export function stuckWorkers(ticket: Ticket): TicketWorker[] {
   return currentWorkers(ticket).filter(({ status }) => status === ticket.status);
 }
 
+export function repliedWorkers(ticket: Ticket): TicketWorker[] {
+  if (ticket.status !== "review") return [];
+  return currentWorkers(ticket).filter(
+    ({ status }) => status === "review" || status === "reported",
+  );
+}
+
 const CreateTicketRequestSchema = obj({
   title: str({ minLength: 1 }),
   body: opt(str()),

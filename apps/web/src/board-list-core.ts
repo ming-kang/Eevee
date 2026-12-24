@@ -31,6 +31,7 @@ export type BoardListMessage =
       readonly progress?: string;
       readonly more: number;
     }
+  | { readonly kind: "reply"; readonly title: string; readonly text?: string }
   | { readonly kind: "stuck"; readonly failure?: RunFailureSummary; readonly text?: string }
   | { readonly kind: "preview"; readonly text?: string };
 
@@ -217,6 +218,10 @@ export function boardListContent(
       message: { kind: "stuck", ...(failure ? { failure } : { text: reason ?? title }) },
       actions,
     };
+  }
+  if (ticket.reply) {
+    const { title, text } = ticket.reply;
+    return { message: { kind: "reply", title, ...(text && { text }) }, actions };
   }
   return {
     message: { kind: "preview", text: plainText(ticket.preview ?? "") || undefined },

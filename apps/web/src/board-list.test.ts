@@ -9,7 +9,7 @@ import {
   TodoId,
   WorkerId,
 } from "@eevee/protocol";
-import { deliveryItems } from "./board.ts";
+import { deliveryItems, idlePhase, ticketStatusLabel } from "./board.ts";
 import {
   boardListContent,
   boardTicketGroups,
@@ -386,6 +386,20 @@ test("a blocked ticket shows its Worker's reason, never the requirements", () =>
     "The certificate is missing.",
   );
   assert.equal(text(worker), "Sign the build");
+});
+
+test("a ticket in review shows what came back and whether it still needs reading", () => {
+  const reply = { workerId: WorkerId.from(20), title: "Check terms", text: "Ends in March" };
+  const review = { ...ticket(3, "Terms", "review"), preview: "Original requirements.", reply };
+  assert.deepEqual(boardListContent(review, []).message, {
+    kind: "reply",
+    title: "Check terms",
+    text: "Ends in March",
+  });
+  const label = (row: TicketSummary) =>
+    ticketStatusLabel({ status: row.status, phase: idlePhase(row) });
+  assert.equal(label(review), "Router review");
+  assert.equal(label({ ...review, reply: { ...reply, saved: true } }), "Awaiting acceptance");
 });
 
 test("running work shows a Worker title, progress, other Workers, background tasks, and a safe result link", () => {

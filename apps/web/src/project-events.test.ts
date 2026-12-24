@@ -29,6 +29,7 @@ import {
   describeEvent,
   EMPTY_PROJECT_HISTORY_STATE,
   EMPTY_TIMELINE_WINDOW,
+  eventTime,
   foldProjectFrame,
   foldProjectHistoryFrame,
   loadTimelineRefresh,
@@ -600,6 +601,12 @@ test("times read as ages for a week, then as dates that name other years", () =>
   assert.equal(age(now - 26 * 3_600_000), "yesterday");
   assert.equal(age(new Date(2026, 10, 2).getTime()), "Nov 2");
   assert.equal(age(new Date(2025, 10, 2).getTime()), "Nov 2, 2025");
+});
+
+test("timeline entries show the clock, with the date once the day has passed", () => {
+  const now = new Date(2026, 11, 12, 12).getTime();
+  assert.equal(eventTime(new Date(2026, 11, 12, 9, 5).getTime(), now, "zh-CN"), "09:05");
+  assert.equal(eventTime(new Date(2026, 11, 11, 23, 5).getTime(), now, "zh-CN"), "12月11日 23:05");
 });
 
 test("worker tasks: timers, bounded tail, failed-first ordering, and refresh never un-ends", () => {

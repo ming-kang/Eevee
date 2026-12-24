@@ -83,6 +83,7 @@ function compactTicket(row: TicketSummary): TicketSummary {
     partial: true,
     title: clipText(row.title, COMPACT_TEXT_CHARS),
     todos: [],
+    ...(row.reply && { reply: row.reply }),
     ...(row.stuck
       ? { stuck: compactStuck(row.stuck) }
       : row.preview && { preview: clipText(row.preview, COMPACT_TEXT_CHARS) }),

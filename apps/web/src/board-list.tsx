@@ -73,6 +73,7 @@ function messageText(message: BoardListMessage, t: Translate): string | undefine
   if (message.kind === "stuck" && message.failure) return failureSummary(message.failure, t);
   if (message.kind === "worker")
     return [message.title, message.progress].filter(Boolean).join(": ");
+  if (message.kind === "reply") return [message.title, message.text].filter(Boolean).join(": ");
   return message.text;
 }
 
@@ -283,7 +284,7 @@ export function BoardList({
     const pinned = boardOrder.pinned.includes(ticket.id);
     const waitingForUser = message.kind === "question";
     const text = messageText(message, t);
-    const phase = message.kind === "worker" ? message.phase : undefined;
+    const phase = message.kind === "worker" ? message.phase : idlePhase(ticket);
     const statusImplied =
       waitingForUser ||
       (!phase &&

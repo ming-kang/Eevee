@@ -43,7 +43,7 @@
   .ticket-open:focus-visible { outline: none; }
   .ticket-open:focus-visible::after { outline: 2px solid var(--ev-accent); outline-offset: 2px; }
   .ticket-title { @apply line-clamp-2 text-sm leading-5 font-medium text-ink wrap-anywhere; }
-  .ticket-age { @apply col-start-3 row-start-1 flex min-h-5 items-center justify-self-end gap-1.5 text-xs leading-5 whitespace-nowrap text-subtle tabular-nums; }
+  .ticket-age { @apply col-start-3 -col-end-1 row-start-1 flex min-h-5 items-center justify-self-end gap-1.5 text-xs leading-5 whitespace-nowrap text-subtle tabular-nums transition-opacity; }
   .ticket-age > svg { @apply size-3 text-accent; }
   .ticket-summary { @apply col-start-2 -col-end-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5; }
   .ticket-preview { @apply line-clamp-2 min-w-0 grow basis-44 text-[0.8125rem] leading-5 text-muted wrap-anywhere; }
@@ -71,7 +71,11 @@
   .ticket-row:is(:hover, :focus-within) :is(.ticket-grip, .ticket-menu), .ticket-row .ticket-menu[aria-expanded="true"] {
     @apply pointer-events-auto text-ink opacity-100;
   }
+  @media (hover: hover) {
+    .ticket-row:not(.board-question-row):is(:hover, :focus-within, :has(.ticket-menu[aria-expanded="true"])) .ticket-age { @apply opacity-0; }
+  }
   .ticket-row.board-question-row { grid-template-columns: 1rem minmax(0, 1fr) auto auto; }
+  .board-question-row > .ticket-age { @apply col-end-4; }
   .board-question-action { @apply col-start-4 row-start-1 -mt-0.5 place-self-center; }
 
   .ticket-match { @apply font-medium text-ink; }
@@ -97,6 +101,7 @@
 
   @media (hover: none) {
     .ticket-row { @apply gap-x-2; grid-template-columns: 1rem minmax(0, 1fr) auto 2.5rem; }
+    .ticket-row .ticket-age { @apply col-end-4; }
     .ticket-row .ticket-grip { @apply hidden; }
     .ticket-row .ticket-menu { @apply pointer-events-auto col-start-4 -mt-2.5 -mr-1 size-10 opacity-100; }
     .board-list-action { @apply px-2.5; }

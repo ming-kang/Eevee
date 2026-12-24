@@ -5,7 +5,7 @@ import {
   type TicketWorkerProgress,
 } from "./schemas/events.ts";
 import type { ProjectChange, ProjectState } from "./schemas/project.ts";
-import { stuckWorkers, type Ticket, type TicketWorker } from "./schemas/ticket.ts";
+import { repliedWorkers, stuckWorkers, type Ticket, type TicketWorker } from "./schemas/ticket.ts";
 
 export const FAILED_TASK_STATUSES: ReadonlySet<string> = new Set([
   "failed",
@@ -51,6 +51,9 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
   const preview = ticketPreview(ticket.body);
   const workerProgress = summarizeWorkerProgress(ticket.workers);
   const stuck = stuckWorkers(ticket).at(-1);
+  const replied = repliedWorkers(ticket);
+  const pending = replied.findLast(({ status }) => status === "review");
+  const reply = pending ?? replied.at(-1);
   return {
     id: ticket.id,
     specVersion: ticket.specVersion,
@@ -69,6 +72,14 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
         ...(stuck.failure
           ? { failure: { ...stuck.failure } }
           : stuck.replySummary && { reason: stuck.replySummary }),
+      },
+    }),
+    ...(reply && {
+      reply: {
+        workerId: reply.id,
+        title: reply.title,
+        ...(reply.replySummary && { text: reply.replySummary }),
+        ...(!pending && { saved: true as const }),
       },
     }),
     activeTasks: ticket.activeTasks,

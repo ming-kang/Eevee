@@ -90,12 +90,15 @@
   .ticket-fold-body { @apply grid grid-cols-1 gap-3 pb-4; }
   .ticket-workers { @apply grid grid-cols-1 gap-2; }
   .ticket-workers > li { @apply grid min-w-0 rounded-xl border border-line bg-surface; }
-  .ticket-workers > li > button {
+  .ticket-workers button {
     @apply grid min-w-0 items-center gap-x-2 gap-y-0.5 rounded-xl px-3 py-2 text-left text-[0.8125rem] can-hover-or-open:bg-fill;
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  .ticket-workers > li > button[aria-current] { background: var(--ev-selected); }
-  .ticket-workers > li > button + button { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .ticket-workers button[aria-current] { background: var(--ev-selected); }
+  .ticket-workers .ticket-worker-step { @apply w-full; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .ticket-worker-earlier { @apply mx-3 border-t border-line py-1; }
+  .ticket-worker-earlier .ticket-worker-step { @apply -mx-3 w-[calc(100%+1.5rem)] py-1.5 text-xs; }
+  .ticket-worker-step-id { @apply min-w-9 text-subtle tabular-nums; }
   .ticket-workers svg { @apply size-3.5 text-subtle; }
   .ticket-worker-name { @apply font-medium wrap-anywhere; }
   .ticket-worker-note { @apply col-span-full leading-5 text-muted wrap-anywhere; }
@@ -131,6 +134,7 @@
   .worker-site-back { flex-shrink: 0; }
   .worker-site-meta { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; column-gap: 0.625rem; row-gap: 0.25rem; padding: 0.625rem 1rem; color: var(--ev-subtle); font-size: 0.75rem; }
   .worker-site-meta > .ticket-origin { flex: 1 1 8rem; padding-block: 0; }
+  .worker-site-next { @apply text-accent can-hover-or-open:underline; }
   .worker-site-meta > p { width: 100%; margin: 0; overflow: hidden; padding-top: 0.125rem; text-overflow: ellipsis; white-space: nowrap; }
   .worker-site .worker-execution { border-top: 0; }
   .worker-site .worker-execution .transcript-inner { width: 100%; padding-inline: 1.25rem; }

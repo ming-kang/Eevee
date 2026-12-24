@@ -27,7 +27,7 @@ export function NotificationOffer({ working }: { working: boolean }) {
   return (
     <section className="notification-offer" aria-label={t("System notifications")}>
       <Bell aria-hidden="true" />
-      <span>{t("Get notified when the Router replies or needs an answer?")}</span>
+      <span>{t("Get notified of replies and questions?")}</span>
       <button type="button" className="button" onClick={() => void accept()}>
         {t("Notify me")}
       </button>
