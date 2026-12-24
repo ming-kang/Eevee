@@ -5,7 +5,7 @@ import {
   ROOT_CONVERSATION_ID,
   type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
-import { int, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import { obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   formatEeveeRef,
@@ -50,9 +50,6 @@ const routerParameters = obj({
     description: "save or describe: one-line guide for the next Worker.",
   }),
   before,
-  expectedRevision: opt(
-    int({ minimum: 1, description: "describe: optional Ticket revision guard." }),
-  ),
 });
 
 async function executeReport(
@@ -75,8 +72,7 @@ async function executeReport(
         !args.description ||
         args.ticketId ||
         workerId ||
-        before ||
-        args.expectedRevision
+        before
       )
         return toolErrorResult("save takes only reply (e.g. w-3:42) and a one-line description.");
       const description = args.description;
@@ -90,7 +86,6 @@ async function executeReport(
         return toolResult(`Saved ${report}. Assignment ended.\n${summary}`, {
           ticketId: ticket.id,
           workerId: id,
-          revision: ticket.revision,
         });
       }, context);
     }
@@ -98,10 +93,7 @@ async function executeReport(
     if (router !== !!ticketId) return toolErrorResult("Only the Router must specify a Ticket ID.");
     if (action === "list" ? workerId !== undefined : !workerId || before !== undefined)
       return toolErrorResult("Use list with optional before, or read/describe with workerId.");
-    if (
-      action !== "describe" &&
-      ("description" in args || "expectedRevision" in args || "reply" in args)
-    )
+    if (action !== "describe" && ("description" in args || "reply" in args))
       return toolErrorResult("Read reports without editing them.");
     return await api.commit(async (tx) => {
       const { ticket, worker } = ticketId
@@ -122,18 +114,11 @@ async function executeReport(
       }
       if (!router || !("description" in args) || !args.description || args.reply)
         return toolErrorResult("describe needs ticketId, workerId and a one-line description.");
-      await describeReportInTx(tx, ticket, workerId, {
-        description: args.description,
-        expectedRevision: args.expectedRevision,
+      await describeReportInTx(tx, ticket, workerId, args.description);
+      return toolResult(`Updated report description for ${workerId} on ${ticket.id}.`, {
+        ticketId: ticket.id,
+        workerId,
       });
-      return toolResult(
-        `Updated report description for ${workerId} on ${ticket.id} (revision ${ticket.revision}).`,
-        {
-          ticketId: ticket.id,
-          workerId,
-          revision: ticket.revision,
-        },
-      );
     }, context);
   } catch (error) {
     return projectToolError(error, api, context);
@@ -149,7 +134,7 @@ export const routerReportTool = withToolPromptMeta(
     parameters: routerParameters,
     structuredOutputSchema: union([
       ...readResults,
-      obj({ ticketId: TicketId.schema, workerId: WorkerId.schema, revision: int({ minimum: 1 }) }),
+      obj({ ticketId: TicketId.schema, workerId: WorkerId.schema }),
     ]),
     execute: executeReport,
   }),

@@ -259,7 +259,6 @@ test("accepting active work is refused and explicit stops record interruptions o
   await assert.rejects(
     routerUpdateTicket(project, first.id, {
       status: "done",
-      expectedRevision: (await project.tickets.get(first.id)).revision,
       acceptance: { reportWorkers: [first.workerId] },
     }),
     {

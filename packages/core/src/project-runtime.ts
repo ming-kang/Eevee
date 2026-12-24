@@ -353,15 +353,8 @@ export class ProjectRuntime {
     this.#config().genui === false ? reply : readableMarkdown(reply);
 
   readonly work = {
-    create: (
-      input: CreateTicketRequest,
-      context: Context = BACKGROUND_CONTEXT,
-      options?: { readonly callId: string; readonly taskId: number },
-    ) =>
-      createTicket(this.#requireHarness(), input, context, {
-        launcher: this.#launcher,
-        ...options,
-      }),
+    create: (input: CreateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
+      createTicket(this.#requireHarness(), input, context),
     update: (id: TicketId, input: UpdateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
       updateTicket(this.#requireHarness(), id, input, context, {
         by: "router",

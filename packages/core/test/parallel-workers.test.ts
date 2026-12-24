@@ -261,7 +261,6 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
   await assert.rejects(
     routerUpdateTicket(project, id, {
       status: "done",
-      expectedRevision: (await tickets.get(id)).revision,
       acceptance: { reportWorkers: [a.workerId] },
     }),
     {
@@ -462,7 +461,7 @@ for (const scope of ["Ticket", "Ticket after stopping its last Worker"]) {
     assert.equal(stopped.status, "stopped");
     const attempts = preparations;
     await assert.rejects(start("While closed."), { code: "ticket_busy" });
-    await routerUpdateTicket(project, id, { status: "draft", expectedRevision: stopped.revision });
+    await routerUpdateTicket(project, id, { status: "draft" });
     const next = await start("Fresh.");
     ready.resolve();
     await assert.rejects(pending, { code: "ticket_busy" });

@@ -1,22 +1,34 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
-import { type Harness, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import {
+  type ConversationHandle,
+  configure,
+  type Harness,
+  LiveDoc,
+  ROOT_CONVERSATION_ID,
+  type Tx,
+} from "@earendil-works/pi-durable";
 
 import {
   clipText,
   isClosedTicket,
   type SendTicketResponse,
   STEER_PREVIEW_CHARS,
+  specChangedNote,
   type TicketId,
   validateWithSchema,
+  WorkerId,
   type WorkerTarget,
   WorkerTargetSchema,
 } from "@eevee/protocol";
 import {
+  ProjectIndexDoc,
   RouterDispatchEntry,
+  type StoredTicket,
   type StoredWorker,
   type TicketReceipt,
   TicketSubmissionsDoc,
+  WorkerBindingDoc,
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -29,29 +41,35 @@ import {
   readStoredTicket,
   recordTicketRevision,
   requireTicketInTx,
+  setTicketStatus,
   type TicketRevisionEvent,
 } from "./ticket-store.ts";
 import {
   awaitingFeedback,
+  latestDispatch,
   requireWorker,
   syncTicketActivity,
   workerConversationId,
 } from "./ticket-workers.ts";
 import { toTicket } from "./views.ts";
-import type { WorkerLauncher } from "./worker-launcher.ts";
-import { deliverWorkerInput, normalizeStartTarget, startWorker } from "./worker-start.ts";
+import { workerInput } from "./worker-input.ts";
+import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
 type TicketSendOptions = { readonly callId: string; readonly taskId: number };
 
+type NewWorkerTarget = Extract<WorkerTarget, { kind: "start" }>;
+
 function parseTarget(target: WorkerTarget): WorkerTarget {
-  if (target?.kind === "start" && typeof target.title === "string")
-    return normalizeStartTarget(target);
-  if (!validateWithSchema(WorkerTargetSchema, target).ok)
+  const normalized =
+    target?.kind === "start" && typeof target.title === "string"
+      ? { ...target, title: target.title.trim(), history: target.history ?? "ticket" }
+      : target;
+  if (!validateWithSchema(WorkerTargetSchema, normalized).ok)
     throw new ProjectError(
       "invalid_request",
       "Start a Worker with a one-line title and optional profile and history, or send to a workerId.",
     );
-  return target;
+  return normalized;
 }
 
 function dispatchRequest(target: WorkerTarget, content: string, taskId: number): SubmissionRequest {
@@ -75,6 +93,74 @@ function replayDispatch(receipts: readonly TicketReceipt[], request: SubmissionR
     dispatchNo: receipt.dispatchNo,
     ...(receipt.reported === true && { reported: true as const }),
   };
+}
+
+async function startWorker(
+  tx: Tx,
+  ticket: StoredTicket,
+  target: NewWorkerTarget,
+  plan: WorkerLaunchPlan,
+  now: number,
+): Promise<StoredWorker> {
+  const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+  await configure(tx, conversation.id, plan.agent);
+  const worker: StoredWorker = {
+    id: WorkerId.from(conversation.id),
+    dispatchNo: (latestDispatch(ticket)?.dispatchNo ?? 0) + 1,
+    status: "running",
+    phase: "queued",
+    title: target.title,
+    history: target.history ?? "ticket",
+    cwd: plan.cwd,
+    activeTasks: 0,
+    profile: plan.profileId,
+    model: plan.model,
+    startedAt: now,
+    updatedAt: now,
+  };
+  ticket.workers.push(worker);
+  (await tx.doc(WorkerBindingDoc, worker.id, null)).ticketId = ticket.id;
+  await setTicketStatus(tx, ticket, "running");
+  return worker;
+}
+
+async function deliver(
+  tx: Tx,
+  worker: StoredWorker,
+  handle: ConversationHandle | undefined,
+  specVersion: number,
+  input: string,
+) {
+  const conversationId = workerConversationId(worker.id);
+  const state = await tx.doc(WorkerRunDoc, conversationId);
+  let inputs = [input];
+  if (handle) {
+    const live = await tx.doc(LiveDoc, conversationId);
+    if (live.runFailure && !live.run)
+      throw new ProjectError("ticket_busy", "This Worker has failed. Start a new Worker instead.");
+    delete state.outcome;
+    delete state.pendingSpecChange;
+    if (state.execution.kind === "waiting") {
+      state.resumeTaskId = state.execution.taskId;
+    }
+    if (live.run) {
+      const note =
+        state.specVersionRead === specVersion
+          ? undefined
+          : specChangedNote(state.specVersionRead, specVersion);
+      await handle.admit(tx, workerInput(input, note));
+      if (state.execution.kind !== "waiting") return;
+      inputs = [];
+    }
+  }
+  if (state.execution.kind === "queued") {
+    state.execution.inputs.push(input);
+  } else {
+    const index = await tx.doc(ProjectIndexDoc);
+    index.nextTicketQueueSeq = (index.nextTicketQueueSeq ?? 0) + 1;
+    worker.phase = "queued";
+    state.execution = { kind: "queued", seq: index.nextTicketQueueSeq, inputs };
+  }
 }
 
 export async function sendTicket(
@@ -175,7 +261,7 @@ export async function sendTicket(
         data: { preview: clipText(content.trim(), STEER_PREVIEW_CHARS), by: "router" },
       };
     }
-    await deliverWorkerInput(tx, worker, handle, ticket.specVersion, content);
+    await deliver(tx, worker, handle, ticket.specVersion, content);
     const binding = remember(worker);
     await recordTicketRevision(
       tx,

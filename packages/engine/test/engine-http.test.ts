@@ -765,14 +765,10 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, tick
         (
           await work.update(ticket.id, {
             body: "details",
-            expectedRevision: 1,
           })
         ).revision,
         2,
       );
-      await assert.rejects(work.update(ticket.id, { body: "stale", expectedRevision: 1 }), {
-        code: "revision_conflict",
-      });
       const ticketGet = await fetch(
         `${url}${API_PREFIX}/projects/${projectId}/tickets/${ticket.id}`,
       );

@@ -41,11 +41,9 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
           return tool("end_turn");
         }
         if (last.toolName === "report") {
-          const expectedRevision = Number(/revision (\d+)/.exec(text)?.[1]);
           return tool("ticket", {
             action: "accept",
             ticketId,
-            expectedRevision,
             reportWorkers: [workerId],
           });
         }

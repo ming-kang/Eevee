@@ -205,7 +205,6 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
         const completed = await work.update(ticketId, {
           status: "done",
-          expectedRevision: (await ticket()).revision,
           acceptance: { reportWorkers: [b, next.workerId] },
         });
         return {

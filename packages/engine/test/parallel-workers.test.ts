@@ -163,7 +163,6 @@ test("HTTP stops only the targeted concurrent Worker; live events attribute both
   const accept = async () =>
     p.update({
       status: "done",
-      expectedRevision: (await p.ticket()).revision,
       acceptance: { reportWorkers: [b.workerId] },
     });
   await assert.rejects(accept(), { code: "ticket_busy" });
@@ -217,7 +216,10 @@ test("the SDK merges concurrent to-do checks, and live events keep Worker progre
   });
   const [a, b] = await Promise.all([p.dispatch("A"), p.dispatch("B")]);
   await waitFor(() => p.entered.size === 2, "both reviewing the brief");
-  await Promise.all([p.update({ check: [TodoId.from(1)] }), p.update({ check: [TodoId.from(2)] })]);
+  await Promise.all([
+    p.update({ todos: [{ id: TodoId.from(1), done: true }] }),
+    p.update({ todos: [{ id: TodoId.from(2), done: true }] }),
+  ]);
   const checked = await p.ticket();
   assert.equal(checked.specVersion, brief.specVersion);
   assert.deepEqual(
@@ -236,11 +238,7 @@ test("the SDK merges concurrent to-do checks, and live events keep Worker progre
     checked.todos.map((todo) => todo.done),
     [true, true],
   );
-  await assert.rejects(p.update({ todos: brief.todos, expectedRevision: brief.revision }), {
-    code: "revision_conflict",
-  });
-  await assert.rejects(p.update({ todos: brief.todos }), { code: "invalid_request" });
-  const correction = await p.update({ uncheck: [TodoId.from(1)] });
+  const correction = await p.update({ todos: [{ id: TodoId.from(1), done: false }] });
   assert.deepEqual(
     correction.todos.map((todo) => todo.done),
     [false, true],
@@ -289,7 +287,6 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   await assert.rejects(
     p.update({
       status: "done",
-      expectedRevision: (await p.ticket()).revision,
       acceptance: { reportWorkers: [a.workerId], conclusion: "pass" },
     }),
     { code: "ticket_busy" },
@@ -367,25 +364,13 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   const a = await p.dispatch("A");
   const b = await p.dispatch("B");
   await waitFor(() => p.entered.size === 2, "both Workers active");
-  const active = await p.ticket();
   const chosen = { reportWorkers: [a.workerId], conclusion: "pass" };
-  await assert.rejects(
-    p.update({ status: "done", expectedRevision: active.revision - 1, acceptance: chosen }),
-    { code: "revision_conflict" },
-  );
-  await assert.rejects(
-    p.update({ status: "done", expectedRevision: active.revision, acceptance: chosen }),
-    { code: "ticket_busy" },
-  );
+  await assert.rejects(p.update({ status: "done", acceptance: chosen }), { code: "ticket_busy" });
   assert.equal((await p.ticket()).acceptance, undefined);
   p.release("A");
   p.release("B");
   await waitFor(async () => (await p.ticket()).status === "review", "both reports");
-  const ready = await p.ticket();
-  await assert.rejects(
-    p.update({ status: "done", expectedRevision: ready.revision, acceptance: chosen }),
-    { code: "ticket_busy" },
-  );
+  await assert.rejects(p.update({ status: "done", acceptance: chosen }), { code: "ticket_busy" });
   assert.equal(isReport(await p.result(a.workerId)), false);
   await p.client.sendRouterMessage(p.projectId, { text: `Review ${a.workerId}` });
   await waitFor(
@@ -403,7 +388,6 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   await assert.rejects(
     p.update({
       status: "done",
-      expectedRevision: (await p.ticket()).revision,
       acceptance: { reportWorkers: [b.workerId] },
     }),
     { code: "invalid_request" },
@@ -411,14 +395,12 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   await assert.rejects(
     p.update({
       status: "done",
-      expectedRevision: (await p.ticket()).revision,
       acceptance: { reportWorkers: [] },
     }),
     { code: "invalid_request" },
   );
   const first = await p.update({
     status: "done",
-    expectedRevision: (await p.ticket()).revision,
     acceptance: chosen,
   });
   const firstAcceptance = first.acceptance;
@@ -430,7 +412,7 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   const summary = async () => (await p.client.getProjectState(p.projectId)).tickets[0];
   assert.deepEqual((await summary())?.acceptance, firstAcceptance);
   await p.checkProjection();
-  const draft = await p.update({ status: "draft", expectedRevision: first.revision });
+  const draft = await p.update({ status: "draft" });
   assert.equal(draft.workers.length, 2);
   assert.equal((await summary())?.acceptance, undefined);
   await p.checkProjection();
@@ -446,15 +428,8 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
     "Router saved C's report",
   );
   assert.equal(isReport(await p.result(c.workerId)), true);
-  const reopened = await p.ticket();
-  await assert.rejects(
-    p.update({ status: "done", expectedRevision: first.revision, acceptance: secondChoice }),
-    { code: "revision_conflict" },
-  );
-  assert.deepEqual(await p.ticket(), reopened);
   const second = await p.update({
     status: "done",
-    expectedRevision: (await p.ticket()).revision,
     acceptance: secondChoice,
   });
   const secondAcceptance = second.acceptance;

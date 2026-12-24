@@ -90,8 +90,7 @@ test("closing, reopening and deleting Tickets keeps the view and its pages compl
   const closed = await closeMany(p, 40);
   assert.ok(!ids(await p.snapshot()).has(reopened));
 
-  const { revision } = await p.tickets.get(reopened);
-  await routerUpdateTicket(p, reopened, { status: "draft", expectedRevision: revision });
+  await routerUpdateTicket(p, reopened, { status: "draft" });
   await routerUpdateTicket(p, old.id, { status: "stopped", allWorkers: true });
   const state = await p.snapshot();
   assert.ok(ids(state).has(reopened), "a reopened Ticket returns");

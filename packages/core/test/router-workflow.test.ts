@@ -57,11 +57,9 @@ test("a user can correct an ongoing check and resume it after restart through th
           return reply("Figure 6 differs from v3. No data changed.");
         }
         if (last.toolName === "report") {
-          const expectedRevision = Number(/revision (\d+)/.exec(text)?.[1]);
           return tool("ticket", {
             action: "accept",
             ticketId,
-            expectedRevision,
             reportWorkers: [workerId],
             artifacts: [{ title: "Figure 6", workerId, path: "paper.md", line: 3 }],
           });
@@ -74,7 +72,6 @@ test("a user can correct an ongoing check and resume it after restart through th
           return tool("ticket", {
             action: "reopen",
             ticketId,
-            expectedRevision: Number(/revision (\d+)/.exec(text)?.[1]),
           });
         if (text.startsWith("Updated t-") && text.includes("[draft]"))
           return tool("worker", {

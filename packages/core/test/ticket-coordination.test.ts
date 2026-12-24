@@ -34,7 +34,10 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
             call("ticket", {
               action: "edit",
               ticketId,
-              check: [TodoId.from(1), TodoId.from(2)],
+              todos: [
+                { id: TodoId.from(1), done: true },
+                { id: TodoId.from(2), done: true },
+              ],
             }),
           ],
           { stopReason: "toolUse" },
@@ -50,9 +53,12 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
       ) {
         if (!workerCheckedAttempt) {
           workerCheckedAttempt = true;
-          return reply([call("ticket", { action: "edit", check: [TodoId.from(1)] })], {
-            stopReason: "toolUse",
-          });
+          return reply(
+            [call("ticket", { action: "edit", todos: [{ id: TodoId.from(1), done: true }] })],
+            {
+              stopReason: "toolUse",
+            },
+          );
         }
         workerCheck = { text, error: last.isError === true };
         await gate.promise;
@@ -90,32 +96,15 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
     [true, true],
   );
   assert.equal(updated.workers[0]?.progress, "Checked files.");
-  await assert.rejects(
-    routerUpdateTicket(p, ticketId, { todos: partial.todos, expectedRevision: partial.revision }),
-    { code: "revision_conflict" },
-  );
-  await assert.rejects(routerUpdateTicket(p, ticketId, { todos: partial.todos }), {
-    code: "invalid_request",
+  const unticked = await routerUpdateTicket(p, ticketId, {
+    todos: [{ id: TodoId.from(2), done: false }],
   });
-  await assert.rejects(
-    routerUpdateTicket(p, ticketId, {
-      check: [TodoId.from(2)],
-      uncheck: [TodoId.from(2)],
-    }),
-    { code: "invalid_request" },
-  );
-  await assert.rejects(
-    routerUpdateTicket(p, ticketId, { uncheck: [TodoId.from(1), TodoId.from(9)] }),
-    { code: "invalid_request" },
-  );
-  const unticked = await routerUpdateTicket(p, ticketId, { uncheck: [TodoId.from(2)] });
   assert.deepEqual(
     unticked.todos.map((todo) => todo.done),
     [true, false],
   );
   const checked = await routerUpdateTicket(p, ticketId, {
     todos: updated.todos,
-    expectedRevision: unticked.revision,
   });
   assert.equal(checked.specVersion, 1);
   const second = await routerSendTicket(
@@ -132,6 +121,43 @@ test("Worker progress and Router to-do checks never impersonate a change of requ
   const changed = await routerUpdateTicket(p, ticketId, { body: "Include secondary sources." });
   assert.equal(changed.specVersion, 2);
   assert.equal(changed.workers[0]?.progress, "Checked files.");
+});
+
+test("one edit adds, rewords, checks and removes to-dos, or changes nothing at all", async (t) => {
+  const f = await openTestProject();
+  t.after(() => f.close());
+  const p = f.project;
+  const [one, two, three, four] = [1, 2, 3, 4].map((n) => TodoId.from(n));
+  const { id, specVersion } = await routerCreateTicket(p, {
+    title: "Checklist",
+    todos: [{ text: "Read" }, { text: "Compare" }, { text: "Publish", done: true }],
+  });
+  const edited = await routerUpdateTicket(p, id, {
+    todos: [
+      { id: one, done: true },
+      { id: two, remove: true },
+      { id: three, text: "Publish the draft" },
+      { text: "Verify" },
+    ],
+  });
+  assert.deepEqual(edited.todos, [
+    { id: one, text: "Read", done: true },
+    { id: three, text: "Publish the draft", done: true },
+    { id: four, text: "Verify", done: false },
+  ]);
+  assert.equal(edited.specVersion, specVersion + 1);
+
+  for (const [bad, message] of [
+    [{ id: two, done: true }, /Unknown to-do todo-2\. Known to-dos: todo-1, todo-3, todo-4\./],
+    [{ id: three, done: true }, /todo-3 is listed twice/],
+    [{ id: one }, /Give todo-1 done, text or remove/],
+    [{ done: true }, /Add a to-do with text, or give its id/],
+  ] as const)
+    await assert.rejects(
+      routerUpdateTicket(p, id, { todos: [{ id: three, text: "Lost" }, bad] }),
+      message,
+    );
+  assert.deepEqual(await p.tickets.get(id), edited);
 });
 
 test("a Worker that did not re-read the changed brief reports against its old spec, alongside a verified peer", async (t) => {

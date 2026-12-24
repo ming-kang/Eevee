@@ -188,7 +188,7 @@ export function toolSummary(step: ToolStep): string {
         : undefined;
       return join(
         actionOperand("ticket"),
-        text("ticketId"),
+        text("delivery")?.replace(/^eevee:/, "") ?? text("ticketId"),
         text("title") ?? text("text") ?? text("value") ?? text("section"),
         workers || text("conclusion"),
       );

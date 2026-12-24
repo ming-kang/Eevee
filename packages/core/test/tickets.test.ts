@@ -404,14 +404,12 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
       "first Ticket report",
     );
     await saveReport(project, outline.id, sent.workerId);
-    const reviewed = await project.tickets.get(outline.id);
     assert.equal(
       (await project.tickets.result(outline.id, sent.workerId)).text,
       "Follow-up check complete.",
     );
     const updated = await routerUpdateTicket(project, outline.id, {
       status: "done",
-      expectedRevision: reviewed.revision,
       acceptance: { reportWorkers: [sent.workerId] },
     });
     assert.equal(updated.status, "done");
@@ -440,7 +438,9 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
     );
     assert.ok(finished.workers[0]);
     assert.equal(ticketToolResults.length, 2);
-    const checked = await routerUpdateTicket(project, verify.id, { check: [TodoId.from(1)] });
+    const checked = await routerUpdateTicket(project, verify.id, {
+      todos: [{ id: TodoId.from(1), done: true }],
+    });
     assert.equal(checked.specVersion, 1);
     assert.equal(checked.todos[0]?.done, true);
 
@@ -459,10 +459,6 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
     assert.equal(
       (await project.tickets.result(verify.id, followUpWorkerId)).text,
       "Follow-up check complete.",
-    );
-
-    await assert.rejects(
-      routerUpdateTicket(project, verify.id, { expectedRevision: 1, title: "Stale" }),
     );
 
     const deletedId = await project.tickets.delete(outline.id);

@@ -37,7 +37,6 @@ export function ticketLabel(ticket: Ticket): string {
     ticket.activeTasks && `${ticket.activeTasks} background tasks`,
     ticket.acceptance?.reportWorkers.length &&
       `accepted reports ${ticket.acceptance.reportWorkers.join(", ")}`,
-    `revision ${ticket.revision}`,
   ]
     .filter(Boolean)
     .join(" | ");
@@ -102,7 +101,7 @@ export async function routerDeliveryViewInTx(
   if (!record)
     throw new ProjectError(
       "invalid_request",
-      `${ticket.id} has no acceptance at revision ${revision}. Use the revision from an eevee:${ticket.id}/delivery/<revision> link.`,
+      `${ticket.id} has no delivery ${revision}. Use a delivery link from ticket read.`,
     );
   const artifacts = record.artifacts ?? [];
   if (item !== undefined && (!Number.isInteger(item) || item < 1 || item > artifacts.length))
@@ -177,7 +176,7 @@ export async function workerTextInTx(
 }
 
 function ticketHeadline(ticket: StoredTicket): string {
-  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision}`;
+  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion}`;
 }
 
 function activityLine(ticket: StoredTicket, activeWorkers: number): string {
@@ -236,7 +235,7 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
   const earlier = acceptances.slice(0, ticket.acceptance ? -2 : -1);
   if (earlier.length)
     lines.push(
-      `Earlier acceptances: ${earlier.map((record) => deliveryLink(ticket.id, record)).join(", ")} · read one with ticket read revision.`,
+      `Earlier acceptances: ${earlier.map((record) => deliveryLink(ticket.id, record)).join(", ")} · read one with ticket read delivery.`,
     );
   if (ticket.closedThrough && !isClosedTicket(ticket))
     lines.push("After reopening, verify the new delivery against the current requirements.");

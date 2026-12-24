@@ -34,7 +34,6 @@ test("delivered files are pinned to the workspace that holds them", async (t) =>
   const accept = async (artifacts: { title: string; path: string }[]) =>
     routerUpdateTicket(p, id, {
       status: "done",
-      expectedRevision: (await p.tickets.get(id)).revision,
       acceptance: { reportWorkers: [workerId], artifacts },
     });
 

@@ -137,7 +137,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
     reportIndex: { results: [{ ...content.reportIndex.results[0], dispatchNo: 0 }], more: false },
   });
 
-  ok(UpdateTicketRequestSchema, { body: "New body", expectedRevision: 1 });
+  ok(UpdateTicketRequestSchema, { body: "New body" });
   bad(UpdateTicketRequestSchema, {
     status: "stopped",
     workerId: "w-12",
@@ -147,19 +147,16 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
   ok(UpdateTicketRequestSchema, {
     status: "done",
     acceptance: { reportWorkers: ["w-3"] },
-    expectedRevision: 5,
   });
-  ok(UpdateTicketRequestSchema, { status: "draft", expectedRevision: 2 });
-  bad(UpdateTicketRequestSchema, { status: "draft" });
-  bad(UpdateTicketRequestSchema, { status: "draft", expectedRevision: 2, body: "Mixed" });
+  ok(UpdateTicketRequestSchema, { status: "draft" });
+  bad(UpdateTicketRequestSchema, { status: "draft", body: "Mixed" });
   bad(UpdateTicketRequestSchema, { status: "stopped" });
   bad(UpdateTicketRequestSchema, {
     status: "stopped",
     allWorkers: true,
     workerId: "w-12",
   });
-  bad(UpdateTicketRequestSchema, { status: "done", expectedRevision: 2 });
-  bad(UpdateTicketRequestSchema, { status: "done", acceptance: { reportWorkers: ["w-1"] } });
+  bad(UpdateTicketRequestSchema, { status: "done" });
   bad(UpdateTicketRequestSchema, { status: "done", title: "Cannot change at acceptance" });
   bad(UpdateTicketRequestSchema, { acceptance: { reportWorkers: ["w-1"] } });
   bad(UpdateTicketRequestSchema, { body: "Edit", extra: true });

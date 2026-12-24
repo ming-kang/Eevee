@@ -112,8 +112,7 @@ test("reopening a Ticket and replacing or clearing to-dos keeps lastTodo monoton
     todos: [{ text: "One" }, { text: "Two" }],
   });
   const replaced = await routerUpdateTicket(project, ticket.id, {
-    todos: [{ id: TodoId.from(1), text: "One" }, { text: "Three" }],
-    expectedRevision: ticket.revision,
+    todos: [{ id: TodoId.from(2), remove: true }, { text: "Three" }],
   });
   assert.deepEqual(
     replaced.todos.map((todo) => todo.id),
@@ -121,20 +120,20 @@ test("reopening a Ticket and replacing or clearing to-dos keeps lastTodo monoton
   );
 
   const cleared = await routerUpdateTicket(project, ticket.id, {
-    todos: [],
-    expectedRevision: replaced.revision,
+    todos: [
+      { id: TodoId.from(1), remove: true },
+      { id: TodoId.from(3), remove: true },
+    ],
   });
   assert.deepEqual(cleared.todos, []);
 
-  const stopped = await project.tickets.stop(ticket.id, { status: "stopped", allWorkers: true });
+  await project.tickets.stop(ticket.id, { status: "stopped", allWorkers: true });
   const reopened = await routerUpdateTicket(project, ticket.id, {
     status: "draft",
-    expectedRevision: stopped.revision,
   });
   assert.equal(reopened.id, ticket.id);
   const added = await routerUpdateTicket(project, ticket.id, {
     todos: [{ text: "Four" }],
-    expectedRevision: reopened.revision,
   });
   assert.deepEqual(
     added.todos.map((todo) => todo.id),
@@ -224,13 +223,10 @@ test("missing, corrupted, exhausted and colliding counters reject writes without
   await expectRejectedCounters(
     [...badJsonValues, 0],
     setLastTodo,
-    async () => {
-      const current = await project.tickets.get(existingTicket.id);
-      return routerUpdateTicket(project, existingTicket.id, {
+    async () =>
+      routerUpdateTicket(project, existingTicket.id, {
         todos: [{ text: "Rejected todo" }],
-        expectedRevision: current.revision,
-      });
-    },
+      }),
     async () =>
       (await harness.snapshot(TicketDoc, existingTicket.id, BACKGROUND_CONTEXT))?.ticket?.lastTodo,
   );
@@ -268,13 +264,11 @@ test("rolled-back transactions do not burn candidate serials", async (t) => {
   await assert.rejects(
     routerUpdateTicket(project, ticket.id, {
       todos: [{ text: "Would be todo-2" }, { text: " " }],
-      expectedRevision: ticket.revision,
     }),
     { code: "invalid_request" },
   );
   const valid = await routerUpdateTicket(project, ticket.id, {
     todos: [{ id: TodoId.from(1), text: "First" }, { text: "Actually todo-2" }],
-    expectedRevision: ticket.revision,
   });
   assert.deepEqual(
     valid.todos.map((todo) => todo.id),
@@ -357,10 +351,8 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
   assert.deepEqual(await resolvedOn(`ticket:${started.id}`), [[question.id, "answered"]]);
   assert.deepEqual(await resolvedOn("project"), [[withdrawn.id, "withdrawn"]]);
 
-  const current = await project.tickets.get(started.id);
   const completion = {
     status: "done" as const,
-    expectedRevision: current.revision,
     acceptance: { reportWorkers: [sent.workerId] },
   };
   const [done, doneReplay] = await Promise.all([

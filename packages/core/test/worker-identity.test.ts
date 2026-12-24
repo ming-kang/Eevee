@@ -89,7 +89,6 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
   await assert.rejects(
     routerUpdateTicket(project, b.id, {
       status: "done",
-      expectedRevision: (await project.tickets.get(b.id)).revision,
       acceptance: { reportWorkers: [a.workerId] },
     }),
     /not a Worker on/,
@@ -97,7 +96,6 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
   await assert.rejects(
     routerUpdateTicket(project, b.id, {
       status: "done",
-      expectedRevision: (await project.tickets.get(b.id)).revision,
       acceptance: {
         reportWorkers: [b.workerId],
         artifacts: [{ title: "Cross", workerId: a.workerId }],
@@ -204,7 +202,6 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
   await saveReport(project, id, first.workerId, "First evidence.");
   await saveReport(project, id, second.workerId, "Second evidence.");
 
-  const current = await project.tickets.get(id);
   const acceptance = {
     reportWorkers: [first.workerId, second.workerId],
     conclusion: "Both verified.",
@@ -220,7 +217,6 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
   };
   const done = await routerUpdateTicket(project, id, {
     status: "done",
-    expectedRevision: current.revision,
     acceptance,
   });
   assert.equal(done.status, "done");
@@ -235,7 +231,6 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
 
   const replay = await routerUpdateTicket(project, id, {
     status: "done",
-    expectedRevision: current.revision,
     acceptance: {
       conclusion: "Both verified.",
       reportWorkers: [first.workerId, second.workerId],
@@ -257,17 +252,14 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
   const conflicting: UpdateTicketRequest[] = [
     {
       status: "done",
-      expectedRevision: current.revision,
       acceptance: { ...acceptance, conclusion: "Different conclusion." },
     },
     {
       status: "done",
-      expectedRevision: current.revision,
       acceptance: { ...acceptance, reportWorkers: [second.workerId, first.workerId] },
     },
     {
       status: "done",
-      expectedRevision: current.revision,
       acceptance: {
         ...acceptance,
         artifacts: [{ ...oneItem, line: 2 }, twoItem],
@@ -275,7 +267,6 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
     },
     {
       status: "done",
-      expectedRevision: current.revision,
       acceptance: {
         ...acceptance,
         artifacts: [{ ...oneItem, detail: "Changed" }, twoItem],
@@ -283,7 +274,6 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
     },
     {
       status: "done",
-      expectedRevision: current.revision,
       acceptance: {
         ...acceptance,
         artifacts: [{ ...oneItem, workerId: second.workerId }, twoItem],
@@ -291,7 +281,6 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
     },
     {
       status: "done",
-      expectedRevision: current.revision,
       acceptance: {
         ...acceptance,
         artifacts: [{ ...oneItem, path: join(f.dir, "two", "report.md") }, twoItem],
@@ -300,22 +289,19 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
   ];
   for (const request of conflicting) {
     await assert.rejects(routerUpdateTicket(project, id, request), {
-      code: "revision_conflict",
+      code: "invalid_request",
     });
   }
   await routerUpdateTicket(project, id, {
     status: "draft",
-    expectedRevision: done.revision,
   });
   await routerUpdateTicket(project, id, { body: "Re-audit with new spec." });
   const third = await routerSendTicket(project, id, { kind: "start", title: "Third" }, "Noted.");
   await waitFor(() => isProjectQuiet(project), "third report");
   await saveReport(project, id, third.workerId);
-  const reopened = await project.tickets.get(id);
   await assert.rejects(
     routerUpdateTicket(project, id, {
       status: "done",
-      expectedRevision: reopened.revision,
       acceptance: {
         reportWorkers: [third.workerId],
         artifacts: [
@@ -330,18 +316,9 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
     }),
     /Duplicate delivery item/,
   );
-  await assert.rejects(
-    routerUpdateTicket(project, id, {
-      status: "done",
-      expectedRevision: reopened.revision,
-      acceptance: { reportWorkers: [third.workerId, first.workerId] },
-    }),
-    /recheck/i,
-  );
   const secondAcceptance = await routerUpdateTicket(project, id, {
     status: "done",
-    expectedRevision: reopened.revision,
-    acceptance: { reportWorkers: [third.workerId, first.workerId], rechecked: true },
+    acceptance: { reportWorkers: [third.workerId, first.workerId] },
   });
   assert.notEqual(secondAcceptance.revision, done.revision);
   assert.deepEqual(secondAcceptance.acceptance?.reportWorkers, [third.workerId, first.workerId]);

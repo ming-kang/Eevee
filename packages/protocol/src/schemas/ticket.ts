@@ -46,8 +46,9 @@ export type TicketTodo = Static<typeof TicketTodoSchema>;
 
 export const TicketTodoInputSchema = obj({
   id: opt(TodoId.schema),
-  text: str({ minLength: 1 }),
+  text: opt(str({ minLength: 1 })),
   done: opt(bool()),
+  remove: opt(bool()),
 });
 export type TicketTodoInput = Static<typeof TicketTodoInputSchema>;
 
@@ -92,12 +93,6 @@ const TicketAcceptanceInputSchema = obj(
   {
     ...evidence,
     artifacts: opt(ArtifactInputsSchema),
-    rechecked: opt(
-      bool({
-        description:
-          "Set true only after verifying older reports against the current requirements.",
-      }),
-    ),
   },
   {
     description: "With status=done: provide a conclusion or cite the reports you verified.",
@@ -248,49 +243,29 @@ export function stuckWorkers(ticket: Ticket): TicketWorker[] {
   );
 }
 
-export const TicketAssignmentSchema = obj({
-  title: WorkerTitleSchema,
-  prompt: str({
-    minLength: 1,
-    description:
-      "This Worker's assignment: scope, context, and what a useful reply looks like. Do not repeat the Ticket body.",
-  }),
-  profile: opt(
-    str({ minLength: 1, description: "Model profile ID. Defaults to the Ticket's profile." }),
-  ),
-  history: opt({ ...WorkerHistorySchema, type: "string" as const }),
-});
-export type TicketAssignment = Static<typeof TicketAssignmentSchema>;
-
-export const CreateTicketRequestSchema = obj({
+const CreateTicketRequestSchema = obj({
   title: str({ minLength: 1 }),
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),
   profile: opt(str({ minLength: 1 })),
-  assignments: opt(arr(TicketAssignmentSchema, { minItems: 1 })),
 });
 export type CreateTicketRequest = Static<typeof CreateTicketRequestSchema>;
 
-const ticketEdits = {
+const TicketEditSchema = obj({
   title: opt(str({ minLength: 1 })),
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),
-  check: opt(arr(TodoId.schema)),
-  uncheck: opt(arr(TodoId.schema)),
   profile: opt(nullable(str())),
-  expectedRevision: opt(int({ minimum: 1 })),
-};
-const TicketEditSchema = obj(ticketEdits);
+});
 export type TicketEdit = Static<typeof TicketEditSchema>;
 
 const CompleteTicketRequestSchema = obj({
   status: lit("done"),
   acceptance: TicketAcceptanceInputSchema,
-  expectedRevision: int({ minimum: 1 }),
 });
 export type CompleteTicketRequest = Static<typeof CompleteTicketRequestSchema>;
 
-const stopFields = { status: lit("stopped"), expectedRevision: ticketEdits.expectedRevision };
+const stopFields = { status: lit("stopped"), expectedRevision: opt(int({ minimum: 1 })) };
 export const StopTicketRequestSchema = union([
   obj({ ...stopFields, allWorkers: lit(true) }),
   obj({ ...stopFields, workerId: WorkerId.schema }),
@@ -303,7 +278,7 @@ export type SetTicketAsideRequest = Static<typeof SetTicketAsideRequestSchema>;
 export const UpdateTicketRequestSchema = union([
   TicketEditSchema,
   CompleteTicketRequestSchema,
-  obj({ status: lit("draft"), expectedRevision: int({ minimum: 1 }) }),
+  obj({ status: lit("draft") }),
   StopTicketRequestSchema,
 ]);
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;

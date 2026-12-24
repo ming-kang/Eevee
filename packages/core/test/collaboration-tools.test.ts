@@ -21,7 +21,6 @@ test("a Router creates, delegates, saves and accepts without rereading, then rev
   const actions: string[] = [];
   let ticketId = TicketId.from(1);
   let workerId = WorkerId.from(1);
-  let revision = 0;
   let answer = "";
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
@@ -61,17 +60,14 @@ test("a Router creates, delegates, saves and accepts without rereading, then rev
       }
       if (last?.role === "toolResult" && last.toolName === "report") {
         answer = text;
-        const expectedRevision = Number(text.match(/revision (\d+)/)?.[1]);
         return use("ticket", {
           action: "accept",
           ticketId,
           reportWorkers: [workerId],
-          expectedRevision,
           conclusion: "Edge verified.",
         });
       }
-      if (text === "Reopen.")
-        return use("ticket", { action: "reopen", ticketId, expectedRevision: revision });
+      if (text === "Reopen.") return use("ticket", { action: "reopen", ticketId });
       if (text === "Revise.")
         return use("ticket", { action: "edit", ticketId, body: "Also verify Safari." });
       return reply("Noted.");
@@ -99,15 +95,13 @@ test("a Router creates, delegates, saves and accepts without rereading, then rev
   assert.equal(saved.text, "Edge passed.");
   assert.equal(saved.description, "Edge passed.");
   assert.ok(!("accepted" in saved));
-  revision = done.revision;
   await ask("Reopen.");
   await ask("Revise.");
   const revised = await p.tickets.get(ticketId);
   assert.equal(revised.status, "draft");
   assert.equal(revised.body, "Also verify Safari.");
   assert.equal(revised.workers.length, 1);
-  const stopped = await p.tickets.stop(ticketId, { status: "stopped", allWorkers: true });
-  revision = stopped.revision;
+  await p.tickets.stop(ticketId, { status: "stopped", allWorkers: true });
   await ask("Reopen.");
   assert.equal((await p.tickets.get(ticketId)).status, "draft");
   assert.deepEqual((await p.tickets.acceptances(ticketId)).acceptances, [done.acceptance]);

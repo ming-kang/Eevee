@@ -211,7 +211,6 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
     await assert.rejects(
       routerUpdateTicket(p, a.id, {
         status: "done",
-        expectedRevision: (await p.tickets.get(a.id)).revision,
         acceptance: { reportWorkers: [a.workerId] },
       }),
       { code: "ticket_busy" },

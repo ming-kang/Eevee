@@ -86,7 +86,6 @@ test("the Router saves replies verbatim and edits a saved report's description, 
     { action: "save", reply: focusReply, description: "Two\nlines" },
     { action: "save", reply: focusReply, description: "x", ticketId: id },
     { action: "save", reply: focusReply, description: "x", workerId: focus.workerId },
-    { action: "save", reply: focusReply, description: "x", expectedRevision: unsavedRevision },
     { action: "save", reply: "w-0:1", description: "x" },
     { action: "save", reply: `${focus.workerId}:0`, description: "x" },
     { action: "save", reply: `${focus.workerId}:01`, description: "x" },
@@ -176,8 +175,6 @@ test("the Router saves replies verbatim and edits a saved report's description, 
   );
   await invoke(describe);
   assert.equal((await p.tickets.get(id)).revision, updated.revision);
-  await invoke({ ...describe, description: "Stale", expectedRevision: before.revision }, true);
-  assert.deepEqual(await p.tickets.get(id), updated);
   const describedEvents = (await p.tickets.events(id)).events.filter(
     (e) => e.type === "report.described",
   );
@@ -199,7 +196,6 @@ test("the Router saves replies verbatim and edits a saved report's description, 
 
   const accepted = await routerUpdateTicket(p, id, {
     status: "done",
-    expectedRevision: (await p.tickets.get(id)).revision,
     acceptance: { reportWorkers: [focus.workerId, search.workerId] },
   });
   await invoke({ ...describe, description: "🧪".repeat(280) });
@@ -280,12 +276,11 @@ test("the opening index, report list and direct report lookup honor a Worker's h
   const first = await run("Original theory", "Investigate.");
   firstWorkerId = first.workerId;
   await saveReport(p, id, first.workerId, "Original theory");
-  const accepted = await routerUpdateTicket(p, id, {
+  await routerUpdateTicket(p, id, {
     status: "done",
-    expectedRevision: (await p.tickets.get(id)).revision,
     acceptance: { reportWorkers: [first.workerId] },
   });
-  await routerUpdateTicket(p, id, { status: "draft", expectedRevision: accepted.revision });
+  await routerUpdateTicket(p, id, { status: "draft" });
   await routerUpdateTicket(p, id, { body: "Recheck the revised result." });
   const failed = await run("Failed experiment", "Fail.");
   secondWorkerId = failed.workerId;

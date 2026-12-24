@@ -35,11 +35,7 @@ import { createRouterWorkerTool } from "./router-worker.ts";
 
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
-  readonly create: (
-    input: CreateTicketRequest,
-    context: Context,
-    options?: { readonly callId: string; readonly taskId: number },
-  ) => Promise<Ticket>;
+  readonly create: (input: CreateTicketRequest, context: Context) => Promise<Ticket>;
   readonly update: (id: TicketId, input: UpdateTicketRequest, context: Context) => Promise<Ticket>;
   readonly send: (
     id: TicketId,

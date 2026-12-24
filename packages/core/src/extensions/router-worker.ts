@@ -181,7 +181,6 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
             const owner = await workerForId(api, input.workerId, context);
             if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
             const { ticket, worker } = owner;
-
             const trace = await api.commit(
               (tx) =>
                 workerTraceInTx(tx, ticket.id, worker, {

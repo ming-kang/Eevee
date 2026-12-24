@@ -66,16 +66,10 @@ function artifactsOf(
 
 export function isCompletionReplay(
   ticket: StoredTicket,
-  { status, expectedRevision, acceptance, files }: PinnedCompletion,
+  { status, acceptance, files }: PinnedCompletion,
 ): boolean {
-  if (
-    ticket.status !== status ||
-    expectedRevision !== ticket.revision - 1 ||
-    ticket.lastCloseRevision !== ticket.revision
-  )
-    return false;
   const saved = ticket.acceptance;
-  if (!saved) return false;
+  if (ticket.status !== status || !saved) return false;
   return (
     deepEqualJson(saved.artifacts ?? [], artifactsOf(acceptance, files) ?? []) &&
     saved.conclusion === (acceptance.conclusion?.trim() || undefined) &&
@@ -89,7 +83,7 @@ async function verifyEvidence(
   ticket: StoredTicket,
   input: TicketAcceptanceInput,
 ): Promise<void> {
-  const { reportWorkers, rechecked } = input;
+  const { reportWorkers } = input;
   if (new Set(reportWorkers).size !== reportWorkers.length)
     throw new ProjectError("invalid_request", "A report can be cited only once.");
   const cited = reportWorkers.map((workerId) => {
@@ -123,11 +117,6 @@ async function verifyEvidence(
       throw new ProjectError(
         "invalid_request",
         `The original report for ${workerId} is unavailable.`,
-      );
-    if (result.specVersion !== ticket.specVersion && !rechecked)
-      throw new ProjectError(
-        "invalid_request",
-        `${workerId} used spec v${result.specVersion}. Recheck against v${ticket.specVersion} before setting rechecked=true.`,
       );
   }
 }

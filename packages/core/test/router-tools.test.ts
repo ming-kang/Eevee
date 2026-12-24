@@ -385,11 +385,16 @@ test("ticket tool returns actionable parameter recovery hints", async (t) => {
             fauxToolCall("ticket", {
               action: "accept",
               ticketId: "t-1",
-              revision: 2,
+              body: "Mixed",
               reportWorkers: ["w-1"],
             }),
-            fauxToolCall("ticket", { action: "accept", ticketId: "t-1" }),
-            fauxToolCall("ticket", { action: "reopen", ticketId: "t-1" }),
+            fauxToolCall("ticket", { action: "accept", conclusion: "Done." }),
+            fauxToolCall("ticket", { action: "read", delivery: "eevee:t-1" }),
+            fauxToolCall("ticket", {
+              action: "read",
+              ticketId: "t-2",
+              delivery: "eevee:t-1/delivery/3",
+            }),
             fauxToolCall("ticket", { action: "list", ticketId: "t-1" }),
           ],
           { stopReason: "toolUse" },
@@ -406,12 +411,16 @@ test("ticket tool returns actionable parameter recovery hints", async (t) => {
   t.after(() => f.close());
   await f.project.router.send("Test invalid ticket calls.");
   await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
-  assert.equal(results.length, 4);
+  assert.equal(results.length, 5);
   assert.ok(results.every((entry) => entry.isError));
-  assert.match(results[0]?.text ?? "", /revision selects an earlier delivery.*expectedRevision/);
-  assert.match(results[1]?.text ?? "", /expectedRevision.*conclusion or saved reports/);
-  assert.match(results[2]?.text ?? "", /reopen requires ticketId and expectedRevision/);
-  assert.match(results[3]?.text ?? "", /list takes no parameters other than action/);
+  assert.match(
+    results[0]?.text ?? "",
+    /Supply ticketId with reportWorkers, artifacts, or conclusion only/,
+  );
+  assert.match(results[1]?.text ?? "", /accept requires ticketId.*conclusion or saved reports/);
+  assert.match(results[2]?.text ?? "", /delivery takes a link such as/);
+  assert.match(results[3]?.text ?? "", /belongs to another Ticket/);
+  assert.match(results[4]?.text ?? "", /list takes no parameters other than action/);
 });
 
 test("the Router starts Workers only from profiles with a model, and sees changes mid-conversation", async () => {

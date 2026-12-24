@@ -38,7 +38,6 @@ import { ProjectError } from "./errors.ts";
 import { withdrawTicketNoticesInTx } from "./notice.ts";
 import { enqueueSettlementInTx } from "./router-outbox.ts";
 import {
-  assertTicketRevision,
   readStoredTicket,
   recordTicketRevision,
   requireTicketInTx,
@@ -281,13 +280,12 @@ export async function describeReportInTx(
   tx: Tx,
   ticket: StoredTicket,
   workerId: WorkerId,
-  { description, expectedRevision }: { description: string; expectedRevision?: number },
+  description: string,
 ): Promise<void> {
   const row = await ticketResultInTx(tx, ticket.id, workerId);
   if (!row || !visibleReport(row))
     throw new ProjectError("invalid_request", `No saved report for Worker ${workerId}.`);
   if (row.description === description.trim()) return;
-  assertTicketRevision(ticket, expectedRevision);
   await recordDescription(tx, ticket, requireWorker(ticket, workerId), description, false);
 }
 

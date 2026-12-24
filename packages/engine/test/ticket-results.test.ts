@@ -225,7 +225,6 @@ test("Ticket results keep each run addressable during later work, after compacti
         await assert.rejects(
           work.update(ticketId, {
             status: "done",
-            expectedRevision: (await client.getTicket(projectId, ticketId)).ticket.revision,
             acceptance: { reportWorkers: [firstWorker] },
           }),
           { code: "ticket_busy" },
@@ -264,10 +263,8 @@ test("Ticket results keep each run addressable during later work, after compacti
               event.data.description === "Verified A",
           ),
         );
-        const reviewed = await client.getTicket(projectId, ticketId);
         const completed = await work.update(ticketId, {
           status: "done",
-          expectedRevision: reviewed.ticket.revision,
           acceptance: { reportWorkers: [secondWorker] },
         });
         assert.equal(completed.status, "done");
