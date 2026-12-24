@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
 import { chartSeries, liesFlat, niceTicks } from "./chart-data.ts";
 import { createFormat, segmentsFit, withUnit } from "./format.ts";
 import { rowKeys, sortRows, tableColumns } from "./table-data.ts";
@@ -14,6 +15,11 @@ test("cells wrap by the width of their text, not by its length", () => {
   assert.equal(widths(["把草稿保存移到后台"]), "medium");
   assert.equal(widths(["a file path of medium size"]), "medium");
   assert.equal(widths(["把草稿保存移到后台线程并在页面关闭之前写完"]), "long");
+});
+
+test("text inside an element counts towards the width of its cell", () => {
+  const cell = createElement("p", null, "把草稿保存移到后台线程", ["并在页面关闭", "之前写完"]);
+  assert.equal(tableColumns({ columns: ["x"], rows: [{ x: cell }] })[0]?.width, "long");
 });
 
 test("columns of numbers align right; only plain columns sort", () => {
@@ -44,7 +50,8 @@ test("sorting is numeric, keeps blanks last and leaves the data alone", () => {
 });
 
 test("rows that repeat an id still get their own key", () => {
-  assert.deepEqual(rowKeys([{ id: "a" }, { id: "a" }, {}]), ["a", "#1", "#2"]);
+  const rows = [{ id: "a" }, { id: "a" }, {}, { id: createElement("code", null, "a") }];
+  assert.deepEqual(rowKeys(rows), ["a", "#1", "#2", "#3"]);
 });
 
 test("a series is a key or a labelled key, and a pie shows one", () => {

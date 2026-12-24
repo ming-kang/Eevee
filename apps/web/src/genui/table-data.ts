@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { isValidElement, type ReactNode } from "react";
 import { textWidth } from "./format.ts";
 import type { GenuiProps, TableRow } from "./props.ts";
 
@@ -17,6 +17,14 @@ const MEDIUM_EM = 17;
 
 export const isPlain = (cell: ReactNode): cell is string | number =>
   typeof cell === "string" || typeof cell === "number";
+/** An id written as an element is only a cell; it doesn't name the row. */
+export const rowId = ({ id }: TableRow) => (typeof id === "string" ? id : undefined);
+
+function cellText(cell: ReactNode): string {
+  if (isPlain(cell)) return String(cell);
+  if (Array.isArray(cell)) return cell.map(cellText).join("");
+  return isValidElement<{ children?: ReactNode }>(cell) ? cellText(cell.props.children) : "";
+}
 export const isBlank = (cell: ReactNode) => cell === undefined || cell === null || cell === "";
 
 export function tableColumns({
@@ -28,10 +36,7 @@ export function tableColumns({
     const { key, label, unit } =
       typeof column === "object" ? column : { key: String(column), label: undefined };
     const cells = rows.map((row) => row[key]).filter((cell) => !isBlank(cell));
-    const widest = cells.reduce<number>(
-      (most, cell) => (isPlain(cell) ? Math.max(most, textWidth(String(cell), 1)) : most),
-      0,
-    );
+    const widest = Math.max(0, ...cells.map((cell) => textWidth(cellText(cell), 1)));
     return {
       key,
       name: label ?? key,
@@ -61,7 +66,8 @@ export function sortRows(
 
 export function rowKeys(rows: readonly TableRow[]): string[] {
   const used = new Set<string>();
-  return rows.map(({ id }, index) => {
+  return rows.map((row, index) => {
+    const id = rowId(row);
     const key = id === undefined || used.has(id) ? `#${index}` : id;
     used.add(key);
     return key;

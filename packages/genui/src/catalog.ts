@@ -21,6 +21,8 @@ export interface FieldSpec {
   readonly type: PropType;
   readonly values?: readonly string[];
   readonly required?: boolean;
+  // Sibling prop that makes an optional field required.
+  readonly neededBy?: string;
 }
 
 export interface PropSpec extends FieldSpec {
@@ -38,6 +40,8 @@ export interface ComponentSpec {
 export type Catalog = Readonly<Record<string, ComponentSpec>>;
 
 export type Checked = { value: unknown } | { problem: string };
+
+export const isStyle = ({ type, required }: FieldSpec) => type === "enum" && !required;
 
 export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checked {
   if (value === UNKNOWN) return { value: undefined };
@@ -126,9 +130,10 @@ export function checkItems(
   value: unknown,
   siblings: Rec,
   inspect: (count: number) => void,
-): { value: unknown; problem?: string } {
+): { value: unknown; problem?: string; style?: string } {
   const single = !Array.isArray(value);
   const problems: string[] = [];
+  const styles: string[] = [];
   const kept: unknown[] = [];
   const shown = new Set(spec.shownBy?.flatMap((name) => fieldNames(siblings[name], inspect)));
   for (const [index, item] of (single ? [value] : (value as unknown[])).entries()) {
@@ -154,10 +159,12 @@ export function checkItems(
     const drop = (name: string) => delete own()[name];
     for (const [name, field] of Object.entries(spec.fields ?? {})) {
       const raw = Object.hasOwn(item, name) ? item[name] : undefined;
+      const needed =
+        field.required || (field.neededBy !== undefined && siblings[field.neededBy] != null);
       if (raw === undefined || raw === null || raw === UNKNOWN) {
-        if (!field.required || raw === UNKNOWN) continue;
+        if (!needed || raw === UNKNOWN) continue;
         problems.push(`${at}needs ${name}`);
-        usable = false;
+        if (field.required) usable = false;
         continue;
       }
       const checked = checkProp(field, raw, describe(raw));
@@ -165,9 +172,11 @@ export function checkItems(
         if (checked.value !== raw) own()[name] = checked.value;
         continue;
       }
-      problems.push(`${at}${name} ${checked.problem}`);
+      const cell = shown.has(name) && isContent(raw, inspect);
+      if (cell && !needed) continue;
+      (isStyle(field) ? styles : problems).push(`${at}${name} ${checked.problem}`);
       if (field.required) usable = false;
-      else drop(name);
+      else if (!cell) drop(name);
     }
     const names = Object.keys(item);
     inspect(names.length);
@@ -184,10 +193,9 @@ export function checkItems(
     }
     if (usable) kept.push(next);
   }
-  const [first] = problems;
-  const problem =
-    first && (problems.length > 1 ? `${first} (and ${problems.length - 1} more)` : first);
-  return { value: single ? kept[0] : kept, ...(problem && { problem }) };
+  const summary = ([first, ...more]: string[]) =>
+    first && more.length > 0 ? `${first} (and ${more.length} more)` : first;
+  return { value: single ? kept[0] : kept, problem: summary(problems), style: summary(styles) };
 }
 
 export function closest(name: string, candidates: string[]): string | undefined {

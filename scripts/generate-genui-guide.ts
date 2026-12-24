@@ -5,6 +5,7 @@ import {
   CATALOG,
   type DocumentedComponent,
   type DocumentedProp,
+  REGION_TONES,
   TONES,
 } from "../packages/genui/src/components.ts";
 
@@ -20,7 +21,7 @@ const GROUPS = {
   eevee: "Eevee",
 };
 
-const isTone = (prop: DocumentedProp) => prop.values === TONES;
+const isTone = ({ values }: DocumentedProp) => values === TONES || values === REGION_TONES;
 
 function signature(tag: string, { props }: DocumentedComponent): string {
   const names = Object.entries(props).map(([name, prop]) => {

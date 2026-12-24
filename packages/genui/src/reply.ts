@@ -1,4 +1,5 @@
 import { CATALOG, REPLACEMENTS } from "./components.ts";
+import { losesContent } from "./errors.ts";
 import type { GenuiFence } from "./fence.ts";
 import { genuiMarkdown } from "./markdown.ts";
 import { joinReply, type ReplyPart, replyFences, splitReply } from "./parts.ts";
@@ -28,6 +29,7 @@ function blockProblems({ code, closed }: GenuiFence, end: ReplyEnd): Omit<BlockP
   if (shown === "whole") return [];
   if (!diagnostics.length) return [{ shown: "source", message: "The block renders nothing." }];
   return diagnostics
+    .filter(losesContent)
     .slice(0, PROBLEMS_PER_BLOCK)
     .map(({ message, line }) => ({ shown, message, ...(line !== undefined && { line }) }));
 }

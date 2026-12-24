@@ -6,6 +6,7 @@ import {
   genuiMarkdown,
   isEmptyView,
   isOverBudget,
+  losesContent,
   type Program,
   REPLACEMENTS,
   render,
@@ -265,7 +266,7 @@ export function Surface({
     );
   }
 
-  const gaps = streaming ? 0 : (shown?.diagnostics.length ?? 0) + crashes;
+  const gaps = streaming ? 0 : (shown?.diagnostics.filter(losesContent).length ?? 0) + crashes;
   const tickets = streaming || !tree ? [] : [...(shown?.reads.keys() ?? []), ...ticketCards(tree)];
   const updated = tickets.some(
     (ticket) =>

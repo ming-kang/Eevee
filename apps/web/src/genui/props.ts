@@ -42,9 +42,8 @@ type Values<Props> = {
 };
 
 export type Scalar = string | number | boolean;
-export type TableRow = Readonly<Record<string, ReactNode>> & { readonly id?: string };
+export type TableRow = Readonly<Record<string, ReactNode>>;
 export type ChartRow = Readonly<Record<string, ReactNode>>;
 export type GenuiProps<Name extends ComponentName> = Values<(typeof CATALOG)[Name]["props"]> & {
   readonly children?: ReactNode;
 };
-export type Tone = NonNullable<GenuiProps<"Badge">["tone"]>;

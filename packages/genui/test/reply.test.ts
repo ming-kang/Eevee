@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readableMarkdown, replyParts, replyProblems } from "../src/index.ts";
+import { CATALOG, check, readableMarkdown, replyParts, replyProblems } from "../src/index.ts";
 
 const fence = (code: string) => `\`\`\`genui\n${code}\n\`\`\``;
 const good = fence("<Card><Text>Fine</Text></Card>");
@@ -15,6 +15,16 @@ test("problems name the block, the line and what the user saw instead", () => {
     ],
   );
   assert.deepEqual(replyProblems(`Nothing here, only \`genui\`.\n\n${good}`), []);
+});
+
+test("a style that falls back to its default leaves nothing to report", () => {
+  const code = `<Card>\n  <Badge tone="accent">main</Badge>\n  <Timeline items={[{ label: "a", start: 1, tone: "red" }]} />\n</Card>`;
+  const { shown, diagnostics } = check(code, { catalog: CATALOG });
+  assert.deepEqual([shown, diagnostics.map(({ phase }) => phase)], ["whole", ["style", "style"]]);
+  assert.deepEqual(replyProblems(fence(code)), []);
+  const messages = replyProblems(fence(code.replace("</Card>", "  <Gauge />\n</Card>")));
+  assert.deepEqual(messages.length, 1);
+  assert.match(messages[0]?.message ?? "", /^<Gauge> does not exist/);
 });
 
 test("live Tickets are not mistaken for problems", () => {

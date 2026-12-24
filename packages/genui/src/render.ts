@@ -1,8 +1,15 @@
-import { type Catalog, checkItems, checkProp, closest } from "./catalog.ts";
+import { type Catalog, checkItems, checkProp, closest, isStyle } from "./catalog.ts";
 import { patternNames } from "./check.ts";
 import type { Program } from "./compile.ts";
 import { compile } from "./compile.ts";
-import { type Diagnostic, GenuiError, locate, toGenuiError } from "./errors.ts";
+import {
+  type Diagnostic,
+  GenuiError,
+  locate,
+  losesContent,
+  type Phase,
+  toGenuiError,
+} from "./errors.ts";
 import { failedElement, Interpreter } from "./interpreter.ts";
 import { LIMITS } from "./limits.ts";
 import { createStateStore, type StateStore } from "./state.ts";
@@ -86,7 +93,7 @@ export function check(
     replacements,
   });
   if (isEmptyView(tree) || isOverBudget(diagnostics)) return { shown: "source", diagnostics };
-  return { shown: diagnostics.length ? "partly" : "whole", diagnostics };
+  return { shown: diagnostics.some(losesContent) ? "partly" : "whole", diagnostics };
 }
 
 const textOf = (node: ViewNode): string =>
@@ -377,7 +384,8 @@ class Renderer {
     if (tag === FAILED_TAG) return this.failed(path);
     const children: ViewNode[] = [];
     this.children(element.children, path, children, depth);
-    const problem = (message: string) => this.report(new GenuiError("catalog", message, offset));
+    const problem = (message: string, phase: Phase = "catalog") =>
+      this.report(new GenuiError(phase, message, offset));
     const unknown = (name: string, message: () => string) => {
       if (this.seen.size >= LIMITS.diagnostics) return;
       const id = `${tag} ${name}`;
@@ -419,14 +427,15 @@ class Renderer {
       }
       const checked = checkProp(propSpec, raw, describe(raw));
       if ("problem" in checked) {
-        problem(`${name} on <${tag}> ${checked.problem}.`);
+        problem(`${name} on <${tag}> ${checked.problem}.`, isStyle(propSpec) ? "style" : "catalog");
         continue;
       }
       if (checked.value === undefined) continue;
-      const items = propSpec.fields
+      const items: ReturnType<typeof checkItems> = propSpec.fields
         ? checkItems(propSpec, checked.value, element.props, (count) => this.inspect(count))
         : { value: checked.value };
-      if ("problem" in items) problem(`${name} on <${tag}>: ${items.problem}.`);
+      if (items.problem) problem(`${name} on <${tag}>: ${items.problem}.`);
+      if (items.style) problem(`${name} on <${tag}>: ${items.style}.`, "style");
       if (items.value !== undefined)
         this.vm.isolate(() => {
           props[name] = this.export(items.value, name, `${path}.${name}`, depth);

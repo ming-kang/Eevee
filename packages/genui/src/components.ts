@@ -12,9 +12,12 @@ export type DocumentedComponent = Omit<ComponentSpec, "props"> & {
   readonly example?: string;
 };
 
-export const TONES = ["neutral", "accent", "success", "warning", "danger"] as const;
+export const TONES = ["neutral", "success", "warning", "danger"] as const;
+// Themes give accent a hue close to danger or success, so it marks a region, never a state.
+export const REGION_TONES = ["neutral", "accent", "success", "warning", "danger"] as const;
 
 const tone = { type: "enum", values: TONES, default: "neutral" } as const;
+const regionTone = { type: "enum", values: REGION_TONES, default: "neutral" } as const;
 const label = { type: "string", required: true } as const;
 const unit = {
   type: "string",
@@ -86,7 +89,8 @@ export const CATALOG = {
     children: "any",
   },
   Text: {
-    summary: "Plain text; Markdown is not parsed. Nest Text to style part of a line.",
+    summary:
+      "Plain text; Markdown is not parsed. Nest Text to style part of a line. A strong Text on its own line is a subheading.",
     group: "content",
     props: {
       strong: { type: "boolean", default: false },
@@ -136,7 +140,11 @@ export const CATALOG = {
         type: "array",
         required: true,
         fields: {
-          id: { type: "string", doc: "Required on every row when onSelect is set." },
+          id: {
+            type: "string",
+            neededBy: "onSelect",
+            doc: "Text, required on every row when onSelect is set.",
+          },
         },
         shownBy: ["columns"],
         doc: "A cell is text, a number, or an element.",
@@ -156,7 +164,7 @@ export const CATALOG = {
 />`,
   },
   Badge: {
-    summary: "Short status word.",
+    summary: "A state in a word or two, such as Passed. Use Code for names.",
     group: "content",
     props: { tone },
     children: "text",
@@ -168,7 +176,7 @@ export const CATALOG = {
     children: "any",
   },
   Stat: {
-    summary: "One headline number.",
+    summary: "One headline number, such as a total the controls change.",
     group: "content",
     props: {
       label,
@@ -308,7 +316,7 @@ export const CATALOG = {
             type: "moment",
             doc: "Omit for a single moment. An end date includes that whole day.",
           },
-          tone: { type: "enum", values: TONES },
+          tone: { type: "enum", values: REGION_TONES },
         },
         doc: "One row each, in display order.",
       },
@@ -341,7 +349,7 @@ export const CATALOG = {
   "Mock.Box": {
     summary: "One labeled region.",
     group: "visual",
-    props: { ...mockPart, tone },
+    props: { ...mockPart, tone: regionTone },
     children: "none",
     topic: "mock",
   },
@@ -352,7 +360,7 @@ export const CATALOG = {
       label: { type: "string" },
       side: { type: "enum", values: ["bottom", "right", "center"], default: "bottom" },
       cover: { type: "number", default: 50, doc: "Percent of the frame it covers." },
-      tone,
+      tone: regionTone,
     },
     children: ["Mock.Row", "Mock.Col", "Mock.Box"],
     topic: "mock",

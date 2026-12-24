@@ -14,6 +14,7 @@ import type { GenuiProps, TableRow } from "./props.ts";
 import {
   isBlank,
   isPlain,
+  rowId,
   rowKeys,
   sortRows,
   type TableOrder,
@@ -41,7 +42,7 @@ function useSelection({ rows, selected, onSelect }: GenuiProps<"Table">) {
   const picks = new Set(
     (Array.isArray(selected) ? selected : [selected]).filter((id) => typeof id === "string"),
   );
-  const ids = rows.flatMap(({ id }) => (id === undefined ? [] : [id]));
+  const ids = rows.map(rowId).filter((id) => id !== undefined);
   const all = ids.length > 0 && ids.every((id) => picks.has(id));
   return {
     many,
@@ -82,7 +83,7 @@ export function Table(props: GenuiProps<"Table">) {
     : {};
 
   function rowProps(item: TableRow) {
-    const { id } = item;
+    const id = rowId(item);
     if (!onSelect || id === undefined) return { choose: undefined, row: {} };
     const picked = picks.has(id);
     const byRow = !many && !isPlain(item[firstKey]);
@@ -165,7 +166,7 @@ export function Table(props: GenuiProps<"Table">) {
           </thead>
           <tbody>
             {shown.map((item, index) => {
-              const { id } = item;
+              const id = rowId(item);
               const picked = id !== undefined && picks.has(id);
               const first = item[firstKey];
               const { choose, row } = rowProps(item);

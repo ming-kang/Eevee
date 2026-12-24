@@ -67,6 +67,23 @@ describe("items in props", () => {
     assert.deepEqual(Object.keys((root.props.items as object[])[0] as object), ["label", "start"]);
     assert.match(messages[0] as string, /item 1 tone must be one of/);
   });
+
+  it("shows an id written as an element, and asks for text only when rows are picked by id", () => {
+    const rows = "rows={[{ id: <Code>465f7ad</Code>, note: 'docs' }]}";
+    const table = (rest: string) => open(`<Table columns={["id", "note"]} ${rest}/>`);
+    const shown = table(rows);
+    const cell = (view: typeof shown) => (view.root.props.rows as { id: Node }[])[0]?.id;
+    assert.deepEqual([shown.messages, cell(shown)?.tag], [[], "Code"]);
+
+    const picked = table(`${rows} selected="" onSelect={() => 1}`);
+    assert.equal(cell(picked)?.tag, "Code");
+    assert.deepEqual(picked.messages, [
+      "rows on <Table>: item 1 id expects a string but got a JSX element.",
+    ]);
+    assert.deepEqual(table("rows={[{ note: 'docs' }]} onSelect={() => 1}").messages, [
+      "rows on <Table>: item 1 needs id.",
+    ]);
+  });
 });
 
 describe("failures leave a visible place", () => {

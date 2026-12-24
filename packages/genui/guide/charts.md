@@ -50,6 +50,7 @@ Use it when durations or overlaps matter. A plain sequence of events is a Markdo
 - Every `start` and `end` uses the same form: dates (`"2026-03-02"`), local times (`"2026-03-02T14:30"`), or numbers with a `unit`.
 - Use numbers when you know only the order and length. Don't invent dates.
 - Omit `end` for a milestone.
+- Give `tone="accent"` to the item under discussion and leave the rest neutral.
 
 ```genui
 <Timeline

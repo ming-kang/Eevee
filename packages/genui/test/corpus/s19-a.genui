@@ -1,0 +1,13 @@
+const COMMITS = [
+  { id: <Code>a1b2c3d</Code>, note: "docs: explain how drafts are saved and restored", at: <Badge tone="warning">未推送</Badge> },
+  { id: <Code>b2c3d4e</Code>, note: "chore: drop unused test helpers", at: <Code>origin/main</Code> },
+  { id: <Code>c3d4e5f</Code>, note: "fix(web): keep the composer focused after a reply is sent", at: <Code>v1.2.0</Code> },
+  { id: <Code>d4e5f6a</Code>, note: "chore(release): 1.2.0" },
+]
+
+<Card title="仓库状态">
+  <Text>分支 <Code>main</Code>，工作区干净，没有 stash。</Text>
+  <Text strong>近期提交</Text>
+  <Table columns={[{ key: "id", label: "提交" }, { key: "note", label: "说明" }, { key: "at", label: "位置" }]} rows={COMMITS} />
+  <Button onClick={() => eevee.draft("把 main 上未推送的提交 a1b2c3d 推送到 origin/main。")}>起草推送请求</Button>
+</Card>

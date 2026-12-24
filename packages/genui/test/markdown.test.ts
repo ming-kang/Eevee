@@ -21,6 +21,13 @@ const [picked, setPicked] = useState(["b"])
   );
 });
 
+test("text keeps the spacing around elements; only elements in a row are set apart", () => {
+  assert.equal(
+    genuiMarkdown("<Text>分支 <Code>main</Code>，<Badge>干净</Badge><Badge>领先</Badge></Text>"),
+    "分支 `main`，干净 领先",
+  );
+});
+
 test("live Tickets become links without claiming a status", () => {
   const source = `const ticket = useTicket("t-1")
 <Card title="Release">

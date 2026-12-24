@@ -72,7 +72,12 @@ function inline(value: unknown): string {
   const { tag, props, children } = value;
   const text = () =>
     tidy(
-      children.map((child) => (typeof child === "string" ? child : ` ${inline(child)} `)).join(""),
+      children
+        .map((child, index) => {
+          if (typeof child === "string") return child;
+          return `${typeof children[index - 1] === "object" ? " " : ""}${inline(child)}`;
+        })
+        .join(""),
     );
   if (tag === "Code") return `\`${text()}\``;
   if (tag === "Link") return `[${text() || props.href}](${props.href})`;

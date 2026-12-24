@@ -1,6 +1,7 @@
 import { LIMITS } from "./limits.ts";
 
-export type Phase = "syntax" | "unsupported" | "state" | "eval" | "catalog" | "budget";
+// "style" is an optional choice that fell back to its default: nothing the user should see is missing.
+export type Phase = "syntax" | "unsupported" | "state" | "eval" | "catalog" | "style" | "budget";
 
 export interface Diagnostic {
   phase: Phase;
@@ -9,6 +10,8 @@ export interface Diagnostic {
   line?: number;
   column?: number;
 }
+
+export const losesContent = ({ phase }: Pick<Diagnostic, "phase">) => phase !== "style";
 
 export class GenuiError extends Error {
   readonly phase: Phase;

@@ -48,7 +48,11 @@ export const Column = ({ children }: GenuiProps<"Column">) => (
 export function Grid({ cols = 2, children }: GenuiProps<"Grid">) {
   const columns = Math.max(1, Math.min(4, Math.round(cols)));
   return (
-    <div className="genui-grid" style={{ "--cols": columns } as Record<string, number>}>
+    <div
+      className="genui-grid"
+      data-cols={columns}
+      style={{ "--cols": columns } as Record<string, number>}
+    >
       {children}
     </div>
   );
