@@ -14,6 +14,7 @@ import {
   unknown,
 } from "@earendil-works/pi-schema";
 import {
+  ActorSchema,
   QuestionId,
   RunOutcomeSchema,
   ThinkingLevelSchema,
@@ -228,22 +229,20 @@ const AgentDocPayloadSchema = obj(
 );
 type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 
-const WorkerReplyNoticeDataSchema = obj({
+export const WorkerReplyNoticeDataSchema = obj({
   body: str(),
   ticketId: TicketId.schema,
   status: RunOutcomeSchema,
-  blocked: opt(lit(true)),
-  specVersion: opt(int({ minimum: 1 })),
-  currentSpecVersion: opt(int({ minimum: 1 })),
   workerId: WorkerId.schema,
   workerTitle: opt(str()),
   answerEntryId: opt(int({ minimum: 1 })),
   title: str(),
   editedPaths: arr(str()),
+  closedBy: opt(ActorSchema),
 });
 export type WorkerReplyNoticeData = Static<typeof WorkerReplyNoticeDataSchema>;
 
-const QuestionAnsweredNoticeDataSchema = obj({
+export const QuestionAnsweredNoticeDataSchema = obj({
   type: lit("question_answered"),
   questionId: QuestionId.schema,
   ticketId: opt(TicketId.schema),
@@ -252,10 +251,17 @@ const QuestionAnsweredNoticeDataSchema = obj({
 });
 export type QuestionAnsweredNoticeData = Static<typeof QuestionAnsweredNoticeDataSchema>;
 
+export const TicketUpdateNoticeDataSchema = obj({
+  type: lit("ticket_update"),
+  ticketId: TicketId.schema,
+  body: str(),
+});
+export type TicketUpdateNoticeData = Static<typeof TicketUpdateNoticeDataSchema>;
+
 export const REPLY_RECOVERY_ENTRY_KIND = "eevee.reply-recovery";
 export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
 
-const NoticeDataSchema = union([
+export const NoticeDataSchema = union([
   obj({
     type: lit("ticket_message"),
     body: str(),
@@ -264,6 +270,7 @@ const NoticeDataSchema = union([
   }),
   obj({ type: lit("worker_replies"), replies: arr(WorkerReplyNoticeDataSchema, { minItems: 1 }) }),
   QuestionAnsweredNoticeDataSchema,
+  TicketUpdateNoticeDataSchema,
 ]);
 export type NoticeData = Static<typeof NoticeDataSchema>;
 

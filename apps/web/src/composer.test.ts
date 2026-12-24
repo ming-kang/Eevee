@@ -193,10 +193,10 @@ test("mentions rank Tickets, keep the Engine's file matches, and offer closed Ti
   const groups = mentionGroups(
     "RoAd",
     [
-      { id: TicketId.from(1), title: "Road", status: "done" },
-      { id: TicketId.from(2), title: "Roadmap review", status: "blocked" },
-      { id: TicketId.from(3), title: "Road trip", status: "stopped" },
-      { id: TicketId.from(4), title: "Road", status: "open" },
+      { id: TicketId.from(1), title: "Road", closedAt: 10 },
+      { id: TicketId.from(2), title: "Roadmap review" },
+      { id: TicketId.from(3), title: "Road trip", closedAt: 20 },
+      { id: TicketId.from(4), title: "Road" },
     ],
     [file("draft.txt", "roadmap"), file("render-old-attempts.ts", "src")],
   );

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { MAX_SERIAL, QuestionId, TicketId, TodoId } from "@eevee/protocol";
+import { MAX_SERIAL, QuestionId, TicketId, ticketTitle } from "@eevee/protocol";
 import { nextSerialCounter, ProjectIndexDoc, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
 import { ProjectError } from "../src/errors.ts";
 import { readTicketEvents } from "../src/events.ts";
@@ -13,10 +13,11 @@ import {
   isProjectQuiet,
   newRouterTask,
   openTestProject,
+  routerCloseWorker,
   routerCreateTicket,
+  routerEditTicket,
+  routerOpenTicket,
   routerSendTicket,
-  routerUpdateTicket,
-  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -49,8 +50,7 @@ test("concurrent Ticket and Question creation allocates unique contiguous serial
   const tickets = await Promise.all(
     Array.from({ length: 24 }, (_, i) =>
       routerCreateTicket(project, {
-        title: `Ticket ${i}`,
-        todos: [{ text: "First" }, { text: "Second" }],
+        content: `# Ticket ${i}\n\n- [ ] First\n- [ ] Second\n`,
       }),
     ),
   );
@@ -59,10 +59,8 @@ test("concurrent Ticket and Question creation allocates unique contiguous serial
     Array.from({ length: 24 }, (_, i) => i + 1),
   );
   for (const ticket of tickets) {
-    assert.deepEqual(
-      ticket.todos.map((todo) => todo.id),
-      [TodoId.from(1), TodoId.from(2)],
-    );
+    assert.match(ticket.content, /# Ticket \d+/);
+    assert.equal("todos" in ticket, false);
   }
   assert.equal((await harness.snapshot(TicketIndexDoc, BACKGROUND_CONTEXT))?.lastTicket, 24);
 
@@ -81,11 +79,8 @@ test("concurrent Ticket and Question creation allocates unique contiguous serial
 test("deleting the newest Ticket and clearing questions never reuse serials across restart", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
-  const first = await routerCreateTicket(f.project, { title: "Keep" });
-  const doomed = await routerCreateTicket(f.project, {
-    title: "Delete me",
-    todos: [{ text: "Gone" }],
-  });
+  const first = await routerCreateTicket(f.project, { content: "# Keep\n" });
+  const doomed = await routerCreateTicket(f.project, { content: "# Delete me\n" });
   const answered = await f.project.questions.create({ items: [{ question: "Keep?" }] });
   const withdrawn = await f.project.questions.create({ items: [{ question: "Withdraw?" }] });
   await f.project.questions.answer(answered.id, { answers: ["Yes"] });
@@ -97,55 +92,49 @@ test("deleting the newest Ticket and clearing questions never reuse serials acro
   await f.project.tickets.delete(doomed.id);
   const project = await f.restart();
 
-  const afterDelete = await routerCreateTicket(project, { title: "After delete" });
+  const afterDelete = await routerCreateTicket(project, { content: "# After delete\n" });
   assert.equal(afterDelete.id, TicketId.from(3));
   const nextQuestion = await project.questions.create({ items: [{ question: "Next?" }] });
   assert.equal(nextQuestion.id, QuestionId.from(4));
   assert.equal((await project.questions.get(orphaned.id)).status, "withdrawn");
-  assert.equal((await project.tickets.get(first.id)).title, "Keep");
+  assert.equal(ticketTitle((await project.tickets.get(first.id)).content), "Keep");
   await assert.rejects(project.tickets.get(doomed.id), { code: "ticket_not_found" });
   await assert.rejects(project.tickets.events(doomed.id), { code: "ticket_not_found" });
   assert.equal((await project.questions.get(withdrawn.id)).status, "withdrawn");
 });
 
-test("reopening a Ticket and replacing or clearing to-dos keeps lastTodo monotonic", async (t) => {
+test("reopening a Ticket and editing Markdown keep internal revision monotonic without legacy fields", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
   const { project } = f;
   const ticket = await routerCreateTicket(project, {
-    title: "Checklist",
-    todos: [{ text: "One" }, { text: "Two" }],
+    content: "# Checklist\n\n- [ ] One\n- [ ] Two\n",
   });
-  const replaced = await routerUpdateTicket(project, ticket.id, {
-    todos: [{ id: TodoId.from(2), remove: true }, { text: "Three" }],
-  });
-  assert.deepEqual(
-    replaced.todos.map((todo) => todo.id),
-    [TodoId.from(1), TodoId.from(3)],
-  );
-
-  const cleared = await routerUpdateTicket(project, ticket.id, {
-    todos: [
-      { id: TodoId.from(1), remove: true },
-      { id: TodoId.from(3), remove: true },
-    ],
-  });
-  assert.deepEqual(cleared.todos, []);
-
-  await project.tickets.stop(ticket.id, { status: "stopped", allWorkers: true });
-  const reopened = await routerUpdateTicket(project, ticket.id, {
-    status: "open",
-  });
+  const closed = await project.tickets.close(ticket.id);
+  assert.ok(closed.closedAt !== undefined);
+  const reopened = await routerOpenTicket(project, ticket.id);
   assert.equal(reopened.id, ticket.id);
-  const added = await routerUpdateTicket(project, ticket.id, {
-    todos: [{ text: "Four" }],
+  assert.equal(reopened.closedAt, undefined);
+  const edited = await routerEditTicket(project, ticket.id, {
+    oldText: "- [ ] One",
+    newText: "- [x] One",
   });
-  assert.deepEqual(
-    added.todos.map((todo) => todo.id),
-    [TodoId.from(4)],
-  );
+  assert.match(edited.content, /- \[x\] One/);
   const stored = await project.harness.snapshot(TicketDoc, ticket.id, BACKGROUND_CONTEXT);
-  assert.equal(stored?.ticket?.lastTodo, 4);
+  assert.ok(stored?.ticket);
+  assert.ok(stored.ticket.revision >= 2);
+  for (const key of [
+    "todos",
+    "lastTodo",
+    "status",
+    "specVersion",
+    "round",
+    "acceptances",
+    "title",
+    "body",
+  ]) {
+    assert.equal(key in stored.ticket, false, `StoredTicket has no ${key}`);
+  }
 });
 
 test("missing, corrupted, exhausted and colliding counters reject writes without resetting", async (t) => {
@@ -159,8 +148,7 @@ test("missing, corrupted, exhausted and colliding counters reject writes without
   }
 
   const existingTicket = await routerCreateTicket(project, {
-    title: "Existing",
-    todos: [{ text: "Existing todo" }],
+    content: "# Existing\n\nExisting body\n",
   });
   await project.questions.create({ items: [{ question: "Existing?" }] });
 
@@ -173,7 +161,7 @@ test("missing, corrupted, exhausted and colliding counters reject writes without
         if (value === undefined) Reflect.deleteProperty(index, "lastTicket");
         else Reflect.set(index, "lastTicket", value);
       }, BACKGROUND_CONTEXT),
-    () => routerCreateTicket(project, { title: "Rejected" }),
+    () => routerCreateTicket(project, { content: "# Rejected\n" }),
     async () => (await harness.snapshot(TicketIndexDoc, BACKGROUND_CONTEXT))?.lastTicket,
   );
   assert.deepEqual(
@@ -193,7 +181,7 @@ test("missing, corrupted, exhausted and colliding counters reject writes without
         if (value === undefined) Reflect.deleteProperty(index, "lastTicket");
         else Reflect.set(index, "lastTicket", value);
       }, BACKGROUND_CONTEXT),
-    () => routerCreateTicket(project, { title: "Rejected collision" }),
+    () => routerCreateTicket(project, { content: "# Rejected collision\n" }),
     async () => (await harness.snapshot(TicketIndexDoc, BACKGROUND_CONTEXT))?.lastTicket,
   );
 
@@ -217,28 +205,6 @@ test("missing, corrupted, exhausted and colliding counters reject writes without
     index.lastQuestion = 1;
   }, BACKGROUND_CONTEXT);
   assert.equal((await project.questions.list()).length, 1);
-
-  const setLastTodo = (value: unknown) =>
-    harness.commit(async (tx) => {
-      const doc = await tx.doc(TicketDoc, existingTicket.id, null);
-      assert.ok(doc.ticket);
-      if (value === undefined) Reflect.deleteProperty(doc.ticket, "lastTodo");
-      else Reflect.set(doc.ticket, "lastTodo", value);
-    }, BACKGROUND_CONTEXT);
-  await expectRejectedCounters(
-    [...badJsonValues, 0],
-    setLastTodo,
-    async () =>
-      routerUpdateTicket(project, existingTicket.id, {
-        todos: [{ text: "Rejected todo" }],
-      }),
-    async () =>
-      (await harness.snapshot(TicketDoc, existingTicket.id, BACKGROUND_CONTEXT))?.ticket?.lastTodo,
-  );
-  assert.deepEqual(
-    (await project.tickets.get(existingTicket.id)).todos.map((todo) => todo.id),
-    [TodoId.from(1)],
-  );
 });
 
 test("rolled-back transactions do not burn candidate serials", async (t) => {
@@ -246,7 +212,7 @@ test("rolled-back transactions do not burn candidate serials", async (t) => {
   t.after(() => f.close());
   const { project } = f;
 
-  await assert.rejects(routerCreateTicket(project, { title: "Invalid", todos: [{ text: "  " }] }), {
+  await assert.rejects(routerCreateTicket(project, { content: "   \n" }), {
     code: "invalid_request",
   });
   await assert.rejects(
@@ -258,27 +224,27 @@ test("rolled-back transactions do not burn candidate serials", async (t) => {
   );
 
   const ticket = await routerCreateTicket(project, {
-    title: "Valid",
-    todos: [{ text: "First" }],
+    content: "# Valid\n\nrepeat body\n",
   });
   assert.equal(ticket.id, TicketId.from(1));
-  assert.equal(ticket.todos[0]?.id, TodoId.from(1));
   const question = await project.questions.create({ items: [{ question: "Valid?" }] });
   assert.equal(question.id, QuestionId.from(1));
 
   await assert.rejects(
-    routerUpdateTicket(project, ticket.id, {
-      todos: [{ text: "Would be todo-2" }, { text: " " }],
-    }),
-    { code: "invalid_request" },
+    routerEditTicket(project, ticket.id, { oldText: "e", newText: "x" }),
+    /exactly once/,
   );
-  const valid = await routerUpdateTicket(project, ticket.id, {
-    todos: [{ id: TodoId.from(1), text: "First" }, { text: "Actually todo-2" }],
+  await assert.rejects(
+    routerEditTicket(project, ticket.id, { oldText: "missing", newText: "x" }),
+    /not found/,
+  );
+  const valid = await routerEditTicket(project, ticket.id, {
+    oldText: "repeat body",
+    newText: "updated body",
   });
-  assert.deepEqual(
-    valid.todos.map((todo) => todo.id),
-    [TodoId.from(1), TodoId.from(2)],
-  );
+  assert.match(valid.content, /updated body/);
+  const events = (await project.tickets.events(ticket.id)).events;
+  assert.equal(events.filter((event) => event.type === "ticket.edited").length, 1);
 });
 
 test("concurrent Router preparations admit one input and replay the same receipt after restart", async (t) => {
@@ -306,7 +272,7 @@ test("concurrent Router preparations admit one input and replay the same receipt
   assert.deepEqual(await reopened.router.send(neverPrepare, options), replay);
 });
 
-test("idempotent replays preserve Ticket, Worker run, Question and acceptance identities", async (t) => {
+test("idempotent replays preserve Ticket, Worker run, Question and close identities", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses(() => fauxAssistantMessage("Delivered.")),
   });
@@ -314,7 +280,6 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
   const { project } = f;
   const started = await startTicket(project, { title: "Work", prompt: "Deliver." });
   await waitFor(() => isProjectQuiet(project), "first delivery");
-  await saveReport(project, started.id, started.workerId);
 
   const task = newRouterTask();
   const [sent, replayed] = await Promise.all([
@@ -324,7 +289,8 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
   assert.equal(sent.workerId, replayed.workerId);
   assert.equal((await project.tickets.get(started.id)).workers.length, 2);
   await waitFor(() => isProjectQuiet(project), "second delivery");
-  await saveReport(project, started.id, sent.workerId);
+  await routerCloseWorker(project, started.workerId);
+  await routerCloseWorker(project, sent.workerId);
 
   const question = await project.questions.create({
     ticketId: started.id,
@@ -351,18 +317,18 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
     ["answered"],
   );
 
-  const completion = {
-    status: "done" as const,
-    acceptance: { reportWorkers: [sent.workerId] },
-  };
-  const [done, doneReplay] = await Promise.all([
-    routerUpdateTicket(project, started.id, completion),
-    routerUpdateTicket(project, started.id, completion),
+  const [closed, closedReplay] = await Promise.all([
+    project.tickets.close(started.id),
+    project.tickets.close(started.id),
   ]);
-  assert.equal(done.id, started.id);
-  assert.equal(done.revision, doneReplay.revision);
-  assert.equal(done.acceptances.length, 1);
-  assert.deepEqual(done.acceptances, doneReplay.acceptances);
+  assert.equal(closed.id, started.id);
+  assert.equal(closed.closedAt, closedReplay.closedAt);
+  assert.equal(
+    (await project.tickets.events(started.id)).events.filter(
+      (event) => event.type === "ticket.closed",
+    ).length,
+    1,
+  );
 });
 
 test("every pending question and the recent closed ones stay loaded across withdrawals and restart", async (t) => {
@@ -399,23 +365,14 @@ test("business handles reject malformed raw IDs at the boundary", async (t) => {
   assert.throws(() => TicketId.parse("t-01"), TypeError);
   assert.throws(() => TicketId.parse("T-1"), TypeError);
   const ticket = await routerCreateTicket(project, {
-    title: "Exact IDs",
-    todos: [{ text: "First" }],
+    content: "# Exact IDs\n\n- [ ] First\n",
   });
-  await assert.rejects(
-    routerUpdateTicket(project, ticket.id, JSON.parse('{"check":[" todo-1 "]}')),
-    {
-      code: "invalid_request",
-    },
-  );
-  assert.equal((await project.tickets.get(ticket.id)).todos[0]?.done, false);
-  await assert.rejects(readStoredTicket(project.harness, TicketId.from(99), BACKGROUND_CONTEXT), {
+  assert.equal((await project.tickets.get(ticket.id)).content, ticket.content);
+  await assert.rejects(readStoredTicket(project.harness, "t-01" as TicketId, BACKGROUND_CONTEXT), {
     code: "ticket_not_found",
   });
   await assert.rejects(
     readTicketEvents(project.harness, TicketId.from(99), {}, BACKGROUND_CONTEXT),
-    {
-      code: "ticket_not_found",
-    },
+    { code: "ticket_not_found" },
   );
 });

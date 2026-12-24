@@ -10,22 +10,23 @@ test("Markdown refs retain link order, normalized file locations, images and tic
   const source = [
     "> [Draft][d] and ![chart](eevee:file/fig%201.png)",
     "",
-    `- [revision](${ticket}/delivery/3) and [artifact](${ticket}/delivery/3/item/2)`,
-    "- ![plot][p] and [report][r] from [a discussion](eevee:m-27)",
+    `- [follow-up](${ticket}) and [worker](eevee:w-42)`,
+    "- ![plot][p] and [reply][r] from [a discussion](eevee:m-27) or [reply link](eevee:w-42/m-9)",
     "",
     "[d]: eevee:file/./notes//plan.md?workspace=My%20Docs&diff#L2-5",
     "[p]: eevee:file/plot.svg",
-    `[r]: eevee:w-42/report`,
+    `[r]: eevee:w-42/m-8`,
     `[unused]: ${ticket}`,
   ].join("\n");
   assert.deepEqual(extractMarkdownRefs(source), [
     { kind: "file", path: "notes/plan.md", workspace: "My Docs", start: 2, end: 5, diff: true },
     { kind: "file", path: "fig 1.png" },
-    { kind: "ticket", ticketId, revision: 3 },
-    { kind: "ticket", ticketId, revision: 3, item: 2 },
+    { kind: "ticket", ticketId },
+    { kind: "worker", workerId: "w-42" },
     { kind: "file", path: "plot.svg" },
-    { kind: "worker", workerId: "w-42", view: "report" },
+    { kind: "message", entryId: 8, workerId: "w-42" },
     { kind: "message", entryId: 27 },
+    { kind: "message", entryId: 9, workerId: "w-42" },
   ]);
 });
 
@@ -64,10 +65,11 @@ test("only real user envelopes count, without hiding adjacent Markdown", () => {
   assert.deepEqual(extractMarkdownRefs(envelope), []);
   assert.deepEqual(extractMarkdownRefs(`\`\`\`\n${envelope}\n\`\`\``, "user"), []);
   assert.deepEqual(
-    extractMarkdownRefs(`Review\n${envelope}\n[link](${ticket}/delivery/2)`, "user"),
+    extractMarkdownRefs(`Review\n${envelope}\n[link](${ticket}) and @t-18`, "user"),
     [
       { kind: "ticket", ticketId },
-      { kind: "ticket", ticketId, revision: 2 },
+      { kind: "ticket", ticketId },
+      { kind: "ticket", ticketId: "t-18" },
     ],
   );
 });

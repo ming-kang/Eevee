@@ -7,9 +7,10 @@ export function ticketUsageStale(
 ): boolean {
   const { tickets } = signal.type === "snapshot" ? signal.state : signal.change;
   let stale = signal.type === "snapshot" || signal.change.removedTicketIds.length > 0;
-  for (const { id, workerProgress = [] } of tickets) {
-    if (workerProgress.length < (running.get(id) ?? Infinity)) stale = true;
-    running.set(id, workerProgress.length);
+  for (const { id, activity } of tickets) {
+    const count = activity === "running" ? 1 : 0;
+    if (count < (running.get(id) ?? Infinity)) stale = true;
+    running.set(id, count);
   }
   return stale;
 }

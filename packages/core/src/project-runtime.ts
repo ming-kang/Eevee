@@ -14,17 +14,16 @@ import {
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createManagedExecutionEnv, TaskManager } from "@eevee/agent";
 import { readableMarkdown } from "@eevee/genui";
-import type {
-  CreateTicketRequest,
-  ProjectId,
-  ProjectState,
-  SendRouterMessageResponse,
-  StopTicketRequest,
-  Ticket,
-  TicketId,
-  UpdateTicketRequest,
-  WorkerId,
-  WorkerTarget,
+import {
+  type Actor,
+  type ProjectId,
+  type ProjectState,
+  type SendRouterMessageResponse,
+  type TicketId,
+  type TicketTextEditRequest,
+  ticketTitle,
+  type WorkerId,
+  type WorkerTarget,
 } from "@eevee/protocol";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { RouterSubmissionsDoc, type StoredWorker, WorkQueueDoc } from "./docs.ts";
@@ -57,7 +56,14 @@ import {
 import { recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks } from "./task-ops.ts";
 import { sendTicket } from "./ticket-dispatch.ts";
-import { createTicket, updateTicket } from "./ticket-ops.ts";
+import {
+  type CreateTicketInput,
+  closeTicket,
+  closeWorker,
+  createTicket,
+  editTicket,
+  openTicket,
+} from "./ticket-ops.ts";
 import { readStoredTicket, ticketForConversation } from "./ticket-store.ts";
 import { requireWorker, verifyWorkerBindings, workerConversationId } from "./ticket-workers.ts";
 import { projectUsage, ticketUsage } from "./usage.ts";
@@ -146,9 +152,7 @@ export class ProjectRuntime {
       installProjectExtensions({
         registry: this.#registry,
         config: () => this.#config(),
-        createTicket: this.work.create,
-        updateTicket: this.work.update,
-        sendTicket: this.work.send,
+        work: this.work,
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
@@ -353,13 +357,19 @@ export class ProjectRuntime {
     this.#config().genui === false ? reply : readableMarkdown(reply);
 
   readonly work = {
-    create: (input: CreateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
+    create: (input: CreateTicketInput, context: Context = BACKGROUND_CONTEXT) =>
       createTicket(this.#requireHarness(), input, context),
-    update: (id: TicketId, input: UpdateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>
-      updateTicket(this.#requireHarness(), id, input, context, {
-        by: "router",
-        workspaces: this.#config().workspaces,
-      }),
+    open: (id: TicketId, by: Actor = "router", context: Context = BACKGROUND_CONTEXT) =>
+      openTicket(this.#requireHarness(), id, by, context),
+    edit: (id: TicketId, input: TicketTextEditRequest, context: Context = BACKGROUND_CONTEXT) =>
+      editTicket(this.#requireHarness(), id, input, context),
+    close: (id: TicketId, by: Actor = "router", context: Context = BACKGROUND_CONTEXT) =>
+      closeTicket(this.#requireHarness(), id, by, context),
+    closeWorker: (
+      workerId: WorkerId,
+      by: Actor = "router",
+      context: Context = BACKGROUND_CONTEXT,
+    ) => closeWorker(this.#requireHarness(), workerId, by, context),
     send: (
       id: TicketId,
       target: WorkerTarget,
@@ -368,10 +378,6 @@ export class ProjectRuntime {
       context: Context = BACKGROUND_CONTEXT,
     ) => sendTicket(this.#requireHarness(), this.#launcher, id, target, content, taskId, context),
   };
-
-  stopTicket(id: TicketId, input: StopTicketRequest): Promise<Ticket> {
-    return updateTicket(this.#requireHarness(), id, input, BACKGROUND_CONTEXT, { by: "user" });
-  }
 
   async workerConversation(id: TicketId, workerId: WorkerId): Promise<Conversation> {
     const context = BACKGROUND_CONTEXT;
@@ -394,7 +400,7 @@ export class ProjectRuntime {
     );
     return (
       owner &&
-      `Ticket ${owner.ticket.id} "${owner.ticket.title}" · Worker ${owner.worker.id} "${owner.worker.title}"`
+      `Ticket ${owner.ticket.id} "${ticketTitle(owner.ticket.content) || owner.ticket.id}" · Worker ${owner.worker.id} "${owner.worker.title}"`
     );
   }
 

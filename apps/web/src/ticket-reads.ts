@@ -13,10 +13,10 @@ export type TicketReads = {
   readonly failedTasks: PerTicket;
 };
 
-type Finished = Pick<TicketSummary, "id" | "accepted">;
+type Finished = Pick<TicketSummary, "id" | "closedAt">;
 type Failing = Pick<TicketSummary, "id" | "failedTasks">;
 
-const finishedAt = ({ accepted }: Finished) => accepted?.at;
+const finishedAt = ({ closedAt }: Finished) => closedAt;
 
 function parsePerTicket(value: unknown): PerTicket {
   if (!value || typeof value !== "object") return {};

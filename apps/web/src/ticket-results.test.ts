@@ -2,12 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type TicketEvent, type TicketEventOf, WorkerId } from "@eevee/protocol";
 import { buildTimeline, timelineItemTarget } from "./project-events-core.ts";
-import {
-  earlierSpecVersion,
-  endedWithoutReply,
-  replyRecord,
-  replyRecordView,
-} from "./ticket-results-core.ts";
+import { endedWithoutReply, replyRecord, replyRecordView } from "./ticket-results-core.ts";
 
 const workerId = WorkerId.from(7);
 const ended = (seq: number, data: TicketEventOf<"run.ended">["data"]): TicketEvent => ({
@@ -19,7 +14,7 @@ const ended = (seq: number, data: TicketEventOf<"run.ended">["data"]): TicketEve
 });
 
 test("a reply opens at its own turn, and a Worker without one has no record to open", () => {
-  assert.deepEqual(replyRecord({ id: workerId, reply: { entryId: 81, specVersion: 1 } }), {
+  assert.deepEqual(replyRecord({ id: workerId, reply: { entryId: 81 } }), {
     kind: "record",
     workerId,
     entryId: 81,
@@ -62,10 +57,18 @@ test("a run that ended without a reply leads to its Worker's result", () => {
   assert.equal(endedWithoutReply(item), workerId);
 });
 
-test("reports recorded against different requirements are flagged including version 1", () => {
-  assert.equal(earlierSpecVersion(1, 2), 1);
-  assert.equal(earlierSpecVersion(2, 2), undefined);
-  assert.equal(earlierSpecVersion(3, 2), 3);
-  assert.equal(earlierSpecVersion(undefined, 2), undefined);
-  assert.equal(earlierSpecVersion(2, undefined), undefined);
+test("worker result helpers ignore non-terminal or non-run items", () => {
+  assert.equal(
+    endedWithoutReply({ kind: "event", event: { seq: 1, at: 1, type: "ticket.edited", data: {} } }),
+    undefined,
+  );
+  assert.equal(
+    endedWithoutReply({
+      kind: "task",
+      taskId: "task-1" as never,
+      started: undefined,
+      ended: undefined,
+    }),
+    undefined,
+  );
 });

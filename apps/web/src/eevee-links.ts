@@ -9,7 +9,7 @@ import {
   resolveWorkspaceIndex,
   type TicketId,
   type EeveeTicketRef as TicketRef,
-  type WorkerId,
+  WorkerId,
   type WorkspaceFile,
   workspaceBaseName,
 } from "@eevee/protocol";
@@ -23,7 +23,8 @@ export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
 
 type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
 
-export type BoardRef = EeveeTicketRef | EeveeWorkerRef;
+export type WorkerMessageRef = EeveeMessageRef & { readonly workerId: WorkerId };
+export type BoardRef = EeveeTicketRef | EeveeWorkerRef | WorkerMessageRef;
 export type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef;
 
 export type RouterFocus =
@@ -52,14 +53,26 @@ export async function resolveBoardRef(
 ): Promise<{ projectId: ProjectId; selection: BoardSelection }> {
   const projectId = ref.projectId ?? origin;
   if (ref.kind === "ticket") return { projectId, selection: ref.selection };
-  const { workerId, view } = ref;
+  const { workerId } = ref;
   const { ticketId } = await getWorkerTicket(projectId, workerId);
+  if (ref.kind === "message") {
+    return {
+      projectId,
+      selection: {
+        id: ticketId,
+        panel: { kind: "run", workerId },
+        messageFocus: {
+          kind: "message",
+          ticketId,
+          conversationId: WorkerId.number(workerId),
+          key: `${ref.entryId}:0`,
+        },
+      },
+    };
+  }
   return {
     projectId,
-    selection: {
-      id: ticketId,
-      ...(view ? { resultFocus: { workerId, view } } : { panel: { kind: "run", workerId } }),
-    },
+    selection: { id: ticketId, panel: { kind: "run", workerId } },
   };
 }
 
@@ -89,16 +102,7 @@ export function parseEeveeRef(href: string, routerEntryId?: number): EeveeRef | 
   const ref = parseRef(href);
   if (ref?.kind === "file" && routerEntryId !== undefined) return { ...ref, routerEntryId };
   if (ref?.kind !== "ticket") return ref;
-  const { ticketId, revision, item } = ref;
-  return {
-    ...ref,
-    selection: {
-      id: ticketId,
-      ...(revision !== undefined && {
-        delivery: { revision, ...(item && { item }) },
-      }),
-    },
-  };
+  return { ...ref, selection: { id: ref.ticketId } };
 }
 
 export function eeveeFileToQuoteAnchor(

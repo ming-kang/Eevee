@@ -44,24 +44,22 @@ test("a finished Mermaid fence shows its drawing, or its source and why it can�
   assert.ok(!hasDiagram("A mermaid ```js\nx\n```"));
 });
 
-test("internal links can only navigate to an exact Ticket, acceptance revision and artifact", () => {
+test("internal links navigate to a Ticket, Worker, or Worker message and reject retired routes", () => {
   const ticketLink = (href: string) => {
     const ref = parseEeveeRef(href);
     return ref?.kind === "ticket" ? ref.selection : undefined;
   };
   const ticket = "eevee:t-17";
-  const id = 2;
-  const item = `${ticket}/delivery/13/item/${id}`;
-  const root = { id: "t-17" };
-  assert.deepEqual(ticketLink(ticket), root);
-  assert.deepEqual(ticketLink(`${ticket}/delivery/13`), { ...root, delivery: { revision: 13 } });
-  assert.deepEqual(ticketLink(item), { ...root, delivery: { revision: 13, item: id } });
+  const item = "eevee:w-42/m-13";
+  assert.deepEqual(ticketLink(ticket), { id: "t-17" });
+  assert.deepEqual(parseEeveeRef("eevee:w-42"), { kind: "worker", workerId: "w-42" });
+  assert.deepEqual(parseEeveeRef(item), { kind: "message", workerId: "w-42", entryId: 13 });
   assert.match(
-    renderMarkdown(`[图 **6**](${item})`, "en", undefined, undefined, {
+    renderMarkdown(`[图 **6**](${ticket})`, "en", undefined, undefined, {
       address: () => "#/p-1/t-17",
     }),
     new RegExp(
-      `<a class="ticket-link" data-place-link="${item}" href="#/p-1/t-17">图 <strong>6</strong></a>`,
+      `<a class="ticket-link" data-place-link="${ticket}" href="#/p-1/t-17">图 <strong>6</strong></a>`,
     ),
   );
   for (const href of [
@@ -70,11 +68,14 @@ test("internal links can only navigate to an exact Ticket, acceptance revision a
     `${ticket}/1.2`,
     `${ticket}/9007199254740991`,
     `${ticket}/1/no`,
-    `${item}?other`,
-    `${item}/next`,
+    `${ticket}?other`,
+    `${ticket}/next`,
     `${ticket}x`,
-    `${ticket}/delivery/13/item/0`,
-    `${ticket}/delivery/013`,
+    "eevee:t-17/delivery/13/item/2",
+    "eevee:w-42/report",
+    "eevee:w-42/result",
+    "eevee:w-42/m-0",
+    "eevee:w-42/m-013",
     `${ticket}/1/%22onclick=`,
   ]) {
     assert.equal(ticketLink(href), undefined);

@@ -17,7 +17,6 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client";
-import { TICKET_STATE_LABELS } from "./board.ts";
 import type { Translate } from "./i18n-core.ts";
 import { failureTitle } from "./run-feedback.ts";
 import type { ReplyRecord } from "./ticket-results-core.ts";
@@ -68,11 +67,6 @@ type TaskEnded = TicketEventOf<"task.ended">;
 export type TimelineItem =
   | { readonly kind: "event"; readonly event: TicketEvent }
   | {
-      readonly kind: "progress";
-      readonly event: TicketEventOf<"progress.set">;
-      readonly count: number;
-    }
-  | {
       readonly kind: "task";
       readonly taskId: BackgroundTaskId;
       readonly started?: TaskStarted;
@@ -104,9 +98,7 @@ export function timelineItemTarget(item: TimelineItem): TimelineTarget | undefin
   }
   if (
     item.kind === "event" &&
-    (item.event.type === "run.assigned" ||
-      item.event.type === "run.steered" ||
-      item.event.type === "run.stopping")
+    (item.event.type === "run.assigned" || item.event.type === "run.steered")
   ) {
     return item.event.workerId === undefined
       ? undefined
@@ -115,19 +107,13 @@ export function timelineItemTarget(item: TimelineItem): TimelineTarget | undefin
   return undefined;
 }
 
-export function timelineItemTone(item: TimelineItem): "failed" | "blocked" | undefined {
+export function timelineItemTone(item: TimelineItem): "failed" | undefined {
   if (item.kind === "task") {
     return item.ended !== undefined && FAILED_TASK_STATUSES.has(item.ended.data.status)
       ? "failed"
       : undefined;
   }
-  if (item.kind === "progress") return undefined;
-  const { event } = item;
-  if (event.type === "run.ended") {
-    if (event.data.outcome === "failed") return "failed";
-    if (event.data.blocked) return "blocked";
-  }
-  if (event.type === "ticket.status" && event.data.to === "blocked") return "blocked";
+  if (item.event.type === "run.ended" && item.event.data.outcome === "failed") return "failed";
   return undefined;
 }
 
@@ -139,7 +125,6 @@ export function buildTimeline(events: readonly TicketEvent[]): TimelineRun[] {
   >();
   const tasks = new Map<string, number>();
   for (const event of sorted) {
-    if (event.type === "progress.set" && !event.data.text) continue;
     const key = event.workerId ?? "ticket";
     let group = runs.get(key);
     if (group === undefined) {
@@ -148,15 +133,6 @@ export function buildTimeline(events: readonly TicketEvent[]): TimelineRun[] {
     }
     group.at = Math.max(group.at, event.at);
     const items = group.items;
-    if (event.type === "progress.set") {
-      const last = items.at(-1);
-      if (last?.kind === "progress") {
-        items[items.length - 1] = { kind: "progress", event, count: last.count + 1 };
-      } else {
-        items.push({ kind: "progress", event, count: 1 });
-      }
-      continue;
-    }
     if (event.type === "task.started" || event.type === "task.ended") {
       const taskKey = `${key}:${event.data.taskId}`;
       const index = tasks.get(taskKey);
@@ -209,46 +185,38 @@ export function describeEvent(event: TicketEvent, t: Translate): string {
       return t("Ticket created");
     case "ticket.edited":
       return t("Ticket edited");
-    case "ticket.status": {
-      const { from, to, reason } = event.data;
-      if (to === "open") return t(from === "blocked" ? "No longer blocked" : "Reopened ticket");
-      return reason ? t("Blocked: {reason}", { reason }) : t(TICKET_STATE_LABELS[to]);
-    }
+    case "ticket.closed":
+      return t("Ticket closed by {actor}", {
+        actor: t(event.data.by === "user" ? "You" : "Router"),
+      });
+    case "ticket.opened":
+      return t("Ticket opened by {actor}", {
+        actor: t(event.data.by === "user" ? "You" : "Router"),
+      });
     case "run.assigned":
       return t("Assigned: {title}", { title: event.data.title });
-    case "run.stopping":
-      return t(event.data.by === "user" ? "You asked it to stop" : "Router asked it to stop");
+    case "worker.closed":
+      return t("Worker closed by {actor}", {
+        actor: t(event.data.by === "user" ? "You" : "Router"),
+      });
     case "run.queued":
       return t("Queued at position {position}", { position: event.data.position });
     case "run.started":
       return t("{worker} started", { worker: event.workerId ?? t("Worker") });
     case "run.steered":
       return t("Message: {preview}", { preview: event.data.preview });
-    case "progress.set":
-      return event.data.text;
-    case "report.described":
-      return t(
-        event.data.saved
-          ? "Report saved: {description}"
-          : "Report description updated: {description}",
-        { description: event.data.description },
-      );
-    case "todo.checked":
-      return t(event.data.done ? "Checked: {text}" : "Unchecked: {text}", {
-        text: event.data.text,
-      });
     case "task.started":
       return t("Task started: {command}", { command: event.data.command });
     case "task.ended":
       return taskOutcome(t("Background task"), event.data, t);
     case "run.ended": {
-      const { outcome, blocked, reason } = event.data;
+      const { outcome, reason } = event.data;
       if (outcome === "stopped") return t("Run stopped");
       if (outcome === "failed")
         return t("Run failed: {reason}", {
           reason: reason ? failureTitle({ reason }, t) : t("Failed"),
         });
-      return t(blocked ? "Blocked: reply received" : "Reply received");
+      return t("Reply received");
     }
     case "question.created":
       return t("Router asked a question");

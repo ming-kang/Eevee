@@ -5,13 +5,16 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   fauxToolCall as call,
+  contentText,
   fauxText,
   fauxThinking,
   fauxAssistantMessage as reply,
   type ToolCall,
 } from "@earendil-works/pi-ai";
-import { AssistantEntry } from "@earendil-works/pi-durable";
-import { type TicketId, WorkerId } from "@eevee/protocol";
+import { AssistantEntry, type EntryId } from "@earendil-works/pi-durable";
+import { compile } from "@earendil-works/pi-schema";
+import type { TicketId, WorkerId } from "@eevee/protocol";
+import { workerHistoryTool } from "../src/history/worker.ts";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -22,62 +25,130 @@ import {
   messageText,
   openTestProject,
   routerSendTicket,
-  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
 
-function inspector() {
-  let calls: ToolCall[] = [];
-  const results: { error: boolean; text: string }[] = [];
+function probeBrain(
+  extra?: (ctx: { lastText: string; toolResult: boolean }) => ReturnType<typeof reply> | undefined,
+) {
+  let queued: ToolCall[] = [];
+  let probing = false;
   const responses = fauxResponses((ctx) => {
     const last = lastNonSystem(ctx);
-    const text = last ? messageText(last) : "";
-    if (last?.role === "user" && text.endsWith("Inspect records."))
-      return reply(calls, { stopReason: "toolUse" });
-    if (last?.role === "user" && text.endsWith("Run experiment one."))
-      return reply(
-        [
-          fauxThinking("Private thinking"),
-          fauxText("Observe the first input."),
-          call("read", { path: "experiment.log" }),
-        ],
-        { stopReason: "toolUse" },
-      );
-    if (last?.role === "toolResult" && last.toolName === "read")
-      return reply("First report: focus was lost.");
-    if (last?.role === "toolResult") {
-      for (const msg of ctx.messages.slice(-calls.length)) {
-        if (msg.role === "toolResult") results.push({ error: msg.isError, text: messageText(msg) });
-      }
+    const lastText = last ? messageText(last) : "";
+    if (last?.role === "user" && lastText.includes("Run history probe")) {
+      probing = true;
+      const batch = queued;
+      queued = [];
+      return batch.length ? reply(batch, { stopReason: "toolUse" }) : reply("Empty probe.");
     }
-    return reply("Finished.");
+    if (probing && last?.role === "toolResult") {
+      probing = false;
+      return reply("Probe finished.");
+    }
+    const custom = extra?.({ lastText, toolResult: last?.role === "toolResult" });
+    if (custom) return custom;
+    return reply("Default worker reply.");
   }, 80);
-  async function inspect(
-    project: ProjectHandle,
-    ticketId: TicketId,
-    viewer: "own" | "ticket",
-    ...tools: ToolCall[]
-  ) {
-    results.length = 0;
-    calls = tools;
-    const { workerId } = await routerSendTicket(
-      project,
-      ticketId,
-      { kind: "start", title: "Inspector", history: viewer },
-      "Inspect records.",
-    );
-    await waitFor(() => isProjectQuiet(project), "history results");
-    assert.equal(results.length, calls.length);
-    return { workerId, results: [...results] };
-  }
-  return { responses, inspect };
+  return {
+    responses,
+    async run(
+      project: ProjectHandle,
+      ticketId: TicketId,
+      workerId: WorkerId,
+      ...calls: ToolCall[]
+    ) {
+      await waitFor(() => isProjectQuiet(project), "Worker idle before probe");
+      const { items: beforeItems } = await project.tickets.entries(
+        ticketId,
+        workerId,
+        { order: "descending" },
+        1,
+      );
+      const before = beforeItems[0]?.id ?? 0;
+      queued = calls;
+      await routerSendTicket(
+        project,
+        ticketId,
+        { kind: "send", workerId },
+        `Run history probe ${Math.random()}`,
+      );
+      await waitFor(() => isProjectQuiet(project), "history probe results");
+      const { items } = await project.tickets.entries(
+        ticketId,
+        workerId,
+        { order: "ascending", minEntryId: (before + 1) as EntryId },
+        500,
+      );
+      const byCallId = new Map(
+        items
+          .flatMap((entry) => entry.model ?? [])
+          .filter((message) => message.role === "toolResult")
+          .map((message) => [
+            message.toolCallId,
+            { error: message.isError, text: contentText(message.content) },
+          ]),
+      );
+      const results = calls.map((toolCall) => {
+        const found = byCallId.get(toolCall.id);
+        assert.ok(found, `missing tool result for ${toolCall.id}`);
+        return found;
+      });
+      assert.equal(results.length, calls.length);
+      return { results };
+    },
+  };
 }
 
-test("history follows the report's run across compaction, later runs and restart", async (t) => {
-  const { responses, inspect } = inspector();
+test("worker history parameters have no workerId and never return a peer's entries", async (t) => {
+  const schema = compile(workerHistoryTool.parameters);
+  const props = (workerHistoryTool.parameters as { properties: Record<string, unknown> })
+    .properties;
+  assert.deepEqual(Object.keys(props).sort(), ["action", "from", "limit", "offset", "query", "to"]);
+  assert.equal(schema.check({ action: "search", query: "Alpha", workerId: "w-1" }), false);
+
+  const probe = probeBrain();
+  const f = await openTestProject({ responses: probe.responses });
+  t.after(() => f.close());
+  const { project } = f;
+  const first = await startTicket(project, { title: "Alpha", prompt: "Alpha secret zebra." });
+  const second = await routerSendTicket(
+    project,
+    first.id,
+    { kind: "start", title: "Beta" },
+    "Beta own prompt.",
+  );
+  await waitFor(() => isProjectQuiet(project), "both Workers replied");
+
+  const { results } = await probe.run(
+    project,
+    first.id,
+    second.workerId,
+    call("history", { action: "search", query: "Alpha secret" }),
+    call("history", { action: "read", from: 1, to: 99999 }),
+    call("history", { action: "search", query: "Beta own prompt" }),
+    call("history", { action: "read", from: 1, to: 99999, workerId: first.workerId }),
+  );
+  assert.deepEqual(
+    results.map((result) => result.error),
+    [false, false, false, true],
+  );
+  assert.match(results[0]?.text ?? "", /No matches/);
+  assert.doesNotMatch(results[1]?.text ?? "", /Alpha secret zebra/);
+  assert.match(results[1]?.text ?? "", /Beta own prompt\./);
+  assert.match(results[2]?.text ?? "", /Beta own prompt\./);
+});
+
+test("self history follows its own conversation across compaction, later runs and restart", async (t) => {
+  const probe = probeBrain(({ lastText, toolResult }) => {
+    if (!toolResult && lastText.endsWith("Run experiment one."))
+      return reply([call("read", { path: "experiment.log" })], { stopReason: "toolUse" });
+    if (toolResult) return reply("First report: focus was lost.");
+    return undefined;
+  });
   const f = await openTestProject({
-    responses,
+    responses: probe.responses,
     setup: (dir) =>
       writeFile(join(dir, "experiment.log"), "original compositionend [1] before repaint"),
   });
@@ -87,141 +158,79 @@ test("history follows the report's run across compaction, later runs and restart
     title: "Focus",
     prompt: "Run experiment one.",
   });
-  await waitFor(() => isProjectQuiet(project), "first report");
-  await saveReport(project, id, workerId);
+  await waitFor(() => isProjectQuiet(project), "first reply");
   const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 20);
   const log = items.find((entry) => entry.model?.[0]?.role === "toolResult");
   assert.ok(log);
+
+  await compactTicketWorker(project, workerId);
   await routerSendTicket(
     project,
     id,
-    { kind: "start", title: "Keyboard" },
-    "Other compositionend [1]",
+    { kind: "send", workerId },
+    "Later direction without matching token",
   );
-  await waitFor(() => isProjectQuiet(project), "other Worker");
-  const later = await routerSendTicket(
-    project,
-    id,
-    { kind: "start", title: "Later" },
-    "Later compositionend [1]",
-  );
-  await waitFor(() => isProjectQuiet(project), "second experiment");
-  await saveReport(project, id, later.workerId);
-  assert.equal(await compactTicketWorker(project, workerId), true);
+  await waitFor(() => isProjectQuiet(project), "follow-up reply");
+
   const reopened = await f.restart();
-  const { results } = await inspect(
+  const { results } = await probe.run(
     reopened,
     id,
-    "ticket",
-    call("history", { action: "search", workerId, query: "compositionend [1]" }),
-    call("history", { action: "read", workerId, from: 1, to: 99999 }),
-    call("history", { action: "read", workerId, from: log.id, to: log.id }),
-    call("history", { action: "read", workerId: later.workerId }),
+    workerId,
+    call("history", { action: "search", query: "compositionend [1]" }),
+    call("history", { action: "read", from: 1, to: 99999 }),
+    call("history", { action: "read", from: log.id, to: log.id }),
   );
   for (const result of results) assert.equal(result.error, false, result.text);
-  const [search, first, excerpt, third] = results.map((r) => r.text);
-  assert.ok(search && first && excerpt && third);
-  assert.match(search, new RegExp(`${workerId}`));
+  const [search, full, excerpt] = results.map((result) => result.text);
+  assert.ok(search && full && excerpt);
   assert.match(search, new RegExp(`#${log.id}.*read`));
   assert.match(search, /original compositionend \[1\]/);
-  assert.match(
-    first,
-    /Run experiment one\.[\s\S]*Observe the first input\.[\s\S]*experiment.log[\s\S]*before repaint[\s\S]*First report/,
-  );
+  assert.match(full, /Run experiment one\.[\s\S]*before repaint[\s\S]*First report/);
   assert.match(excerpt, /before repaint/);
-  assert.doesNotMatch(excerpt, /First report|experiment.log/);
-  assert.doesNotMatch(
-    [search, first, excerpt].join("\n"),
-    /Other compositionend|Later compositionend|Private thinking|<worker-role>/,
-  );
-  assert.match(third, /Later compositionend/);
-  assert.doesNotMatch(third, /experiment one|before repaint|Other compositionend/);
+  assert.doesNotMatch(excerpt, /First report|Run experiment one/);
 });
 
-test("an independent Worker can only read its own history, even after compaction", async (t) => {
-  const { responses, inspect } = inspector();
-  const f = await openTestProject({ responses });
-  t.after(() => f.close());
-  const p = f.project;
-  const first = await startTicket(p, {
-    title: "Original",
-    workerTitle: "Peer title",
-    prompt: "Peer experiment",
-  });
-  const { id } = first;
-  await waitFor(() => isProjectQuiet(p), "original");
-  await saveReport(p, id, first.workerId);
-  const own = await routerSendTicket(
-    p,
-    id,
-    { kind: "start", title: "Blind", history: "own" },
-    "Personal observation.",
-  );
-  await waitFor(() => isProjectQuiet(p), "independent report");
-  await saveReport(p, id, own.workerId);
-  assert.equal(await compactTicketWorker(p, own.workerId), true);
-  const { results, workerId } = await inspect(
-    p,
-    id,
-    "own",
-    call("history", { action: "search", workerId: first.workerId, query: "Peer" }),
-    call("history", { action: "read", workerId: first.workerId }),
-    call("history", { action: "read", workerId: WorkerId.from(999) }),
-    call("history", { action: "read", workerId: own.workerId }),
-    call("history", { action: "search", query: "Inspect records" }),
-    call("history", { action: "read" }),
-  );
-  assert.deepEqual(
-    results.map((r) => r.error),
-    [true, true, true, true, false, false],
-  );
-  assert.deepEqual(results[0], results[2]);
-  assert.deepEqual(results[1], results[2]);
-  assert.deepEqual(results[3], results[2]);
-  for (const result of results.slice(4)) assert.match(result.text, /Inspect records/);
-  const { items } = await p.tickets.entries(id, workerId, { order: "ascending" }, 50);
-  assert.doesNotMatch(JSON.stringify(items), /Peer experiment|Peer title|Personal observation/);
-});
-
-test("long tool output can be read in order without splitting Unicode characters", async (t) => {
-  const { responses, inspect } = inspector();
+test("long tool output is read from own history in order without splitting Unicode characters", async (t) => {
   const log = `start ${"🧪".repeat(9500)} finish`;
+  const probe = probeBrain(({ lastText, toolResult }) =>
+    !toolResult && lastText.endsWith("Read big log.")
+      ? reply([call("read", { path: "big.log" })], { stopReason: "toolUse" })
+      : undefined,
+  );
   const f = await openTestProject({
-    responses,
-    setup: (dir) => writeFile(join(dir, "experiment.log"), log),
+    responses: probe.responses,
+    setup: (dir) => writeFile(join(dir, "big.log"), log),
   });
   t.after(() => f.close());
   const p = f.project;
-  const { id, workerId } = await startTicket(p, {
-    title: "Focus",
-    prompt: "Run experiment one.",
-  });
+  const { id, workerId } = await startTicket(p, { title: "Long log", prompt: "Read big log." });
   await waitFor(() => isProjectQuiet(p), "long experiment");
-  await saveReport(p, id, workerId);
   const { items } = await p.tickets.entries(id, workerId, { order: "ascending" }, 20);
-  const entry = items.find((e) => e.model?.[0]?.role === "toolResult");
+  const entry = items.find((item) => item.model?.[0]?.role === "toolResult");
   assert.ok(entry);
-  const args = { action: "read", workerId, from: entry.id, to: entry.id };
-  const first = await inspect(p, id, "ticket", call("history", args));
+
+  const args = { action: "read", from: entry.id, to: entry.id };
+  const first = await probe.run(p, id, workerId, call("history", args));
   const page = first.results[0]?.text ?? "";
   assert.match(page, /start 🧪/);
   assert.doesNotMatch(page, /finish|�/);
-  assert.ok(page.length < 17000);
   const match = /from=(\d+) to=(\d+) offset=(\d+)/.exec(page);
   assert.ok(match);
   assert.equal(Number(match[1]), entry.id);
   assert.equal(Number(match[2]), entry.id);
-  const next = await inspect(
+
+  const next = await probe.run(
     p,
     id,
-    "ticket",
+    workerId,
     call("history", { ...args, offset: Number(match[3]) }),
     call("history", { ...args, offset: 999999 }),
   );
   const tail = next.results[0]?.text ?? "";
-  assert.ok(next.results[1]?.error);
+  assert.equal(next.results[1]?.error, true);
   assert.match(tail, /🧪 finish/);
-  assert.doesNotMatch(tail, /�|offset=/);
+  assert.doesNotMatch(tail, /�/);
   assert.equal((page + tail).match(/🧪/gu)?.length, 9500);
 });
 
@@ -239,14 +248,13 @@ test("a Worker finds sparse matches beyond the first batch while read still page
             call("history", search),
             call("history", { action: "read" }),
           ],
-          {
-            stopReason: "toolUse",
-          },
+          { stopReason: "toolUse" },
         );
       }
-      if (last?.role === "toolResult") {
+      if (last?.role === "toolResult" && last.toolName === "history") {
         for (const message of ctx.messages.slice(pages.length ? -1 : -3)) {
-          if (message.role === "toolResult") pages.push(messageText(message));
+          if (message.role === "toolResult" && message.toolName === "history")
+            pages.push(messageText(message));
         }
         const continuation = /from=(\d+) to=(\d+)/.exec(messageText(last));
         if (continuation) {
@@ -259,11 +267,7 @@ test("a Worker finds sparse matches beyond the first batch while read still page
   });
   t.after(() => f.close());
   const p = f.project;
-  const { id, workerId } = await startTicket(p, {
-    title: "Review",
-    prompt: "First instruction",
-    history: "own",
-  });
+  const { id, workerId } = await startTicket(p, { title: "Review", prompt: "First instruction" });
   for (let n = 1; n <= 36; n++) {
     await routerSendTicket(p, id, { kind: "send", workerId }, `Instruction ${n}.`);
   }
@@ -279,9 +283,12 @@ test("a Worker finds sparse matches beyond the first batch while read still page
   }
 });
 
-test("report search bounds misses and resumes at the next entry after a hit", async (t) => {
-  const { responses, inspect } = inspector();
-  const f = await openTestProject({ responses, config: { limits: { maxActiveWorkers: 0 } } });
+test("history search bounds misses and resumes at the next entry after a hit", async (t) => {
+  const probe = probeBrain();
+  const f = await openTestProject({
+    responses: probe.responses,
+    config: { limits: { maxActiveWorkers: 0 } },
+  });
   t.after(() => f.close());
   const p = f.project;
   const { id, workerId } = await startTicket(p, { title: "Sparse", prompt: "Start." });
@@ -298,13 +305,12 @@ test("report search bounds misses and resumes at the next entry after a hit", as
     return { first, last, hit, tail };
   }, BACKGROUND_CONTEXT);
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 1 } }));
-  await waitFor(() => isProjectQuiet(p), "sparse report");
-  await saveReport(p, id, workerId);
-  const args = { action: "search", workerId, query: "[x]", limit: 1, to: tail.id };
+
+  const args = { action: "search", query: "[x]", limit: 1, to: tail.id };
   const search = async (from: number) => {
     const {
       results: [result],
-    } = await inspect(p, id, "ticket", call("history", { ...args, from }));
+    } = await probe.run(p, id, workerId, call("history", { ...args, from }));
     assert.ok(result && !result.error, result?.text);
     return result.text;
   };
@@ -320,20 +326,19 @@ test("report search bounds misses and resumes at the next entry after a hit", as
   assert.doesNotMatch(end, /First|Continue with/);
 });
 
-test("history rejects invalid ranges and Workers whose reply is not a saved report", async (t) => {
-  const { responses, inspect } = inspector();
-  const f = await openTestProject({ responses });
+test("history rejects invalid ranges and parameters without exposing peers", async (t) => {
+  const probe = probeBrain();
+  const f = await openTestProject({ responses: probe.responses });
   t.after(() => f.close());
   const p = f.project;
   const first = await startTicket(p, { title: "First", prompt: "First source" });
-  const { id } = first;
   const second = await startTicket(p, { title: "Second", prompt: "Unrelated source" });
-  await waitFor(() => isProjectQuiet(p), "both reports");
-  await saveReport(p, first.id, first.workerId);
-  const invalid = await inspect(
+  await waitFor(() => isProjectQuiet(p), "both replies");
+
+  const invalid = await probe.run(
     p,
-    id,
-    "ticket",
+    first.id,
+    first.workerId,
     call("history", { action: "search", query: "source", workerId: second.workerId }),
     call("history", { action: "search", query: "source", limit: 0 }),
     call("history", { action: "search", query: "source", limit: 31 }),
@@ -343,6 +348,6 @@ test("history rejects invalid ranges and Workers whose reply is not a saved repo
     call("history", { action: "read", from: 10, to: 1 }),
     call("history", { action: "search", query: "  " }),
   );
-  assert.ok(invalid.results.every((r) => r.error));
+  assert.ok(invalid.results.every((result) => result.error));
   assert.doesNotMatch(JSON.stringify(invalid.results), /Unrelated source/);
 });

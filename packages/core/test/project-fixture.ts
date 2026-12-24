@@ -22,13 +22,12 @@ import {
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import {
-  type CreateTicketRequest,
   ProjectId,
   type SendTicketResponse,
   type Ticket,
   type TicketId,
+  type TicketTextEditRequest,
   type TicketWorker,
-  type UpdateTicketRequest,
   type WorkerId,
   type WorkerTarget,
 } from "@eevee/protocol";
@@ -42,23 +41,8 @@ import {
 } from "../src/index.ts";
 import type { OpenProjectDeps } from "../src/project.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
-import { saveReportInTx } from "../src/ticket-results.ts";
-import { requireTicketInTx } from "../src/ticket-store.ts";
+import type { CreateTicketInput } from "../src/ticket-ops.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-
-export async function saveReport(
-  project: Pick<ProjectHandle, "harness">,
-  ticketId: TicketId,
-  workerId: WorkerId,
-  description = "Verified.",
-): Promise<void> {
-  await project.harness.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, ticketId);
-    const worker = ticket.workers.find((item) => item.id === workerId);
-    assert.ok(worker?.reply);
-    await saveReportInTx(tx, ticket, worker, worker.reply.entryId, description);
-  }, BACKGROUND_CONTEXT);
-}
 
 export async function workerOf(
   project: Pick<ProjectHandle, "tickets">,
@@ -114,19 +98,43 @@ export const newRouterTask = () => nextTaskId++;
 
 export function routerCreateTicket(
   project: Pick<ProjectHandle, "router">,
-  input: CreateTicketRequest,
+  input: CreateTicketInput,
   context?: Context,
 ): Promise<Ticket> {
   return project.router.work.create({ profile: "Balanced", ...input }, context);
 }
 
-export function routerUpdateTicket(
+export function routerOpenTicket(
   project: Pick<ProjectHandle, "router">,
   ticketId: TicketId,
-  input: UpdateTicketRequest,
   context?: Context,
 ): Promise<Ticket> {
-  return project.router.work.update(ticketId, input, context);
+  return project.router.work.open(ticketId, "router", context);
+}
+
+export function routerEditTicket(
+  project: Pick<ProjectHandle, "router">,
+  ticketId: TicketId,
+  input: TicketTextEditRequest,
+  context?: Context,
+): Promise<Ticket> {
+  return project.router.work.edit(ticketId, input, context);
+}
+
+export function routerCloseTicket(
+  project: Pick<ProjectHandle, "router">,
+  ticketId: TicketId,
+  context?: Context,
+): Promise<Ticket> {
+  return project.router.work.close(ticketId, "router", context);
+}
+
+export function routerCloseWorker(
+  project: Pick<ProjectHandle, "router">,
+  workerId: WorkerId,
+  context?: Context,
+): Promise<Ticket> {
+  return project.router.work.closeWorker(workerId, "router", context);
 }
 
 export function routerSendTicket(
@@ -169,11 +177,11 @@ export async function startTicket(
     readonly prompt: string;
     readonly profile?: string;
     readonly workerTitle?: string;
-    readonly history?: "own" | "ticket";
+    readonly content?: string;
   },
 ): Promise<StartedTicket> {
   const created = await routerCreateTicket(project, {
-    title: input.title,
+    content: input.content ?? `# ${input.title}\n`,
     ...(input.profile === undefined ? {} : { profile: input.profile }),
   });
   const { ticket: sent } = await routerSendTicket(
@@ -182,7 +190,6 @@ export async function startTicket(
     {
       kind: "start",
       title: input.workerTitle ?? input.title,
-      ...(input.history === undefined ? {} : { history: input.history }),
     },
     input.prompt,
   );
@@ -198,11 +205,7 @@ export async function isProjectQuiet(
   if (project.busy) return false;
   const state = await project.snapshot();
   if (state.router.activity === "running") return false;
-  if (
-    state.tickets.some((ticket) => ticket.activity === "running" || ticket.activity === "stopping")
-  ) {
-    return false;
-  }
+  if (state.tickets.some((ticket) => ticket.activity === "running")) return false;
   const outbox = await project.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);
   return (outbox?.pending.length ?? 0) === 0 && !project.busy;
 }

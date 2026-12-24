@@ -48,47 +48,73 @@ test("absolute links keep the original project even when both projects have t-1 
     assert.equal(worker, workerId);
     return { ticketId };
   };
-  for (const view of [undefined, "report", "result"] as const) {
-    const href = formatEeveeRef({ kind: "worker", projectId: projectA, workerId, view });
-    const ref = parseEeveeRef(href);
-    assert.ok(ref?.kind === "worker");
-    assert.deepEqual(await resolveBoardRef(ref, projectB, lookup), {
-      projectId: projectA,
-      selection: {
-        id: ticketId,
-        ...(view ? { resultFocus: { workerId, view } } : { panel: { kind: "run", workerId } }),
-      },
-    });
-    await assert.rejects(
-      resolveBoardRef(ref, projectB, async (id) => {
-        assert.equal(id, projectA);
-        throw new Error("gone");
-      }),
-      /gone/,
-    );
-    assert.match(renderMarkdown(`[worker](${href})`), new RegExp(`data-place-link="${href}"`));
-    assert.equal(segmentMarkdown(`[worker](${href})`, { genui: false })[0]?.kind, "cards");
-  }
-  const ref = parseEeveeRef(`eevee:${projectA}/t-1/delivery/23/item/2`);
-  assert.ok(ref?.kind === "ticket");
-  assert.deepEqual(await resolveBoardRef(ref, projectB, async () => assert.fail()), {
+  const href = formatEeveeRef({ kind: "worker", projectId: projectA, workerId });
+  assert.equal(href, `eevee:${projectA}/w-42`);
+  const ref = parseEeveeRef(href);
+  assert.ok(ref?.kind === "worker");
+  assert.deepEqual(await resolveBoardRef(ref, projectB, lookup), {
     projectId: projectA,
-    selection: { id: ticketId, delivery: { revision: 23, item: 2 } },
+    selection: { id: ticketId, panel: { kind: "run", workerId } },
+  });
+  await assert.rejects(
+    resolveBoardRef(ref, projectB, async (id) => {
+      assert.equal(id, projectA);
+      throw new Error("gone");
+    }),
+    /gone/,
+  );
+  assert.match(renderMarkdown(`[worker](${href})`), new RegExp(`data-place-link="${href}"`));
+  assert.equal(segmentMarkdown(`[worker](${href})`, { genui: false })[0]?.kind, "cards");
+
+  const messageHref = formatEeveeRef({
+    kind: "message",
+    projectId: projectA,
+    workerId,
+    entryId: 318,
+  });
+  assert.equal(messageHref, `eevee:${projectA}/w-42/m-318`);
+  const messageRef = parseEeveeRef(messageHref);
+  assert.ok(messageRef?.kind === "message");
+  assert.equal(messageRef.workerId, workerId);
+  const resolvedMessage = await resolveBoardRef({ ...messageRef, workerId }, projectB, lookup);
+  assert.equal(resolvedMessage.projectId, projectA);
+  assert.deepEqual(resolvedMessage.selection, {
+    id: ticketId,
+    panel: { kind: "run", workerId },
+    messageFocus: {
+      kind: "message",
+      ticketId,
+      conversationId: WorkerId.number(workerId),
+      key: "318:0",
+    },
   });
 });
 
-test("parses ticket and worker eevee refs with board selections", () => {
+test("parses ticket and worker eevee refs with board selections and rejects retired paths", () => {
   assert.deepEqual(parseEeveeRef("eevee:t-17"), {
     kind: "ticket",
     ticketId: "t-17",
     selection: { id: "t-17" },
   });
-  assert.deepEqual(parseEeveeRef("eevee:w-42/report"), {
-    kind: "worker",
-    workerId: "w-42",
-    view: "report",
+  assert.deepEqual(parseEeveeRef("eevee:w-42"), { kind: "worker", workerId: "w-42" });
+  assert.deepEqual(parseEeveeRef(`eevee:${projectA}/m-27`), {
+    kind: "message",
+    projectId: projectA,
+    entryId: 27,
   });
-  assert.equal(parseEeveeRef("eevee:w-1/report/2"), undefined);
+  assert.deepEqual(parseEeveeRef("eevee:w-3/m-42"), {
+    kind: "message",
+    workerId: "w-3",
+    entryId: 42,
+  });
+  for (const retired of [
+    "eevee:w-42/report",
+    "eevee:w-42/result",
+    "eevee:t-17/delivery/9",
+    "eevee:t-17/delivery/9/item/2",
+    "eevee:w-1/report/2",
+  ])
+    assert.equal(parseEeveeRef(retired), undefined, retired);
 });
 
 test("parses workspace file, line range, diff and workspace hint refs while blocking traversal", () => {
@@ -322,13 +348,7 @@ test("retainWorkspaceImages prevents loading flicker across streaming settle and
 
 test("Invalid links stay inert and non-file images never resolve as files", () => {
   const href = "eevee:m-27";
-  for (const invalid of [
-    "eevee:m-0",
-    "eevee:m-01",
-    `${href}/extra`,
-    `eevee:${projectA}/m-27`,
-    "eevee:unknown",
-  ]) {
+  for (const invalid of ["eevee:m-0", "eevee:m-01", `${href}/extra`, "eevee:unknown"]) {
     assert.equal(parseEeveeRef(invalid), undefined);
     assert.doesNotMatch(renderMarkdown(`[invalid](${invalid})`), /<button|<a /);
   }

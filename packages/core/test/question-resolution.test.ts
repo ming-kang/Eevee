@@ -54,20 +54,13 @@ async function addTicket(harness: Harness, id: TicketId) {
     const doc = await tx.doc(TicketDoc, id, null);
     doc.ticket ??= {
       id,
-      title: "Ticket",
-      status: "open",
-      body: "",
-      specVersion: 1,
-      round: 1,
-      acceptances: [],
-      todos: [],
+      content: "# Ticket\n",
       workers: [],
       activeTasks: 0,
       failedTasks: 0,
       createdAt: 1,
       updatedAt: 1,
       revision: 1,
-      lastTodo: 0,
     };
   }, BACKGROUND_CONTEXT);
 }

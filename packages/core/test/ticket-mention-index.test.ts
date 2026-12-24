@@ -3,7 +3,7 @@ import test from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { AssistantEntry, UserEntry } from "@earendil-works/pi-durable";
-import { annotationBlock, TicketId, WorkerId } from "@eevee/protocol";
+import { annotationBlock, TicketId } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { openTestProject, routerCreateTicket } from "./project-fixture.ts";
 
@@ -11,8 +11,8 @@ test("sparse ticket history is indexed across pages, tickets and restarts", asyn
   const f = await openTestProject();
   t.after(() => f.close());
   const { harness, root, tickets } = f.project;
-  const first = await routerCreateTicket(f.project, { title: "First" });
-  const second = await routerCreateTicket(f.project, { title: "Second" });
+  const first = await routerCreateTicket(f.project, { content: "# First\n" });
+  const second = await routerCreateTicket(f.project, { content: "# Second\n" });
   const link = `[First](eevee:${first.id})`;
   const { old, tail } = await harness.commit(async (tx) => {
     const old = await tx.appendEntry(AssistantEntry, root.id, {
@@ -55,7 +55,7 @@ test("mentions honor the project in absolute references and ignore inline and fe
   t.after(() => f.close());
   const { harness, root, tickets } = f.project;
   const { projectId } = await f.project.snapshot();
-  const { id } = await routerCreateTicket(f.project, { title: "One" });
+  const { id } = await routerCreateTicket(f.project, { content: "# One\n" });
   const foreign = "p-00000000-0000-4000-8000-000000000002";
   const real = await harness.commit(async (tx) => {
     const append = (text: string) =>
@@ -74,7 +74,7 @@ test("overlapping reads keep one location per message and never split entry sibl
   const f = await openTestProject();
   t.after(() => f.close());
   const { harness, root, tickets } = f.project;
-  const { id } = await routerCreateTicket(f.project, { title: "Overlap" });
+  const { id } = await routerCreateTicket(f.project, { content: "# Overlap\n" });
   const link = `[Overlap](eevee:${id})`;
   const [old, siblings] = await harness.commit(async (tx) => {
     const old = await tx.appendEntry(AssistantEntry, root.id, { model: [reply(link)] });
@@ -112,16 +112,19 @@ test("user annotation fallbacks stay ticket-specific and repeated sources share 
   const f = await openTestProject();
   t.after(() => f.close());
   const { harness, root, tickets } = f.project;
-  const { id } = await routerCreateTicket(f.project, { title: "Review" });
+  const { id } = await routerCreateTicket(f.project, { content: "# Review\n" });
   const annotations = annotationBlock([
     {
-      source: { kind: "report", ticketId: id, workerId: WorkerId.from(3) },
+      source: { kind: "ticket", ticketId: id, title: "Review" },
       excerpt: "Review",
       feedback: "Fix this",
     },
-    { source: { kind: "delivery", ticketId: id, revision: 1 }, excerpt: "Also here" },
     {
-      source: { kind: "report", ticketId: TicketId.from(99), workerId: WorkerId.from(42) },
+      source: { kind: "ticket", ticketId: id, title: "Review" },
+      excerpt: "Also here",
+    },
+    {
+      source: { kind: "ticket", ticketId: TicketId.from(99), title: "Unrelated" },
       excerpt: "Unrelated",
     },
   ]);

@@ -3,22 +3,22 @@ import { plainText } from "./markdown-text.ts";
 import type { RunFailureSummary } from "./schemas/common.ts";
 import type { TicketMatch } from "./schemas/events.ts";
 import type { RouterQuestion } from "./schemas/question.ts";
-import type { TicketAcceptance, TicketTodo } from "./schemas/ticket.ts";
+import { ticketTitle } from "./schemas/ticket.ts";
 
 type SearchableTicket = {
   readonly id: TicketId;
-  readonly title: string;
+  readonly content: string;
+  readonly title?: string;
   readonly updatedAt: number;
 };
 
-type Passage = Pick<TicketMatch, "where" | "todoId" | "workerId"> & { readonly text?: string };
+type Passage = Pick<TicketMatch, "where" | "workerId"> & { readonly text?: string };
 
 export type TicketHit<T> = { readonly ticket: T; readonly match?: TicketMatch };
 
 type SearchedWorker = {
   readonly id: WorkerId;
   readonly title: string;
-  readonly progress?: string;
   readonly summary?: string;
   readonly failure?: RunFailureSummary;
 };
@@ -30,28 +30,17 @@ export function ticketSearchId(query: string): TicketId | undefined {
 }
 
 export function ticketSearchText(
-  ticket: {
-    readonly body?: string;
-    readonly todos: readonly TicketTodo[];
-    readonly acceptance?: Pick<TicketAcceptance, "conclusion" | "artifacts">;
-  },
+  ticket: { readonly content: string },
   workers: readonly SearchedWorker[],
   questions: readonly RouterQuestion[],
 ): Passage[] {
-  const delivery = (...texts: (string | undefined)[]) =>
-    texts.map((text): Passage => ({ where: "delivery", text }));
   return [
-    { where: "requirements", text: ticket.body },
-    ...ticket.todos.map(({ id, text }): Passage => ({ where: "todo", todoId: id, text })),
+    { where: "content", text: ticket.content },
     ...questions.flatMap(({ items }) =>
       items.map(({ question }): Passage => ({ where: "question", text: question })),
     ),
-    ...delivery(ticket.acceptance?.conclusion),
-    ...(ticket.acceptance?.artifacts?.flatMap((item) =>
-      delivery(item.title, item.detail, item.path, item.href),
-    ) ?? []),
-    ...workers.flatMap(({ id, title, progress, summary, failure }) =>
-      [summary, failure?.detail, progress, title, id].map(
+    ...workers.flatMap(({ id, title, summary, failure }) =>
+      [summary, failure?.reason, failure?.detail, title, id].map(
         (text): Passage => ({ where: "worker", workerId: id, text }),
       ),
     ),
@@ -101,7 +90,8 @@ export function searchTicketRows<T extends SearchableTicket>(
   const id = ticketSearchId(query);
   const matches = (haystack: string) => words.every((word) => haystack.includes(word));
   const ranked = tickets.flatMap((ticket): (TicketHit<T> & { rank: number })[] => {
-    const heading = `${ticket.id}\n${ticket.title}`.toLowerCase();
+    const title = ticket.title ?? ticketTitle(ticket.content);
+    const heading = `${ticket.id}\n${title}`.toLowerCase();
     if (ticket.id === id) return [{ ticket, rank: 0 }];
     if (matches(heading)) return [{ ticket, rank: 1 }];
     const found = passages(ticket);

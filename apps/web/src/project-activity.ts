@@ -20,7 +20,7 @@ export function updateProjectActivity(
 }
 
 export type OtherProjectsAttention = {
-  readonly tone: "question" | "blocked" | "reply";
+  readonly tone: "question" | "reply";
   readonly labels: readonly LocaleKey[];
 };
 
@@ -32,18 +32,16 @@ export function otherProjectsAttention(
 ): OtherProjectsAttention | undefined {
   const others = projects.flatMap(({ id }) => (id === activeId ? [] : (activity[id] ?? [])));
   const asked = others.some(({ pendingQuestionCount }) => pendingQuestionCount > 0);
-  const blocked = others.some(({ blockedTicketCount }) => blockedTicketCount > 0);
   const replied = others.some((summary) => hasUnreadReply(summary, reads));
-  if (!asked && !blocked && !replied) return undefined;
+  if (!asked && !replied) return undefined;
   const labels: LocaleKey[] = [];
   if (asked) labels.push("Pending question in another project");
-  if (blocked) labels.push("Blocked ticket in another project");
   if (replied) labels.push("New reply in another project");
-  return { tone: asked ? "question" : blocked ? "blocked" : "reply", labels };
+  return { tone: asked ? "question" : "reply", labels };
 }
 
 export function needsAttention(summary: ProjectActivitySummary | undefined) {
-  return !!summary && summary.pendingQuestionCount + summary.blockedTicketCount > 0;
+  return !!summary && summary.pendingQuestionCount > 0;
 }
 
 export function byAttention<T extends { readonly id: ProjectId }>(

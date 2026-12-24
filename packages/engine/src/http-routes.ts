@@ -9,7 +9,6 @@ import {
   CreateDirectoryRequestSchema,
   CreateProjectRequestSchema,
   CreateProviderRequestSchema,
-  DeleteRequestSchema,
   type DeleteTicketResponse,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
@@ -43,15 +42,14 @@ import {
   type SearchTicketsResponse,
   SendMessageRequestSchema,
   SetApiKeyRequestSchema,
-  SetTicketAsideRequestSchema,
   SmokeTestModelRequestSchema,
   StartLoginRequestSchema,
-  StopTicketRequestSchema,
   type TaskResponse,
   type Ticket,
   type TicketEventsResponse,
   type TicketMentionsResponse,
   type TicketResponse,
+  TicketTextEditRequestSchema,
   type TreePage,
   UpdateProjectRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
@@ -90,7 +88,6 @@ import {
   readJsonBody,
   readOptionalBody,
   readOptionalJsonBody,
-  readRevisionBody,
   readUtf8Body,
   route,
   sendJson,
@@ -220,7 +217,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
   ): Promise<void> {
     const ticket = await engine.withProject(projectId, run);
     const body: TicketResponse = { ticket };
-    sendJson(res, 200, body, { ETag: `"r${ticket.revision}"` });
+    sendJson(res, 200, body);
   }
 
   const systemRoutes: readonly Route[] = [
@@ -696,30 +693,32 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         tickets.result(params.ticketId, params.workerId),
       );
     }),
-    route("POST", "/projects/:projectId/tickets/:ticketId/aside", async ({ req, res, params }) => {
-      const { aside } = await readBody(req, SetTicketAsideRequestSchema, "SetTicketAsideRequest");
-      await sendTicket(res, params.projectId, ({ tickets }) =>
-        tickets.setAside(params.ticketId, aside),
-      );
-    }),
     route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
       await sendTicket(res, params.projectId, ({ tickets }) => tickets.get(params.ticketId));
     }),
-    route("POST", "/projects/:projectId/tickets/:ticketId/stop", async ({ req, res, params }) => {
-      const input = await readRevisionBody(req, StopTicketRequestSchema, "StopTicketRequest");
+    route("POST", "/projects/:projectId/tickets/:ticketId/open", async ({ req, res, params }) => {
+      await readOptionalJsonBody(req);
+      await sendTicket(res, params.projectId, ({ tickets }) => tickets.open(params.ticketId));
+    }),
+    route("POST", "/projects/:projectId/tickets/:ticketId/close", async ({ req, res, params }) => {
+      await readOptionalJsonBody(req);
+      await sendTicket(res, params.projectId, ({ tickets }) => tickets.close(params.ticketId));
+    }),
+    route("POST", "/projects/:projectId/tickets/:ticketId/edit", async ({ req, res, params }) => {
+      const input = await readBody(req, TicketTextEditRequestSchema, "TicketTextEditRequest");
       await sendTicket(res, params.projectId, ({ tickets }) =>
-        tickets.stop(params.ticketId, input),
+        tickets.edit(params.ticketId, input),
       );
     }),
-    route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
-      const input = await readRevisionBody(
-        req,
-        DeleteRequestSchema,
-        "DeleteRequest",
-        readOptionalJsonBody,
+    route("POST", `${WORKER_PATH}/close`, async ({ req, res, params }) => {
+      await readOptionalJsonBody(req);
+      await sendTicket(res, params.projectId, ({ tickets }) =>
+        tickets.closeWorker(params.ticketId, params.workerId),
       );
+    }),
+    route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
       const id = await engine.withProject(params.projectId, ({ tickets }) =>
-        tickets.delete(params.ticketId, input),
+        tickets.delete(params.ticketId),
       );
       sendJson(res, 200, { ok: true, id } satisfies DeleteTicketResponse);
     }),

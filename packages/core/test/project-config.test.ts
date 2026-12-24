@@ -12,7 +12,6 @@ import {
 } from "@earendil-works/pi-ai";
 import { type Agent, AgentDoc, type Conversation } from "@earendil-works/pi-durable";
 import type { WorkerId } from "@eevee/protocol";
-import { ticketActivity } from "@eevee/protocol";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -22,6 +21,7 @@ import {
   openTestProject,
   startTicket,
   waitFor,
+  workerOf,
 } from "./project-fixture.ts";
 
 test("project config changes reconfigure the Router and dispatch Workers immediately", async () => {
@@ -36,7 +36,7 @@ test("project config changes reconfigure the Router and dispatch Workers immedia
     const routerModel = async () =>
       (await project.harness.snapshot(AgentDoc, project.root.id, BACKGROUND_CONTEXT))?.model;
     const started = await startTicket(project, { title: "Queued", prompt: "queued-work" });
-    assert.equal(ticketActivity(started), "running");
+    assert.equal(started.workers[0]?.activity, "running");
     assert.deepEqual(await routerModel(), { provider: faux.provider.id, modelId: "faux-1" });
     config.update((current) => ({
       ...current,
@@ -48,8 +48,8 @@ test("project config changes reconfigure the Router and dispatch Workers immedia
     await project.configApplied();
     assert.deepEqual(await routerModel(), { provider: faux.provider.id, modelId: "faux-2" });
     await waitFor(
-      async () => ticketActivity(await project.tickets.get(started.id)) === "replied",
-      "Ticket reached review without a start action",
+      async () => (await workerOf(project, started.id, started.workerId)).activity === "idle",
+      "Ticket reached idle without a start action",
     );
   } finally {
     await fixture.close();
@@ -97,8 +97,9 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
     const started = await startTicket(fixture.project, { title: "mover", prompt: "mover-task" });
     assert.equal(started.worker.cwd, resolve(dir2));
     await waitFor(
-      async () => ticketActivity(await fixture.project.tickets.get(started.id)) === "replied",
-      "Worker report",
+      async () =>
+        (await workerOf(fixture.project, started.id, started.workerId)).activity === "idle",
+      "Worker reply",
     );
   } finally {
     await fixture.close();
@@ -144,8 +145,20 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
     assert.ok(firstConversation);
     await firstConversation.waitForIdle(BACKGROUND_CONTEXT);
     const initial = await renderAgentSections(project, firstConversation);
-    for (const name of ["read", "write", "edit", "bash", "tasks", "ticket", "codemode"]) {
+    for (const name of [
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "tasks",
+      "ask_router",
+      "history",
+      "codemode",
+    ]) {
       assert.ok(toolNames(initial.agent).includes(name), `initial Worker offers ${name}`);
+    }
+    for (const name of ["ticket", "report"]) {
+      assert.equal(toolNames(initial.agent).includes(name), false, `Worker lacks ${name}`);
     }
     assert.match(initial.sections.rules ?? "", /bash.*ls, rg, find/i);
     assert.doesNotMatch(initial.sections.rules ?? "", /api\(|nested ls|powershell/i);

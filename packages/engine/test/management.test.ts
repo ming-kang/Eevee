@@ -19,7 +19,7 @@ import { AgentDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuthStorage } from "@eevee/agent/models";
 import type { ConfigBundle, NetworkProxy } from "@eevee/protocol";
-import { API_PREFIX, type ProjectId, ticketActivity } from "@eevee/protocol";
+import { API_PREFIX, type ProjectId } from "@eevee/protocol";
 import type { LoginStreamEvent } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { engineKnobs, KV_SETTINGS } from "../src/engine-config.ts";
@@ -473,7 +473,7 @@ test("Worker usage is merged into project totals and attributed to its own role"
       const projectId = (await client.createProject({ title: "Worker usage", workspaces: [dir] }))
         .project.id;
       using work = await createRouterWork(engine, projectId);
-      const ticket = await work.create({ title: "Usage work" });
+      const ticket = await work.create({ content: `# Usage work\n` });
       await work.send(ticket.id, { kind: "start", title: "Usage work" }, "Usage work");
       await waitFor(
         async () => (await client.getProjectUsage(projectId)).byRole.router.totalTokens > 0,
@@ -607,7 +607,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         "summary event for p2",
       );
       using work = await createRouterWork(engine, p1);
-      const ticket = await work.create({ title: "Job" });
+      const ticket = await work.create({ content: `# Job\n` });
       await work.send(
         ticket.id,
         { kind: "start", title: "Do job", profile: "fast-worker" },
@@ -624,7 +624,10 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         "live summary update for p1 running Ticket",
       );
       await waitFor(
-        async () => ticketActivity((await client.getTicket(p1, ticket.id)).ticket) === "replied",
+        async () =>
+          (await client.getTicket(p1, ticket.id)).ticket.workers.some(
+            (worker) => worker.reply !== undefined,
+          ),
         "Ticket reached review",
       );
       await client.deleteProject(p2);

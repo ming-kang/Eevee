@@ -10,18 +10,17 @@ import {
   type TaskId,
 } from "@earendil-works/pi-durable";
 import {
+  type Actor,
   type DailyUsageBucket,
   type InputMode,
   MAX_SERIAL,
+  type ModelChoice,
   type ProjectId,
   QuestionId,
   type QuestionItem,
   type RouterQuestion,
-  type TicketAcceptance,
+  type RunFailureSummary,
   type TicketId,
-  type TicketStatus,
-  type TicketTodo,
-  type TicketWorker,
   type WorkerId,
 } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
@@ -56,31 +55,33 @@ export type ProjectIndexState = {
 export type TicketIndexState = {
   openIds: TicketId[];
   closedIds: TicketId[];
-  blockedCount: number;
   lastTicket: number;
 };
 
-export type StoredWorker = TicketWorker & { activeTasks: number };
+export type StoredWorker = {
+  id: WorkerId;
+  title: string;
+  cwd: string;
+  model?: ModelChoice;
+  profile?: string;
+  closedAt?: number;
+  reply?: { entryId: number; summary?: string };
+  failure?: RunFailureSummary;
+  startedAt: number;
+  activeTasks: number;
+};
 
 export type StoredTicket = {
   id: TicketId;
-  title: string;
-  body: string;
-  todos: TicketTodo[];
-  status: TicketStatus;
-  blockedReason?: string;
-  aside?: true;
-  specVersion: number;
+  content: string;
+  closedAt?: number;
   profile?: string;
-  round: number;
   workers: StoredWorker[];
   activeTasks: number;
   failedTasks: number;
-  acceptances: TicketAcceptance[];
   createdAt: number;
   updatedAt: number;
   revision: number;
-  lastTodo: number;
 };
 
 export function lastSerialCounter(value: unknown, label: string): number {
@@ -140,7 +141,7 @@ export const TicketIndexDoc = defineDoc<TicketIndexState>({
   kind: "eevee.ticket-index",
   version: 1,
   scope: "session",
-  initial: () => ({ openIds: [], closedIds: [], blockedCount: 0, lastTicket: 0 }),
+  initial: () => ({ openIds: [], closedIds: [], lastTicket: 0 }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,
 });
 
@@ -161,7 +162,7 @@ export const WorkerBindingDoc = defineDocFamily<{ ticketId?: TicketId }, null>({
   checkpointWhen: () => true,
 });
 
-export type TicketCloser = "router" | "user";
+export type TicketCloser = Actor;
 
 type TicketDispatch = { taskId: number; workerId: WorkerId };
 export const TicketDispatchesDoc = defineDocFamily<{ recent: TicketDispatch[] }, null>({
@@ -179,9 +180,7 @@ export type WorkerRunState = {
   assignmentEntryId?: EntryId;
   resumeTaskId?: TaskId;
   today?: string;
-  specVersionRead?: number;
-  pendingSpecChange?: true;
-  outcome?: "done" | "blocked";
+  pendingTicketChange?: true;
   stopBy?: TicketCloser;
   editedPaths?: string[];
   runStartedAt?: number;
@@ -235,14 +234,6 @@ export const DailyUsageDoc = defineDoc<DailyUsageState>({
   initial: () => ({ buckets: {}, cursors: {} }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
-
-export function cloneTicketAcceptance(record: Readonly<TicketAcceptance>): TicketAcceptance {
-  return {
-    ...record,
-    reportWorkers: [...record.reportWorkers],
-    ...(record.artifacts && { artifacts: record.artifacts.map((item) => ({ ...item })) }),
-  };
-}
 
 export function cloneQuestionItem(question: QuestionItem): QuestionItem {
   return {

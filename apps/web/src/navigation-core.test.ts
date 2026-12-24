@@ -100,8 +100,8 @@ test("browser back and forward restore a place together with its own view state"
     entry.frame = `left ${left.length}`;
     left.push(String(entry.views.get("fold")));
   });
-  history.go({ selection: { id: TicketId.from(1), delivery: { revision: 9 } } });
-  assert.deepEqual(browser.trail, ["/", "/t-1", "/t-1/delivery/9"]);
+  history.go({ selection: { id: TicketId.from(1), section: "timeline" } });
+  assert.deepEqual(browser.trail, ["/", "/t-1", "/t-1/timeline"]);
   assert.equal(history.current.entry.views.has("fold"), false);
   browser.travel(-1);
   assert.deepEqual(history.current.place.selection, { id: TicketId.from(1) });
@@ -109,7 +109,7 @@ test("browser back and forward restore a place together with its own view state"
   assert.equal(history.current.entry.returning, true);
   assert.equal(history.current.entry.frame, "left 0");
   browser.travel(1);
-  assert.deepEqual(history.current.place.selection?.delivery, { revision: 9 });
+  assert.deepEqual(history.current.place.selection?.section, "timeline");
   assert.equal(history.current.entry.frame, "left 1");
   history.back();
   history.back();
@@ -327,7 +327,7 @@ test("a slower navigation is abandoned once a newer one happens, but in-place ch
   history.go({
     selection: {
       id: TicketId.from(1),
-      resultFocus: { workerId: WorkerId.from(42), view: "report" },
+      result: { workerId: WorkerId.from(42) },
     },
   });
   assert.equal(second(), false);

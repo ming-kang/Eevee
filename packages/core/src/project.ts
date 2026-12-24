@@ -17,7 +17,6 @@ import type {
   AnswerQuestionRequest,
   BackgroundTaskId,
   CompactConversationResponse,
-  DeleteRequest,
   FileThreadsQuery,
   ListProjectTasksQuery,
   ListTasksQuery,
@@ -26,10 +25,10 @@ import type {
   ProjectId,
   QuestionId,
   SearchTicketsQuery,
-  StopTicketRequest,
   TicketEventsQuery,
   TicketId,
   TicketMentionsQuery,
+  TicketTextEditRequest,
   TreeQuery,
   WorkerId,
 } from "@eevee/protocol";
@@ -67,7 +66,15 @@ import {
   type TaskOwner,
 } from "./task-ops.ts";
 import { listTicketMentions } from "./ticket-mentions.ts";
-import { deleteTicket, listTickets, readTicket, updateTicketAside } from "./ticket-ops.ts";
+import {
+  closeTicket,
+  closeWorker,
+  deleteTicket,
+  editTicket,
+  listTickets,
+  openTicket,
+  readTicket,
+} from "./ticket-ops.ts";
 import { readWorkerResult } from "./ticket-results.ts";
 import { searchTickets } from "./ticket-search.ts";
 import { workerTicketId } from "./ticket-store.ts";
@@ -172,9 +179,12 @@ function projectOperations(
       listTicketMentions(harness, root, projectId, id, query, context),
     workerTicket: (workerId: WorkerId) => workerTicketId(harness, workerId, context),
     result: (id: TicketId, workerId: WorkerId) => readWorkerResult(harness, id, workerId, context),
-    stop: (id: TicketId, input: StopTicketRequest) => runtime.stopTicket(id, input),
-    delete: (id: TicketId, input?: DeleteRequest) => deleteTicket(harness, id, context, input),
-    setAside: (id: TicketId, aside: boolean) => updateTicketAside(harness, id, aside, context),
+    open: (id: TicketId) => openTicket(harness, id, "user", context),
+    close: (id: TicketId) => closeTicket(harness, id, "user", context),
+    edit: (id: TicketId, input: TicketTextEditRequest) => editTicket(harness, id, input, context),
+    closeWorker: (id: TicketId, workerId: WorkerId) =>
+      closeWorker(harness, workerId, "user", context, id),
+    delete: (id: TicketId) => deleteTicket(harness, id, context),
     events: (id: TicketId, query: TicketEventsQuery = {}) =>
       readTicketEvents(harness, id, query, context),
     entries: async (

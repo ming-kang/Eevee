@@ -5,29 +5,20 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { hasActiveRun, isWorking, specChangedNote, type TicketId, WorkerId } from "@eevee/protocol";
+import { SPEC_CHANGED_NOTE, type TicketId, WorkerId } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
-import {
-  DATE_ANCHOR_ENTRY_KIND,
-  type StoredTicket,
-  type StoredWorker,
-  TicketDoc,
-  WorkerRunDoc,
-  type WorkerRunState,
-  WorkQueueDoc,
-} from "./docs.ts";
+import { DATE_ANCHOR_ENTRY_KIND, TicketDoc, WorkerRunDoc, type WorkerRunState } from "./docs.ts";
 import { appendEvents } from "./events.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
-import { WorkerReply, workerBrief } from "./ticket-ops.ts";
-import { activeTickets } from "./ticket-store.ts";
+import { formatTicketBrief, WorkerReply } from "./ticket-ops.ts";
+import { listStoredTickets, recordTicketRevision } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
-import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
-import { admitWorkerInputs, formatWorkerInitialContext, workerInput } from "./worker-input.ts";
+import { admitWorkerInputs, workerInput } from "./worker-input.ts";
 import { finishWorkerRunInTx } from "./worker-report.ts";
 
 const WATCHED_KINDS = new Set([
-  WorkQueueDoc.definition.kind,
+  TicketDoc.definition.kind,
   WorkerRunDoc.definition.kind,
   LiveDoc.definition.kind,
 ]);
@@ -35,22 +26,27 @@ const WATCHED_KINDS = new Set([
 type ScheduledRun = {
   ticketId: TicketId;
   conversationId: ConversationId;
-  stopping: boolean;
   activeTasks: number;
 };
 
-async function scheduledWorker(tx: Tx, run: ScheduledRun) {
+type Candidate = {
+  run: ScheduledRun;
+  state: WorkerRunState | undefined;
+  liveRun: boolean;
+};
+
+async function scheduledWorker(tx: Tx, run: ScheduledRun, closed: boolean) {
   const { ticket } = await tx.doc(TicketDoc, run.ticketId, null);
   const worker = ticket?.workers.find((w) => w.id === WorkerId.from(run.conversationId));
   if (!ticket || !worker) return;
-  return (run.stopping ? worker.status === "stopping" : isWorking(worker))
-    ? { ticket, worker }
-    : undefined;
+  if ((worker.closedAt !== undefined) !== closed) return;
+  return { ticket, worker };
 }
 
 export class RunScheduler extends DocumentPass {
   readonly #maxActiveWorkers: () => number;
   readonly #stopTasks: (conversationId: ConversationId) => Promise<number>;
+  readonly #cleaning = new Set<ConversationId>();
 
   constructor(
     harness: Harness,
@@ -73,43 +69,56 @@ export class RunScheduler extends DocumentPass {
   }
 
   protected override async run(): Promise<void> {
-    const tickets = await activeTickets(this.harness, this.context);
-    const runs: (ScheduledRun & { status: StoredWorker["status"] })[] = [];
+    const tickets = await listStoredTickets(this.harness, this.context);
+    const candidates: Candidate[] = [];
     for (const ticket of tickets) {
       if (this.pass.closed) return;
-      if (ticket.status === "stopped" && !ticket.workers.some(hasActiveRun)) {
-        await this.#stopTicketTasks(ticket);
-        continue;
-      }
       for (const worker of ticket.workers) {
-        if (!hasActiveRun(worker)) continue;
-        runs.push({
-          ticketId: ticket.id,
-          status: worker.status,
-          stopping: worker.status === "stopping",
-          activeTasks: worker.activeTasks,
-          conversationId: workerConversationId(worker.id),
-        });
+        const conversationId = workerConversationId(worker.id);
+        const state = await this.harness.snapshot(WorkerRunDoc, conversationId, this.context);
+        const live =
+          worker.closedAt !== undefined ||
+          state?.runStartedAt !== undefined ||
+          state?.question !== undefined
+            ? await this.harness.snapshot(LiveDoc, conversationId, this.context)
+            : undefined;
+        const candidate: Candidate = {
+          run: {
+            ticketId: ticket.id,
+            conversationId,
+            activeTasks: worker.activeTasks,
+          },
+          state,
+          liveRun: live?.run !== undefined,
+        };
+        if (worker.closedAt !== undefined) {
+          if (this.#needsClosedCleanup(candidate)) await this.#cleanupClosed(candidate);
+          continue;
+        }
+        candidates.push(candidate);
       }
     }
-    const candidates = await Promise.all(
-      runs.map(async (run) => ({
-        run,
-        state: await this.harness.snapshot(WorkerRunDoc, run.conversationId, this.context),
-      })),
-    );
     if (this.pass.closed) return;
     const active: Promise<void>[] = [];
-    let available = this.#maxActiveWorkers();
     const queued: { run: ScheduledRun; seq: number; noticed?: true }[] = [];
-    for (const { run, state } of candidates) {
-      if (run.status === "queued") {
-        const { seq = 0, noticed } = state?.queue ?? {};
-        queued.push({ run, seq, noticed });
-      } else {
-        if (run.status !== "waiting") available--;
-        active.push(this.#advanceActive(run, state));
+    let available = this.#maxActiveWorkers();
+    for (const candidate of candidates) {
+      const { run, state } = candidate;
+      if (state?.queue) {
+        queued.push({
+          run,
+          seq: state.queue.seq,
+          ...(state.queue.noticed ? { noticed: true } : {}),
+        });
+        continue;
       }
+      const activeRun =
+        state?.runStartedAt !== undefined ||
+        state?.question !== undefined ||
+        state?.resumeTaskId !== undefined;
+      if (!activeRun) continue;
+      if (state?.question === undefined) available--;
+      active.push(this.#advanceActive(run));
     }
     await Promise.all(active);
     let position = 0;
@@ -124,17 +133,52 @@ export class RunScheduler extends DocumentPass {
     }
   }
 
-  async #stopTicketTasks({ workers }: StoredTicket): Promise<void> {
-    await Promise.all(
-      workers
-        .filter((worker) => worker.activeTasks)
-        .map((worker) => this.#stopTasks(workerConversationId(worker.id))),
+  #needsClosedCleanup({ state, liveRun }: Candidate): boolean {
+    return (
+      liveRun ||
+      state?.queue !== undefined ||
+      state?.question !== undefined ||
+      state?.runStartedAt !== undefined ||
+      state?.resumeTaskId !== undefined ||
+      state?.pendingTicketChange !== undefined
     );
+  }
+
+  async #cleanupClosed({ run, liveRun }: Candidate): Promise<void> {
+    const { harness, context } = this;
+    if (this.#cleaning.has(run.conversationId)) return;
+    this.#cleaning.add(run.conversationId);
+    const work = (async () => {
+      try {
+        const conversation = await harness.conversation(run.conversationId, context);
+        if (!conversation) return;
+        await Promise.all([
+          liveRun ? conversation.abort(context).catch(() => undefined) : Promise.resolve(),
+          this.#stopTasks(conversation.id),
+        ]);
+      } finally {
+        this.#cleaning.delete(run.conversationId);
+        if (!this.pass.closed) this.request();
+      }
+    })();
+    void work.catch(() => undefined);
+    await harness.commit(async (tx) => {
+      const owner = await scheduledWorker(tx, run, true);
+      if (!owner) return;
+      const current = await tx.doc(WorkerRunDoc, run.conversationId);
+      delete current.queue;
+      delete current.question;
+      delete current.resumeTaskId;
+      delete current.pendingTicketChange;
+      delete current.runStartedAt;
+      if (!owner.worker.activeTasks) delete current.stopBy;
+      await recordTicketRevision(tx, owner.ticket, []);
+    }, context);
   }
 
   async #noticeQueued(run: ScheduledRun, position: number): Promise<void> {
     await this.harness.commit(async (tx) => {
-      const owner = await scheduledWorker(tx, run);
+      const owner = await scheduledWorker(tx, run, false);
       if (!owner) return;
       const { ticket, worker } = owner;
       const state = await tx.doc(WorkerRunDoc, run.conversationId);
@@ -144,66 +188,58 @@ export class RunScheduler extends DocumentPass {
     }, this.context);
   }
 
-  async #advanceActive(run: ScheduledRun, snapshot: WorkerRunState | undefined): Promise<void> {
+  async #advanceActive(run: ScheduledRun): Promise<void> {
     const { harness, context } = this;
     const conversation = await harness.conversation(run.conversationId, context);
     if (!conversation) return;
-    if (run.stopping) {
-      if (snapshot?.runStartedAt !== undefined)
-        await conversation.abort(context, { background: true });
-      if (run.activeTasks) await this.#stopTasks(conversation.id);
-      await harness.commit(async (tx) => {
-        const owner = await scheduledWorker(tx, run);
-        if (!owner || owner.worker.activeTasks) return;
-        const state = await tx.doc(WorkerRunDoc, conversation.id);
-        await finishWorkerRunInTx(tx, owner.ticket, owner.worker, state, { outcome: "stopped" });
-      }, context);
-      return;
-    }
+    const snapshot = await harness.snapshot(WorkerRunDoc, run.conversationId, context);
     if (snapshot?.resumeTaskId !== undefined) {
-      // Durable rejects a signal in the commit that admitted the input.
       await harness.commit(async (tx) => {
+        if (!(await scheduledWorker(tx, run, false))) return;
         const state = await tx.doc(WorkerRunDoc, conversation.id);
-        if (state.resumeTaskId === undefined || !(await scheduledWorker(tx, run))) return;
+        if (state.resumeTaskId === undefined) return;
         await tx.signal(state.resumeTaskId, WorkerReply, "answer", true);
         delete state.resumeTaskId;
       }, context);
+      return;
     }
-    if (!snapshot?.pendingSpecChange) {
-      const live = await harness.snapshot(LiveDoc, conversation.id, context);
-      if (live?.run || !live?.runFailure) return;
+    const live = await harness.snapshot(LiveDoc, conversation.id, context);
+    if (snapshot?.pendingTicketChange && !snapshot.question && (live?.run || !live?.runFailure)) {
+      await harness.commit(async (tx) => {
+        const owner = await scheduledWorker(tx, run, false);
+        if (!owner) return;
+        const state = await tx.doc(WorkerRunDoc, conversation.id);
+        const currentLive = await tx.doc(LiveDoc, conversation.id);
+        if (
+          !state.pendingTicketChange ||
+          state.question ||
+          (!currentLive.run && currentLive.runFailure)
+        )
+          return;
+        delete state.pendingTicketChange;
+        await conversation.admit(
+          tx,
+          workerInput(formatTicketBrief(owner.ticket), SPEC_CHANGED_NOTE),
+        );
+      }, context);
+      return;
     }
+    if (live?.run || !live?.runFailure) return;
     await harness.commit(async (tx) => {
-      const owner = await scheduledWorker(tx, run);
+      const owner = await scheduledWorker(tx, run, false);
       if (!owner) return;
       const { ticket, worker } = owner;
       const state = await tx.doc(WorkerRunDoc, conversation.id);
-      const live = await tx.doc(LiveDoc, conversation.id);
-      if (state.pendingSpecChange && (live.run || !live.runFailure)) {
-        delete state.pendingSpecChange;
-        await conversation.admit(
-          tx,
-          workerInput(specChangedNote(state.specVersionRead, ticket.specVersion)),
-        );
-        return;
-      }
-      const failure = live.runFailure;
-      if (live.run || !failure || worker.status === "queued") return;
-      await finishWorkerRunInTx(
-        tx,
-        ticket,
-        worker,
-        state,
-        DELIBERATE_FAILURE_REASONS.has(failure.reason)
-          ? { outcome: "stopped" }
-          : {
-              outcome: "failed",
-              failure: {
-                reason: failure.reason,
-                ...(failure.detail === undefined ? {} : { detail: failure.detail }),
-              },
-            },
-      );
+      const currentLive = await tx.doc(LiveDoc, conversation.id);
+      const failure = currentLive.runFailure;
+      if (currentLive.run || !failure || state.runStartedAt === undefined) return;
+      await finishWorkerRunInTx(tx, ticket, worker, state, {
+        outcome: "failed",
+        failure: {
+          reason: failure.reason,
+          ...(failure.detail === undefined ? {} : { detail: failure.detail }),
+        },
+      });
     }, context);
   }
 
@@ -212,13 +248,11 @@ export class RunScheduler extends DocumentPass {
     const conversation = await harness.conversation(run.conversationId, context);
     if (!conversation) return false;
     await harness.commit(async (tx) => {
-      if (!(await scheduledWorker(tx, run))) return;
+      if (!(await scheduledWorker(tx, run, false))) return;
       const state = await tx.doc(WorkerRunDoc, conversation.id);
       if (!state.queue || state.today !== undefined) return;
-      const live = await tx.doc(LiveDoc, conversation.id);
-      if (live.run) return;
+      if ((await tx.doc(LiveDoc, conversation.id)).run) return;
       const { date, weekday, timeZone } = localCalendarDate();
-      state.today = date;
       await conversation.admit(tx, {
         type: "write",
         entry: {
@@ -227,32 +261,30 @@ export class RunScheduler extends DocumentPass {
           data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
         },
       });
+      state.today = date;
     }, context);
     return harness.commit(async (tx) => {
-      const owner = await scheduledWorker(tx, run);
+      const owner = await scheduledWorker(tx, run, false);
       if (!owner) return false;
       const { ticket, worker } = owner;
       const state = await tx.doc(WorkerRunDoc, conversation.id);
       if (!state.queue) return false;
-      if (state.resumeTaskId !== undefined && state.queue.inputs.length === 0) {
-        delete state.queue;
-        worker.status = "running";
-        return true;
-      }
       if ((await tx.doc(LiveDoc, conversation.id)).run) return false;
-      const initial = state.specVersionRead === undefined;
+      const initial = state.assignmentEntryId === undefined;
       const promptContext = initial
-        ? formatWorkerInitialContext(workerBrief(ticket, worker).text, worker.history)
-        : state.specVersionRead !== ticket.specVersion
-          ? specChangedNote(state.specVersionRead, ticket.specVersion)
+        ? formatTicketBrief(ticket)
+        : state.pendingTicketChange
+          ? `${SPEC_CHANGED_NOTE}\n\n${formatTicketBrief(ticket)}`
           : undefined;
       await admitWorkerInputs(tx, conversation, state, promptContext, initial);
-      if (initial) state.specVersionRead = ticket.specVersion;
+      delete state.pendingTicketChange;
+      delete worker.failure;
       delete state.queue;
-      worker.status = "running";
-      if (state.runStartedAt !== undefined) return true;
-      state.runStartedAt = Date.now();
-      await appendEvents(tx, ticket.id, [{ type: "run.started", worker, data: {} }]);
+      if (state.runStartedAt === undefined) {
+        state.runStartedAt = Date.now();
+        await appendEvents(tx, ticket.id, [{ type: "run.started", worker, data: {} }]);
+      }
+      await recordTicketRevision(tx, ticket, []);
       return true;
     }, context);
   }

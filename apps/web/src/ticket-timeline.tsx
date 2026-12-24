@@ -72,13 +72,7 @@ function TimelineGroup({
           {[...group.items].reverse().map((item) => {
             const target = timelineItemTarget(item);
             const resultWorker = endedWithoutReply(item);
-            const label =
-              item.kind === "task"
-                ? taskLabel(item, t)
-                : describeEvent(item.event, t) +
-                  (item.kind === "progress" && item.count > 1
-                    ? ` ${t("×{count}", { count: item.count })}`
-                    : "");
+            const label = item.kind === "task" ? taskLabel(item, t) : describeEvent(item.event, t);
             const at = itemAt(item);
             const content = (
               <>

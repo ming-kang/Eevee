@@ -1,31 +1,121 @@
-import { ROOT_CONVERSATION_ID, type ToolDiagnostic, wrapTool } from "@earendil-works/pi-durable";
+import { contentText } from "@earendil-works/pi-ai";
+import {
+  type EntryId,
+  ROOT_CONVERSATION_ID,
+  type ToolDiagnostic,
+  wrapTool,
+} from "@earendil-works/pi-durable";
 import { createReadTool, type ReadToolInput } from "@earendil-works/pi-durable/tools";
 import { DEFAULT_MAX_BYTES, truncateHead, utf8HeadClip } from "@eevee/agent";
-import { guidePath, parseEeveeRef } from "@eevee/protocol";
+import { guidePath, parseEeveeRef, WorkerId } from "@eevee/protocol";
+import { ProjectError } from "../errors.ts";
 import { guideText } from "../guides.ts";
 import { routerMessage } from "../history/read.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
+import { workerReplyLink } from "../router-tickets.ts";
+import { workerResultInTx } from "../ticket-results.ts";
+import { requireTicketInTx, workerInTx } from "../ticket-store.ts";
+import { workerConversationId } from "../ticket-workers.ts";
+import { toolErrorResult } from "./tool-result.ts";
 
-export function wrapRouterRead(genui: () => boolean, getIndex?: RouterHistoryAccess) {
+export function wrapUniversalRead(genui: () => boolean, getIndex?: RouterHistoryAccess) {
   return wrapTool(createReadTool(), (files) => ({
     ...files,
-    description: `${files.description} Read a past message (eevee:m-42) using its URI as the path.`,
+    description: `${files.description} Read Eevee resources (eevee:m-42, eevee:w-3, eevee:w-3/m-42, eevee:t-1) using the URI as the path.`,
     async execute(args, api, context) {
-      const guide = guidePath(args.path);
-      const ref = parseEeveeRef(args.path);
-      if (guide === undefined && ref?.kind !== "message") return files.execute(args, api, context);
-      if (api.conversationId !== ROOT_CONVERSATION_ID)
-        throw new Error("Router resources are unavailable.");
-      if (guide !== undefined) {
-        if (!genui()) throw new Error("GenUI is turned off in Settings. Reply in Markdown.");
-        return resourceLines(guideText(guide), args);
+      try {
+        return await executeUniversalRead(args, api, context, files, genui, getIndex);
+      } catch (error) {
+        return toolErrorResult(error instanceof Error ? error.message : String(error));
       }
-      if (ref?.kind !== "message") return files.execute(args, api, context);
-      if (!getIndex) throw new Error("History is unavailable.");
-      const message = routerMessage(await getIndex(context), ref.entryId);
-      return resourceLines(message.text, args);
     },
   }));
+}
+
+type BaseRead = ReturnType<typeof createReadTool>;
+
+async function executeUniversalRead(
+  args: ReadToolInput,
+  api: Parameters<BaseRead["execute"]>[1],
+  context: Parameters<BaseRead["execute"]>[2],
+  files: BaseRead,
+  genui: () => boolean,
+  getIndex?: RouterHistoryAccess,
+) {
+  const guide = guidePath(args.path);
+  if (guide !== undefined) {
+    if (api.conversationId !== ROOT_CONVERSATION_ID)
+      throw new Error("Guides are only available to the Router.");
+    if (!genui()) throw new Error("GenUI is turned off in Settings. Reply in Markdown.");
+    return resourceLines(guideText(guide), args);
+  }
+  if (!args.path.startsWith("eevee:")) return files.execute(args, api, context);
+  const ref = parseEeveeRef(args.path);
+  if (!ref) throw new Error(`Invalid Eevee link: ${args.path}.`);
+  if (ref.kind === "file") return files.execute(args, api, context);
+  const isRouter = api.conversationId === ROOT_CONVERSATION_ID;
+
+  if (ref.kind === "message" && ref.workerId === undefined) {
+    if (!isRouter)
+      throw new Error("Root Router messages (eevee:m-N) can only be read by the Router.");
+    if (!getIndex) throw new Error("History is unavailable.");
+    const message = routerMessage(await getIndex(context), ref.entryId);
+    return resourceLines(message.text, args);
+  }
+
+  return api.commit(async (tx) => {
+    const caller = isRouter ? undefined : await workerInTx(tx, WorkerId.from(api.conversationId));
+    if (!isRouter && !caller) throw new Error("This Worker is not bound to a Ticket.");
+
+    if (ref.kind === "ticket") {
+      const ticket = await requireTicketInTx(tx, ref.ticketId);
+      if (caller && caller.ticket.id !== ticket.id)
+        throw new Error(
+          `Ticket ${ticket.id} belongs to another Ticket's context; you can only read your own Ticket ${caller?.ticket.id}.`,
+        );
+      return resourceLines(ticket.content, args);
+    }
+
+    if (ref.kind === "worker") {
+      const owner = await workerInTx(tx, ref.workerId);
+      if (!owner) throw new ProjectError("ticket_not_found", `Unknown Worker ${ref.workerId}.`);
+      if (caller && caller.ticket.id !== owner.ticket.id)
+        throw new Error(
+          `Worker ${owner.worker.id} belongs to another Ticket (${owner.ticket.id}); cross-Ticket Worker reads are not allowed.`,
+        );
+      const { text } = await workerResultInTx(tx, owner.worker);
+      const link = workerReplyLink(owner.worker);
+      const summary = [
+        `Worker ${owner.worker.id} on ${owner.ticket.id} · ${owner.worker.title} (${owner.worker.closedAt !== undefined ? "closed" : "open"})`,
+        owner.worker.failure &&
+          `Failure: ${owner.worker.failure.reason}${owner.worker.failure.detail ? ` — ${owner.worker.failure.detail}` : ""}`,
+        owner.worker.reply && `Latest reply link: ${link}`,
+        text ?? "(no reply yet)",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      return resourceLines(summary, args);
+    }
+
+    const targetWorkerId = ref.workerId as WorkerId;
+    const owner = await workerInTx(tx, targetWorkerId);
+    if (!owner) throw new ProjectError("ticket_not_found", `Unknown Worker ${targetWorkerId}.`);
+    if (caller && caller.ticket.id !== owner.ticket.id)
+      throw new Error(
+        `Worker ${targetWorkerId} belongs to another Ticket (${owner.ticket.id}); cross-Ticket Worker message reads are not allowed.`,
+      );
+    const entry = await tx.entry(ref.entryId as EntryId);
+    const conversationId = workerConversationId(targetWorkerId);
+    if (!entry || entry.conversationId !== conversationId)
+      throw new Error(
+        `Message eevee:${targetWorkerId}/m-${ref.entryId} was not found in Worker ${targetWorkerId}'s conversation.`,
+      );
+    const text = (entry.model ?? [])
+      .map((message) => contentText(message.content))
+      .filter(Boolean)
+      .join("\n");
+    return resourceLines(`Worker ${targetWorkerId} · m-${ref.entryId}\n\n${text}`, args);
+  }, context);
 }
 
 export function resourceLines(text: string, { path, offset = 1, limit }: ReadToolInput) {

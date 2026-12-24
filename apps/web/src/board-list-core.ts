@@ -7,8 +7,6 @@ import {
   type RunFailureSummary,
   type TicketSummary as Ticket,
   type TicketId,
-  type TicketWorkerProgress,
-  type WorkerStatus,
 } from "@eevee/protocol";
 import { hasOpenWork } from "./board.ts";
 import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.ts";
@@ -23,16 +21,7 @@ export type BoardListAction =
 
 export type BoardListMessage =
   | { readonly kind: "question"; readonly text: string }
-  | { readonly kind: "acceptance"; readonly text?: string }
-  | {
-      readonly kind: "worker";
-      readonly status: WorkerStatus;
-      readonly title: string;
-      readonly progress?: string;
-      readonly more: number;
-    }
   | { readonly kind: "reply"; readonly title: string; readonly text?: string }
-  | { readonly kind: "blocked"; readonly text?: string }
   | { readonly kind: "failure"; readonly title: string; readonly failure?: RunFailureSummary }
   | { readonly kind: "preview"; readonly text?: string };
 
@@ -41,12 +30,11 @@ type BoardListContent = {
   readonly actions: readonly BoardListAction[];
 };
 
-type BoardStanding = "question" | "blocked" | "active" | "idle" | "aside" | "closed";
+type BoardStanding = "question" | "active" | "idle" | "closed";
 
 function boardStanding(ticket: Ticket, waiting: ReadonlySet<TicketId | undefined>): BoardStanding {
-  if (waiting.has(ticket.id)) return "question";
   if (isClosedTicket(ticket)) return "closed";
-  if (ticket.status === "blocked") return ticket.aside ? "aside" : "blocked";
+  if (waiting.has(ticket.id)) return "question";
   return hasOpenWork(ticket) ? "active" : "idle";
 }
 
@@ -73,10 +61,9 @@ export function boardTicketGroups(
   const closed = sortByRecency(standings.get("closed") ?? []);
   const limit = Math.max(0, recentLimit);
   return {
-    attention: [...placed("question"), ...placed("blocked")],
+    attention: placed("question"),
     active: placed("active"),
     idle: placed("idle"),
-    aside: sortByRecency(standings.get("aside") ?? []),
     recent: closed.slice(0, limit),
     earlier: closed.slice(limit),
     zones,
@@ -114,18 +101,6 @@ export function questionSubject(question: RouterQuestion): string {
         .trimEnd()}…`;
 }
 
-function selectedWorker(workers: readonly TicketWorkerProgress[] | undefined) {
-  if (!workers?.length) return undefined;
-  return workers.find((worker) => worker.progress?.trim()) ?? workers[0];
-}
-
-function withTaskAndLinkActions(ticket: Ticket, href: string | undefined): BoardListAction[] {
-  const actions: BoardListAction[] = [];
-  if (ticket.activeTasks > 0) actions.push({ kind: "tasks" });
-  if (href) actions.push({ kind: "link", href });
-  return actions;
-}
-
 export function boardListContent(
   ticket: Ticket,
   questions: readonly RouterQuestion[],
@@ -138,55 +113,22 @@ export function boardListContent(
     };
   }
 
-  if (ticket.accepted) {
-    const { text, href } = ticket.accepted;
-    return {
-      message: { kind: "acceptance", ...(text && { text }) },
-      actions: href ? [{ kind: "link", href }] : [],
-    };
-  }
+  const actions: BoardListAction[] = [];
+  if (ticket.activeTasks > 0) actions.push({ kind: "tasks" });
 
-  if (ticket.status === "blocked") {
-    return {
-      message: { kind: "blocked", text: ticket.blockedReason },
-      actions: withTaskAndLinkActions(ticket, firstHttpUrl(ticket.blockedReason)),
-    };
+  if (ticket.lastWorker?.failure && !isClosedTicket(ticket)) {
+    const { title, failure } = ticket.lastWorker;
+    return { message: { kind: "failure", title, failure }, actions };
   }
-
-  const worker = selectedWorker(ticket.workerProgress);
-  if (worker) {
-    return {
-      message: {
-        kind: "worker",
-        title: worker.title.trim(),
-        status: worker.status,
-        progress: worker.progress?.trim() || undefined,
-        more: Math.max(0, (ticket.workerProgress?.length ?? 1) - 1),
-      },
-      actions: withTaskAndLinkActions(ticket, firstHttpUrl(worker.progress)),
-    };
+  if (ticket.lastWorker?.text) {
+    const { title, text } = ticket.lastWorker;
+    const href = firstHttpUrl(text);
+    if (href) actions.push({ kind: "link", href });
+    return { message: { kind: "reply", title, text }, actions };
   }
-
-  const actions = withTaskAndLinkActions(ticket, undefined);
-  if (ticket.lastWorker) {
-    const { title, text, failure } = ticket.lastWorker;
-    return {
-      message:
-        ticket.activity === "failed"
-          ? { kind: "failure", title, ...(failure && { failure }) }
-          : { kind: "reply", title, ...(text && { text }) },
-      actions,
-    };
-  }
+  const text = plainText(ticket.preview ?? "") || undefined;
   return {
-    message: { kind: "preview", text: plainText(ticket.preview ?? "") || undefined },
+    message: { kind: "preview", ...(text && { text }) },
     actions,
-  };
-}
-
-export function ticketTodoProgress(ticket: Pick<Ticket, "todos">) {
-  return {
-    completed: ticket.todos.filter((todo) => todo.done).length,
-    total: ticket.todos.length,
   };
 }

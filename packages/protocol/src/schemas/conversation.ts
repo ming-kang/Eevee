@@ -20,7 +20,7 @@ import {
   unsafe,
 } from "@earendil-works/pi-schema";
 import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
-import { WorkerHistorySchema, WorkerId, WorkerTitleSchema } from "./common.ts";
+import { WorkerId, WorkerTitleSchema } from "./common.ts";
 
 export * from "./conversation-docs.ts";
 
@@ -218,7 +218,6 @@ export const WorkerTargetSchema = union([
     kind: lit("start"),
     title: WorkerTitleSchema,
     profile: opt(str({ minLength: 1 })),
-    history: opt(WorkerHistorySchema),
   }),
   obj({ kind: lit("send"), workerId: WorkerId.schema }),
 ]);

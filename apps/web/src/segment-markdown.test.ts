@@ -155,7 +155,7 @@ test("standalone cards and workspace images are promoted while inline prose stay
     "",
     "![误码率对比图](eevee:file/figs/ber_compare.png)",
     "",
-    "在 10 dB 时，[正文第 4.2 节](eevee:file/paper/draft.md#L142) 与 [simulation_v3.csv](eevee:file/data/simulation_v3.csv#L18) 相差一个数量级，见 [核查报告](eevee:w-42/report)。",
+    "在 10 dB 时，[正文第 4.2 节](eevee:file/paper/draft.md#L142) 与 [simulation_v3.csv](eevee:file/data/simulation_v3.csv#L18) 相差一个数量级，见 [核查报告](eevee:w-42/m-42)。",
     "",
     "[打开预览](http://localhost:5173)",
     "",
@@ -181,7 +181,7 @@ test("standalone cards and workspace images are promoted while inline prose stay
     proseHtml,
     /class="eevee-file-link" title="[^"]*" data-place-link="eevee:file\/paper\/draft\.md#L142"/,
   );
-  assert.match(proseHtml, /class="ticket-link" data-place-link="eevee:w-42\/report"/);
+  assert.match(proseHtml, /class="ticket-link" data-place-link="eevee:w-42\/m-42"/);
 });
 
 test("relative paths in a reply become file cards, images and links", () => {

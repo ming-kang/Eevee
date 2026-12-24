@@ -37,16 +37,10 @@ export const WorkerTitleSchema = str({
   minLength: 1,
   maxLength: WORKER_TITLE_MAX_CHARS,
   pattern: "^.*\\S.*$",
-  description: "Short Worker title shown on the board and report index.",
+  description: "Short Worker title shown on the board.",
 });
 
-export const WORKER_HISTORIES = ["own", "ticket"] as const;
-export const WorkerHistorySchema = oneOf(WORKER_HISTORIES);
-
 const RevisionSchema = int({ minimum: 1 });
-
-export const DeleteRequestSchema = obj({ expectedRevision: opt(RevisionSchema) });
-export type DeleteRequest = Static<typeof DeleteRequestSchema>;
 
 export const RouterQuestionStatusSchema = oneOf(["pending", "answered", "withdrawn"]);
 

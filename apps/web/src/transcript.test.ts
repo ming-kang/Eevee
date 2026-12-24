@@ -3,8 +3,7 @@ import { test } from "node:test";
 import {
   ASSIGNMENT_HEADING,
   type EntryModelMessagePayload,
-  INDEPENDENT_CHECK_NOTE,
-  specChangedNote,
+  SPEC_CHANGED_NOTE,
 } from "@eevee/protocol";
 import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { stepTarget } from "./step-target.ts";
@@ -299,7 +298,7 @@ test("silent coordination is not readable in chat, so the Router transcript need
 test("annotation pairs are searchable alongside attached files without leaking source JSON into the chat", () => {
   const annotations = [
     {
-      source: { kind: "report", ticketId: "t-17", workerId: "w-7" },
+      source: { kind: "message", ticketId: "t-17", conversationId: 7, key: "5:0" },
       excerpt: "图 6",
       feedback: "请复核",
     },
@@ -371,7 +370,7 @@ test("silent turns leave no placeholders; user tools stay folded while live thin
     e(2, [u("Report for review")], "eevee.notice"),
     e(3, [...call("w", "worker"), ...call("end2", "end_turn")]),
     e(4, [u("Another report")], "eevee.notice"),
-    e(5, [...call("v", "report"), a("Here is the completed paper.")]),
+    e(5, [...call("v", "worker"), a("Here is the completed paper.")]),
   ]);
   const visible = silenceBackgroundCoordination(raw);
   assert.deepEqual(
@@ -404,11 +403,11 @@ test("a tool-only turn on a user message keeps its work; live background thinkin
       e(1, [u0]),
       e(2, [a(reply.content)]),
       report(3, ["t-1", "Sample"]),
-      e(4, [a([c("b", "report")])]),
+      e(4, [a([c("b", "worker")])]),
     ],
     live({
       partialThinking: "Checking the report",
-      activeTools: [{ callId: "b", name: "report", status: "running", output: "" }],
+      activeTools: [{ callId: "b", name: "worker", status: "running", output: "" }],
     }),
   );
   const visible = silenceBackgroundCoordination(liveItems);
@@ -565,39 +564,14 @@ test("semantic tool summaries and progressive labels, representative per verb", 
   );
 });
 
-test("model operation labels and summaries identify the acted-on Ticket, Worker, report, or request", () => {
+test("model operation labels and summaries identify the acted-on Ticket, Worker, or request", () => {
   const cases = [
     ["ticket", { action: "list" }, "Listed tickets", ""],
-    ["ticket", { action: "create", title: "Verify input" }, "Created ticket", "Verify input"],
+    ["ticket", { action: "open", content: "# Verify input" }, "Opened ticket", ""],
+    ["ticket", { action: "open", ticketId: "t-1" }, "Opened ticket", "t-1"],
     ["ticket", { action: "read", ticketId: "t-1" }, "Read ticket", "t-1"],
-    [
-      "ticket",
-      { action: "read", delivery: "eevee:t-1/delivery/5/item/2" },
-      "Read ticket",
-      "t-1/delivery/5/item/2",
-    ],
-    [
-      "ticket",
-      { action: "edit", ticketId: "t-1", title: "Verify IME" },
-      "Edited ticket",
-      "t-1 · Verify IME",
-    ],
-    ["ticket", { action: "reopen", ticketId: "t-1" }, "Reopened ticket", "t-1"],
-    [
-      "ticket",
-      { action: "accept", ticketId: "t-1", reportWorkers: ["w-1", "w-2"] },
-      "Accepted ticket",
-      "t-1 · w-1, w-2",
-    ],
-    [
-      "ticket",
-      { action: "accept", ticketId: "t-1", reportWorkers: [], conclusion: "Verified locally" },
-      "Accepted ticket",
-      "t-1 · Verified locally",
-    ],
-    ["ticket", { action: "stop", ticketId: "t-1" }, "Stopped ticket", "t-1"],
-    ["ticket", { action: "progress", text: "Checking Edge" }, "Reported progress", "Checking Edge"],
-    ["ticket", { action: "outcome", value: "blocked" }, "Set outcome", "blocked"],
+    ["ticket", { action: "edit", ticketId: "t-1" }, "Edited ticket", "t-1"],
+    ["ticket", { action: "close", ticketId: "t-1" }, "Closed ticket", "t-1"],
     [
       "worker",
       { action: "start", ticketId: "t-1", title: "Edge check" },
@@ -610,22 +584,8 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
       "Sent to Worker",
       "w-7 · Use release",
     ],
-    ["worker", { action: "stop", workerId: "w-7" }, "Stopped Worker", "w-7"],
+    ["worker", { action: "close", workerId: "w-7" }, "Closed Worker", "w-7"],
     ["worker", { action: "read", workerId: "w-7" }, "Read Worker", "w-7"],
-    ["report", { action: "list", ticketId: "t-1" }, "Listed reports", "t-1"],
-    ["report", { action: "read", ticketId: "t-1", workerId: "w-1" }, "Read report", "t-1 · w-1"],
-    [
-      "report",
-      { action: "save", reply: "w-1:123", description: "Verified" },
-      "Saved report",
-      "w-1:123 · Verified",
-    ],
-    [
-      "report",
-      { action: "describe", ticketId: "t-1", workerId: "w-1", description: "Edge result" },
-      "Updated report description",
-      "t-1 · w-1 · Edge result",
-    ],
     ["ask_router", { question: "Which build?" }, "Asked Router", "Which build?"],
     [
       "ask_user",
@@ -646,22 +606,16 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
       `${name} ${JSON.stringify(args)}`,
     );
   }
+  assert.equal(toolAction("report", { args: { action: "save" } }), undefined);
   const progressive = [
-    ["ticket", { action: "create" }, "Creating ticket"],
+    ["ticket", { action: "open" }, "Opening ticket"],
     ["ticket", { action: "edit" }, "Editing ticket"],
-    ["ticket", { action: "reopen" }, "Reopening ticket"],
-    ["ticket", { action: "accept" }, "Accepting ticket"],
-    ["ticket", { action: "stop" }, "Stopping ticket"],
-    ["ticket", { action: "progress" }, "Reporting progress"],
-    ["ticket", { action: "outcome" }, "Setting outcome"],
+    ["ticket", { action: "close" }, "Closing ticket"],
     ["worker", { action: "start" }, "Starting Worker"],
     ["worker", { action: "send" }, "Sending to Worker"],
-    ["worker", { action: "stop" }, "Stopping Worker"],
+    ["worker", { action: "close" }, "Closing Worker"],
     ["worker", { action: "read" }, "Reading Worker"],
-    ["report", { action: "list" }, "Listing reports"],
-    ["report", { action: "read" }, "Reading report"],
-    ["report", { action: "save" }, "Saving report"],
-    ["report", { action: "describe" }, "Updating report description"],
+    ["worker", { action: "trace" }, "Tracing Worker"],
     ["ask_router", {}, "Asking Router"],
     ["ask_user", { kind: "question" }, "Asking you"],
   ] as const;
@@ -698,33 +652,32 @@ test("step headings and outcomes are localized, including file names and nested 
 });
 
 test("the transcript renders live actions, finished steps and grouped work in Chinese", () => {
-  const saved = {
+  const closed = {
     key: "1",
-    name: "report",
-    args: { action: "save", reply: "w-1:12", description: "Verified" },
+    name: "worker",
+    args: { action: "close", workerId: "w-1" },
     output: "",
     status: "done",
   } as const;
   assert.equal(
-    toolAction("report", { args: { action: "read" }, status: "running" }, "zh-CN"),
-    "正在读取报告",
+    toolAction("worker", { args: { action: "close" }, status: "running" }, "zh-CN"),
+    "正在关闭 Worker",
   );
-  assert.equal(stepHeading(saved, "zh-CN").label, "已收录报告");
+  assert.equal(stepHeading(closed, "zh-CN").label, "已关闭 Worker");
   assert.equal(
     summarizeWork(
       [
-        saved,
-        { ...saved, key: "2", args: { ...saved.args, reply: "w-2:15" } },
-        { ...saved, key: "3", name: "ticket", args: { action: "accept", ticketId: "t-1" } },
-        { ...saved, key: "4", name: "ask_router", args: { question: "Are we done?" } },
+        closed,
+        { ...closed, key: "2", args: { ...closed.args, workerId: "w-2" } },
+        { ...closed, key: "3", name: "ticket", args: { action: "close", ticketId: "t-1" } },
+        { ...closed, key: "4", name: "ask_router", args: { question: "Are we done?" } },
       ],
       3,
       "zh-CN",
     ),
-    "已收录 2 份报告，已验收 1 张工单，已向 Router 提问",
+    "已关闭 2 位 Worker，已关闭 1 张工单，已向 Router 提问",
   );
 });
-
 test("work summaries distinguish model operations and count distinct subjects", () => {
   const step = (key: string, name: string, args: Record<string, unknown>): ToolStep => ({
     key,
@@ -735,23 +688,23 @@ test("work summaries distinguish model operations and count distinct subjects", 
   });
   assert.equal(
     summarizeWork([
-      step("a", "ticket", { action: "create", title: "One" }),
+      step("a", "ticket", { action: "open" }),
       step("b", "ticket", { action: "edit", ticketId: "t-1" }),
-      step("c", "ticket", { action: "reopen", ticketId: "t-1" }),
+      step("c", "ticket", { action: "open", ticketId: "t-1" }),
     ]),
     "Created 1 ticket, updated 1 ticket, reopened 1 ticket",
   );
   assert.equal(
     summarizeWork(
       [
-        step("a", "ticket", { action: "accept", ticketId: "t-1" }),
-        step("b", "ticket", { action: "stop", ticketId: "t-2" }),
-        step("c", "ticket", { action: "progress", text: "Halfway" }),
-        step("d", "ticket", { action: "outcome", value: "done" }),
+        step("a", "ticket", { action: "close", ticketId: "t-1" }),
+        step("b", "ticket", { action: "close", ticketId: "t-2" }),
+        step("c", "ticket", { action: "edit", ticketId: "t-3" }),
+        step("d", "ticket", { action: "read", ticketId: "t-4" }),
       ],
       4,
     ),
-    "Accepted 1 ticket, stopped 1 ticket, reported progress, set Worker outcome",
+    "Closed 2 tickets, updated 1 ticket, checked tickets",
   );
   assert.equal(
     summarizeWork(
@@ -768,14 +721,14 @@ test("work summaries distinguish model operations and count distinct subjects", 
   assert.equal(
     summarizeWork(
       [
-        step("a", "report", { action: "save", reply: "w-1:10", description: "A" }),
-        step("b", "report", { action: "save", reply: "w-3:20", description: "B" }),
-        step("c", "report", { action: "save", reply: "w-1:10", description: "A again" }),
-        step("d", "report", { action: "describe", ticketId: "t-1", workerId: "w-2" }),
+        step("a", "worker", { action: "close", workerId: "w-1" }),
+        step("b", "worker", { action: "close", workerId: "w-3" }),
+        step("c", "worker", { action: "close", workerId: "w-1" }),
+        step("d", "worker", { action: "send", workerId: "w-2", message: "Ping" }),
       ],
       4,
     ),
-    "Saved 2 reports, described 1 report",
+    "Closed 2 Workers, messaged 1 Worker",
   );
   assert.equal(
     summarizeWork(
@@ -1238,18 +1191,18 @@ test("the Router opening displays the Ticket reference and only its actual instr
   assert.deepEqual(item.references, [{ kind: "ticket", label: "Design" }]);
 });
 
-test("Worker transcripts hide assignment, independent-check and Ticket-update framing", () => {
+test("Worker transcripts hide assignment and Ticket-update framing", () => {
   const items = reduce([
     e(
       1,
       [
         u(
-          `[Router]\n<ticket title="Design">\nInternal brief\n</ticket>\n\n${INDEPENDENT_CHECK_NOTE}\n\n${ASSIGNMENT_HEADING}Check buttons.`,
+          `[Router]\n<ticket title="Design">\nInternal brief\n</ticket>\n\n${ASSIGNMENT_HEADING}Check buttons.`,
         ),
       ],
       "eevee.router-message",
     ),
-    e(2, [u(`[Router]\n${specChangedNote(1, 2)}\n\nAlso check links.`)], "eevee.router-message"),
+    e(2, [u(`[Router]\n${SPEC_CHANGED_NOTE}\n\nAlso check links.`)], "eevee.router-message"),
   ]);
   const notices = items.flatMap((item) => (item.kind === "notice" ? [item] : []));
   assert.deepEqual(

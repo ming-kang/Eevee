@@ -28,7 +28,6 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 const READ_ONLY_ACTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ["ticket", ["list", "read"]],
   ["worker", ["read", "trace"]],
-  ["report", ["list", "read"]],
   ["tasks", ["list", "read"]],
 ]);
 

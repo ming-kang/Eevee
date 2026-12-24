@@ -1,9 +1,14 @@
-import type { ProjectId, Ticket, WorkerId, WorkspaceGitEntry } from "@eevee/protocol";
+import type { WorkspaceGitEntry } from "@eevee/protocol";
+import {
+  type ProjectId,
+  type Ticket,
+  type WorkerId,
+  WorkerId as WorkerIdValue,
+} from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
 import { createContext, useCallback, useContext, useState } from "react";
 import { api, useQuery } from "./api.ts";
-import { type TicketPanel, WORKER_STATUS_LABELS } from "./board.ts";
-import { EarlierRequirements } from "./earlier-requirements.tsx";
+import { type TicketPanel, WORKER_ACTIVITY_LABELS, workerActivityState } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { absoluteTime } from "./project-events-core.ts";
@@ -18,7 +23,7 @@ export const ReportActions = createContext<
   | {
       open: (panel: TicketPanel) => void;
       quote: Quote;
-      report: (workerId: WorkerId, view: "result" | "report") => void;
+      result: (workerId: WorkerId) => void;
       file: (path: string, at: number, workerId: WorkerId) => void;
       change: (path: string, workerId: WorkerId) => WorkspaceGitEntry | undefined;
     }
@@ -48,7 +53,7 @@ export function TicketResultLink({
     <button
       type="button"
       className="timeline-item ticket-disclosure"
-      onClick={() => actions?.report(workerId, "result")}
+      onClick={() => actions?.result(workerId)}
     >
       <ChevronRight aria-hidden="true" />
       <span className="timeline-label" title={label}>
@@ -63,12 +68,10 @@ export function TicketResultDetails({
   projectId,
   ticket,
   workerId,
-  view,
 }: {
   projectId: ProjectId;
   ticket: Ticket;
   workerId: WorkerId;
-  view: "report" | "result";
 }) {
   const { t, locale } = useI18n();
   const [attempt, setAttempt] = useState(0);
@@ -79,33 +82,26 @@ export function TicketResultDetails({
     [projectId, ticketId, workerId],
   );
   const worker = ticket.workers.find(({ id }) => id === workerId);
-  const at = worker?.endedAt ?? worker?.startedAt ?? 0;
+  const at = worker?.reply ? worker.startedAt : (worker?.startedAt ?? 0);
   const { data: result, error } = useQuery(load, attempt + at, !!worker);
-  const { reply, failure, status } = worker ?? {};
-  const report = view === "report";
-  const label = `${t(report ? "Report" : "Historical result")} · ${workerId}`;
-  if (!worker || !status || (report && reply?.description === undefined))
+  const label = `${t("Result")} · ${workerId}`;
+  if (!worker)
     return (
       <section className="ticket-result-detail" aria-label={label}>
-        <p className="ticket-result-unavailable">
-          {t(
-            report ? "The report text for this run is unavailable." : "This result is unavailable.",
-          )}
-        </p>
+        <p className="ticket-result-unavailable">{t("This result is unavailable.")}</p>
       </section>
     );
+  const state = workerActivityState(worker);
+  const { reply, failure } = worker;
   const record = replyRecord(worker);
   const text = result?.text;
   return (
     <section className="ticket-result-detail" aria-label={label} aria-busy={!result && !error}>
       <div className="ticket-result-meta">
-        <span data-status={status}>{t(WORKER_STATUS_LABELS[status])}</span>
+        <span data-status={state}>{t(WORKER_ACTIVITY_LABELS[state])}</span>
         <time dateTime={new Date(at).toISOString()}>{absoluteTime(at, locale)}</time>
-        <EarlierRequirements recorded={reply?.specVersion} current={ticket.specVersion} />
       </div>
-      {reply?.description !== undefined && (
-        <p className="ticket-result-description">{reply.description}</p>
-      )}
+      {reply?.summary && <p className="ticket-result-description">{reply.summary}</p>}
       {failure && (
         <div className="ticket-result-failure">
           <p>{failureTitle(failure, t)}</p>
@@ -128,14 +124,23 @@ export function TicketResultDetails({
           )}
         </p>
       )}
+      {result && !reply && !text?.trim() && (
+        <p className="ticket-result-unavailable">{t("This result is unavailable.")}</p>
+      )}
       {text?.trim() && (
         <div className="ticket-result-body">
           <Markdown source={text} />
           <AssistantFooter
             text={text}
             quote={
-              actions && reply?.description !== undefined
-                ? (excerpt) => actions.quote(excerpt, { kind: "report", ticketId, workerId })
+              actions && reply
+                ? (excerpt) =>
+                    actions.quote(excerpt, {
+                      kind: "message",
+                      ticketId,
+                      conversationId: WorkerIdValue.number(workerId),
+                      key: `${reply.entryId}:0`,
+                    })
                 : undefined
             }
           />

@@ -421,7 +421,8 @@ test("deleting a Ticket before reading usage retains each Worker's UTC day and c
         });
       }
     }, BACKGROUND_CONTEXT);
-    await p.router.work.update(first.id, { status: "stopped", allWorkers: true });
+    await p.tickets.closeWorker(first.id, first.workerId);
+    await p.tickets.closeWorker(first.id, second.workerId);
     assert.equal(await p.harness.snapshot(DailyUsageDoc, BACKGROUND_CONTEXT), undefined);
     await p.tickets.delete(first.id);
     const [report, other] = await Promise.all([p.usageReport(), p.usageReport()]);

@@ -1,8 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { DocumentReader } from "@earendil-works/pi-durable";
 import {
-  currentAcceptance,
-  replySummary,
   type SearchTicketsQuery,
   type SearchTicketsResponse,
   searchTicketRows,
@@ -12,6 +10,7 @@ import {
 } from "@eevee/protocol";
 import { readRouterQuestions } from "./docs.ts";
 import { listStoredTickets } from "./ticket-store.ts";
+import { readWorkerActivities, toTicket } from "./views.ts";
 
 export async function searchTickets(
   reader: DocumentReader,
@@ -25,14 +24,23 @@ export async function searchTickets(
   const questions = Map.groupBy(pending, ({ ticketId }) => ticketId);
   const found = searchTicketRows(tickets, q, (ticket) =>
     ticketSearchText(
-      { ...ticket, acceptance: currentAcceptance(ticket) },
-      ticket.workers.map((worker) => ({ ...worker, summary: replySummary(worker) })),
+      ticket,
+      ticket.workers.map((worker) => ({
+        id: worker.id,
+        title: worker.title,
+        ...(worker.reply?.summary === undefined ? {} : { summary: worker.reply.summary }),
+        ...(worker.failure === undefined ? {} : { failure: worker.failure }),
+      })),
       questions.get(ticket.id) ?? [],
     ),
   );
   const shown = found.slice(0, limit);
   return {
-    tickets: shown.map(({ ticket }) => summarizeTicket(ticket)),
+    tickets: await Promise.all(
+      shown.map(async ({ ticket }) =>
+        summarizeTicket(toTicket(ticket, await readWorkerActivities(reader, ticket, context))),
+      ),
+    ),
     matches: shown.flatMap(({ match }) => match ?? []),
     more: found.length > limit,
   };

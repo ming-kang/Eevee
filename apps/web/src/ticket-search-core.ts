@@ -26,22 +26,28 @@ export function localTicketMatches(
     questions.filter(({ status }) => status === "pending"),
     ({ ticketId }) => ticketId,
   );
-  return searchTicketRows(tickets, query, (ticket) => {
-    const { preview, accepted, workerProgress = [], lastWorker } = ticket;
-    const workers = [
-      ...workerProgress,
-      ...(lastWorker ? [{ ...lastWorker, summary: lastWorker.text }] : []),
-    ].map((worker) => ({ ...worker, id: worker.workerId }));
-    return ticketSearchText(
-      { ...ticket, body: preview, acceptance: { conclusion: accepted?.text } },
-      workers,
-      pending.get(ticket.id) ?? [],
-    );
+  const rows = tickets.map((ticket) => ({ ...ticket, content: ticket.preview ?? "" }));
+  const original = new Map(tickets.map((ticket) => [ticket.id, ticket]));
+  return searchTicketRows(rows, query, (ticket) => {
+    const { preview, lastWorker } = ticket;
+    const workers = lastWorker
+      ? [
+          {
+            id: lastWorker.workerId,
+            title: lastWorker.title,
+            summary: lastWorker.text,
+            failure: lastWorker.failure,
+          },
+        ]
+      : [];
+    return ticketSearchText({ content: preview ?? "" }, workers, pending.get(ticket.id) ?? []);
+  }).flatMap(({ ticket, match }) => {
+    const source = original.get(ticket.id);
+    return source ? [{ ticket: source, ...(match && { match }) }] : [];
   });
 }
 
-export function matchSelection({ ticketId: id, where, todoId, workerId }: TicketMatch) {
-  if (where === "todo") return { id, todoId };
+export function matchSelection({ ticketId: id, where, workerId }: TicketMatch) {
   if (where === "worker" && workerId) return { id, section: "workers" as const };
   return { id };
 }

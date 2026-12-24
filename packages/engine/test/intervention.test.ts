@@ -16,13 +16,13 @@ import {
   ApiErrorSchema,
   annotationBlock,
   BackgroundTaskId,
+  formatEeveeRef,
   type ProjectId,
   parseConversationView,
   parseFilePart,
   parseWithSchema,
   QuestionId,
   TicketId,
-  ticketActivity,
   WorkerId,
 } from "@eevee/protocol";
 import {
@@ -42,7 +42,6 @@ import {
   withTempDir,
   withTestEngine,
 } from "./helpers.ts";
-import { saveReportArgs } from "./report-workflow.ts";
 
 let sharedCtx: TestEngineContext | undefined;
 async function sharedEngine(): Promise<TestEngineContext> {
@@ -60,7 +59,7 @@ async function startTicket(
   content: string,
 ) {
   using work = await createRouterWork(engine, projectId);
-  const ticket = await work.create({ title });
+  const ticket = await work.create({ content: `# ${title}\n` });
   const { workerId } = await work.send(ticket.id, { kind: "start", title }, content);
   return { kind: "ticket", ticketId: ticket.id, workerId } as const;
 }
@@ -157,20 +156,26 @@ test("router, ticket, question, and task routes enforce representative 405 Allow
         assert.equal(res.headers.get("allow"), allow);
       }
 
-      const stopBody = (body: unknown) =>
-        fetch(`${url}${API_PREFIX}/projects/${projectId}/tickets/t-1/stop`, {
+      const post = (path: string, body?: unknown) =>
+        fetch(`${url}${API_PREFIX}/projects/${projectId}${path}`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          ...(body === undefined
+            ? {}
+            : {
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+              }),
         });
-      assert.equal((await stopBody({})).status, 400);
-      const untargeted = await stopBody({ status: "stopped" });
-      assert.equal(untargeted.status, 400);
+      assert.equal((await post("/tickets/t-1/edit", {})).status, 400);
       assert.equal(
-        parseWithSchema(ApiErrorSchema, await untargeted.json()).code,
+        parseWithSchema(ApiErrorSchema, await (await post("/tickets/t-1/edit", {})).json()).code,
         "invalid_request",
       );
-      assert.equal((await stopBody({ status: "stopped", allWorkers: true })).status, 404);
+      assert.equal((await post("/tickets/t-1/edit", { oldText: "a", newText: "b" })).status, 404);
+      assert.equal((await post("/tickets/t-1/close", {})).status, 404);
+      assert.equal((await post("/tickets/t-1/workers/w-1/close")).status, 404);
+      assert.equal((await post("/tickets/t-1/stop", {})).status, 404);
+      assert.equal((await post("/tickets/t-1/aside", {})).status, 404);
 
       for (const path of [
         `/projects/${projectId}/router/entries?limit=0`,
@@ -415,7 +420,7 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
   });
 });
 
-test("readTask supports head/tail/sinceBytes and killTask cancels task and wakes Worker with cancelled-by-user notice", async () => {
+test("readTask supports head/tail/sinceBytes and killTask cancels a detached task without disturbing the Worker reply", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
@@ -430,9 +435,6 @@ test("readTask supports head/tail/sinceBytes and killTask cancels task and wakes
             [fauxToolCall("bash", { command: longTaskCmd, background: true })],
             { stopReason: "toolUse" },
           );
-        }
-        if (text.includes("cancelled by the user")) {
-          return fauxAssistantMessage("worker noted user cancellation");
         }
       }
       if (last?.role === "toolResult" && last.toolName === "bash") {
@@ -514,6 +516,7 @@ test("readTask supports head/tail/sinceBytes and killTask cancels task and wakes
       const killed = await client.killTask(projectId, owner, taskId);
       assert.equal(killed.task.status, "cancelled");
       assert.equal(killed.task.cancelReason, "user");
+      assert.equal(killed.task.detached, true);
       await assert.rejects(
         client.killTask(projectId, owner, taskId),
         (err: unknown) =>
@@ -521,19 +524,12 @@ test("readTask supports head/tail/sinceBytes and killTask cancels task and wakes
           err.status === 409 &&
           err.error.code === "task_not_running",
       );
-      await waitFor(
-        async () =>
-          ticketActivity((await client.getTicket(projectId, owner.ticketId)).ticket) === "replied",
-        "worker to settle after kill",
-      );
-      const workerAfterKill = await client.listWorkerEntries(
-        projectId,
-        owner.ticketId,
-        owner.workerId,
-        { limit: 500 },
-      );
-      assert.ok(
-        workerAfterKill.entries.some((e) => JSON.stringify(e).includes("cancelled by the user")),
+      const { ticket } = await client.getTicket(projectId, owner.ticketId);
+      const worker = ticket.workers.find((item) => item.id === owner.workerId);
+      assert.equal(worker?.activity, "idle");
+      assert.equal(
+        (await client.getWorkerResult(projectId, owner.ticketId, owner.workerId)).text,
+        "started background task",
       );
       assert.deepEqual((await client.listTasks(projectId, owner, { status: "active" })).tasks, []);
     }
@@ -821,18 +817,26 @@ test("Router messages share attachments, workspace mentions, templates and skill
     const routerSeen: Message[] = [];
     const workerSeen: Message[] = [];
     let ticketId: TicketId;
-    let saveCall: ReturnType<typeof saveReportArgs> | undefined;
+    let replyLink = "";
     const responseFactory: FauxResponseFactory = async (ctx) => {
       const m = lastMessage(ctx);
-      if (m?.role === "toolResult" && m.toolName === "report") {
-        return fauxAssistantMessage("Report action recorded.");
+      if (m?.role === "toolResult" && m.toolName === "ticket") {
+        return fauxAssistantMessage("Report curated.");
       }
       if (m?.role === "user") {
-        if (messageText(m) === "Save report") {
-          assert.ok(saveCall);
-          return fauxAssistantMessage([fauxToolCall("report", saveCall)], {
-            stopReason: "toolUse",
-          });
+        if (messageText(m) === "Curate report") {
+          assert.ok(replyLink);
+          return fauxAssistantMessage(
+            [
+              fauxToolCall("ticket", {
+                action: "edit",
+                ticketId,
+                oldText: "## Reports",
+                newText: `## Reports\n\n- [Layout findings](${replyLink}): Inspected.`,
+              }),
+            ],
+            { stopReason: "toolUse" },
+          );
         }
         const content = m.content;
         if (Array.isArray(content) && content.some((part) => part.type === "image")) {
@@ -860,7 +864,9 @@ test("Router messages share attachments, workspace mentions, templates and skill
           project: { id },
         } = await client.createProject({ workspaces: [ws] });
         using work = await createRouterWork(engine, id);
-        const ticket = await work.create({ title: "Layout", body: "Check small screens." });
+        const ticket = await work.create({
+          content: "# Layout\n\nCheck small screens.\n\n## Reports\n",
+        });
         ticketId = ticket.id;
         await client.sendRouterMessage(id, {
           text: `<annotations>\n{"excerpt":"literal /skill:inspect and @draft.txt"}\n</annotations>\n\n/inspect layout`,
@@ -868,8 +874,8 @@ test("Router messages share attachments, workspace mentions, templates and skill
           requestId: "message-1",
         });
         await waitFor(
-          async () => ticketActivity((await client.getTicket(id, ticketId)).ticket) === "replied",
-          "dispatched Worker report",
+          async () => (await client.getTicket(id, ticketId)).ticket.workers[0]?.reply !== undefined,
+          "dispatched Worker reply",
         );
         assert.equal(routerSeen.length, 1);
         const routed = routerSeen[0];
@@ -906,18 +912,21 @@ test("Router messages share attachments, workspace mentions, templates and skill
         const pending = await firstWorker();
         assert.ok(pending);
         const workerId = pending.id;
-        assert.equal(pending.status, "replied");
+        assert.equal(pending.closedAt, undefined);
+        assert.equal(pending.activity, "idle");
         assert.equal(pending.reply?.summary, "Inspected.");
-        assert.ok(pending.reply.specVersion);
-        assert.equal(pending.reply.description, undefined);
-        saveCall = saveReportArgs(pending, "Layout findings");
-        await client.sendRouterMessage(id, { text: "Save report" });
+        assert.ok(pending.reply?.entryId);
+        replyLink = formatEeveeRef({
+          kind: "message",
+          workerId,
+          entryId: pending.reply.entryId,
+        });
+        await client.sendRouterMessage(id, { text: "Curate report" });
         await waitFor(
-          async () => (await firstWorker())?.status === "reported",
-          "Worker report saved",
+          async () => (await client.getTicket(id, ticketId)).ticket.content.includes(replyLink),
+          "Router curated Reports Markdown with Worker reply link",
         );
-        assert.equal((await firstWorker())?.reply?.description, "Layout findings");
-        assert.equal(ticketActivity((await client.getTicket(id, ticketId)).ticket), "reported");
+        assert.equal((await firstWorker())?.closedAt, undefined);
         assert.equal(workerSeen.length, 1);
         const compact = await fetch(
           `${url}${API_PREFIX}/projects/${id}/tickets/${ticketId}/workers/${workerId}/compact`,
@@ -925,7 +934,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
         );
         assert.equal(compact.status, 404);
         assert.equal((await client.getWorkerResult(id, ticketId, workerId)).text, "Inspected.");
-        const other = await work.create({ title: "Second" });
+        const other = await work.create({ content: `# Second\n` });
         await assert.rejects(
           client.sendRouterMessage(id, {
             text: "look",
@@ -943,6 +952,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
 test("Router steer to a held Worker is queued once and yields a single final report", async () => {
   const gate = Promise.withResolvers<void>();
   let started = false;
+  let ticketUri = "";
   const reports: string[] = [];
   const responseFactory: FauxResponseFactory = async (ctx) => {
     const m = lastMessage(ctx);
@@ -954,7 +964,7 @@ test("Router steer to a held Worker is queued once and yields a single final rep
     if (text.endsWith("Hold me")) {
       started = true;
       await gate.promise;
-      return fauxAssistantMessage([fauxToolCall("ticket", { action: "read" })], {
+      return fauxAssistantMessage([fauxToolCall("read", { path: ticketUri })], {
         stopReason: "toolUse",
       });
     }
@@ -969,6 +979,7 @@ test("Router steer to a held Worker is queued once and yields a single final rep
         project: { id },
       } = await client.createProject({ workspaces: [dir] });
       const { ticketId: tid, workerId } = await startTicket(engine, id, "Guide", "Hold me");
+      ticketUri = `eevee:${tid}`;
       using work = await createRouterWork(engine, id);
       try {
         await waitFor(() => started, "held Worker");

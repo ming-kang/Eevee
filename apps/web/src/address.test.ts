@@ -27,9 +27,10 @@ test("every main place has a short address that leads back to it", () => {
     ["/m-27", { ...START, surface: "chat", message: { kind: "message", entryId: 27 } }],
     ["/q-4", { ...START, surface: "chat", message: { kind: "question", id: QuestionId.from(4) } }],
     ["/chat", { ...START, surface: "chat" }],
-    ["/w-42/report", { ...START, worker: { workerId, view: "report" } }],
+    ["/w-42", { ...START, worker: { workerId } }],
     ["/t-17", { ...ticket, selection: { id } }],
     ["/t-17/timeline", { ...ticket, selection: { id, section: "timeline" } }],
+    ["/t-17/workers", { ...ticket, selection: { id, section: "workers" } }],
     ["/t-17/w-42", { ...ticket, selection: { id, panel: { kind: "run", workerId } } }],
     [
       "/t-17/w-42/task-5",
@@ -42,15 +43,7 @@ test("every main place has a short address that leads back to it", () => {
       "/t-17/w-42/m-318",
       { ...ticket, selection: { id, panel: { kind: "record", workerId, entryId: 318 } } },
     ],
-    [
-      "/t-17/w-42/report",
-      { ...ticket, selection: { id, resultFocus: { workerId, view: "report" } } },
-    ],
-    ["/t-17/delivery/9", { ...ticket, selection: { id, delivery: { revision: 9 } } }],
-    [
-      "/t-17/delivery/9/item/2",
-      { ...ticket, selection: { id, delivery: { revision: 9, item: 2 } } },
-    ],
+    ["/t-17/w-42/result", { ...ticket, selection: { id, result: { workerId } } }],
     ["/files", files],
     ["/files/docs/export.md", { ...files, file: { path: "docs/export.md" } }],
     [
@@ -92,8 +85,12 @@ test("addresses that lead nowhere are reported and keep the project when it is k
     "t-0",
     "t-17/unknown",
     "t-17/delivery",
-    "t-17/delivery/9/item/0",
-    "t-17/w-42/report/extra",
+    "t-17/delivery/9",
+    "t-17/delivery/9/item/2",
+    "t-17/w-42/report",
+    "t-17/w-42/result/extra",
+    "w-42/report",
+    "w-42/result",
     "files/../secret",
     "files/a%2Fb",
     "files/%E0%A4%A",
@@ -130,11 +127,15 @@ test("workspaces are named only when there are several, never by absolute path",
 test("references open as links in their own project", () => {
   const other = projectSlug(projectB);
   assert.equal(
-    addressOf({ kind: "ticket", projectId: projectB, ticketId: id, revision: 9 }, projectA),
-    `#/${other}/t-17/delivery/9`,
+    addressOf({ kind: "ticket", projectId: projectB, ticketId: id }, projectA),
+    `#/${other}/t-17`,
   );
   assert.equal(addressOf({ kind: "worker", workerId }, projectA), `#/${project}/w-42`);
   assert.equal(addressOf({ kind: "message", entryId: 27 }, projectA), `#/${project}/m-27`);
+  assert.equal(
+    addressOf({ kind: "message", workerId, entryId: 27 }, projectA),
+    `#/${project}/w-42`,
+  );
   assert.equal(projectAddress(projectB), `#/${other}`);
 });
 
@@ -145,13 +146,15 @@ test("a copied link pasted into the conversation becomes a reference the Router 
   const quote = (address: string) => quoteWebLinks(link(address), projectA, projects);
   assert.equal(quote(ticketAddress(projectA, { id })), "eevee:t-17");
   assert.equal(quote(ticketAddress(projectB, { id })), `eevee:${projectB}/t-17`);
+  assert.equal(quote(ticketAddress(projectA, { id, section: "workers" })), "eevee:t-17");
   assert.equal(
-    quote(ticketAddress(projectA, { id, delivery: { revision: 9, item: 2 } })),
-    "eevee:t-17/delivery/9/item/2",
+    quote(ticketAddress(projectA, { id, panel: { kind: "run", workerId } })),
+    "eevee:w-42",
   );
+  assert.equal(quote(ticketAddress(projectA, { id, result: { workerId } })), "eevee:w-42");
   assert.equal(
-    quote(ticketAddress(projectA, { id, resultFocus: { workerId, view: "report" } })),
-    "eevee:w-42/report",
+    quote(ticketAddress(projectA, { id, panel: { kind: "record", workerId, entryId: 318 } })),
+    "eevee:w-42/m-318",
   );
   assert.equal(quote(`#/${project}/m-27`), "eevee:m-27");
   assert.equal(

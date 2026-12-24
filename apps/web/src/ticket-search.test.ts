@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TicketId, type TicketSummary, TodoId, WorkerId } from "@eevee/protocol";
+import { TicketId, type TicketSummary, WorkerId } from "@eevee/protocol";
 import {
   appendMatches,
   forgetDeletedMatches,
@@ -28,17 +28,13 @@ test("server matches follow the local ones in place; only an exact number jumps 
 
 test("a match opens where its words are, with the words marked", () => {
   const ticketId = TicketId.from(3);
-  const todoId = TodoId.from(2);
   const workerId = WorkerId.from(9);
-  assert.deepEqual(matchSelection({ ticketId, where: "todo", todoId, text: "" }), {
-    id: ticketId,
-    todoId,
-  });
   assert.deepEqual(matchSelection({ ticketId, where: "worker", workerId, text: "" }), {
     id: ticketId,
     section: "workers",
   });
-  assert.deepEqual(matchSelection({ ticketId, where: "delivery", text: "" }), { id: ticketId });
+  assert.deepEqual(matchSelection({ ticketId, where: "content", text: "" }), { id: ticketId });
+  assert.deepEqual(matchSelection({ ticketId, where: "question", text: "" }), { id: ticketId });
   assert.deepEqual(
     highlightParts("Retry C++ retries", "c++ RETR")
       .filter(({ hit }) => hit)

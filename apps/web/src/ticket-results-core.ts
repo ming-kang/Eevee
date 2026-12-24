@@ -45,12 +45,3 @@ export function endedWithoutReply(item: TimelineItem): WorkerId | undefined {
   )
     return item.event.workerId;
 }
-
-export function earlierSpecVersion(
-  recorded: number | undefined,
-  current: number | undefined,
-): number | undefined {
-  return recorded !== undefined && current !== undefined && recorded !== current
-    ? recorded
-    : undefined;
-}

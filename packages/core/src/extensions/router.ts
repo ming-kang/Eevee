@@ -9,11 +9,12 @@ import {
 import { obj } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import type {
-  CreateTicketRequest,
+  Actor,
   SendTicketResponse,
   Ticket,
   TicketId,
-  UpdateTicketRequest,
+  TicketTextEditRequest,
+  WorkerId,
   WorkerTarget,
 } from "@eevee/protocol";
 import { guideIndex } from "../guides.ts";
@@ -27,16 +28,19 @@ import {
   ROUTER_EXTENSION,
   ROUTER_PREAMBLE,
 } from "../roles.ts";
+import type { CreateTicketInput } from "../ticket-ops.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
-import { routerReportTool } from "./report.ts";
-import { wrapRouterRead } from "./router-read.ts";
+import { wrapUniversalRead } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
 import { createRouterWorkerTool } from "./router-worker.ts";
 
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
-  readonly create: (input: CreateTicketRequest, context: Context) => Promise<Ticket>;
-  readonly update: (id: TicketId, input: UpdateTicketRequest, context: Context) => Promise<Ticket>;
+  readonly create: (input: CreateTicketInput, context: Context) => Promise<Ticket>;
+  readonly open: (id: TicketId, by: Actor, context: Context) => Promise<Ticket>;
+  readonly edit: (id: TicketId, input: TicketTextEditRequest, context: Context) => Promise<Ticket>;
+  readonly close: (id: TicketId, by: Actor, context: Context) => Promise<Ticket>;
+  readonly closeWorker: (workerId: WorkerId, by: Actor, context: Context) => Promise<Ticket>;
   readonly send: (
     id: TicketId,
     target: WorkerTarget,
@@ -54,7 +58,6 @@ export function createRouterExtension(deps: RouterTicketDeps, getIndex?: RouterH
     tools: [
       createRouterTicketTool(deps),
       createRouterWorkerTool(deps),
-      routerReportTool,
       createAskUserTool(),
       createWithdrawQuestionTool(),
       withToolPromptMeta(
@@ -88,7 +91,7 @@ export function createRouterExtension(deps: RouterTicketDeps, getIndex?: RouterH
       section("shared-instructions", () => config().sharedInstructions?.trim() || undefined),
     ],
     wraps: [
-      wrapRouterRead(genui, getIndex),
+      wrapUniversalRead(genui, getIndex),
       wrapSection("preamble", (base) => ({ ...base, render: () => ROUTER_PREAMBLE })),
     ],
   });

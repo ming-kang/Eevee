@@ -36,15 +36,11 @@ export const TicketEventsDoc = defineDocFamily<TicketEventsState, null>({
 
 const MAX_TICKET_EVENTS = 1000;
 
-const TRIM_FIRST: ReadonlySet<TicketEventType> = new Set([
-  "progress.set",
-  "task.started",
-  "task.ended",
-]);
+const TRIM_FIRST: ReadonlySet<TicketEventType> = new Set(["task.started", "task.ended"]);
 const TRIM_LAST: ReadonlySet<TicketEventType> = new Set([
   "run.started",
   "run.ended",
-  "ticket.status",
+  "ticket.closed",
 ]);
 
 export type EventDraft<Kind extends TicketEventType = TicketEventType> = {

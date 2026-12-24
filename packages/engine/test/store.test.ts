@@ -231,7 +231,6 @@ test("project activity persists outside config changes and marks unreadable rows
       projectId: first.id,
       routerActivity: "running" as const,
       runningTicketCount: 2,
-      blockedTicketCount: 1,
       pendingQuestionCount: 1,
     };
     const input = { ...busy };
@@ -263,7 +262,6 @@ test("project activity persists outside config changes and marks unreadable rows
           projectId: second.id,
           routerActivity: "idle",
           runningTicketCount: 0,
-          blockedTicketCount: 0,
           pendingQuestionCount: 0,
         },
       ]);

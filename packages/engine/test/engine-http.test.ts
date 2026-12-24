@@ -23,7 +23,6 @@ import {
   type ProjectState,
   parseWithSchema,
   TicketId,
-  ticketActivity,
 } from "@eevee/protocol";
 import {
   type ConversationStreamEvent,
@@ -186,7 +185,7 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         });
 
         using work = await createRouterWork(engine, projectId);
-        const draft = await work.create({ title: "Draft without worker", body: "v1" });
+        const draft = await work.create({ content: "# Draft without worker\n\nv1\n" });
         const sendDraft = () => work.send(draft.id, { kind: "start", title: "Work" }, "work");
         await assert.rejects(sendDraft(), { code: "model_unconfigured" });
 
@@ -264,7 +263,10 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
           [["workspace", moved.project.id]],
         );
         await client.deleteProject(moved.project.id);
-        assert.equal(ticketActivity((await sendDraft()).ticket), "running");
+        assert.equal(
+          (await sendDraft()).ticket.workers.some((worker) => worker.activity === "running"),
+          true,
+        );
       },
       { dir, dataDir: home, models },
     );
@@ -361,7 +363,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and the Rou
       })();
       await client.sendRouterMessage(projectId, { text: "start work" });
       using work = await createRouterWork(engine, projectId);
-      const ticket = await work.create({ title: "Help out" });
+      const ticket = await work.create({ content: `# Help out\n` });
       await work.send(ticket.id, { kind: "start", title: "Helper" }, "helper job");
       const ticketId = ticket.id;
       await waitFor(() => {
@@ -371,7 +373,9 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and the Rou
             JSON.stringify(evt.view.entries).includes("all work complete"),
         );
         const hasIdleTicket =
-          folded?.tickets.some((t) => t.id === ticketId && t.activity === "replied") ?? false;
+          folded?.tickets.some(
+            (t) => t.id === ticketId && t.lastWorker?.text === "worker completed helper job",
+          ) ?? false;
         return hasRouterFinal && hasIdleTicket;
       }, "live conversation and state updates");
       const stateSeqs = stateEvents.flatMap((evt) =>
@@ -537,7 +541,7 @@ test("Workspace previews and write-back stay within their binding, and workspace
   });
 });
 
-test("new delegations preserve the transcripts of failed and stopped Workers", async () => {
+test("new delegations preserve the transcripts of failed and closed Workers", async () => {
   let entered = false;
   const brain: FauxResponseFactory = async (context, options) => {
     const last = lastMessage(context);
@@ -569,7 +573,7 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
       const projectId = (await client.createProject({ workspaces: [ws], title: "Worker status" }))
         .project.id;
       using work = await createRouterWork(engine, projectId);
-      const draft = await work.create({ title: "Flaky" });
+      const draft = await work.create({ content: `# Flaky\n` });
       const ticket = async () => (await client.getTicket(projectId, draft.id)).ticket;
       const routerText = async () =>
         JSON.stringify(
@@ -580,7 +584,11 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
         { kind: "start", title: "First attempt" },
         "first attempt",
       );
-      await waitFor(async () => ticketActivity(await ticket()) === "failed", "Ticket failure");
+      await waitFor(
+        async () =>
+          (await ticket()).workers.find((w) => w.id === failed.workerId)?.failure !== undefined,
+        "Worker failure",
+      );
       assert.equal((await client.getProjectState(projectId)).questions.length, 0);
       assert.ok((await ticket()).workers.at(-1)?.failure);
       await waitFor(
@@ -594,7 +602,11 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
         "follow up",
       );
       assert.notEqual(recovered.workerId, failed.workerId);
-      await waitFor(async () => ticketActivity(await ticket()) === "replied", "new Worker report");
+      await waitFor(
+        async () =>
+          (await ticket()).workers.find((w) => w.id === recovered.workerId)?.reply !== undefined,
+        "new Worker report",
+      );
       assert.equal(
         (await client.getWorkerResult(projectId, draft.id, recovered.workerId)).text,
         "recovered report",
@@ -622,18 +634,19 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
         "interrupt me",
       );
       await waitFor(() => entered, "interruptible Worker turn");
-      const stopping = await client.stopTicket(projectId, draft.id, {
-        status: "stopped",
-        workerId: interrupted.workerId,
-      });
-      assert.equal(stopping.ticket.status, "open");
-      assert.equal(ticketActivity(stopping.ticket), "stopping");
-      await waitFor(
-        async () =>
-          (await ticket()).workers.find((worker) => worker.id === interrupted.workerId)?.status ===
-          "stopped",
-        "Worker stopped",
+      const closing = await client.closeWorker(projectId, draft.id, interrupted.workerId);
+      assert.equal(closing.ticket.closedAt, undefined);
+      const closedEntry = closing.ticket.workers.find(
+        (worker) => worker.id === interrupted.workerId,
       );
+      assert.equal(typeof closedEntry?.closedAt, "number");
+      assert.equal(closedEntry?.activity, "closed");
+      await waitFor(async () => {
+        const current = (await ticket()).workers.find(
+          (worker) => worker.id === interrupted.workerId,
+        );
+        return current?.closedAt !== undefined && current.activity === "closed";
+      }, "Worker closed");
       const afterStop = await work.send(
         draft.id,
         { kind: "start", title: "Post-stop attempt" },
@@ -641,8 +654,9 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
       );
       assert.notEqual(afterStop.workerId, interrupted.workerId);
       await waitFor(
-        async () => ticketActivity(await ticket()) === "replied",
-        "report from a new Worker after stop",
+        async () =>
+          (await ticket()).workers.find((w) => w.id === afterStop.workerId)?.reply !== undefined,
+        "report from a new Worker after close",
       );
       assert.equal(
         (await client.getWorkerResult(projectId, draft.id, afterStop.workerId)).text,
@@ -654,7 +668,7 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
   );
 });
 
-test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, ticket revisions, and blobs share one engine", async () => {
+test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, Markdown edits, and blobs share one engine", async () => {
   const model = { provider: "faux", modelId: MODEL_ID };
   await withTestEngine(
     async ({ client, engine, url, dir }) => {
@@ -698,7 +712,7 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, tick
       assert.equal(compacted.reason, "too_short");
       await client.patchSettings({ models: { router: model } });
       using work = await createRouterWork(engine, projectId);
-      const draft = await work.create({ title: "Work", profile: "Balanced" });
+      const draft = await work.create({ content: `# Work\n`, profile: "Balanced" });
       const profiled = await work.send(
         draft.id,
         { kind: "start", title: "Do work", profile: "Balanced" },
@@ -709,7 +723,7 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, tick
       assert.equal(fallback.ticket.workers.at(-1)?.profile, "Balanced");
       await assert.rejects(
         (async () => {
-          const ticket = await work.create({ title: "More work", profile: "Missing" });
+          const ticket = await work.create({ content: `# More work\n`, profile: "Missing" });
           await work.send(
             ticket.id,
             { kind: "start", title: "Do more work", profile: "Missing" },
@@ -746,21 +760,21 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, tick
         apiError(422, "idempotency_mismatch"),
       );
       assert.equal((await routerText()).split("idempotent hello").length - 1, 1);
-      const ticket = await work.create({ title: "Ship it" });
-      assert.equal(ticket.revision, 1);
-      assert.equal(
-        (
-          await work.update(ticket.id, {
-            body: "details",
-          })
-        ).revision,
-        2,
-      );
+      const ticket = await work.create({ content: "# Ship it\n" });
+      assert.equal(ticket.content, "# Ship it\n");
+      const updated = await work.edit(ticket.id, {
+        oldText: "Ship it",
+        newText: "Ship it well",
+      });
+      assert.equal(updated.content, "# Ship it well\n");
       const ticketGet = await fetch(
         `${url}${API_PREFIX}/projects/${projectId}/tickets/${ticket.id}`,
       );
-      assert.equal(ticketGet.headers.get("etag"), '"r2"');
-      assert.equal((await client.getTicket(projectId, ticket.id)).ticket.body, "details");
+      assert.equal(ticketGet.headers.get("etag"), null);
+      assert.equal(
+        (await client.getTicket(projectId, ticket.id)).ticket.content,
+        "# Ship it well\n",
+      );
 
       const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
       const projected: unknown = engine.projects.conversationBlobs(projectId).project({
@@ -814,11 +828,11 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       );
 
       using work = await createRouterWork(engine, projectId);
-      const worker = await work.create({ title: "Work item" });
+      const worker = await work.create({ content: `# Work item\n` });
       await work.send(worker.id, { kind: "start", title: "Work item" }, "Work item");
       await waitFor(async () => {
         const state = await client.getProjectState(projectId);
-        return state.tickets[0]?.activity === "replied";
+        return state.tickets[0]?.lastWorker?.text !== undefined;
       }, "ticket to settle idle");
       using lease = await engine.acquireProject(projectId);
       const { handle } = lease;
@@ -1066,21 +1080,25 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
       await client.compactRouter(projectId);
       using work = await createRouterWork(engine, projectId);
       const start = async (title: string, content: string) => {
-        const ticket = await work.create({ title });
+        const ticket = await work.create({ content: `# ${title}\n` });
         return (await work.send(ticket.id, { kind: "start", title: `Worker: ${title}` }, content))
           .ticket;
       };
       const done = await start("Finish", "Finish the Worker");
       await waitFor(
         async () =>
-          ticketActivity((await client.getTicket(projectId, done.id)).ticket) === "replied",
-        "completed Ticket",
+          (await client.getTicket(projectId, done.id)).ticket.workers.some(
+            (worker) => worker.reply !== undefined,
+          ),
+        "completed Worker reply",
       );
       const failed = await start("Fail", "Fail the Worker");
       await waitFor(
         async () =>
-          ticketActivity((await client.getTicket(projectId, failed.id)).ticket) === "failed",
-        "failed Ticket",
+          (await client.getTicket(projectId, failed.id)).ticket.workers.some(
+            (worker) => worker.failure !== undefined,
+          ),
+        "failed Worker recorded",
       );
     },
     { responseFactory: brain },

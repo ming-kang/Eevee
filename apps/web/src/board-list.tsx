@@ -11,8 +11,6 @@ import {
   ArrowUp,
   ArrowUpRight,
   ChevronDown,
-  CirclePause,
-  CirclePlay,
   GripVertical,
   KanbanSquare,
   Link,
@@ -34,7 +32,6 @@ import {
   boardTicketGroups,
   questionSubject,
   routerQuestions,
-  ticketTodoProgress,
 } from "./board-list-core.ts";
 import {
   type BoardOrder,
@@ -55,7 +52,6 @@ import type { ProjectHistoryLoader } from "./project-events.tsx";
 import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
 import { ariaShortcut, matchesShortcut, shortcutKeys } from "./shortcuts.ts";
-import { setTicketAside } from "./ticket-aside.ts";
 import { isUnseenFinish, unseenFailedTasks } from "./ticket-reads.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import {
@@ -71,8 +67,6 @@ import { useTicketReads } from "./use-ticket-reads.ts";
 function messageText(message: BoardListMessage, t: Translate): string | undefined {
   if (message.kind === "failure")
     return message.failure ? failureSummary(message.failure, t) : message.title;
-  if (message.kind === "worker")
-    return [message.title, message.progress].filter(Boolean).join(": ");
   if (message.kind === "reply") return [message.title, message.text].filter(Boolean).join(": ");
   return message.text;
 }
@@ -81,16 +75,12 @@ const EXPLAINED_BY_ICON: ReadonlySet<TicketState> = new Set([
   "question",
   "open",
   "running",
-  "blocked",
-  "failed",
-  "done",
+  "closed",
 ]);
 
 const MATCH_LABELS = {
-  requirements: "Requirements",
-  todo: "To-dos",
+  content: "Ticket content",
   question: "Question",
-  delivery: "Delivery",
   worker: "Worker",
 } as const satisfies Record<TicketMatch["where"], LocaleKey>;
 
@@ -126,7 +116,6 @@ export function BoardList({
 }) {
   const { t } = useI18n();
   const [earlierOpen, setEarlierOpen] = useViewState("board:earlier", false);
-  const [asideOpen, setAsideOpen] = useViewState("board:aside", false);
   const ticketReads = useTicketReads(projectId);
   const [query, setQuery] = useViewState("board:query", "");
   const reader = useReadingMemory<HTMLElement>("board");
@@ -141,7 +130,7 @@ export function BoardList({
   }
 
   const asked = useMemo(() => routerQuestions(questions), [questions]);
-  const { attention, active, idle, aside, recent, earlier, zones } = useMemo(
+  const { attention, active, idle, recent, earlier, zones } = useMemo(
     () => boardTicketGroups(tickets, questions, boardOrder),
     [tickets, questions, boardOrder],
   );
@@ -165,7 +154,7 @@ export function BoardList({
   const hasMoreTickets = Boolean(ticketsHistory?.hasMore);
   const earlierCount = Math.max(
     earlier.length,
-    total - attention.length - active.length - idle.length - aside.length - recent.length,
+    total - attention.length - active.length - idle.length - recent.length,
   );
 
   if (!tickets.length && !hasMoreTickets && !asked.length) {
@@ -257,15 +246,6 @@ export function BoardList({
           icon: <Link />,
           run: () => void copyText(webLink(ticketAddress(projectId, ticket)), "Link copied"),
         },
-        ...(ticket.status === "blocked"
-          ? [
-              {
-                label: ticket.aside ? ("Put back" as const) : ("Set aside" as const),
-                icon: ticket.aside ? <CirclePlay /> : <CirclePause />,
-                run: () => void setTicketAside(projectId, ticket.id, !ticket.aside),
-              },
-            ]
-          : []),
       ],
     ];
   }
@@ -280,14 +260,12 @@ export function BoardList({
 
   function ticketCard(ticket: Ticket, match?: TicketMatch) {
     const { message, actions } = boardListContent(ticket, questions);
-    const todos = ticketTodoProgress(ticket);
-    const showTodos = todos.total > 0 && ticket.status !== "done";
+    const todos = ticket.todoProgress;
+    const showTodos = todos.total > 0 && ticket.closedAt === undefined;
     const pinned = boardOrder.pinned.includes(ticket.id);
     const waitingForUser = message.kind === "question";
     const text = messageText(message, t);
     const state = ticketState(ticket, waitingForUser);
-    const shownState = message.kind === "worker" ? message.status : state;
-    const moreWorkers = message.kind === "worker" ? message.more : 0;
     const zone = filtered ? undefined : zones.get(ticket.id);
     const reorderable = zone !== undefined && zone.length > 1;
     const position = zone?.indexOf(ticket.id) ?? -1;
@@ -391,8 +369,8 @@ export function BoardList({
         </span>
         <div className="ticket-summary">
           <span id={summaryId} className="ticket-preview">
-            <span className={EXPLAINED_BY_ICON.has(shownState) ? "sr-only" : undefined}>
-              <TicketStatus state={shownState} />{" "}
+            <span className={EXPLAINED_BY_ICON.has(state) ? "sr-only" : undefined}>
+              <TicketStatus state={state} />{" "}
             </span>
             {match ? (
               <>
@@ -406,7 +384,7 @@ export function BoardList({
               text
             )}
           </span>
-          {(showTodos || moreWorkers > 0 || failedTasks > 0 || actions.length > 0) && (
+          {(showTodos || failedTasks > 0 || actions.length > 0) && (
             <div className="ticket-side">
               {showTodos && (
                 <span className="ticket-todo-count" title={t("To-dos")}>
@@ -414,7 +392,6 @@ export function BoardList({
                   {todos.completed}/{todos.total}
                 </span>
               )}
-              {moreWorkers > 0 && <span>{t("{count} more Workers", { count: moreWorkers })}</span>}
               {failedTasks > 0 && (
                 <span className="ticket-failed-tasks">
                   {t("{count} background tasks failed", { count: failedTasks })}
@@ -603,31 +580,12 @@ export function BoardList({
                 </section>
               )}
               {ticketGroup(t("In progress"), active)}
-              {ticketGroup(t("To do"), idle)}
-              {aside.length > 0 && (
-                <section className="board-list-section" aria-label={t("Set aside")}>
-                  <button
-                    type="button"
-                    className="board-group"
-                    aria-expanded={asideOpen}
-                    onClick={() => setAsideOpen(!asideOpen)}
-                  >
-                    {t("Set aside")}
-                    <span className="board-group-count">{aside.length}</span>
-                    <ChevronDown />
-                  </button>
-                  {asideOpen && (
-                    <div className="board-list-items">
-                      {aside.map((ticket) => ticketCard(ticket))}
-                    </div>
-                  )}
-                </section>
-              )}
-              {ticketGroup(t("Recently finished"), recent)}
+              {ticketGroup(t("Open"), idle)}
+              {ticketGroup(t("Closed"), recent)}
               {(earlier.length > 0 || hasMoreTickets) && (
                 <section
                   className="board-list-section board-list-earlier"
-                  aria-label={t("Earlier work")}
+                  aria-label={t("Earlier closed")}
                 >
                   <button
                     type="button"
@@ -646,7 +604,7 @@ export function BoardList({
                       }
                     }}
                   >
-                    {t("Earlier work")}
+                    {t("Earlier closed")}
                     <span className="board-group-count">{earlierCount}</span>
                     <ChevronDown />
                   </button>

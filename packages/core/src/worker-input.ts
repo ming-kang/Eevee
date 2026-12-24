@@ -4,19 +4,11 @@ import {
   LiveDoc,
   type Tx,
 } from "@earendil-works/pi-durable";
-import {
-  ASSIGNMENT_HEADING,
-  INDEPENDENT_CHECK_NOTE,
-  ROUTER_MESSAGE_PREFIX,
-  type TicketWorker,
-} from "@eevee/protocol";
+import { ASSIGNMENT_HEADING, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
 import { RouterMessageEntry, type WorkerRunState } from "./docs.ts";
 
-export function formatWorkerInitialContext(
-  brief: string,
-  history?: TicketWorker["history"],
-): string {
-  return history === "own" ? `${brief}\n\n${INDEPENDENT_CHECK_NOTE}` : brief;
+export function formatWorkerInitialContext(brief: string): string {
+  return brief;
 }
 
 export function workerInput(text: string, context?: string, initial = false) {
@@ -49,7 +41,6 @@ export async function admitWorkerInputs(
       throw new Error("Initial Worker input was not placed.");
     state.assignmentEntryId = run.first;
   }
-  // Durable admits once per commit.
   for (const text of rest) {
     const { entry, content } = workerInput(text);
     await tx.appendEntry(conversation.id, {

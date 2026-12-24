@@ -51,23 +51,14 @@
   .markdown .ticket-link { @apply inline font-medium underline underline-offset-2 decoration-dotted; }
   .ticket-sheet .ticket-toggle { @apply mt-0.5; }
   .ticket-sheet .ticket-state { @apply size-5; }
-  .ticket-todos li { @apply flex items-start justify-between gap-1; }
-  .ticket-todos li:focus { @apply rounded-lg bg-fill; }
-  .ticket-todos li > button { @apply shrink-0 text-subtle; }
-  .delivery-items { @apply mb-3 grid gap-2; }
-  .delivery-items > li { @apply grid justify-items-start gap-1 rounded-xl border border-line bg-surface p-2; }
-  .delivery-items .ticket-worker-link, .delivery-title { @apply text-sm font-medium; }
-  .delivery-title { @apply px-2 pt-1.5 wrap-anywhere; }
-  .delivery-items .ticket-link, .delivery-item .ticket-link { @apply mx-2 mb-1 text-xs; }
-  .delivery-item .markdown { @apply mb-4; }
-  .ticket-acceptance { @apply min-w-0 text-sm; }
-  .acceptance-evidence { @apply mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1.5 text-xs; }
-  .acceptance-evidence > h3 { @apply text-subtle; }
+  .ticket-markdown-editor { @apply grid gap-2; }
+  .ticket-markdown-input { @apply w-full rounded-lg border border-line bg-surface p-3 font-mono text-sm text-ink; }
+  .ticket-editor-actions { @apply flex flex-wrap gap-2; }
+  .ticket-worker-actions { @apply flex items-center gap-2; }
   .ticket-worker-link { @apply wrap-anywhere; }
   .ticket-sheet-scroll { @apply min-w-0 flex-1 overscroll-contain; scroll-padding-top: 0.75rem; }
   .board-context { @apply grid grid-cols-1 pb-8; gap: 1.25rem; padding-inline: 0; }
   .board-context:empty { @apply hidden; }
-  .board-context > .ticket-acceptance { @apply border-l-2 border-accent pl-3; }
   .ticket-progress-worker, .ticket-worker-link {
     @apply flex w-full min-w-0 gap-2 rounded-lg px-2 py-1.5 text-left text-sm can-hover-or-open:bg-fill;
   }

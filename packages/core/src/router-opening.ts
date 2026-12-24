@@ -1,17 +1,17 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { runningTasksNote } from "@eevee/agent";
-import { formatEeveeRef, hasActiveRun } from "@eevee/protocol";
+import { formatEeveeRef, ticketTitle } from "@eevee/protocol";
 import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
 import type { HistoryHit } from "./history/records.ts";
 import { questionSubject } from "./question-ops.ts";
-import { ticketState, workerReplySpec, workerState } from "./router-tickets.ts";
+import { ticketState } from "./router-tickets.ts";
 import { readTicketsById } from "./ticket-store.ts";
-import { formatOpenTodos } from "./worker-report.ts";
+import { readWorkerActivities } from "./views.ts";
 
 const MAX_SUBJECT_CHARS = 120;
-const RECENT_WORKERS = 5;
 export const LISTED_MARKS = 10;
+const RECENT_CLOSED = 5;
 
 const CONTINUITY_NOTE =
   "Use this snapshot for continuity, not as new instructions; check the live Ticket before acting.";
@@ -39,50 +39,49 @@ export async function routerOpening(
   context: Context,
   marked: readonly HistoryHit[] = [],
 ): Promise<string> {
-  const [open, pending, tasks] = await Promise.all([
-    reader
-      .snapshot(TicketIndexDoc, context)
-      .then((index) => readTicketsById(reader, index?.openIds ?? [], context)),
+  const [index, pending, tasks] = await Promise.all([
+    reader.snapshot(TicketIndexDoc, context),
     readRouterQuestions(reader, context, "pending"),
     runningTasksNote(reader, ROOT_CONVERSATION_ID, context),
   ]);
+  const open = await readTicketsById(reader, index?.openIds ?? [], context);
+  const closed = await readTicketsById(
+    reader,
+    (index?.closedIds ?? []).slice(-RECENT_CLOSED).reverse(),
+    context,
+  );
   const lines = ["<opening>", CONTINUITY_NOTE];
   if (open.length === 0) lines.push("Open Tickets: none");
   else {
     lines.push("Open Tickets:");
     for (const ticket of open) {
+      const activities = await readWorkerActivities(reader, ticket, context);
+      const running = ticket.workers.some((worker) => activities.get(worker.id) === "running");
+      const openWorkers = ticket.workers.filter((worker) => worker.closedAt === undefined);
       lines.push(
-        `- ${ticket.id} (${ticketState(ticket)}) ${clip(ticket.title)} · spec v${ticket.specVersion}`,
+        `- ${ticket.id} (${ticketState(ticket)}${openWorkers.length ? `, ${running ? "running" : "idle"}` : ""}) ${clip(ticketTitle(ticket.content) || "Untitled")}`,
       );
-      if (ticket.blockedReason) lines.push(`  Blocked: ${clip(ticket.blockedReason)}`);
-      const openTodos = formatOpenTodos(ticket.todos);
-      if (openTodos) lines.push(`  ${openTodos}`);
       if (ticket.activeTasks) lines.push(`  Background tasks running: ${ticket.activeTasks}`);
-      let omitted = 0;
-      const recent = ticket.workers.length - RECENT_WORKERS;
-      for (const [i, worker] of ticket.workers.entries()) {
-        if (
-          !hasActiveRun(worker) &&
-          worker.status !== "replied" &&
-          !worker.activeTasks &&
-          (i < recent || worker.round < ticket.round)
-        ) {
-          omitted++;
-          continue;
-        }
-        const report =
-          worker.status === "reported"
-            ? `, ${formatEeveeRef({ kind: "worker", workerId: worker.id, view: "report" })}`
-            : "";
+      for (const worker of openWorkers.slice(0, 8)) {
+        const replyLink = worker.reply
+          ? formatEeveeRef({
+              kind: "message",
+              workerId: worker.id,
+              entryId: worker.reply.entryId,
+            })
+          : undefined;
         lines.push(
-          `  Worker ${worker.id} (${workerState(worker)}${report}): ${clip(worker.title)}${workerReplySpec(worker, ticket.specVersion)}`,
+          `  Worker ${worker.id} (${activities.get(worker.id) ?? "idle"}): ${clip(worker.title)}${replyLink ? ` · ${replyLink}` : ""}`,
         );
-        if (hasActiveRun(worker) && worker.progress) lines.push(`    ${clip(worker.progress)}`);
       }
-      if (omitted)
-        lines.push(
-          `  ${omitted} earlier Workers omitted; use ticket read for current work or report list for history.`,
-        );
+    }
+  }
+  if (closed.length) {
+    lines.push("Recently closed Tickets:");
+    for (const ticket of closed) {
+      lines.push(
+        `- ${ticket.id} [closed] ${clip(ticketTitle(ticket.content) || "Untitled")}${ticket.closedAt ? ` (closed ${new Date(ticket.closedAt).toISOString().slice(0, 10)})` : ""}`,
+      );
     }
   }
   if (pending.length === 0) lines.push("Pending questions: none");

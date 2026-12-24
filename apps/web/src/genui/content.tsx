@@ -158,7 +158,7 @@ export function Ticket({ href }: GenuiProps<"Ticket">) {
       </span>
     );
   const state = ticket && ticketState(ticket, env.waitingTickets?.has(ticket.id));
-  const todos = ticket && ticket.status !== "done" ? ticket.todos : [];
+  const todos = ticket?.todoProgress;
   return (
     <a
       className="genui-ticket"
@@ -168,9 +168,9 @@ export function Ticket({ href }: GenuiProps<"Ticket">) {
     >
       {state ? <TicketStateIcon state={state} /> : <Info aria-hidden="true" />}
       <span>{ticket?.title ?? ref.ticketId}</span>
-      {todos.length > 0 && (
+      {todos && todos.total > 0 && (
         <small>
-          {todos.filter(({ done }) => done).length}/{todos.length}
+          {todos.completed}/{todos.total}
         </small>
       )}
       {state && <TicketStatus state={state} />}

@@ -4,10 +4,10 @@ import {
   type Harness,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import { hasActiveRun, isClosedTicket, WorkerId } from "@eevee/protocol";
+import { WorkerId } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerBindingDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { hasTicketWork, listStoredTickets } from "./ticket-store.ts";
+import { listStoredTickets } from "./ticket-store.ts";
 
 export function workerConversationId(workerId: WorkerId): ConversationId {
   return WorkerId.number(workerId) as ConversationId;
@@ -27,10 +27,8 @@ export async function verifyWorkerBindings(
   harness: Harness,
   context: Context,
 ): Promise<StoredWorker[]> {
-  const tickets = (await listStoredTickets(harness, context)).filter(
-    (ticket) => !isClosedTicket(ticket) || hasTicketWork(ticket),
-  );
-  const active: StoredWorker[] = [];
+  const tickets = await listStoredTickets(harness, context);
+  const open: StoredWorker[] = [];
   const seen = new Set<WorkerId>();
   for (const ticket of tickets) {
     for (const worker of ticket.workers) {
@@ -44,8 +42,8 @@ export async function verifyWorkerBindings(
       )
         throw new ProjectError("internal_error", `Invalid Worker ${id} on Ticket ${ticket.id}.`);
       seen.add(id);
-      if (hasActiveRun(worker) || worker.status === "replied") active.push(worker);
+      if (worker.closedAt === undefined) open.push(worker);
     }
   }
-  return active;
+  return open;
 }

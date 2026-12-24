@@ -1,22 +1,13 @@
-import { firstHttpUrl, plainText } from "./markdown-text.ts";
+import { plainText } from "./markdown-text.ts";
 import type { RunFailureSummary } from "./schemas/common.ts";
-import {
-  PROGRESS_CHARS,
-  TICKET_PREVIEW_CHARS,
-  type TicketSummary,
-  type TicketWorkerProgress,
-} from "./schemas/events.ts";
+import { TICKET_PREVIEW_CHARS, type TicketSummary } from "./schemas/events.ts";
 import type { ProjectChange, ProjectState } from "./schemas/project.ts";
 import {
-  currentAcceptance,
-  failedWorkers,
-  hasActiveRun,
-  repliedWorkers,
+  isClosedTicket,
   type Ticket,
-  type TicketAcceptance,
-  type TicketActivity,
   type TicketWorker,
-  ticketActivity,
+  ticketTitle,
+  ticketTodoProgress,
 } from "./schemas/ticket.ts";
 
 export const FAILED_TASK_STATUSES: ReadonlySet<string> = new Set([
@@ -28,37 +19,17 @@ export const FAILED_TASK_STATUSES: ReadonlySet<string> = new Set([
 const SUMMARY_TEXT_CHARS = 500;
 
 export function clipText(text: string, limit: number): string {
-  return text.length > limit ? text.slice(0, limit) : text;
+  const chars = Array.from(text);
+  return chars.length > limit ? chars.slice(0, limit).join("") : text;
 }
 
-export function ticketPreview(body: string): string | undefined {
-  const text = clipText(body.trim(), TICKET_PREVIEW_CHARS);
-  return text === "" ? undefined : text;
-}
-
-export function progressSummary(progress: string | undefined): string | undefined {
-  if (progress === undefined) return undefined;
-  const text = clipText(progress, PROGRESS_CHARS);
+export function ticketPreview(content: string): string | undefined {
+  const text = clipText(plainText(content), TICKET_PREVIEW_CHARS);
   return text === "" ? undefined : text;
 }
 
 export function replySummary({ reply }: Pick<TicketWorker, "reply">): string | undefined {
-  const { description, summary } = reply ?? {};
-  return description === undefined ? summary : plainText(description) || description;
-}
-
-export function summarizeWorkerProgress(workers: readonly TicketWorker[]): TicketWorkerProgress[] {
-  return workers.filter(hasActiveRun).map(({ id, title, status, progress }) => {
-    const text = progressSummary(progress);
-    return { workerId: id, title, status, ...(text !== undefined && { progress: text }) };
-  });
-}
-
-function lastWorker(ticket: Ticket, activity: TicketActivity | undefined) {
-  if (activity === "failed") return failedWorkers(ticket).at(-1);
-  if (activity !== "replied" && activity !== "reported") return;
-  const replied = repliedWorkers(ticket);
-  return replied.findLast((worker) => worker.status === "replied") ?? replied.at(-1);
+  return reply?.summary;
 }
 
 function clipFailure({ reason, detail }: RunFailureSummary): RunFailureSummary {
@@ -68,46 +39,52 @@ function clipFailure({ reason, detail }: RunFailureSummary): RunFailureSummary {
   };
 }
 
-function summarizeAcceptance({ at, conclusion = "", artifacts = [] }: TicketAcceptance) {
-  const titles = artifacts.map(({ title }) => title).join(" · ");
-  const text = plainText(conclusion) || clipText(titles, SUMMARY_TEXT_CHARS);
-  const href = firstHttpUrl(conclusion) ?? artifacts.find((item) => item.href)?.href;
-  return { at, ...(text && { text }), ...(href && { href }) };
+function lastWorkerSummary(worker: TicketWorker | undefined): TicketSummary["lastWorker"] {
+  if (!worker) return undefined;
+  const text = replySummary(worker);
+  return {
+    workerId: worker.id,
+    title: worker.title,
+    ...(worker.failure && { failure: clipFailure(worker.failure) }),
+    ...(text && { text: clipText(text, SUMMARY_TEXT_CHARS) }),
+  };
 }
 
-export function summarizeTicket(ticket: Ticket): TicketSummary {
-  const preview = ticketPreview(ticket.body);
-  const workerProgress = summarizeWorkerProgress(ticket.workers);
-  const activity = ticketActivity(ticket);
-  const last = lastWorker(ticket, activity);
-  const text = last && replySummary(last);
-  const acceptance = currentAcceptance(ticket);
+export type TicketSummaryContext = {
+  readonly activity?: "running" | "idle";
+  readonly lastWorker?: TicketWorker;
+};
+
+export function summarizeTicket(ticket: Ticket, context?: TicketSummaryContext): TicketSummary {
+  const closed = isClosedTicket(ticket);
+  const openWorkers = ticket.workers.filter((worker) => worker.closedAt === undefined);
+  const activity = closed
+    ? undefined
+    : (context?.activity ??
+      (openWorkers.some((worker) => worker.activity === "running")
+        ? "running"
+        : openWorkers.length
+          ? "idle"
+          : undefined));
+  const byRecent = [...ticket.workers].sort((a, b) => b.startedAt - a.startedAt);
+  const last =
+    context?.lastWorker ??
+    byRecent.find((worker) => worker.reply !== undefined || worker.failure !== undefined);
+  const preview = ticketPreview(ticket.content);
+  const lastWorker = lastWorkerSummary(last);
   return {
     id: ticket.id,
-    specVersion: ticket.specVersion,
-    title: ticket.title,
-    status: ticket.status,
-    ...(ticket.blockedReason && { blockedReason: ticket.blockedReason }),
-    ...(ticket.aside && { aside: ticket.aside }),
-    ...(activity && { activity }),
-    ...(acceptance && { accepted: summarizeAcceptance(acceptance) }),
+    title: ticketTitle(ticket.content) || "Untitled",
+    ...(ticket.closedAt === undefined ? {} : { closedAt: ticket.closedAt }),
+    ...(activity === undefined ? {} : { activity }),
     ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
-    ...(workerProgress.length && { workerProgress }),
     ...(preview === undefined ? {} : { preview }),
-    todos: ticket.todos.map((todo) => ({ ...todo })),
-    ...(last && {
-      lastWorker: {
-        workerId: last.id,
-        title: last.title,
-        ...(last.failure && { failure: clipFailure(last.failure) }),
-        ...(text && { text }),
-      },
-    }),
+    todoProgress: ticketTodoProgress(ticket.content),
+    ...(lastWorker && { lastWorker }),
     activeTasks: ticket.activeTasks,
     failedTasks: ticket.failedTasks,
     createdAt: ticket.createdAt,
     updatedAt: ticket.updatedAt,
-    revision: ticket.revision,
   };
 }
 

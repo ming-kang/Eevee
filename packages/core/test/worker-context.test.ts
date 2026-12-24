@@ -13,7 +13,6 @@ import {
 import { CompactionEntry } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { TicketId } from "@eevee/protocol";
-import { ticketActivity } from "@eevee/protocol";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import {
   resolveRouterCompactionSettings,
@@ -29,10 +28,10 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCloseWorker,
   routerCreateTicket,
+  routerEditTicket,
   routerSendTicket,
-  routerUpdateTicket,
-  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -106,7 +105,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     const handoff = checkpoints[0]?.model?.map(messageText).join("") ?? "";
     assert.match(handoff, /Early work was summarized\./);
     assert.match(handoff, /<read-files>\na\.ts\nb\.ts\nc\.ts\nd\.ts\n<\/read-files>/);
-    assert.equal(ticketActivity(await project.tickets.get(ticket.id)), "replied");
+    assert.equal((await project.tickets.get(ticket.id)).workers[0]?.activity, "idle");
     assert.equal((await project.tickets.get(ticket.id)).workers.length, 1);
   } finally {
     await f.close();
@@ -179,18 +178,16 @@ for (const variant of ["missing", "present", "oversized"] as const) {
     try {
       const { project } = f;
       const t = await routerCreateTicket(project, {
-        title: "Compatibility",
-        body:
+        content:
           variant === "oversized"
-            ? `oversized-private-marker${"x".repeat(20_000)}`
-            : "Preserve the public API.",
-        todos: [{ text: "Verify the CLI" }],
+            ? `# Compatibility\n\noversized-private-marker${"x".repeat(20_000)}`
+            : "# Compatibility\n\nPreserve the public API.\n\n- [ ] Verify the CLI",
       });
       brief = formatTicketBrief(t);
       const { workerId } = await routerSendTicket(
         project,
         t.id,
-        { kind: "start", title: t.title },
+        { kind: "start", title: "Compatibility" },
         "Inspect this",
       );
       await waitFor(() => waiting, "Worker waiting for direction");
@@ -200,13 +197,13 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       await waitFor(() => isProjectQuiet(project), "continued after compact");
       assert.ok(continued.at(-1)?.endsWith("Continue here"));
       const summary = continued.find((s) => s.includes("Earlier work finished."));
-      assert.equal(summary?.split('<ticket title="Compatibility">').length, 2);
+      assert.equal(summary?.split(`<ticket id="${t.id}"`).length, 2);
       if (variant === "oversized") {
         assert.ok(!summary?.includes("oversized-private-marker"));
-        assert.match(summary ?? "", /ticket read/);
+        assert.match(summary ?? "", /read\("eevee:t-1"\)/);
       } else {
         assert.ok(summary?.includes("Preserve the public API."));
-        assert.ok(summary?.includes("[ ] todo-1 Verify the CLI"));
+        assert.ok(summary?.includes("- [ ] Verify the CLI"));
       }
       assert.equal(continued.filter((m) => m.includes("<ticket ")).length, 1);
       const { items } = await project.tickets.entries(t.id, workerId, { order: "ascending" }, 50);
@@ -259,7 +256,7 @@ for (const native of [false, true]) {
           return reply("Noted.");
         }
         if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
-        if (text.endsWith("Continue now")) {
+        if (text.includes("Continue now")) {
           if (overflow) {
             overflow = false;
             return reply("", {
@@ -268,7 +265,7 @@ for (const native of [false, true]) {
             });
           }
           requests.push(ctx.messages.filter((m) => m.role === "user").map(messageText));
-          return reply([call("ticket", { action: "read" })], { stopReason: "toolUse" });
+          return reply([call("read", { path: `eevee:${ticketId}` })], { stopReason: "toolUse" });
         }
         if (text.endsWith("Check Windows paths."))
           return reply(
@@ -288,7 +285,7 @@ for (const native of [false, true]) {
           });
         if (
           last?.role === "toolResult" &&
-          last.toolName === "ticket" &&
+          last.toolName === "read" &&
           ctx.messages.some((message) => messageText(message).endsWith("Continue now"))
         ) {
           requests.push(ctx.messages.filter((m) => m.role === "user").map(messageText));
@@ -298,7 +295,7 @@ for (const native of [false, true]) {
     });
     try {
       const { project } = f;
-      const ticket = await routerCreateTicket(project, { title: "API", body: "Old draft text." });
+      const ticket = await routerCreateTicket(project, { content: "# API\n\nOld draft text.\n" });
       ticketId = ticket.id;
       const waitForDirection = async (question: string) => {
         await waitFor(() => waiting.includes(question), question);
@@ -314,9 +311,9 @@ for (const native of [false, true]) {
       await routerSendTicket(project, ticketId, target, "Preserve legacy flags.");
       await waitForDirection("Final direction?");
       if (!native) assert.equal(await compactTicketWorker(project, target.workerId), true);
-      await routerUpdateTicket(project, ticketId, {
-        body: "Current API requirement.",
-        todos: [{ text: "Check compatibility" }],
+      await routerEditTicket(project, ticketId, {
+        oldText: "Old draft text.",
+        newText: "Current API requirement.\n\n- [ ] Check compatibility",
       });
       await routerSendTicket(project, ticketId, target, "Continue now");
       await waitFor(() => isProjectQuiet(project), "continued after lossy summary");
@@ -342,7 +339,7 @@ for (const native of [false, true]) {
           ),
         );
         assert.doesNotMatch(checkpoint, /Continue now/);
-        assert.match(users.at(-1) ?? "", /Requirements or to-dos changed[\s\S]*Continue now$/);
+        assert.match(users.at(-1) ?? "", /\[Ticket updated\][\s\S]*Continue now$/);
         assert.equal(users.join("\n").split("Preserve legacy flags.").length, 2);
       }
       assert.deepEqual(
@@ -365,7 +362,7 @@ test("finished Workers keep their original budget until compaction", async () =>
     const { project, config } = f;
     const t = await startTicket(project, { title: "Limits", prompt: "Inspect" });
     await waitFor(() => isProjectQuiet(project), "Worker reply");
-    await saveReport(project, t.id, t.workerId);
+    await routerCloseWorker(project, t.workerId);
     const worker = await project.harness.conversation(
       workerConversationId(t.workerId),
       BACKGROUND_CONTEXT,
@@ -422,8 +419,7 @@ test("the original Assignment survives a full directions budget without scanning
   t.after(() => fixture.close());
   const { project } = fixture;
   const { id, workerId } = await startTicket(project, {
-    title: "Independent audit",
-    history: "own",
+    title: "Scoped audit",
     prompt: `Original grant: inspect only. ${"📚".repeat(5000)} End of grant.`,
   });
   const conversationId = workerConversationId(workerId);
@@ -480,7 +476,7 @@ test("the original Assignment survives a full directions budget without scanning
   assert.equal(followUp.split("Direction 5:").length, 2);
   assert.doesNotMatch(followUp, /Finish now/);
   assert.match(summary, /Work paused\./);
-  assert.equal(summary.split("[Independent check:").length, 2);
+
   assert.equal(summary.split("Original grant:").length, 2);
   const assignment = summary.match(/<assignment>\n([\s\S]*?)\n<\/assignment>/)?.[1];
   assert.ok(assignment);
@@ -489,7 +485,7 @@ test("the original Assignment survives a full directions budget without scanning
     assignment.includes(`history(action="read", from=${sources[0]?.id}, to=${sources[0]?.id})`),
   );
   assert.match(assignment, /latest Router guidance takes precedence/);
-  assert.doesNotMatch(assignment, /Independent check|<ticket|End of grant|Direction/);
+  assert.doesNotMatch(assignment, /<ticket|End of grant|Direction/);
   assert.ok(assignment.isWellFormed());
   assert.match(assignment, /📚 …$/);
   assert.equal(sources.length, 8);

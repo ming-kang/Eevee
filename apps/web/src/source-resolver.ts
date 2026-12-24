@@ -12,7 +12,7 @@ import type { FileFocus } from "./document-quote.ts";
 import type { MessageFocus, QuoteAnchor } from "./quote.ts";
 
 type SourceTarget =
-  | { readonly kind: "board"; readonly selection: BoardSelection; readonly changed?: true }
+  | { readonly kind: "board"; readonly selection: BoardSelection }
   | { readonly kind: "router"; readonly focus: MessageFocus }
   | { readonly kind: "file"; readonly file: WorkspaceFile; readonly focus: FileFocus }
   | { readonly kind: "directory"; readonly workspace: number; readonly path: string }
@@ -24,10 +24,8 @@ export type SourceAnchor = QuoteAnchor & {
 };
 
 type SourceContext = {
-  readonly tickets: readonly Pick<TicketSummary, "id" | "specVersion">[];
-  readonly resolveTicket?: (
-    id: TicketId,
-  ) => Promise<Pick<TicketSummary, "id" | "specVersion"> | undefined>;
+  readonly tickets: readonly Pick<TicketSummary, "id">[];
+  readonly resolveTicket?: (id: TicketId) => Promise<Pick<TicketSummary, "id"> | undefined>;
   readonly resolveWorker: (id: WorkerId) => Promise<{ ticketId: TicketId }>;
   readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<ResolveProjectFileResponse>;
   readonly excerpt?: string;
@@ -46,7 +44,7 @@ export async function resolveSource(
     selection: Omit<BoardSelection, "id">,
   ): Promise<SourceTarget> => {
     if ((await findTicket(id))?.id !== id) return { kind: "unavailable" };
-    const workerId = selection.resultFocus?.workerId ?? selection.panel?.workerId;
+    const workerId = selection.panel?.workerId;
     if (workerId) {
       const owner = await context.resolveWorker(workerId).catch(() => undefined);
       if (owner?.ticketId !== id) return { kind: "unavailable" };
@@ -54,23 +52,8 @@ export async function resolveSource(
     return { kind: "board", selection: { id, ...selection } };
   };
   switch (anchor.kind) {
-    case "ticket": {
-      const current = await findTicket(anchor.ticketId);
-      if (!current) return { kind: "unavailable" };
-      const target: SourceTarget = {
-        kind: "board",
-        selection: { id: anchor.ticketId, todoId: anchor.todoId },
-      };
-      return current.specVersion !== anchor.specVersion ? { ...target, changed: true } : target;
-    }
-    case "delivery":
-      return ticket(anchor.ticketId, {
-        delivery: { revision: anchor.revision, item: anchor.item },
-      });
-    case "report":
-      return ticket(anchor.ticketId, {
-        resultFocus: { workerId: anchor.workerId, view: "report" },
-      });
+    case "ticket":
+      return ticket(anchor.ticketId, {});
     case "message":
       if (anchor.ticketId && anchor.conversationId > MAX_SERIAL) return { kind: "unavailable" };
       return anchor.ticketId

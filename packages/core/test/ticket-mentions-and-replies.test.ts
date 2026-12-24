@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { compile } from "@earendil-works/pi-schema";
 import { deriveProjectActivitySummary } from "@eevee/core";
-import { annotationBlock, TicketId, WorkerId } from "@eevee/protocol";
+import { annotationBlock, ProjectActivitySummarySchema, TicketId, WorkerId } from "@eevee/protocol";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -17,56 +18,20 @@ function tool(name: string, args: Parameters<typeof call>[1] = {}) {
   return reply([call(name, args)], { stopReason: "toolUse" });
 }
 
-test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, while visible replies do", async (t) => {
+test("silent end_turn after ticket open does not advance lastRouterReplyAt, while visible replies do", async (t) => {
   let ticketId: TicketId;
-  let workerId = WorkerId.from(1);
-  let phase: "silent-accept" | "visible-report" = "silent-accept";
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (last?.role === "toolResult") {
-        if (text.startsWith("Created t-")) {
-          ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
-          return tool("worker", {
-            action: "start",
-            profile: "Balanced",
-            ticketId,
-            title: "Env check",
-            prompt: "Verify LaTeX environment.",
-          });
-        }
-        if (text.startsWith("Started Worker")) {
-          workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(text)?.[1]);
-          return tool("end_turn");
-        }
-        if (last.toolName === "report") {
-          return tool("ticket", {
-            action: "accept",
-            ticketId,
-            reportWorkers: [workerId],
-          });
-        }
-        if (text.startsWith("Updated t-") && text.includes("[done]")) {
-          if (phase === "silent-accept") return tool("end_turn");
-          return reply(`Environment check ready in [Env check](eevee:${ticketId}).`);
-        }
-      }
-      if (last?.role === "user" && text.startsWith("[Worker reply:")) {
-        const ref = /reply=(w-\d+:\d+)/.exec(text)?.[1];
-        assert.ok(ref, text);
-        assert.ok(ref.startsWith(`${workerId}:`), text);
-        return tool("report", {
-          action: "save",
-          reply: ref,
-          description: "LaTeX installed.",
-        });
+      if (last?.role === "toolResult" && text.startsWith("Opened t-")) {
+        ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
+        return tool("end_turn");
       }
       if (last?.role === "user" && text === "Run internal check silently") {
-        return tool("ticket", { action: "create", title: "Env check" });
+        return tool("ticket", { action: "open", content: "# Env check\n" });
       }
       if (last?.role === "user" && text === "Report back") {
-        phase = "visible-report";
         return reply(`All set for [Env check](eevee:${ticketId}).`);
       }
       return reply("LaTeX is available.");
@@ -76,14 +41,13 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
 
   await f.project.router.send("Run internal check silently");
   await waitFor(
-    async () =>
-      (await f.project.tickets.list()).some((item) => item.status === "done") &&
-      (await isProjectQuiet(f.project)),
-    "silent acceptance completes",
+    async () => (await f.project.tickets.list()).length === 1 && (await isProjectQuiet(f.project)),
+    "silent ticket creation completes",
   );
   await f.project.settled();
   const afterSilent = deriveProjectActivitySummary(await f.project.snapshot());
   assert.equal(afterSilent.lastRouterReplyAt, undefined);
+  assert.equal(compile(ProjectActivitySummarySchema).check(afterSilent), true);
 
   await f.project.router.send("Report back");
   await waitFor(
@@ -92,6 +56,7 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
     "visible reply updates lastRouterReplyAt",
   );
   const replied = deriveProjectActivitySummary(await f.project.snapshot());
+  assert.equal(compile(ProjectActivitySummarySchema).check(replied), true);
   const firstReplyAt = replied.lastRouterReplyAt;
   assert.ok(typeof firstReplyAt === "number" && firstReplyAt > 0);
   assert.ok(replied.lastRouterReply);
@@ -112,7 +77,7 @@ test("listTicketMentions indexes Router links and User annotations/references wi
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (last?.role === "toolResult" && text.startsWith("Created t-")) {
+      if (last?.role === "toolResult" && text.startsWith("Opened t-")) {
         const id = TicketId.parse(/t-\d+/.exec(text)?.[0]);
         if (!firstTicket) {
           firstTicket = id;
@@ -126,16 +91,20 @@ test("listTicketMentions indexes Router links and User annotations/references wi
       if (last?.role === "user") {
         step += 1;
         if (step === 1)
-          return tool("ticket", { action: "create", title: "Paper check", profile: "Balanced" });
-        if (step === 2) return tool("ticket", { action: "create", title: "Other work" });
+          return tool("ticket", {
+            action: "open",
+            content: "# Paper check\n",
+            profile: "Balanced",
+          });
+        if (step === 2) return tool("ticket", { action: "open", content: "# Other work\n" });
         if (step === 3) {
           return reply(
-            `Updated findings in [Figure 6](eevee:${firstWorker}/report) and [Paper check](eevee:${firstTicket}).`,
+            `Updated findings in [Worker reply](eevee:w-1/m-4) and [Paper check](eevee:${firstTicket}).`,
           );
         }
         if (step === 5) return reply(`~~~md\n[Example](eevee:${firstTicket})\n~~~`);
-        if (step === 6) return reply(`[Invalid](eevee:${firstWorker}/report/extra)`);
-        if (step === 7) return reply(`[Report][r]\n\n[r]: eevee:${firstWorker}/report`);
+        if (step === 6) return reply(`[Invalid](eevee:${firstTicket}/extra)`);
+        if (step === 7) return reply(`[Worker][r]\n\n[r]: eevee:${firstWorker}`);
         return reply("Noted without linking any ticket.");
       }
       return reply("Done.");
@@ -157,7 +126,7 @@ test("listTicketMentions indexes Router links and User annotations/references wi
 
   const annotated = `${annotationBlock([
     {
-      source: { kind: "ticket", ticketId: firstTicket, title: "Paper check", specVersion: 1 },
+      source: { kind: "ticket", ticketId: firstTicket, title: "Paper check" },
       excerpt: "Check simulation_v1.csv",
       feedback: "Use simulation_v3.csv instead.",
     },
@@ -176,7 +145,7 @@ test("listTicketMentions indexes Router links and User annotations/references wi
     ["user", "assistant", "user", "assistant"],
   );
   assert.match(all.mentions[0]?.excerpt ?? "", /Continue this work/);
-  assert.match(all.mentions[1]?.excerpt ?? "", /Updated findings in Figure 6 and Paper check/);
+  assert.match(all.mentions[1]?.excerpt ?? "", /Updated findings in Worker reply and Paper check/);
   assert.match(all.mentions[2]?.excerpt ?? "", /Please use v3 data/);
   assert.match(all.mentions[3]?.excerpt ?? "", /Started Paper check/);
 
@@ -201,8 +170,8 @@ test("listTicketMentions indexes Router links and User annotations/references wi
   await waitFor(() => isProjectQuiet(f.project), "malformed links settled");
   assert.deepEqual((await f.project.tickets.mentions(firstTicket)).mentions, all.mentions);
 
-  await f.project.router.send(`[Artifact](eevee:${firstTicket}/delivery/2/item/1)`);
-  await waitFor(() => isProjectQuiet(f.project), "artifact and report settled");
+  await f.project.router.send(`[Ticket](eevee:${firstTicket})`);
+  await waitFor(() => isProjectQuiet(f.project), "explicit Ticket link settled");
   const updated = await f.project.tickets.mentions(firstTicket);
   assert.deepEqual(
     updated.mentions.slice(0, 2).map((item) => item.role),

@@ -1,4 +1,4 @@
-import { contentText, StringEnum } from "@earendil-works/pi-ai";
+import { contentText } from "@earendil-works/pi-ai";
 import {
   defineExtension,
   defineTask,
@@ -11,9 +11,9 @@ import {
   section,
   wrapSection,
 } from "@earendil-works/pi-durable";
-import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import { lit, obj, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
-import { isWorking, TicketContentSchema, TodoId, WorkerId } from "@eevee/protocol";
+import { WorkerId } from "@eevee/protocol";
 import { WorkerRunDoc } from "../docs.ts";
 import { workerHistoryTool } from "../history/worker.ts";
 import type { ProjectConfig } from "../project-config.ts";
@@ -23,79 +23,14 @@ import {
   WORKER_EXTENSION,
   WORKER_PREAMBLE,
 } from "../roles.ts";
-import {
-  WorkerReply,
-  type WorkerTicketUpdate,
-  workerReadTicket,
-  workerSendMessage,
-  workerUpdateTicket,
-} from "../ticket-ops.ts";
+import { WorkerReply, workerSendMessage } from "../ticket-ops.ts";
 import { workerInTx } from "../ticket-store.ts";
 import { readWorkerEdits } from "../worker-edits.ts";
 import { finishWorkerRunInTx } from "../worker-report.ts";
-import { workerReportTool } from "./report.ts";
-import { readTicketSection, sectionResults, ticketSection } from "./ticket-sections.ts";
+import { wrapUniversalRead } from "./router-read.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
-  const ticketTool = withToolPromptMeta(
-    defineTool({
-      name: "ticket",
-      replay: "safe",
-      description:
-        "Read your Ticket, post progress, or set an exceptional outcome for your final reply. Only the Router edits the checklist.",
-      parameters: obj({
-        action: StringEnum(["read", "progress", "outcome"] as const, {
-          description: "progress needs text; outcome needs value.",
-        }),
-        section: opt(ticketSection),
-        text: opt(
-          str({
-            description: 'progress: milestone, next step, or blocker. Pass "" to clear.',
-          }),
-        ),
-        value: opt(
-          StringEnum(["blocked", "done"] as const, {
-            description:
-              'outcome: "blocked" if you cannot continue (say what you need), or "done" to finish while a background service keeps running (say how to reach it). Otherwise just reply.',
-          }),
-        ),
-      }),
-      structuredOutputSchema: union([
-        obj({ ticket: TicketContentSchema }),
-        obj({ open: arr(TodoId.schema) }),
-        ...sectionResults,
-      ]),
-      execute: async ({ action, section, text, value }, api, context) => {
-        try {
-          if (action === "read") {
-            if (text !== undefined || value !== undefined)
-              return toolErrorResult("Read with an optional section only.");
-            if (section !== undefined) return await readTicketSection(section, api, context);
-            const brief = await workerReadTicket(api, context);
-            return toolResult(brief.text, { ticket: brief.ticket });
-          }
-          if (section !== undefined) return toolErrorResult("Choose a section only when reading.");
-          let change: WorkerTicketUpdate;
-          if (action === "progress" && text !== undefined && value === undefined)
-            change = { progress: text };
-          else if (action === "outcome" && value !== undefined && text === undefined)
-            change = { outcome: value };
-          else return toolErrorResult("Use text for progress or value for outcome, not both.");
-          const open = await workerUpdateTicket(api, change, context);
-          return toolResult(
-            `Updated. Open to-dos: ${open.join(", ") || "none"}.` +
-              (value === undefined ? "" : ` Outcome: ${value}.`),
-            { open },
-          );
-        } catch (error) {
-          return projectToolError(error, api, context);
-        }
-      },
-    }),
-    { promptSnippet: "Read this Ticket, post progress, or set an exceptional outcome" },
-  );
-
   const askRouterTool = withToolPromptMeta(
     defineTool({
       name: "ask_router",
@@ -123,7 +58,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
     { promptSnippet: "Ask the Router a question and pause until it replies" },
   );
 
-  const reportTask = defineTask<{ answer: EntryId; first: EntryId }, { phase: "deliver" }, null>({
+  const replyTask = defineTask<{ answer: EntryId; first: EntryId }, { phase: "deliver" }, null>({
     name: "eevee.ticket-report",
     version: 1,
     initial: () => ({ phase: "deliver" }),
@@ -150,7 +85,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
             outcome: { status: "completed", result: null },
           } as const;
           const owner = await workerInTx(tx, WorkerId.from(runtime.conversationId));
-          if (!owner || !isWorking(owner.worker)) return completed;
+          if (!owner || owner.worker.closedAt !== undefined) return completed;
           const { ticket, worker } = owner;
           const state = await tx.doc(WorkerRunDoc, runtime.conversationId);
           if (editedPaths.length) {
@@ -158,8 +93,8 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
           }
           const inbox = await tx.doc(InboxDoc, runtime.conversationId);
           if (
-            state.pendingSpecChange ||
-            worker.status === "queued" ||
+            state.pendingTicketChange ||
+            state.queue !== undefined ||
             inbox.items.some((item) => item.mode !== "write")
           ) {
             return completed;
@@ -184,7 +119,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
 
   return defineExtension({
     name: WORKER_EXTENSION,
-    tools: [ticketTool, workerReportTool, workerHistoryTool, askRouterTool],
+    tools: [workerHistoryTool, askRouterTool],
     sections: [
       section("project", () => {
         const { title, workspaces } = deps.config();
@@ -197,12 +132,15 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
       ),
       section("shared-instructions", () => deps.config().sharedInstructions?.trim() || undefined),
     ],
-    wraps: [wrapSection("preamble", (base) => ({ ...base, render: () => WORKER_PREAMBLE }))],
-    tasks: [reportTask],
+    wraps: [
+      wrapUniversalRead(() => deps.config().genui !== false),
+      wrapSection("preamble", (base) => ({ ...base, render: () => WORKER_PREAMBLE })),
+    ],
+    tasks: [replyTask],
     hooks: [
       hook(GenerationTask, {
         afterRun: (run) => ({
-          tasks: [hookTask(reportTask, { answer: run.answer, first: run.first })],
+          tasks: [hookTask(replyTask, { answer: run.answer, first: run.first })],
         }),
       }),
     ],

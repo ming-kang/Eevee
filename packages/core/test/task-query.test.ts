@@ -23,6 +23,7 @@ import {
   type StoredWorker,
   TicketDoc,
   TicketIndexDoc,
+  WorkerRunDoc,
   WorkQueueDoc,
 } from "../src/docs.ts";
 import { routerOpening } from "../src/router-opening.ts";
@@ -31,11 +32,9 @@ import { killTask, listProjectTasks, readTaskOutput } from "../src/task-ops.ts";
 function worker(serial: number, activeTasks = 0): StoredWorker {
   return {
     id: WorkerId.from(serial),
-    round: 1,
     activeTasks,
     cwd: "/workspace",
     title: `Work ${serial}`,
-    status: "replied",
     startedAt: 1,
   };
 }
@@ -43,20 +42,13 @@ function worker(serial: number, activeTasks = 0): StoredWorker {
 function ticket(id: TicketId, workers: StoredWorker[]): StoredTicket {
   return {
     id,
-    title: id,
-    body: "",
-    todos: [],
-    specVersion: 1,
-    round: 1,
-    acceptances: [],
-    status: "open",
+    content: `# ${id}\n`,
     workers,
     activeTasks: workers.reduce((sum, item) => sum + item.activeTasks, 0),
     failedTasks: 0,
     createdAt: 1,
     updatedAt: 1,
     revision: 1,
-    lastTodo: 0,
   };
 }
 
@@ -109,7 +101,7 @@ const a = TicketId.from(1);
 const b = TicketId.from(2);
 const history = Array.from({ length: 100 }, (_, i) => ({
   ...worker(1000 + i),
-  status: "reported" as const,
+  closedAt: 5,
 }));
 
 test("active project queries read only the Router and Workers with live tasks, including services after delivery", async () => {
@@ -155,8 +147,9 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
 
 test("Router opening limits old Workers without hiding active work or reading closed questions", async () => {
   const current = ticket(a, [
-    { ...worker(10), status: "running", progress: "Still working" },
-    worker(11, 1),
+    worker(10),
+    worker(11),
+    ...Array.from({ length: 12 }, (_, i) => worker(100 + i)),
     ...history,
   ]);
   const ticketReads: string[] = [];
@@ -168,8 +161,11 @@ test("Router opening limits old Workers without hiding active work or reading cl
       }
       if (doc === TicketDoc) {
         ticketReads.push(id);
-        return id === current.id ? { ticket: current } : undefined;
+        if (id === current.id) return { ticket: current };
+        if (id === b) return { ticket: { ...ticket(b, []), closedAt: 50 } };
+        return undefined;
       }
+      if (doc === WorkerRunDoc) return String(id) === "10" ? { runStartedAt: 1 } : {};
       if (doc === ProjectIndexDoc)
         return { lastQuestion: 1000, pendingQuestionIds: [QuestionId.from(999)] };
       if (doc !== RouterQuestionDoc) return;
@@ -184,19 +180,15 @@ test("Router opening limits old Workers without hiding active work or reading cl
     },
   } as unknown as DocumentReader;
   const opening = await routerOpening(reader, context);
-  assert.deepEqual(ticketReads, [current.id]);
+  assert.deepEqual(ticketReads, [current.id, b]);
   assert.deepEqual(questionReads, ["q-999"]);
   assert.match(opening, /q-999: Ship\?/);
-  assert.match(opening, /Still working/);
-  assert.match(opening, /Worker w-11 /);
-  assert.match(opening, /95 earlier Workers omitted/);
-  assert.doesNotMatch(opening, /Worker w-1094 /);
-  assert.match(opening, /Worker w-1095 /);
-  current.round = 2;
-  for (const item of current.workers.slice(-1)) item.round = 2;
-  const reopened = await routerOpening(reader, context);
-  assert.doesNotMatch(reopened, /Worker w-1098 /);
-  assert.match(reopened, /Worker w-1099 /);
+  assert.match(opening, new RegExp(`- ${current.id} \\(open, running\\)`));
+  assert.match(opening, /Worker w-10 \(running\)/);
+  assert.match(opening, /Worker w-105 /);
+  assert.doesNotMatch(opening, /Worker w-106 |Worker w-1094 |Worker w-1095 /);
+  assert.match(opening, /Recently closed Tickets:/);
+  assert.match(opening, /- t-2 \[closed\]/);
 });
 
 test("task operations require an exact board-visible ID of a shell Pi task owned by that conversation", async () => {

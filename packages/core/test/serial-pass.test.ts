@@ -9,7 +9,8 @@ import {
   SessionFailed,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { WorkQueueDoc } from "../src/docs.ts";
+import { TicketId } from "@eevee/protocol";
+import { TicketDoc, TicketIndexDoc, WorkQueueDoc } from "../src/docs.ts";
 import { RouterFeed } from "../src/router-feed.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { RunScheduler } from "../src/run-scheduler.ts";
@@ -124,7 +125,7 @@ test("RouterFeed and RunScheduler never call Session APIs synchronously inside o
 
   await harness.commit(async (tx) => {
     await tx.doc(RouterOutboxDoc);
-    await tx.doc(WorkQueueDoc);
+    await tx.doc(TicketDoc, TicketId.from(1), null);
   }, CTX);
 
   await bothObserved.promise;
@@ -376,7 +377,7 @@ test("opt-in retry applies bounded exponential backoff, resets on success, and s
   }
 });
 
-test("RunScheduler retries a transient non-storage WorkQueueDoc failure and cleans up promptly on close", async (t) => {
+test("RunScheduler retries a transient non-storage TicketIndexDoc failure and cleans up promptly on close", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const harness = await openHarness();
   t.after(() => harness.close(CTX));
@@ -384,7 +385,7 @@ test("RunScheduler retries a transient non-storage WorkQueueDoc failure and clea
   let snapshotCalls = 0;
   let failTimes = 1;
   interceptSnapshot(harness, (args, next) => {
-    if (args[0] === WorkQueueDoc) {
+    if (args[0] === TicketIndexDoc) {
       snapshotCalls += 1;
       if (failTimes > 0) {
         failTimes -= 1;

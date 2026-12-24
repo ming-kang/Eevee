@@ -5,35 +5,20 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import {
-  isClosedTicket,
-  isWaitingTicket,
-  TicketId,
-  type TicketStatus,
-  ticketActivity,
-  WorkerId,
-} from "@eevee/protocol";
+import { isClosedTicket, TicketId, WorkerId } from "@eevee/protocol";
 import {
   type StoredTicket,
   TicketDoc,
   TicketIndexDoc,
   type TicketIndexState,
   WorkerBindingDoc,
+  WorkerRunDoc,
   WorkQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type EventDraft } from "./events.ts";
-import { assertExpectedRevision, nextRevision } from "./revision.ts";
-import { toTicket } from "./views.ts";
-
-export function assertTicketRevision(
-  ticket: StoredTicket,
-  expectedRevision: number | undefined,
-): void {
-  assertExpectedRevision(`Ticket ${ticket.id}`, ticket.revision, expectedRevision, () =>
-    toTicket(ticket),
-  );
-}
+import { nextRevision } from "./revision.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 export async function recordTicketRevision(
   tx: Tx,
@@ -41,11 +26,12 @@ export async function recordTicketRevision(
   events: readonly EventDraft[],
   next = nextRevision(ticket),
 ): Promise<void> {
-  if (!events.length) return;
-  ticket.revision = next.revision;
-  ticket.updatedAt = next.updatedAt;
+  if (events.length) {
+    ticket.revision = next.revision;
+    ticket.updatedAt = next.updatedAt;
+    await appendEvents(tx, ticket.id, events, next.updatedAt);
+  }
   await syncWorkQueue(tx, ticket);
-  await appendEvents(tx, ticket.id, events, next.updatedAt);
 }
 
 function remove(ids: TicketId[], id: TicketId): void {
@@ -53,45 +39,37 @@ function remove(ids: TicketId[], id: TicketId): void {
   if (index !== -1) ids.splice(index, 1);
 }
 
-export function hasTicketWork(ticket: StoredTicket): boolean {
-  const activity = ticketActivity(ticket);
-  return activity === "running" || activity === "stopping";
+export async function hasTicketWorkInTx(tx: Tx, ticket: StoredTicket): Promise<boolean> {
+  for (const worker of ticket.workers) {
+    if (worker.closedAt !== undefined) continue;
+    const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
+    if (
+      state.queue !== undefined ||
+      state.runStartedAt !== undefined ||
+      state.question !== undefined
+    )
+      return true;
+  }
+  return false;
 }
 
 async function syncWorkQueue(tx: Tx, ticket: StoredTicket): Promise<void> {
   const { ticketIds } = await tx.doc(WorkQueueDoc);
-  const working = hasTicketWork(ticket);
+  const working = !isClosedTicket(ticket) && (await hasTicketWorkInTx(tx, ticket));
   if (ticketIds.includes(ticket.id) === working) return;
   if (working) ticketIds.push(ticket.id);
   else remove(ticketIds, ticket.id);
 }
 
-export async function setTicketStatus(
+export async function setTicketClosed(
   tx: Tx,
   ticket: StoredTicket,
-  next: TicketStatus,
+  closed: boolean,
 ): Promise<void> {
-  const { id, status } = ticket;
-  if (next === status) return;
   const board = await tx.doc(TicketIndexDoc);
-  const closed = isClosedTicket(ticket);
-  const closes = isClosedTicket({ status: next });
-  if (closed !== closes) {
-    remove(closed ? board.closedIds : board.openIds, id);
-    (closes ? board.closedIds : board.openIds).push(id);
-  }
-  if (isWaitingTicket(ticket)) board.blockedCount--;
-  if (next === "blocked") board.blockedCount++;
-  delete ticket.aside;
-  delete ticket.blockedReason;
-  ticket.status = next;
-}
-
-export async function setTicketAside(tx: Tx, ticket: StoredTicket, aside: boolean): Promise<void> {
-  if (ticket.status !== "blocked" || Boolean(ticket.aside) === aside) return;
-  (await tx.doc(TicketIndexDoc)).blockedCount += aside ? -1 : 1;
-  if (aside) ticket.aside = true;
-  else delete ticket.aside;
+  remove(board.openIds, ticket.id);
+  remove(board.closedIds, ticket.id);
+  (closed ? board.closedIds : board.openIds).push(ticket.id);
 }
 
 export async function trackTicketTasks(
@@ -101,15 +79,15 @@ export async function trackTicketTasks(
 ): Promise<void> {
   if (Boolean(previous) === Boolean(ticket.activeTasks)) return;
   const { taskTicketIds } = await tx.doc(WorkQueueDoc);
-  if (ticket.activeTasks) taskTicketIds.push(ticket.id);
-  else remove(taskTicketIds, ticket.id);
-  await syncWorkQueue(tx, ticket);
+  if (ticket.activeTasks) {
+    if (!taskTicketIds.includes(ticket.id)) taskTicketIds.push(ticket.id);
+  } else remove(taskTicketIds, ticket.id);
 }
 
 export async function retireTicket(tx: Tx, ticket: StoredTicket): Promise<void> {
   const index = await tx.doc(TicketIndexDoc);
-  remove(isClosedTicket(ticket) ? index.closedIds : index.openIds, ticket.id);
-  if (isWaitingTicket(ticket)) index.blockedCount--;
+  remove(index.openIds, ticket.id);
+  remove(index.closedIds, ticket.id);
   for (const worker of ticket.workers) {
     await tx.retireDoc(WorkerBindingDoc, worker.id);
   }

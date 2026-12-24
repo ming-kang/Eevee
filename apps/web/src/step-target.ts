@@ -38,7 +38,7 @@ export function stepTarget(
       ...(start && { start, ...(count && { end: start + count - 1 }) }),
     };
   }
-  if (name === "ticket" || name === "worker" || name === "report") {
+  if (name === "ticket" || name === "worker") {
     const id = text("workerId") ?? text("ticketId");
     const ref = id && parseEeveeRef(`eevee:${id}`);
     return ref || undefined;

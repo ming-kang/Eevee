@@ -112,26 +112,17 @@ type ToolActionLabel = LocaleKey | { doing: LocaleKey; done: LocaleKey };
 const manageActions = {
   ticket: {
     list: { doing: "Listing tickets", done: "Listed tickets" },
-    create: { doing: "Creating ticket", done: "Created ticket" },
+    open: { doing: "Opening ticket", done: "Opened ticket" },
     read: { doing: "Reading ticket", done: "Read ticket" },
     edit: { doing: "Editing ticket", done: "Edited ticket" },
-    reopen: { doing: "Reopening ticket", done: "Reopened ticket" },
-    accept: { doing: "Accepting ticket", done: "Accepted ticket" },
-    stop: { doing: "Stopping ticket", done: "Stopped ticket" },
-    progress: { doing: "Reporting progress", done: "Reported progress" },
-    outcome: { doing: "Setting outcome", done: "Set outcome" },
+    close: { doing: "Closing ticket", done: "Closed ticket" },
   },
   worker: {
     start: { doing: "Starting Worker", done: "Started Worker" },
     send: { doing: "Sending to Worker", done: "Sent to Worker" },
-    stop: { doing: "Stopping Worker", done: "Stopped Worker" },
+    close: { doing: "Closing Worker", done: "Closed Worker" },
     read: { doing: "Reading Worker", done: "Read Worker" },
-  },
-  report: {
-    list: { doing: "Listing reports", done: "Listed reports" },
-    read: { doing: "Reading report", done: "Read report" },
-    save: { doing: "Saving report", done: "Saved report" },
-    describe: { doing: "Updating report description", done: "Updated report description" },
+    trace: { doing: "Tracing Worker", done: "Traced Worker" },
   },
   history: {
     browse: { doing: "Browsing history", done: "Browsed history" },
@@ -182,30 +173,14 @@ export function toolSummary(step: ToolStep): string {
       return join(text("pattern"), text("path"));
     case "ls":
       return join(text("path") ?? ".");
-    case "ticket": {
-      const workers = Array.isArray(args.reportWorkers)
-        ? args.reportWorkers.filter((id) => typeof id === "string").join(", ")
-        : undefined;
-      return join(
-        actionOperand("ticket"),
-        text("delivery")?.replace(/^eevee:/, "") ?? text("ticketId"),
-        text("title") ?? text("text") ?? text("value") ?? text("section"),
-        workers || text("conclusion"),
-      );
-    }
+    case "ticket":
+      return join(actionOperand("ticket"), text("ticketId"));
     case "worker":
       return join(
         actionOperand("worker"),
         text("workerId"),
         text("ticketId"),
         text("title") ?? text("message"),
-      );
-    case "report":
-      return join(
-        actionOperand("report"),
-        text("ticketId"),
-        text("reply") ?? text("workerId"),
-        text("description"),
       );
     case "ask_router":
       return join(text("question"));
@@ -264,7 +239,6 @@ const toolActions = {
   ls: { doing: "Listing directory", done: "Listed directory" },
   ticket: "Manage tickets",
   worker: "Manage Workers",
-  report: "Manage reports",
   ask_router: { doing: "Asking Router", done: "Asked Router" },
   tasks: "Manage background tasks",
   history: "Check history",

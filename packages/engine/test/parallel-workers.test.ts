@@ -3,16 +3,11 @@ import { type TestContext, test } from "node:test";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import {
   applyProjectChange,
-  type ProjectId,
+  formatEeveeRef,
   type ProjectState,
-  type StopTicketRequest,
-  type TicketId,
-  TodoId,
-  ticketActivity,
-  type UpdateTicketRequest,
+  type TicketTextEditRequest,
   WorkerId,
 } from "@eevee/protocol";
-import type { EeveeClient } from "@eevee/protocol/client";
 import {
   apiError,
   createRouterWork,
@@ -21,12 +16,8 @@ import {
   startTestEngine,
   waitFor,
 } from "./helpers.ts";
-import { saveReportArgs } from "./report-workflow.ts";
 
 async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
-  let clientRef: EeveeClient | undefined;
-  let reviewProjectId: ProjectId | undefined;
-  let reviewTicketId: TicketId;
   const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
   const entered = new Set<string>();
   const aborted = new Set<string>();
@@ -35,16 +26,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     responseFactory: async (context, options) => {
       const last = lastMessage(context);
       const text = last?.role === "user" ? messageText(last) : "";
-      if (text.startsWith("Review ")) {
-        const workerId = WorkerId.parse(text.slice("Review ".length));
-        assert.ok(clientRef && reviewProjectId);
-        const { ticket } = await clientRef.getTicket(reviewProjectId, reviewTicketId);
-        const worker = ticket.workers.find(({ id }) => id === workerId);
-        assert.ok(worker);
-        return reply([call("report", saveReportArgs(worker, `Accepted ${workerId}`))], {
-          stopReason: "toolUse",
-        });
-      }
+      if (text.startsWith("[Worker")) return reply("Noted.");
       if (text.endsWith("[Assignment]\nlaunch service")) {
         const node = JSON.stringify(process.execPath.replaceAll("\\", "/"));
         return reply(
@@ -57,12 +39,11 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
           { stopReason: "toolUse" },
         );
       }
-      if (last?.role === "toolResult" && last.toolName === "bash")
-        return reply([call("ticket", { action: "outcome", value: "done" })], {
-          stopReason: "toolUse",
-        });
-      if (last?.role === "toolResult" && last.toolName === "ticket") return reply("Service ready.");
-      const label = text.split("\n").at(-1) ?? "";
+      if (last?.role === "toolResult" && last.toolName === "bash") return reply("Service ready.");
+      const assignment = context.messages.findLast(
+        (message) => message.role === "user" && messageText(message).includes("[Assignment]\n"),
+      );
+      const label = (assignment ? messageText(assignment) : text).split("\n").at(-1) ?? "";
       const gate = gates.get(label);
       if (!gate) return reply("Noted.");
       entered.add(label);
@@ -79,10 +60,21 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     },
   });
   const { client, dir } = engine;
-  clientRef = client;
+  const projectId = (await client.createProject({ workspaces: [dir], title: "Parallel" })).project
+    .id;
+  const work = await createRouterWork(engine.engine, projectId);
+  t.after(() => work[Symbol.dispose]());
+  const ticketId = (await work.create({ content: "# Shared Ticket\n\n## Reports\n" })).id;
   const streamAbort = new AbortController();
   let state: ProjectState | undefined;
-  let stream: Promise<void> | undefined;
+  const stream = (async () => {
+    for await (const frame of client.streamProjectEvents(projectId, {
+      signal: streamAbort.signal,
+    })) {
+      if (frame.type === "snapshot") state = frame.state;
+      if (frame.type === "change" && state) state = applyProjectChange(state, frame.change);
+    }
+  })();
   t.after(async () => {
     for (const gate of gates.values()) gate.resolve();
     streamAbort.abort();
@@ -92,32 +84,19 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
       await engine.close();
     }
   });
-  const projectId = (await client.createProject({ workspaces: [dir], title: "Parallel" })).project
-    .id;
-  reviewProjectId = projectId;
-  const work = await createRouterWork(engine.engine, projectId);
-  t.after(() => work[Symbol.dispose]());
-  const ticketId = (await work.create({ title: "Shared Ticket" })).id;
-  reviewTicketId = ticketId;
-  stream = (async () => {
-    for await (const frame of client.streamProjectEvents(projectId, {
-      signal: streamAbort.signal,
-    })) {
-      if (frame.type === "snapshot") state = frame.state;
-      if (frame.type === "change" && state) state = applyProjectChange(state, frame.change);
-    }
-  })();
   await waitFor(() => !!state, "initial live Project snapshot");
   async function checkProjection() {
     const current = await client.getProjectState(projectId);
     await waitFor(() => (state?.seq ?? -1) >= current.seq, "live Project catches up");
     assert.deepEqual(state?.tickets[0], current.tickets[0]);
   }
+  const ticket = async () => (await client.getTicket(projectId, ticketId)).ticket;
   return {
     client,
     projectId,
     ticketId,
-    events: async () => (await client.listTicketEvents(projectId, ticketId)).events,
+    handle: work.handle,
+    events: async () => (await client.listTicketEvents(projectId, ticketId, { limit: 100 })).events,
     aborted,
     entered,
     checkProjection,
@@ -126,21 +105,17 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
       return work.send(ticketId, { kind: "start", title: `Worker ${label}` }, label);
     },
     release: (label: string) => gates.get(label)?.resolve(),
-    ticket: async () => (await client.getTicket(projectId, ticketId)).ticket,
-    update: async (input: UpdateTicketRequest) => work.update(ticketId, input),
-    stop: async (input: StopTicketRequest) =>
-      (await client.stopTicket(projectId, ticketId, input)).ticket,
+    ticket,
+    edit: (input: TicketTextEditRequest) => client.editTicket(projectId, ticketId, input),
+    closeTicket: () => client.closeTicket(projectId, ticketId),
+    openTicket: () => client.openTicket(projectId, ticketId),
+    closeWorker: (workerId: WorkerId) => client.closeWorker(projectId, ticketId, workerId),
     result: (workerId: WorkerId) => client.getWorkerResult(projectId, ticketId, workerId),
-    workers: async () =>
-      (await client.getTicket(projectId, ticketId)).ticket.workers.map((w) => [
-        w.id,
-        w.status,
-        w.title,
-      ]),
+    summary: async () => (await client.getProjectState(projectId)).tickets[0],
   };
 }
 
-test("HTTP stops only the targeted concurrent Worker; live events attribute both runs and matches the snapshot", async (t) => {
+test("HTTP worker close closes only the targeted concurrent Worker and live projection and events match", async (t) => {
   const p = await parallelTicket(t, 2);
   const a = await p.dispatch("A");
   await waitFor(() => p.entered.has("A"), "A active");
@@ -148,125 +123,127 @@ test("HTTP stops only the targeted concurrent Worker; live events attribute both
   await waitFor(() => p.entered.has("B"), "B active concurrently");
   assert.notEqual(a.workerId, b.workerId);
   assert.deepEqual(
-    (await p.ticket()).workers.map((w) => [w.id, w.status]),
+    (await p.ticket()).workers.map((w) => [w.id, w.activity, w.closedAt]),
     [
-      [a.workerId, "running"],
-      [b.workerId, "running"],
+      [a.workerId, "running", undefined],
+      [b.workerId, "running", undefined],
     ],
   );
   await p.checkProjection();
-  const stop = { status: "stopped", workerId: a.workerId } as const;
-  const accept = async () =>
-    p.update({
-      status: "done",
-      acceptance: { reportWorkers: [b.workerId] },
-    });
-  await assert.rejects(accept(), { code: "ticket_busy" });
-  await assert.rejects(
-    p.stop({ ...stop, workerId: WorkerId.from(999999) }),
-    apiError(404, "ticket_not_found"),
-  );
-  const stopping = await p.stop(stop);
-  assert.equal(ticketActivity(stopping), "running");
-  assert.deepEqual(
-    stopping.workers.map((w) => w.status),
-    ["stopping", "running"],
-  );
-  await waitFor(async () => (await p.ticket()).workers[0]?.status === "stopped", "only A stopped");
-  assert.deepEqual([...p.aborted], ["A"]);
-  assert.equal(ticketActivity(await p.ticket()), "running");
-  await assert.rejects(accept(), { code: "ticket_busy" });
+
+  await assert.rejects(p.closeWorker(WorkerId.from(999999)), apiError(404, "ticket_not_found"));
+  await assert.rejects(p.closeTicket(), apiError(409, "ticket_busy"));
+
+  const closing = await p.closeWorker(a.workerId);
+  const closedA = closing.ticket.workers.find((w) => w.id === a.workerId);
+  assert.equal(typeof closedA?.closedAt, "number");
+  assert.equal(closedA?.activity, "closed");
+  assert.equal(closing.ticket.closedAt, undefined);
+  assert.equal(closing.ticket.workers.find((w) => w.id === b.workerId)?.activity, "running");
+  await assert.rejects(p.closeTicket(), apiError(409, "ticket_busy"));
+
+  await waitFor(() => p.aborted.has("A"), "A run aborted asynchronously after close");
   assert.equal((await p.result(a.workerId)).text, undefined);
   assert.equal((await p.result(b.workerId)).text, undefined);
   await p.checkProjection();
+
   p.release("B");
-  await waitFor(
-    async () => ticketActivity(await p.ticket()) === "replied",
-    "B reports after A stopped",
-  );
+  await waitFor(async () => {
+    const worker = (await p.ticket()).workers.find((w) => w.id === b.workerId);
+    return worker?.reply !== undefined && worker.activity === "idle";
+  }, "B replied after A closed");
   assert.equal((await p.result(b.workerId)).text, "B report");
-  const expected = [
-    [a.workerId, "stopped", "Worker A"],
-    [b.workerId, "replied", "Worker B"],
-  ];
-  assert.deepEqual(await p.workers(), expected);
+  const bState = (await p.ticket()).workers.find((w) => w.id === b.workerId);
+  assert.equal(bState?.closedAt, undefined);
   await p.checkProjection();
+
+  const events = await p.events();
   assert.deepEqual(
-    (await p.events()).filter((e) => e.type === "run.started").map((e) => e.workerId),
+    events.filter((e) => e.type === "run.started").map((e) => e.workerId),
     [a.workerId, b.workerId],
   );
-  assert.deepEqual(
-    (await p.events())
-      .filter((e) => e.type === "run.ended")
-      .map((e) => [e.workerId, e.data.outcome]),
-    expected.map(([workerId, outcome]) => [workerId, outcome]),
+  assert.ok(
+    events.some(
+      (e) => e.type === "worker.closed" && e.workerId === a.workerId && e.data.by === "user",
+    ),
+  );
+  assert.ok(
+    events.some(
+      (e) => e.type === "run.ended" && e.workerId === b.workerId && e.data.outcome === "replied",
+    ),
   );
 });
 
-test("the SDK merges concurrent to-do checks, and live events keep Worker progress until requirements change", async (t) => {
+test("Markdown edits toggle Todos and update content without spec versions or resetting Worker replies", async (t) => {
   const p = await parallelTicket(t, 2);
-  const brief = await p.update({
-    todos: [{ text: "Review" }, { text: "Verify" }],
+  await p.edit({
+    oldText: "## Reports",
+    newText: "## Todos\n\n- [ ] Review\n- [ ] Verify\n\n## Reports",
   });
   const [a, b] = await Promise.all([p.dispatch("A"), p.dispatch("B")]);
-  await waitFor(() => p.entered.size === 2, "both reviewing the brief");
+  await waitFor(() => p.entered.size === 2, "both reviewing the Markdown brief");
+
   await Promise.all([
-    p.update({ todos: [{ id: TodoId.from(1), done: true }] }),
-    p.update({ todos: [{ id: TodoId.from(2), done: true }] }),
+    p.edit({ oldText: "- [ ] Review", newText: "- [x] Review" }),
+    p.edit({ oldText: "- [ ] Verify", newText: "- [x] Verify" }),
   ]);
   const checked = await p.ticket();
-  assert.equal(checked.specVersion, brief.specVersion);
+  assert.match(checked.content, /- \[x\] Review/);
+  assert.match(checked.content, /- \[x\] Verify/);
   assert.deepEqual(
-    new Map(checked.workers.map(({ id, title }) => [id, title])),
-    new Map([
-      [a.workerId, "Worker A"],
-      [b.workerId, "Worker B"],
-    ]),
+    [a.workerId, b.workerId].map((id) => {
+      const worker = checked.workers.find((w) => w.id === id);
+      return [worker?.id, worker?.title, worker?.activity];
+    }),
+    [
+      [a.workerId, "Worker A", "running"],
+      [b.workerId, "Worker B", "running"],
+    ],
   );
-  const checkedSummary = (await p.client.getProjectState(p.projectId)).tickets[0];
-  assert.deepEqual(
-    checkedSummary?.workerProgress,
-    checked.workers.map(({ id, title }) => ({ workerId: id, title, status: "running" })),
-  );
-  assert.deepEqual(
-    checked.todos.map((todo) => todo.done),
-    [true, true],
-  );
-  const correction = await p.update({ todos: [{ id: TodoId.from(1), done: false }] });
-  assert.deepEqual(
-    correction.todos.map((todo) => todo.done),
-    [false, true],
+  assert.deepEqual((await p.summary())?.todoProgress, { total: 2, completed: 2 });
+  await assert.rejects(
+    p.edit({ oldText: "- [x]", newText: "- [ ]" }),
+    apiError(400, "invalid_request"),
   );
   await p.checkProjection();
+
   p.release("A");
   p.release("B");
-  await waitFor(async () => ticketActivity(await p.ticket()) === "replied", "both reports");
+  await waitFor(
+    async () =>
+      (await p.ticket()).workers.every((w) => w.reply !== undefined && w.activity === "idle"),
+    "both Worker replies",
+  );
   const replied = await p.ticket();
   assert.deepEqual(
     [a.workerId, b.workerId].map((id) => {
       const w = replied.workers.find((item) => item.id === id);
-      return [w?.reply?.specVersion, w?.reply?.summary];
+      return [w?.closedAt, w?.reply?.summary];
     }),
     [
-      [brief.specVersion, "A report"],
-      [brief.specVersion, "B report"],
+      [undefined, "A report"],
+      [undefined, "B report"],
     ],
   );
-  const revised = await p.update({ body: "Use the new sample." });
-  assert.equal(revised.specVersion, brief.specVersion + 1);
-  const revisedSummary = (await p.client.getProjectState(p.projectId)).tickets[0];
-  assert.equal(revisedSummary?.workerProgress, undefined);
+  const entryIds = new Map(replied.workers.map((w) => [w.id, w.reply?.entryId]));
+
+  const revised = await p.edit({ oldText: "## Todos", newText: "## Revised todos" });
+  assert.match(revised.ticket.content, /## Revised todos/);
   assert.deepEqual(
-    revised.workers.map(({ status, reply }) => [status, reply?.specVersion]),
+    [a.workerId, b.workerId].map((id) => {
+      const worker = revised.ticket.workers.find((w) => w.id === id);
+      return [worker?.activity, worker?.reply?.entryId, worker?.reply?.summary];
+    }),
     [
-      ["replied", brief.specVersion],
-      ["replied", brief.specVersion],
+      ["idle", entryIds.get(a.workerId), "A report"],
+      ["idle", entryIds.get(b.workerId), "B report"],
     ],
   );
+  assert.equal((await p.summary())?.activity, "idle");
   await p.checkProjection();
 });
 
-test("HTTP whole-Ticket stop cancels active, queued and service work while done reports ticket_busy", async (t) => {
+test("closing Workers leaves detached services running while open Workers block Ticket close", async (t) => {
   const p = await parallelTicket(t, 1);
   const a = await p.dispatch("launch service");
   const owner = { kind: "ticket", ticketId: p.ticketId, workerId: a.workerId } as const;
@@ -277,16 +254,15 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   };
   await waitFor(
     async () =>
-      ticketActivity(await p.ticket()) === "replied" && (await task()).status === "running",
-    "A delivered a persistent service",
+      (await p.ticket()).workers[0]?.reply?.summary === "Service ready." &&
+      (await task()).status === "running",
+    "A replied and detached its persistent service",
   );
-  await assert.rejects(
-    p.update({
-      status: "done",
-      acceptance: { reportWorkers: [a.workerId], conclusion: "pass" },
-    }),
-    { code: "ticket_busy" },
-  );
+
+  await p.closeWorker(a.workerId);
+  assert.equal((await p.ticket()).workers[0]?.activity, "closed");
+  assert.equal((await task()).status, "running");
+
   const b = await p.dispatch("B");
   await waitFor(() => p.entered.has("B"), "B active");
   const c = await p.dispatch("C");
@@ -295,127 +271,92 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
       (await p.events()).some((e) => e.type === "run.queued" && e.workerId === c.workerId),
     "C queued behind B",
   );
-  const before = await p.ticket();
-  assert.equal(before.activeTasks, 1);
-  assert.equal(before.workers.at(-1)?.id, c.workerId);
   assert.deepEqual(
-    before.workers.map((w) => w.status),
-    ["replied", "running", "queued"],
+    (await p.ticket()).workers.map((w) => w.activity),
+    ["closed", "running", "running"],
   );
-  const stop = { status: "stopped", allWorkers: true } as const;
-  await assert.rejects(p.stop({ ...stop, workerId: c.workerId }), apiError(400, "invalid_request"));
-  await assert.rejects(
-    p.stop({ ...stop, expectedRevision: before.revision - 1 }),
-    apiError(409, "revision_conflict"),
-  );
-  const stopping = await p.stop({ ...stop, expectedRevision: before.revision });
-  assert.equal(ticketActivity(stopping), "stopping");
-  assert.deepEqual(
-    stopping.workers.map((w) => w.status),
-    ["stopping", "stopping", "stopped"],
-  );
-  assert.equal(stopping.status, "stopped");
-  await waitFor(async () => ticketActivity(await p.ticket()) === undefined, "all work stopped");
-  const stopped = await p.ticket();
-  assert.equal(stopped.activeTasks, 0);
-  assert.deepEqual(
-    stopped.workers.map((w) => w.status),
-    ["stopped", "stopped", "stopped"],
-  );
-  assert.deepEqual([...p.aborted], ["B"]);
+  await assert.rejects(p.closeTicket(), apiError(409, "ticket_busy"));
+
+  await p.closeWorker(c.workerId);
+  await p.closeWorker(b.workerId);
+  await waitFor(() => p.aborted.has("B"), "B run aborted after close");
   assert.equal(p.entered.has("C"), false);
-  assert.equal((await task()).status, "cancelled");
-  assert.deepEqual(await p.stop(stop), stopped);
-  assert.equal((await p.result(a.workerId)).text, undefined);
-  assert.deepEqual(await p.workers(), [
-    [a.workerId, "stopped", "Worker launch service"],
-    [b.workerId, "stopped", "Worker B"],
-    [c.workerId, "stopped", "Worker C"],
-  ]);
-  await p.checkProjection();
-  const allEnded = (await p.events()).filter((e) => e.type === "run.ended");
-  assert.ok(allEnded.some((e) => e.workerId === a.workerId && e.data.outcome === "replied"));
+  const closed = await p.closeTicket();
+  assert.equal(typeof closed.ticket.closedAt, "number");
   assert.deepEqual(
-    new Set(allEnded.filter((e) => e.data.outcome === "stopped").map((e) => e.workerId)),
-    new Set([a.workerId, b.workerId, c.workerId]),
+    closed.ticket.workers.map((w) => [w.activity, w.closedAt !== undefined]),
+    [
+      ["closed", true],
+      ["closed", true],
+      ["closed", true],
+    ],
   );
+  assert.equal((await task()).status, "running");
+  assert.equal((await p.result(a.workerId)).text, "Service ready.");
+  await p.checkProjection();
 });
 
-test("Router acceptance adopts chosen Worker reports, reaches live events and keeps history across reopen", async (t) => {
+test("Ticket close and reopen keep curated Reports links and never reopen closed Workers", async (t) => {
   const p = await parallelTicket(t, 2);
   const a = await p.dispatch("A");
   const b = await p.dispatch("B");
   await waitFor(() => p.entered.size === 2, "both Workers active");
-  const chosen = { reportWorkers: [a.workerId], conclusion: "pass" };
-  await assert.rejects(p.update({ status: "done", acceptance: chosen }), { code: "ticket_busy" });
-  assert.deepEqual((await p.ticket()).acceptances, []);
   p.release("A");
   p.release("B");
-  await waitFor(async () => ticketActivity(await p.ticket()) === "replied", "both reports");
-  await assert.rejects(p.update({ status: "done", acceptance: chosen }), { code: "ticket_busy" });
-  await p.client.sendRouterMessage(p.projectId, { text: `Review ${a.workerId}` });
   await waitFor(
-    async () => (await p.ticket()).workers.find((w) => w.id === a.workerId)?.status === "reported",
-    "Router saved A's report",
+    async () =>
+      (await p.ticket()).workers
+        .filter((w) => w.id === a.workerId || w.id === b.workerId)
+        .every((w) => w.reply !== undefined),
+    "both replies",
   );
-  assert.equal((await p.ticket()).workers[0]?.reply?.description, `Accepted ${a.workerId}`);
-  await p.stop({ status: "stopped", workerId: b.workerId });
-  await waitFor(
-    async () => (await p.ticket()).workers.find((w) => w.id === b.workerId)?.status === "stopped",
-    "B assignment stopped while awaiting feedback",
-  );
-  assert.equal(ticketActivity(await p.ticket()), "reported");
-  await assert.rejects(
-    p.update({
-      status: "done",
-      acceptance: { reportWorkers: [b.workerId] },
-    }),
-    { code: "invalid_request" },
-  );
-  await assert.rejects(
-    p.update({
-      status: "done",
-      acceptance: { reportWorkers: [] },
-    }),
-    { code: "invalid_request" },
-  );
-  const first = await p.update({
-    status: "done",
-    acceptance: chosen,
+  await assert.rejects(p.closeTicket(), apiError(409, "ticket_busy"));
+
+  const current = await p.ticket();
+  const linkFor = (workerId: WorkerId) => {
+    const entryId = current.workers.find((w) => w.id === workerId)?.reply?.entryId;
+    assert.ok(entryId);
+    return formatEeveeRef({ kind: "message", workerId, entryId });
+  };
+  const linkA = linkFor(a.workerId);
+  const linkB = linkFor(b.workerId);
+  await p.edit({
+    oldText: "## Reports",
+    newText: `## Reports\n\n- [A](${linkA}): A report\n- [B](${linkB}): B report`,
   });
-  const [firstAcceptance] = first.acceptances;
-  assert.ok(firstAcceptance);
-  assert.equal(firstAcceptance.by, "router");
-  assert.equal(firstAcceptance.specVersion, first.specVersion);
-  assert.deepEqual(firstAcceptance.reportWorkers, [a.workerId]);
-  assert.equal(firstAcceptance.conclusion, "pass");
-  const summary = async () => (await p.client.getProjectState(p.projectId)).tickets[0];
-  assert.deepEqual((await summary())?.accepted, { at: firstAcceptance.at, text: "pass" });
+
+  await p.closeWorker(a.workerId);
+  await p.closeWorker(b.workerId);
+  const closed = await p.closeTicket();
+  assert.equal(typeof closed.ticket.closedAt, "number");
+  assert.equal((await p.summary())?.activity, undefined);
+  assert.equal((await p.summary())?.closedAt, closed.ticket.closedAt);
   await p.checkProjection();
-  const draft = await p.update({ status: "open" });
-  assert.equal(draft.workers.length, 2);
-  assert.equal((await summary())?.accepted, undefined);
-  await p.checkProjection();
+
+  const reopened = await p.openTicket();
+  assert.equal(reopened.ticket.closedAt, undefined);
+  assert.ok(reopened.ticket.content.includes(linkA));
+  assert.ok(reopened.ticket.content.includes(linkB));
+  assert.deepEqual(
+    reopened.ticket.workers.map((w) => w.closedAt !== undefined),
+    [true, true],
+  );
+
   const c = await p.dispatch("C");
-  await waitFor(() => p.entered.has("C"), "reopened Worker active");
-  await p.checkProjection();
+  await waitFor(() => p.entered.has("C"), "new Worker on reopened Ticket active");
   p.release("C");
-  await waitFor(async () => ticketActivity(await p.ticket()) === "replied", "reopened report");
-  const secondChoice = { reportWorkers: [c.workerId], conclusion: "pass" };
-  await p.client.sendRouterMessage(p.projectId, { text: `Review ${c.workerId}` });
-  await waitFor(
-    async () => (await p.ticket()).workers.find((w) => w.id === c.workerId)?.status === "reported",
-    "Router saved C's report",
+  await waitFor(async () => (await p.result(c.workerId)).text === "C report", "new Worker replied");
+  await p.closeWorker(c.workerId);
+  const closedAgain = await p.closeTicket();
+  assert.equal(typeof closedAgain.ticket.closedAt, "number");
+  assert.deepEqual(
+    closedAgain.ticket.workers.map((w) => w.closedAt !== undefined),
+    [true, true, true],
   );
-  const second = await p.update({
-    status: "done",
-    acceptance: secondChoice,
-  });
-  const secondAcceptance = second.acceptances.at(-1);
-  assert.ok(secondAcceptance);
-  assert.ok(secondAcceptance.revision > firstAcceptance.revision);
-  assert.deepEqual(secondAcceptance.reportWorkers, [c.workerId]);
-  assert.deepEqual((await summary())?.accepted, { at: secondAcceptance.at, text: "pass" });
   await p.checkProjection();
-  assert.deepEqual((await p.ticket()).acceptances, [firstAcceptance, secondAcceptance]);
+
+  const events = await p.events();
+  assert.ok(events.some((e) => e.type === "ticket.edited"));
+  assert.ok(events.some((e) => e.type === "ticket.closed" && e.data.by === "user"));
+  assert.ok(events.some((e) => e.type === "ticket.opened" && e.data.by === "user"));
 });

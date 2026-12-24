@@ -15,24 +15,24 @@ import {
 } from "../src/docs.ts";
 import { appendEvents, TicketEventsDoc } from "../src/events.ts";
 import { recordTaskTransition } from "../src/task-events.ts";
-import { workerUpdateTicket } from "../src/ticket-ops.ts";
 import { ticketForConversation } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
   isProjectQuiet,
   openTestProject,
+  routerCloseWorker,
   routerCreateTicket,
   routerSendTicket,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
 
-test("queued activity leaves the revision valid and stopping two Workers records one revision", async (t) => {
+test("queued activity leaves internal revision alone and closing Workers records worker.closed events", async (t) => {
   const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => f.close());
   const { project } = f;
-  const { tickets, router } = project;
+  const { tickets } = project;
   const first = await startTicket(project, { title: "Check both", prompt: "Check A" });
   const second = await routerSendTicket(
     project,
@@ -40,7 +40,7 @@ test("queued activity leaves the revision valid and stopping two Workers records
     { kind: "start", title: "B" },
     "Check B",
   );
-  const { id, revision } = second.ticket;
+  const { id } = second.ticket;
   await project.settled();
   const before = (await tickets.events(id)).events;
   assert.deepEqual(
@@ -52,29 +52,26 @@ test("queued activity leaves the revision valid and stopping two Workers records
     queued.map((event) => event.workerId),
     [first.workerId, second.workerId],
   );
-  assert.equal(revision, 3, "queueing leaves the revision alone");
+  const storedBefore = await project.harness.snapshot(TicketDoc, id, context);
+  assert.equal(storedBefore?.ticket?.revision, 3, "queueing leaves revision alone");
 
-  const stop = { status: "stopped", allWorkers: true } as const;
-  const stopped = await router.work.update(id, { ...stop, expectedRevision: revision });
-  assert.equal(stopped.revision, revision + 1);
+  await routerCloseWorker(project, first.workerId);
+  await routerCloseWorker(project, second.workerId);
   const changes = (await tickets.events(id)).events.slice(before.length);
   assert.deepEqual(
     changes.map((event) => [event.type, event.workerId]),
     [
-      ["ticket.status", undefined],
-      ["run.ended", first.workerId],
-      ["run.ended", second.workerId],
+      ["worker.closed", first.workerId],
+      ["worker.closed", second.workerId],
     ],
   );
-  for (const event of changes) assert.equal(event.at, stopped.updatedAt);
+  const closedTicket = await tickets.get(id);
+  assert.equal(closedTicket.closedAt, undefined, "closing Workers does not close Ticket");
+  assert.ok(closedTicket.workers.every((worker) => worker.closedAt !== undefined));
+  assert.deepEqual((await project.harness.snapshot(WorkQueueDoc, context))?.ticketIds, []);
 
-  await assert.rejects(router.work.update(id, { ...stop, expectedRevision: revision }), {
-    code: "revision_conflict",
-    currentRevision: stopped.revision,
-    current: stopped,
-  });
-  assert.deepEqual(await router.work.update(id, stop), stopped);
-  assert.deepEqual((await tickets.events(id)).events.slice(before.length), changes);
+  await tickets.close(id);
+  assert.ok((await tickets.get(id)).closedAt !== undefined);
 });
 
 test("updating one Worker does not republish unrelated Tickets", async (t) => {
@@ -83,7 +80,7 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
   const { project } = f;
   const { harness } = project;
   const worker = await startTicket(project, { title: "Running", prompt: "Wait" });
-  const archive = await routerCreateTicket(project, { title: "Old", body: "x".repeat(8192) });
+  await routerCreateTicket(project, { content: `# Old\n\n${"x".repeat(8192)}` });
   await project.settled();
   const writes: string[] = [];
   const kinds: string[] = [];
@@ -98,12 +95,9 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
     },
     end() {},
   });
-  await workerUpdateTicket(
-    {
-      commit: harness.commit.bind(harness),
-      conversationId: workerConversationId(worker.workerId),
-    },
-    { progress: "Working" },
+  await project.router.work.edit(
+    worker.id,
+    { oldText: "# Running", newText: "# Running edited" },
     context,
   );
   assert.ok(kinds.includes(TicketDoc.definition.kind));
@@ -125,7 +119,7 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
   watch.detach();
   assert.ok(writes.length);
   assert.equal(
-    writes.some((write) => write.includes(archive.body)),
+    writes.some((write) => write.includes("x".repeat(8192))),
     false,
   );
   assert.equal((await project.tickets.get(worker.id)).activeTasks, 1);
@@ -136,17 +130,18 @@ test("only active Tickets survive in the work queue, with a durable owner per Wo
   const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => f.close());
   const { id, workerId } = await startTicket(f.project, { title: "First", prompt: "Do it" });
-  const { harness, tickets, router } = await f.restart();
+  const { harness, tickets } = await f.restart();
   assert.equal(
     (await ticketForConversation(harness, workerConversationId(workerId), context))?.ticket.id,
     id,
   );
   assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.ticketIds, [id]);
-  await router.work.update(id, { status: "stopped", allWorkers: true });
+  await routerCloseWorker(f.project, workerId);
+  await tickets.close(id);
   assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.ticketIds, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.openIds, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, [id]);
-  assert.equal((await tickets.get(id)).status, "stopped");
+  assert.ok((await tickets.get(id)).closedAt !== undefined);
   await tickets.delete(id);
   assert.equal(await harness.snapshot(WorkerBindingDoc, workerId, context), undefined);
   assert.equal(await harness.snapshot(TicketDoc, id, context), undefined);

@@ -70,13 +70,13 @@ test("reusing a title never revives an old URL or cursor", async () => {
     const first = await engine.projects.create(input);
     {
       using work = await createRouterWork(engine, first.id);
-      await work.create({ title: "First" });
+      await work.create({ content: `# First\n` });
     }
     await engine.projects.delete(first.id);
     const second = await engine.projects.create(input);
     {
       using work = await createRouterWork(engine, second.id);
-      await work.create({ title: "Second" });
+      await work.create({ content: `# Second\n` });
     }
     assert.notEqual(first.id, second.id);
     await assert.rejects(engine.acquireProject(first.id), isNotFound);
@@ -153,7 +153,7 @@ test("a committed namespace survives failure to mark the session initialized", a
       db.prepare("SELECT session_initialized FROM projects").get()?.session_initialized,
       1,
     );
-    assert.equal((await handle.router.work.create({ title: "First" })).id, "t-1");
+    assert.equal((await handle.router.work.create({ content: "# First\n" })).id, "t-1");
   });
 });
 
@@ -181,12 +181,12 @@ test("a failed Session is evicted and reopens from the last durable commit", asy
   const { id } = await engine.projects.create({ workspaces: [dir] });
   using originalLease = await engine.acquireProject(id);
   const original = originalLease.handle;
-  await original.router.work.create({ title: "Persisted" });
+  await original.router.work.create({ content: "# Persisted\n" });
   await original.settled();
   const frames: string[] = [];
   engine.subscribeProjectFrames(id, (frame) => frames.push(frame.type));
   fail = true;
-  await assert.rejects(original.router.work.create({ title: "Rejected" }), /storage offline/);
+  await assert.rejects(original.router.work.create({ content: "# Rejected\n" }), /storage offline/);
   assert.equal((await original.harness.closed).kind, "failed");
   using reopenedLease = await engine.acquireProject(id);
   const reopened = reopenedLease.handle;
@@ -196,7 +196,7 @@ test("a failed Session is evicted and reopens from the last durable commit", asy
     (await reopened.snapshot()).tickets.map((t) => t.title),
     ["Persisted"],
   );
-  await reopened.router.work.create({ title: "Recovered" });
+  await reopened.router.work.create({ content: "# Recovered\n" });
   assert.ok(engine.snapshotAllSummaries()[id]);
 });
 
@@ -215,7 +215,7 @@ for (const phase of ["marked", "renamed"] as const) {
       const oldPaths = projectPaths(layout, project.id);
       assert.equal(await readFile(join(oldPaths.dir, ".owner"), "utf8"), project.id);
       using work = await createRouterWork(engine, project.id);
-      await work.create({ title: "Old project data" });
+      await work.create({ content: `# Old project data\n` });
       assert.equal(
         (await engine.withProject(project.id, ({ snapshot }) => snapshot())).tickets.length,
         1,
@@ -465,7 +465,7 @@ test("pending Worker runs keep an unattended project open", async (t) => {
   t.after(async () => gate.resolve());
   {
     using work = await createRouterWork(engine, id);
-    const ticket = await work.create({ title: "Background work" });
+    const ticket = await work.create({ content: `# Background work\n` });
     await work.send(ticket.id, { kind: "start", title: "Worker" }, "do work");
   }
   await waitFor(() => workerRunning, "Worker started");

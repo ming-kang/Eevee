@@ -960,7 +960,7 @@ test("catalog updates, reload and import reconcile open roles with fresh project
       const { handle } = work;
       await handle.configApplied();
       const initial = await effectiveRouterConfig(handle);
-      const ticket = await work.create({ title: "Check queued Worker" });
+      const ticket = await work.create({ content: `# Check queued Worker\n` });
       const queued = await work.send(ticket.id, { kind: "start", title: "Worker" }, "Hold");
       const worker = () =>
         handle.harness.snapshot(

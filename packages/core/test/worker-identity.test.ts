@@ -1,115 +1,59 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { formatEeveeRef, parseEeveeRef, type UpdateTicketRequest, WorkerId } from "@eevee/protocol";
+import { formatEeveeRef, parseEeveeRef, WorkerId } from "@eevee/protocol";
 import { WorkerBindingDoc } from "../src/docs.ts";
-import { routerDeliveryViewInTx } from "../src/router-tickets.ts";
-import { requireTicketInTx } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
   isProjectQuiet,
-  lastNonSystem,
-  messageText,
   openTestProject,
+  routerCloseTicket,
+  routerCloseWorker,
   routerCreateTicket,
+  routerEditTicket,
+  routerOpenTicket,
   routerSendTicket,
-  routerUpdateTicket,
-  saveReport,
   startTicket,
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
 
 test("WorkerId reverse lookup validates membership, rejects cross-Ticket operations and retires on delete", async (t) => {
-  const toolResults: { text: string; error: boolean }[] = [];
-  let ticketBId = "";
-  let workerAId = WorkerId.from(1);
   const f = await openTestProject({
-    responses: fauxResponses((ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (last?.role === "user" && text === "Cross-ticket report.") {
-        return reply(
-          [
-            call("report", {
-              action: "describe",
-              ticketId: ticketBId,
-              workerId: workerAId,
-              description: "Wrong ticket.",
-            }),
-            call("report", {
-              action: "read",
-              ticketId: ticketBId,
-              workerId: workerAId,
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      }
-      if (last?.role === "toolResult" && text.startsWith("Ticket t-")) return reply("Noted.");
-      if (last?.role === "toolResult") {
-        for (const message of ctx.messages.slice(-2)) {
-          if (message.role === "toolResult")
-            toolResults.push({ text: messageText(message), error: !!message.isError });
-        }
-        return reply("Noted.");
-      }
-      return reply(`Report for ${text}`);
-    }),
+    responses: fauxResponses(() => reply("Worker reply body."), 30),
   });
   t.after(() => f.close());
   const { project } = f;
   const a = await startTicket(project, { title: "Alpha", prompt: "Work A." });
   const b = await startTicket(project, { title: "Beta", prompt: "Work B." });
-  await waitFor(() => isProjectQuiet(project), "both reports");
-  ticketBId = b.id;
-  workerAId = a.workerId;
+  await waitFor(() => isProjectQuiet(project), "both replies");
 
   assert.notEqual(a.workerId, b.workerId);
   assert.equal(WorkerId.from(workerConversationId(a.workerId)), a.workerId);
   assert.equal(await project.tickets.workerTicket(a.workerId), a.id);
   assert.equal(await project.tickets.workerTicket(b.workerId), b.id);
+  assert.deepEqual(parseEeveeRef(formatEeveeRef({ kind: "worker", workerId: a.workerId })), {
+    kind: "worker",
+    workerId: a.workerId,
+  });
   assert.deepEqual(
-    parseEeveeRef(formatEeveeRef({ kind: "worker", workerId: a.workerId, view: "report" })),
-    {
-      kind: "worker",
-      workerId: a.workerId,
-      view: "report",
-    },
+    parseEeveeRef(formatEeveeRef({ kind: "message", workerId: a.workerId, entryId: 3 })),
+    { kind: "message", workerId: a.workerId, entryId: 3 },
   );
 
-  await saveReport(project, a.id, a.workerId);
-  await saveReport(project, b.id, b.workerId, "Beta verified.");
-  await assert.rejects(
-    routerUpdateTicket(project, b.id, {
-      status: "done",
-      acceptance: { reportWorkers: [a.workerId] },
-    }),
-    /not a Worker on/,
-  );
-  await assert.rejects(
-    routerUpdateTicket(project, b.id, {
-      status: "done",
-      acceptance: {
-        reportWorkers: [b.workerId],
-        artifacts: [{ title: "Cross", workerId: a.workerId }],
-      },
-    }),
-    { code: "invalid_request", message: /Link findings only to cited evidence/ },
-  );
   await assert.rejects(project.tickets.result(b.id, a.workerId), { code: "ticket_not_found" });
   await assert.rejects(project.tickets.entries(b.id, a.workerId, {}, 10), {
     code: "ticket_not_found",
   });
   await assert.rejects(project.tickets.watch(b.id, a.workerId), { code: "ticket_not_found" });
-  await assert.rejects(project.tickets.stop(b.id, { status: "stopped", workerId: a.workerId }), {
-    code: "ticket_not_found",
-  });
+  await assert.rejects(project.tickets.closeWorker(b.id, a.workerId), { code: "ticket_not_found" });
+  await assert.rejects(
+    routerSendTicket(project, b.id, { kind: "send", workerId: a.workerId }, "Cross message"),
+    { code: "ticket_not_found" },
+  );
   await assert.rejects(
     project.backgroundTasks.list({ kind: "ticket", ticketId: b.id, workerId: a.workerId }),
     { code: "ticket_not_found" },
@@ -118,16 +62,14 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
     code: "ticket_not_found",
   });
 
-  await project.router.send("Cross-ticket report.");
-  await project.root.waitForIdle(BACKGROUND_CONTEXT);
-  assert.deepEqual(
-    toolResults.map((item) => item.error),
-    [true, true],
-  );
-  assert.equal((await workerOf(project, a.id, a.workerId)).reply?.description, "Verified.");
+  const aWorker = await workerOf(project, a.id, a.workerId);
+  assert.ok(aWorker.reply);
+  assert.equal("description" in aWorker.reply, false);
+  assert.equal((await project.tickets.result(a.id, a.workerId)).text, "Worker reply body.");
 
-  const stopped = await project.tickets.stop(b.id, { status: "stopped", allWorkers: true });
-  assert.equal(stopped.status, "stopped");
+  await project.tickets.closeWorker(b.id, b.workerId);
+  await project.tickets.close(b.id);
+  assert.ok((await project.tickets.get(b.id)).closedAt !== undefined);
   await project.tickets.delete(b.id);
   await assert.rejects(project.tickets.workerTicket(b.workerId), { code: "ticket_not_found" });
   assert.equal(
@@ -137,24 +79,15 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
   assert.equal(await project.tickets.workerTicket(a.workerId), a.id);
 });
 
-test("out-of-order completion preserves dispatch order, exact Worker attribution and same-revision replay compares real artifact fields", async (t) => {
+test("out-of-order completion preserves dispatch order, exact Worker attribution and curated Markdown links", async (t) => {
   const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
   const f = await openTestProject({
-    setup: async (dir) => {
-      await mkdir(join(dir, "one"), { recursive: true });
-      await mkdir(join(dir, "two"), { recursive: true });
-      await writeFile(join(dir, "one", "report.md"), "one\n");
-      await writeFile(join(dir, "two", "report.md"), "two\n");
-    },
-    config: (dir) => ({
-      workspaces: [join(dir, "one"), join(dir, "two")],
-      limits: { maxActiveWorkers: 2 },
-    }),
     responses: fauxResponses(async (ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last?.role === "user" ? messageText(last) : "";
-      const label = text.split("\n").at(-1) ?? "";
-      const gate = gates.get(label);
+      const last = ctx.messages.at(-1);
+      const text =
+        last?.role === "user" ? (typeof last.content === "string" ? last.content : "") : "";
+      const label = ["First", "Second", "Third"].find((name) => text.split("\n").at(-1) === name);
+      const gate = label ? gates.get(label) : undefined;
       if (gate) {
         await gate.promise;
         return reply(`Evidence from ${label}.`);
@@ -167,13 +100,15 @@ test("out-of-order completion preserves dispatch order, exact Worker attribution
     await f.close();
   });
   const { project } = f;
-  const { id } = await routerCreateTicket(project, { title: "Parallel audit" });
+  const { id } = await routerCreateTicket(project, {
+    content: "# Parallel audit\n\nAudit rows.\n\n## Reports\n",
+  });
   for (const label of ["First", "Second"]) gates.set(label, Promise.withResolvers<void>());
   const first = await routerSendTicket(project, id, { kind: "start", title: "First" }, "First");
   const second = await routerSendTicket(project, id, { kind: "start", title: "Second" }, "Second");
   gates.get("Second")?.resolve();
   await waitFor(
-    async () => (await workerOf(project, id, second.workerId)).status === "replied",
+    async () => (await workerOf(project, id, second.workerId)).activity === "idle",
     "Second first",
   );
   gates.get("First")?.resolve();
@@ -186,153 +121,32 @@ test("out-of-order completion preserves dispatch order, exact Worker attribution
       [second.workerId, "Evidence from Second."],
     ],
   );
-  await saveReport(project, id, first.workerId, "First evidence.");
-  await saveReport(project, id, second.workerId, "Second evidence.");
+  assert.ok((await project.tickets.get(id)).workers.every((w) => w.closedAt === undefined));
 
-  const acceptance = {
-    reportWorkers: [first.workerId, second.workerId],
-    conclusion: "Both verified.",
-    artifacts: [
-      { title: "One report", path: "report.md", line: 1, workerId: first.workerId },
-      {
-        title: "Two report",
-        path: join(f.dir, "two", "report.md"),
-        line: 1,
-        workerId: second.workerId,
-      },
-    ],
-  };
-  const done = await routerUpdateTicket(project, id, {
-    status: "done",
-    acceptance,
+  const w1 = await workerOf(project, id, first.workerId);
+  const w2 = await workerOf(project, id, second.workerId);
+  const link1 = `eevee:${first.workerId}/m-${w1.reply?.entryId}`;
+  const link2 = `eevee:${second.workerId}/m-${w2.reply?.entryId}`;
+  const curated = `- [Second first](${link2}) — later finisher\n- [First](${link1}) — earlier dispatched\n`;
+  await routerEditTicket(project, id, {
+    oldText: "## Reports\n",
+    newText: `## Reports\n${curated}`,
   });
-  assert.equal(done.status, "done");
-  const [delivery] = done.acceptances;
-  assert.deepEqual(delivery?.reportWorkers, [first.workerId, second.workerId]);
-  assert.deepEqual(
-    delivery?.artifacts?.map((item) => [item.workspace, item.workerId]),
-    [
-      [join(f.dir, "one"), first.workerId],
-      [join(f.dir, "two"), second.workerId],
-    ],
-  );
+  assert.ok((await project.tickets.get(id)).content.includes(curated));
 
-  const replay = await routerUpdateTicket(project, id, {
-    status: "done",
-    acceptance: {
-      conclusion: "Both verified.",
-      reportWorkers: [first.workerId, second.workerId],
-      artifacts: [
-        { workerId: first.workerId, line: 1, path: "report.md", title: "One report" },
-        {
-          title: "Two report",
-          path: join(f.dir, "two", "report.md"),
-          line: 1,
-          workerId: second.workerId,
-        },
-      ],
-    },
+  await routerCloseWorker(project, first.workerId);
+  await routerCloseWorker(project, second.workerId);
+  const closed = await routerCloseTicket(project, id);
+  assert.ok(closed.closedAt !== undefined);
+  await assert.rejects(routerEditTicket(project, id, { oldText: curated, newText: "other" }), {
+    code: "invalid_request",
   });
-  assert.deepEqual(replay, done);
 
-  const [oneItem, twoItem] = acceptance.artifacts;
-  assert.ok(oneItem && twoItem);
-  const conflicting: UpdateTicketRequest[] = [
-    {
-      status: "done",
-      acceptance: { ...acceptance, conclusion: "Different conclusion." },
-    },
-    {
-      status: "done",
-      acceptance: { ...acceptance, reportWorkers: [second.workerId, first.workerId] },
-    },
-    {
-      status: "done",
-      acceptance: {
-        ...acceptance,
-        artifacts: [{ ...oneItem, line: 2 }, twoItem],
-      },
-    },
-    {
-      status: "done",
-      acceptance: {
-        ...acceptance,
-        artifacts: [{ ...oneItem, detail: "Changed" }, twoItem],
-      },
-    },
-    {
-      status: "done",
-      acceptance: {
-        ...acceptance,
-        artifacts: [{ ...oneItem, workerId: second.workerId }, twoItem],
-      },
-    },
-    {
-      status: "done",
-      acceptance: {
-        ...acceptance,
-        artifacts: [{ ...oneItem, path: join(f.dir, "two", "report.md") }, twoItem],
-      },
-    },
-  ];
-  for (const request of conflicting) {
-    await assert.rejects(routerUpdateTicket(project, id, request), {
-      code: "invalid_request",
-    });
-  }
-  await routerUpdateTicket(project, id, {
-    status: "open",
-  });
-  await routerUpdateTicket(project, id, { body: "Re-audit with new spec." });
-  const third = await routerSendTicket(project, id, { kind: "start", title: "Third" }, "Noted.");
-  await waitFor(() => isProjectQuiet(project), "third report");
-  await saveReport(project, id, third.workerId);
-  await assert.rejects(
-    routerUpdateTicket(project, id, {
-      status: "done",
-      acceptance: {
-        reportWorkers: [third.workerId],
-        artifacts: [
-          { title: "Dup", path: "report.md", workerId: third.workerId },
-          {
-            workerId: third.workerId,
-            path: join(f.dir, "one", "report.md"),
-            title: "Dup",
-          },
-        ],
-      },
-    }),
-    /Duplicate delivery item/,
-  );
-  const secondAcceptance = await routerUpdateTicket(project, id, {
-    status: "done",
-    acceptance: { reportWorkers: [third.workerId, first.workerId] },
-  });
-  assert.notEqual(secondAcceptance.revision, done.revision);
-  assert.deepEqual(
-    secondAcceptance.acceptances.map(({ reportWorkers }) => reportWorkers),
-    [
-      [first.workerId, second.workerId],
-      [third.workerId, first.workerId],
-    ],
-  );
-
-  const historical = await project.harness.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, id);
-    return routerDeliveryViewInTx(tx, ticket, done.revision, 1);
-  }, BACKGROUND_CONTEXT);
-  assert.ok(historical.includes(`eevee:${id}/delivery/${done.revision}/item/1`));
-  assert.ok(historical.includes("superseded, history only"));
-  assert.ok(historical.includes("Evidence from First."));
-  assert.ok(!historical.includes("Evidence from Second."));
-  const stored = await project.tickets.get(id);
-  assert.deepEqual(
-    stored.acceptances.map(({ revision }) => revision),
-    [done.revision, secondAcceptance.revision],
-  );
-  assert.deepEqual(stored.acceptances[0], delivery);
-  assert.equal(
-    formatEeveeRef({ kind: "ticket", ticketId: id, revision: done.revision, item: 1 }),
-    `eevee:${id}/delivery/${done.revision}/item/1`,
-  );
+  const reopened = await routerOpenTicket(project, id);
+  assert.equal(reopened.closedAt, undefined);
+  assert.ok(reopened.content.includes(link1) && reopened.content.includes(link2));
+  const third = await routerSendTicket(project, id, { kind: "start", title: "Third" }, "Third");
+  await waitFor(() => isProjectQuiet(project), "third Worker after reopen");
+  assert.notEqual(third.workerId, first.workerId);
+  assert.equal((await project.tickets.get(id)).workers.length, 3);
 });

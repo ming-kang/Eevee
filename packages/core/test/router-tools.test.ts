@@ -14,14 +14,14 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCloseTicket,
   routerCreateTicket,
   routerSendTicket,
-  routerUpdateTicket,
   systemEntries,
   waitFor,
 } from "./project-fixture.ts";
 
-test("Router ticket, worker and report tools validate parameters and execute end-to-end", async () => {
+test("Router ticket and worker tools validate parameters and execute end-to-end", async () => {
   let createdTicketId = TicketId.from(1);
   const responder: FauxResponseFactory = (context) => {
     const last = lastNonSystem(context);
@@ -67,7 +67,6 @@ test("Router ticket, worker and report tools validate parameters and execute end
       async () => (await readToolResults()).length >= before + calls.length,
       "batch results",
     );
-    await project.root.waitForIdle(BACKGROUND_CONTEXT);
     await waitFor(() => isProjectQuiet(project), "quiet after batch");
     return (await readToolResults()).slice(before, before + calls.length);
   };
@@ -90,15 +89,18 @@ test("Router ticket, worker and report tools validate parameters and execute end
     const created = await invoke([
       {
         name: "ticket",
-        args: { action: "create", title: "Audit", profile: "Quick", body: "Private ticket body" },
+        args: { action: "open", content: "# Audit\n\nPrivate ticket body\n", profile: "Balanced" },
       },
     ]);
     createdTicketId = TicketId.parse(/t-\d+/.exec(created[0]?.text ?? "")?.[0]);
 
     const invalid = await invoke([
-      { name: "ticket", args: { action: "create" } },
+      { name: "ticket", args: { action: "open", ticketId: createdTicketId, content: "# Both" } },
       { name: "ticket", args: { action: "edit", ticketId: createdTicketId } },
-      { name: "ticket", args: { action: "edit", title: "Implicit create" } },
+      {
+        name: "ticket",
+        args: { action: "edit", ticketId: createdTicketId, oldText: "", newText: "x" },
+      },
       { name: "worker", args: { action: "send", ticketId: createdTicketId } },
       {
         name: "worker",
@@ -112,33 +114,28 @@ test("Router ticket, worker and report tools validate parameters and execute end
           message: "ambiguous",
         },
       },
-      { name: "ticket", args: { action: "edit", ticketId: createdTicketId, profile: "" } },
-      {
-        name: "report",
-        args: { action: "approve", ticketId: createdTicketId, workerId: "w-1", description: "x" },
-      },
-      {
-        name: "report",
-        args: { action: "reject", ticketId: createdTicketId, workerId: "w-1", description: "x" },
-      },
-      {
-        name: "report",
-        args: { action: "save", reply: "w-1:1", description: "x", ticketId: createdTicketId },
-      },
+      { name: "worker", args: { action: "stop", workerId: "w-1" } },
+      { name: "ticket", args: { action: "accept", ticketId: createdTicketId } },
       { name: "report", args: { action: "save", reply: "w-1:1" } },
+      {
+        name: "worker",
+        args: {
+          action: "start",
+          ticketId: createdTicketId,
+          title: "Audit",
+          prompt: "x",
+          history: "ticket",
+        },
+      },
     ]);
-    assert.equal(invalid.length, 10);
-    pick(invalid, "ticket", true, "title is required to create a Ticket.");
-    pick(invalid, "ticket", true, "Specify a field to edit.");
+    assert.equal(invalid.length, 9);
+    assert.ok(invalid.every((result) => result.isError));
+    pick(invalid, "ticket", true, "open rejects content together with ticketId");
     pick(invalid, "ticket", true, /edit requires ticketId/);
+    pick(invalid, "ticket", true, "non-empty oldText");
     pick(invalid, "worker", true, "send requires only workerId and message.");
     pick(invalid, "worker", true, "start requires ticketId, title, and prompt");
-    pick(invalid, "ticket", false, `Updated ${createdTicketId}`);
-    assert.equal(invalid.filter((result) => result.name === "report" && result.isError).length, 4);
-    assert.equal(
-      invalid.filter((result) => result.text.includes("save takes only reply")).length,
-      2,
-    );
+    assert.equal(invalid.filter((result) => result.name === "report").length, 1);
 
     const lookup = await invoke([
       { name: "ticket", args: { action: "list" } },
@@ -155,97 +152,47 @@ test("Router ticket, worker and report tools validate parameters and execute end
         },
       },
     ]);
-    const list = pick(lookup, "ticket", false, `- ${createdTicketId} | [`);
-    assert.ok(list.text.includes("] Audit") && !list.text.includes("Private ticket body"));
+    const list = pick(lookup, "ticket", false, `t-1 [open]`);
+    assert.ok(list.text.includes("Audit") && !list.text.includes("Private ticket body"));
     pick(lookup, "ticket", true, `Recent tickets: ${createdTicketId}`);
     pick(lookup, "ticket", false, "Private ticket body");
     const start = pick(lookup, "worker", false, "Started Worker");
     const workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(start.text)?.[1]);
     assert.ok(workerId, start.text);
 
+    await waitFor(() => isProjectQuiet(project), "Worker reply settles");
     const tickets = await project.tickets.list();
     assert.equal(tickets.length, 1);
-    assert.equal(tickets[0]?.profile, undefined);
-    assert.equal(tickets[0]?.status, "open");
+    assert.equal(tickets[0]?.profile, "Balanced");
+    assert.equal(tickets[0]?.closedAt, undefined);
     assert.equal(tickets[0]?.workers.length, 1);
     const pending = tickets[0]?.workers[0];
-    assert.equal(pending?.status, "replied");
-    assert.equal(pending.reply?.description, undefined);
+    assert.equal(pending?.activity, "idle");
+    assert.equal(pending?.closedAt, undefined);
+    assert.ok(pending?.reply?.entryId);
     assert.equal((await project.tickets.result(createdTicketId, workerId)).text, "worker-complete");
 
-    const preSave = await invoke([
-      { name: "worker", args: { action: "read", workerId } },
-      { name: "report", args: { action: "list", ticketId: createdTicketId } },
-      { name: "report", args: { action: "read", ticketId: createdTicketId, workerId } },
-      {
-        name: "report",
-        args: { action: "describe", ticketId: createdTicketId, workerId, description: "Premature" },
-      },
-      {
-        name: "report",
-        args: { action: "save", reply: `${workerId}:999999`, description: "Wrong entry" },
-      },
-    ]);
-    const workerRead = pick(preSave, "worker", false, `Reply ${workerId}:`);
-    const firstRef = /Reply (w-\d+:\d+):/.exec(workerRead.text)?.[1];
-    assert.equal(firstRef, `${workerId}:${pending.reply?.entryId}`);
-    assert.ok(pick(preSave, "report", false, "No reports.").text === "No reports.");
-    pick(preSave, "report", true, "Report unavailable.");
-    pick(preSave, "report", true, "No saved report");
-    pick(preSave, "report", true, "Reply unavailable or superseded");
+    const workerRead = pick(
+      await invoke([{ name: "worker", args: { action: "read", workerId } }]),
+      "worker",
+      false,
+      "Latest reply:",
+    );
+    assert.match(workerRead.text, new RegExp(`eevee:${workerId}/m-${pending?.reply?.entryId}`));
+    assert.match(workerRead.text, /worker-complete/);
 
     const followUp = await invoke([
       { name: "worker", args: { action: "send", workerId, message: "second-pass" } },
     ]);
     pick(followUp, "worker", false, `Sent to Worker ${workerId}`);
+    await waitFor(() => isProjectQuiet(project), "follow-up settles");
     const { text } = await project.tickets.result(createdTicketId, workerId);
     assert.equal(text, "worker-complete-second");
     const { workers } = await project.tickets.get(createdTicketId);
     assert.equal(workers.length, 1);
     const secondEntry = workers[0]?.reply?.entryId;
     assert.ok(secondEntry && secondEntry !== pending.reply?.entryId);
-    const secondRef = `${workerId}:${secondEntry}`;
-    const staleSave = await invoke([
-      { name: "report", args: { action: "save", reply: firstRef, description: "Stale" } },
-    ]);
-    assert.equal(staleSave[0]?.isError, true);
-    assert.match(staleSave[0]?.text ?? "", /Reply unavailable or superseded/);
-
-    const postSave = await invoke([
-      {
-        name: "report",
-        args: { action: "save", reply: secondRef, description: "Verified second pass." },
-      },
-      { name: "worker", args: { action: "send", workerId, message: "one more pass" } },
-      { name: "report", args: { action: "list", ticketId: createdTicketId } },
-      { name: "report", args: { action: "read", ticketId: createdTicketId, workerId } },
-      {
-        name: "report",
-        args: {
-          action: "describe",
-          ticketId: createdTicketId,
-          workerId,
-          description: "Second pass verified",
-        },
-      },
-    ]);
-    pick(postSave, "report", false, `Saved eevee:${workerId}/report. Assignment ended.`);
-    pick(postSave, "worker", true, `Message not sent: ${workerId} already has a saved report`);
-    const indexList = pick(
-      postSave,
-      "report",
-      false,
-      `eevee:${workerId}/report Verified second pass.`,
-    );
-    assert.ok(!indexList.text.includes("worker-complete-second"));
-    pick(postSave, "report", false, "worker-complete-second");
-
-    const reportedTicket = await project.tickets.get(createdTicketId);
-    assert.equal(reportedTicket.workers.length, 1);
-    assert.equal(reportedTicket.workers[0]?.status, "reported");
-    assert.equal(reportedTicket.workers[0]?.reply?.description, "Second pass verified");
-    const reported = await project.tickets.result(createdTicketId, workerId);
-    assert.equal(reported.text, "worker-complete-second");
+    assert.equal(workers[0]?.closedAt, undefined);
   } finally {
     await fixture.close();
   }
@@ -375,18 +322,13 @@ test("ticket tool returns actionable parameter recovery hints", async (t) => {
         return fauxAssistantMessage(
           [
             fauxToolCall("ticket", {
-              action: "accept",
+              action: "open",
               ticketId: "t-1",
-              body: "Mixed",
-              reportWorkers: ["w-1"],
+              content: "Mixed",
             }),
-            fauxToolCall("ticket", { action: "accept", conclusion: "Done." }),
-            fauxToolCall("ticket", { action: "read", delivery: "eevee:t-1" }),
-            fauxToolCall("ticket", {
-              action: "read",
-              ticketId: "t-2",
-              delivery: "eevee:t-1/delivery/3",
-            }),
+            fauxToolCall("ticket", { action: "open" }),
+            fauxToolCall("ticket", { action: "edit", ticketId: "t-1", oldText: "a" }),
+            fauxToolCall("ticket", { action: "close", ticketId: "t-1", reason: "extra" }),
             fauxToolCall("ticket", { action: "list", ticketId: "t-1" }),
           ],
           { stopReason: "toolUse" },
@@ -405,58 +347,57 @@ test("ticket tool returns actionable parameter recovery hints", async (t) => {
   await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.equal(results.length, 5);
   assert.ok(results.every((entry) => entry.isError));
-  assert.match(
-    results[0]?.text ?? "",
-    /Supply ticketId with reportWorkers, artifacts, or conclusion only/,
-  );
-  assert.match(results[1]?.text ?? "", /accept requires ticketId.*conclusion or saved reports/);
-  assert.match(results[2]?.text ?? "", /delivery takes a link such as/);
-  assert.match(results[3]?.text ?? "", /belongs to another Ticket/);
-  assert.match(results[4]?.text ?? "", /list takes no parameters other than action/);
+  assert.match(results[0]?.text ?? "", /open rejects content together with ticketId/);
+  assert.match(results[1]?.text ?? "", /open requires non-empty content/);
+  assert.match(results[2]?.text ?? "", /edit requires ticketId/);
+  assert.match(results[3]?.text ?? "", /reason: unknown field/);
+  assert.match(results[4]?.text ?? "", /list takes only action/);
 });
 
-test("reopening a Ticket can revise its requirements in the same call", async (t) => {
+test("reopening a closed Ticket with open and editing it preserves unique Markdown replacement", async (t) => {
+  let step = 0;
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
-      const last = lastNonSystem(ctx);
-      if (last?.role !== "user") return fauxAssistantMessage("Reopened.");
-      return fauxAssistantMessage(
-        [
-          fauxToolCall("ticket", {
-            action: "reopen",
-            ticketId: "t-1",
-            title: "Poster, second edition",
-            body: "Use the new date.",
-            todos: [{ text: "Check the date" }],
-          }),
-        ],
-        { stopReason: "toolUse" },
-      );
+      if (lastNonSystem(ctx)?.role !== "user") return fauxAssistantMessage("Done.");
+      step++;
+      if (step === 1)
+        return fauxAssistantMessage([fauxToolCall("ticket", { action: "open", ticketId: "t-1" })], {
+          stopReason: "toolUse",
+        });
+      if (step === 2)
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("ticket", {
+              action: "edit",
+              ticketId: "t-1",
+              oldText: "old date",
+              newText: "new date",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      return fauxAssistantMessage("Done.");
     }),
   });
   t.after(() => f.close());
   const { tickets, router, root } = f.project;
   const { id } = await routerCreateTicket(f.project, {
-    title: "Poster",
-    body: "Use the old date.",
+    content: "# Poster\n\nUse the old date.\n",
   });
-  await routerUpdateTicket(f.project, id, {
-    status: "done",
-    acceptance: { reportWorkers: [], conclusion: "Delivered." },
-  });
-  await router.send("The date changed.");
+  await routerCloseTicket(f.project, id);
+  await router.send("Reopen the poster.");
   await root.waitForIdle(BACKGROUND_CONTEXT);
+  await router.send("Revise the date.");
+  await root.waitForIdle(BACKGROUND_CONTEXT);
+
   const ticket = await tickets.get(id);
-  assert.equal(ticket.status, "open");
-  assert.equal(ticket.title, "Poster, second edition");
-  assert.equal(ticket.body, "Use the new date.");
-  assert.deepEqual(
-    ticket.todos.map((todo) => todo.text),
-    ["Check the date"],
-  );
-  assert.equal(ticket.specVersion, 2);
+  assert.equal(ticket.closedAt, undefined);
+  assert.match(ticket.content, /Use the new date\./);
+  assert.doesNotMatch(ticket.content, /old date/);
   const events = (await tickets.events(id)).events.map((event) => event.type);
-  assert.deepEqual(events.slice(-2), ["ticket.status", "ticket.edited"]);
+  assert.ok(events.includes("ticket.closed"));
+  assert.ok(events.includes("ticket.opened"));
+  assert.ok(events.includes("ticket.edited"));
 });
 
 test("the Router starts Workers only from profiles with a model, and sees changes mid-conversation", async () => {
@@ -477,7 +418,7 @@ test("the Router starts Workers only from profiles with a model, and sees change
       );
       return shown.findLast((text) => text !== undefined) ?? "";
     };
-    const { id } = await project.router.work.create({ title: "Work" });
+    const { id } = await project.router.work.create({ content: "# Work\n" });
     const start = (profile?: string) =>
       routerSendTicket(
         project,

@@ -68,9 +68,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
   const { faux, project } = fixture;
   try {
     const draft = await routerCreateTicket(project, {
-      title: "cachew",
-      body: "Check cache",
-      todos: [{ text: "Measure" }],
+      content: "# cachew\n\nCheck cache\n",
     });
     const brain: FauxResponseFactory = (context) => {
       const last = lastNonSystem(context);
@@ -83,7 +81,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
                 action: "start",
                 profile: "Balanced",
                 ticketId: draft.id,
-                title: draft.title,
+                title: "cachew",
                 prompt: "worker-turn-1",
               }),
             ],
@@ -126,7 +124,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.ok(workerOpen);
     assert.equal(
       messageText(workerOpen),
-      '[Router]\n<ticket title="cachew">\nCheck cache\n\nTo-dos:\n- [ ] todo-1 Measure\n</ticket>\n\n[Assignment]\nworker-turn-1',
+      '[Router]\n<ticket id="t-1" title="cachew">\n# cachew\n\nCheck cache\n</ticket>\n\n[Assignment]\nworker-turn-1',
     );
 
     const routerSysEntries1 = await systemEntries(project.root);

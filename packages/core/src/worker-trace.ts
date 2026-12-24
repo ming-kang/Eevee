@@ -8,7 +8,6 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   clipText,
-  hasActiveRun,
   routerInputText,
   TASK_NOTIFICATION_ENTRY_KIND,
   type TicketId,
@@ -147,11 +146,8 @@ function summarizeToolArgs(name: string, args: JsonObject): string {
   }
   if (name === "ticket") {
     const action = stringArg(args, "action");
-    const section = stringArg(args, "section");
-    const text = stringArg(args, "text");
-    const value = stringArg(args, "value");
-    const parts = [action, section, value, text && `"${clipInline(text, 60)}"`].filter(Boolean);
-    return clipInline(parts.join(" "), MAX_TOOL_ARG_CHARS);
+    const target = stringArg(args, "ticketId");
+    return clipInline([action, target].filter(Boolean).join(" "), MAX_TOOL_ARG_CHARS);
   }
   if (name === "tasks") {
     const action = stringArg(args, "action");
@@ -160,7 +156,7 @@ function summarizeToolArgs(name: string, args: JsonObject): string {
     const parts = [action, taskId, filter && `/${filter}/`].filter(Boolean);
     return clipInline(parts.join(" "), MAX_TOOL_ARG_CHARS);
   }
-  if (name === "report" || name === "history") {
+  if (name === "history") {
     const action = stringArg(args, "action");
     const workerId = stringArg(args, "workerId");
     const query = stringArg(args, "query");
@@ -375,9 +371,9 @@ export async function workerTraceInTx(
   const truncatedOlder = cursor !== undefined;
   collected.reverse();
 
-  const turns = buildTurns(collected, hasActiveRun(worker));
+  const turns = buildTurns(collected, worker.closedAt === undefined);
   const totalTurns = turns.length;
-  const headerBase = `${ticketId} · Worker ${worker.id} [${worker.status}] ${worker.title}`;
+  const headerBase = `${ticketId} · Worker ${worker.id} [${worker.closedAt !== undefined ? "closed" : "open"}] ${worker.title}`;
   const failureLine = worker.failure
     ? `Failure: ${worker.failure.reason}${worker.failure.detail ? ` — ${clipInline(worker.failure.detail, 240)}` : ""}`
     : undefined;

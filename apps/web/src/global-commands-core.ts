@@ -1,9 +1,4 @@
-import {
-  isClosedTicket,
-  isWaitingTicket,
-  type TicketId,
-  type TicketSummary,
-} from "@eevee/protocol";
+import { isClosedTicket, type TicketId, type TicketSummary } from "@eevee/protocol";
 import type { ReactNode } from "react";
 import type { Translate } from "./i18n-core.ts";
 import type { SettingsSection } from "./settings.tsx";
@@ -41,7 +36,7 @@ export function ticketCommands(
   command: (ticket: TicketSummary) => Command,
 ): Command[] {
   const rank = (ticket: TicketSummary) =>
-    waiting.has(ticket.id) ? 0 : isWaitingTicket(ticket) ? 1 : isClosedTicket(ticket) ? 3 : 2;
+    waiting.has(ticket.id) ? 0 : isClosedTicket(ticket) ? 3 : ticket.activity === "running" ? 1 : 2;
   return tickets
     .toSorted((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
     .map((ticket, index) => ({ ...command(ticket), searchOnly: index >= LISTED_TICKETS }));

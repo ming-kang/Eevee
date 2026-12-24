@@ -10,7 +10,7 @@ import {
   TaskRecordDoc,
   TasksBoardDoc,
 } from "@eevee/agent";
-import { BackgroundTaskId, ticketActivity, WorkerId } from "@eevee/protocol";
+import { BackgroundTaskId, WorkerId } from "@eevee/protocol";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -18,11 +18,11 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCloseWorker,
   routerSendTicket,
-  routerUpdateTicket,
-  saveReport,
   startTicket,
   waitFor,
+  workerOf,
 } from "./project-fixture.ts";
 
 test("tool and compaction changes reach active Workers but leave finished Workers alone", async () => {
@@ -32,13 +32,13 @@ test("tool and compaction changes reach active Workers but leave finished Worker
   try {
     const p = fixture.project;
     const a = await startTicket(p, { title: "Worker A", prompt: "A1" });
-    await waitFor(() => isProjectQuiet(p), "Worker A report");
-    await saveReport(p, a.id, a.workerId);
+    await waitFor(() => isProjectQuiet(p), "Worker A reply");
     fixture.config.update((current) => ({
       ...current,
       limits: { ...current.limits, maxActiveWorkers: 0 },
     }));
     await p.configApplied();
+    await routerCloseWorker(p, a.workerId);
     const b = await routerSendTicket(p, a.id, { kind: "start", title: "Worker B" }, "B2");
     const aConversation = await p.harness.conversation(
       workerConversationId(a.workerId),
@@ -97,11 +97,6 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
         });
       }
       if (message?.role === "toolResult" && message.toolName === "bash") {
-        return reply([call("ticket", { action: "outcome", value: "done" })], {
-          stopReason: "toolUse",
-        });
-      }
-      if (message?.role === "toolResult" && message.toolName === "ticket") {
         return reply("Service ready.");
       }
       return reply(text.startsWith("Background task ") ? "Task ended." : "Ack.");
@@ -117,7 +112,9 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
     };
     await waitFor(async () => {
       const ticket = await p.tickets.get(a.id);
-      return ticketActivity(ticket) === "replied" && ticket.activeTasks === 1;
+      return (
+        (await workerOf(p, ticket.id, a.workerId)).activity === "idle" && ticket.activeTasks === 1
+      );
     }, "Worker A service");
 
     const b = await routerSendTicket(
@@ -134,7 +131,9 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
     assert.notEqual(b.workerId, a.workerId);
     await waitFor(async () => {
       const ticket = await p.tickets.get(a.id);
-      return ticketActivity(ticket) === "replied" && ticket.activeTasks === 2;
+      return (
+        (await workerOf(p, ticket.id, b.workerId)).activity === "idle" && ticket.activeTasks === 2
+      );
     }, "Worker B service");
 
     const activeA = await p.backgroundTasks.list(ownerA, { status: "active" });
@@ -208,23 +207,16 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
     assert.equal(remainingB[0]?.status, "running");
     assert.match((await readB()).output.text, /worker-b-output/);
 
-    await assert.rejects(
-      routerUpdateTicket(p, a.id, {
-        status: "done",
-        acceptance: { reportWorkers: [a.workerId] },
-      }),
-      { code: "ticket_busy" },
-    );
     assert.equal((await p.backgroundTasks.list(ownerB, { status: "active" })).length, 1);
-    const closing = await p.tickets.stop(a.id, { status: "stopped", allWorkers: true });
-    assert.equal(ticketActivity(closing), "stopping");
+    await routerCloseWorker(p, a.workerId);
+    await routerCloseWorker(p, b.workerId);
+    await p.backgroundTasks.kill(ownerB, idB);
     await waitFor(
-      async () => ticketActivity(await p.tickets.get(a.id)) === undefined,
-      "service cleaned up before stopped",
+      async () => (await p.backgroundTasks.list(ownerB, { status: "active" })).length === 0,
+      "service stopped after Worker close",
     );
-    assert.equal((await p.backgroundTasks.list(ownerB, { status: "active" })).length, 0);
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
-    await waitFor(() => isProjectQuiet(p), "both Workers settled");
+    await waitFor(() => isProjectQuiet(p), "both Workers closed");
     assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
     const { events } = await p.tickets.events(a.id);
     assert.deepEqual(
@@ -300,7 +292,9 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
     };
     await waitFor(async () => {
       const ticket = await p.tickets.get(a.id);
-      return ticketActivity(ticket) === "replied" && ticket.activeTasks === 1;
+      return (
+        (await workerOf(p, ticket.id, a.workerId)).activity === "idle" && ticket.activeTasks === 1
+      );
     }, "service running");
 
     const [service] = await p.backgroundTasks.list(owner, { status: "active" });
@@ -355,7 +349,10 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
     };
     await waitFor(async () => {
       const ticket = await p.tickets.get(quick.id);
-      return ticketActivity(ticket) === "replied" && ticket.activeTasks === 0;
+      return (
+        (await workerOf(p, ticket.id, quick.workerId)).activity === "idle" &&
+        ticket.activeTasks === 0
+      );
     }, "quick task finished");
     const { events: quickEvents } = await p.tickets.events(quick.id);
     const quickStarted = quickEvents.find((event) => event.type === "task.started");
@@ -378,11 +375,11 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
       "completed",
     );
 
-    await p.tickets.stop(a.id, { status: "stopped", allWorkers: true });
-    await waitFor(
-      async () => ticketActivity(await p.tickets.get(a.id)) === undefined,
-      "service stopped cleanly",
-    );
+    const activeBeforeClose = (await p.backgroundTasks.list(owner, { status: "active" }))[0];
+    assert.ok(activeBeforeClose);
+    await routerCloseWorker(p, a.workerId);
+    await p.backgroundTasks.kill(owner, activeBeforeClose.id);
+    await waitFor(async () => taskManager.activeCount() === 0, "service stopped cleanly");
     assert.equal(taskManager.activeCount(), 0);
   } finally {
     taskManager.killAll();

@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { LiveDoc } from "@earendil-works/pi-durable";
 import { WorkerId } from "@eevee/protocol";
-import { appendEvents } from "../src/events.ts";
-import { enqueueSettlementInTx } from "../src/router-outbox.ts";
+import { appendEvents, TicketEventsDoc } from "../src/events.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   compactTicketWorker,
   fauxResponses,
@@ -13,20 +14,18 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCloseWorker,
   routerSendTicket,
-  routerUpdateTicket,
   startTicket,
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
 
 test("Ticket results survive another run, compaction, event trimming and reopening", async (t) => {
-  const notices: string[] = [];
   const fixture = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const prompt = last ? messageText(last) : "";
-      if (last?.role === "user" && prompt.includes("Finished ")) notices.push(prompt);
       const path = ["a.ts", "b.ts"].find((file) => prompt.endsWith(`write ${file}`));
       if (last?.role === "user" && path) {
         return reply([fauxToolCall("write", { path, content: "export {};\n" })], {
@@ -46,43 +45,33 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
     title: "Phases",
     prompt: "write a.ts",
   });
-  await waitFor(() => isProjectQuiet(project), "report A");
+  await waitFor(() => isProjectQuiet(project), "reply A");
   const first = await project.tickets.result(id, workerId);
   assert.equal(first.text, "Finished A.");
   const b = await routerSendTicket(project, id, { kind: "start", title: "Phase B" }, "write b.ts");
   assert.equal((await project.tickets.result(id, workerId)).text, first.text);
-  await waitFor(() => isProjectQuiet(project), "report B");
+  await waitFor(() => isProjectQuiet(project), "reply B");
   const second = await project.tickets.result(id, b.workerId);
   assert.equal(second.text, "Finished B.");
   assert.deepEqual(second.editedPaths, ["b.ts"]);
   const worker = await workerOf(project, id, workerId);
   assert.ok(worker.reply);
-  const { entryId } = worker.reply;
   assert.equal(await compactTicketWorker(project, workerId), true);
-  await routerUpdateTicket(project, id, { todos: [{ text: "B-only follow-up" }] });
   await project.harness.commit(async (tx) => {
-    await enqueueSettlementInTx(tx, { id }, worker, Date.now());
-    await appendEvents(tx, id, [
-      { type: "run.ended", worker, data: { outcome: "replied", entryId } },
-    ]);
     await appendEvents(
       tx,
       id,
       Array.from({ length: 1002 }, () => ({
-        type: "ticket.status" as const,
-        data: { from: "open" as const, to: "open" as const },
+        type: "ticket.edited" as const,
+        data: {},
       })),
     );
   }, BACKGROUND_CONTEXT);
   assert.equal(
-    (await project.tickets.events(id, {})).events.some((e) => e.type === "run.ended"),
-    false,
+    (await project.harness.snapshot(TicketEventsDoc, id, BACKGROUND_CONTEXT))?.events.length,
+    1000,
   );
-  await waitFor(() => isProjectQuiet(project), "queued report after event trim");
-  assert.match(notices.at(-1) ?? "", /Finished A\./);
-  assert.doesNotMatch(notices.at(-1) ?? "", /Finished B\.|B-only follow-up|b\.ts/);
-  assert.match(notices.at(-1) ?? "", new RegExp(`reply=${workerId}:${entryId}`));
-  assert.match(notices.at(-1) ?? "", /a\.ts/);
+
   const reopened = await fixture.restart();
   assert.deepEqual(
     (await reopened.tickets.get(id)).workers.map((item) => [item.id, item.reply?.summary]),
@@ -100,7 +89,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   await assert.rejects(reopened.tickets.result(id, workerId), { code: "ticket_not_found" });
 });
 
-test("an unavailable or mismatched original never substitutes another report", async (t) => {
+test("an unavailable or mismatched original reply never substitutes another Worker result", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) =>
       reply(lastNonSystem(ctx)?.role === "user" ? "Delivered." : "Acknowledged."),
@@ -110,7 +99,7 @@ test("an unavailable or mismatched original never substitutes another report", a
   const { project } = f;
   const first = await startTicket(project, { title: "One", prompt: "First." });
   const other = await startTicket(project, { title: "Two", prompt: "Other." });
-  await waitFor(() => isProjectQuiet(project), "both reports");
+  await waitFor(() => isProjectQuiet(project), "both replies");
   assert.equal((await project.tickets.result(first.id, first.workerId)).text, "Delivered.");
   const another = (await workerOf(project, other.id, other.workerId)).reply;
   assert.ok(another);
@@ -124,7 +113,7 @@ test("an unavailable or mismatched original never substitutes another report", a
   }
 });
 
-test("a failed run keeps its actual edits without publishing a report", async (t) => {
+test("a failed run stays open, keeps its actual edits and leaves worker.reply unset", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -141,13 +130,13 @@ test("a failed run keeps its actual edits without publishing a report", async (t
   const { id, workerId } = await startTicket(f.project, { title: "Failure", prompt: "Change it." });
   await waitFor(() => isProjectQuiet(f.project), "failed run");
   const worker = await workerOf(f.project, id, workerId);
-  assert.equal(worker.status, "failed");
+  assert.equal(worker.closedAt, undefined);
   assert.equal(worker.failure?.reason, "truncated_reply");
   assert.equal(worker.reply, undefined);
   assert.deepEqual(await f.project.tickets.result(id, workerId), { editedPaths: ["partial.ts"] });
 });
 
-test("a stopped run keeps only its own completed file operations, even without a final reply", async (t) => {
+test("closing a running Worker records closure once, never fabricates reply text and keeps earlier results", async (t) => {
   const gate = Promise.withResolvers<void>();
   let afterWrite = false;
   const f = await openTestProject({
@@ -180,32 +169,50 @@ test("a stopped run keeps only its own completed file operations, even without a
     await f.close();
   });
   const { project } = f;
-  const { id, workerId } = await startTicket(project, {
-    title: "Interrupt",
-    prompt: "First Write.",
+  const first = await startTicket(project, { title: "Interrupt", prompt: "First Write." });
+  await waitFor(() => isProjectQuiet(project), "first reply");
+  assert.deepEqual(await project.tickets.result(first.id, first.workerId), {
+    text: "Done.",
+    editedPaths: ["first.ts"],
   });
-  await waitFor(() => isProjectQuiet(project), "first write");
-  assert.deepEqual((await project.tickets.result(id, workerId)).editedPaths, ["first.ts"]);
-  const next = await routerSendTicket(
+
+  const { workerId: secondWorker } = await routerSendTicket(
     project,
-    id,
+    first.id,
     { kind: "start", title: "Second write" },
-    "Write.",
+    "Second Write.",
   );
   await waitFor(() => afterWrite, "second write");
-  await project.tickets.stop(id, {
-    status: "stopped",
-    workerId: next.workerId,
-  });
+  const closed = await routerCloseWorker(project, secondWorker);
+  assert.equal(closed.workers.find((w) => w.id === secondWorker)?.closedAt !== undefined, true);
   gate.resolve();
-  await waitFor(() => isProjectQuiet(project), "interruption");
-  assert.equal((await workerOf(project, id, next.workerId)).status, "stopped");
-  assert.deepEqual(await project.tickets.result(id, next.workerId), {
-    editedPaths: ["second.ts"],
+  await waitFor(async () => {
+    const live = await project.harness.snapshot(
+      LiveDoc,
+      workerConversationId(secondWorker),
+      BACKGROUND_CONTEXT,
+    );
+    return live?.run === undefined;
+  }, "closed run teardown");
+
+  const second = await workerOf(project, first.id, secondWorker);
+  assert.ok(second.closedAt !== undefined);
+  assert.equal(second.activity, "closed");
+  const result2 = await project.tickets.result(first.id, secondWorker);
+  assert.equal(result2.text, undefined);
+  assert.ok(Array.isArray(result2.editedPaths));
+  assert.deepEqual(await project.tickets.result(first.id, first.workerId), {
+    text: "Done.",
+    editedPaths: ["first.ts"],
   });
+  const events = (await project.tickets.events(first.id)).events;
+  assert.equal(
+    events.filter((e) => e.type === "worker.closed" && e.workerId === secondWorker).length,
+    1,
+  );
 });
 
-test("accepting active work is refused and explicit stops record interruptions only once", async (t) => {
+test("Ticket close precondition blocks open Workers and closing each Worker once allows close", async (t) => {
   const gate = Promise.withResolvers<void>();
   let active = false;
   const f = await openTestProject({
@@ -225,32 +232,36 @@ test("accepting active work is refused and explicit stops record interruptions o
   });
   const { project } = f;
   const first = await startTicket(project, { title: "Active", prompt: "Hold." });
-  await waitFor(() => active, "first Worker");
-  const other = await startTicket(project, { title: "Queued", prompt: "Queued." });
-  await project.tickets.stop(other.id, {
-    status: "stopped",
-    workerId: other.workerId,
-  });
-  await assert.rejects(
-    routerUpdateTicket(project, first.id, {
-      status: "done",
-      acceptance: { reportWorkers: [first.workerId] },
-    }),
-    {
-      code: "ticket_busy",
-    },
+  await waitFor(() => active, "first Worker running");
+  const other = await routerSendTicket(
+    project,
+    first.id,
+    { kind: "start", title: "Queued" },
+    "Queued.",
   );
-  await project.tickets.stop(first.id, { status: "stopped", allWorkers: true });
+  assert.equal((await workerOf(project, first.id, other.workerId)).activity, "running");
+
+  await project.tickets.closeWorker(first.id, other.workerId);
+  await project.tickets.closeWorker(first.id, other.workerId);
+  await assert.rejects(project.tickets.close(first.id), /Workers remain open/);
+  await project.tickets.closeWorker(first.id, first.workerId);
   gate.resolve();
-  await waitFor(() => isProjectQuiet(project), "both runs stopped");
-  assert.equal((await project.tickets.get(first.id)).status, "stopped");
-  for (const { id, workerId } of [first, other]) {
-    const { events } = await project.tickets.events(id);
-    assert.deepEqual(
-      events.flatMap((event) => (event.type === "run.ended" ? [event.workerId] : [])),
-      [workerId],
+  await waitFor(async () => {
+    const live = await project.harness.snapshot(
+      LiveDoc,
+      workerConversationId(first.workerId),
+      BACKGROUND_CONTEXT,
     );
-    assert.equal((await workerOf(project, id, workerId)).status, "stopped");
-    assert.equal((await project.tickets.result(id, workerId)).text, undefined);
+    return live?.run === undefined;
+  }, "both runs torn down");
+  const closedTicket = await project.tickets.close(first.id);
+  assert.ok(closedTicket.closedAt !== undefined);
+  for (const wid of [first.workerId, other.workerId]) {
+    const { events } = await project.tickets.events(first.id);
+    assert.equal(
+      events.filter((event) => event.type === "worker.closed" && event.workerId === wid).length,
+      1,
+    );
+    assert.equal((await workerOf(project, first.id, wid)).activity, "closed");
   }
 });

@@ -5,6 +5,7 @@ import {
   AssistantEntry,
   type CommitObservation,
   type CommitPublication,
+  type ConversationId,
   type EntryRecord,
   type Harness,
   LiveDoc,
@@ -16,12 +17,15 @@ import {
   applyProjectChange,
   deepEqualJson,
   extractContentText,
+  isClosedTicket,
   type ProjectChange,
   type ProjectId,
   type ProjectState,
   type RouterQuestion,
   summarizeTicket,
   TicketId,
+  type TicketWorkerActivity,
+  type WorkerId,
 } from "@eevee/protocol";
 import {
   ProjectIndexDoc,
@@ -31,12 +35,21 @@ import {
   TicketDoc,
   TicketIndexDoc,
   type TicketIndexState,
-  WorkQueueDoc,
+  WorkerRunDoc,
+  type WorkerRunState,
 } from "./docs.ts";
 import { TicketEventsDoc } from "./events.ts";
 import { boardCounts, boardWindow, boundProjectView, loadProjectRows } from "./project-history.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
-import { readRouterSummary, routerSummary, textSnippet } from "./views.ts";
+import { listStoredTickets } from "./ticket-store.ts";
+import { workerConversationId } from "./ticket-workers.ts";
+import {
+  readRouterSummary,
+  routerSummary,
+  textSnippet,
+  toTicket,
+  workerActivityFromState,
+} from "./views.ts";
 
 export type ProjectEventListener = {
   readonly change?: (change: ProjectChange, state: ProjectState) => void;
@@ -79,16 +92,24 @@ export class ProjectEventFeed {
   #state: ProjectState;
   #window: ReturnType<typeof boardWindow>;
   #pendingReply = { at: 0, text: "" };
+  readonly #tickets = new Map<TicketId, StoredTicket>();
+  readonly #workerRuns = new Map<ConversationId, WorkerRunState>();
+  #workerTickets = new Map<ConversationId, TicketId>();
 
   private constructor(
     harness: Harness,
     initial: ProjectState,
     rows: Awaited<ReturnType<typeof loadProjectRows>>,
+    stored: readonly StoredTicket[],
+    runs: ReadonlyMap<ConversationId, WorkerRunState>,
     options: FeedOptions,
   ) {
     this.#window = rows.window;
     this.#state = boundProjectView(initial, this.#window);
     this.#options = options;
+    for (const ticket of stored) this.#tickets.set(ticket.id, ticket);
+    for (const [id, state] of runs) this.#workerRuns.set(id, state);
+    this.#reindexWorkers();
     const context = options.context ?? BACKGROUND_CONTEXT;
     this.#replyPass = durablePass(async () => {
       const { at, text } = this.#pendingReply;
@@ -107,10 +128,21 @@ export class ProjectEventFeed {
 
   static async open(harness: Harness, projectId: ProjectId, options: FeedOptions = {}) {
     const context = options.context ?? BACKGROUND_CONTEXT;
-    const [router, rows] = await Promise.all([
+    const [router, rows, stored] = await Promise.all([
       readRouterSummary(harness, context),
       loadProjectRows(harness, context),
+      listStoredTickets(harness, context),
     ]);
+    const runs = new Map<ConversationId, WorkerRunState>();
+    await Promise.all(
+      stored.flatMap((ticket) =>
+        ticket.workers.map(async (worker) => {
+          const id = workerConversationId(worker.id);
+          const state = await harness.snapshot(WorkerRunDoc, id, context);
+          if (state) runs.set(id, state);
+        }),
+      ),
+    );
     return new ProjectEventFeed(
       harness,
       {
@@ -121,6 +153,8 @@ export class ProjectEventFeed {
         ...rows.page,
       },
       rows,
+      stored,
+      runs,
       options,
     );
   }
@@ -149,6 +183,23 @@ export class ProjectEventFeed {
     await this.#replyPass.idle();
   }
 
+  #reindexWorkers(): void {
+    this.#workerTickets = new Map();
+    for (const ticket of this.#tickets.values())
+      for (const worker of ticket.workers)
+        this.#workerTickets.set(workerConversationId(worker.id), ticket.id);
+  }
+
+  #summarize(stored: StoredTicket) {
+    const activities = new Map<WorkerId, TicketWorkerActivity>();
+    for (const worker of stored.workers)
+      activities.set(
+        worker.id,
+        workerActivityFromState(worker, this.#workerRuns.get(workerConversationId(worker.id))),
+      );
+    return summarizeTicket(toTicket(stored, activities));
+  }
+
   #publish(publication: CommitPublication): void {
     const { seq, router } = this.#state;
     const patch: ProjectChange = {
@@ -162,6 +213,8 @@ export class ProjectEventFeed {
     };
     const counts = { ...this.#state.counts };
     let { activity, runFailure, model, lastReplyAt, lastReply } = router;
+    const touchedTickets = new Set<TicketId>();
+    let indexChanged = false;
     for (const change of publication.changes) {
       if (
         change.type === "entry" &&
@@ -180,13 +233,33 @@ export class ProjectEventFeed {
       if (change.type !== "document") continue;
       const { kind, key } = change.record;
       if (change.kind === "retire") {
-        if (kind === TicketDoc.definition.kind && key && TicketId.is(key))
+        if (kind === TicketDoc.definition.kind && key && TicketId.is(key)) {
+          this.#tickets.delete(key);
           patch.removedTicketIds.push(key);
+          touchedTickets.delete(key);
+          indexChanged = true;
+        } else if (kind === WorkerRunDoc.definition.kind && change.conversationId !== undefined) {
+          this.#workerRuns.delete(change.conversationId);
+          const owner = this.#workerTickets.get(change.conversationId);
+          if (owner !== undefined) touchedTickets.add(owner);
+        }
         continue;
       }
       if (kind === TicketDoc.definition.kind) {
         const { ticket } = change.value as { ticket?: StoredTicket };
-        if (ticket) patch.tickets.push(summarizeTicket(ticket));
+        if (ticket) {
+          this.#tickets.set(ticket.id, ticket);
+          touchedTickets.add(ticket.id);
+        } else if (key && TicketId.is(key)) {
+          this.#tickets.delete(key);
+          patch.removedTicketIds.push(key);
+          touchedTickets.delete(key);
+        }
+        indexChanged = true;
+      } else if (kind === WorkerRunDoc.definition.kind && change.conversationId !== undefined) {
+        this.#workerRuns.set(change.conversationId, change.value as unknown as WorkerRunState);
+        const owner = this.#workerTickets.get(change.conversationId);
+        if (owner !== undefined) touchedTickets.add(owner);
       } else if (kind === TicketIndexDoc.definition.kind) {
         const board = change.value as TicketIndexState;
         this.#window = boardWindow(board);
@@ -196,8 +269,6 @@ export class ProjectEventFeed {
         counts.pendingQuestions = index.pendingQuestionIds.length;
         if (Number.isSafeInteger(index.lastQuestion) && index.lastQuestion >= 0)
           counts.totalQuestions = index.lastQuestion;
-      } else if (kind === WorkQueueDoc.definition.kind) {
-        counts.runningTickets = (change.value as { ticketIds: TicketId[] }).ticketIds.length;
       } else if (kind === RouterQuestionDoc.definition.kind) {
         patch.questions.push(change.value as RouterQuestion);
       } else if (kind === TicketEventsDoc.definition.kind && key && TicketId.is(key)) {
@@ -213,15 +284,30 @@ export class ProjectEventFeed {
       }
     }
 
-    const next = {
+    if (indexChanged) this.#reindexWorkers();
+    for (const id of touchedTickets) {
+      const stored = this.#tickets.get(id);
+      if (stored && !patch.removedTicketIds.includes(id))
+        patch.tickets.push(this.#summarize(stored));
+    }
+    const nextRouter = {
       activity,
       ...(model && { model }),
       ...(runFailure && { runFailure }),
       ...(lastReplyAt !== undefined && { lastReplyAt }),
       ...(lastReply !== undefined && { lastReply }),
     };
-    if (!deepEqualJson(router, next)) patch.router = next;
+    if (!deepEqualJson(router, nextRouter)) patch.router = nextRouter;
     if (!deepEqualJson(counts, this.#state.counts)) patch.counts = counts;
+
+    const candidate = applyProjectChange(this.#state, patch);
+    const runningTickets = candidate.tickets.filter(
+      (ticket) => !isClosedTicket(ticket) && ticket.activity === "running",
+    ).length;
+    if (counts.runningTickets !== runningTickets) {
+      counts.runningTickets = runningTickets;
+      patch.counts = counts;
+    }
     if (
       !patch.counts &&
       !patch.router &&

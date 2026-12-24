@@ -69,14 +69,15 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
       },
     ];
   }
+  if (notice.type === "ticket_update") return [];
   return notice.replies.map((reply) => {
-    const { status, blocked, workerId, answerEntryId, ticketId } = reply;
+    const { status, workerId, answerEntryId, ticketId } = reply;
     return {
       ...base,
       source: "reply",
       ticketId,
       workerId,
-      reply: { status, workerId, answerEntryId, ...(blocked && { blocked }) },
+      reply: { status, workerId, answerEntryId },
       text: reply.body || status,
     };
   });

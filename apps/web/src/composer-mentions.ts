@@ -25,7 +25,7 @@ export function startMention(text: string, cursor: number) {
   };
 }
 
-type TicketMatch = Pick<Ticket, "id" | "title" | "status">;
+type TicketMatch = Pick<Ticket, "id" | "title" | "closedAt">;
 
 export type Suggestion =
   | { kind: "ticket"; key: Ticket["id"]; label: string }

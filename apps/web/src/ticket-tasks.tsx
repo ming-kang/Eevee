@@ -1,30 +1,13 @@
-import type {
-  BackgroundTaskRecord,
-  ProjectId,
-  Ticket,
-  TicketId,
-  TicketWorker,
-} from "@eevee/protocol";
+import type { BackgroundTaskRecord, ProjectId, Ticket, TicketId } from "@eevee/protocol";
 import { SquareTerminal } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { useProjectSignal } from "./project-events.tsx";
 import { type TimelineTarget, ticketStale } from "./project-events-core.ts";
 import { useTaskList } from "./task-list.ts";
-import {
-  affectedStopWorkers,
-  groupTicketTasks,
-  stopImpactChanged,
-  stopScopeTasks,
-  type TicketStopImpact,
-  type TicketTaskGroup,
-  type TicketWorkerStopTarget,
-  ticketStopRequestFor,
-  ticketTaskKey,
-  ticketTaskOwner,
-} from "./ticket-tasks-core.ts";
-import { Dialog, ErrorLine } from "./ui.tsx";
+import { groupTicketTasks, type TicketTaskGroup, ticketTaskOwner } from "./ticket-tasks-core.ts";
+import { ErrorLine } from "./ui.tsx";
 import { workerDisplayName } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
@@ -44,23 +27,6 @@ function useTaskRefresh(ticketId: TicketId) {
     if (ticketStale(signal, ticketId)) reload();
   });
   return { refresh, reload };
-}
-
-function useTicketStopImpact(projectId: ProjectId, ticket: Ticket) {
-  const ticketId = ticket.id;
-  const { refresh, reload } = useTaskRefresh(ticketId);
-  const load = useCallback(
-    async (signal?: AbortSignal): Promise<TicketStopImpact> => {
-      const [detail, tasks] = await Promise.all([
-        api.getTicket(projectId, ticketId, signal),
-        requestActiveTicketTasks(projectId, ticketId, signal),
-      ]);
-      return { ticket: detail.ticket, tasks };
-    },
-    [projectId, ticketId],
-  );
-  const { data: impact, error } = useQuery(load, refresh + ticket.revision);
-  return { impact, error, load, reload };
 }
 
 function OwnedRunTasks({
@@ -151,149 +117,5 @@ export function TicketTasks({
         ))
       )}
     </section>
-  );
-}
-
-function StopImpactDetails({
-  impact,
-  target,
-}: {
-  impact: TicketStopImpact;
-  target?: TicketWorkerStopTarget;
-}) {
-  const { t } = useI18n();
-  const workers = target ? [] : affectedStopWorkers(impact.ticket);
-  const tasks = stopScopeTasks(impact.tasks, impact.ticket.id, target);
-  const owners = new Map(
-    impact.ticket.workers.map((worker) => [worker.id, workerDisplayName(worker)]),
-  );
-  return (
-    <div className="ticket-stop-impact">
-      {workers.length > 0 && (
-        <section aria-label={t("Active Workers")}>
-          <h3>{t("Active Workers")}</h3>
-          <ul className="ticket-stop-workers">
-            {workers.map((worker) => (
-              <li key={worker.id}>{workerDisplayName(worker)}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {tasks.length > 0 && (
-        <section aria-label={t("Background tasks")}>
-          <h3>{t("Background tasks")}</h3>
-          <ul className="ticket-stop-task-list scroll">
-            {tasks.map((task) => (
-              <li key={ticketTaskKey(task)}>
-                <div className="ticket-stop-task-command">
-                  <code>{task.command}</code>
-                  {task.detached && <span className="worker-task-service">{t("Service")}</span>}
-                </div>
-                {!target && (
-                  <div className="ticket-stop-task-meta">
-                    {owners.get(task.workerId) ?? task.workerId}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </div>
-  );
-}
-
-export function TicketStopDialog({
-  projectId,
-  ticket,
-  worker,
-  onClose,
-}: {
-  projectId: ProjectId;
-  ticket: Ticket;
-  worker?: TicketWorker;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const action = useAction();
-  const [changed, setChanged] = useState(false);
-  const target = worker ? { id: worker.id } : undefined;
-  const { impact, error, load, reload } = useTicketStopImpact(projectId, ticket);
-  const loading = !impact && !error;
-  const request = impact ? ticketStopRequestFor(impact.ticket, target) : undefined;
-  const close = () => {
-    if (!action.busy) onClose();
-  };
-
-  function confirm() {
-    if (!impact || !request || loading || error || action.busy) return;
-    setChanged(false);
-    void action.run(async () => {
-      const latest = await load();
-      const latestRequest = ticketStopRequestFor(latest.ticket, target);
-      if (stopImpactChanged(impact, latest, target) || !latestRequest) {
-        reload();
-        setChanged(true);
-        return;
-      }
-      try {
-        await api.stopTicket(projectId, ticket.id, latestRequest);
-        onClose();
-      } catch (cause) {
-        reload();
-        throw cause;
-      }
-    });
-  }
-
-  return (
-    <Dialog
-      title={t("Stop “{name}”?", { name: (worker ?? ticket).title })}
-      onClose={close}
-      className="ticket-stop-dialog"
-    >
-      {impact && <StopImpactDetails impact={impact} target={target} />}
-      {changed && (
-        <p className="ticket-stop-changed" role="status">
-          {t("This list changed, so confirm again.")}
-        </p>
-      )}
-      {loading && (
-        <p className="ticket-stop-status" role="status">
-          {t("Loading…")}
-        </p>
-      )}
-      {!loading && impact && !request && !error && (
-        <p className="ticket-stop-status">{t("This work has already ended.")}</p>
-      )}
-      <ErrorLine message={error || action.error} />
-      <div className="dialog-actions">
-        <button
-          type="button"
-          className="button"
-          data-autofocus
-          disabled={action.busy}
-          onClick={close}
-        >
-          {t(request ? "Cancel" : "Close")}
-        </button>
-        {error && (
-          <button type="button" className="button" disabled={action.busy} onClick={reload}>
-            {t("Retry")}
-          </button>
-        )}
-        {impact && request && !error && (
-          <button
-            type="button"
-            className="button danger"
-            aria-busy={action.busy || undefined}
-            disabled={action.busy || loading || Boolean(error)}
-            onClick={confirm}
-          >
-            {action.busy ? t("Stopping…") : action.error ? t("Retry") : t("Stop")}
-          </button>
-        )}
-      </div>
-    </Dialog>
   );
 }

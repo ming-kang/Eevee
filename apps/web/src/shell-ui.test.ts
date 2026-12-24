@@ -179,8 +179,19 @@ test("command palette preserves order on blank, groups once, and matches fuzzy/g
   );
 });
 
-const ticket = (id: number, title: string, updatedAt: number, status = "open") =>
-  ({ id: TicketId.from(id), title, updatedAt, status }) as TicketSummary;
+const ticket = (
+  id: number,
+  title: string,
+  updatedAt: number,
+  closed = false,
+  activity?: "running" | "idle",
+) =>
+  ({
+    id: TicketId.from(id),
+    title,
+    updatedAt,
+    ...(closed ? { closedAt: 1 } : activity ? { activity } : {}),
+  }) as TicketSummary;
 
 const ticketCommand =
   (open: (id: string) => void) =>
@@ -196,7 +207,7 @@ const ticketCommand =
 test("the palette lists recent open tickets and finds the rest by title or exact number", () => {
   const opened: string[] = [];
   const tickets = [
-    ticket(1, "Export CSV", 90, "done"),
+    ticket(1, "Export CSV", 90, true),
     ...Array.from({ length: 12 }, (_, i) => ticket(i + 2, `Chore ${i + 2}`, i)),
   ];
   const items = ticketCommands(
@@ -213,20 +224,20 @@ test("the palette lists recent open tickets and finds the rest by title or exact
   assert.deepEqual(opened, ["t-1"]);
 });
 
-test("tickets waiting for the user lead the palette, then stuck ones", () => {
+test("tickets waiting for the user lead the palette, then running, idle and closed", () => {
   const listed = ticketCommands(
     [
       ticket(1, "Newest", 90),
-      { ...ticket(2, "Later", 80, "failed"), aside: true as const },
-      ticket(3, "Stuck", 20, "blocked"),
-      ticket(4, "Asks", 10, "running"),
+      ticket(2, "Later", 80, true),
+      ticket(3, "Busy", 20, false, "running"),
+      ticket(4, "Asks", 10, false, "running"),
     ],
     new Set([TicketId.from(4)]),
     ticketCommand(() => {}),
   );
   assert.deepEqual(
     listed.map(({ label }) => label),
-    ["Asks", "Stuck", "Newest", "Later"],
+    ["Asks", "Busy", "Newest", "Later"],
   );
 });
 

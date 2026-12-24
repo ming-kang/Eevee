@@ -12,9 +12,8 @@ import {
   clipText,
   EVENT_TEXT_CHARS,
   isClosedTicket,
-  isWorking,
   type SendTicketResponse,
-  specChangedNote,
+  SPEC_CHANGED_NOTE,
   type TicketId,
   validateWithSchema,
   WorkerId,
@@ -33,10 +32,10 @@ import {
 import { ProjectError } from "./errors.ts";
 import { withdrawTicketNoticesInTx } from "./notice.ts";
 import { nextRevision } from "./revision.ts";
-import { reopenTicketInTx } from "./ticket-closure.ts";
+import { formatTicketBrief } from "./ticket-ops.ts";
 import { readStoredTicket, recordTicketRevision, requireTicketInTx } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
-import { toTicket } from "./views.ts";
+import { readWorkerActivities, toTicket, workerActivitiesInTx } from "./views.ts";
 import { workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
@@ -47,12 +46,12 @@ type NewWorkerTarget = Extract<WorkerTarget, { kind: "start" }>;
 function parseTarget(target: WorkerTarget): WorkerTarget {
   const normalized =
     target?.kind === "start" && typeof target.title === "string"
-      ? { ...target, title: target.title.trim(), history: target.history ?? "ticket" }
+      ? { ...target, title: target.title.trim() }
       : target;
   if (!validateWithSchema(WorkerTargetSchema, normalized).ok)
     throw new ProjectError(
       "invalid_request",
-      "Start a Worker with a one-line title and optional profile and history, or send to a workerId.",
+      "Start a Worker with a one-line title and optional profile, or send to a workerId.",
     );
   return normalized;
 }
@@ -68,10 +67,7 @@ async function startWorker(
   await configure(tx, conversation.id, plan.agent);
   const worker: StoredWorker = {
     id: WorkerId.from(conversation.id),
-    round: ticket.round,
-    status: "queued",
     title: target.title,
-    history: target.history ?? "ticket",
     cwd: plan.cwd,
     activeTasks: 0,
     profile: plan.profileId,
@@ -83,56 +79,50 @@ async function startWorker(
   return worker;
 }
 
-async function deliver(
+async function enqueueTicketInput(
   tx: Tx,
-  worker: StoredWorker,
-  handle: ConversationHandle | undefined,
-  specVersion: number,
+  state: { queue?: { seq: number; inputs: string[]; noticed?: true } },
   input: string,
 ) {
-  const conversationId = workerConversationId(worker.id);
-  const state = await tx.doc(WorkerRunDoc, conversationId);
-  let inputs = [input];
-  if (handle) {
-    const live = await tx.doc(LiveDoc, conversationId);
-    if (live.runFailure && !live.run)
-      throw new ProjectError("ticket_busy", "This Worker has failed. Start a new Worker instead.");
-    delete state.outcome;
-    delete state.pendingSpecChange;
-    if (state.question) {
-      state.resumeTaskId = state.question.taskId;
-      delete state.question;
-    }
-    if (live.run) {
-      const note =
-        state.specVersionRead === specVersion
-          ? undefined
-          : specChangedNote(state.specVersionRead, specVersion);
-      await handle.admit(tx, workerInput(input, note));
-      if (worker.status === "replied") {
-        worker.status = "running";
-        state.runStartedAt = Date.now();
-      }
-      if (worker.status !== "waiting") return;
-      inputs = [];
-    }
-  }
   if (state.queue) {
     state.queue.inputs.push(input);
     return;
   }
   const index = await tx.doc(ProjectIndexDoc);
   index.nextTicketQueueSeq = (index.nextTicketQueueSeq ?? 0) + 1;
-  worker.status = "queued";
-  state.queue = { seq: index.nextTicketQueueSeq, inputs };
+  state.queue = { seq: index.nextTicketQueueSeq, inputs: [input] };
 }
 
-const ENDED: Partial<Record<StoredWorker["status"], string>> = {
-  reported: "already has a saved report",
-  failed: "failed",
-  stopping: "is stopping",
-  stopped: "was stopped",
-};
+async function deliver(
+  tx: Tx,
+  ticket: StoredTicket,
+  worker: StoredWorker,
+  handle: ConversationHandle,
+  input: string,
+) {
+  const conversationId = workerConversationId(worker.id);
+  const state = await tx.doc(WorkerRunDoc, conversationId);
+  const live = await tx.doc(LiveDoc, conversationId);
+  const context = state.pendingTicketChange
+    ? `${SPEC_CHANGED_NOTE}\n\n${formatTicketBrief(ticket)}`
+    : undefined;
+
+  if (state.question && live.run) {
+    const taskId = state.question.taskId;
+    await handle.admit(tx, workerInput(input, context));
+    delete state.question;
+    delete state.pendingTicketChange;
+    state.resumeTaskId = taskId;
+    return;
+  }
+  if (live.run && state.runStartedAt !== undefined) {
+    await handle.admit(tx, workerInput(input, context));
+    delete state.pendingTicketChange;
+    return;
+  }
+  delete state.question;
+  await enqueueTicketInput(tx, state, input);
+}
 
 export async function sendTicket(
   harness: Harness,
@@ -150,67 +140,79 @@ export async function sendTicket(
   const earlier = (await harness.snapshot(TicketDispatchesDoc, id, context))?.recent.find(
     (dispatch) => dispatch.taskId === taskId,
   );
-  if (earlier) return { ticket: toTicket(before), workerId: earlier.workerId };
+  if (earlier)
+    return {
+      ticket: toTicket(before, await readWorkerActivities(harness, before, context)),
+      workerId: earlier.workerId,
+    };
   if (normalized.kind === "start" && isClosedTicket(before))
-    throw new ProjectError("ticket_busy", "Reopen the Ticket before starting another Worker.");
+    throw new ProjectError(
+      "ticket_busy",
+      `Ticket ${id} is closed. Reopen it with ticket open before starting a Worker.`,
+    );
   const existing =
     normalized.kind === "send" ? requireWorker(before, normalized.workerId) : undefined;
+  if (existing?.closedAt !== undefined)
+    throw new ProjectError(
+      "ticket_busy",
+      `Worker ${existing.id} is closed and cannot receive messages. Start a new Worker instead.`,
+    );
   const plan =
     normalized.kind === "start"
       ? await launcher.planStart({ profile: normalized.profile ?? before.profile })
       : undefined;
-  const handle =
-    existing && (isWorking(existing) || existing.status === "replied")
-      ? await harness.conversation(workerConversationId(existing.id), context)
-      : undefined;
+  const handle = existing
+    ? await harness.conversation(workerConversationId(existing.id), context)
+    : undefined;
+  if (existing)
+    await harness.commit(
+      (tx) => withdrawTicketNoticesInTx(tx, id, { workerId: existing.id }),
+      context,
+    );
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, id);
     const dispatches = await tx.doc(TicketDispatchesDoc, id, null);
     const replay = dispatches.recent.find((dispatch) => dispatch.taskId === taskId);
-    if (replay) return { ticket: toTicket(ticket), workerId: replay.workerId };
+    if (replay)
+      return {
+        ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+        workerId: replay.workerId,
+      };
     const next = nextRevision(ticket);
     const now = next.updatedAt;
-    const recipient =
-      normalized.kind === "send" ? requireWorker(ticket, normalized.workerId) : undefined;
-    const ended = recipient && ENDED[recipient.status];
-    if (ended)
-      throw new ProjectError(
-        "ticket_busy",
-        `Message not sent: ${recipient.id} ${ended}, so its assignment is over. Further work needs a new Worker.`,
-      );
-    if (isClosedTicket(ticket) || ticket.round !== before.round)
-      throw new ProjectError(
-        "ticket_busy",
-        "Work stopped while this message was being prepared. Confirm the target and send again.",
-      );
-    const events = ticket.status === "blocked" ? await reopenTicketInTx(tx, ticket) : [];
+    const events: Parameters<typeof recordTicketRevision>[2][number][] = [];
     let worker: StoredWorker;
     if (normalized.kind === "start") {
-      if (!plan || (!normalized.profile && ticket.profile !== before.profile))
-        throw new ProjectError("ticket_busy", `Ticket ${id} changed; send again.`);
+      if (isClosedTicket(ticket))
+        throw new ProjectError(
+          "ticket_busy",
+          `Ticket ${id} is closed. Reopen it with ticket open before starting a Worker.`,
+        );
+      if (!plan)
+        throw new ProjectError("ticket_busy", `Worker launch plan for ${id} is unavailable.`);
       worker = await startWorker(tx, ticket, normalized, plan, now);
       events.push({ type: "run.assigned", worker, data: { title: worker.title } });
+      const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
+      await enqueueTicketInput(tx, state, content);
     } else {
-      if (!recipient || !handle)
+      const recipient = requireWorker(ticket, normalized.workerId);
+      if (recipient.closedAt !== undefined)
+        throw new ProjectError(
+          "ticket_busy",
+          `Worker ${recipient.id} is closed and cannot receive messages. Start a new Worker instead.`,
+        );
+      if (!handle)
         throw new ProjectError("ticket_not_found", `Worker ${normalized.workerId} is unavailable.`);
       worker = recipient;
-      if (worker.status === "replied") {
-        await withdrawTicketNoticesInTx(tx, id, { workerId: worker.id });
-        delete worker.reply;
-        delete worker.endedAt;
-        delete worker.progress;
-      }
+      await deliver(tx, ticket, worker, handle, content);
       events.push({
         type: "run.steered",
         worker,
         data: { preview: clipText(content.trim(), EVENT_TEXT_CHARS) },
       });
     }
-    await deliver(tx, worker, handle, ticket.specVersion, content);
-    dispatches.recent = [...dispatches.recent, { taskId, workerId: worker.id }].slice(
-      -REMEMBERED_DISPATCHES,
-    );
     await recordTicketRevision(tx, ticket, events, next);
+    const activities = await workerActivitiesInTx(tx, ticket);
     await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
       data: {
         ticketId: ticket.id,
@@ -219,6 +221,9 @@ export async function sendTicket(
         at: now,
       },
     });
-    return { ticket: toTicket(ticket), workerId: worker.id };
+    dispatches.recent = [...dispatches.recent, { taskId, workerId: worker.id }].slice(
+      -REMEMBERED_DISPATCHES,
+    );
+    return { ticket: toTicket(ticket, activities), workerId: worker.id };
   }, context);
 }

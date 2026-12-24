@@ -44,7 +44,6 @@
     background: var(--ev-accent-fg);
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 11px no-repeat;
   }
-  .ticket-todos input[type="checkbox"] { @apply rounded-full; }
   input[type="radio"] {
     @apply relative size-4 shrink-0 cursor-pointer appearance-none rounded-full transition-shadow disabled:cursor-default;
     background: var(--ev-control-bg);

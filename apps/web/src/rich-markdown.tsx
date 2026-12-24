@@ -7,19 +7,10 @@ import type {
   TicketId,
   TicketSummary,
 } from "@eevee/protocol";
-import {
-  ArrowUpRight,
-  ChevronRight,
-  ClipboardCheck,
-  FileText,
-  Folder,
-  Globe,
-  ImageOff,
-  PackageCheck,
-} from "lucide-react";
+import { ArrowUpRight, ChevronRight, FileText, Folder, Globe, ImageOff } from "lucide-react";
 import { createContext, memo, useContext, useState } from "react";
 import { addressOf } from "./address.ts";
-import { ticketState, workerProgressSummary } from "./board.ts";
+import { ticketState } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import {
   type BoardRef,
@@ -60,8 +51,10 @@ export const RichMarkdownProvider = RichMarkdownContext.Provider;
 export const useRichMarkdown = () => useContext(RichMarkdownContext);
 
 export function openEeveeRef(env: RichMarkdownEnv, ref: EeveeRef) {
-  if (ref.kind === "message") env.openMessageRef(ref);
-  else if (ref.kind === "file") env.openFileRef(ref);
+  if (ref.kind === "message") {
+    if (ref.workerId) env.openBoardRef({ ...ref, workerId: ref.workerId });
+    else env.openMessageRef(ref);
+  } else if (ref.kind === "file") env.openFileRef(ref);
   else env.openBoardRef(ref);
 }
 
@@ -111,9 +104,7 @@ function FileCard({
 
 function ticketCardSubtitle(ticket: TicketSummary | undefined): string | undefined {
   if (!ticket) return undefined;
-  if (ticket.blockedReason) return ticket.blockedReason;
-  if (ticket.workerProgress) return workerProgressSummary(ticket.workerProgress);
-  return ticket.accepted?.text;
+  return ticket.lastWorker?.text ?? ticket.lastWorker?.failure?.reason ?? ticket.preview;
 }
 
 function TicketRefCard({
@@ -125,26 +116,21 @@ function TicketRefCard({
   refData: BoardRef;
   env: RichMarkdownEnv;
 }) {
-  const { t } = useI18n();
   const href = addressOf(refData, env.projectId);
 
-  if (refData.kind === "worker") {
-    const report = refData.view === "report";
+  if (refData.kind !== "ticket") {
     return (
-      <PlaceLink
-        href={href}
-        className={report ? "eevee-card eevee-card-report" : "eevee-card"}
-        open={() => env.openBoardRef(refData)}
-      >
-        <span className="eevee-card-icon" data-kind={report ? "report" : "worker"}>
-          {report ? <ClipboardCheck aria-hidden="true" /> : <FileText aria-hidden="true" />}
+      <PlaceLink href={href} className="eevee-card" open={() => env.openBoardRef(refData)}>
+        <span className="eevee-card-icon" data-kind="worker">
+          <FileText aria-hidden="true" />
         </span>
         <span className="eevee-card-body">
           <span className="eevee-card-title-row">
             <span className="eevee-card-title">{label}</span>
             <span className="eevee-card-badge tabular-nums">
-              {refData.workerId}
-              {refData.view && `/${refData.view}`}
+              {refData.kind === "message"
+                ? `${refData.workerId}/m-${refData.entryId}`
+                : refData.workerId}
             </span>
           </span>
         </span>
@@ -159,29 +145,6 @@ function TicketRefCard({
     !refData.projectId || refData.projectId === env.projectId
       ? env.tickets.get(refData.ticketId)
       : undefined;
-  if (refData.revision !== undefined) {
-    return (
-      <PlaceLink
-        href={href}
-        className="eevee-card eevee-card-delivery"
-        open={() => env.openBoardRef(refData)}
-      >
-        <span className="eevee-card-icon" data-kind="delivery">
-          <PackageCheck aria-hidden="true" />
-        </span>
-        <span className="eevee-card-body">
-          <span className="eevee-card-title-row">
-            <span className="eevee-card-title">{label}</span>
-            {!refData.item && <span className="eevee-card-badge">{t("Delivery")}</span>}
-          </span>
-          {ticket && <span className="eevee-card-subtitle">{ticket.title}</span>}
-        </span>
-        <span className="eevee-card-action">
-          <ChevronRight aria-hidden="true" />
-        </span>
-      </PlaceLink>
-    );
-  }
 
   const title = label.trim() === refData.ticketId && ticket ? ticket.title : label;
   const subtitle = ticketCardSubtitle(ticket);

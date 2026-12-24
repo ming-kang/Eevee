@@ -261,7 +261,7 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
         await client.sendRouterMessage(projectId, { text: "inspect" });
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
         using work = await createRouterWork(engine, projectId);
-        const ticket = await work.create({ title: "Inspect MCP tools" });
+        const ticket = await work.create({ content: `# Inspect MCP tools\n` });
         await work.send(ticket.id, { kind: "start", title: "Inspect" }, "inspect");
         await waitFor(() => workerTools.length > 0, "worker run observed tools");
         assert.equal(routerTools.includes("mcp__routeronly__r_ping"), true);

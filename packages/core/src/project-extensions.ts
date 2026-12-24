@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { Extension, Harness, Registry } from "@earendil-works/pi-durable";
 import {
@@ -12,7 +12,6 @@ import {
   createTasksExtension,
   type TaskManager,
 } from "@eevee/agent";
-import type { Ticket, TicketId, UpdateTicketRequest } from "@eevee/protocol";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
@@ -76,13 +75,10 @@ type ProjectExtensionsOptions = {
   readonly registry: Registry;
   readonly routerHistory?: RouterHistoryAccess;
   readonly config: () => ProjectConfig;
-  readonly createTicket: RouterTicketDeps["create"];
-  readonly updateTicket: (
-    id: TicketId,
-    input: UpdateTicketRequest,
-    context: Context,
-  ) => Promise<Ticket>;
-  readonly sendTicket: RouterTicketDeps["send"];
+  readonly work: Pick<
+    RouterTicketDeps,
+    "create" | "open" | "edit" | "close" | "closeWorker" | "send"
+  >;
   readonly contextDirs: OpenProjectDeps["contextDirs"];
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
@@ -114,9 +110,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     createRouterExtension(
       {
         config,
-        create: options.createTicket,
-        update: options.updateTicket,
-        send: options.sendTicket,
+        ...options.work,
       },
       options.routerHistory,
     ),

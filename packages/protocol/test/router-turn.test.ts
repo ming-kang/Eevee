@@ -51,15 +51,14 @@ test("the latest message can be replaced until a reply changes something outside
     1,
   );
   for (const call of [
-    ["ticket", { action: "create" }],
+    ["ticket", { action: "open" }],
     ["worker", { action: "start" }],
-    ["report", { action: "approve" }],
     ["ask_user", {}],
     ["bash", { command: "ls" }],
   ] as [string, Record<string, unknown>][])
     assert.equal(replaceableMessage([user(1), reply(2, call)]), undefined, call[0]);
   assert.equal(
-    replaceableMessage([user(1), reply(2, ["ticket", { action: "create" }]), user(3), reply(4)]),
+    replaceableMessage([user(1), reply(2, ["ticket", { action: "open" }]), user(3), reply(4)]),
     3,
   );
 });
@@ -85,10 +84,7 @@ test("a script counts by the calls it made, and an unfinished one counts as a ch
     1,
   );
   assert.equal(
-    replaceableMessage([
-      ...turn,
-      script(3, "2-0", { name: "ticket", args: '{"action":"create"}' }),
-    ]),
+    replaceableMessage([...turn, script(3, "2-0", { name: "ticket", args: '{"action":"open"}' })]),
     undefined,
   );
   assert.equal(
@@ -101,7 +97,6 @@ test("collaboration mutations are not read-only while inspection actions are", (
   for (const [name, args] of [
     ["worker", { action: "send", workerId: "w-1", message: "more" }],
     ["worker", { action: "start" }],
-    ["report", { action: "save", workerId: "w-1" }],
     ["ticket", { action: "accept" }],
   ] as const) {
     assert.equal(readsOnly(name, args), false);
@@ -109,8 +104,7 @@ test("collaboration mutations are not read-only while inspection actions are", (
   for (const [name, args] of [
     ["worker", { action: "read" }],
     ["worker", { action: "trace" }],
-    ["report", { action: "list" }],
-    ["report", { action: "read" }],
+    ["ticket", { action: "list" }],
     ["ticket", { action: "read" }],
     ["read", { path: "a.ts" }],
   ] as const) {
@@ -120,7 +114,7 @@ test("collaboration mutations are not read-only while inspection actions are", (
     toolCallReadsOnly(
       "codemode",
       { code: "read(...)" },
-      { calls: [{ name: "report", args: '{"action":"list"}' }] },
+      { calls: [{ name: "ticket", args: '{"action":"read"}' }] },
     ),
     true,
   );
@@ -128,7 +122,7 @@ test("collaboration mutations are not read-only while inspection actions are", (
     toolCallReadsOnly(
       "codemode",
       { code: "save(...)" },
-      { calls: [{ name: "report", args: '{"action":"save"}' }] },
+      { calls: [{ name: "ticket", args: '{"action":"close"}' }] },
     ),
     false,
   );

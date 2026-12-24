@@ -11,14 +11,18 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { type CheckpointProvider, runningTasksNote } from "@eevee/agent";
-import { estimateTokens, formatEeveeRef, parseFilePart, routerInputText } from "@eevee/protocol";
-import { RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
+import {
+  estimateTokens,
+  formatEeveeRef,
+  parseFilePart,
+  parseNoticeData,
+  routerInputText,
+} from "@eevee/protocol";
+import { NOTICE_ENTRY_KIND, RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
 import { LISTED_MARKS, routerOpening } from "./router-opening.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
 import { ticketForConversation } from "./ticket-store.ts";
-import { ticketContent } from "./views.ts";
-import { formatWorkerInitialContext } from "./worker-input.ts";
 
 const MAX_BLOCK_TOKENS = 4096;
 const MAX_MESSAGE_TOKENS = 1024;
@@ -119,7 +123,24 @@ async function* directionPages(
   } while (cursor !== undefined);
 }
 
-async function directions(
+export function noticeDirectionText(
+  entry: Pick<EntryRecord, "data">,
+  source: string,
+): string | undefined {
+  const notice = parseNoticeData(entry.data);
+  if (notice?.type === "question_answered") {
+    const items = notice.questions.map(
+      (question, index) => `${index + 1}. ${question}\n   Answer: ${notice.answers[index] ?? ""}`,
+    );
+    return `[User answer ${source}]\n${items.join("\n")}`;
+  }
+  if (notice?.type === "ticket_update") {
+    return `[Ticket notice ${source}]\n${notice.body}`;
+  }
+  return undefined;
+}
+
+export async function directions(
   slice: CompactedSlice,
   api: HookApi,
   context: Context,
@@ -141,13 +162,20 @@ async function directions(
         assignment = originalAssignment(entry, entry.data.assignmentStart);
         break scan;
       }
-      if (!router && !UserEntry.is(entry)) continue;
-      const raw = inputText(entry);
-      if (!raw) continue;
-      const body = router ? routerInputText(raw) : raw.trim();
-      if (!body) continue;
       const source = root ? formatEeveeRef({ kind: "message", entryId: entry.id }) : `#${entry.id}`;
-      const text = `[${router ? "Router" : "User"} ${source}]\n${clip(body)}`;
+      let text: string | undefined;
+      if (entry.kind === NOTICE_ENTRY_KIND) {
+        const noticeText = noticeDirectionText(entry, source);
+        if (!noticeText) continue;
+        text = clip(noticeText);
+      } else {
+        if (!router && !UserEntry.is(entry)) continue;
+        const raw = inputText(entry);
+        if (!raw) continue;
+        const body = router ? routerInputText(raw) : raw.trim();
+        if (!body) continue;
+        text = `[${router ? "Router" : "User"} ${source}]\n${clip(body)}`;
+      }
       const tokens = estimateTokens(`${text}\n\n`);
       if (tokens > budget) {
         omitted = true;
@@ -166,16 +194,13 @@ async function directions(
 async function ticket(api: HookApi, context: Context): Promise<string | undefined> {
   const current = await ticketForConversation(api, api.conversationId, context);
   if (current === undefined) return undefined;
-  const brief = formatTicketBrief(ticketContent(current.ticket, current.worker));
-  const rendered =
-    estimateTokens(brief) <= MAX_BLOCK_TOKENS
-      ? brief
-      : formatTicketBrief({
-          title: current.ticket.title,
-          body: "The Ticket is too long to include here. Use ticket read for its instructions and to-dos.",
-          todos: [],
-        });
-  return formatWorkerInitialContext(rendered, current.worker.history);
+  const brief = formatTicketBrief(current.ticket);
+  return estimateTokens(brief) <= MAX_BLOCK_TOKENS
+    ? brief
+    : formatTicketBrief({
+        id: current.ticket.id,
+        content: `The Ticket is too long to include here. Re-read it with read("eevee:${current.ticket.id}").`,
+      });
 }
 
 async function backgroundTasks(api: HookApi, context: Context): Promise<string | undefined> {

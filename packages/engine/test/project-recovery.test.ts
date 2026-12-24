@@ -5,7 +5,6 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { ticketActivity } from "@eevee/protocol";
 import { createEeveeClient, type ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import { projectPaths } from "../src/data-dir.ts";
 import { Engine } from "../src/engine.ts";
@@ -65,7 +64,7 @@ test("cold projects remain lazy; initialized sessions cannot be recreated or exc
     const path = projectPaths(first.layout, id).sessionDb;
     {
       using project = await first.acquireProject(id);
-      await project.handle.router.work.create({ title: "Old" });
+      await project.handle.router.work.create({ content: "# Old\n" });
     }
     (await first.acquireProject(other)).release();
     await first.close();
@@ -117,7 +116,6 @@ test("project summaries come from persisted activity without opening projects", 
       projectId: brokenId,
       routerActivity: "idle" as const,
       runningTicketCount: 0,
-      blockedTicketCount: 1,
       pendingQuestionCount: 2,
     };
     setup.store.saveProjectActivity(broken, false);
@@ -181,7 +179,7 @@ test("startup reopens only projects with unfinished work", async () => {
     await settled.questions.create({ items: [{ question: "Keep?" }] });
     await settled.settled();
     using work = await createRouterWork(first.engine, queuedId);
-    const ticket = await work.create({ title: "Queued work" });
+    const ticket = await work.create({ content: `# Queued work\n` });
     await work.send(ticket.id, { kind: "start", title: "Queued Worker" }, "run queued task");
     await waitFor(
       async () => (await work.handle.snapshot()).counts.runningTickets === 1,
@@ -195,13 +193,12 @@ test("startup reopens only projects with unfinished work", async () => {
     try {
       await second.foreground.recovery;
       assert.deepEqual(second.openedIds, [queuedId]);
-      await waitFor(
-        async () =>
-          ticketActivity(
-            await second.engine.withProject(queuedId, ({ tickets }) => tickets.get(ticket.id)),
-          ) === "replied",
-        "recovered Worker finished",
-      );
+      await waitFor(async () => {
+        const current = await second.engine.withProject(queuedId, ({ tickets }) =>
+          tickets.get(ticket.id),
+        );
+        return current.workers.some((worker) => worker.reply !== undefined);
+      }, "recovered Worker finished");
       assert.ok(second.prompts.some((prompt) => prompt.endsWith("run queued task")));
       assert.equal(second.engine.snapshotAllSummaries()[settledId]?.pendingQuestionCount, 1);
       assert.equal(second.engine.isProjectOpen(settledId), false);
@@ -226,7 +223,7 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
       await engine.projects.create({ title: "Cold", workspaces });
       const { id } = await engine.projects.create({ title: "Queued", workspaces });
       using work = await createRouterWork(engine, id);
-      const ticket = await work.create({ title: "Queued work" });
+      const ticket = await work.create({ content: "# Queued work\\n" });
       await work.send(ticket.id, { kind: "start", title: "Queued Worker" }, "run queued task");
       process.exit(42);
     `,
@@ -246,7 +243,7 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
         const { tickets } = await recovered.engine.withProject(queued.id, ({ snapshot }) =>
           snapshot(),
         );
-        return tickets[0]?.activity === "replied";
+        return tickets[0]?.lastWorker?.text !== undefined;
       }, "recovered Worker finished");
     } finally {
       await recovered.foreground.close();

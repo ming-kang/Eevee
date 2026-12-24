@@ -1,17 +1,17 @@
 import {
   type BackgroundTaskId,
-  isWorking,
   type ProjectId,
   parseConversationView,
   type Ticket,
   type TicketWorker,
+  ticketTitle,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
-import { ArrowLeft, CircleStop } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ticketAddress, webLink } from "./address.ts";
-import { api, useQuery } from "./api.ts";
-import { type TicketPanel, WORKER_STATUS_LABELS } from "./board.ts";
+import { api, useAction, useQuery } from "./api.ts";
+import { type TicketPanel, WORKER_ACTIVITY_LABELS, workerActivityState } from "./board.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { CopyButton } from "./copy-button.tsx";
@@ -24,9 +24,8 @@ import type { SettingsSection } from "./settings.tsx";
 import { useTaskList } from "./task-list.ts";
 import { RunProfile } from "./ticket-profile.tsx";
 import { replyRecordView } from "./ticket-results-core.ts";
-import { TicketStopDialog } from "./ticket-tasks.tsx";
-import { ErrorLine } from "./ui.tsx";
-import { workerDisplayName, workerStopRequest } from "./worker-targets.ts";
+import { ConfirmDialog, ErrorLine } from "./ui.tsx";
+import { canCloseWorker, workerDisplayName } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 type SessionProps = {
@@ -154,7 +153,8 @@ function Execution({
 export function TicketSession(props: SessionProps) {
   const { projectId, ticket, panel, setPanel, inactive, quote, closePanel } = props;
   const { t } = useI18n();
-  const [confirmingStop, setConfirmingStop] = useState(false);
+  const [confirmingClose, setConfirmingClose] = useState(false);
+  const closeAction = useAction();
   const site = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -169,9 +169,9 @@ export function TicketSession(props: SessionProps) {
     back.current?.focus({ preventScroll: true });
   }, [inactive]);
   const worker = ticket.workers.find((item) => item.id === panel.workerId);
-  const canStop = worker ? workerStopRequest(ticket, worker) !== undefined : false;
+  const closable = worker ? canCloseWorker(worker) : false;
   useEffect(() => {
-    if (inactive || !canStop) return;
+    if (inactive || !closable) return;
     function shortcut(event: KeyboardEvent) {
       const root = site.current;
       if (
@@ -184,12 +184,13 @@ export function TicketSession(props: SessionProps) {
       )
         return;
       event.preventDefault();
-      setConfirmingStop(true);
+      setConfirmingClose(true);
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [inactive, canStop]);
+  }, [inactive, closable]);
   const record = panel.kind === "record";
+  const title = ticketTitle(ticket.content) || t("Untitled");
   return (
     <section
       ref={site}
@@ -218,7 +219,7 @@ export function TicketSession(props: SessionProps) {
             options={ticket.workers.map((item) => ({
               value: item.id,
               label: workerDisplayName(item),
-              hint: t(WORKER_STATUS_LABELS[item.status]),
+              hint: t(WORKER_ACTIVITY_LABELS[workerActivityState(item)]),
             }))}
           />
         ) : (
@@ -241,32 +242,40 @@ export function TicketSession(props: SessionProps) {
             )}
           />
         )}
-        {worker && canStop && (
+        {worker && closable && (
           <button
             type="button"
-            className="icon"
-            aria-label={t("Stop Worker")}
-            title={t("Stop Worker")}
-            onClick={() => setConfirmingStop(true)}
+            className="button"
+            aria-label={t("Close Worker")}
+            title={t("Close Worker")}
+            onClick={() => setConfirmingClose(true)}
           >
-            <CircleStop />
+            {t("Close")}
           </button>
         )}
       </header>
-      {worker && confirmingStop && (
-        <TicketStopDialog
-          projectId={projectId}
-          ticket={ticket}
-          worker={worker}
-          onClose={() => setConfirmingStop(false)}
+      <ErrorLine message={closeAction.error} />
+      {worker && confirmingClose && (
+        <ConfirmDialog
+          title={t("Close {name}?", { name: workerDisplayName(worker) })}
+          message={t("A closed Worker can’t be reopened.")}
+          confirm={t("Close")}
+          onClose={() => setConfirmingClose(false)}
+          onConfirm={() => {
+            const workerId = worker.id;
+            setConfirmingClose(false);
+            void closeAction.run(async () => {
+              await api.closeWorker(projectId, ticket.id, workerId);
+            });
+          }}
         />
       )}
       <div className="worker-site-meta">
         {worker && record && <span>{workerDisplayName(worker)}</span>}
         {worker && !record && (
           <>
-            <span className="ticket-status" data-status={worker.status}>
-              {t(WORKER_STATUS_LABELS[worker.status])}
+            <span className="ticket-status" data-status={workerActivityState(worker)}>
+              {t(WORKER_ACTIVITY_LABELS[workerActivityState(worker)])}
             </span>
             <RunProfile worker={worker} />
           </>
@@ -274,13 +283,13 @@ export function TicketSession(props: SessionProps) {
         <button
           type="button"
           className="ticket-origin worker-site-single"
-          title={ticket.title}
+          title={title}
           onClick={props.openTicket}
         >
-          {ticket.title}
+          {title}
         </button>
-        {!record && worker?.progress && isWorking(worker) && (
-          <p title={worker.progress}>{worker.progress}</p>
+        {!record && worker?.reply?.summary && (
+          <p title={worker.reply.summary}>{worker.reply.summary}</p>
         )}
       </div>
       {worker ? (

@@ -7,17 +7,18 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { Ticket, WorkerId } from "@eevee/protocol";
-import { SPEC_CHANGED_NOTE, ticketActivity } from "@eevee/protocol";
+import { SPEC_CHANGED_NOTE } from "@eevee/protocol";
 import {
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
   messageText,
   openTestProject,
+  routerEditTicket,
   routerSendTicket,
-  routerUpdateTicket,
   startTicket,
   waitFor,
+  workerOf,
 } from "./project-fixture.ts";
 
 function requireWorker(ticket: Ticket, workerId: WorkerId) {
@@ -50,7 +51,7 @@ for (const [kind, text, stopReason] of [
       await waitFor(() => isProjectQuiet(p), "final answer");
       const result = await p.tickets.get(t.id);
       assert.equal((await p.tickets.result(t.id, t.workerId)).text, "Complete report.");
-      assert.equal(ticketActivity(result), "replied");
+      assert.equal(requireWorker(result, t.workerId).activity, "idle");
       assert.equal(attempts, 2);
       assert.equal(notices.length, 1);
       assert.match(notices[0] ?? "", /Complete report/);
@@ -84,8 +85,8 @@ for (const [kind, text, stopReason] of [
       const t = await startTicket(p, { title: "Incomplete", prompt: "Go" });
       await waitFor(() => isProjectQuiet(p), "bounded failure");
       const bad = await p.tickets.get(t.id);
-      assert.equal(bad.status, "open");
-      assert.equal(ticketActivity(bad), "failed");
+      assert.equal(bad.closedAt, undefined);
+      assert.equal(requireWorker(bad, t.workerId).closedAt, undefined);
       assert.equal(requireWorker(bad, t.workerId).failure?.reason, `${kind}_reply`);
       assert.equal((await p.tickets.result(t.id, t.workerId)).text, undefined);
       assert.equal(attempts, 2);
@@ -102,7 +103,8 @@ for (const [kind, text, stopReason] of [
       await waitFor(() => isProjectQuiet(p), "fresh Worker");
       const completed = await p.tickets.get(t.id);
       assert.equal((await p.tickets.result(t.id, replacement.workerId)).text, "Back.");
-      assert.equal(requireWorker(completed, t.workerId).status, "failed");
+      assert.equal(requireWorker(completed, t.workerId).closedAt, undefined);
+      assert.equal(requireWorker(completed, t.workerId).failure?.reason, `${kind}_reply`);
       assert.equal(completed.workers.at(-1)?.id, replacement.workerId);
       assert.equal(completed.workers.length, 2);
     } finally {
@@ -202,97 +204,96 @@ test("real steering takes precedence over automatic reply recovery", async () =>
 
 const longCommand = `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} -e 'setTimeout(()=>{},30000)'`;
 
-for (const outcome of ["done", "blocked"] as const) {
-  test(`an explicit ${outcome} reply releases its slot and feedback resumes the same Worker`, async () => {
-    let late = false;
-    const f = await openTestProject({
-      config: { limits: { maxActiveWorkers: 1 } },
-      responses: fauxResponses((ctx) => {
-        const m = lastNonSystem(ctx);
-        const text = m ? messageText(m) : "";
-        if (text.endsWith("Run a service.")) {
-          return reply([call("bash", { command: longCommand, background: true })], {
-            stopReason: "toolUse",
-          });
-        }
-        if (m?.role === "toolResult" && m.toolName === "bash") {
-          return reply([call("ticket", { action: "outcome", value: outcome })], {
-            stopReason: "toolUse",
-          });
-        }
-        if (m?.role === "toolResult" && m.toolName === "ticket") return reply("Service ready.");
-        if (text.startsWith("Background task ")) late = true;
-        return reply(text.endsWith("Still there?") ? "Still here." : "Ack.");
-      }),
-    });
-    try {
-      const p = f.project;
-      const a = await startTicket(p, { title: "Service", prompt: "Run a service." });
-      const owner = {
-        kind: "ticket" as const,
-        ticketId: a.id,
-        workerId: a.workerId,
-      };
-      await waitFor(
-        async () =>
-          (await p.tickets.entries(a.id, a.workerId, {}, 50)).items.some((e) =>
-            e.model?.some((m) => m.role === "assistant" && messageText(m) === "Service ready."),
-          ),
-        "service reply",
-      );
-      await p.harness.waitForIdle(BACKGROUND_CONTEXT);
-      const ready = await p.tickets.get(a.id);
-      assert.equal(ready.status, "open");
-      assert.equal(ready.workers[0]?.status, "replied");
-      assert.equal(ready.workers[0].reply?.blocked, outcome === "done" ? undefined : true);
-      assert.equal(ticketActivity(ready), "replied");
-      assert.equal((await p.tickets.result(a.id, a.workerId)).text, "Service ready.");
-      assert.equal(ready.activeTasks, 1);
-      const b = await startTicket(p, { title: "Other", prompt: "Other work" });
-      await waitFor(
-        async () => ticketActivity(await p.tickets.get(b.id)) === "replied",
-        "slot released",
-      );
-      const beforeLateMessage = await p.tickets.get(a.id);
-      const receipt = await routerSendTicket(
-        p,
-        a.id,
-        { kind: "send", workerId: a.workerId },
-        "Still there?",
-      );
-      assert.equal(receipt.workerId, a.workerId);
-      assert.equal(receipt.ticket.workers.length, beforeLateMessage.workers.length);
-      await waitFor(
-        async () => ticketActivity(await p.tickets.get(a.id)) === "replied",
-        "follow-up reply",
-      );
-      assert.equal((await p.tickets.result(a.id, a.workerId)).text, "Still here.");
-      assert.equal((await p.tickets.get(a.id)).activeTasks, 1);
-      await assert.rejects(p.tickets.delete(a.id), { code: "ticket_busy" });
-      const [activeTask] = await p.backgroundTasks.list(owner, { status: "active" });
-      assert.ok(activeTask);
-      const killed = await p.backgroundTasks.kill(owner, activeTask.id);
-      assert.equal(killed.status, "cancelled");
-      await p.harness.waitForIdle(BACKGROUND_CONTEXT);
-      await waitFor(() => isProjectQuiet(p), "quiet after user kill");
-      assert.equal(late, false);
-      assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
-      assert.equal((await p.tickets.result(a.id, receipt.workerId)).text, "Still here.");
-    } finally {
-      await f.close();
-    }
+test("a normal reply with a running background task settles immediately, detaches the task and resumes via send", async () => {
+  let late = false;
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 1 } },
+    responses: fauxResponses((ctx) => {
+      const m = lastNonSystem(ctx);
+      const text = m ? messageText(m) : "";
+      if (text.endsWith("Run a service.")) {
+        return reply([call("bash", { command: longCommand, background: true })], {
+          stopReason: "toolUse",
+        });
+      }
+      if (m?.role === "toolResult" && m.toolName === "bash") {
+        return reply("Service ready.");
+      }
+      if (text.startsWith("Background task ")) late = true;
+      return reply(text.endsWith("Still there?") ? "Still here." : "Other done.");
+    }),
   });
-}
+  try {
+    const p = f.project;
+    const a = await startTicket(p, { title: "Service", prompt: "Run a service." });
+    const owner = {
+      kind: "ticket" as const,
+      ticketId: a.id,
+      workerId: a.workerId,
+    };
+    await waitFor(
+      async () => (await p.tickets.result(a.id, a.workerId)).text === "Service ready.",
+      "service reply settles without waiting for background task",
+    );
+    await p.harness.waitForIdle(BACKGROUND_CONTEXT);
+    const ready = await p.tickets.get(a.id);
+    assert.equal(ready.closedAt, undefined);
+    assert.equal(ready.workers[0]?.closedAt, undefined);
+    assert.equal(ready.workers[0]?.activity, "idle");
+    assert.equal(ready.activeTasks, 1);
+    const [activeService] = await p.backgroundTasks.list(owner, { status: "active" });
+    assert.ok(activeService);
+    assert.equal(activeService.detached, true, "remaining active task is detached on reply settle");
 
-test("ordinary background work still wakes the Worker; Edited includes earlier successful writes but not failed edits", async () => {
+    const b = await startTicket(p, { title: "Other", prompt: "Other work" });
+    await waitFor(
+      async () => (await p.tickets.result(b.id, b.workerId)).text === "Other done.",
+      "slot released",
+    );
+    assert.equal((await workerOf(p, b.id, b.workerId)).activity, "idle");
+
+    const receipt = await routerSendTicket(
+      p,
+      a.id,
+      { kind: "send", workerId: a.workerId },
+      "Still there?",
+    );
+    assert.equal(receipt.workerId, a.workerId);
+    await waitFor(
+      async () => (await p.tickets.result(a.id, a.workerId)).text === "Still here.",
+      "follow-up reply",
+    );
+    assert.equal((await workerOf(p, a.id, a.workerId)).activity, "idle");
+    assert.equal((await p.tickets.get(a.id)).activeTasks, 1);
+
+    const [stillActive] = await p.backgroundTasks.list(owner, { status: "active" });
+    assert.ok(stillActive);
+    const killed = await p.backgroundTasks.kill(owner, stillActive.id);
+    assert.equal(killed.status, "cancelled");
+    await p.harness.waitForIdle(BACKGROUND_CONTEXT);
+    await waitFor(() => isProjectQuiet(p), "quiet after kill");
+    assert.equal(late, false);
+    assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
+    assert.equal((await p.tickets.result(a.id, receipt.workerId)).text, "Still here.");
+  } finally {
+    await f.close();
+  }
+});
+
+test("updated Ticket brief is reviewed on send and editedPaths keep successful writes only, not failed edits", async () => {
   let reread = "";
+  let ticketRef = "";
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const m = lastNonSystem(ctx);
       const text = m ? messageText(m) : "";
-      if (text.includes(SPEC_CHANGED_NOTE))
-        return reply([call("ticket", { action: "read" })], { stopReason: "toolUse" });
-      if (m?.role === "toolResult" && m.toolName === "ticket") reread = text;
+      if (text.includes(SPEC_CHANGED_NOTE) && m?.role === "user") {
+        return reply([call("read", { path: ticketRef })], { stopReason: "toolUse" });
+      }
+      if (m?.role === "toolResult" && m.toolName === "read") {
+        reread = text;
+        return reply("Updated brief reviewed.");
+      }
       if (text.endsWith("Run checks.")) {
         return reply(
           [
@@ -306,39 +307,36 @@ test("ordinary background work still wakes the Worker; Edited includes earlier s
           { stopReason: "toolUse" },
         );
       }
-      if (m?.role === "toolResult") return reply("Waiting for task.");
-      return reply(text.startsWith("Background task ") ? "Observed cancellation." : "Ack.");
+      if (m?.role === "toolResult") return reply("First checks reply.");
+      return reply("Ack.");
     }),
   });
   try {
     const p = f.project;
     const a = await startTicket(p, { title: "Checks", prompt: "Run checks." });
+    ticketRef = `eevee:${a.id}`;
     await waitFor(
-      async () =>
-        (await p.tickets.entries(a.id, a.workerId, {}, 50)).items.some((e) =>
-          e.model?.some((m) => m.role === "assistant" && messageText(m) === "Waiting for task."),
-        ),
-      "waiting",
+      async () => (await p.tickets.result(a.id, a.workerId)).text === "First checks reply.",
+      "first reply settled",
     );
-    await p.harness.waitForIdle(BACKGROUND_CONTEXT);
-    const waiting = await p.tickets.get(a.id);
-    assert.equal(ticketActivity(waiting), "running");
-    await routerUpdateTicket(p, a.id, { body: "Also check the output." });
-    await waitFor(() => reread.includes("Also check the output."), "requirements while waiting");
-    await p.harness.waitForIdle(BACKGROUND_CONTEXT);
-    const checksOwner = {
-      kind: "ticket" as const,
-      ticketId: a.id,
-      workerId: a.workerId,
-    };
+    assert.deepEqual((await p.tickets.result(a.id, a.workerId)).editedPaths, ["done.md"]);
+
+    await routerEditTicket(p, a.id, {
+      oldText: "# Checks",
+      newText: "# Checks\n\nAlso check the output.",
+    });
+    await routerSendTicket(p, a.id, { kind: "send", workerId: a.workerId }, "Proceed after edit.");
+    await waitFor(() => reread.includes("Also check the output."), "updated brief read after edit");
+    await waitFor(() => isProjectQuiet(p), "quiet after review");
+    const final = await p.tickets.result(a.id, a.workerId);
+    assert.equal(final.text, "Updated brief reviewed.");
+    assert.deepEqual(final.editedPaths, ["done.md"]);
+    assert.equal((await workerOf(p, a.id, a.workerId)).closedAt, undefined);
+
+    const checksOwner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
     const [checkTask] = await p.backgroundTasks.list(checksOwner, { status: "active" });
     assert.ok(checkTask);
     await p.backgroundTasks.kill(checksOwner, checkTask.id);
-    await waitFor(() => isProjectQuiet(p), "normal task wake");
-    const final = await p.tickets.result(a.id, a.workerId);
-    assert.equal(final.text, "Observed cancellation.");
-    assert.equal((await p.tickets.get(a.id)).workers[0]?.reply?.specVersion, 2);
-    assert.deepEqual(final.editedPaths, ["done.md"]);
   } finally {
     await f.close();
   }

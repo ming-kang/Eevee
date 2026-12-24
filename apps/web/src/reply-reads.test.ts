@@ -24,7 +24,6 @@ const replied = (at?: number): ProjectActivitySummary => ({
   routerActivity: "idle",
   runningTicketCount: 0,
   pendingQuestionCount: 0,
-  blockedTicketCount: 0,
   ...(at !== undefined && { lastRouterReplyAt: at }),
 });
 

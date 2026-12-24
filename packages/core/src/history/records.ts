@@ -23,7 +23,7 @@ export type RouterHistoryEvent = {
   ticketId?: TicketId;
   workerId?: WorkerId;
   questionId?: QuestionId;
-  reply?: Pick<WorkerReplyNoticeData, "status" | "blocked" | "workerId" | "answerEntryId">;
+  reply?: Pick<WorkerReplyNoticeData, "status" | "workerId" | "answerEntryId">;
 };
 
 export type HistoryHit = RouterHistoryEvent & { marks?: HistoryMark[] };
@@ -107,9 +107,13 @@ export function eventHeader(event: RouterHistoryEvent): string {
     ticketId,
     event.workerId && `Worker ${event.workerId}`,
     event.reply?.answerEntryId !== undefined
-      ? `reply=${event.reply.workerId}:${event.reply.answerEntryId}`
+      ? formatEeveeRef({
+          kind: "message",
+          workerId: event.reply.workerId,
+          entryId: event.reply.answerEntryId,
+        })
       : undefined,
-    event.reply?.blocked ? "blocked" : event.reply?.status !== "replied" && event.reply?.status,
+    event.reply?.status !== "replied" && event.reply?.status,
   ].filter(Boolean);
   return `[${label.join(" ")}]\n`;
 }

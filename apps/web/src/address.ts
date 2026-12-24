@@ -49,26 +49,16 @@ function messageStep(message: RouterFocus | undefined) {
   return question ? [question] : [];
 }
 
-const workerSteps = ({ workerId, view }: WorkerSpot) => [
-  WorkerId.parse(workerId),
-  ...(view ? [view] : []),
-];
+const workerSteps = ({ workerId }: WorkerSpot) => [WorkerId.parse(workerId)];
 
-function ticketSteps({ id, delivery, resultFocus, panel, section }: BoardSelection): string[] {
+function ticketSteps({ id, result, panel, section }: BoardSelection): string[] {
   const ticket = TicketId.parse(id);
   if (panel) {
     const worker = [ticket, WorkerId.parse(panel.workerId)];
     if (panel.kind === "task") return [...worker, BackgroundTaskId.parse(panel.taskId)];
     return panel.kind === "record" ? [...worker, `m-${panel.entryId}`] : worker;
   }
-  if (delivery)
-    return [
-      ticket,
-      "delivery",
-      String(delivery.revision),
-      ...(delivery.item ? ["item", String(delivery.item)] : []),
-    ];
-  if (resultFocus) return [ticket, ...workerSteps(resultFocus)];
+  if (result) return [ticket, WorkerId.parse(result.workerId), "result"];
   return section ? [ticket, section] : [ticket];
 }
 
@@ -113,24 +103,18 @@ const inFile = (file?: FileSpot): Place => ({
 const inTicket = (id: TicketId, selection: Omit<BoardSelection, "id"> = {}) =>
   ticketPlace({ id, ...selection });
 
-const isView = (value: string | undefined) => value === "report" || value === "result";
-
 function parseTicket(id: TicketId, [first, second, ...rest]: readonly string[]): Place | undefined {
   if (first === undefined) return inTicket(id);
-  if (first === "delivery") {
-    if (!COUNT.test(second ?? "")) return;
-    const revision = Number(second);
-    if (!rest.length) return inTicket(id, { delivery: { revision } });
-    if (rest.length !== 2 || rest[0] !== "item" || !COUNT.test(rest[1] ?? "")) return;
-    return inTicket(id, { delivery: { revision, item: Number(rest[1]) } });
-  }
+  if (second === "result")
+    return rest.length === 0 && WorkerId.is(first)
+      ? inTicket(id, { result: { workerId: first } })
+      : undefined;
   if (rest.length) return;
   if (second === undefined && (first === "workers" || first === "timeline"))
     return inTicket(id, { section: first });
   if (!WorkerId.is(first)) return;
   const workerId = first;
   if (second === undefined) return inTicket(id, { panel: { kind: "run", workerId } });
-  if (isView(second)) return inTicket(id, { resultFocus: { workerId, view: second } });
   if (BackgroundTaskId.is(second))
     return inTicket(id, { panel: { kind: "task", workerId, taskId: second } });
   const entryId = messageEntry(second);
@@ -169,9 +153,8 @@ function parsePlace(steps: readonly string[], query: string): Place | undefined 
   if (first === "files") return parseFile(rest, query);
   if (TicketId.is(first)) return parseTicket(first, rest);
   if (WorkerId.is(first)) {
-    const [view, extra] = rest;
-    if (extra !== undefined || (view !== undefined && !isView(view))) return;
-    return { ...START, worker: { workerId: first, ...(view && { view }) } };
+    if (rest.length) return;
+    return { ...START, worker: { workerId: first } };
   }
   if (rest.length) return;
   if (first === "board") return START;
@@ -212,21 +195,13 @@ export function addressOf(
   const project = projectSlug(("projectId" in ref && ref.projectId) || origin);
   switch (ref.kind) {
     case "message":
+      if (ref.workerId)
+        return formatAddress(project, { ...START, worker: { workerId: ref.workerId } });
       return formatAddress(project, { ...chat, message: ref });
     case "worker":
-      return formatAddress(project, {
-        ...START,
-        worker: { workerId: ref.workerId, ...(ref.view && { view: ref.view }) },
-      });
+      return formatAddress(project, { ...START, worker: { workerId: ref.workerId } });
     case "ticket":
-      return formatAddress(
-        project,
-        inTicket(ref.ticketId, {
-          ...(ref.revision !== undefined && {
-            delivery: { revision: ref.revision, item: ref.item },
-          }),
-        }),
-      );
+      return formatAddress(project, inTicket(ref.ticketId));
     case "file": {
       const { path, start, end, heading, diff } = ref;
       const index =
@@ -257,12 +232,19 @@ function refOf(
   if (!id) return;
   const scope = id === origin ? {} : { projectId: id };
   const { selection, worker, message, file } = place;
-  if (worker) return formatEeveeRef({ kind: "worker", ...scope, ...worker });
+  if (worker) return formatEeveeRef({ kind: "worker", ...scope, workerId: worker.workerId });
   if (selection) {
-    const { panel, resultFocus, delivery } = selection;
+    const { panel, result } = selection;
+    if (panel?.kind === "record")
+      return formatEeveeRef({
+        kind: "message",
+        ...scope,
+        workerId: panel.workerId,
+        entryId: panel.entryId,
+      });
     if (panel) return formatEeveeRef({ kind: "worker", ...scope, workerId: panel.workerId });
-    if (resultFocus) return formatEeveeRef({ kind: "worker", ...scope, ...resultFocus });
-    return formatEeveeRef({ kind: "ticket", ...scope, ticketId: selection.id, ...delivery });
+    if (result) return formatEeveeRef({ kind: "worker", ...scope, workerId: result.workerId });
+    return formatEeveeRef({ kind: "ticket", ...scope, ticketId: selection.id });
   }
   if (id !== origin) return;
   if (message && "entryId" in message) return formatEeveeRef(message);

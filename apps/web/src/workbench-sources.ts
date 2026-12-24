@@ -15,7 +15,7 @@ import { navigation } from "./navigation.ts";
 import { documentPlace, type EnterPlace } from "./place.ts";
 import { type MessageFocus, quoteAnchorLabel as quoteAnchorText } from "./quote.ts";
 import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
-import { showError, showToast } from "./toast.ts";
+import { showError } from "./toast.ts";
 import type { WorkspaceChange } from "./workspace-changes.ts";
 
 const { pending } = navigation;
@@ -72,7 +72,6 @@ export function useOpenSource({
             openMessageRef(target.focus);
             return;
           case "board":
-            if (target.changed) showToast("Requirements changed since this annotation.");
             openTicket(target.selection);
             return;
           case "directory":

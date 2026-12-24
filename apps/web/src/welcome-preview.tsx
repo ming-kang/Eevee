@@ -57,18 +57,15 @@ export function WelcomePreview({
   });
   const tickets = staffed.map(
     ({ id }, index): TicketSummary => ({
-      specVersion: 1,
       id: TicketId.from(index + 1),
       title: t(SAMPLE_WORK[id]),
-      status: "open",
       activity: "running",
-      workerProgress: [{ workerId: WorkerId.from(index + 1), title: id, status: "running" }],
-      todos: [],
+      todoProgress: { total: 0, completed: 0 },
+      lastWorker: { workerId: WorkerId.from(index + 1), title: id },
       activeTasks: 0,
       failedTasks: 0,
       createdAt: now,
       updatedAt: now,
-      revision: 1,
     }),
   );
   const reply = [

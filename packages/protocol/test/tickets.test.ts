@@ -1,44 +1,65 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile, type Schema } from "@earendil-works/pi-schema";
+import { createEeveeClient } from "../src/client.ts";
+import type { RouterQuestion } from "../src/index.ts";
 import {
+  ASSIGNMENT_HEADING,
+  annotationBlock,
   applyProjectChange,
   firstHttpUrl,
-  PROGRESS_CHARS,
+  isAnnotation,
+  isClosedTicket,
+  ProjectActivitySummarySchema,
   type ProjectChange,
   ProjectId,
   type ProjectState,
-  ReportResponseSchema,
+  ProjectStateSchema,
+  QuestionId,
+  ROUTER_MESSAGE_PREFIX,
+  replySummary,
+  routerInputText,
   SendTicketResponseSchema,
-  StopTicketRequestSchema,
+  SPEC_CHANGED_NOTE,
+  searchTicketRows,
+  splitAnnotations,
+  stripRouterInputFraming,
   summarizeTicket,
   type Ticket,
-  type TicketAcceptance,
-  TicketContentSchema,
   TicketEventSchema,
   TicketId,
+  TicketMatchSchema,
+  TicketMentionsResponseSchema,
   TicketSchema,
   TicketSummarySchema,
+  TicketTextEditRequestSchema,
   type TicketWorker,
+  TicketWorkerActivitySchema,
+  TicketWorkerReplySchema,
   TicketWorkerSchema,
-  UpdateTicketRequestSchema,
+  ticketPreview,
+  ticketSearchText,
+  ticketTitle,
+  ticketTodoProgress,
   WorkerId,
+  WorkerResultSchema,
   WorkerTargetSchema,
+  WorkerTicketResponseSchema,
 } from "../src/index.ts";
 
 const ok = (schema: Schema, value: unknown) => assert.equal(compile(schema).check(value), true);
 const bad = (schema: Schema, value: unknown) => assert.equal(compile(schema).check(value), false);
 
+const projectId = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
 const ticketId = TicketId.from(17);
 
 function worker(overrides: Partial<TicketWorker> = {}): TicketWorker {
   return {
-    round: 1,
     id: WorkerId.from(3),
-    cwd: "/workspace",
     title: "Input",
-    status: "running",
-    startedAt: 1,
+    cwd: "/workspace",
+    activity: "idle",
+    startedAt: 10,
     ...overrides,
   };
 }
@@ -46,285 +67,347 @@ function worker(overrides: Partial<TicketWorker> = {}): TicketWorker {
 function ticket(overrides: Partial<Ticket> = {}): Ticket {
   return {
     id: ticketId,
-    title: "Overlap",
-    body: "",
-    todos: [],
-    specVersion: 1,
-    round: 1,
-    acceptances: [],
-    status: "open",
+    content: "# Overlap\n\n- [ ] first\n- [x] second\n",
     workers: [],
     activeTasks: 0,
     failedTasks: 0,
     createdAt: 1,
     updatedAt: 100,
-    revision: 12,
     ...overrides,
   };
 }
 
-test("Worker targets, workers, ticket summaries and requests enforce the Worker ID contract", () => {
-  const target = {
-    kind: "start" as const,
-    title: "Input",
-    profile: "Balanced",
-    history: "own" as const,
-  };
-  ok(WorkerTargetSchema, target);
+test("Worker targets drop history and Worker records use activity, closedAt and reply", () => {
+  ok(WorkerTargetSchema, { kind: "start", title: "Input", profile: "Balanced" });
   ok(WorkerTargetSchema, { kind: "start", title: "x" });
-  ok(WorkerTargetSchema, { kind: "start", title: "x".repeat(120) });
-  ok(WorkerTargetSchema, { kind: "start", title: "Input", history: "ticket" });
   ok(WorkerTargetSchema, { kind: "send", workerId: "w-2" });
+  bad(WorkerTargetSchema, { kind: "start", title: "Input", history: "own" });
+  bad(WorkerTargetSchema, { kind: "start", title: "Input", history: "ticket" });
   bad(WorkerTargetSchema, { kind: "send", workerId: "w-0" });
-  bad(WorkerTargetSchema, { kind: "start" });
   bad(WorkerTargetSchema, { kind: "start", title: "" });
-  bad(WorkerTargetSchema, { kind: "start", title: "Input\nSearch" });
-  bad(WorkerTargetSchema, { kind: "start", title: "   " });
   bad(WorkerTargetSchema, { kind: "start", title: "x".repeat(121) });
-  bad(WorkerTargetSchema, { kind: "start", title: "Input", history: "all" });
-  bad(WorkerTargetSchema, { kind: "send", workerId: "w-2", title: "Input" });
 
-  ok(StopTicketRequestSchema, { status: "stopped", allWorkers: true });
-  ok(StopTicketRequestSchema, {
-    status: "stopped",
-    workerId: "w-2",
-    expectedRevision: 3,
-  });
-  bad(StopTicketRequestSchema, { status: "stopped" });
-  bad(StopTicketRequestSchema, { status: "done", allWorkers: true });
-  bad(StopTicketRequestSchema, {
-    status: "stopped",
-    allWorkers: true,
-    workerId: "w-2",
-  });
+  ok(TicketWorkerActivitySchema, "running");
+  ok(TicketWorkerActivitySchema, "idle");
+  ok(TicketWorkerActivitySchema, "closed");
+  bad(TicketWorkerActivitySchema, "reported");
+  bad(TicketWorkerActivitySchema, "stopping");
+
+  ok(TicketWorkerReplySchema, { entryId: 4 });
+  ok(TicketWorkerReplySchema, { entryId: 4, summary: "Done" });
+  bad(TicketWorkerReplySchema, { entryId: 0 });
+  bad(TicketWorkerReplySchema, { entryId: 4, specVersion: 1 });
 
   ok(TicketWorkerSchema, worker());
-  ok(TicketWorkerSchema, worker({ title: "Input", history: "own" }));
-  ok(TicketWorkerSchema, worker({ title: "Input", history: "ticket" }));
-  bad(TicketWorkerSchema, worker({ title: "" }));
+  ok(
+    TicketWorkerSchema,
+    worker({
+      closedAt: 50,
+      activity: "closed",
+      reply: { entryId: 8, summary: "Latest reply" },
+    }),
+  );
+  bad(TicketWorkerSchema, worker({ status: "running" } as Partial<TicketWorker>));
+  bad(TicketWorkerSchema, { ...worker(), round: 1 });
+  bad(TicketWorkerSchema, { ...worker(), progress: "halfway" });
   bad(TicketWorkerSchema, worker({ title: "   " }));
-  bad(TicketWorkerSchema, worker({ title: "x".repeat(121) }));
-  bad(TicketWorkerSchema, worker({ history: "all" as "own" }));
+  bad(TicketWorkerSchema, worker({ activity: "replied" as TicketWorker["activity"] }));
 
-  ok(TicketSchema, ticket({ workers: [worker()] }));
+  ok(TicketSchema, ticket());
+  ok(TicketSchema, ticket({ closedAt: 200, profile: "Deep" }));
+  bad(TicketSchema, { ...ticket(), title: "Old title", body: "Old body" });
+  bad(TicketSchema, { ...ticket(), todos: [] });
+  bad(TicketSchema, { ...ticket(), specVersion: 1 });
+  bad(TicketSchema, { ...ticket(), revision: 1 });
+  bad(TicketSchema, { ...ticket(), status: "open" });
+  bad(TicketSchema, ticket({ activeTasks: -1 }));
 
-  const content = {
-    title: "Overlap",
-    body: "",
-    todos: [],
-    progress: "My personal progress",
-    reportIndex: {
-      reports: [
-        {
-          workerId: "w-3",
-          title: "Input",
-          description: "Root cause",
-          specVersion: 1,
-          round: 1,
-        },
-      ],
-      more: false,
-    },
-  };
-  ok(TicketContentSchema, content);
-  bad(TicketContentSchema, { ...content, progress: 1 });
-  bad(TicketContentSchema, {
-    ...content,
-    reportIndex: { reports: [{ ...content.reportIndex.reports[0], round: 0 }], more: false },
-  });
+  ok(TicketTextEditRequestSchema, { oldText: "old", newText: "" });
+  bad(TicketTextEditRequestSchema, { oldText: "", newText: "new" });
+  bad(TicketTextEditRequestSchema, { newText: "new" });
+  bad(TicketTextEditRequestSchema, { oldText: "a", newText: "b", expectedRevision: 1 });
 
-  ok(UpdateTicketRequestSchema, { body: "New body" });
-  bad(UpdateTicketRequestSchema, {
-    status: "stopped",
-    workerId: "w-12",
-    body: "Saved edit",
-  });
-  ok(UpdateTicketRequestSchema, { status: "stopped", allWorkers: true });
-  ok(UpdateTicketRequestSchema, {
-    status: "done",
-    acceptance: { reportWorkers: ["w-3"] },
-  });
-  ok(UpdateTicketRequestSchema, { status: "open" });
-  ok(UpdateTicketRequestSchema, { status: "open", body: "Revised", todos: [{ text: "Recheck" }] });
-  ok(UpdateTicketRequestSchema, { status: "blocked", reason: "Waiting for the key." });
-  bad(UpdateTicketRequestSchema, { status: "blocked" });
-  bad(UpdateTicketRequestSchema, { status: "blocked", reason: "Two\nlines" });
-  bad(UpdateTicketRequestSchema, { status: "running" });
-  bad(UpdateTicketRequestSchema, { status: "stopped", allWorkers: true, body: "Mixed" });
-  bad(UpdateTicketRequestSchema, { status: "stopped" });
-  bad(UpdateTicketRequestSchema, {
-    status: "stopped",
-    allWorkers: true,
-    workerId: "w-12",
-  });
-  bad(UpdateTicketRequestSchema, { status: "done" });
-  bad(UpdateTicketRequestSchema, { status: "done", title: "Cannot change at acceptance" });
-  bad(UpdateTicketRequestSchema, { acceptance: { reportWorkers: ["w-1"] } });
-  bad(UpdateTicketRequestSchema, { body: "Edit", extra: true });
+  ok(WorkerResultSchema, { editedPaths: ["src/a.ts"] });
+  ok(WorkerResultSchema, { text: "Latest reply", editedPaths: [] });
+  bad(WorkerResultSchema, { text: "Missing paths" });
+  ok(WorkerTicketResponseSchema, { ticketId });
+  ok(SendTicketResponseSchema, { ticket: ticket(), workerId: "w-3" });
+  ok(TicketMentionsResponseSchema, { mentions: [], more: false });
+});
 
-  const sendResponse = { ticket: ticket(), workerId: "w-3" };
-  ok(SendTicketResponseSchema, sendResponse);
-  bad(SendTicketResponseSchema, { ...sendResponse, reported: true });
-
+test("TicketSummary and TicketEvent schemas match the pinned v2 union and fields", () => {
   const summary = {
     id: ticketId,
-    specVersion: 1,
     title: "Overlap",
-    status: "open" as const,
-    todos: [],
+    todoProgress: { total: 2, completed: 1 },
     activeTasks: 0,
     failedTasks: 0,
     createdAt: 1,
     updatedAt: 100,
-    revision: 12,
   };
   ok(TicketSummarySchema, summary);
-  ok(TicketSummarySchema, {
-    ...summary,
-    workerProgress: [
-      { workerId: "w-3", title: "Input", status: "running", progress: "Halfway" },
-      { workerId: "w-4", title: "Search", status: "queued" },
-    ],
+  ok(TicketSummarySchema, { ...summary, activity: "running", closedAt: 5 });
+  ok(TicketSummarySchema, { ...summary, activity: "idle" });
+  bad(TicketSummarySchema, { ...summary, activity: "failed" });
+  bad(TicketSummarySchema, { ...summary, title: "" });
+  bad(TicketSummarySchema, { ...summary, status: "open" });
+  bad(TicketSummarySchema, { ...summary, specVersion: 1 });
+  bad(TicketSummarySchema, { ...summary, todos: [] });
+  bad(TicketSummarySchema, { ...summary, todoProgress: { total: -1, completed: 0 } });
+
+  const base = { seq: 1, at: 2 };
+  const events = [
+    { ...base, type: "ticket.created", data: {} },
+    { ...base, type: "ticket.edited", data: {} },
+    { ...base, type: "ticket.closed", data: { by: "user" } },
+    { ...base, type: "ticket.opened", data: { by: "router" } },
+    { ...base, workerId: "w-3", type: "run.assigned", data: { title: "Input" } },
+    { ...base, workerId: "w-3", type: "run.queued", data: { position: 1 } },
+    { ...base, workerId: "w-3", type: "run.started", data: {} },
+    { ...base, workerId: "w-3", type: "run.steered", data: { preview: "focus" } },
+    { ...base, workerId: "w-3", type: "run.waiting", data: {} },
+    { ...base, workerId: "w-3", type: "run.ended", data: { outcome: "replied", entryId: 4 } },
+    { ...base, workerId: "w-3", type: "worker.closed", data: { by: "router" } },
+    { ...base, type: "task.started", data: { taskId: "task-1", command: "npm test" } },
+    { ...base, type: "task.ended", data: { taskId: "task-1", status: "completed", exitCode: 0 } },
+    { ...base, type: "question.created", data: {} },
+    { ...base, type: "question.resolved", data: { how: "answered" } },
+  ];
+  for (const event of events) ok(TicketEventSchema, event);
+
+  for (const type of [
+    "ticket.status",
+    "progress.set",
+    "todo.checked",
+    "report.described",
+    "run.stopping",
+  ]) {
+    bad(TicketEventSchema, { ...base, type, data: {} });
+  }
+  bad(TicketEventSchema, {
+    ...base,
+    type: "run.ended",
+    data: { outcome: "stopped", blocked: true },
   });
-  bad(TicketSummarySchema, {
-    ...summary,
-    workerProgress: [{ workerId: "w-3", status: "running", progress: "Missing title" }],
-  });
-  bad(TicketSummarySchema, {
-    ...summary,
-    workerProgress: [{ workerId: "w-3", title: "Input", status: "running", progress: 1 }],
-  });
+  bad(TicketEventSchema, { ...base, type: "ticket.closed", data: { by: "system" } });
+
+  ok(TicketMatchSchema, { ticketId, where: "content", text: "Overlap" });
+  ok(TicketMatchSchema, { ticketId, where: "question", text: "Proceed?" });
+  ok(TicketMatchSchema, { ticketId, where: "worker", text: "Done", workerId: "w-3" });
+  bad(TicketMatchSchema, { ticketId, where: "todo", text: "x" });
+  bad(TicketMatchSchema, { ticketId, where: "delivery", text: "x" });
+  bad(TicketMatchSchema, { ticketId, where: "requirements", text: "x" });
 });
 
-test("reports and their descriptions keep canonical bounds", () => {
-  const report = {
-    workerId: "w-3",
-    title: "Input",
-    description: "Root cause found",
-    specVersion: 1,
-    round: 1,
+test("project counts and summaries drop blocked counts", () => {
+  const state: ProjectState = {
+    projectId,
+    seq: 0,
+    router: { activity: "idle" },
+    counts: {
+      totalTickets: 0,
+      openTickets: 0,
+      runningTickets: 0,
+      pendingQuestions: 0,
+      totalQuestions: 0,
+    },
+    tickets: [],
+    questions: [],
   };
-  const full = { ...report, text: "Report", editedPaths: ["a.ts"] };
-  ok(ReportResponseSchema, { report: full });
-  ok(ReportResponseSchema, { report: { ...full, description: "x".repeat(280) } });
-  for (const change of [
-    { description: "x".repeat(281) },
-    { description: "  " },
-    { description: "line one\nline two" },
-    { title: "" },
-    { title: "x".repeat(121) },
-    { accepted: true },
-  ])
-    bad(ReportResponseSchema, { report: { ...full, ...change } });
+  ok(ProjectStateSchema, state);
+  bad(ProjectStateSchema, {
+    ...state,
+    counts: { ...state.counts, blockedTickets: 0 },
+  });
+  const activity = {
+    projectId,
+    routerActivity: "idle",
+    runningTicketCount: 0,
+    pendingQuestionCount: 0,
+  };
+  ok(ProjectActivitySummarySchema, activity);
+  bad(ProjectActivitySummarySchema, { ...activity, blockedTicketCount: 0 });
+});
 
-  const described = {
-    seq: 2,
-    at: 3,
-    workerId: "w-3",
-    type: "report.described" as const,
-    data: { description: "Explains the composition break", saved: true },
-  };
-  ok(TicketEventSchema, described);
-  ok(TicketEventSchema, { ...described, data: { ...described.data, saved: false } });
-  for (const data of [
-    { ...described.data, saved: "yes" },
-    { ...described.data, description: "x".repeat(281) },
-    { ...described.data, description: "a\rb" },
-    { ...described.data, description: "a\u2028b" },
-  ])
-    bad(TicketEventSchema, { ...described, data });
+test("ticketTitle, isClosedTicket and ticketTodoProgress follow Markdown conventions", () => {
+  assert.equal(ticketTitle("# First heading\n\n## Second\n"), "First heading");
+  assert.equal(ticketTitle("Lead paragraph\n\n### Deep heading ###\n"), "Deep heading ###");
+  assert.equal(ticketTitle("###### Six\n"), "Six");
+  assert.equal(ticketTitle("\n\n  Plain first line  \nmore text\n"), "Plain first line");
+  assert.equal(ticketTitle("  Plain first line  \n# Later heading\n"), "Later heading");
+  assert.equal(ticketTitle("###NoSpace\n"), "NoSpace");
+  assert.equal(ticketTitle("##   \nFallback line\n"), "Fallback line");
+  assert.equal(ticketTitle("   \n\n"), "");
+  assert.equal(ticketTitle(""), "");
+  assert.equal(ticketTitle("###"), "");
+
+  const long = `## ${"x".repeat(250)}`;
+  assert.equal(ticketTitle(long).length, 200);
+  const emojiTitle = `${"a".repeat(199)}😀bc`;
+  const clipped = ticketTitle(emojiTitle);
+  assert.equal(Array.from(clipped).length, 200);
+  assert.ok(clipped.endsWith("😀"));
+  assert.equal(/[\uD800-\uDBFF]$/.test(clipped), false);
+
+  assert.equal(isClosedTicket({}), false);
+  assert.equal(isClosedTicket({ closedAt: 0 }), true);
+  assert.equal(isClosedTicket({ closedAt: 10 }), true);
+
+  const progress = ticketTodoProgress(
+    [
+      "- [ ] open",
+      "- [x] done",
+      "- [X] done upper",
+      "  * [ ] star",
+      "+ [x] plus",
+      "12. [ ] numbered",
+      "- [] not a task",
+      "- [y] not a task",
+      "- [x]no trailing space",
+      "inline - [x] not at line start",
+    ].join("\n"),
+  );
+  assert.deepEqual(progress, { total: 6, completed: 3 });
+});
+
+test("summarizeTicket derives title, preview, todoProgress, activity and lastWorker", () => {
+  const openTicket = ticket({
+    content: "Plain lead\n\n- [ ] a\n- [x] b\n- [X] c",
+    profile: "Fast",
+  });
+  const untitled = summarizeTicket(ticket({ content: "" }));
+  ok(TicketSummarySchema, untitled);
+  assert.equal(untitled.title, "Untitled");
+  assert.equal(untitled.preview, undefined);
+
+  const open = summarizeTicket(openTicket);
+  ok(TicketSummarySchema, open);
+  assert.equal(open.title, "Plain lead");
+  assert.equal(open.activity, undefined);
+  assert.deepEqual(open.todoProgress, { total: 3, completed: 2 });
+  assert.equal(open.profile, "Fast");
+  assert.ok(open.preview?.startsWith("Plain lead"));
+
+  const running = worker({ activity: "running", startedAt: 20 });
+  const idleOpen = worker({ id: WorkerId.from(4), activity: "idle", startedAt: 15 });
+  const closedRunning = worker({
+    id: WorkerId.from(5),
+    activity: "closed",
+    closedAt: 30,
+    startedAt: 25,
+  });
+  assert.equal(summarizeTicket(ticket({ workers: [idleOpen] })).activity, "idle");
+  assert.equal(
+    summarizeTicket(ticket({ workers: [idleOpen, running, closedRunning] })).activity,
+    "running",
+  );
+  assert.equal(summarizeTicket(openTicket, { activity: "idle" }).activity, "idle");
+
+  const withReply = worker({
+    activity: "idle",
+    reply: { entryId: 9, summary: "Checked **all** paths" },
+    startedAt: 30,
+  });
+  const olderReply = worker({
+    id: WorkerId.from(4),
+    activity: "idle",
+    reply: { entryId: 3, summary: "Older" },
+    startedAt: 5,
+  });
+  assert.equal(replySummary(withReply), "Checked **all** paths");
+  const row = summarizeTicket(ticket({ workers: [olderReply, withReply, running] }));
+  assert.deepEqual(row.lastWorker, {
+    workerId: withReply.id,
+    title: withReply.title,
+    text: "Checked **all** paths",
+  });
+  const override = summarizeTicket(ticket({ workers: [olderReply, withReply] }), {
+    lastWorker: olderReply,
+  });
+  assert.equal(override.lastWorker?.workerId, olderReply.id);
+
+  const failed = worker({ failure: { reason: "crashed", detail: "exit 1" } });
+  assert.deepEqual(summarizeTicket(ticket({ workers: [failed] })).lastWorker?.failure, {
+    reason: "crashed",
+    detail: "exit 1",
+  });
+
+  const closed = summarizeTicket(ticket({ closedAt: 40, workers: [running] }), {
+    activity: "running",
+  });
+  assert.equal(closed.closedAt, 40);
+  assert.equal(closed.activity, undefined);
+  assert.equal(ticketPreview("## Heading\n\nBody `code` text"), "Heading: Body code text");
+});
+
+const question = (text: string): RouterQuestion => ({
+  id: QuestionId.from(1),
+  ticketId,
+  items: [{ question: text }],
+  status: "pending",
+  createdAt: 1,
+  updatedAt: 1,
+});
+
+test("ticketSearchText and searchTicketRows match content, questions and workers", () => {
+  const target = ticket({ content: "# Caching design\n\nUse a Redis cache for sessions." });
+  const other = ticket({
+    id: TicketId.from(2),
+    content: "# Billing\n\nInvoices only.",
+    updatedAt: 200,
+  });
+  const passages = (t: Ticket) =>
+    ticketSearchText(
+      t,
+      [{ id: WorkerId.from(3), title: "Cache benchmark", summary: "Measured redis latency" }],
+      t.id === target.id ? [question("Should Redis be clustered?")] : [],
+    );
+  const contentPassages = passages(target).filter((p) => p.where === "content");
+  assert.deepEqual(contentPassages, [{ where: "content", text: target.content }]);
+
+  const byContent = searchTicketRows([other, target], "redis sessions", passages);
+  assert.equal(byContent.length, 1);
+  assert.equal(byContent[0]?.ticket.id, target.id);
+  assert.equal(byContent[0]?.match?.where, "content");
+  assert.equal(byContent[0]?.match?.ticketId, target.id);
+  assert.ok(byContent[0]?.match?.text);
+
+  const byTitle = searchTicketRows([other, target], "caching", passages);
+  assert.equal(byTitle[0]?.ticket.id, target.id);
+  assert.equal(byTitle[0]?.match, undefined);
+
+  const byQuestion = searchTicketRows([other, target], "clustered", passages);
+  assert.equal(byQuestion[0]?.match?.where, "question");
+
+  const byWorker = searchTicketRows([other, target], "benchmark", passages);
+  assert.equal(byWorker[0]?.match?.where, "worker");
+  assert.equal(byWorker[0]?.match?.workerId, "w-3");
+
+  assert.deepEqual(searchTicketRows([other, target], "t-17", passages)[0]?.ticket.id, target.id);
+  assert.deepEqual(searchTicketRows([other, target], "missing", passages), []);
 });
 
 const emptyState: ProjectState = {
-  projectId: ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479"),
+  projectId,
   seq: 0,
   router: { activity: "idle" },
   counts: {
-    runningTickets: 0,
     totalTickets: 0,
+    openTickets: 0,
+    runningTickets: 0,
     pendingQuestions: 0,
     totalQuestions: 0,
-    blockedTickets: 0,
-    openTickets: 0,
   },
   tickets: [],
   questions: [],
 };
 
-test("a Ticket's activity follows its Workers without changing its status", () => {
-  const w = (n: number, status: TicketWorker["status"], at = n * 10) =>
-    worker({ id: WorkerId.from(n), status, startedAt: at, endedAt: at + 5 });
-  const activity = (workers: TicketWorker[], overrides: Partial<Ticket> = {}) => {
-    const row = summarizeTicket(ticket({ workers, ...overrides }));
-    ok(TicketSummarySchema, row);
-    assert.equal(row.status, overrides.status ?? "open");
-    return row.activity;
-  };
-  assert.equal(activity([]), undefined);
-  assert.equal(activity([w(1, "stopped")]), undefined);
-  assert.equal(activity([w(1, "replied"), w(2, "running")]), "running");
-  assert.equal(activity([w(1, "failed", 20), w(2, "replied", 21)]), "replied");
-  assert.equal(activity([w(1, "reported"), w(2, "failed")]), "failed");
-  assert.equal(activity([w(1, "failed"), w(2, "reported")]), "reported");
-  assert.equal(activity([w(1, "failed", 20), w(2, "reported", 21)]), "failed");
-  assert.equal(activity([w(1, "failed")], { round: 2 }), undefined);
-  assert.equal(activity([w(1, "stopping")], { status: "stopped" }), "stopping");
-  assert.equal(activity([w(1, "stopped")], { status: "stopped", activeTasks: 1 }), "stopping");
-  assert.equal(activity([w(1, "stopped")], { status: "stopped" }), undefined);
-  assert.equal(activity([w(1, "reported")], { status: "done", activeTasks: 1 }), undefined);
-});
-
-test("a Ticket names the reply to read next, the last saved report, or what failed", () => {
-  const first = worker({
-    status: "replied",
-    reply: { entryId: 8, specVersion: 1, summary: "Draft ready" },
-  });
-  const next = worker({ id: WorkerId.from(4), status: "reported" });
-  const reply = { entryId: 9, specVersion: 1, description: "Numbers **verified**" };
-  const saved = { ...next, title: "Check", reply };
-  const lastWorker = (workers: TicketWorker[], status: Ticket["status"] = "open") => {
-    const row = summarizeTicket(ticket({ workers, status }));
-    ok(TicketSummarySchema, row);
-    return row.lastWorker;
-  };
-  assert.deepEqual(lastWorker([first, saved]), {
-    workerId: first.id,
-    title: "Input",
-    text: "Draft ready",
-  });
-  assert.deepEqual(lastWorker([{ ...first, status: "stopped" }, saved]), {
-    workerId: saved.id,
-    title: "Check",
-    text: "Numbers verified",
-  });
-  const failure = { reason: "truncated_reply" };
-  assert.deepEqual(lastWorker([{ ...worker({ status: "failed" }), failure }]), {
-    workerId: first.id,
-    title: "Input",
-    failure,
-  });
-  assert.equal(lastWorker([saved], "done"), undefined);
-});
-
-test("commit patches replace authoritative summaries without interpreting timeline events", () => {
-  const workers = [
-    worker({ progress: "x".repeat(PROGRESS_CHARS + 10) }),
-    worker({ id: WorkerId.from(4), status: "waiting" }),
-    worker({ id: WorkerId.from(5), status: "replied" }),
-  ];
-  const row = summarizeTicket(ticket({ workers, activeTasks: 4 }));
-  ok(TicketSummarySchema, row);
-  assert.deepEqual(
-    row.workerProgress?.map((w) => [w.workerId, w.status]),
-    [
-      ["w-3", "running"],
-      ["w-4", "waiting"],
-    ],
-  );
-  assert.equal(row.workerProgress?.[0]?.progress?.length, PROGRESS_CHARS);
+test("commit patches replace authoritative summaries and project counts", () => {
+  const row = summarizeTicket(ticket({ workers: [worker()] }));
   const change: ProjectChange = {
     previousSeq: 0,
     seq: 1,
+    counts: { ...emptyState.counts, totalTickets: 1, openTickets: 1 },
     tickets: [row],
     removedTicketIds: [],
     questions: [],
@@ -333,56 +416,150 @@ test("commit patches replace authoritative summaries without interpreting timeli
   };
   const next = applyProjectChange(emptyState, change);
   assert.deepEqual(next.tickets, [row]);
-  const replacement = summarizeTicket(ticket({ activeTasks: 0, workers: [] }));
-  const update = { ...change, previousSeq: 1, seq: 2, tickets: [replacement] };
-  assert.throws(() => applyProjectChange(emptyState, update));
+  assert.equal(next.counts.totalTickets, 1);
   assert.throws(() => applyProjectChange(next, change));
-  const updated = applyProjectChange(next, update);
-  assert.deepEqual(updated.tickets, [replacement]);
-  assert.equal(next.tickets[0]?.activeTasks, 4);
-  const deleted = applyProjectChange(updated, {
+  const removed = applyProjectChange(next, {
     ...change,
-    previousSeq: 2,
-    seq: 3,
+    previousSeq: 1,
+    seq: 2,
+    counts: undefined,
     tickets: [],
     removedTicketIds: [row.id],
   });
-  assert.deepEqual(deleted.tickets, []);
+  assert.deepEqual(removed.tickets, []);
+  assert.equal(removed.counts.totalTickets, 1);
 });
 
-test("a finished Ticket's row says what was delivered and links to it, within a fixed size", () => {
-  const row = (acceptance: Partial<TicketAcceptance>, status: Ticket["status"] = "done") => {
-    const record: TicketAcceptance = {
-      reportWorkers: [],
-      revision: 2,
-      specVersion: 1,
-      by: "router",
-      at: 20,
-      ...acceptance,
-    };
-    const summary = summarizeTicket(ticket({ status, acceptances: [record] }));
-    ok(TicketSummarySchema, summary);
-    return summary.accepted;
+test("annotations and router framing drop specVersion and independent-check markers", () => {
+  const anchor = { kind: "ticket", ticketId, title: "Overlap" } as const;
+  assert.equal(isAnnotation({ source: anchor, excerpt: "quote" }), true);
+  assert.equal(isAnnotation({ source: { ...anchor, specVersion: 1 }, excerpt: "quote" }), false);
+  assert.equal(isAnnotation({ source: { ...anchor, todoId: "todo-1" }, excerpt: "quote" }), false);
+  assert.equal(isAnnotation({ source: { kind: "report", ticketId, workerId: "w-1" } }), false);
+  assert.equal(isAnnotation({ source: { kind: "delivery", ticketId, revision: 1 } }), false);
+
+  const block = annotationBlock([{ source: anchor, excerpt: "quote" }]);
+  assert.deepEqual(splitAnnotations(`${block}\nBody`).annotations, [
+    { source: anchor, excerpt: "quote" },
+  ]);
+
+  const brief = '<ticket title="Overlap">\nMarkdown body\n</ticket>\n\n';
+  const input = `${ROUTER_MESSAGE_PREFIX}${SPEC_CHANGED_NOTE}\n\n${brief}${ASSIGNMENT_HEADING}Check links.`;
+  assert.equal(stripRouterInputFraming(input), `${brief}Check links.`);
+  assert.equal(routerInputText(input), "Check links.");
+  assert.ok(!SPEC_CHANGED_NOTE.includes("ticket read"));
+});
+
+test("ticket HTTP client uses pinned routes and bodies without legacy methods", async () => {
+  type Call = {
+    method: string;
+    url: string;
+    body: string | undefined;
+    contentType: string | null;
+    signal: AbortSignal | null | undefined;
   };
-  const artifacts = [
-    { title: "Revised paper.pdf", path: "out/paper.pdf" },
-    { title: "Live preview", href: "https://example.com/live" },
-  ];
-  const conclusion = "Use **SQLite**. [Open demo](https://example.com/demo).";
-  assert.deepEqual(row({}), { at: 20 });
-  assert.deepEqual(row({ conclusion, artifacts }), {
-    at: 20,
-    text: "Use SQLite. Open demo.",
-    href: "https://example.com/demo",
+  const calls: Call[] = [];
+  const closedTicket = ticket({ closedAt: 500 });
+  const client = createEeveeClient({
+    baseUrl: "http://127.0.0.1:4173",
+    fetch: async (input, init) => {
+      const method = init?.method ?? "GET";
+      const headers = new Headers(init?.headers);
+      calls.push({
+        method,
+        url: String(input),
+        body: init?.body === undefined ? undefined : String(init.body),
+        contentType: headers.get("content-type"),
+        signal: init?.signal,
+      });
+      if (method === "DELETE") return Response.json({ ok: true, id: ticketId });
+      if (urlQueryOnly(String(input)))
+        return Response.json({ tickets: [], matches: [], more: false });
+      const isCloseRoute = String(input).endsWith("/close");
+      return Response.json({ ticket: isCloseRoute ? closedTicket : ticket() });
+    },
   });
-  assert.deepEqual(row({ artifacts }), {
-    at: 20,
-    text: "Revised paper.pdf · Live preview",
-    href: "https://example.com/live",
+
+  function urlQueryOnly(url: string) {
+    return new URL(url).search.length > 0;
+  }
+
+  assert.equal("stopTicket" in client, false);
+  assert.equal("setTicketAside" in client, false);
+
+  const base = `http://127.0.0.1:4173/api/projects/${projectId}/tickets/${ticketId}`;
+  const { signal } = new AbortController();
+
+  await client.getTicket(projectId, ticketId);
+  assert.deepEqual(calls.at(-1), {
+    method: "GET",
+    url: base,
+    body: undefined,
+    contentType: null,
+    signal: undefined,
   });
-  const many = Array.from({ length: 50 }, () => ({ title: "t".repeat(160) }));
-  assert.equal(row({ artifacts: many })?.text?.length, 500);
-  assert.equal(row({ conclusion }, "open"), undefined);
+
+  await client.searchTickets(projectId, { q: "redis", limit: 5 }, signal);
+  assert.equal(calls.at(-1)?.method, "GET");
+  assert.equal(
+    calls.at(-1)?.url,
+    `http://127.0.0.1:4173/api/projects/${projectId}/tickets?q=redis&limit=5`,
+  );
+  assert.equal(calls.at(-1)?.signal, signal);
+
+  assert.deepEqual(await client.openTicket(projectId, ticketId, signal), { ticket: ticket() });
+  assert.deepEqual(calls.at(-1), {
+    method: "POST",
+    url: `${base}/open`,
+    body: "{}",
+    contentType: "application/json",
+    signal,
+  });
+
+  const closed = await client.closeTicket(projectId, ticketId, signal);
+  assert.equal(closed.ticket.closedAt, 500);
+  assert.deepEqual(calls.at(-1), {
+    method: "POST",
+    url: `${base}/close`,
+    body: "{}",
+    contentType: "application/json",
+    signal,
+  });
+
+  const edit = { oldText: "first", newText: "updated" };
+  await client.editTicket(projectId, ticketId, edit, signal);
+  assert.deepEqual(calls.at(-1), {
+    method: "POST",
+    url: `${base}/edit`,
+    body: JSON.stringify(edit),
+    contentType: "application/json",
+    signal,
+  });
+
+  await client.closeWorker(projectId, ticketId, WorkerId.from(3), signal);
+  assert.deepEqual(calls.at(-1), {
+    method: "POST",
+    url: `${base}/workers/w-3/close`,
+    body: "{}",
+    contentType: "application/json",
+    signal,
+  });
+
+  assert.deepEqual(await client.deleteTicket(projectId, ticketId, signal), {
+    ok: true,
+    id: ticketId,
+  });
+  assert.deepEqual(calls.at(-1), {
+    method: "DELETE",
+    url: base,
+    body: undefined,
+    contentType: null,
+    signal,
+  });
+
+  await client.deleteTicket(projectId, ticketId);
+  assert.equal(calls.at(-1)?.body, undefined);
+  assert.equal(calls.at(-1)?.signal, undefined);
 });
 
 test("only explicit HTTP addresses become links, without the Markdown around them", () => {

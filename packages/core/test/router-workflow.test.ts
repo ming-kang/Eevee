@@ -2,16 +2,10 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { annotationBlock, splitAnnotations, TicketId, WorkerId } from "@eevee/protocol";
 import {
-  annotationBlock,
-  splitAnnotations,
-  TicketId,
-  ticketActivity,
-  WorkerId,
-} from "@eevee/protocol";
-import {
-  conversationEntries,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
@@ -24,62 +18,49 @@ function tool(name: string, args: Parameters<typeof call>[1] = {}) {
   return reply([call(name, args)], { stopReason: "toolUse" });
 }
 
-test("a user can correct an ongoing check and resume it after restart through the Router alone", async (t) => {
+test("a user can correct an ongoing check, publish a reply link and resume on a fresh Worker after restart", async (t) => {
   let ticketId = TicketId.from(1);
   let workerId = WorkerId.from(1);
+  let reopenedOnce = false;
   let asked = false;
   const briefs: string[] = [];
   const errors: string[] = [];
+  let replyLink = "";
   const f = await openTestProject({
     setup: (dir) => writeFile(join(dir, "paper.md"), "# Paper\n\nFigure 6\n"),
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
+
+      if (last?.role === "user") {
+        if (text.endsWith("Compare Figure 6."))
+          return tool("ask_router", { question: "Which dataset?" });
+        if (text.includes("Use the updated brief.")) {
+          briefs.push(text);
+          return reply("Figure 6 differs from v3. No data changed.");
+        }
+        if (text.endsWith("Verify correction.")) return reply("Figure 6 now matches.");
+      }
+
       if (last?.role === "toolResult") {
         if (last.isError) {
           errors.push(text);
           return reply("Tool failed.");
         }
-        if (text.startsWith("Created t-")) {
-          ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
-          return tool("worker", {
-            action: "start",
-            profile: "Balanced",
-            ticketId,
-            title: "Data",
-            prompt: "Compare Figure 6.",
-          });
-        }
-        if (text.startsWith("Started Worker"))
-          workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(text)?.[1]);
-        if (text.startsWith("Updated t-") && text.includes("[open, running]"))
-          return tool("worker", {
-            action: "send",
-            workerId,
-            message: "Use the updated brief.",
-          });
-        if (text.startsWith("<ticket ")) {
-          briefs.push(text);
+        if (last.toolName === "ask_router")
           return reply("Figure 6 differs from v3. No data changed.");
-        }
-        if (last.toolName === "report") {
-          return tool("ticket", {
-            action: "accept",
-            ticketId,
-            reportWorkers: [workerId],
-            artifacts: [{ title: "Figure 6", workerId, path: "paper.md", line: 3 }],
-          });
-        }
-        if (text.includes("Delivery: eevee:"))
-          return reply(
-            `Check complete. [Figure 6](${/Figure 6: (eevee:\S+)/.exec(text)?.[1]}) differs from the data.`,
-          );
-        if (text.includes("Accepted by router"))
-          return tool("ticket", {
-            action: "reopen",
-            ticketId,
-          });
-        if (text.startsWith("Updated t-") && text.includes("[open]"))
+        if (text.startsWith("Opened t-") && !text.includes("[closed]")) {
+          ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
+          if (!reopenedOnce) {
+            reopenedOnce = true;
+            return tool("worker", {
+              action: "start",
+              profile: "Balanced",
+              ticketId,
+              title: "Data",
+              prompt: "Compare Figure 6.",
+            });
+          }
           return tool("worker", {
             action: "start",
             profile: "Balanced",
@@ -87,38 +68,66 @@ test("a user can correct an ongoing check and resume it after restart through th
             title: "Recheck",
             prompt: "Verify correction.",
           });
+        }
+        if (text.startsWith("Started Worker") && text.includes(workerId)) {
+          return tool("end_turn");
+        }
+        if (text.startsWith("Started Worker")) {
+          workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(text)?.[1]);
+          return tool("end_turn");
+        }
+        if (
+          text.startsWith("Updated t-") &&
+          last.toolName === "ticket" &&
+          /\| open Workers /.test(text)
+        ) {
+          return tool("worker", {
+            action: "send",
+            workerId,
+            message: "Use the updated brief.",
+          });
+        }
+        if (last.toolName === "worker" && text.startsWith("Closed Worker")) {
+          return tool("ticket", { action: "close", ticketId });
+        }
+        if (
+          last.toolName === "ticket" &&
+          text.startsWith("Updated t-") &&
+          text.includes("[closed]")
+        ) {
+          return reply(`Check complete. [Reply](${replyLink}) differs from the data.`);
+        }
         return tool("end_turn");
       }
-      if (text === "Check my paper.")
-        return tool("ticket", { action: "create", title: "Paper", body: "Compare v1." });
-      if (text.endsWith("Compare Figure 6."))
-        return tool("ask_router", { question: "Which dataset?" });
-      if (text.endsWith("Which dataset?")) asked = true;
+
       const note = splitAnnotations(text).annotations[0];
-      if (note?.source?.kind === "ticket" && note.feedback)
+      if (note?.source?.kind === "ticket" && note.feedback) {
         return tool("ticket", {
           action: "edit",
           ticketId: note.source.ticketId,
-          body: note.feedback,
+          oldText: "Compare v1.",
+          newText: note.feedback,
         });
-      if (text.endsWith("Use the updated brief.")) return tool("ticket", { action: "read" });
+      }
+      if (text.startsWith("[Worker question:") && text.includes("Which dataset?")) {
+        asked = true;
+        return tool("end_turn");
+      }
       if (
         text.startsWith("[Worker reply:") &&
         text.includes(workerId) &&
         text.includes("No data changed.")
       ) {
-        const ref = /reply=(w-\d+:\d+)/.exec(text)?.[1];
-        assert.ok(ref, text);
-        assert.ok(ref.startsWith(`${workerId}:`), text);
-        return tool("report", {
-          action: "save",
-          reply: ref,
-          description: "Checked the discrepancy.",
-        });
+        const link = /\[(eevee:w-\d+\/m-\d+)\]\(eevee:w-\d+\/m-\d+\)/.exec(text)?.[1];
+        assert.ok(link, text);
+        assert.ok(link.startsWith(`eevee:${workerId}/m-`), text);
+        replyLink = link;
+        return tool("worker", { action: "close", workerId });
       }
+      if (text === "Check my paper.")
+        return tool("ticket", { action: "open", content: "# Paper\n\nCompare v1.\n" });
       if (text === "I fixed Figure 6. Check again.")
-        return tool("ticket", { action: "read", ticketId });
-      if (text.endsWith("Verify correction.")) return reply("Figure 6 now matches.");
+        return tool("ticket", { action: "open", ticketId });
       return tool("end_turn");
     }, 80),
   });
@@ -130,41 +139,57 @@ test("a user can correct an ongoing check and resume it after restart through th
     "internal question",
   );
   const ticket = await p.tickets.get(ticketId);
-  assert.equal(ticket.workers[0]?.status, "waiting");
+  assert.equal(
+    ticket.workers[0]?.activity,
+    "running",
+    "question-sleeping Worker is still open work",
+  );
   assert.deepEqual(await p.questions.list(), []);
+
   await p.router.send(
     annotationBlock([
       {
-        source: { kind: "ticket", ticketId, title: ticket.title, specVersion: ticket.specVersion },
-        excerpt: ticket.body,
+        source: { kind: "ticket", ticketId, title: "Paper" },
+        excerpt: "Compare v1.",
         feedback: "Compare v3.",
       },
     ]),
   );
-  await waitFor(() => isProjectQuiet(p), "Router delivery");
+  await waitFor(() => isProjectQuiet(p), "corrected workflow completed");
   assert.deepEqual(errors, []);
   assert.match(briefs[0] ?? "", /Compare v3/);
+  assert.match(briefs[0] ?? "", /eevee:|SPEC_CHANGED|\[Ticket updated\]/);
+  assert.ok(replyLink.startsWith(`eevee:${workerId}/m-`));
+
   const first = await p.tickets.get(ticketId);
-  assert.equal(first.status, "done");
-  assert.equal(first.workers[0]?.status, "reported");
-  assert.equal(first.workers[0]?.reply?.description, "Checked the discrepancy.");
-  const [accepted] = first.acceptances;
-  assert.ok(accepted?.artifacts?.[0]);
-  assert.equal(accepted.specVersion, 2);
-  const link = `eevee:${ticketId}/delivery/${accepted.revision}/item/1`;
-  const replies = (await conversationEntries(p.root))
+  assert.ok(first.closedAt !== undefined);
+  assert.ok(first.workers[0]?.closedAt !== undefined);
+  assert.equal(first.workers[0]?.activity, "closed");
+  assert.ok(first.workers[0]?.reply?.entryId);
+  const replies = (
+    await p.root.entries({ order: "ascending" }, 300, undefined, BACKGROUND_CONTEXT)
+  ).items
     .flatMap((entry) => entry.model ?? [])
     .filter((m) => m.role === "assistant")
     .map(messageText)
     .filter(Boolean);
-  assert.deepEqual(replies, [`Check complete. [Figure 6](${link}) differs from the data.`]);
+  assert.deepEqual(replies, [`Check complete. [Reply](${replyLink}) differs from the data.`]);
+
   const resumed = await f.restart();
   await resumed.router.send("I fixed Figure 6. Check again.");
   await waitFor(() => isProjectQuiet(resumed), "recheck on a fresh Worker");
   assert.deepEqual(errors, []);
   const second = await resumed.tickets.get(ticketId);
-  assert.equal(ticketActivity(second), "replied");
+  assert.equal(second.closedAt, undefined);
   assert.equal(second.workers.length, 2);
   assert.notEqual(second.workers[0]?.id, second.workers[1]?.id);
-  assert.deepEqual(second.acceptances, [accepted]);
+  assert.ok(
+    second.workers[0]?.closedAt !== undefined,
+    "reopening Ticket never reopens closed Worker",
+  );
+  assert.equal(second.workers[1]?.closedAt, undefined);
+  assert.equal(
+    (await resumed.tickets.result(ticketId, second.workers[1]?.id as WorkerId)).text,
+    "Figure 6 now matches.",
+  );
 });

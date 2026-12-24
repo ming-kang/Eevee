@@ -20,12 +20,12 @@ import {
 } from "@earendil-works/pi-mcp";
 import type { ProjectHandle } from "@eevee/core";
 import type {
-  CreateTicketRequest,
   ModelChoice,
   SendTicketResponse,
   Ticket,
   TicketId,
-  UpdateTicketRequest,
+  TicketTextEditRequest,
+  WorkerId,
   WorkerTarget,
 } from "@eevee/protocol";
 import { ProjectId } from "@eevee/protocol";
@@ -49,8 +49,11 @@ export function apiError(status: number, code?: string): (error: unknown) => boo
 
 export type RouterWorkFixture = Disposable & {
   readonly handle: ProjectHandle;
-  create(input: CreateTicketRequest): Promise<Ticket>;
-  update(ticketId: TicketId, input: UpdateTicketRequest): Promise<Ticket>;
+  create(input: { readonly content: string; readonly profile?: string }): Promise<Ticket>;
+  open(ticketId: TicketId): Promise<Ticket>;
+  edit(ticketId: TicketId, input: TicketTextEditRequest): Promise<Ticket>;
+  close(ticketId: TicketId): Promise<Ticket>;
+  closeWorker(workerId: WorkerId): Promise<Ticket>;
   send(ticketId: TicketId, target: WorkerTarget, content: string): Promise<SendTicketResponse>;
 };
 
@@ -65,7 +68,10 @@ export async function createRouterWork(
     handle,
     [Symbol.dispose]: release,
     create: (input) => handle.router.work.create({ profile: "Balanced", ...input }),
-    update: (ticketId, input) => handle.router.work.update(ticketId, input),
+    open: (ticketId) => handle.router.work.open(ticketId, "router"),
+    edit: (ticketId, input) => handle.router.work.edit(ticketId, input),
+    close: (ticketId) => handle.router.work.close(ticketId, "router"),
+    closeWorker: (workerId) => handle.router.work.closeWorker(workerId, "router"),
     send: (ticketId, target, content) =>
       handle.router.work.send(ticketId, target, content, nextRouterTaskId++),
   };

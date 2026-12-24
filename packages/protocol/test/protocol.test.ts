@@ -33,6 +33,7 @@ import {
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
+  NoticeDataSchema,
   PROVIDER_BASE_URL_ERRORS,
   ProjectId,
   parseAgentDocPayload,
@@ -51,9 +52,11 @@ import {
   resolveRedactedSecret,
   SchemaValidationError,
   TicketId,
+  TicketUpdateNoticeDataSchema,
   TreeQuerySchema,
   validateProviderBaseUrlCode,
   validateTaskReadOptions,
+  WorkerReplyNoticeDataSchema,
 } from "../src/index.ts";
 import { serveFrames } from "./fake-web-socket.ts";
 
@@ -250,7 +253,6 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
       totalTickets: 0,
       pendingQuestions: 0,
       totalQuestions: 0,
-      blockedTickets: 0,
       openTickets: 0,
     },
     tickets: [],
@@ -459,18 +461,20 @@ test("doc and Worker notice parsers and task line matchers", () => {
   assert.equal(parseSubmissionQueuePayload({ items: [{ id: "bad" }] }), undefined);
   assert.ok(parseAgentDocPayload({ maxTurns: 1, cwd: "/ws" }));
   assert.equal(parseAgentDocPayload({ maxTurns: 0 }), undefined);
+  const reply = {
+    ticketId: "t-17",
+    status: "replied",
+    workerId: "w-3",
+    title: "Docs",
+    body: "Ready",
+    editedPaths: [],
+  };
   const notices = [
+    { type: "worker_replies", replies: [reply] },
     {
       type: "worker_replies",
       replies: [
-        {
-          ticketId: "t-17",
-          status: "replied",
-          workerId: "w-3",
-          title: "Docs",
-          body: "Ready",
-          editedPaths: [],
-        },
+        { ...reply, status: "stopped", closedBy: "user", answerEntryId: 9, workerTitle: "W" },
       ],
     },
     {
@@ -486,11 +490,37 @@ test("doc and Worker notice parsers and task line matchers", () => {
       questions: ["Proceed?"],
       answers: ["yes"],
     },
+    {
+      type: "ticket_update",
+      ticketId: "t-17",
+      body: "User closed Ticket t-17. Do not reopen it unless the user asks.",
+    },
   ];
   for (const notice of notices) {
+    ok(NoticeDataSchema, notice);
     assert.deepEqual(parseNoticeData(notice), notice);
   }
+  ok(WorkerReplyNoticeDataSchema, reply);
+  ok(TicketUpdateNoticeDataSchema, notices.at(-1));
   assert.equal(parseNoticeData({ type: "worker_replies", replies: [] }), undefined);
+  for (const legacy of [
+    { ...reply, blocked: true },
+    { ...reply, specVersion: 2 },
+    { ...reply, currentSpecVersion: 3 },
+  ]) {
+    assert.equal(parseNoticeData({ type: "worker_replies", replies: [legacy] }), undefined);
+  }
+  assert.equal(parseNoticeData({ type: "ticket_update", ticketId: "t-0", body: "bad" }), undefined);
+  assert.equal(parseNoticeData({ type: "ticket_update", ticketId: "t-17" }), undefined);
+  assert.equal(
+    parseNoticeData({
+      type: "question_answered",
+      questionId: "q-1",
+      questions: [],
+      answers: [],
+    }),
+    undefined,
+  );
   assert.equal(buildTaskLineMatcher("ERR")("Fatal error occurred"), true);
   assert.equal(buildTaskLineMatcher("ERR")("all good"), false);
   assert.throws(() => buildTaskLineMatcher(""), /must not be empty/);

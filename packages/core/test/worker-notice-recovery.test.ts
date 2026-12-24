@@ -5,66 +5,67 @@ import * as ai from "@earendil-works/pi-ai";
 import { createRegistry, Harness, InboxDoc, type Storage } from "@earendil-works/pi-durable";
 import {
   extractContentText,
+  formatEeveeRef,
   parseNoticeData,
   type TicketId,
-  type WorkerId,
+  WorkerId,
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, TicketDoc, WorkerRunDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
-import { RouterOutboxDoc } from "../src/router-outbox.ts";
+import { enqueueReplyNoticeInTx, RouterOutboxDoc } from "../src/router-outbox.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { finishWorkerRunInTx, formatEditedPaths } from "../src/worker-report.ts";
+import { finishWorkerRunInTx } from "../src/worker-report.ts";
 import * as fx from "./project-fixture.ts";
 
 const CTX = BACKGROUND_CONTEXT;
 const TITLE = "Batch";
-const BLOCKED = "Waiting for credentials.";
-const PROGRESS = "Missing API key";
-const DELIVERED = "Shipped fix B.";
-const FOLLOW_UP = "Follow up.";
-const TICKET = { title: TITLE, todos: [{ text: "Key" }, { text: "Fix" }] };
+const FIRST_TEXT = "First worker complete answer.";
+const SECOND_TEXT = "Second worker complete answer.";
+const TICKET = { content: `# ${TITLE}\n` };
 const say = ai.fauxAssistantMessage;
 const { lastNonSystem: lastOf, messageText: textOf, waitFor: wait } = fx;
 
 type Seeded = { id: TicketId; a: WorkerId; b: WorkerId; entryA: number; entryB: number };
 type Gate = ReturnType<typeof Promise.withResolvers<void>>;
 
-async function seed(h: Harness, id: TicketId): Promise<Seeded> {
+async function seedReplies(h: Harness, id: TicketId): Promise<Seeded> {
   return h.commit(async (tx) => {
-    const ticket = (await tx.doc(TicketDoc, id, null)).ticket;
+    const doc = await tx.doc(TicketDoc, id, null);
+    const ticket = doc.ticket;
     assert.ok(ticket);
     const [a, b] = ticket.workers;
     assert.ok(a && b);
-    const specs = [
-      { w: a, text: BLOCKED, outcome: "blocked" as const, edited: ["src/a.ts"] },
-      { w: b, text: DELIVERED, outcome: undefined, edited: ["src/b.ts"] },
-    ] as const;
-    const entries: number[] = [];
-    for (const { w, text, outcome, edited } of specs) {
-      const cid = workerConversationId(w.id);
-      const entry = await tx.appendEntry(cid, { kind: "test.reply", model: [say(text)] });
-      const state = await tx.doc(WorkerRunDoc, cid);
-      if (outcome) {
-        w.progress = PROGRESS;
-        state.outcome = outcome;
-      }
-      state.editedPaths = [...edited];
-      state.specVersionRead = 1;
-      const end = { outcome: "answered" as const, text, entryId: entry.id, truncated: false };
-      await finishWorkerRunInTx(tx, ticket, w, state, end);
-      entries.push(entry.id);
-    }
-    const [entryA, entryB] = entries;
-    assert.ok(entryA && entryB);
-    return { id, a: a.id, b: b.id, entryA, entryB };
+    const stateA = await tx.doc(WorkerRunDoc, workerConversationId(a.id));
+    const stateB = await tx.doc(WorkerRunDoc, workerConversationId(b.id));
+    stateA.runStartedAt = 1;
+    stateB.runStartedAt = 1;
+    stateA.editedPaths = ["src/a.ts"];
+    stateB.editedPaths = ["src/b.ts"];
+    const entryARec = await tx.appendEntry(workerConversationId(a.id), {
+      kind: "pi.assistant",
+      model: [say(FIRST_TEXT)],
+    });
+    const entryBRec = await tx.appendEntry(workerConversationId(b.id), {
+      kind: "pi.assistant",
+      model: [say(SECOND_TEXT)],
+    });
+    await finishWorkerRunInTx(tx, ticket, a, stateA, {
+      outcome: "answered",
+      text: FIRST_TEXT,
+      entryId: entryARec.id,
+      truncated: false,
+    });
+    await finishWorkerRunInTx(tx, ticket, b, stateB, {
+      outcome: "answered",
+      text: SECOND_TEXT,
+      entryId: entryBRec.id,
+      truncated: false,
+    });
+    return { id, a: a.id, b: b.id, entryA: entryARec.id, entryB: entryBRec.id };
   }, CTX);
 }
 
-const RUNS = {
-  1: { blocked: true, text: BLOCKED, edited: ["src/a.ts"] },
-  2: { text: DELIVERED, edited: ["src/b.ts"] },
-} as const;
 function noticeParts(data: unknown, content: unknown): WorkerReplyNoticeData[] {
   const notice = parseNoticeData(data);
   if (notice?.type !== "worker_replies") return [];
@@ -77,7 +78,14 @@ function noticeParts(data: unknown, content: unknown): WorkerReplyNoticeData[] {
       text,
     );
     assert.ok(text.includes(report.body));
-    assert.ok(text.includes(formatEditedPaths(report.editedPaths)));
+    if (report.answerEntryId !== undefined) {
+      const link = formatEeveeRef({
+        kind: "message",
+        workerId: report.workerId,
+        entryId: report.answerEntryId,
+      });
+      assert.ok(text.includes(`Reply link: [${link}](${link})`), text);
+    }
   }
   return notice.replies;
 }
@@ -94,45 +102,33 @@ async function queuedBatch(project: ProjectHandle) {
 }
 
 async function expectReports(project: ProjectHandle, seed: Seeded, parts: WorkerReplyNoticeData[]) {
-  const ticket = await project.tickets.get(seed.id);
   assert.deepEqual(parts.map((p) => p.workerId).sort(), [seed.a, seed.b].sort());
-  for (const run of [1, 2] as const) {
-    const workerId = run === 1 ? seed.a : seed.b;
-    const report = parts.find((p) => p.workerId === workerId);
-    assert.ok(report);
-    const text = report.body;
-    const expected = RUNS[run];
-    const result = await project.tickets.result(seed.id, workerId);
-    assert.equal(result.text, expected.text);
-    assert.deepEqual(result.editedPaths, expected.edited);
-    const entryId = run === 1 ? seed.entryA : seed.entryB;
-    assert.equal((await fx.workerOf(project, seed.id, workerId)).reply?.entryId, entryId);
-    assert.deepEqual(report, {
+  for (const part of parts) {
+    const isA = part.workerId === seed.a;
+    const text = isA ? FIRST_TEXT : SECOND_TEXT;
+    const edited = isA ? ["src/a.ts"] : ["src/b.ts"];
+    const entryId = isA ? seed.entryA : seed.entryB;
+    assert.deepEqual(part, {
       body: text,
       ticketId: seed.id,
-      workerId,
-      workerTitle: run === 1 ? "Check" : "Fix",
+      workerId: part.workerId,
+      workerTitle: isA ? "Check" : "Fix",
       title: TITLE,
       status: "replied",
-      ...("blocked" in expected && { blocked: true }),
-      specVersion: 1,
-      currentSpecVersion: ticket.specVersion,
       answerEntryId: entryId,
-      editedPaths: expected.edited,
+      editedPaths: edited,
     });
-    assert.ok(text.startsWith(expected.text), text);
-    assert.ok(!text.includes(formatEditedPaths(result.editedPaths)));
-    assert.ok(!text.includes(run === 1 ? DELIVERED : BLOCKED));
-    if (run === 1) {
-      assert.ok(text.includes("Open to-dos (2/2)"));
-      assert.ok(text.includes(`Progress: ${PROGRESS}`));
-    }
+    const result = await project.tickets.result(seed.id, part.workerId);
+    assert.equal(result.text, text);
+    assert.deepEqual(result.editedPaths, edited);
+    assert.equal((await fx.workerOf(project, seed.id, part.workerId)).reply?.entryId, entryId);
+    assert.equal((await fx.workerOf(project, seed.id, part.workerId)).closedAt, undefined);
   }
 }
 
 async function outbox(h: Pick<Harness, "snapshot">): Promise<string[]> {
   const pending = (await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? [];
-  return pending.map(({ workerId, urgent }) => `${workerId}${urgent ? ":urgent" : ""}`);
+  return pending.map(({ reply, urgent }) => `${reply.workerId}${urgent ? ":urgent" : ""}`);
 }
 
 function responder(gate?: { entered: Gate; release: Gate }): ai.FauxResponseFactory {
@@ -165,7 +161,7 @@ async function deliveredReports(project: ProjectHandle) {
   );
 }
 
-test("reopening delivers both buffered Worker reports exactly once in one batch", async (t) => {
+test("reopening delivers both buffered Worker replies exactly once in one batch with reply links", async (t) => {
   const f = await fx.openTestProject({
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fx.fauxResponses(responder()),
@@ -176,8 +172,8 @@ test("reopening delivers both buffered Worker reports exactly once in one batch"
   await f.restart(async (storage, models) => {
     const h = await Harness.open(storage, { models, registry: createRegistry() }, CTX);
     try {
-      batch = await seed(h, id);
-      assert.deepEqual(await outbox(h), [`${batch.a}:urgent`, batch.b]);
+      batch = await seedReplies(h, id);
+      assert.deepEqual(await outbox(h), [batch.a, batch.b]);
     } finally {
       await h.close(CTX);
     }
@@ -185,17 +181,16 @@ test("reopening delivers both buffered Worker reports exactly once in one batch"
   assert.ok(batch);
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt) await f.restart();
-    await wait(() => fx.isProjectQuiet(f.project), "recovered reports");
+    await wait(() => fx.isProjectQuiet(f.project), "recovered replies");
     await expectReports(f.project, batch, await deliveredReports(f.project));
   }
 });
 
-test("a fresh Worker preserves queued reports until an explicit stop withdraws them", async (t) => {
+test("Router closeWorker withdraws that Worker queued reply notices while other Worker notices stay queued", async (t) => {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const f = await fx.openTestProject({
     prefix: "eevee-worker-notice-busy-",
-
     config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
     responses: fx.fauxResponses(responder({ entered, release }), 30),
   });
@@ -207,48 +202,74 @@ test("a fresh Worker preserves queued reports until an explicit stop withdraws t
   await p.router.send("hold");
   await entered.promise;
   const id = await startPair(p);
-  const s = await seed(p.harness, id);
-  await wait(async () => (await queuedBatch(p)).length === 2, "batch");
+  const s = await seedReplies(p.harness, id);
+  await wait(async () => (await queuedBatch(p)).length === 2, "batch queued");
   await expectReports(p, s, await queuedBatch(p));
-  const a3 = await fx.routerSendTicket(p, id, { kind: "start", title: "Recheck" }, FOLLOW_UP);
-  await expectReports(p, s, await queuedBatch(p));
-  assert.equal((await p.tickets.get(id)).workers.at(-1)?.status, "queued");
-  await p.tickets.stop(id, { status: "stopped", allWorkers: true });
-  assert.deepEqual(await queuedBatch(p), []);
-  assert.deepEqual(await outbox(p.harness), [
-    `${s.a}:urgent`,
-    `${s.b}:urgent`,
-    `${a3.workerId}:urgent`,
-  ]);
-  release.resolve();
-  f.config.update(({ limits, ...c }) => ({ ...c, limits: { ...limits, maxActiveWorkers: 2 } }));
-  await p.configApplied();
-  await wait(() => fx.isProjectQuiet(p), "explicit stop");
-  for (const idToCheck of [s.a, s.b, a3.workerId])
-    assert.equal((await fx.workerOf(p, id, idToCheck)).status, "stopped");
+
+  const third = await fx.routerSendTicket(p, id, { kind: "start", title: "Recheck" }, "FOLLOW_UP");
+  assert.equal((await queuedBatch(p)).length, 2);
+
+  await fx.routerCloseWorker(p, s.a);
+  const afterFirstClose = await queuedBatch(p);
   assert.deepEqual(
-    (await deliveredReports(p)).map((part) => [part.workerId, part.status]),
-    [
-      [s.a, "stopped"],
-      [s.b, "stopped"],
-      [a3.workerId, "stopped"],
-    ],
+    afterFirstClose.map((part) => part.workerId),
+    [s.b],
+  );
+  assert.equal((await fx.workerOf(p, id, s.a)).closedAt !== undefined, true);
+
+  await fx.routerCloseWorker(p, s.b);
+  assert.deepEqual(await queuedBatch(p), []);
+  assert.deepEqual(await outbox(p.harness), []);
+
+  await fx.routerCloseWorker(p, third.workerId);
+  release.resolve();
+  await wait(() => fx.isProjectQuiet(p), "Router released after closes");
+  for (const idToCheck of [s.a, s.b, third.workerId]) {
+    const worker = await fx.workerOf(p, id, idToCheck);
+    assert.ok(worker.closedAt !== undefined);
+  }
+  assert.ok(
+    (await fx.workerOf(p, id, s.a)).reply !== undefined,
+    "Router close keeps reply pointer",
   );
 });
 
-test("recovers a stopped queued Worker notice after a transient outbox snapshot rejection", async (t) => {
+async function enqueueSyntheticReply(
+  project: ProjectHandle,
+  ticketId: TicketId,
+  workerId: WorkerId,
+) {
+  await project.harness.commit(async (tx) => {
+    await enqueueReplyNoticeInTx(
+      tx,
+      {
+        body: "Synthetic buffered body",
+        ticketId,
+        status: "replied",
+        workerId,
+        workerTitle: "Queued",
+        title: "Queued notice",
+        answerEntryId: 1,
+        editedPaths: [],
+      },
+      Date.now(),
+      true,
+    );
+  }, CTX);
+}
+
+test("recovers a queued outbox reply notice after a transient outbox snapshot rejection", async (t) => {
   const errors: unknown[] = [];
   const f = await fx.openTestProject({
     prefix: "eevee-worker-notice-retry-",
-
     config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
     responses: fx.fauxResponses(responder()),
     project: { onError: (error) => errors.push(error) },
   });
   t.after(() => f.close());
 
-  const { id } = await fx.routerCreateTicket(f.project, { title: "Queued stop" });
-  await fx.routerSendTicket(f.project, id, { kind: "start", title: "Queued" }, "Wait in queue.");
+  const { id } = await fx.routerCreateTicket(f.project, { content: "# Queued notice\n" });
+  const workerId = WorkerId.from(77);
   await f.project.settled();
 
   const harness = f.project.harness;
@@ -264,8 +285,7 @@ test("recovers a stopped queued Worker notice after a transient outbox snapshot 
     return originalSnapshot(...args);
   }) as Harness["snapshot"];
 
-  await f.project.tickets.stop(id, { status: "stopped", allWorkers: true });
-
+  await enqueueSyntheticReply(f.project, id, workerId);
   await wait(() => errors.length === 1, "transient outbox error");
   await f.project.settled();
   assert.ok(
@@ -273,14 +293,13 @@ test("recovers a stopped queued Worker notice after a transient outbox snapshot 
     "durable pending notice must not be stranded with project.busy === false",
   );
 
-  await wait(() => fx.isProjectQuiet(f.project), "recovered stopped queued Worker notice");
+  await wait(() => fx.isProjectQuiet(f.project), "recovered reply notice");
   assert.deepEqual(await outbox(harness), []);
-  const [worker] = (await f.project.tickets.get(id)).workers;
-  assert.equal(worker?.status, "stopped");
   assert.deepEqual(
-    (await deliveredReports(f.project)).map((part) => [part.workerId, part.status]),
-    [[worker.id, "stopped"]],
+    (await deliveredReports(f.project)).map((part) => [part.workerId, part.status, part.body]),
+    [[workerId, "replied", "Synthetic buffered body"]],
   );
+  assert.equal((await f.project.tickets.get(id)).closedAt, undefined);
   assert.equal(errors.length, 1);
 });
 
@@ -289,7 +308,6 @@ test("real storage failure during notice delivery closes harness without retryin
   const reports: string[] = [];
   const f = await fx.openTestProject({
     prefix: "eevee-worker-notice-storage-fail-",
-
     config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
     responses: fx.fauxResponses(responder()),
     project: {
@@ -303,13 +321,8 @@ test("real storage failure during notice delivery closes harness without retryin
     await f.close();
   });
 
-  const { id } = await fx.routerCreateTicket(f.project, { title: "Storage fail" });
-  const started = await fx.routerSendTicket(
-    f.project,
-    id,
-    { kind: "start", title: "Queued" },
-    "Wait in queue.",
-  );
+  const { id } = await fx.routerCreateTicket(f.project, { content: "# Storage fail\n" });
+  const started = { workerId: WorkerId.from(78) };
   await f.project.settled();
 
   let failOutboxCommit = false;
@@ -344,7 +357,7 @@ test("real storage failure during notice delivery closes harness without retryin
   };
 
   failOutboxCommit = true;
-  await f.project.tickets.stop(id, { status: "stopped", allWorkers: true });
+  await enqueueSyntheticReply(f.project, id, started.workerId);
 
   const sessionEnd = await f.project.harness.closed;
   assert.equal(sessionEnd.kind, "failed");
@@ -367,7 +380,7 @@ test("real storage failure during notice delivery closes harness without retryin
   assert.deepEqual(await outbox(f.project.harness), []);
   assert.deepEqual(
     (await deliveredReports(f.project)).map((part) => [part.workerId, part.status]),
-    [[started.workerId, "stopped"]],
+    [[started.workerId, "replied"]],
   );
 });
 
@@ -375,7 +388,6 @@ test("closing a project while RouterFeed is waiting to retry shuts down promptly
   const errors: unknown[] = [];
   const f = await fx.openTestProject({
     prefix: "eevee-worker-notice-close-",
-
     config: { title: TITLE, limits: { maxActiveWorkers: 0 } },
     responses: fx.fauxResponses(responder()),
     project: { onError: (error) => errors.push(error) },
@@ -385,8 +397,8 @@ test("closing a project while RouterFeed is waiting to retry shuts down promptly
     if (!closed) await f.close();
   });
 
-  const { id } = await fx.routerCreateTicket(f.project, { title: "Close during retry" });
-  await fx.routerSendTicket(f.project, id, { kind: "start", title: "Queued" }, "Wait in queue.");
+  const { id } = await fx.routerCreateTicket(f.project, { content: "# Close during retry\n" });
+  const workerId = WorkerId.from(79);
   await f.project.settled();
 
   const harness = f.project.harness;
@@ -400,7 +412,7 @@ test("closing a project while RouterFeed is waiting to retry shuts down promptly
     return originalSnapshot(...args);
   }) as Harness["snapshot"];
 
-  await f.project.tickets.stop(id, { status: "stopped", allWorkers: true });
+  await enqueueSyntheticReply(f.project, id, workerId);
   await wait(() => errors.length >= 2, "exponential backoff active");
   await f.project.settled();
 

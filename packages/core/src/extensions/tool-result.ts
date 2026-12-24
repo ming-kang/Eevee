@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { DocumentReader, ToolExecutionResult } from "@earendil-works/pi-durable";
+import { isClosedTicket, ticketTitle } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { listTickets } from "../ticket-ops.ts";
 
@@ -24,7 +25,7 @@ export async function projectToolError(
       .join(", ") || "none";
   let hint: string | undefined;
   if (error.code === "ticket_not_found") {
-    hint = `Recent tickets: ${recent(await listTickets(reader, context), (t) => `${t.id} (${t.status}: ${singleLine(t.title)})`)}`;
+    hint = `Recent tickets: ${recent(await listTickets(reader, context), (t) => `${t.id} (${isClosedTicket(t) ? "closed" : "open"}: ${singleLine(ticketTitle(t.content))})`)}`;
   }
   return toolErrorResult(hint === undefined ? error.message : `${error.message} ${hint}`);
 }

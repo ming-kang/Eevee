@@ -1,7 +1,6 @@
 import type { Stats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
-import { ProjectError } from "./errors.ts";
 
 export type WorkspaceFileRef = { readonly workspace?: string; readonly path: string };
 export type WorkspacePath = { readonly workspace: string; readonly path: string };
@@ -73,16 +72,4 @@ export async function pinWorkspacePath(
     if (found && accepts(found)) return candidate;
   }
   return undefined;
-}
-
-export async function pinWorkspaceFile(
-  workspaces: readonly string[],
-  path: string,
-): Promise<WorkspacePath> {
-  const pinned = await pinWorkspacePath(workspaces, path, (found) => found.isFile());
-  if (pinned) return pinned;
-  throw new ProjectError(
-    "invalid_request",
-    `Delivered file ${path} was not found in the project workspaces. Use a path relative to ${workspaces[0]} or an absolute path inside a workspace.`,
-  );
 }

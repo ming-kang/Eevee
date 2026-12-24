@@ -116,13 +116,6 @@ function countImages(content: unknown): number {
   return content.filter((block) => isRecord(block) && block.type === "image").length;
 }
 
-export function reportSpecLabel(specVersion: number, currentSpecVersion?: number): string {
-  const version = `spec v${specVersion}`;
-  return currentSpecVersion === undefined || specVersion === currentSpecVersion
-    ? version
-    : `${version}, current v${currentSpecVersion} — recheck against the current requirements`;
-}
-
 export function extractContentThinking(content: unknown): string {
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];

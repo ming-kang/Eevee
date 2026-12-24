@@ -131,12 +131,11 @@ test("raw worker reply notices stay replies with fixed provenance and never coun
                   answerEntryId: 40,
                 },
                 {
-                  title: "Blocked",
+                  title: "Failed check",
                   body: "Need direction",
                   editedPaths: [],
                   ticketId: TicketId.from(1),
-                  status: "replied",
-                  blocked: true,
+                  status: "failed",
                   workerId: WorkerId.from(3),
                   answerEntryId: 41,
                 },
@@ -151,10 +150,10 @@ test("raw worker reply notices stay replies with fixed provenance and never coun
       await talk(project, "Search tree");
       assert.match(results[0] ?? "", /\(\d+ user, 2 replies\)/);
       assert.doesNotMatch(results[0] ?? "", /reports?\)/);
-      assert.match(results[1] ?? "", /\[m-\d+ .* reply t-1 Worker w-2 reply=w-2:40\]/);
-      assert.match(results[1] ?? "", /\[m-\d+ .* reply t-1 Worker w-3 reply=w-3:41 blocked\]/);
+      assert.match(results[1] ?? "", /\[m-\d+ .* reply t-1 Worker w-2 eevee:w-2\/m-40\]/);
+      assert.match(results[1] ?? "", /\[m-\d+ .* reply t-1 Worker w-3 eevee:w-3\/m-41 failed\]/);
       assert.doesNotMatch(results[1] ?? "", /\/report|\/result/);
-      assert.match(results[2] ?? "", /reply=w-2:40/);
+      assert.match(results[2] ?? "", /eevee:w-2\/m-40/);
       assert.doesNotMatch(results[2] ?? "", /eevee:w-\d+\/(?:report|result)/);
       const all = await client.getRouterTree(id, { mode: "all" });
       const replies = all.rows.filter((row) => row.source === "reply");
@@ -263,7 +262,7 @@ test("Worker history and file reads cannot access Router history, even with a me
       );
       assert.ok(original);
       uri = `eevee:m-${original.id}`;
-      const ticket = await work.create({ title: "Access" });
+      const ticket = await work.create({ content: `# Access\n` });
       await work.send(ticket.id, { kind: "start", title: "Inspect" }, uri);
       await waitFor(
         () => results.length === 3,
@@ -473,7 +472,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       using lease = await engine.acquireProject(projectId);
       const project = lease.handle;
       using work = await createRouterWork(engine, projectId);
-      ticketId = (await work.create({ title: "Long messages" })).id;
+      ticketId = (await work.create({ content: `# Long messages\n` })).id;
       path = projectPaths(engine.layout, projectId).routerIndex;
 
       await talk(project, "Fail a send");

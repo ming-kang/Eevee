@@ -18,21 +18,11 @@ import {
   RunFailureSummarySchema,
   RunOutcomeSchema,
   TicketId,
-  TodoId,
   WorkerId,
   WorkerTitleSchema,
 } from "./common.ts";
-import {
-  BlockedReasonSchema,
-  ReportDescriptionSchema,
-  TicketActivitySchema,
-  TicketStatusSchema,
-  TicketTodoSchema,
-  WorkerStatusSchema,
-} from "./ticket.ts";
 
 export const EVENT_TEXT_CHARS = 200;
-export const PROGRESS_CHARS = 500;
 export const TICKET_PREVIEW_CHARS = 200;
 
 const event = <T extends string, D extends Parameters<typeof obj>[0]>(type: T, data: D) =>
@@ -47,32 +37,25 @@ const event = <T extends string, D extends Parameters<typeof obj>[0]>(type: T, d
 export const TicketEventSchema = union([
   event("ticket.created", {}),
   event("ticket.edited", {}),
-  event("ticket.status", {
-    from: TicketStatusSchema,
-    to: TicketStatusSchema,
-    reason: opt(BlockedReasonSchema),
-  }),
+  event("ticket.closed", { by: ActorSchema }),
+  event("ticket.opened", { by: ActorSchema }),
   event("run.assigned", { title: WorkerTitleSchema }),
   event("run.queued", { position: int({ minimum: 1 }) }),
   event("run.started", {}),
   event("run.steered", { preview: str() }),
   event("run.waiting", {}),
-  event("run.stopping", { by: ActorSchema }),
   event("run.ended", {
     outcome: RunOutcomeSchema,
-    blocked: opt(lit(true)),
     reason: opt(str()),
     entryId: opt(int({ minimum: 1 })),
   }),
-  event("progress.set", { text: str() }),
-  event("todo.checked", { text: str(), done: bool() }),
+  event("worker.closed", { by: ActorSchema }),
   event("task.started", { taskId: BackgroundTaskId.schema, command: str() }),
   event("task.ended", {
     taskId: BackgroundTaskId.schema,
     status: BackgroundTaskStatusSchema,
     exitCode: opt(int()),
   }),
-  event("report.described", { description: ReportDescriptionSchema, saved: bool() }),
   event("question.created", {}),
   event("question.resolved", { how: oneOf(["answered", "withdrawn"]) }),
 ]);
@@ -87,47 +70,31 @@ const LastWorkerSchema = obj({
   text: opt(str()),
 });
 
-const AcceptedSummarySchema = obj({
-  at: num(),
-  text: opt(str()),
-  href: opt(str()),
+const TodoProgressSchema = obj({
+  total: int({ minimum: 0 }),
+  completed: int({ minimum: 0 }),
 });
-
-export const TicketWorkerProgressSchema = obj({
-  workerId: WorkerId.schema,
-  title: WorkerTitleSchema,
-  status: WorkerStatusSchema,
-  progress: opt(str()),
-});
-export type TicketWorkerProgress = Static<typeof TicketWorkerProgressSchema>;
 
 export const TicketSummarySchema = obj({
-  specVersion: int({ minimum: 1 }),
   id: TicketId.schema,
   title: str({ minLength: 1 }),
-  status: TicketStatusSchema,
-  blockedReason: opt(BlockedReasonSchema),
-  aside: opt(lit(true)),
-  activity: opt(TicketActivitySchema),
-  profile: opt(str({ minLength: 1 })),
-  workerProgress: opt(arr(TicketWorkerProgressSchema)),
+  closedAt: opt(num()),
+  activity: opt(oneOf(["running", "idle"])),
+  profile: opt(str()),
   preview: opt(str()),
-  todos: arr(TicketTodoSchema),
+  todoProgress: TodoProgressSchema,
   lastWorker: opt(LastWorkerSchema),
-  accepted: opt(AcceptedSummarySchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),
   createdAt: num(),
   updatedAt: num(),
-  revision: int({ minimum: 1 }),
 });
 export type TicketSummary = Static<typeof TicketSummarySchema>;
 
-const TicketMatchSchema = obj({
+export const TicketMatchSchema = obj({
   ticketId: TicketId.schema,
-  where: oneOf(["requirements", "todo", "question", "delivery", "worker"]),
+  where: oneOf(["content", "question", "worker"]),
   text: str(),
-  todoId: opt(TodoId.schema),
   workerId: opt(WorkerId.schema),
 });
 export type TicketMatch = Static<typeof TicketMatchSchema>;

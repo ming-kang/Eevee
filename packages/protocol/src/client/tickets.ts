@@ -1,14 +1,12 @@
 import type { ProjectId, TicketId, WorkerId } from "../ids.ts";
-import type { DeleteRequest } from "../schemas/common.ts";
 import type { ListEntriesResponse } from "../schemas/conversation.ts";
 import { SearchTicketsResponseSchema, TicketEventsResponseSchema } from "../schemas/events.ts";
 import type { SearchTicketsQuery } from "../schemas/queries.ts";
 import {
   DeleteTicketResponseSchema,
-  type SetTicketAsideRequest,
-  type StopTicketRequest,
   TicketMentionsResponseSchema,
   TicketResponseSchema,
+  type TicketTextEditRequest,
   WorkerResultSchema,
   WorkerTicketResponseSchema,
 } from "../schemas/ticket.ts";
@@ -36,31 +34,30 @@ export function createTicketsClient(transport: HttpTransport) {
       ),
     getTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
       transport.get(path(projectId, ticketId), TicketResponseSchema, signal),
-    stopTicket: (
+    openTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
+      transport.post(`${path(projectId, ticketId)}/open`, TicketResponseSchema, {}, signal),
+    closeTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
+      transport.post(`${path(projectId, ticketId)}/close`, TicketResponseSchema, {}, signal),
+    editTicket: (
       projectId: ProjectId,
       ticketId: TicketId,
-      input: StopTicketRequest,
+      input: TicketTextEditRequest,
       signal?: AbortSignal,
-    ) => transport.post(`${path(projectId, ticketId)}/stop`, TicketResponseSchema, input, signal),
-    deleteTicket: (
+    ) => transport.post(`${path(projectId, ticketId)}/edit`, TicketResponseSchema, input, signal),
+    closeWorker: (
       projectId: ProjectId,
       ticketId: TicketId,
-      input?: DeleteRequest,
+      workerId: WorkerId,
       signal?: AbortSignal,
     ) =>
-      transport.requestJson(
-        "DELETE",
-        path(projectId, ticketId),
-        DeleteTicketResponseSchema,
-        input,
+      transport.post(
+        `${workerPath(projectId, ticketId, workerId)}/close`,
+        TicketResponseSchema,
+        {},
         signal,
       ),
-    setTicketAside: (
-      projectId: ProjectId,
-      ticketId: TicketId,
-      input: SetTicketAsideRequest,
-      signal?: AbortSignal,
-    ) => transport.post(`${path(projectId, ticketId)}/aside`, TicketResponseSchema, input, signal),
+    deleteTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
+      transport.del(path(projectId, ticketId), DeleteTicketResponseSchema, signal),
     listTicketMentions: (
       projectId: ProjectId,
       ticketId: TicketId,

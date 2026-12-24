@@ -1,11 +1,6 @@
 import {
-  CircleAlert,
   CircleCheck,
   CircleDashed,
-  CircleDot,
-  CircleSlash,
-  CircleX,
-  Clock,
   LoaderCircle,
   type LucideIcon,
   MessageCircleQuestionMark,
@@ -15,17 +10,9 @@ import { useI18n } from "./i18n.tsx";
 
 const stateIcons = {
   question: MessageCircleQuestionMark,
-  open: CircleDashed,
-  queued: Clock,
-  waiting: Clock,
   running: LoaderCircle,
-  stopping: LoaderCircle,
-  replied: CircleDot,
-  failed: CircleX,
-  reported: CircleDot,
-  blocked: CircleAlert,
-  stopped: CircleSlash,
-  done: CircleCheck,
+  open: CircleDashed,
+  closed: CircleCheck,
 } satisfies Record<TicketState, LucideIcon>;
 
 export function TicketStatus({ state }: { state: TicketState }) {

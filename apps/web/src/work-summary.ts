@@ -41,20 +41,14 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
       return { label: "Searched files" };
     case "ticket":
       switch (action) {
-        case "create":
-          return counted("Created 1 ticket", "Created {count} tickets");
+        case "open":
+          return ticketId
+            ? counted("Reopened 1 ticket", "Reopened {count} tickets", ticketId)
+            : counted("Created 1 ticket", "Created {count} tickets");
         case "edit":
           return counted("Updated 1 ticket", "Updated {count} tickets", ticketId);
-        case "reopen":
-          return counted("Reopened 1 ticket", "Reopened {count} tickets", ticketId);
-        case "accept":
-          return counted("Accepted 1 ticket", "Accepted {count} tickets", ticketId);
-        case "stop":
-          return counted("Stopped 1 ticket", "Stopped {count} tickets", ticketId);
-        case "progress":
-          return { label: "Reported progress" };
-        case "outcome":
-          return { label: "Set Worker outcome" };
+        case "close":
+          return counted("Closed 1 ticket", "Closed {count} tickets", ticketId);
         default:
           return { label: "Checked tickets" };
       }
@@ -62,15 +56,8 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
       const id = text(args, "workerId") ?? key;
       if (action === "start") return counted("Started 1 Worker", "Started {count} Workers");
       if (action === "send") return counted("Messaged 1 Worker", "Messaged {count} Workers", id);
-      if (action === "stop") return counted("Stopped 1 Worker", "Stopped {count} Workers", id);
+      if (action === "close") return counted("Closed 1 Worker", "Closed {count} Workers", id);
       return { label: "Checked Workers" };
-    }
-    case "report": {
-      const subject = text(args, "reply") ?? text(args, "workerId") ?? key;
-      if (action === "save") return counted("Saved 1 report", "Saved {count} reports", subject);
-      if (action === "describe")
-        return counted("Described 1 report", "Described {count} reports", subject);
-      return { label: "Checked reports" };
     }
     case "ask_router":
       return { label: "Asked Router" };

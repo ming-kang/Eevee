@@ -11,11 +11,11 @@ import {
   unseenFailedTasks,
 } from "./ticket-reads.ts";
 
-type Row = Pick<TicketSummary, "id" | "accepted" | "failedTasks">;
+type Row = Pick<TicketSummary, "id" | "closedAt" | "failedTasks">;
 
 const finished = (serial: number, at: number): Row => ({
   id: TicketId.from(serial),
-  accepted: { at },
+  closedAt: at,
   failedTasks: 0,
 });
 const failing = (serial: number, failedTasks: number): Row => ({

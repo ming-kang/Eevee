@@ -156,8 +156,7 @@ for (const native of [false, true]) {
     t.after(() => fixture.close());
     const { project } = fixture;
     const { id } = await routerCreateTicket(project, {
-      title: "Small screen",
-      body: "Keep the list visible.",
+      content: "# Small screen\n\nKeep the list visible.\n",
     });
     const { workerId } = await routerSendTicket(
       project,
@@ -176,7 +175,10 @@ for (const native of [false, true]) {
     assert.ok((await cachedTokens()) > before, "count the truncated cache hit even after fallback");
     await routerSendTicket(project, id, { kind: "send", workerId }, "Continue here");
     await waitFor(() => isProjectQuiet(project), "Worker report after reply");
-    assert.match(resumed, /<ticket title="Small screen">\nKeep the list visible\./);
+    assert.match(
+      resumed,
+      /<ticket id="t-1" title="Small screen">\n# Small screen\n\nKeep the list visible\./,
+    );
     assert.doesNotMatch(resumed, /Counterfeit/);
     assert.equal(resumed.split("<ticket ").length, 2);
     assert.match(

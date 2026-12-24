@@ -9,16 +9,18 @@ import {
   type RouterQuestion,
   summarizeTicket,
   TicketId,
+  type TicketSummary,
 } from "@eevee/protocol";
 import {
   lastSerialCounter,
   ProjectIndexDoc,
   RouterQuestionDoc,
+  type StoredTicket,
   TicketIndexDoc,
   type TicketIndexState,
-  WorkQueueDoc,
 } from "./docs.ts";
 import { readTicketsById } from "./ticket-store.ts";
+import { readWorkerActivities, toTicket } from "./views.ts";
 
 const PAGE_SIZE = 32;
 
@@ -53,12 +55,23 @@ export function boardWindow({
   };
 }
 
-export function boardCounts({ openIds, closedIds, blockedCount }: TicketIndexState) {
+export function boardCounts({ openIds, closedIds }: TicketIndexState) {
   return {
     totalTickets: openIds.length + closedIds.length,
     openTickets: openIds.length,
-    blockedTickets: blockedCount,
   };
+}
+
+export async function summarizeStoredTickets(
+  reader: DocumentReader,
+  tickets: readonly StoredTicket[],
+  context: Context,
+): Promise<TicketSummary[]> {
+  return Promise.all(
+    tickets.map(async (ticket) =>
+      summarizeTicket(toTicket(ticket, await readWorkerActivities(reader, ticket, context))),
+    ),
+  );
 }
 
 export async function readProjectHistory(
@@ -71,25 +84,18 @@ export async function readProjectHistory(
   const start = Math.max(0, end - PAGE_SIZE);
   const tickets = await readTicketsById(reader, ids.slice(start, end), context);
   return {
-    tickets: tickets.map(summarizeTicket),
+    tickets: await summarizeStoredTickets(reader, tickets, context),
     ...(start > 0 && { history: { tickets: start } }),
   };
 }
 
 export async function loadProjectRows(reader: DocumentReader, context: Context) {
-  const [board = TicketIndexDoc.definition.initial(), project, work] = await Promise.all([
+  const [board = TicketIndexDoc.definition.initial(), project] = await Promise.all([
     reader.snapshot(TicketIndexDoc, context),
     reader.snapshot(ProjectIndexDoc, context),
-    reader.snapshot(WorkQueueDoc, context),
   ]);
   const pending = project?.pendingQuestionIds ?? [];
   const totalQuestions = project ? lastSerialCounter(project.lastQuestion, "Question") : 0;
-  const counts: ProjectCounts = {
-    ...boardCounts(board),
-    runningTickets: work?.ticketIds.length ?? 0,
-    pendingQuestions: pending.length,
-    totalQuestions,
-  };
   const window = boardWindow(board);
   const asked = new Set([...pending, ...questionIds(totalQuestions)]);
   const questions = await readQuestions(
@@ -103,7 +109,14 @@ export async function loadProjectRows(reader: DocumentReader, context: Context) 
     [...shown].sort((a, b) => TicketId.number(a) - TicketId.number(b)),
     context,
   );
-  return { page: { tickets: tickets.map(summarizeTicket), questions }, counts, window };
+  const summaries = await summarizeStoredTickets(reader, tickets, context);
+  const counts: ProjectCounts = {
+    ...boardCounts(board),
+    runningTickets: summaries.filter((ticket) => ticket.activity === "running").length,
+    pendingQuestions: pending.length,
+    totalQuestions,
+  };
+  return { page: { tickets: summaries, questions }, counts, window };
 }
 
 function waitingTicketIds(questions: readonly RouterQuestion[]): TicketId[] {

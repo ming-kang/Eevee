@@ -3,49 +3,37 @@ import { test } from "node:test";
 import {
   QuestionId,
   type RouterQuestion,
-  type TicketActivity,
   TicketId,
   type TicketSummary,
-  TodoId,
   WorkerId,
 } from "@eevee/protocol";
-import { deliveryItems, TICKET_STATE_LABELS, ticketState } from "./board.ts";
+import { TICKET_STATE_LABELS, ticketState } from "./board.ts";
 import {
   boardListContent,
   boardTicketGroups,
   questionSubject,
   routerQuestions,
-  ticketTodoProgress,
 } from "./board-list-core.ts";
-import { localTicketMatches } from "./ticket-search-core.ts";
+import { localTicketMatches, matchSelection } from "./ticket-search-core.ts";
 
 function ticket(
   serial: number,
   title: string,
-  status: TicketSummary["status"] = "open",
+  options: Partial<
+    Pick<TicketSummary, "activity" | "closedAt" | "preview" | "lastWorker" | "activeTasks">
+  > = {},
   updatedAt = 1,
 ): TicketSummary {
   return {
     id: TicketId.from(serial),
     title,
-    todos: [],
-    status,
-    specVersion: 1,
-    activeTasks: 0,
+    todoProgress: { total: 0, completed: 0 },
+    ...options,
+    activeTasks: options.activeTasks ?? 0,
     failedTasks: 0,
     createdAt: 1,
     updatedAt,
-    revision: 1,
   };
-}
-
-const working = (serial: number, title: string, activity: TicketActivity, updatedAt = 1) => ({
-  ...ticket(serial, title, "open", updatedAt),
-  activity,
-});
-
-function accepted(serial: number, title: string, updatedAt: number): TicketSummary {
-  return { ...ticket(serial, title, "done", updatedAt), accepted: { at: updatedAt } };
 }
 
 function question(
@@ -75,62 +63,40 @@ function groupIds(...args: Parameters<typeof boardTicketGroups>) {
   );
 }
 
-test("board groups lead with what needs the user and keep every ticket once", () => {
+test("board groups are waiting-on-user, open running, open idle and one closed group", () => {
   const tickets = [
-    ticket(1, "idle", "open", 100),
-    ticket(2, "blocked", "blocked", 900),
-    working(3, "failed", "failed", 400),
-    working(4, "review", "replied", 20),
-    working(5, "running", "running", 300),
-    working(6, "stopping", "stopping", 310),
-    ticket(7, "asks", "open", 1),
-    working(8, "runs and asks", "running", 2),
-    accepted(9, "d1", 110),
-    accepted(10, "d2", 120),
-    accepted(11, "d3", 130),
-    accepted(12, "d4", 140),
-    ticket(13, "manual", "done", 450),
-    ticket(14, "stopped", "stopped", 500),
-    accepted(15, "done and asks", 105),
+    ticket(1, "idle", { activity: "idle" }, 100),
+    ticket(2, "running", { activity: "running" }, 300),
+    ticket(3, "asks", { activity: "idle" }, 1),
+    ticket(4, "runs and asks", { activity: "running" }, 2),
+    ticket(5, "closed", { closedAt: 110 }, 110),
+    ticket(6, "closed and pending", { closedAt: 105 }, 105),
   ];
   const questions = [
-    question(1, TicketId.from(7), "Which one?"),
-    question(2, TicketId.from(8), "Allowed?"),
-    question(3, TicketId.from(15), "Ship it?"),
+    question(1, TicketId.from(3), "Which one?"),
+    question(2, TicketId.from(4), "Allowed?"),
+    question(3, TicketId.from(6), "Stale question?"),
     question(4, TicketId.from(1), "Old?", 1, "answered"),
   ];
   const groups = groupIds(tickets, questions, unordered);
   assert.deepEqual(groups, {
-    attention: ids(15, 8, 7, 2),
-    active: ids(3, 6, 5, 4),
+    attention: ids(4, 3),
+    active: ids(2),
     idle: ids(1),
-    aside: [],
-    recent: ids(14, 13, 12, 11, 10),
-    earlier: ids(9),
+    recent: ids(5, 6),
+    earlier: [],
   });
   assert.equal(Object.values(groups).flat().length, tickets.length);
 });
 
 test("groups without tickets stay empty", () => {
-  assert.deepEqual(groupIds([working(1, "only", "running")], [], unordered), {
+  assert.deepEqual(groupIds([ticket(1, "only", { activity: "running" })], [], unordered), {
     attention: [],
     active: ids(1),
     idle: [],
-    aside: [],
     recent: [],
     earlier: [],
   });
-});
-
-test("a blocked ticket set aside leaves what needs the user until it asks something", () => {
-  const tickets = [
-    { ...ticket(1, "later", "blocked", 10), aside: true as const },
-    { ...ticket(2, "asks", "blocked", 20), aside: true as const },
-    ticket(3, "now", "blocked", 5),
-  ];
-  const groups = groupIds(tickets, [question(1, TicketId.from(2), "Which key?")], unordered);
-  assert.deepEqual(groups.attention, ids(2, 3));
-  assert.deepEqual(groups.aside, ids(1));
 });
 
 test("the Router's own questions are listed apart from those of a ticket", () => {
@@ -147,30 +113,29 @@ test("the Router's own questions are listed apart from those of a ticket", () =>
 
 test("pins and manual order apply inside a group and never outrank a question", () => {
   const tickets = [
-    working(1, "a", "running", 100),
-    working(2, "b", "running", 200),
-    working(3, "new", "running", 300),
-    working(4, "pinned", "running", 1),
-    ticket(5, "blocked", "blocked", 900),
-    ticket(6, "asks", "open", 1),
+    ticket(1, "a", { activity: "running" }, 100),
+    ticket(2, "b", { activity: "running" }, 200),
+    ticket(3, "new", { activity: "running" }, 300),
+    ticket(4, "pinned", { activity: "running" }, 1),
+    ticket(5, "other", { activity: "idle" }, 900),
+    ticket(6, "asks", { activity: "idle" }, 1),
   ];
   const groups = groupIds(tickets, [question(1, TicketId.from(6), "Which?")], {
     order: ids(1, 5, 2),
     pinned: ids(5, 4),
   });
   assert.deepEqual(groups.active, ids(4, 3, 1, 2));
-  assert.deepEqual(groups.attention, ids(6, 5));
+  assert.deepEqual(groups.attention, ids(6));
 });
 
 test("tickets can only trade places where the move would show", () => {
   const tickets = [
-    working(1, "a", "running", 5),
-    working(2, "b", "replied", 4),
-    working(3, "pinned", "running", 3),
-    ticket(4, "idle", "open", 2),
-    ticket(5, "asks", "open", 1),
-    ticket(6, "blocked", "blocked", 1),
-    ticket(7, "done", "done", 1),
+    ticket(1, "a", { activity: "running" }, 5),
+    ticket(2, "b", { activity: "running" }, 4),
+    ticket(3, "pinned", { activity: "running" }, 3),
+    ticket(4, "idle", { activity: "idle" }, 2),
+    ticket(5, "asks", { activity: "idle" }, 1),
+    ticket(6, "closed", { closedAt: 1 }, 1),
   ];
   const { zones } = boardTicketGroups(tickets, [question(1, TicketId.from(5), "Which?")], {
     order: [],
@@ -178,12 +143,12 @@ test("tickets can only trade places where the move would show", () => {
   });
   assert.deepEqual(zones.get(TicketId.from(1)), ids(1, 2));
   assert.deepEqual(zones.get(TicketId.from(2)), ids(1, 2));
-  for (const id of ids(3, 4, 5, 6)) assert.deepEqual(zones.get(id), [id]);
-  assert.equal(zones.has(TicketId.from(7)), false);
+  for (const id of ids(3, 4, 5)) assert.deepEqual(zones.get(id), [id]);
+  assert.equal(zones.has(TicketId.from(6)), false);
 });
 
 test("board search finds the pending question shown on the ticket, not past decisions", () => {
-  const item = ticket(14, "paper");
+  const item = ticket(14, "paper", { preview: "Paper requirements" });
   const questions = [
     question(1, item.id, "Old draft?", 2, "answered"),
     question(2, item.id, "Use **Figure 6**?"),
@@ -194,57 +159,40 @@ test("board search finds the pending question shown on the ticket, not past deci
   ]);
   assert.deepEqual(localTicketMatches([item], "old draft", questions), []);
   assert.deepEqual(localTicketMatches([item], "chart", questions), []);
+  assert.deepEqual(matchSelection({ ticketId: item.id, where: "content", text: "Paper" }), {
+    id: item.id,
+  });
 });
 
-test("accepted tickets with nothing to show do not fall back to requirements or fake deliveries", () => {
-  const internal = {
-    ...accepted(15, "env", 20),
-    preview: "Check whether LaTeX compiles.",
-  };
-  const content = boardListContent(internal, []);
-  assert.deepEqual(content.message, { kind: "acceptance" });
-  assert.deepEqual(content.actions, []);
-});
-
-test("delivery positions are one-based and scoped to a frozen acceptance revision", () => {
-  const previous = {
-    by: "router" as const,
-    at: 1,
-    specVersion: 1,
-    revision: 23,
-    reportWorkers: [WorkerId.from(42)],
-    artifacts: [{ title: "First" }, { title: "Second", workerId: WorkerId.from(42) }],
-  };
-  const later = { ...previous, revision: 25, artifacts: previous.artifacts.toReversed() };
-  const item = deliveryItems(previous)[1];
-  assert.ok(item);
-  assert.equal(item.artifact.title, "Second");
-  assert.equal(deliveryItems(later)[1]?.artifact.title, "First");
-  assert.deepEqual([item.revision, item.item], [23, 2]);
-});
-
-test("board search matches across title, id, conclusion and active worker progress", () => {
-  const first = {
-    ...accepted(14, "paper", 100),
-    title: "Paper check",
-    accepted: { at: 100, text: "Fixed 7 layout issues" },
-  };
-  const second = {
-    ...working(15, "env", "running", 200),
-    title: "LaTeX build",
-    workerProgress: [
-      {
-        workerId: WorkerId.from(2),
-        status: "running" as const,
-        title: "Compiler",
-        progress: "Running pdflatex",
-      },
-    ],
-  };
+test("board search matches across title, id, preview and last Worker reply or failure", () => {
+  const first = ticket(
+    14,
+    "Paper check",
+    {
+      closedAt: 100,
+      preview: "Check paper",
+      lastWorker: { workerId: WorkerId.from(2), title: "Reviewer", text: "Fixed 7 layout issues" },
+    },
+    100,
+  );
+  const second = ticket(
+    15,
+    "LaTeX build",
+    {
+      activity: "running",
+      preview: "Build LaTeX",
+      lastWorker: { workerId: WorkerId.from(2), title: "Compiler", text: "Running pdflatex" },
+    },
+    200,
+  );
   assert.deepEqual(localTicketMatches([first, second], "w-2", []), [
     {
       ticket: second,
       match: { ticketId: second.id, where: "worker", workerId: WorkerId.from(2), text: "w-2" },
+    },
+    {
+      ticket: first,
+      match: { ticketId: first.id, where: "worker", workerId: WorkerId.from(2), text: "w-2" },
     },
   ]);
   assert.deepEqual(
@@ -261,19 +209,17 @@ test("board search matches across title, id, conclusion and active worker progre
   );
 });
 
-test("the latest pending question for the Ticket outranks progress and background tasks", () => {
-  const running = {
-    ...working(17, "run", "running", 10),
-    activeTasks: 2,
-    workerProgress: [
-      {
-        workerId: WorkerId.from(1),
-        title: "Input",
-        status: "running" as const,
-        progress: "Testing",
-      },
-    ],
-  };
+test("the latest pending question for the Ticket outranks replies and background tasks", () => {
+  const running = ticket(
+    17,
+    "run",
+    {
+      activity: "running",
+      activeTasks: 2,
+      lastWorker: { workerId: WorkerId.from(1), title: "Input", text: "Testing" },
+    },
+    10,
+  );
   const older = question(4, running.id, "Older question?", 100);
   const newer = question(5, running.id, "Newer **question**?", 400);
   const answered = question(6, running.id, "Answered?", 900, "answered");
@@ -283,113 +229,62 @@ test("the latest pending question for the Ticket outranks progress and backgroun
   assert.deepEqual(content.message, { kind: "question", text: "Newer question?" });
   assert.deepEqual(content.actions, [{ kind: "question", id: newer.id }]);
   const withoutPending = boardListContent(running, [answered, withdrawn, otherTicket]);
-  assert.equal(withoutPending.message.kind, "worker");
+  assert.deepEqual(withoutPending.message, { kind: "reply", title: "Input", text: "Testing" });
   assert.deepEqual(withoutPending.actions, [{ kind: "tasks" }]);
 });
 
-test("accepted work leads with its conclusion and offers the link in it", () => {
-  const delivered = {
-    ...accepted(18, "done", 20),
-    accepted: { at: 20, text: "Use SQLite. Open demo.", href: "https://example.com/demo" },
-    preview: "Original assignment",
-  };
-  const content = boardListContent(delivered, []);
-  assert.deepEqual(content.message, {
-    kind: "acceptance",
-    text: "Use SQLite. Open demo.",
-  });
-  assert.deepEqual(content.actions, [{ kind: "link", href: "https://example.com/demo" }]);
-  const pending = question(9, delivered.id, "Still deciding?", 30);
-  assert.deepEqual(boardListContent(delivered, [pending]).actions, [
-    { kind: "question", id: pending.id },
-  ]);
-});
-
-test("a failed run is not presented as a report or an outcome link", () => {
-  const failed = {
-    ...working(3, "failed", "failed", 10),
-    preview: "Assignment mentions https://example.com/not-a-result",
-    lastWorker: {
-      workerId: WorkerId.from(20),
-      title: "Try it",
-      failure: { reason: "Browser crashed" },
-    },
-  };
-  const content = boardListContent(failed, []);
-  assert.deepEqual(content.message, {
-    kind: "failure",
-    title: "Try it",
-    failure: { reason: "Browser crashed" },
-  });
-  assert.deepEqual(content.actions, []);
-});
-
-test("a blocked ticket shows the Router's reason, not what its Workers last said", () => {
-  const blocked = {
-    ...ticket(3, "Sign the build", "blocked"),
-    blockedReason: "The certificate is missing.",
-    preview: "Original requirements.",
-    activity: "replied" as const,
-    lastWorker: { workerId: WorkerId.from(20), title: "Sign", text: "Cannot sign." },
-  };
-  assert.deepEqual(boardListContent(blocked, []).message, {
-    kind: "blocked",
-    text: "The certificate is missing.",
-  });
-  assert.equal(ticketState(blocked), "blocked");
-});
-
-test("a ticket shows what came back and whether it still needs reading", () => {
-  const lastWorker = { workerId: WorkerId.from(20), title: "Check terms", text: "Ends in March" };
-  const replied = { ...working(3, "Terms", "replied"), preview: "Requirements.", lastWorker };
-  assert.deepEqual(boardListContent(replied, []).message, {
-    kind: "reply",
-    title: "Check terms",
-    text: "Ends in March",
-  });
-  const label = (row: TicketSummary) => TICKET_STATE_LABELS[ticketState(row)];
-  assert.equal(label(replied), "Router review");
-  assert.equal(label({ ...replied, activity: "reported" }), "Awaiting acceptance");
-});
-
-test("running work shows a Worker title, progress, other Workers, background tasks, and a safe result link", () => {
-  const running = {
-    ...working(17, "run", "running", 10),
-    activeTasks: 1,
-    workerProgress: [
-      { workerId: WorkerId.from(1), title: "Input", status: "running" as const },
-      {
+test("replies offer links from their text while closed tickets do not show open-run failures", () => {
+  const replied = ticket(
+    18,
+    "demo",
+    {
+      activity: "idle",
+      lastWorker: {
         workerId: WorkerId.from(2),
-        status: "running" as const,
-        title: "Preview",
-        progress: "Homepage ready at https://example.com/preview",
+        title: "Demo",
+        text: "Use SQLite. Open https://example.com/demo",
       },
-    ],
-  };
-  const content = boardListContent(running, []);
-  assert.deepEqual(content.message, {
-    kind: "worker",
-    status: "running",
-    title: "Preview",
-    progress: "Homepage ready at https://example.com/preview",
-    more: 1,
+    },
+    20,
+  );
+  assert.deepEqual(boardListContent(replied, []), {
+    message: { kind: "reply", title: "Demo", text: "Use SQLite. Open https://example.com/demo" },
+    actions: [{ kind: "link", href: "https://example.com/demo" }],
   });
-  assert.deepEqual(content.actions, [
-    { kind: "tasks" },
-    { kind: "link", href: "https://example.com/preview" },
-  ]);
+
+  const failed = ticket(
+    3,
+    "failed",
+    {
+      activity: "idle",
+      preview: "Assignment mentions https://example.com/not-a-result",
+      lastWorker: {
+        workerId: WorkerId.from(20),
+        title: "Try it",
+        failure: { reason: "Browser crashed" },
+      },
+    },
+    10,
+  );
+  assert.deepEqual(boardListContent(failed, []), {
+    message: { kind: "failure", title: "Try it", failure: { reason: "Browser crashed" } },
+    actions: [],
+  });
+  const closedFailed = { ...failed, closedAt: 11 };
+  assert.notEqual(boardListContent(closedFailed, []).message.kind, "failure");
 });
 
-test("to-do progress counts completed items without changing the snapshot", () => {
-  const item = {
-    ...ticket(19, "todos"),
-    todos: [
-      { id: TodoId.from(1), text: "One", done: true },
-      { id: TodoId.from(2), text: "Two", done: false },
-      { id: TodoId.from(3), text: "Three", done: true },
-    ],
-  };
-  const before = structuredClone(item.todos);
-  assert.deepEqual(ticketTodoProgress(item), { completed: 2, total: 3 });
-  assert.deepEqual(item.todos, before);
+test("ticket states and labels are question, running, open and closed", () => {
+  const open = ticket(3, "Terms", { activity: "idle" });
+  const running = ticket(4, "Run", { activity: "running" });
+  const closed = ticket(5, "Closed", { closedAt: 5, activity: "running" });
+  assert.equal(TICKET_STATE_LABELS[ticketState(open)], "Open");
+  assert.equal(TICKET_STATE_LABELS[ticketState(running)], "Running");
+  assert.equal(TICKET_STATE_LABELS[ticketState(closed)], "Closed");
+  assert.equal(ticketState(running, true), "question");
+  assert.equal(ticketState(closed, true), "closed");
+  assert.deepEqual(Object.fromEntries(Object.entries(ticket(19, "todos").todoProgress)), {
+    total: 0,
+    completed: 0,
+  });
 });

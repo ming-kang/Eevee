@@ -154,7 +154,6 @@ test("the six exchange types preserve attribution without tool noise, failed dis
         editedPaths: [],
         ticketId: TicketId.from(2),
         status: "replied",
-        blocked: true,
         workerId: WorkerId.from(3),
       },
     ],
@@ -183,13 +182,13 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     [WorkerId.from(2), WorkerId.from(2)],
   );
   assert.equal(events[6]?.reply?.answerEntryId, 40);
-  assert.equal(events[7]?.reply?.blocked, true);
+  assert.equal(events[7]?.reply?.answerEntryId, undefined);
   for (const event of events.slice(6)) {
     const header = eventHeader({ id: 0, ...event });
     assert.doesNotMatch(header, /eevee:w-\d+\/report|eevee:w-\d+\/result/);
   }
   assert.ok(events[6]);
-  assert.match(eventText({ ...events[6], id: 6 }), /reply=w-2:40/);
+  assert.match(eventText({ ...events[6], id: 6 }), /eevee:w-2\/m-40/);
 });
 
 test("Router read reports unavailable message history when the index is disabled", async (t) => {
@@ -306,7 +305,10 @@ test("search shows the matching passage without losing the speaker, Ticket or or
     reply: { status: "replied" as const, workerId: WorkerId.from(2), answerEntryId: 40 },
   };
   const preview = searchPreview(hit, "café");
-  assert.match(preview, /^\[m-43 .* reply t-1 Worker w-2 reply=w-2:40\]\n….*前因🌟 CAFÉ 后果.*…$/);
+  assert.match(
+    preview,
+    /^\[m-43 .* reply t-1 Worker w-2 eevee:w-2\/m-40]\n….*前因🌟 CAFÉ 后果.*…$/,
+  );
   assert.doesNotMatch(preview, /\/report|\/result/);
   assert.ok(preview.isWellFormed());
   assert.ok(estimateTokens(preview) <= 200);

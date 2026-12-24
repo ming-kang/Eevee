@@ -225,12 +225,12 @@ export function Workbench({
   const selectedId = selection?.id;
   const neighbors = useMemo(() => {
     if (!selectedId) return {};
-    const { attention, active, idle, aside, recent, earlier } = boardTicketGroups(
+    const { attention, active, idle, recent, earlier } = boardTicketGroups(
       tickets,
       questions,
       loadBoardOrder(project.id),
     );
-    const row = [attention, active, idle, aside, recent, earlier].flat();
+    const row = [attention, active, idle, recent, earlier].flat();
     const index = row.findIndex(({ id }) => id === selectedId);
     return index < 0 ? {} : { previous: row[index - 1], next: row[index + 1] };
   }, [selectedId, tickets, questions, project.id]);

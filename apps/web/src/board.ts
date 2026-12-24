@@ -1,11 +1,10 @@
-import type {
-  TicketSummary as Ticket,
-  TicketAcceptance,
-  TicketId,
-  TicketWorkerProgress,
-  TodoId,
-  WorkerId,
-  WorkerStatus,
+import {
+  isClosedTicket,
+  type TicketSummary as Ticket,
+  type TicketId,
+  type TicketWorker,
+  ticketTitle,
+  type WorkerId,
 } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 import type { TimelineTarget } from "./project-events-core.ts";
@@ -15,7 +14,7 @@ export type TicketPanel = TimelineTarget;
 
 export const TICKET_TABS = {
   overview: "Overview",
-  workers: "Workers and reports",
+  workers: "Workers",
   timeline: "Timeline",
 } as const satisfies Record<string, LocaleKey>;
 
@@ -24,9 +23,7 @@ export type TicketTab = keyof typeof TICKET_TABS;
 export type BoardSelection = {
   id: TicketId;
   section?: Exclude<TicketTab, "overview">;
-  resultFocus?: { workerId: WorkerId; view: "report" | "result" };
-  delivery?: { revision: number; item?: number };
-  todoId?: TodoId;
+  result?: { workerId: WorkerId };
   messageFocus?: MessageFocus;
   panel?: TicketPanel;
   tasks?: true;
@@ -49,86 +46,65 @@ export function nextTicketTab(key: string, current: TicketTab): TicketTab | unde
   }
 }
 
-export function deliveryItems(record: TicketAcceptance) {
-  return (
-    record.artifacts?.map((artifact, index) => ({
-      artifact,
-      revision: record.revision,
-      item: index + 1,
-    })) ?? []
-  );
+export function ticketAnchor(ticket: {
+  id: TicketId;
+  title?: string;
+  content?: string;
+}): QuoteAnchor {
+  return {
+    kind: "ticket",
+    ticketId: ticket.id,
+    title: ticket.title ?? (ticketTitle(ticket.content ?? "") || ticket.id),
+  };
 }
 
-export function ticketAnchor(
-  { id, title, specVersion }: Pick<Ticket, "id" | "title" | "specVersion">,
-  todoId?: TodoId,
-): QuoteAnchor {
-  return { kind: "ticket", ticketId: id, title, specVersion, ...(todoId && { todoId }) };
-}
-
-export type TicketState = Ticket["status"] | WorkerStatus | "question";
+export type TicketState = "question" | "running" | "open" | "closed";
 
 export function ticketState(
-  { status, activity, workerProgress }: Pick<Ticket, "status" | "activity" | "workerProgress">,
+  ticket: Pick<Ticket, "closedAt" | "activity">,
   waitingForUser = false,
 ): TicketState {
-  if (waitingForUser) return "question";
-  if (activity === "stopping") return activity;
-  if (status !== "open" || !activity) return status;
-  const statuses = workerProgress?.map((worker) => worker.status);
-  if (activity !== "running" || !statuses?.length || statuses.includes("running")) return activity;
-  return statuses.includes("waiting") ? "waiting" : "queued";
+  if (waitingForUser && !isClosedTicket(ticket)) return "question";
+  if (isClosedTicket(ticket)) return "closed";
+  return ticket.activity === "running" ? "running" : "open";
 }
 
 export const TICKET_STATE_LABELS = {
   question: "Waiting for you",
-  open: "To do",
-  queued: "Queued",
-  waiting: "Waiting for Router",
   running: "Running",
-  stopping: "Stopping",
-  replied: "Router review",
-  failed: "Failed",
-  reported: "Awaiting acceptance",
-  blocked: "Blocked",
-  stopped: "Stopped",
-  done: "Done",
+  open: "Open",
+  closed: "Closed",
 } as const satisfies Record<TicketState, LocaleKey>;
 
-export function hasOpenWork({ status, activity }: Pick<Ticket, "status" | "activity">) {
-  return status === "open" && activity !== undefined;
+export type WorkerActivityState = "running" | "idle" | "closed";
+
+export function workerActivityState(
+  worker: Pick<TicketWorker, "closedAt" | "activity">,
+): WorkerActivityState {
+  if (isClosedTicket(worker) || worker.activity === "closed") return "closed";
+  return worker.activity;
 }
 
-export const WORKER_STATUS_LABELS = {
-  queued: "Queued",
+export const WORKER_ACTIVITY_LABELS = {
   running: "Running",
-  waiting: "Waiting for Router",
-  stopping: "Stopping",
-  replied: "Waiting for feedback",
-  reported: "Report saved",
-  failed: "Failed",
-  stopped: "Stopped",
-} as const satisfies Record<WorkerStatus, LocaleKey>;
+  idle: "Idle",
+  closed: "Closed",
+} as const satisfies Record<WorkerActivityState, LocaleKey>;
 
-export function workerProgressSummary(
-  workers: readonly TicketWorkerProgress[] | undefined,
-): string | undefined {
-  if (!workers?.length) return undefined;
-  const chosen = workers.find((worker) => worker.progress?.trim()) ?? workers[0];
-  return chosen?.progress?.trim() || chosen?.title.trim() || undefined;
+export function hasOpenWork(ticket: Pick<Ticket, "closedAt" | "activity">) {
+  return !isClosedTicket(ticket) && ticket.activity === "running";
 }
 
 export function activeBoardWork(tickets: readonly Ticket[], waiting: ReadonlySet<TicketId>) {
   const active = tickets.filter((ticket) => hasOpenWork(ticket) && !waiting.has(ticket.id));
   if (!active.length) return undefined;
-  const running = ({ workerProgress }: Ticket) => Number(!!workerProgress?.length);
   const ticket = active.reduce((latest, item) =>
-    (running(item) - running(latest) || item.updatedAt - latest.updatedAt) > 0 ? item : latest,
+    item.updatedAt > latest.updatedAt ? item : latest,
   );
   return {
     count: active.length,
     selection: { id: ticket.id } satisfies BoardSelection,
     title: ticket.title,
-    progress: workerProgressSummary(ticket.workerProgress),
+    progress: ticket.lastWorker?.text ?? ticket.preview,
   };
 }

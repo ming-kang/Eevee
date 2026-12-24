@@ -66,15 +66,12 @@ const TICKET = TicketId.from(1);
 const OTHER_TICKET = TicketId.from(2);
 const baseTicket: TicketSummary = {
   id: TICKET,
-  specVersion: 1,
   title: "Fix login",
-  todos: [],
-  status: "open",
+  todoProgress: { total: 0, completed: 0 },
   activeTasks: 0,
   failedTasks: 0,
   createdAt: 1,
   updatedAt: 1,
-  revision: 1,
 };
 const base: ProjectState = {
   projectId: projectA,
@@ -85,7 +82,6 @@ const base: ProjectState = {
     totalTickets: 1,
     pendingQuestions: 0,
     totalQuestions: 0,
-    blockedTickets: 0,
     openTickets: 1,
   },
   tickets: [baseTicket],
@@ -123,11 +119,9 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
 
   const updatedTicket: TicketSummary = {
     ...baseTicket,
-    specVersion: 2,
     title: "New login",
     lastWorker: { workerId: WorkerId.from(22), title: "Login", text: "No access" },
     activeTasks: 1,
-    revision: 2,
     updatedAt: 5000,
   };
   const change = emptyChange(4, 7, {
@@ -138,7 +132,7 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
   const step = foldProjectFrame(base, { type: "change", change });
   assert.equal(step.gap, undefined);
   assert.equal(step.state?.seq, 7);
-  assert.equal(step.state?.tickets[0]?.specVersion, 2);
+  assert.equal(step.state?.tickets[0]?.updatedAt, 5000);
   assert.equal(step.state?.tickets[0]?.title, "New login");
   assert.equal(step.state?.tickets[0]?.lastWorker?.text, "No access");
   assert.equal(step.state?.router.activity, "running");
@@ -274,32 +268,25 @@ test("task, usage, and timeline invalidation follow specific ProjectChange field
   assert.equal(ticketTimelineStale(ticketUpsert, TICKET), false);
 });
 
-test("Ticket usage is read again whenever a Worker stops running", () => {
+test("Ticket usage is read again whenever a Ticket stops running", () => {
   const running = new Map<TicketId, number>();
-  const change = (...workers: number[]) => ({
+  const change = (activity?: "running" | "idle") => ({
     type: "change" as const,
     change: emptyChange(4, 5, {
-      tickets: [
-        {
-          ...baseTicket,
-          workerProgress: workers.map((serial) => ({
-            workerId: WorkerId.from(serial),
-            title: "Work",
-            status: "running" as const,
-          })),
-        },
-      ],
+      tickets: [{ ...baseTicket, ...(activity ? { activity } : {}) }],
     }),
   });
-  assert.equal(ticketUsageStale(change(1), running), true);
-  assert.equal(ticketUsageStale(change(1, 2), running), false);
-  assert.equal(ticketUsageStale(change(2), running), true);
-  assert.equal(ticketUsageStale(change(2), running), false);
+  assert.equal(ticketUsageStale(change("running"), running), true);
+  assert.equal(ticketUsageStale(change("running"), running), false);
+  assert.equal(ticketUsageStale(change("idle"), running), true);
+  assert.equal(ticketUsageStale(change("idle"), running), false);
+  assert.equal(ticketUsageStale(change(), running), false);
+  assert.equal(ticketUsageStale(change("running"), running), false);
   assert.equal(ticketUsageStale(change(), running), true);
 });
 
 test("timeline window refresh preserves loaded earlier pages and bridges multi-page bursts", async () => {
-  const seqEvent = (seq: number) => tev(seq, "progress.set", { text: `step ${seq}` });
+  const seqEvent = (seq: number) => tev(seq, "run.steered", { preview: `step ${seq}` });
   const range = (start: number, end: number) =>
     Array.from({ length: end - start + 1 }, (_, i) => seqEvent(start + i));
 
@@ -382,12 +369,12 @@ test("timeline window refresh preserves loaded earlier pages and bridges multi-p
   assert.equal(stalled.events.length, 5);
 });
 
-test("timeline groups by run newest-first, merges progress/tasks, and dedupes by sequence", () => {
+test("timeline groups by worker newest-first, merges tasks, and dedupes by sequence", () => {
   const events = [
     event(1, { type: "ticket.created", data: {} }),
     tev(2, "run.started", {}),
-    tev(3, "progress.set", { text: "a" }),
-    tev(4, "progress.set", { text: "b" }),
+    tev(3, "run.steered", { preview: "a" }),
+    tev(4, "run.steered", { preview: "b" }),
     tev(5, "task.started", {
       taskId: BackgroundTaskId.from(1),
       command: "npm test",
@@ -412,52 +399,46 @@ test("timeline groups by run newest-first, merges progress/tasks, and dedupes by
   const first = runs[1]?.items ?? [];
   assert.deepEqual(
     first.map((i) => i.kind),
-    ["event", "progress", "task", "event"],
+    ["event", "event", "event", "task", "event"],
   );
-  assert.equal(first[1]?.kind === "progress" && first[1].count, 2);
-  const task = first[2];
+  const task = first[3];
   assert.ok(task?.kind === "task" && taskLabel(task, en) === "npm test · Failed, exit code 1");
-  const ended = first[3];
+  const ended = first[4];
   assert.ok(ended?.kind === "event" && describeEvent(ended.event, en) === "Run failed: boom");
 });
 
-test("timeline omits blank progress rows", () => {
-  const edited = event(9, { type: "ticket.edited", data: {} });
-  const clear = event(10, { type: "progress.set", data: { text: "" } });
-  assert.deepEqual(buildTimeline([edited, clear])[0]?.items, [{ kind: "event", event: edited }]);
-});
-
-test("timeline keeps what the Router decided about a Ticket apart from what its Workers did", () => {
-  const status = (seq: number, from: string, to: string, reason?: string) =>
-    event(seq, { type: "ticket.status", data: { from, to, reason } });
+test("timeline describes Ticket open/close and Worker close events exhaustively", () => {
   const timeline = buildTimeline([
-    tev(1, "run.assigned", { title: "Sign the build" }),
-    tev(2, "run.ended", { outcome: "failed", reason: "boom" }),
-    status(3, "open", "blocked", "The key is missing."),
-    status(4, "blocked", "open"),
-    status(5, "open", "stopped"),
-    tev(6, "run.stopping", { by: "user" }),
-    status(7, "stopped", "open"),
+    event(1, { type: "ticket.closed", data: { by: "user" } }),
+    event(2, { type: "ticket.opened", data: { by: "router" } }),
+    event(3, { type: "ticket.edited", data: {} }),
+    tev(4, "worker.closed", { by: "user" }),
+    tev(5, "run.assigned", { title: "Sign the build" }),
+    tev(6, "run.ended", { outcome: "replied", entryId: 12 }),
   ]);
   const text = (row: (typeof timeline)[number] | undefined) =>
     row?.items.map((item) => item.kind === "event" && describeEvent(item.event, en));
   const [worker, ticket] = timeline;
   assert.deepEqual(text(worker), [
+    "Worker closed by You",
     "Assigned: Sign the build",
-    "Run failed: boom",
-    "You asked it to stop",
+    "Reply received",
   ]);
   assert.deepEqual(text(ticket), [
-    "Blocked: The key is missing.",
-    "No longer blocked",
-    "Stopped",
-    "Reopened ticket",
+    "Ticket closed by You",
+    "Ticket opened by Router",
+    "Ticket edited",
   ]);
-  assert.deepEqual([worker?.failed, ticket?.failed], [true, false]);
-  assert.equal(ticket?.items[0] && timelineItemTone(ticket.items[0]), "blocked");
-  assert.deepEqual(worker?.items[0] && timelineItemTarget(worker.items[0]), {
+  assert.deepEqual([worker?.failed, ticket?.failed], [false, false]);
+  assert.equal(ticket?.items[0] && timelineItemTone(ticket.items[0]), undefined);
+  assert.deepEqual(worker?.items[1] && timelineItemTarget(worker.items[1]), {
     kind: "run",
     workerId: WorkerId.from(11),
+  });
+  assert.deepEqual(worker?.items[2] && timelineItemTarget(worker.items[2]), {
+    kind: "record",
+    workerId: WorkerId.from(11),
+    entryId: 12,
   });
 });
 
@@ -507,25 +488,20 @@ test("recent task strip filters and summarizes authoritative task records", () =
   assert.deepEqual(stripSummary([done]), { label: "{count} finished", count: 1 });
 });
 
-test("report save and description events describe timeline display rows", () => {
+test("run and question events describe timeline display rows", () => {
   assert.equal(
-    describeEvent(tev(10, "report.described", { description: "Verified", saved: true }, 1), en),
-    "Report saved: Verified",
+    describeEvent(tev(10, "run.queued", { position: 2 }, 1), en),
+    "Queued at position 2",
   );
-  assert.equal(
-    describeEvent(
-      tev(11, "report.described", { description: "Needs Safari", saved: false }, 1),
-      en,
-    ),
-    "Report description updated: Needs Safari",
-  );
+  assert.equal(describeEvent(tev(11, "run.waiting", {}, 1), en), "Waiting for Router");
   assert.equal(
     describeEvent(tev(12, "run.ended", { outcome: "replied", entryId: 40 }, 1), en),
     "Reply received",
   );
+  assert.equal(describeEvent(tev(13, "run.ended", { outcome: "stopped" }, 1), en), "Run stopped");
   assert.equal(
-    describeEvent(tev(14, "run.ended", { outcome: "replied", blocked: true, entryId: 40 }, 1), en),
-    "Blocked: reply received",
+    describeEvent(event(14, { type: "question.resolved", data: { how: "withdrawn" } }), en),
+    "Question withdrawn",
   );
 });
 
@@ -664,16 +640,14 @@ test("project history merging never overwrites live patches, never resurrects de
     ...baseTicket,
     id: OTHER_TICKET,
     title: "Old ticket v1",
-    status: "done",
-    revision: 2,
+    closedAt: 50,
     updatedAt: 50,
   };
   const deletedTicket: TicketSummary = {
     ...baseTicket,
     id: deletedId,
     title: "Deleted ticket",
-    status: "done",
-    revision: 1,
+    closedAt: 40,
     updatedAt: 40,
   };
   const initialSnapshot: ProjectState = {
@@ -691,14 +665,14 @@ test("project history merging never overwrites live patches, never resurrects de
   model = foldProjectHistoryFrame(model, {
     type: "change",
     change: emptyChange(10, 11, {
-      tickets: [{ ...baseTicket, title: "Live updated login", revision: 5 }],
+      tickets: [{ ...baseTicket, title: "Live updated login", updatedAt: 5 }],
       removedTicketIds: [deletedId],
     }),
   }).current;
 
   const ticketPage: ProjectHistoryPage = {
     tickets: [
-      { ...baseTicket, title: "Stale history login", revision: 1 },
+      { ...baseTicket, title: "Stale history login", updatedAt: 1 },
       deletedTicket,
       oldTicket,
     ],
@@ -714,10 +688,12 @@ test("project history merging never overwrites live patches, never resurrects de
   );
   assert.deepEqual(model.state?.history, { tickets: 150 });
 
+  const { closedAt: _, ...reopenedBase } = oldTicket;
+  const reopenedTicket = { ...reopenedBase, title: "Old ticket reopened" };
   model = foldProjectHistoryFrame(model, {
     type: "change",
     change: emptyChange(11, 12, {
-      tickets: [{ ...oldTicket, title: "Old ticket reopened", status: "open", revision: 3 }],
+      tickets: [reopenedTicket],
     }),
   }).current;
   assert.equal(
@@ -804,7 +780,7 @@ test("a link to a folder opens the folder, and a heading survives resolving the 
   assert.ok(target.kind === "file" && target.focus.heading === "setup");
 });
 
-test("report and message citations never follow a Worker to another Ticket", async () => {
+test("message citations never follow a Worker to another Ticket", async () => {
   const workerId = WorkerId.from(42);
   const context = {
     tickets: [baseTicket],
@@ -814,8 +790,6 @@ test("report and message citations never follow a Worker to another Ticket", asy
       return { ticketId: OTHER_TICKET };
     },
   };
-  const report = { kind: "report", ticketId: TICKET, workerId } as const;
-  assert.deepEqual(await resolveSource(report, context), { kind: "unavailable" });
   assert.deepEqual(
     await resolveSource(
       { kind: "message", ticketId: TICKET, conversationId: 42, key: "1:2" },
@@ -824,10 +798,17 @@ test("report and message citations never follow a Worker to another Ticket", asy
     { kind: "unavailable" },
   );
   assert.deepEqual(
-    await resolveSource(report, { ...context, resolveWorker: async () => ({ ticketId: TICKET }) }),
+    await resolveSource(
+      { kind: "message", ticketId: TICKET, conversationId: 42, key: "1:2" },
+      { ...context, resolveWorker: async () => ({ ticketId: TICKET }) },
+    ),
     {
       kind: "board",
-      selection: { id: TICKET, resultFocus: { workerId, view: "report" } },
+      selection: {
+        id: TICKET,
+        panel: { kind: "run", workerId },
+        messageFocus: { kind: "message", ticketId: TICKET, conversationId: 42, key: "1:2" },
+      },
     },
   );
 });
@@ -835,19 +816,13 @@ test("report and message citations never follow a Worker to another Ticket", asy
 test("fetched old tickets merge via summarizeTicket and resolveSource falls back to resolveTicket", async () => {
   const fullOldTicket: Ticket = {
     id: OTHER_TICKET,
-    title: "Archived fix",
-    body: "Details",
-    todos: [],
-    status: "done",
-    specVersion: 3,
-    round: 1,
-    acceptances: [],
+    content: "# Archived fix\nDetails",
+    closedAt: 15,
     workers: [],
     activeTasks: 0,
     failedTasks: 0,
     createdAt: 10,
     updatedAt: 20,
-    revision: 4,
   };
   let model = foldProjectHistoryFrame(EMPTY_PROJECT_HISTORY_STATE, {
     type: "snapshot",
@@ -860,10 +835,10 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
     model.state?.tickets.find((item) => item.id === OTHER_TICKET)?.title,
     "Archived fix",
   );
-  assert.equal(mergeFetchedTicket(model, { ...summary, revision: 2, title: "Older" }), model);
+  assert.equal(mergeFetchedTicket(model, { ...summary, title: "Older" }), model);
 
   const resolved = await resolveSource(
-    { kind: "ticket", ticketId: OTHER_TICKET, title: "Archived fix", specVersion: 2 },
+    { kind: "ticket", ticketId: OTHER_TICKET, title: "Archived fix" },
     {
       tickets: [baseTicket],
       resolveTicket: async (id) => (id === OTHER_TICKET ? summary : undefined),
@@ -875,12 +850,11 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
   );
   assert.deepEqual(resolved, {
     kind: "board",
-    selection: { id: OTHER_TICKET, todoId: undefined },
-    changed: true,
+    selection: { id: OTHER_TICKET },
   });
 
   const missing = await resolveSource(
-    { kind: "report", ticketId: TicketId.from(4), workerId: WorkerId.from(11) },
+    { kind: "ticket", ticketId: TicketId.from(4), title: "Missing" },
     {
       tickets: [baseTicket],
       resolveTicket: async () => undefined,

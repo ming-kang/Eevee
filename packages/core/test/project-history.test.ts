@@ -3,18 +3,18 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   MAX_QUESTION_BYTES,
-  MAX_TODOS,
   type ProjectChange,
   QuestionId,
   TICKET_TITLE_CHARS,
-  TODO_CHARS,
 } from "@eevee/protocol";
+import { TicketDoc } from "../src/docs.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { deriveProjectActivitySummary } from "../src/views.ts";
 import {
   openTestProject,
+  routerCloseTicket,
   routerCreateTicket,
-  routerUpdateTicket,
+  routerEditTicket,
   startTicket,
 } from "./project-fixture.ts";
 
@@ -24,18 +24,18 @@ test("recent closed rows page backwards while open work and pending questions st
   const p = f.project;
   const worker = await startTicket(p, { title: "Old active", prompt: "Wait" });
   for (let i = 0; i < 70; i++) {
-    const { id } = await routerCreateTicket(p, { title: `Ticket ${i}` });
-    await routerUpdateTicket(p, id, { status: "stopped", allWorkers: true });
+    const { id } = await routerCreateTicket(p, { content: `# Ticket ${i}\n` });
+    await routerCloseTicket(p, id);
     await p.questions.create({ items: [{ question: `Question ${i}?` }] });
   }
-  for (let i = 1; i <= 60; i++)
+  for (let i = 1; i <= 60; i++) {
     await withdrawRouterQuestion(p.harness, QuestionId.from(i), BACKGROUND_CONTEXT);
+  }
   const state = await p.snapshot();
   assert.deepEqual(state.counts, {
     totalTickets: 71,
     openTickets: 1,
     runningTickets: 1,
-    blockedTickets: 0,
     pendingQuestions: 10,
     totalQuestions: 70,
   });
@@ -65,23 +65,26 @@ test("recent closed rows page backwards while open work and pending questions st
   assert.equal((await history(after.history)).tickets.length, 32);
 });
 
-test("Ticket and question rows carry everything they show and stay small enough to send", async (t) => {
+test("Ticket and question summary rows carry Markdown-derived fields and stay small enough to send", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
   const p = f.project;
   const changes: ProjectChange[] = [];
   p.subscribeEvents({ change: (patch) => changes.push(patch) });
   const title = "长".repeat(TICKET_TITLE_CHARS);
-  const todos = Array.from({ length: MAX_TODOS }, () => ({ text: "长".repeat(TODO_CHARS) }));
-  const ticket = await routerCreateTicket(p, { title, body: "长".repeat(50_000), todos });
+  const ticket = await routerCreateTicket(p, {
+    content: `# ${title}\n\n${"长".repeat(50_000)}\n\n- [ ] one\n- [x] two\n`,
+  });
   const preview = "p".repeat(MAX_QUESTION_BYTES - 200);
   const question = await p.questions.create({
     items: [{ question: "Pick?", options: [{ label: "A", preview }] }],
   });
   const state = await p.snapshot();
   const [row] = state.tickets;
-  assert.equal(row?.title, title);
-  assert.deepEqual(row.todos, ticket.todos);
+  assert.ok(row);
+  assert.equal(row.title, title);
+  assert.deepEqual(row.todoProgress, { total: 2, completed: 1 });
+  assert.equal(typeof row.preview, "string");
   assert.deepEqual(state.questions, [question]);
   assert.ok(Buffer.byteLength(JSON.stringify(row)) < 64 * 1024);
   assert.deepEqual(
@@ -92,21 +95,29 @@ test("Ticket and question rows carry everything they show and stay small enough 
     changes.flatMap((change) => change.questions),
     state.questions,
   );
+  assert.equal(ticket.content.includes(title), true);
 });
 
-test("overlong titles, to-dos and questions are refused before anything is saved", async (t) => {
+test("empty content, invalid text edits and overlong questions are refused before anything is saved", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
   const p = f.project;
-  const todos = Array.from({ length: MAX_TODOS }, (_, i) => ({ text: `Check ${i}` }));
-  const { id, revision } = await routerCreateTicket(p, { title: "Full", todos });
-  const refused = { code: "invalid_request" };
-  const long = "x".repeat(TICKET_TITLE_CHARS + 1);
-  await assert.rejects(routerCreateTicket(p, { title: long }), refused);
-  await assert.rejects(routerUpdateTicket(p, id, { title: long }), refused);
-  const wordy = { text: "x".repeat(TODO_CHARS + 1) };
-  await assert.rejects(routerCreateTicket(p, { title: "Wordy", todos: [wordy] }), refused);
-  await assert.rejects(routerUpdateTicket(p, id, { todos: [{ text: "One more" }] }), refused);
+  await assert.rejects(routerCreateTicket(p, { content: "   \n" }), {
+    code: "invalid_request",
+  });
+  const { id } = await routerCreateTicket(p, {
+    content: "# Full\n\nrepeat\n\n- [ ] Check 0\n",
+  });
+  const initialRevision = (await p.harness.snapshot(TicketDoc, id, BACKGROUND_CONTEXT))?.ticket
+    ?.revision;
+  assert.ok(initialRevision !== undefined);
+  await assert.rejects(routerEditTicket(p, id, { oldText: "", newText: "x" }), {
+    code: "invalid_request",
+  });
+  await assert.rejects(routerEditTicket(p, id, { oldText: "missing text", newText: "x" }), {
+    code: "invalid_request",
+  });
+  await assert.rejects(routerEditTicket(p, id, { oldText: "e", newText: "x" }), /exactly once/);
   await assert.rejects(
     p.questions.create({
       items: [
@@ -116,12 +127,12 @@ test("overlong titles, to-dos and questions are refused before anything is saved
         },
       ],
     }),
-    refused,
+    { code: "invalid_request" },
   );
-  const state = await p.snapshot();
-  assert.deepEqual(
-    state.tickets.map((row) => [row.id, row.revision]),
-    [[id, revision]],
-  );
-  assert.deepEqual(state.questions, []);
+  const ticket = await p.tickets.get(id);
+  assert.equal(ticket.content, "# Full\n\nrepeat\n\n- [ ] Check 0\n");
+  const stored = await p.harness.snapshot(TicketDoc, id, BACKGROUND_CONTEXT);
+  assert.equal(stored?.ticket?.revision, initialRevision);
+  assert.deepEqual(await p.tickets.list(), [ticket]);
+  assert.deepEqual(await p.questions.list(), []);
 });

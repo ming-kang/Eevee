@@ -1,27 +1,15 @@
-import {
-  type TicketActivity,
-  TicketId,
-  type TicketSummary,
-  type WorkerStatus,
-} from "@eevee/protocol";
+import { TicketId, type TicketSummary } from "@eevee/protocol";
 
 export type TicketView = {
   readonly state: "ready" | "loading" | "missing";
   readonly id: string;
   readonly title: string;
-  readonly status: TicketSummary["status"] | "unknown";
-  readonly blockedReason: string;
-  readonly activity: TicketActivity | "";
+  readonly status: "open" | "closed" | "unknown";
+  readonly activity: "running" | "idle" | "";
   readonly waitingForUser: boolean;
-  readonly todos: readonly { readonly text: string; readonly done: boolean }[];
-  readonly doneCount: number;
-  readonly workers: readonly {
-    readonly id: string;
-    readonly title: string;
-    readonly status: WorkerStatus;
-    readonly progress: string;
-  }[];
-  readonly conclusion: string;
+  readonly todoProgress: { readonly total: number; readonly completed: number };
+  readonly preview: string;
+  readonly lastReply: string;
 };
 
 export type TicketSource = {
@@ -37,32 +25,23 @@ const absent = (id: string, state: "loading" | "missing"): TicketView => ({
   id,
   title: id,
   status: "unknown",
-  blockedReason: "",
   activity: "",
   waitingForUser: false,
-  todos: [],
-  doneCount: 0,
-  workers: [],
-  conclusion: "",
+  todoProgress: { total: 0, completed: 0 },
+  preview: "",
+  lastReply: "",
 });
 
 const ready = (ticket: TicketSummary, waitingForUser: boolean): TicketView => ({
   state: "ready",
   id: ticket.id,
   title: ticket.title,
-  status: ticket.status,
-  blockedReason: ticket.blockedReason ?? "",
-  activity: ticket.activity ?? "",
+  status: ticket.closedAt === undefined ? "open" : "closed",
+  activity: ticket.closedAt === undefined ? (ticket.activity ?? "idle") : "",
   waitingForUser,
-  todos: ticket.todos.map(({ text, done }) => ({ text, done })),
-  doneCount: ticket.todos.filter(({ done }) => done).length,
-  workers: (ticket.workerProgress ?? []).map(({ workerId, title, status, progress }) => ({
-    id: workerId,
-    title,
-    status,
-    progress: progress ?? "",
-  })),
-  conclusion: ticket.accepted?.text ?? "",
+  todoProgress: ticket.todoProgress,
+  preview: ticket.preview ?? "",
+  lastReply: ticket.lastWorker?.text ?? "",
 });
 
 const views = new WeakMap<TicketSummary, Map<boolean, TicketView>>();
@@ -79,7 +58,6 @@ export function ticketView(source: TicketSource, id: string): TicketView {
   return view;
 }
 
-/** Remembers what one evaluation read. A Ticket being fetched again keeps the view it had. */
 export function trackTickets(source: TicketSource, before?: TicketReads) {
   const reads = new Map<string, TicketView>();
   return {

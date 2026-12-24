@@ -11,12 +11,11 @@ import {
   QuestionId,
   TicketId,
   type TicketWorkerSchema,
-  TodoId,
   ticketMentions,
   WorkerId,
 } from "../src/index.ts";
 
-const project = "p-f47ac10b-58cc-4372-a567-0e02b2c3d479";
+const project = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
 
 test("project IDs require a canonical lowercase v4 UUID with the correct variant", () => {
   const validator = compile(ProjectId.schema);
@@ -39,7 +38,7 @@ test("project IDs require a canonical lowercase v4 UUID with the correct variant
 });
 
 test("serial codecs and wire schemas accept exactly one representation of each number", () => {
-  const types = [TicketId, QuestionId, TodoId, WorkerId, BackgroundTaskId];
+  const types = [TicketId, QuestionId, WorkerId, BackgroundTaskId];
   for (const id of types) {
     const validator = compile(id.schema);
     const prefix = id.from(1).slice(0, -1);
@@ -84,16 +83,9 @@ test("serial codecs and wire schemas accept exactly one representation of each n
   assert.equal(BackgroundTaskId.number(BackgroundTaskId.from(138)), 138);
 });
 
-test("resource references round-trip without losing their project or accepting a partial address", () => {
+test("ticket and worker references round-trip and reject removed report and delivery views", () => {
   for (const scope of ["", `${project}/`]) {
-    for (const resource of [
-      "t-1",
-      "w-5",
-      "w-5/report",
-      "w-5/result",
-      "t-1/delivery/23",
-      "t-1/delivery/23/item/2",
-    ]) {
+    for (const resource of ["t-1", "w-5"]) {
       const href = `eevee:${scope}${resource}`;
       const ref = parseEeveeRef(href);
       assert.ok(ref?.kind === "ticket" || ref?.kind === "worker");
@@ -104,30 +96,46 @@ test("resource references round-trip without losing their project or accepting a
       "",
       "t-0",
       "t-1/",
+      "w-1/report",
+      "w-1/result",
       "w-1/report/2",
       "w-1/report?",
       "w-1/Report",
       "t-1/report/R-00001",
-      "t-1/23",
+      "t-1/delivery/23",
+      "t-1/delivery/23/item/2",
       "t-1/delivery/01",
       "t-1/delivery/2/item/0",
-      "t-1/delivery/2/item/1x",
+      "t-1/23",
       "p-abc/t-1",
       "../t-1",
     ]) {
       assert.equal(parseEeveeRef(`eevee:${scope}${resource}`), undefined, resource);
     }
   }
-  assert.throws(
-    () => formatEeveeRef({ kind: "ticket", ticketId: TicketId.from(1), item: 1 }),
-    RangeError,
-  );
 });
 
-test("Router message links use a positive project-local entry ID, never a partial address", () => {
-  const ref = { kind: "message", entryId: 27 } as const;
-  assert.equal(formatEeveeRef(ref), "eevee:m-27");
-  assert.deepEqual(parseEeveeRef("eevee:m-27"), ref);
+test("message links address root or Worker conversations with positive entry IDs", () => {
+  const root = { kind: "message", entryId: 27 } as const;
+  assert.equal(formatEeveeRef(root), "eevee:m-27");
+  assert.deepEqual(parseEeveeRef("eevee:m-27"), root);
+
+  const workerMessage = { kind: "message", workerId: WorkerId.from(3), entryId: 42 } as const;
+  assert.equal(formatEeveeRef(workerMessage), "eevee:w-3/m-42");
+  assert.deepEqual(parseEeveeRef("eevee:w-3/m-42"), workerMessage);
+
+  const scoped = {
+    kind: "message",
+    projectId: project,
+    workerId: WorkerId.from(3),
+    entryId: 7,
+  } as const;
+  assert.equal(formatEeveeRef(scoped), `eevee:${project}/w-3/m-7`);
+  assert.deepEqual(parseEeveeRef(`eevee:${project}/w-3/m-7`), scoped);
+  const scopedRoot = { kind: "message", projectId: project, entryId: 7 } as const;
+  assert.equal(formatEeveeRef(scopedRoot), `eevee:${project}/m-7`);
+  assert.deepEqual(parseEeveeRef(`eevee:${project}/m-7`), scopedRoot);
+
   for (const resource of [
     "m-0",
     "m-01",
@@ -135,10 +143,14 @@ test("Router message links use a positive project-local entry ID, never a partia
     "m-1x",
     "m-1?x",
     "m-9007199254740992",
-    `${project}/m-1`,
+    "w-3/m-0",
+    "w-3/m-01",
+    "w-3/m-1/2",
+    "w-3/m-42/extra",
   ])
-    assert.equal(parseEeveeRef(`eevee:${resource}`), undefined);
+    assert.equal(parseEeveeRef(`eevee:${resource}`), undefined, resource);
   assert.throws(() => formatEeveeRef({ kind: "message", entryId: 1.2 }), RangeError);
+  assert.throws(() => formatEeveeRef({ kind: "message", entryId: 0 }), RangeError);
 });
 
 test("a mention must end on a complete Ticket ID", () => {

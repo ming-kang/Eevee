@@ -74,7 +74,16 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       create: async () => {
         throw new Error("unused");
       },
-      update: async () => {
+      open: async () => {
+        throw new Error("unused");
+      },
+      edit: async () => {
+        throw new Error("unused");
+      },
+      close: async () => {
+        throw new Error("unused");
+      },
+      closeWorker: async () => {
         throw new Error("unused");
       },
       send: async () => {
@@ -107,22 +116,24 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     const workerTools = worker.tools ?? [];
     const description = (name: string) =>
       routerTools.find((tool) => tool.name === name)?.description ?? "";
-    assert.match(description("ticket"), /stop .*only when the user asks/);
+    assert.match(description("ticket"), /oldText/);
+    assert.match(description("ticket"), /## Reports/);
     assert.match(description("history"), /read the original before relying/);
-    const workerActions = (name: string) => {
-      const tool = workerTools.find((item) => item.name === name);
-      assert.ok(tool && isRecord(tool.parameters) && isRecord(tool.parameters.properties));
-      const action = tool.parameters.properties.action;
-      assert.ok(isRecord(action) && Array.isArray(action.enum));
-      return new Set(action.enum);
-    };
-    assert.deepEqual(workerActions("ticket"), new Set(["read", "progress", "outcome"]));
-    assert.deepEqual(workerActions("report"), new Set(["list", "read"]));
-    assert.deepEqual(workerActions("history"), new Set(["search", "read"]));
     assert.deepEqual(
       new Set(workerTools.map((tool) => tool.name)),
-      new Set(["ticket", "report", "history", "ask_router"]),
+      new Set(["history", "ask_router"]),
     );
+    const routerActions = routerTools
+      .filter((tool) => tool.name === "ticket" || tool.name === "worker")
+      .map((tool) => {
+        const parameters = tool.parameters as Record<string, unknown>;
+        const properties = parameters.properties as Record<string, Record<string, unknown>>;
+        return properties.action?.enum;
+      });
+    assert.deepEqual(routerActions, [
+      ["open", "edit", "close", "list", "read"],
+      ["start", "send", "close", "read", "trace"],
+    ]);
     const allTools: ToolRegistration[] = [
       ...routerTools,
       ...workerTools,

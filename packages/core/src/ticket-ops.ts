@@ -3,67 +3,60 @@ import {
   type DocumentReader,
   defineSignal,
   type Harness,
+  LiveDoc,
   ROOT_CONVERSATION_ID,
   type ToolExecutionApi,
   type Tx,
 } from "@earendil-works/pi-durable";
 import { lit } from "@earendil-works/pi-schema";
 import {
-  type CreateTicketRequest,
-  type DeleteRequest,
-  formatEeveeRef,
+  type Actor,
   isClosedTicket,
-  isWorking,
-  type ReportIndex,
-  reportSpecLabel,
-  StopTicketRequestSchema,
   type Ticket,
-  type TicketContent,
-  TicketId,
-  type UpdateTicketRequest,
-  UpdateTicketRequestSchema,
-  validateWithSchema,
+  type TicketId,
+  TicketId as TicketIdValue,
+  type TicketTextEditRequest,
+  ticketTitle,
   WorkerId,
 } from "@eevee/protocol";
 import {
   nextSerialCounter,
   type StoredTicket,
-  type StoredWorker,
-  type TicketCloser,
   TicketDispatchesDoc,
   TicketDoc,
   TicketIndexDoc,
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { appendEvents, type EventDraft, TicketEventsDoc } from "./events.ts";
-import { admitNotice } from "./notice.ts";
+import type { EventDraft } from "./events.ts";
+import { TicketEventsDoc } from "./events.ts";
+import { admitNotice, ticketUpdateNotice, withdrawTicketNoticesInTx } from "./notice.ts";
 import { nextRevision } from "./revision.ts";
-import { completeTicketInTx, isCompletionReplay, pinDeliveredFiles } from "./ticket-acceptance.ts";
 import {
-  blockTicketInTx,
-  reopenTicketInTx,
-  stopTicketInTx,
+  closeTicketInTx,
+  closeWorkerInTx,
+  openTicketInTx,
   withdrawTicketMessagesInTx,
 } from "./ticket-closure.ts";
-import { applyTodos, editTicketInTx, setProgress, ticketTitle } from "./ticket-edits.ts";
-import { reportIndex } from "./ticket-results.ts";
+import { editTicketInTx } from "./ticket-edits.ts";
 import {
-  assertTicketRevision,
-  hasTicketWork,
-  indexedTicketIds,
   listStoredTickets,
   readStoredTicket,
   recordTicketRevision,
   requireTicketInTx,
   retireTicket,
-  setTicketAside,
   workerInTx,
 } from "./ticket-store.ts";
-import { ticketContent, toTicket } from "./views.ts";
+import { workerConversationId } from "./ticket-workers.ts";
+import { readWorkerActivities, toTicket, workerActivitiesInTx } from "./views.ts";
 
 type TicketHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
+};
+
+export type CreateTicketInput = {
+  readonly content: string;
+  readonly profile?: string;
 };
 
 const escapeAttribute = (text: string) =>
@@ -73,17 +66,22 @@ const escapeAttribute = (text: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
-export function workerBrief(ticket: StoredTicket, worker: StoredWorker) {
-  const reports = reportIndex(ticket, worker);
-  const content = ticketContent(ticket, worker);
-  return {
-    ticket: { ...content, reportIndex: reports },
-    text: formatTicketBrief(content, formatReportIndex(reports, ticket)),
-  };
+export function formatTicketBrief(ticket: Pick<StoredTicket, "id" | "content">): string {
+  const title = ticketTitle(ticket.content) || "Ticket";
+  return `<ticket id="${ticket.id}" title="${escapeAttribute(title)}">\n${ticket.content.trim()}\n</ticket>`;
+}
+
+export function workerBrief(ticket: StoredTicket) {
+  return { content: ticket.content, text: formatTicketBrief(ticket) };
 }
 
 export async function listTickets(reader: DocumentReader, context: Context): Promise<Ticket[]> {
-  return (await listStoredTickets(reader, context)).map(toTicket);
+  const stored = await listStoredTickets(reader, context);
+  return Promise.all(
+    stored.map(async (ticket) =>
+      toTicket(ticket, await readWorkerActivities(reader, ticket, context)),
+    ),
+  );
 }
 
 export async function readTicket(
@@ -91,26 +89,23 @@ export async function readTicket(
   ticketId: TicketId,
   context: Context,
 ): Promise<Ticket> {
-  return toTicket(await readStoredTicket(reader, ticketId, context));
+  const stored = await readStoredTicket(reader, ticketId, context);
+  return toTicket(stored, await readWorkerActivities(reader, stored, context));
 }
 
 async function createTicketInTx(
   tx: Tx,
-  input: CreateTicketRequest,
+  input: CreateTicketInput,
   now = Date.now(),
-): Promise<Ticket> {
-  const title = ticketTitle(input.title);
+): Promise<StoredTicket> {
+  if (typeof input.content !== "string" || !input.content.trim())
+    throw new ProjectError("invalid_request", "Ticket content must be non-empty Markdown.");
   const profile = input.profile?.trim();
-  const { todos, lastTodo } = applyTodos(
-    [],
-    (input.todos ?? []).map(({ id: _, ...todo }) => todo),
-    0,
-  );
   const index = await tx.doc(TicketIndexDoc);
   const serial = nextSerialCounter(index.lastTicket, "Ticket");
-  const id = TicketId.from(serial);
+  const id = TicketIdValue.from(serial);
   const doc = await tx.doc(TicketDoc, id, null);
-  if (doc.ticket !== undefined || indexedTicketIds(index).includes(id)) {
+  if (doc.ticket !== undefined) {
     throw new ProjectError(
       "internal_error",
       `Ticket ${id} already exists; refusing to overwrite it.`,
@@ -118,215 +113,168 @@ async function createTicketInTx(
   }
   const ticket: StoredTicket = {
     id,
-    title,
-    body: input.body ?? "",
-    todos,
-    status: "open",
-    round: 1,
+    content: input.content,
     workers: [],
-    acceptances: [],
     ...(profile ? { profile } : {}),
     activeTasks: 0,
     failedTasks: 0,
     createdAt: now,
     updatedAt: now,
     revision: 0,
-    specVersion: 1,
-    lastTodo,
   };
   index.lastTicket = serial;
   index.openIds.push(id);
-  const created = { type: "ticket.created", data: {} } as const;
-  await recordTicketRevision(tx, ticket, [created], nextRevision(ticket, now));
+  await recordTicketRevision(
+    tx,
+    ticket,
+    [{ type: "ticket.created", data: {} }],
+    nextRevision(ticket, now),
+  );
   doc.ticket = ticket;
-  return toTicket(ticket);
+  return ticket;
 }
 
-export function createTicket(
+export async function createTicket(
   host: TicketHost,
-  input: CreateTicketRequest,
+  input: CreateTicketInput,
   context: Context,
 ): Promise<Ticket> {
-  return host.commit((tx) => createTicketInTx(tx, input), context);
+  return host.commit(async (tx) => toTicket(await createTicketInTx(tx, input)), context);
 }
 
-export function formatReportIndex(
-  { reports, more }: ReportIndex,
-  ticket: Pick<Ticket, "specVersion" | "round" | "status">,
-): string {
-  const last = reports.at(-1);
-  if (!last) return "";
-  const lines = reports.map((report) => {
-    const spec =
-      ticket.specVersion === report.specVersion
-        ? ""
-        : ` · ${reportSpecLabel(report.specVersion, ticket.specVersion)}`;
-    const history = !isClosedTicket(ticket) && report.round < ticket.round ? " [history]" : "";
-    const link = formatEeveeRef({ kind: "worker", workerId: report.workerId, view: "report" });
-    return `${link} ${escapeAttribute(report.description)}${history}${spec}`;
-  });
-  if (more) lines.push(`Earlier reports: report list before=${last.workerId}`);
-  return ["<reportIndex>", ...lines, "</reportIndex>"].join("\n");
-}
-
-export function formatTicketBody({ body, todos, progress }: TicketContent): string {
-  const parts = [body.trim()];
-  if (todos.length > 0) {
-    parts.push(
-      [
-        "To-dos:",
-        ...todos.map((todo) => `- [${todo.done ? "x" : " "}] ${todo.id} ${todo.text}`),
-      ].join("\n"),
-    );
-  }
-  if (progress) parts.push(`Progress: ${progress}`);
-  return parts.filter(Boolean).join("\n\n");
-}
-
-export function formatTicketBrief(ticket: TicketContent, reportIndex = ""): string {
-  return [
-    `<ticket title="${escapeAttribute(ticket.title)}">`,
-    [formatTicketBody(ticket), reportIndex].filter(Boolean).join("\n\n"),
-    "</ticket>",
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
-
-type TicketUpdateOptions = {
-  readonly by: TicketCloser;
-  readonly workspaces?: readonly string[];
-};
-
-function ticketUpdate(input: UpdateTicketRequest, by: TicketCloser) {
-  const schema = by === "user" ? StopTicketRequestSchema : UpdateTicketRequestSchema;
-  const checked = validateWithSchema(schema, input);
-  if (!checked.ok) return;
-  const { value } = checked;
-  return "status" in value ? value : { ...value, status: "edit" as const };
-}
-
-export async function updateTicket(
-  harness: Harness,
+export async function openTicket(
+  host: TicketHost,
   ticketId: TicketId,
-  input: UpdateTicketRequest,
+  by: Actor,
   context: Context,
-  options: TicketUpdateOptions,
 ): Promise<Ticket> {
-  const request = ticketUpdate(input, options.by);
-  const update =
-    request?.status === "done"
-      ? await pinDeliveredFiles(request, options.workspaces ?? [])
-      : request;
-  return harness.commit(async (tx) => {
+  return host.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
-    if (!update)
-      throw new ProjectError(
-        "invalid_request",
-        "Edit, block, reopen, stop or accept a Ticket separately.",
-      );
-    if (update.status === "done" && isCompletionReplay(ticket, update)) return toTicket(ticket);
-    if (update.status === "stopped") assertTicketRevision(ticket, update.expectedRevision);
-    const next = nextRevision(ticket);
-    let events: EventDraft[];
-    switch (update.status) {
-      case "blocked":
-        events = await blockTicketInTx(tx, ticket, update.reason);
-        break;
-      case "open":
-        events = await reopenTicketInTx(tx, ticket);
-        events.push(...(await editTicketInTx(tx, ticket, update)));
-        break;
-      case "done":
-        events = await completeTicketInTx(tx, ticket, update, next);
-        break;
-      case "stopped":
-        events = await stopTicketInTx(tx, ticket, update, options.by, next);
-        break;
-      case "edit":
-        events = await editTicketInTx(tx, ticket, update);
-        break;
-    }
-    await recordTicketRevision(tx, ticket, events, next);
-    return toTicket(ticket);
+    const events = await openTicketInTx(tx, ticket, by);
+    await recordTicketRevision(tx, ticket, events);
+    return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
   }, context);
 }
 
-export function deleteTicket(
+export async function editTicket(
+  host: TicketHost,
+  ticketId: TicketId,
+  input: TicketTextEditRequest,
+  context: Context,
+): Promise<Ticket> {
+  return host.commit(async (tx) => {
+    const ticket = await requireTicketInTx(tx, ticketId);
+    const events = await editTicketInTx(tx, ticket, input);
+    await recordTicketRevision(tx, ticket, events);
+    return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
+  }, context);
+}
+
+export async function closeTicket(
+  harness: Harness,
+  ticketId: TicketId,
+  by: Actor,
+  context: Context,
+): Promise<Ticket> {
+  const root =
+    by === "user" ? await harness.conversation(ROOT_CONVERSATION_ID, context) : undefined;
+  const result = await harness.commit(async (tx) => {
+    const ticket = await requireTicketInTx(tx, ticketId);
+    if (isClosedTicket(ticket)) {
+      return {
+        ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+        closedNow: false,
+        revision: ticket.revision,
+      };
+    }
+    const events = await closeTicketInTx(tx, ticket, by, Date.now());
+    await recordTicketRevision(tx, ticket, events);
+    await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "all");
+    return {
+      ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+      closedNow: true,
+      revision: ticket.revision,
+    };
+  }, context);
+  if (result.closedNow && root) {
+    const body = `User closed Ticket ${ticketId}. Do not reopen it unless the user asks.`;
+    await harness.commit(
+      (tx) =>
+        admitNotice(tx, root, {
+          ...ticketUpdateNotice(ticketId, body),
+          requestId: `eevee.ticket-update:close:${ticketId}:${result.revision}`,
+        }),
+      context,
+    );
+  }
+  return result.ticket;
+}
+
+export async function closeWorker(
+  harness: Harness,
+  workerId: WorkerId,
+  by: Actor,
+  context: Context,
+  expectedTicketId?: TicketId,
+): Promise<Ticket> {
+  const root =
+    by === "user" ? await harness.conversation(ROOT_CONVERSATION_ID, context) : undefined;
+  const result = await harness.commit(async (tx) => {
+    const owner = await workerInTx(tx, workerId);
+    if (!owner || (expectedTicketId !== undefined && owner.ticket.id !== expectedTicketId)) {
+      throw new ProjectError("ticket_not_found", `Unknown Worker ${workerId}.`);
+    }
+    const { ticket, worker } = owner;
+    const closed = await closeWorkerInTx(tx, worker, by, Date.now());
+    if (closed.closedNow) await recordTicketRevision(tx, ticket, closed.events);
+    if (closed.closedNow && by === "router")
+      await withdrawTicketNoticesInTx(tx, ticket.id, { workerId: worker.id });
+    return {
+      ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+      ticketId: ticket.id,
+      closedNow: closed.closedNow,
+      revision: ticket.revision,
+    };
+  }, context);
+  if (result.closedNow) {
+    if (by === "user" && root) {
+      const body = `User closed Worker ${workerId} on ${result.ticketId} from the Board. Do not restart or reopen it unless the user asks.`;
+      await harness.commit(
+        (tx) =>
+          admitNotice(tx, root, {
+            ...ticketUpdateNotice(result.ticketId, body),
+            requestId: `eevee.ticket-update:close-worker:${workerId}:${result.revision}`,
+          }),
+        context,
+      );
+    }
+  }
+  return result.ticket;
+}
+
+export async function deleteTicket(
   host: TicketHost,
   ticketId: TicketId,
   context: Context,
-  input: DeleteRequest = {},
 ): Promise<TicketId> {
   return host.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     const { id } = ticket;
-    assertTicketRevision(ticket, input.expectedRevision);
-    if (hasTicketWork(ticket)) {
-      throw new ProjectError(
-        "ticket_busy",
-        `Workers are still active on Ticket ${id}; stop it first.`,
-      );
-    }
-    if (ticket.activeTasks > 0) {
-      throw new ProjectError("ticket_busy", `Stop background tasks before deleting Ticket ${id}.`);
+    for (const worker of ticket.workers) {
+      const conversationId = workerConversationId(worker.id);
+      const state = await tx.doc(WorkerRunDoc, conversationId);
+      const live = await tx.doc(LiveDoc, conversationId);
+      if (state.queue !== undefined || state.runStartedAt !== undefined || live.run !== undefined)
+        throw new ProjectError(
+          "ticket_busy",
+          `Close Workers and wait for active runs to stop before deleting Ticket ${id} (open Worker ${worker.id}).`,
+        );
     }
     await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "all");
     await retireTicket(tx, ticket);
     await tx.retireDoc(TicketDispatchesDoc, id);
     await tx.retireDoc(TicketEventsDoc, id);
     return id;
-  }, context);
-}
-
-export async function updateTicketAside(
-  host: TicketHost,
-  ticketId: TicketId,
-  aside: boolean,
-  context: Context,
-): Promise<Ticket> {
-  return host.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, ticketId);
-    await setTicketAside(tx, ticket, aside);
-    return toTicket(ticket);
-  }, context);
-}
-
-export async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
-  const owner = await workerInTx(tx, WorkerId.from(conversationId));
-  if (!owner)
-    throw new ProjectError("invalid_request", "This conversation is not bound to a Ticket.");
-  if (!isWorking(owner.worker))
-    throw new ProjectError("ticket_busy", "This Worker is no longer running.");
-  return owner;
-}
-
-export function workerReadTicket(api: ToolExecutionApi, context: Context) {
-  return api.commit(async (tx) => {
-    const { ticket, worker } = await requireWorkerTicketInTx(tx, api.conversationId);
-    const run = await tx.doc(WorkerRunDoc, api.conversationId);
-    run.specVersionRead = ticket.specVersion;
-    delete run.pendingSpecChange;
-    return workerBrief(ticket, worker);
-  }, context);
-}
-
-export type WorkerTicketUpdate = { progress: string } | { outcome: "done" | "blocked" };
-
-export function workerUpdateTicket(
-  api: Pick<ToolExecutionApi, "conversationId" | "commit">,
-  input: WorkerTicketUpdate,
-  context: Context,
-): Promise<string[]> {
-  return api.commit(async (tx) => {
-    const { ticket, worker } = await requireWorkerTicketInTx(tx, api.conversationId);
-    if ("outcome" in input) {
-      const run = await tx.doc(WorkerRunDoc, api.conversationId);
-      run.outcome = input.outcome;
-    } else {
-      await recordTicketRevision(tx, ticket, setProgress(worker, input.progress));
-    }
-    return ticket.todos.filter((todo) => !todo.done).map((todo) => todo.id);
   }, context);
 }
 
@@ -344,7 +292,10 @@ export async function workerSendMessage(
   const root = await api.conversation(ROOT_CONVERSATION_ID, context);
   if (!root) throw new ProjectError("not_ready", "Router is not available.");
   return api.commit(async (tx) => {
-    const { ticket, worker } = await requireWorkerTicketInTx(tx, api.conversationId);
+    const owner = await workerInTx(tx, WorkerId.from(api.conversationId));
+    if (!owner || owner.worker.closedAt !== undefined)
+      throw new ProjectError("invalid_request", "This Worker is closed or not bound to a Ticket.");
+    const { ticket, worker } = owner;
     const requestId = `eevee.ticket.message:${api.taskId}`;
     if (await tx.submissionByRequest(root.id, requestId)) return;
     const state = await tx.doc(WorkerRunDoc, api.conversationId);
@@ -354,8 +305,6 @@ export async function workerSendMessage(
         "Wait for the pending reply before asking another question.",
       );
     state.question = { taskId: api.taskId, text: message };
-    worker.status = "waiting";
-    await appendEvents(tx, ticket.id, [{ type: "run.waiting", worker, data: {} }]);
     await admitNotice(tx, root, {
       data: {
         type: "ticket_message",
@@ -366,5 +315,7 @@ export async function workerSendMessage(
       content: `[Worker question: ${worker.id} on ${ticket.id} · waiting for reply via worker send] ${worker.title}\n\n${message}`,
       requestId,
     });
+    const events: EventDraft[] = [{ type: "run.waiting", worker, data: {} }];
+    await recordTicketRevision(tx, ticket, events);
   }, context);
 }

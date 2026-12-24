@@ -22,8 +22,8 @@ test("bounded project snapshot paginates all older closed tickets via getProject
 
     const createdIds: TicketId[] = [];
     for (let i = 1; i <= 70; i += 1) {
-      const ticket = await work.create({ title: `Ticket ${i}` });
-      await work.update(ticket.id, { status: "stopped", allWorkers: true });
+      const ticket = await work.create({ content: `# Ticket ${i}\n` });
+      await work.close(ticket.id);
       createdIds.push(ticket.id);
     }
 
@@ -62,11 +62,11 @@ test("ticket search reaches Tickets outside the snapshot and validates its query
       .id;
     using work = await createRouterWork(engine, projectId);
     for (let i = 1; i <= 40; i += 1) {
+      const body = i === 1 ? `${"Long. ".repeat(100)}Keep the needle & thread.` : "Plain.";
       const ticket = await work.create({
-        title: `Ticket ${i}`,
-        body: i === 1 ? `${"Long. ".repeat(100)}Keep the needle & thread.` : "Plain.",
+        content: `# Ticket ${i}\n\n${body}`,
       });
-      await work.update(ticket.id, { status: "stopped", allWorkers: true });
+      await work.close(ticket.id);
     }
     const { tickets } = await client.getProjectState(projectId);
     assert.ok(!tickets.some(({ id }) => id === "t-1"));

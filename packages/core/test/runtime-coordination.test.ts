@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { CompactionEntry } from "@earendil-works/pi-durable";
 import { parseNoticeData, SPEC_CHANGED_NOTE, type WorkerId } from "@eevee/protocol";
+import { enqueueReplyNoticeInTx } from "../src/router-outbox.ts";
 import {
   compactTicketWorker,
   fauxResponses,
@@ -10,214 +12,253 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCloseTicket,
   routerCreateTicket,
+  routerEditTicket,
   routerSendTicket,
-  routerUpdateTicket,
   startTicket,
   waitFor,
+  workerOf,
 } from "./project-fixture.ts";
 
-test("parallel report notice attributes outcome to the Worker and reports active Ticket status", async (t) => {
-  const started = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const notices: string[] = [];
-  const f = await openTestProject({
-    config: { limits: { maxActiveWorkers: 2 } },
-    responses: fauxResponses(async (ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text.startsWith("[Worker ") || text.startsWith("Ticket t-")) {
-        notices.push(text);
-        return reply([call("end_turn", {})], { stopReason: "toolUse" });
-      }
-      if (text.endsWith("First task.")) {
-        started.resolve();
-        await release.promise;
-        return reply("First done.");
-      }
-      return reply("Second done.");
-    }),
-  });
-  t.after(async () => {
-    release.resolve();
-    await f.close();
-  });
-  const p = f.project;
-  const { id } = await startTicket(p, { title: "Check results", prompt: "First task." });
-  await started.promise;
-  const second = await routerSendTicket(p, id, { kind: "start", title: "Second" }, "Second task.");
-  await waitFor(() => notices.length >= 1, "first report notice");
-  const notice = notices[0] ?? "";
-  assert.ok(notice.startsWith(`[Worker reply: ${second.workerId} on ${id}]`), notice);
-  assert.equal(notice.includes(`Ticket ${id} [review]`), false, notice);
-  assert.match(notice, new RegExp(`1 other Worker still running on ${id}\\.`));
-  release.resolve();
-  await waitFor(() => isProjectQuiet(p), "quiet");
-});
-
-test("user-stopped Worker notice instructs the Router not to restart or replace it", async (t) => {
-  const waiting = Promise.withResolvers<void>();
+test("user closing Worker and Ticket emits ticket_update notices to Router, keeps reply, and Router close stays silent", async (t) => {
   const notices: string[] = [];
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.endsWith("Hold here?")) {
-        waiting.resolve();
-        return reply([call("end_turn", {})], { stopReason: "toolUse" });
-      }
-      if (text.startsWith("[Worker ") || text.startsWith("Ticket t-")) {
+      if (
+        last?.role === "user" &&
+        (text.startsWith("[Ticket update:") || text.startsWith("[Worker reply:"))
+      ) {
         notices.push(text);
         return reply([call("end_turn", {})], { stopReason: "toolUse" });
       }
-      if (text.endsWith("Run long check.")) {
-        return reply([call("ask_router", { question: "Hold here?" })], { stopReason: "toolUse" });
+      return reply("Worker answer kept.");
+    }, 50),
+  });
+  t.after(() => f.close());
+  const p = f.project;
+
+  const started = await startTicket(p, { title: "Board close", prompt: "Answer once." });
+  await waitFor(() => isProjectQuiet(p), "Worker replied");
+  const before = await workerOf(p, started.id, started.workerId);
+  assert.ok(before.reply?.entryId);
+
+  await p.tickets.closeWorker(started.id, started.workerId);
+  await waitFor(async () => {
+    const entries = (
+      await p.root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT)
+    ).items;
+    return entries.some((entry) => {
+      const n = parseNoticeData(entry.data);
+      return (
+        n?.type === "ticket_update" && n.body.includes(`User closed Worker ${started.workerId}`)
+      );
+    });
+  }, "user closeWorker ticket_update delivered");
+
+  const afterWorkerClose = await workerOf(p, started.id, started.workerId);
+  assert.equal(afterWorkerClose.closedAt !== undefined, true);
+  assert.equal(
+    afterWorkerClose.reply?.entryId,
+    before.reply?.entryId,
+    "user close of idle Worker keeps reply",
+  );
+
+  const entries = (await p.root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT))
+    .items;
+  const workerUpdate = entries.find((entry) => {
+    const n = parseNoticeData(entry.data);
+    return n?.type === "ticket_update" && n.body.includes(`User closed Worker ${started.workerId}`);
+  });
+  assert.ok(workerUpdate);
+  assert.deepEqual(parseNoticeData(workerUpdate.data), {
+    type: "ticket_update",
+    ticketId: started.id,
+    body: `User closed Worker ${started.workerId} on ${started.id} from the Board. Do not restart or reopen it unless the user asks.`,
+  });
+  assert.ok(JSON.stringify(workerUpdate.model).includes("[Ticket update:"));
+
+  await p.tickets.close(started.id);
+  await waitFor(async () => {
+    const rootEntries = (
+      await p.root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT)
+    ).items;
+    return rootEntries.some((entry) => {
+      const n = parseNoticeData(entry.data);
+      return (
+        n?.type === "ticket_update" &&
+        n.body === `User closed Ticket ${started.id}. Do not reopen it unless the user asks.`
+      );
+    });
+  }, "user close Ticket ticket_update delivered");
+
+  const other = await routerCreateTicket(p, { content: "# Router closed\n" });
+  await routerCloseTicket(p, other.id);
+  await p.settled();
+  const allUpdates = (
+    await p.root.entries({ order: "ascending" }, 300, undefined, BACKGROUND_CONTEXT)
+  ).items.filter((entry) => parseNoticeData(entry.data)?.type === "ticket_update");
+  assert.equal(allUpdates.length, 2, "Router close emits no ticket_update notice");
+});
+
+test("a batched reply notice includes eevee:w-N/m-M links and shortens only the longest reply past its budget", async (t) => {
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 0 } },
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.startsWith("[Worker reply:")) return reply("Noted.");
+      return reply("Ack.");
+    }, 30),
+  });
+  t.after(() => f.close());
+  const p = f.project;
+  const { id } = await routerCreateTicket(p, { content: "# Research\n" });
+  const bodies = ["s".repeat(1500), "m".repeat(6000), "x".repeat(20_000)];
+  const workerIds: WorkerId[] = [];
+  for (let i = 0; i < 3; i++) {
+    const { workerId } = await routerSendTicket(
+      p,
+      id,
+      { kind: "start", title: `W${i}` },
+      "Hold queued.",
+    );
+    workerIds.push(workerId);
+  }
+  await p.settled();
+
+  await p.harness.commit(async (tx) => {
+    for (const [i, body] of bodies.entries()) {
+      const workerId = workerIds[i];
+      assert.ok(workerId);
+      await enqueueReplyNoticeInTx(
+        tx,
+        {
+          body,
+          ticketId: id,
+          status: "replied",
+          workerId,
+          workerTitle: `W${i}`,
+          title: "Research",
+          answerEntryId: 10 + i,
+          editedPaths: [],
+        },
+        Date.now() + i,
+        false,
+      );
+    }
+  }, BACKGROUND_CONTEXT);
+
+  await waitFor(async () => {
+    const entries = (
+      await p.root.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT)
+    ).items;
+    return entries.some((entry) => parseNoticeData(entry.data)?.type === "worker_replies");
+  }, "batched notice delivered");
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
+  const noticeEntry = (
+    await p.root.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT)
+  ).items.find((entry) => parseNoticeData(entry.data)?.type === "worker_replies");
+  assert.ok(noticeEntry);
+  const notice = noticeEntry.model?.map(messageText).join("\n") ?? "";
+  const [shortBody, mediumBody] = bodies;
+  assert.ok(shortBody && mediumBody);
+  assert.ok(notice.includes(shortBody));
+  assert.ok(notice.includes(mediumBody));
+  assert.match(notice, /x{8500}\n\n\[\+11500 characters; worker read w-\d+ shows the full reply\]/);
+  assert.equal(notice.match(/ shows the full reply/g)?.length, 1);
+  assert.equal(
+    notice.match(/Reply link: \[eevee:w-\d+\/m-\d+\]\(eevee:w-\d+\/m-\d+\)/g)?.length,
+    3,
+  );
+  for (let i = 0; i < 3; i++) {
+    const link = `eevee:${workerIds[i]}/m-${10 + i}`;
+    assert.ok(notice.includes(`Reply link: [${link}](${link})`));
+  }
+});
+
+test("opening after compaction lists open and recently closed Tickets and directions include Q&A and user close notices", async (t) => {
+  let resumed: string[] = [];
+  const f = await openTestProject({
+    project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.endsWith("What's next?")) {
+        resumed = ctx.messages.filter((m) => m.role === "user").map(messageText);
+        return reply("Ready.");
       }
-      return reply("Done.");
+      if (
+        last?.role === "toolResult" ||
+        text.startsWith("[Ticket update:") ||
+        text.startsWith("[Worker ")
+      ) {
+        return reply([call("end_turn", {})], { stopReason: "toolUse" });
+      }
+      return reply("Direction noted. ".repeat(5));
     }),
   });
   t.after(() => f.close());
   const p = f.project;
-  const { id, workerId } = await startTicket(p, {
-    title: "Long check",
-    prompt: "Run long check.",
-  });
-  await waiting.promise;
-  await p.tickets.stop(id, { status: "stopped", workerId });
-  await waitFor(() => notices.length >= 1, "user stop notice");
-  const notice = notices[0] ?? "";
-  assert.ok(notice.startsWith(`[Worker stopped by user: ${workerId} on ${id}]`), notice);
-  assert.match(notice, /Do not restart or replace it unless the user asks/i);
-});
 
-test("a notice carries whole Worker replies and shortens only the longest ones past its budget", async (t) => {
-  const gate = Promise.withResolvers<void>();
-  const replies = {
-    Short: "s".repeat(1500),
-    Medium: "m".repeat(6000),
-    Long: "x".repeat(20_000),
-  };
-  let started = 0;
-  let notice = "";
-  const f = await openTestProject({
-    config: { limits: { maxActiveWorkers: 3 } },
-    responses: fauxResponses(async (ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text.startsWith("[Worker reply:")) {
-        notice += text;
-        return reply("Noted.");
-      }
-      const body = Object.entries(replies).find(([title]) => text.endsWith(title))?.[1];
-      started++;
-      await gate.promise;
-      return reply(body ?? "Noted.");
-    }),
+  const openTicket = await routerCreateTicket(p, { content: "# Open continuity\n" });
+  const closedTicket = await routerCreateTicket(p, { content: "# Recently closed item\n" });
+  await routerCloseTicket(p, closedTicket.id);
+  const question = await p.questions.create({
+    ticketId: openTicket.id,
+    items: [{ question: "Ship version 2?" }],
   });
-  t.after(async () => {
-    gate.resolve();
-    await f.close();
-  });
-  const p = f.project;
-  const { id } = await routerCreateTicket(p, { title: "Research" });
-  for (const title of Object.keys(replies))
-    await routerSendTicket(p, id, { kind: "start", title }, title);
-  await waitFor(() => started === 3, "all active");
-  gate.resolve();
-  await waitFor(() => isProjectQuiet(p), "replies delivered");
-  assert.ok(notice.includes(replies.Short));
-  assert.ok(notice.includes(replies.Medium));
-  assert.match(notice, /x{8500}\n\n\[\+11500 characters; worker read w-\d+ shows the full reply\]/);
-  assert.equal(notice.match(/ shows the full reply/g)?.length, 1);
-});
-
-test("report save stays compact while other replies await feedback and returns the full Ticket on the final save", async (t) => {
-  const gate = Promise.withResolvers<void>();
-  let started = 0;
-  const allWorkerIds: WorkerId[] = [];
-  const replyRefs = new Map<string, string>();
-  const receipts: string[] = [];
-  let saveIndex = 0;
-  const nextSave = () => {
-    const next = allWorkerIds[saveIndex++];
-    if (!next) return undefined;
-    const ref = replyRefs.get(next);
-    assert.ok(ref, `reply ref for ${next}`);
-    return call("report", { action: "save", reply: ref, description: `Checked ${next}.` });
-  };
-  const body = Array.from(
-    { length: 24 },
-    (_, i) => `Requirement ${i + 1}: compare value to row ${i + 3} of data.csv without editing.`,
-  ).join("\n");
-  const f = await openTestProject({
-    config: { limits: { maxActiveWorkers: 3 } },
-    responses: fauxResponses(async (ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text.startsWith("[Worker reply:")) {
-        for (const match of text.matchAll(/reply=(w-\d+:\d+)/g)) {
-          const ref = match[1];
-          if (ref) replyRefs.set(ref.split(":")[0] ?? "", ref);
-        }
-        return reply([call("end_turn", {})], { stopReason: "toolUse" });
-      }
-      if (text === "Review all.") {
-        const toolCall = nextSave();
-        if (toolCall) return reply([toolCall], { stopReason: "toolUse" });
-      }
-      if (last?.role === "toolResult" && last.toolName === "report") {
-        receipts.push(text);
-        const toolCall = nextSave();
-        if (toolCall) return reply([toolCall], { stopReason: "toolUse" });
-        return reply([call("end_turn", {})], { stopReason: "toolUse" });
-      }
-      if (text.startsWith("[Worker ") || text.startsWith("Ticket t-")) {
-        return reply([call("end_turn", {})], { stopReason: "toolUse" });
-      }
-      started++;
-      await gate.promise;
-      return reply("Verified item.");
-    }),
-  });
-  t.after(async () => {
-    gate.resolve();
-    await f.close();
-  });
-  const p = f.project;
-  const { id } = await routerCreateTicket(p, { title: "Audit", body });
-  for (const label of ["A", "B", "C"]) {
-    const sent = await routerSendTicket(p, id, { kind: "start", title: label }, `Check ${label}.`);
-    allWorkerIds.push(sent.workerId);
-  }
-  await waitFor(() => started === 3, "all active");
-  gate.resolve();
-  await waitFor(() => isProjectQuiet(p), "reports delivered");
-  await p.router.send("Review all.");
+  await p.questions.answer(question.id, { answers: ["Yes, ship on Friday"] });
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
-  assert.equal(receipts.length, 3);
-  assert.equal(receipts[0]?.includes(body), false);
-  assert.equal(receipts[1]?.includes(body), false);
-  assert.match(receipts[0] ?? "", /Saved eevee:w-\d+\/report\. Assignment ended\./);
-  assert.match(
-    receipts[0] ?? "",
-    /Awaiting feedback: w-\d+, w-\d+ \(full replies arrive as notices\)/,
+
+  const closedByUser = await routerCreateTicket(p, { content: "# User closed doc\n" });
+  await p.tickets.close(closedByUser.id);
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
+  await waitFor(() => isProjectQuiet(p), "close notices settled");
+
+  const userLine = "Keep release branch stable.";
+  await p.router.send(`${userLine}\n${"padding words here. ".repeat(80)}`);
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.equal((await p.router.compact()).compacted, true);
+
+  resumed = [];
+  await p.router.send("What's next?");
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
+  const checkpoint = resumed.find(
+    (text) => text.includes("<opening>") && text.includes("<directions>"),
   );
-  assert.equal(receipts[2]?.includes(body), true);
-  assert.match(receipts[2] ?? "", /Awaiting feedback: none/);
-  const settled = await p.tickets.get(id);
-  for (const workerId of allWorkerIds) {
-    const worker = settled.workers.find((item) => item.id === workerId);
-    assert.equal(worker?.status, "reported");
-    assert.equal(worker?.reply?.description, `Checked ${workerId}.`);
-    assert.equal(worker?.reply?.specVersion, 1);
-  }
+  assert.ok(checkpoint, resumed.join("\n---\n"));
+
+  assert.match(checkpoint, new RegExp(`- ${openTicket.id} \\(open\\) Open continuity`));
+  assert.match(checkpoint, /Recently closed Tickets:/);
+  assert.match(checkpoint, new RegExp(`- ${closedByUser.id} \\[closed\\] User closed doc`));
+  assert.match(checkpoint, new RegExp(`- ${closedTicket.id} \\[closed\\] Recently closed item`));
+
+  const directionBlock = checkpoint.match(/<directions>[\s\S]*?<\/directions>/)?.[0] ?? "";
+  assert.match(
+    directionBlock,
+    /\[User answer eevee:m-\d+\]\n1\. Ship version 2\?\n {3}Answer: Yes, ship on Friday/,
+  );
+  assert.ok(
+    directionBlock.includes(
+      `User closed Ticket ${closedByUser.id}. Do not reopen it unless the user asks.`,
+    ),
+    directionBlock,
+  );
+  assert.match(directionBlock, /\[Ticket notice eevee:m-\d+\]/);
+  assert.ok(directionBlock.includes(userLine));
+
+  const compactionEntries = (
+    await p.root.entries({ order: "ascending" }, 300, undefined, BACKGROUND_CONTEXT)
+  ).items.filter((entry) => CompactionEntry.is(entry));
+  assert.ok(compactionEntries.length >= 1);
 });
 
-test("Worker opening prompt separates Ticket from Assignment, marks independent checks across compaction, and versions spec updates", async (t) => {
-  const openings: Record<string, string> = {};
+test("Worker opening prompt embeds Ticket Markdown and edit attaches updated brief with SPEC_CHANGED_NOTE without spec versions", async (t) => {
+  const openings: string[] = [];
   let continuedMessages: string[] = [];
-  let specNotice = "";
-  let asked = false;
   const f = await openTestProject({
     project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
     responses: fauxResponses((ctx) => {
@@ -228,77 +269,37 @@ test("Worker opening prompt separates Ticket from Assignment, marks independent 
       }
       if (text.includes(SPEC_CHANGED_NOTE)) {
         continuedMessages = ctx.messages.filter((m) => m.role === "user").map(messageText);
-        specNotice = text;
-        return reply([call("ticket", { action: "read" })], { stopReason: "toolUse" });
-      }
-      if (last?.role === "toolResult" && last.toolName === "ticket") {
-        return reply("Refreshed brief.");
+        return reply("Reviewed updated Ticket.");
       }
       if (text.endsWith("Own check.")) {
-        openings.own = text;
-        return reply(
-          [
-            { type: "text", text: "Completed initial inspection of rows 1 to 10. ".repeat(4) },
-            call("ask_router", { question: "Confirm range?" }),
-          ],
-          { stopReason: "toolUse" },
-        );
+        openings.push(text);
+        return reply("Completed initial inspection of rows 1 to 10. ".repeat(4), {
+          stopReason: "toolUse",
+        });
       }
-      if (text.endsWith("Confirm range?")) {
-        asked = true;
-        return reply([call("end_turn", {})], { stopReason: "toolUse" });
-      }
-      if (text.endsWith("Shared check.")) {
-        openings.shared = text;
-        return reply("Shared done.");
-      }
-      if (text.endsWith("Proceed.")) return reply("Own done.");
+      if (text.endsWith("Proceed.") || text.includes("Proceed.")) return reply("Own done.");
       return reply("Noted.");
     }),
   });
   t.after(() => f.close());
   const p = f.project;
-  const { id } = await routerCreateTicket(p, { title: "Verify table", body: "Check rows 1-10." });
-  await routerSendTicket(
-    p,
-    id,
-    { kind: "start", title: "Shared", history: "ticket" },
-    "Shared check.",
-  );
-  await waitFor(() => isProjectQuiet(p), "shared finished");
-  const own = await routerSendTicket(
-    p,
-    id,
-    { kind: "start", title: "Blind", history: "own" },
-    "Own check.",
-  );
-  await waitFor(() => asked, "own waiting");
-  assert.match(openings.shared ?? "", /<\/ticket>\n\n\[Assignment\]\nShared check\.$/);
-  assert.doesNotMatch(openings.shared ?? "", /Independent check/);
-  assert.match(
-    openings.own ?? "",
-    /<\/ticket>\n\n\[Independent check:[\s\S]*Workspace files are still shared\.\]\n\n\[Assignment\]\nOwn check\.$/,
-  );
+  const { id } = await routerCreateTicket(p, { content: "# Verify table\n\nCheck rows 1-10.\n" });
+  const sent = await routerSendTicket(p, id, { kind: "start", title: "Blind" }, "Own check.");
+  await waitFor(() => isProjectQuiet(p), "initial check replied");
+  assert.match(openings[0] ?? "", /<\/ticket>\n\n\[Assignment\]\nOwn check\.$/);
+  assert.doesNotMatch(openings[0] ?? "", /Independent check|spec v1/);
 
-  assert.equal(await compactTicketWorker(p, own.workerId), true);
-  const routerEntries = (await p.router.entries({ order: "ascending" }, 50)).items;
-  const questionNotice = routerEntries.find(
-    (entry) => parseNoticeData(entry.data)?.type === "ticket_message",
-  );
-  const questionText = questionNotice?.model?.map(messageText).join("") ?? "";
-  assert.match(
-    questionText,
-    new RegExp(
-      `^\\[Worker question: ${own.workerId} on ${id} · waiting for reply via worker send\\]`,
+  assert.equal(await compactTicketWorker(p, sent.workerId), true);
+  await routerEditTicket(p, id, { oldText: "Check rows 1-10.", newText: "Check rows 1-20." });
+  await routerSendTicket(p, id, { kind: "send", workerId: sent.workerId }, "Proceed.");
+  await waitFor(() => isProjectQuiet(p), "follow-up finished");
+  assert.ok(
+    continuedMessages.some(
+      (msg) =>
+        msg.includes(SPEC_CHANGED_NOTE) &&
+        msg.includes("Check rows 1-20.") &&
+        msg.includes("Proceed."),
     ),
   );
-
-  await routerUpdateTicket(p, id, { body: "Check rows 1-20." });
-  await routerSendTicket(p, id, { kind: "send", workerId: own.workerId }, "Proceed.");
-  await waitFor(() => isProjectQuiet(p), "own finished");
-  const summaryText = continuedMessages.find((msg) => msg.includes("Initial check paused")) ?? "";
-  assert.match(summaryText, /Independent check:[\s\S]*Workspace files are still shared/);
-  assert.match(summaryText, /<assignment>\n\[Router #\d+\][^<]*Own check\.\n<\/assignment>/);
-  assert.match(specNotice, /\(spec v1 -> v2\)/);
-  assert.match(specNotice, /without a section/);
+  assert.equal((await workerOf(p, id, sent.workerId)).closedAt, undefined);
 });

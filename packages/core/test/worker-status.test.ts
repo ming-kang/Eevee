@@ -8,8 +8,8 @@ import {
   type ProjectChange,
   type ProjectState,
   type TicketId,
-  ticketActivity,
 } from "@eevee/protocol";
+import { WorkerRunDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -23,7 +23,10 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-type StatusProject = Pick<ProjectHandle, "tickets" | "settled" | "snapshot" | "subscribeEvents">;
+type StatusProject = Pick<
+  ProjectHandle,
+  "tickets" | "settled" | "snapshot" | "subscribeEvents" | "harness"
+>;
 
 type StatusTracker = {
   readonly project: StatusProject;
@@ -62,12 +65,19 @@ async function assertStatusParity(tracker: StatusTracker, ticketId: TicketId) {
   return { projectedTicket, snapshotTicket };
 }
 
-async function workerStatuses(project: StatusProject, ticketId: TicketId) {
+async function workerActivities(project: StatusProject, ticketId: TicketId) {
   const ticket = await project.tickets.get(ticketId);
-  return ticket.workers.map((worker) => worker.status);
+  return ticket.workers.map((worker) => worker.activity);
 }
 
-test("queued Worker stays queued when steered, then runs and replies", async (t) => {
+async function runDocState(
+  project: StatusProject,
+  workerId: Parameters<typeof workerConversationId>[0],
+) {
+  return project.harness.snapshot(WorkerRunDoc, workerConversationId(workerId), BACKGROUND_CONTEXT);
+}
+
+test("queued Worker activity is running when steered, runs, then settles to idle without closing", async (t) => {
   const gate = Promise.withResolvers<void>();
   let started = false;
   let seen: string[] = [];
@@ -92,24 +102,26 @@ test("queued Worker stays queued when steered, then runs and replies", async (t)
   });
   const project = f.project;
   const tracker = await trackStatusProject(t, project);
-  const ticket = await routerCreateTicket(project, { title: "Statuses" });
+  const ticket = await routerCreateTicket(project, { content: "# Statuses\n" });
   const receipt = await routerSendTicket(
     project,
     ticket.id,
     { kind: "start", title: "Queued" },
     "Hold here.",
   );
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["queued"]);
-  await assertStatusParity(tracker, ticket.id);
+  assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
+  assert.ok((await runDocState(project, receipt.workerId))?.queue !== undefined);
+  const q1 = await assertStatusParity(tracker, ticket.id);
+  assert.equal(q1.snapshotTicket?.activity, "running");
+
   await routerSendTicket(
     project,
     ticket.id,
     { kind: "send", workerId: receipt.workerId },
     "Extra guidance.",
   );
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["queued"]);
-  const queued = await assertStatusParity(tracker, ticket.id);
-  assert.equal(queued.snapshotTicket?.workerProgress?.[0]?.status, "queued");
+  assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
+  await assertStatusParity(tracker, ticket.id);
 
   f.config.update((current) => ({
     ...current,
@@ -118,18 +130,19 @@ test("queued Worker stays queued when steered, then runs and replies", async (t)
   await project.configApplied();
   await waitFor(() => started, "queued Worker admitted");
   assert.match(seen.join("\n"), /Extra guidance\./);
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["running"]);
-  const running = await assertStatusParity(tracker, ticket.id);
-  assert.equal(running.snapshotTicket?.workerProgress?.[0]?.status, "running");
+  assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
+  assert.equal((await runDocState(project, receipt.workerId))?.queue, undefined);
+  await assertStatusParity(tracker, ticket.id);
 
   gate.resolve();
-  await waitFor(() => isProjectQuiet(project), "Worker report");
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["replied"]);
+  await waitFor(() => isProjectQuiet(project), "Worker reply");
+  assert.deepEqual(await workerActivities(project, ticket.id), ["idle"]);
   const ended = await assertStatusParity(tracker, ticket.id);
-  assert.equal(ended.snapshotTicket?.workerProgress, undefined);
+  assert.equal(ended.snapshotTicket?.activity, "idle");
+  assert.equal(ended.snapshotTicket?.closedAt, undefined);
 });
 
-test("a waiting Worker runs again when the Router replies", async (t) => {
+test("a question-sleeping Worker runs again when the Router replies and closes only explicitly", async (t) => {
   const gate = Promise.withResolvers<void>();
   let resumed = false;
   const f = await openTestProject({
@@ -142,9 +155,7 @@ test("a waiting Worker runs again when the Router replies", async (t) => {
         return reply("Resumed done.");
       }
       if (text.endsWith("Ask first."))
-        return reply([call("ask_router", { question: "Which way?" })], {
-          stopReason: "toolUse",
-        });
+        return reply([call("ask_router", { question: "Which way?" })], { stopReason: "toolUse" });
       return reply(text.startsWith("[Worker ") ? "Noted." : "Ack.");
     }),
   });
@@ -154,7 +165,7 @@ test("a waiting Worker runs again when the Router replies", async (t) => {
   });
   const project = f.project;
   const tracker = await trackStatusProject(t, project);
-  const ticket = await routerCreateTicket(project, { title: "Waiting" });
+  const ticket = await routerCreateTicket(project, { content: "# Waiting\n" });
   const receipt = await routerSendTicket(
     project,
     ticket.id,
@@ -162,11 +173,11 @@ test("a waiting Worker runs again when the Router replies", async (t) => {
     "Ask first.",
   );
   await waitFor(
-    async () => (await workerStatuses(project, ticket.id))[0] === "waiting",
-    "Worker waiting for Router",
+    async () => (await runDocState(project, receipt.workerId))?.question !== undefined,
+    "question pending",
   );
-  const waiting = await assertStatusParity(tracker, ticket.id);
-  assert.equal(waiting.snapshotTicket?.workerProgress?.[0]?.status, "waiting");
+  assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
+  await assertStatusParity(tracker, ticket.id);
 
   await routerSendTicket(
     project,
@@ -175,23 +186,34 @@ test("a waiting Worker runs again when the Router replies", async (t) => {
     "Resume work.",
   );
   await waitFor(() => resumed, "Worker resumed by Router reply");
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["running"]);
-  const running = await assertStatusParity(tracker, ticket.id);
-  assert.equal(running.snapshotTicket?.workerProgress?.[0]?.status, "running");
+  assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
+  assert.equal((await runDocState(project, receipt.workerId))?.question, undefined);
+  await assertStatusParity(tracker, ticket.id);
 
   gate.resolve();
-  await waitFor(() => isProjectQuiet(project), "Worker report");
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["replied"]);
+  await waitFor(() => isProjectQuiet(project), "Worker reply");
+  assert.deepEqual(await workerActivities(project, ticket.id), ["idle"]);
   const ended = await assertStatusParity(tracker, ticket.id);
-  assert.equal(ended.snapshotTicket?.workerProgress, undefined);
+  assert.equal(ended.snapshotTicket?.activity, "idle");
+
+  await project.tickets.closeWorker(ticket.id, receipt.workerId);
+  assert.deepEqual(await workerActivities(project, ticket.id), ["closed"]);
+  const closedRow = await assertStatusParity(tracker, ticket.id);
+  assert.equal(
+    closedRow.snapshotTicket?.activity,
+    undefined,
+    "open Ticket with no open Workers omits activity",
+  );
+  assert.equal((await project.tickets.get(ticket.id)).closedAt, undefined);
 });
 
-test("two waiting Workers keep their own status until the Router replies to each", async (t) => {
+test("two question-sleeping Workers keep their own question state until the Router answers each", async (t) => {
   const gateA = Promise.withResolvers<void>();
   const gateB = Promise.withResolvers<void>();
   let resumedA = false;
   let resumedB = false;
   const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 2 } },
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
@@ -206,13 +228,9 @@ test("two waiting Workers keep their own status until the Router replies to each
         return reply("Done B.");
       }
       if (text.endsWith("Ask A."))
-        return reply([call("ask_router", { question: "Question A?" })], {
-          stopReason: "toolUse",
-        });
+        return reply([call("ask_router", { question: "Question A?" })], { stopReason: "toolUse" });
       if (text.endsWith("Ask B."))
-        return reply([call("ask_router", { question: "Question B?" })], {
-          stopReason: "toolUse",
-        });
+        return reply([call("ask_router", { question: "Question B?" })], { stopReason: "toolUse" });
       return reply(text.startsWith("[Worker ") ? "Noted." : "Ack.");
     }),
   });
@@ -223,7 +241,7 @@ test("two waiting Workers keep their own status until the Router replies to each
   });
   const project = f.project;
   const tracker = await trackStatusProject(t, project);
-  const ticket = await routerCreateTicket(project, { title: "Both waiting" });
+  const ticket = await routerCreateTicket(project, { content: "# Both waiting\n" });
   const a = await routerSendTicket(
     project,
     ticket.id,
@@ -237,41 +255,30 @@ test("two waiting Workers keep their own status until the Router replies to each
     "Ask B.",
   );
   await waitFor(
-    async () => (await workerStatuses(project, ticket.id)).every((status) => status === "waiting"),
-    "both Workers waiting",
+    async () =>
+      (await runDocState(project, a.workerId))?.question !== undefined &&
+      (await runDocState(project, b.workerId))?.question !== undefined,
+    "both questions pending",
   );
-  const waiting = await assertStatusParity(tracker, ticket.id);
-  assert.deepEqual(
-    waiting.snapshotTicket?.workerProgress?.map((entry) => entry.status),
-    ["waiting", "waiting"],
-  );
+  await assertStatusParity(tracker, ticket.id);
 
   await routerSendTicket(project, ticket.id, { kind: "send", workerId: a.workerId }, "Answer A.");
   await waitFor(() => resumedA, "Worker A resumed");
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["running", "waiting"]);
-  const partial = await assertStatusParity(tracker, ticket.id);
-  assert.deepEqual(
-    partial.snapshotTicket?.workerProgress?.map((entry) => [entry.workerId, entry.status]),
-    [
-      [a.workerId, "running"],
-      [b.workerId, "waiting"],
-    ],
-  );
+  assert.equal((await runDocState(project, a.workerId))?.question, undefined);
+  assert.notEqual((await runDocState(project, b.workerId))?.question, undefined);
+  assert.deepEqual(await workerActivities(project, ticket.id), ["running", "running"]);
+  await assertStatusParity(tracker, ticket.id);
 
   await routerSendTicket(project, ticket.id, { kind: "send", workerId: b.workerId }, "Answer B.");
   await waitFor(() => resumedB, "Worker B resumed");
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["running", "running"]);
-  await assertStatusParity(tracker, ticket.id);
-
   gateA.resolve();
   gateB.resolve();
-  await waitFor(() => isProjectQuiet(project), "both reports");
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["replied", "replied"]);
-  const ended = await assertStatusParity(tracker, ticket.id);
-  assert.equal(ended.snapshotTicket?.workerProgress, undefined);
+  await waitFor(() => isProjectQuiet(project), "both replies");
+  assert.deepEqual(await workerActivities(project, ticket.id), ["idle", "idle"]);
+  await assertStatusParity(tracker, ticket.id);
 });
 
-test("a waiting Worker runs again when the Router replies right after a restart", async (t) => {
+test("a question-sleeping Worker runs again when answered right after a restart", async (t) => {
   const gate = Promise.withResolvers<void>();
   let resumed = false;
   const f = await openTestProject({
@@ -284,9 +291,7 @@ test("a waiting Worker runs again when the Router replies right after a restart"
         return reply("Resumed done.");
       }
       if (text.endsWith("Ask first."))
-        return reply([call("ask_router", { question: "Which way?" })], {
-          stopReason: "toolUse",
-        });
+        return reply([call("ask_router", { question: "Which way?" })], { stopReason: "toolUse" });
       return reply(text.startsWith("[Worker ") ? "Noted." : "Ack.");
     }),
   });
@@ -294,24 +299,20 @@ test("a waiting Worker runs again when the Router replies right after a restart"
     gate.resolve();
     await f.close();
   });
-  const project = f.project;
-  const ticket = await routerCreateTicket(project, { title: "Waiting restart" });
+  const ticket = await routerCreateTicket(f.project, { content: "# Waiting restart\n" });
   const receipt = await routerSendTicket(
-    project,
+    f.project,
     ticket.id,
     { kind: "start", title: "Asker" },
     "Ask first.",
   );
   await waitFor(
-    async () => (await workerStatuses(project, ticket.id))[0] === "waiting",
-    "Worker waiting for Router",
+    async () => (await runDocState(f.project, receipt.workerId))?.question !== undefined,
+    "question pending",
   );
   const reopened = await f.restart();
   const tracker = await trackStatusProject(t, reopened);
-  assert.equal(
-    tracker.initial.tickets.find((item) => item.id === ticket.id)?.workerProgress?.[0]?.status,
-    "waiting",
-  );
+  assert.equal(tracker.initial.tickets.find((item) => item.id === ticket.id)?.activity, "running");
   await routerSendTicket(
     reopened,
     ticket.id,
@@ -319,16 +320,15 @@ test("a waiting Worker runs again when the Router replies right after a restart"
     "Resume work.",
   );
   await waitFor(() => resumed, "Worker resumed after restart", 4_000);
-  assert.deepEqual(await workerStatuses(reopened, ticket.id), ["running"]);
-  const running = await assertStatusParity(tracker, ticket.id);
-  assert.equal(running.snapshotTicket?.workerProgress?.[0]?.status, "running");
+  assert.deepEqual(await workerActivities(reopened, ticket.id), ["running"]);
+  await assertStatusParity(tracker, ticket.id);
   gate.resolve();
-  await waitFor(() => isProjectQuiet(reopened), "Worker report");
-  const ended = await assertStatusParity(tracker, ticket.id);
-  assert.equal(ended.snapshotTicket?.workerProgress, undefined);
+  await waitFor(() => isProjectQuiet(reopened), "Worker reply");
+  assert.deepEqual(await workerActivities(reopened, ticket.id), ["idle"]);
+  await assertStatusParity(tracker, ticket.id);
 });
 
-test("running, waiting and queued Workers show their own status in one snapshot", async (t) => {
+test("mixed running, question-sleeping and queued Workers show derived running activity in one snapshot", async (t) => {
   const gate = Promise.withResolvers<void>();
   let held = false;
   let resumed = false;
@@ -356,7 +356,7 @@ test("running, waiting and queued Workers show their own status in one snapshot"
   });
   const project = f.project;
   const tracker = await trackStatusProject(t, project);
-  const ticket = await routerCreateTicket(project, { title: "Mixed statuses" });
+  const ticket = await routerCreateTicket(project, { content: "# Mixed activities\n" });
 
   const asker = await routerSendTicket(
     project,
@@ -365,23 +365,36 @@ test("running, waiting and queued Workers show their own status in one snapshot"
     "Ask mixed.",
   );
   await waitFor(
-    async () => (await workerStatuses(project, ticket.id))[0] === "waiting",
-    "first Worker waiting",
+    async () => (await runDocState(project, asker.workerId))?.question !== undefined,
+    "question pending",
   );
   await routerSendTicket(project, ticket.id, { kind: "start", title: "Held" }, "Hold mixed.");
-  await waitFor(() => held, "another Worker can run while the first waits for an answer");
-  await routerSendTicket(project, ticket.id, { kind: "start", title: "Queued" }, "Queued work.");
+  await waitFor(() => held, "Worker runs while first waits on ask_router");
+  const queued = await routerSendTicket(
+    project,
+    ticket.id,
+    { kind: "start", title: "Queued" },
+    "Queued work.",
+  );
   await waitFor(
     async () =>
       (await project.tickets.events(ticket.id)).events.some((e) => e.type === "run.queued"),
     "third Worker queued",
   );
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["waiting", "running", "queued"]);
+  assert.deepEqual(await workerActivities(project, ticket.id), ["running", "running", "running"]);
+  assert.equal((await runDocState(project, queued.workerId))?.queue !== undefined, true);
   const mixed = await assertStatusParity(tracker, ticket.id);
-  assert.deepEqual(
-    mixed.snapshotTicket?.workerProgress?.map((entry) => entry.status),
-    ["waiting", "running", "queued"],
+  assert.equal(mixed.snapshotTicket?.activity, "running");
+
+  gate.resolve();
+  await waitFor(
+    async () =>
+      JSON.stringify(await workerActivities(project, ticket.id)) ===
+      JSON.stringify(["running", "idle", "idle"]),
+    "held and queued Workers finished while unanswered question Worker still sleeps",
   );
+  assert.equal(resumed, false, "unanswered question is not auto-resumed by slot availability");
+
   await routerSendTicket(
     project,
     ticket.id,
@@ -389,23 +402,15 @@ test("running, waiting and queued Workers show their own status in one snapshot"
     "Mixed answer.",
   );
   await waitFor(
-    async () =>
-      (await project.tickets.events(ticket.id)).events.some(
-        (e) => e.type === "run.queued" && e.workerId === asker.workerId,
-      ),
-    "answered Worker waits for a free slot",
+    async () => resumed && (await isProjectQuiet(project)),
+    "answered Worker resumed and all idle",
   );
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["queued", "running", "queued"]);
-  assert.equal(resumed, false);
-  gate.resolve();
-  await waitFor(() => isProjectQuiet(project), "all Workers settled");
-  assert.ok(resumed);
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["replied", "replied", "replied"]);
-  const ended = await assertStatusParity(tracker, ticket.id);
-  assert.equal(ended.snapshotTicket?.workerProgress, undefined);
+  assert.deepEqual(await workerActivities(project, ticket.id), ["idle", "idle", "idle"]);
+  const idleRow = await assertStatusParity(tracker, ticket.id);
+  assert.equal(idleRow.snapshotTicket?.activity, "idle");
 });
 
-test("waiting Worker answered with no live run runs again", async (t) => {
+test("question Worker with no live run is queued on send and resumes", async (t) => {
   const gate = Promise.withResolvers<void>();
   let resumed = false;
   const f = await openTestProject({
@@ -418,9 +423,7 @@ test("waiting Worker answered with no live run runs again", async (t) => {
         return reply("Resumed done.");
       }
       if (text.endsWith("Ask first."))
-        return reply([call("ask_router", { question: "Which way?" })], {
-          stopReason: "toolUse",
-        });
+        return reply([call("ask_router", { question: "Which way?" })], { stopReason: "toolUse" });
       return reply(text.startsWith("[Worker ") ? "Noted." : "Ack.");
     }),
   });
@@ -430,7 +433,7 @@ test("waiting Worker answered with no live run runs again", async (t) => {
   });
   const project = f.project;
   const tracker = await trackStatusProject(t, project);
-  const ticket = await routerCreateTicket(project, { title: "Waiting no live run" });
+  const ticket = await routerCreateTicket(project, { content: "# Waiting no live run\n" });
   const receipt = await routerSendTicket(
     project,
     ticket.id,
@@ -438,8 +441,8 @@ test("waiting Worker answered with no live run runs again", async (t) => {
     "Ask first.",
   );
   await waitFor(
-    async () => (await workerStatuses(project, ticket.id))[0] === "waiting",
-    "Worker waiting for Router",
+    async () => (await runDocState(project, receipt.workerId))?.question !== undefined,
+    "question pending",
   );
   await project.harness.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, workerConversationId(receipt.workerId));
@@ -452,16 +455,15 @@ test("waiting Worker answered with no live run runs again", async (t) => {
     "Resume work.",
   );
   await waitFor(() => resumed, "Worker resumed after queued reply", 4_000);
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["running"]);
-  const running = await assertStatusParity(tracker, ticket.id);
-  assert.equal(running.snapshotTicket?.workerProgress?.[0]?.status, "running");
+  assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
+  await assertStatusParity(tracker, ticket.id);
   gate.resolve();
-  await waitFor(() => isProjectQuiet(project), "Worker report");
-  const ended = await assertStatusParity(tracker, ticket.id);
-  assert.equal(ended.snapshotTicket?.workerProgress, undefined);
+  await waitFor(() => isProjectQuiet(project), "Worker reply");
+  assert.deepEqual(await workerActivities(project, ticket.id), ["idle"]);
+  await assertStatusParity(tracker, ticket.id);
 });
 
-test("stopping a queued Worker shows in the snapshot and subscribed patches", async (t) => {
+test("closing a queued Worker shows closed in snapshot and subscribed patches while Ticket stays open", async (t) => {
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fauxResponses(() => reply("Ack.")),
@@ -469,20 +471,19 @@ test("stopping a queued Worker shows in the snapshot and subscribed patches", as
   t.after(() => f.close());
   const project = f.project;
   const tracker = await trackStatusProject(t, project);
-  const ticket = await routerCreateTicket(project, { title: "Stop queued" });
+  const ticket = await routerCreateTicket(project, { content: "# Close queued\n" });
   const receipt = await routerSendTicket(
     project,
     ticket.id,
     { kind: "start", title: "Queued" },
     "Work.",
   );
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["queued"]);
-  const stopped = await project.tickets.stop(ticket.id, {
-    status: "stopped",
-    workerId: receipt.workerId,
-  });
-  assert.equal(ticketActivity(stopped), undefined);
-  assert.deepEqual(await workerStatuses(project, ticket.id), ["stopped"]);
+  assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
+  const closed = await project.tickets.closeWorker(ticket.id, receipt.workerId);
+  assert.ok(closed.workers[0]?.closedAt !== undefined);
+  assert.equal(closed.closedAt, undefined);
+  assert.deepEqual(await workerActivities(project, ticket.id), ["closed"]);
   const ended = await assertStatusParity(tracker, ticket.id);
-  assert.equal(ended.snapshotTicket?.workerProgress, undefined);
+  assert.equal(ended.snapshotTicket?.activity, undefined);
+  assert.equal(ended.snapshotTicket?.closedAt, undefined);
 });

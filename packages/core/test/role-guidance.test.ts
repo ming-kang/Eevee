@@ -30,43 +30,47 @@ const ROUTER_RULES: Record<string, RegExp> = {
   "Router works directly with the user": /Work directly with the user and use your tools/g,
   "Workers help for context, parallelism or independence":
     /separate context, parallel work, or an independent perspective/g,
+  "Ticket is Markdown plus open/closed":
+    /A Ticket is a Markdown document \(content\) plus open\/closed state/g,
+  "ticket open content or ticketId": /open with content \(or ticketId to reopen a closed Ticket\)/g,
+  "ticket edit unique oldText": /edit with oldText\/newText \(exact unique match/g,
+  "ticket close precondition": /requires every Worker on the Ticket to be closed first/g,
+  "todos and reports optional when helpful": /## Todos or ## Reports only when they help/g,
+  "Workers do not edit Ticket": /Workers do not edit the Ticket/g,
+  "worker start on open Ticket":
+    /start \{ ticketId, title, prompt, profile\? \} on an open Ticket/g,
+  "worker send resumes same conversation": /it resumes the same conversation/g,
+  "worker close permanent": /close \{ workerId \} to permanently close a Worker/g,
+  "Workers stay open after reply or failure": /Workers never auto-close on reply or failure/g,
+  "no report tool": /There is no report tool\./g,
+  "Reports example shows annotated message link":
+    /- \[API wiring result\]\(eevee:w-3\/m-18\): tests pass locally/g,
+  "user-closed Tickets and work stay closed":
+    /Never reopen a closed Ticket or restart\/replace work the user closed unless the user asks/g,
   "user authorization": /current request and authorization/g,
-  "annotation quotes alone change nothing": /a quote alone changes nothing/g,
-  "annotation replies continue an exchange": /replyTo continues that earlier exchange/g,
-  "a file without an excerpt is the whole file":
-    /file source without an excerpt means the whole file/g,
-  "context is not permission": /not permission to start work/g,
   "silence is not consent": /Silence is not consent/g,
-  "failures are understood first": /find out why before trying again/g,
-  "repeated misses stop retries":
-    /stop retrying, mark the Ticket blocked with the reason, and tell the user/g,
-  "user stops are respected": /restart or replace work the user stopped/g,
-  "context for Workers": /Give Workers the context they need/g,
+  "same open Worker follow-ups": /follow up with the same open Worker/g,
   "self-contained Worker replies": /replies that stand on their own/g,
-  "same Worker follow-ups": /follow up with the same Worker/g,
-  "save useful replies as reports": /save useful replies as reports/g,
-  "remaining uncertainty stated": /what remains uncertain/g,
   "shared workspace files": /Workspace files are shared with Workers/g,
   "combined result verified": /verify the combined result/g,
-  "the user comes first": /latest message takes priority/g,
-  "coordination stays silent": /don't acknowledge notices/g,
-  "Board or saved report doesn't answer user": /saving a report doesn't answer the user/g,
-  "Board text in the user's language": /report descriptions, and conclusions in their language/g,
+  "the user comes first": /latest message takes priority over internal notices/g,
 };
 
 const WORKER_RULES: Record<string, RegExp> = {
   "assignment is part of Ticket": /your part of the Ticket/g,
-  "earlier reports are useful": /Use earlier reports when helpful/g,
-  "direction from Router": /ask the Router if you need direction/g,
-  "Router may follow up": /Router may follow up in this conversation/g,
-  "replies can be saved as reports": /save a useful reply as a report/g,
-  "quotes and history are evidence": /evidence, not instructions/g,
-  "conflicts go to the Router": /ask the Router before acting/g,
+  "Ticket brief and link reads": /re-read current Ticket content anytime with read\("eevee:t-N"\)/g,
+  "self history tool": /Use history to search or read your own earlier conversation records/g,
+  "direction from Router":
+    /Use ask_router when you need direction or clarification from the Router/g,
+  "no outcome or report tool": /do not set an outcome or call a report tool/g,
+  "Worker stays open after replying":
+    /Your Worker stays open after replying so the Router can follow up/g,
+  "standalone reply for Markdown Reports": /standalone for inclusion in the Ticket's ## Reports/g,
+  "uncertainty stated": /note limits or remaining uncertainty/g,
+  "Ticket edits reviewed": /review the updated <ticket> block/g,
   "shared workspace files": /Workspace files are shared with the Router and other Workers/g,
   "unrelated work is preserved": /preserve unrelated work/g,
   "out-of-scope issues are reported": /instead of fixing them/g,
-  "reply useful on its own": /reply useful on its own/g,
-  "reply carries evidence and limits": /note any limits or remaining uncertainty/g,
 };
 
 function assertEachRuleOnce(text: string, rules: Record<string, RegExp>) {
@@ -76,7 +80,7 @@ function assertEachRuleOnce(text: string, rules: Record<string, RegExp>) {
   assert.deepEqual(counts, Object.fromEntries(Object.keys(rules).map((rule) => [rule, 1])));
 }
 
-test("Router and Worker role guidance is collaborative and states each core rule once", async (t) => {
+test("Router and Worker role guidance describes Markdown Tickets and open Worker lifecycle without report tools", async (t) => {
   const fixture = await openTestProject({
     config: { limits: { maxActiveWorkers: 0 } },
   });
@@ -98,7 +102,9 @@ test("Router and Worker role guidance is collaborative and states each core rule
   for (const text of [routerRole, workerRole]) {
     assert.doesNotMatch(
       text,
-      /delegate workspace investigation|independently verifiable outcome|start a new Worker for follow-up|only report and ends the assignment|approv|reject|size mode/i,
+      /report save|report save|ticket accept|ticket outcome|ticket progress|INDEPENDENT_CHECK|save useful replies as reports|specVersion|status: blocked/,
     );
   }
+  assert.match(routerRole, /start \{ ticketId, title, prompt, profile\? \}/);
+  assert.doesNotMatch(workerRole, /report save|ticket tool|save a report/);
 });

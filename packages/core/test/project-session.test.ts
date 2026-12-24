@@ -26,9 +26,9 @@ test("the project owner and all indexes share the initial durable commit", async
   assert.equal(project?.projectId, (await fixture.project.snapshot()).projectId);
   assert.equal(project?.lastQuestion, 0);
   assert.equal((await harness.snapshot(TicketIndexDoc, BACKGROUND_CONTEXT))?.lastTicket, 0);
-  assert.equal((await fixture.project.router.work.create({ title: "before" })).id, "t-1");
+  assert.equal((await fixture.project.router.work.create({ content: "# before\n" })).id, "t-1");
   await fixture.restart();
-  assert.equal((await fixture.project.router.work.create({ title: "after" })).id, "t-2");
+  assert.equal((await fixture.project.router.work.create({ content: "# after\n" })).id, "t-2");
 });
 
 for (const fault of [
@@ -50,7 +50,7 @@ for (const fault of [
     });
     t.after(() => fixture.close());
     if (fault === "ticket rollback")
-      await fixture.project.router.work.create({ title: "Existing" });
+      await fixture.project.router.work.create({ content: "# Existing\n" });
     await fixture.project.harness.commit(async (tx) => {
       switch (fault) {
         case "owner":

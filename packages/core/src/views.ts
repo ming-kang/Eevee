@@ -6,6 +6,7 @@ import {
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
+  type Tx,
 } from "@earendil-works/pi-durable";
 import {
   type ModelChoice,
@@ -18,15 +19,18 @@ import {
   type RouterSummary,
   type RunFailureSummary,
   type Ticket,
-  type TicketContent,
   type TicketWorker,
+  type TicketWorkerActivity,
+  type WorkerId,
 } from "@eevee/protocol";
 import {
-  cloneTicketAcceptance,
   ProjectIndexDoc,
   type StoredTicket,
   type StoredWorker,
+  WorkerRunDoc,
+  type WorkerRunState,
 } from "./docs.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
 
@@ -39,44 +43,80 @@ export function textSnippet(markdown: string) {
     : `${characters.slice(0, SNIPPET_CHARS - 1).join("")}…`;
 }
 
-export function ticketContent(
-  stored: Readonly<StoredTicket>,
-  worker?: StoredWorker,
-): TicketContent {
-  return {
-    title: stored.title,
-    body: stored.body,
-    todos: stored.todos.map((todo) => ({ ...todo })),
-    ...(worker?.progress && { progress: worker.progress }),
-  };
+export function workerActivityFromState(
+  worker: Pick<StoredWorker, "closedAt">,
+  state: Pick<WorkerRunState, "queue" | "question" | "runStartedAt" | "resumeTaskId"> | undefined,
+): TicketWorkerActivity {
+  if (worker.closedAt !== undefined) return "closed";
+  if (
+    state?.queue !== undefined ||
+    state?.runStartedAt !== undefined ||
+    state?.question !== undefined ||
+    state?.resumeTaskId !== undefined
+  )
+    return "running";
+  return "idle";
 }
 
-function toWorker({ activeTasks: _, ...worker }: StoredWorker): TicketWorker {
+export async function readWorkerActivities(
+  reader: DocumentReader,
+  ticket: Readonly<StoredTicket>,
+  context: Context,
+): Promise<Map<WorkerId, TicketWorkerActivity>> {
+  const entries = await Promise.all(
+    ticket.workers.map(async (worker) => {
+      const state = await reader.snapshot(WorkerRunDoc, workerConversationId(worker.id), context);
+      return [worker.id, workerActivityFromState(worker, state)] as const;
+    }),
+  );
+  return new Map(entries);
+}
+
+export async function workerActivitiesInTx(
+  tx: Tx,
+  ticket: Readonly<StoredTicket>,
+): Promise<Map<WorkerId, TicketWorkerActivity>> {
+  const entries = await Promise.all(
+    ticket.workers.map(async (worker) => {
+      const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
+      return [worker.id, workerActivityFromState(worker, state)] as const;
+    }),
+  );
+  return new Map(entries);
+}
+
+function toWorker(
+  { activeTasks: _, ...worker }: StoredWorker,
+  activity: TicketWorkerActivity,
+): TicketWorker {
   return {
     ...worker,
+    activity,
     ...(worker.model && { model: { ...worker.model } }),
     ...(worker.reply && { reply: { ...worker.reply } }),
     ...(worker.failure && { failure: { ...worker.failure } }),
   };
 }
 
-export function toTicket(stored: Readonly<StoredTicket>): Ticket {
+export function toTicket(
+  stored: Readonly<StoredTicket>,
+  activities?: ReadonlyMap<WorkerId, TicketWorkerActivity>,
+): Ticket {
   return {
     id: stored.id,
-    specVersion: stored.specVersion,
-    round: stored.round,
-    acceptances: stored.acceptances.map(cloneTicketAcceptance),
-    ...ticketContent(stored),
+    content: stored.content,
+    ...(stored.closedAt === undefined ? {} : { closedAt: stored.closedAt }),
     ...(stored.profile === undefined ? {} : { profile: stored.profile }),
-    status: stored.status,
-    ...(stored.blockedReason && { blockedReason: stored.blockedReason }),
-    ...(stored.aside && { aside: stored.aside }),
-    workers: stored.workers.map(toWorker),
+    workers: stored.workers.map((worker) =>
+      toWorker(
+        worker,
+        activities?.get(worker.id) ?? (worker.closedAt === undefined ? "idle" : "closed"),
+      ),
+    ),
     activeTasks: stored.activeTasks,
     failedTasks: stored.failedTasks,
     createdAt: stored.createdAt,
     updatedAt: stored.updatedAt,
-    revision: stored.revision,
   };
 }
 
@@ -138,7 +178,7 @@ export function routerSummary(
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
-  const { runningTickets, blockedTickets, pendingQuestions } = state.counts;
+  const { runningTickets, pendingQuestions } = state.counts;
   const { lastReply, lastReplyAt } = state.router;
   const latest = state.questions
     .filter(({ status }) => status === "pending")
@@ -151,12 +191,11 @@ export function deriveProjectActivitySummary(state: ProjectState): ProjectActivi
     projectId: state.projectId,
     routerActivity: state.router.activity,
     runningTicketCount: runningTickets,
-    blockedTicketCount: blockedTickets,
     pendingQuestionCount: pendingQuestions,
     ...(latest && {
       latestQuestion: { id: latest.id, text: textSnippet(latest.items[0]?.question ?? "") },
     }),
-    ...(lastReplyAt !== undefined && { lastRouterReplyAt: lastReplyAt }),
-    ...(lastReply !== undefined && { lastRouterReply: lastReply }),
+    ...(lastReplyAt === undefined ? {} : { lastRouterReplyAt: lastReplyAt }),
+    ...(lastReply === undefined ? {} : { lastRouterReply: lastReply }),
   };
 }

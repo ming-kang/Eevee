@@ -1,5 +1,5 @@
 import { parseEeveeRef } from "./eevee-links.ts";
-import { TicketId, TodoId, WorkerId } from "./ids.ts";
+import { TicketId } from "./ids.ts";
 
 export type QuoteContext = { before: string; after: string };
 
@@ -15,9 +15,7 @@ export type QuoteAnchor =
       diff?: true;
       context?: QuoteContext;
     }
-  | { kind: "ticket"; ticketId: TicketId; title: string; specVersion: number; todoId?: TodoId }
-  | { kind: "delivery"; ticketId: TicketId; revision: number; item?: number }
-  | { kind: "report"; ticketId: TicketId; workerId: WorkerId }
+  | { kind: "ticket"; ticketId: TicketId; title: string }
   | { kind: "message"; ticketId?: TicketId; conversationId: number; key: string };
 
 export type Annotation = {
@@ -44,17 +42,9 @@ function validSource(value: unknown): value is QuoteAnchor {
       return (
         TicketId.is(a.ticketId) &&
         typeof a.title === "string" &&
-        positive(a.specVersion) &&
-        (a.todoId === undefined || TodoId.is(a.todoId))
+        a.specVersion === undefined &&
+        a.todoId === undefined
       );
-    case "delivery":
-      return (
-        TicketId.is(a.ticketId) &&
-        positive(a.revision) &&
-        (a.item === undefined || positive(a.item))
-      );
-    case "report":
-      return TicketId.is(a.ticketId) && WorkerId.is(a.workerId);
     case "message":
       return (
         (a.ticketId === undefined || TicketId.is(a.ticketId)) &&

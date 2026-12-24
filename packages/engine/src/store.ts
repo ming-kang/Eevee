@@ -147,7 +147,6 @@ function idleProjectActivity(projectId: ProjectId): ProjectActivitySummary {
     projectId,
     routerActivity: "idle",
     runningTicketCount: 0,
-    blockedTicketCount: 0,
     pendingQuestionCount: 0,
   };
 }
