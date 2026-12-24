@@ -51,6 +51,13 @@ test("a failed Ticket surfaces the failed Workers of its current round, not earl
   assert.deepEqual(stuckWorkers(ticket(workers, "running")), []);
 });
 
+test("a failed Worker that another one continued no longer needs attention", () => {
+  const failed = worker(11, "Deploy", "failed", 1);
+  const other = worker(22, "Verify", "failed", 2);
+  const resumed = { ...worker(33, "Deploy", "reported", 3), continues: failed.id };
+  assert.deepEqual(stuckWorkers(ticket([failed, other, resumed], "failed")), [other]);
+});
+
 test("work that ended without a delivery can be continued, active work cannot", () => {
   for (const status of ["failed", "blocked", "stopped", "done"] as const)
     assert.equal(canContinueTicket(ticket([], status)), true, status);

@@ -1,5 +1,6 @@
 import type { Tx } from "@earendil-works/pi-durable";
 import {
+  currentWorkers,
   formatEeveeRef,
   isClosedTicket,
   reportSpecLabel,
@@ -244,12 +245,11 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     lines.push("After reopening, verify the new delivery against the current requirements.");
   const body = formatTicketBody(ticket);
   if (body) lines.push("", body);
+  const unresolved = currentWorkers(ticket).filter(
+    ({ status }) => status === "failed" || status === "blocked",
+  );
   const current = ticket.workers.filter(
-    (worker) =>
-      hasActiveRun(worker) ||
-      worker.activeTasks ||
-      (worker.dispatchNo > (ticket.closedThrough ?? 0) &&
-        (worker.status === "failed" || worker.status === "blocked")),
+    (worker) => hasActiveRun(worker) || worker.activeTasks || unresolved.includes(worker),
   );
   lines.push(activityLine(ticket, current.filter(hasActiveRun).length));
   for (const worker of current) lines.push(await workerTextInTx(tx, worker, ticket.specVersion));

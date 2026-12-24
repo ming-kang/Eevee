@@ -159,6 +159,8 @@ test("a failed or stopped Worker can be continued without repeating its brief", 
   assert.notEqual(resumed.workerId, failed.workerId);
   await waitFor(() => isProjectQuiet(p), "recovery");
   assert.match(contexts[0] ?? "", /Survey the cellar\.[\s\S]*Try again\.$/);
+  await saveReport(p, failed.id, resumed.workerId, "Cellar surveyed");
+  assert.equal((await p.tickets.get(failed.id)).status, "review");
 
   const held = await startTicket(p, { title: "Hold", prompt: "Hold the line." });
   const queued = await startTicket(p, { title: "Later", prompt: "Never starts." });

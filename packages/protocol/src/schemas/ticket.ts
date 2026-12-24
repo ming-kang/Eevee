@@ -236,12 +236,19 @@ export function isWaitingTicket(ticket: Pick<Ticket, "status" | "aside">) {
   return isStuckTicket(ticket) && !ticket.aside;
 }
 
+export function currentWorkers<T extends TicketWorker>(ticket: {
+  readonly workers: readonly T[];
+  readonly closedThrough?: number;
+}): T[] {
+  const continued = new Set(ticket.workers.map((worker) => worker.continues));
+  return ticket.workers.filter(
+    ({ id, dispatchNo }) => dispatchNo > (ticket.closedThrough ?? 0) && !continued.has(id),
+  );
+}
+
 export function stuckWorkers(ticket: Ticket): TicketWorker[] {
   if (!isStuckTicket(ticket)) return [];
-  return ticket.workers.filter(
-    ({ status, dispatchNo }) =>
-      status === ticket.status && dispatchNo > (ticket.closedThrough ?? 0),
-  );
+  return currentWorkers(ticket).filter(({ status }) => status === ticket.status);
 }
 
 const CreateTicketRequestSchema = obj({

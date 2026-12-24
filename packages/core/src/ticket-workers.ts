@@ -5,7 +5,7 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { isClosedTicket, type TicketWorker, WorkerId } from "@eevee/protocol";
+import { currentWorkers, isClosedTicket, type TicketWorker, WorkerId } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerBindingDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { listStoredTickets, setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
@@ -33,9 +33,7 @@ export function workStatus(ticket: Readonly<StoredTicket>): StoredTicket["status
     return ticket.activeTasks || ticket.workers.some(hasActiveRun) ? "stopping" : "stopped";
   if (ticket.workers.some((w) => w.status === "running")) return "running";
   if (ticket.workers.some((w) => w.status === "stopping")) return "stopping";
-  const current = ticket.workers.filter(
-    (worker) => worker.dispatchNo > (ticket.closedThrough ?? 0),
-  );
+  const current = currentWorkers(ticket);
   if (!current.length) return ticket.status;
   if (current.some((worker) => worker.status === "review")) return "review";
   if (current.some((worker) => worker.status === "blocked")) return "blocked";
