@@ -118,4 +118,7 @@
     text-decoration-style: dotted;
     text-underline-offset: 2px;
   }
+
+  .genui-pending { @apply my-4 flex min-h-24 items-center justify-center rounded-2xl border border-line-strong p-4; }
+  .genui-working { @apply flex items-center gap-2 text-xs text-muted; }
 }

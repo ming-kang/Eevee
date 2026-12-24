@@ -4,6 +4,8 @@ import {
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
+  GENUI_CHECK_ENTRY_KIND,
+  isFramingEntry,
   type NoticeData,
   type ParsedConversationLive,
   parseNoticeData,
@@ -107,6 +109,7 @@ export type Prose = {
 
 type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
+type GenuiCheck = { kind: "genui-check"; key: string; text: string; blocks: number };
 export type TranscriptImages = readonly {
   readonly mimeType: string;
   readonly data?: string;
@@ -139,6 +142,7 @@ export type TranscriptItem =
   | Prose
   | Compaction
   | DateAnchor
+  | GenuiCheck
   | QuestionRow
   | HistoryGap
   | ReplacedTurn;
@@ -322,6 +326,16 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
           ...(typeof weekday === "string" && weekday ? { weekday } : {}),
         });
       }
+    } else if (kind === GENUI_CHECK_ENTRY_KIND) {
+      if (!first || !text.trim()) continue;
+      finishGroup(false);
+      const { blocks } = asRecord(data);
+      items.push({
+        kind: "genui-check",
+        key,
+        text,
+        blocks: typeof blocks === "number" ? blocks : 1,
+      });
     } else if (compaction) {
       if (!first) continue;
       finishGroup(false);
@@ -603,8 +617,11 @@ export function latestRouterRetryKey(
     return undefined;
 
   const current = settled.messages.findLastIndex(
-    ({ message, notice, compaction }) =>
-      !notice && !compaction && (message.role === "user" || message.role === "assistant"),
+    ({ kind, message, notice, compaction }) =>
+      !notice &&
+      !compaction &&
+      !isFramingEntry({ kind }) &&
+      (message.role === "user" || message.role === "assistant"),
   );
   const latest = settled.messages[current];
   if (!latest) return undefined;
@@ -645,6 +662,7 @@ export function reduceSettledTranscript(
 
   for (const entry of entries) {
     if (entry.kind === REPLY_RECOVERY_ENTRY_KIND) continue;
+    if (entry.kind === GENUI_CHECK_ENTRY_KIND && retried.has(entry.id)) continue;
     if (entry.kind === "pi.user") {
       replaced = retried.has(entry.id) ? [] : undefined;
       if (replaced)
@@ -887,10 +905,14 @@ function isConversationMessage(item: TranscriptItem) {
   return item.kind === "user" || item.kind === "question" || item.kind === "error";
 }
 
+/** Rows that frame the conversation without being part of it. */
+export const isMarginal = (
+  item: TranscriptItem,
+): item is Extract<TranscriptItem, { kind: "date" | "gap" | "genui-check" }> =>
+  item.kind === "date" || item.kind === "gap" || item.kind === "genui-check";
+
 export function readableCount(items: readonly TranscriptItem[], chat: boolean) {
-  return items.filter((item) =>
-    chat ? isConversationMessage(item) : item.kind !== "date" && item.kind !== "gap",
-  ).length;
+  return items.filter((item) => (chat ? isConversationMessage(item) : !isMarginal(item))).length;
 }
 
 function usageTokens(

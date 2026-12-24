@@ -1,4 +1,4 @@
-import type { ParsedConversationLive } from "@eevee/protocol";
+import { guidePath, type ParsedConversationLive } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import type { ToolStep } from "./transcript.ts";
 
@@ -295,6 +295,8 @@ function toolOperandVerb(
   const args = step.args ?? {};
   const text = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
   const path = text("path");
+  if (name === "read" && path && guidePath(path) !== undefined)
+    return translate(locale, inProgress ? "Reading the GenUI guide" : "Read the GenUI guide");
   const base = path?.split(/[\\/]/).pop();
   if (base && (name === "read" || name === "edit" || name === "write")) {
     const { doing, done } = fileActions[name];

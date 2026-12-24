@@ -1,6 +1,7 @@
 import type { ProjectId } from "@eevee/protocol";
 import {
   type HTMLAttributes,
+  type SyntheticEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -28,6 +29,7 @@ import type { FindMatch, TranscriptTarget } from "./transcript-targets.ts";
 
 const CURRENT_MATCH = "transcript-find";
 const ALL_MATCHES = "transcript-find-all";
+const HOLD_CONTROL_MS = 400;
 const SCROLLERS = "pre, .thoughts-body, .worked-steps, .markdown-table";
 
 function paint(name: string, ranges: Range[]) {
@@ -56,6 +58,20 @@ function highlightMatch(target: HTMLElement, query: string, occurrence: number) 
     clear?.();
     cover();
   };
+}
+
+type HeldControl = { readonly control: Element; readonly top: number; readonly view: number };
+
+/** Drops the room kept below a block that shrank, except what is on screen. */
+function trimHeldRoom(panel: HTMLElement, content: HTMLElement) {
+  if (!content.style.minHeight) return;
+  const shown = panel.scrollTop + panel.clientHeight;
+  const end = content.lastElementChild?.getBoundingClientRect().bottom ?? 0;
+  const natural =
+    end -
+    content.getBoundingClientRect().top +
+    Number.parseFloat(getComputedStyle(content).paddingBottom);
+  content.style.minHeight = natural < shown ? `${shown}px` : "";
 }
 
 function findTarget(panel: HTMLElement, key: string, questionIndex?: number) {
@@ -141,9 +157,43 @@ export function useTranscriptViewport({
     },
     [persist],
   );
+  const held = useRef<HeldControl>(undefined);
+  const holdTimer = useRef<number>(undefined);
+  const keepControlInPlace = useCallback(() => {
+    const panel = ref.current;
+    const hold = held.current;
+    if (!panel || panel.clientHeight !== hold?.view) return false;
+    if (hold.control.getClientRects().length)
+      panel.scrollTop += hold.control.getBoundingClientRect().top - hold.top;
+    rememberPosition(panel);
+    return true;
+  }, [rememberPosition]);
+  function releaseControl() {
+    held.current = undefined;
+    const panel = ref.current;
+    if (!panel?.clientHeight || !inner.current) return;
+    trimHeldRoom(panel, inner.current);
+    rememberPosition(panel);
+  }
+  function holdControl({ target }: SyntheticEvent) {
+    const panel = ref.current;
+    const content = inner.current;
+    if (!panel || !content || !(target instanceof Element) || !target.closest(".genui")) return;
+    const control = target.closest(".genui-field") ?? target;
+    held.current = {
+      control,
+      top: control.getBoundingClientRect().top,
+      view: panel.clientHeight,
+    };
+    // A block that shrinks at the end of the conversation would otherwise pull the control down.
+    content.style.minHeight = `${content.getBoundingClientRect().height}px`;
+    requestAnimationFrame(keepControlInPlace);
+    window.clearTimeout(holdTimer.current);
+    holdTimer.current = window.setTimeout(releaseControl, HOLD_CONTROL_MS);
+  }
   const follow = useCallback(() => {
     const panel = ref.current;
-    if (!panel?.clientHeight || hidden) return;
+    if (!panel?.clientHeight || hidden || keepControlInPlace()) return;
     if (nearEnd.current && followCooledDown(lastScrollUpAt.current, performance.now())) {
       panel.scrollTop = panel.scrollHeight;
       savedScroll.current = panel.scrollTop;
@@ -152,7 +202,7 @@ export function useTranscriptViewport({
       savedScroll.current = panel.scrollTop;
       if (isPinnedToBottom(panel)) rememberPosition(panel);
     }
-  }, [hidden, rememberPosition]);
+  }, [hidden, rememberPosition, keepControlInPlace]);
 
   useLayoutEffect(() => {
     const panel = ref.current;
@@ -171,6 +221,7 @@ export function useTranscriptViewport({
     () => () => {
       window.clearTimeout(flashTimer.current);
       window.clearTimeout(scrollIdleTimer.current);
+      window.clearTimeout(holdTimer.current);
       if (scrollRaf.current !== undefined) cancelAnimationFrame(scrollRaf.current);
     },
     [],
@@ -195,6 +246,8 @@ export function useTranscriptViewport({
   }, []);
 
   function jumpToLatest() {
+    held.current = undefined;
+    inner.current?.style.removeProperty("min-height");
     nearEnd.current = true;
     lastScrollUpAt.current = -Infinity;
     follow();
@@ -273,12 +326,22 @@ export function useTranscriptViewport({
 
   const events: HTMLAttributes<HTMLDivElement> = {
     onWheel(event) {
+      held.current = undefined;
       if (event.deltaY < 0) {
         markScrollUp();
         if (event.currentTarget.scrollTop <= 0) onEarlier?.();
       }
     },
-    onTouchMove: markScrollUp,
+    onTouchMove() {
+      held.current = undefined;
+      markScrollUp();
+    },
+    onClickCapture: holdControl,
+    onInputCapture: holdControl,
+    onKeyDownCapture(event) {
+      if (event.target instanceof Element && event.target.closest("input, [role=tab]"))
+        holdControl(event);
+    },
     onKeyDown(event) {
       if (isScrollUpKey(event.key)) markScrollUp();
     },
@@ -288,6 +351,7 @@ export function useTranscriptViewport({
         scrollRaf.current = undefined;
         const panel = ref.current;
         if (!panel?.clientHeight || hidden) return;
+        if (!held.current && inner.current) trimHeldRoom(panel, inner.current);
         if (grewWhilePinned(panel, nearEnd.current, savedScroll.current)) {
           follow();
           return;

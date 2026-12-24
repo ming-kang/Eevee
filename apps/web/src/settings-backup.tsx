@@ -3,6 +3,7 @@ import { Download, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, invalidateModelCatalog, useAction } from "./api.ts";
 import { ProblemError } from "./error-messages.ts";
+import { refreshGenuiEnabled } from "./genui/enabled.ts";
 import { useI18n } from "./i18n.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { configImportSummary } from "./settings-general-core.ts";
@@ -98,6 +99,7 @@ export function ConfigBackup() {
               await api.importConfig(pending.bundle).finally(() => {
                 invalidateModelCatalog();
                 refreshReadiness();
+                refreshGenuiEnabled();
               });
               setPending(undefined);
               showToast("Config imported");

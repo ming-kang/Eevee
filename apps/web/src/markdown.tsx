@@ -15,7 +15,6 @@ import { AttachmentPreview } from "./attachment-preview.tsx";
 import { drawingsVersion, hasDiagram, requestDrawing, subscribeDrawings } from "./diagrams.ts";
 import {
   directWorkspaceImage,
-  extractRichBlocks,
   parseEeveeRef,
   resolveWorkspaceImage,
   retainWorkspaceImages,
@@ -23,6 +22,8 @@ import {
   type WorkspaceImageSnapshot,
   type WorkspaceImageSources,
 } from "./eevee-links.ts";
+import { effectiveAccess, type GenuiAccess, type GenuiMessage } from "./genui/access.ts";
+import { GenuiBlock } from "./genui/block.tsx";
 import { growNodes } from "./grow-nodes.ts";
 import { anchorName, headingIndexFor } from "./heading-anchor.ts";
 import { useI18n } from "./i18n.tsx";
@@ -45,10 +46,12 @@ import {
 } from "./render-markdown.ts";
 import {
   EeveeCardGroup,
+  openEeveeRef,
   type RichMarkdownEnv,
   useRichMarkdown,
   WorkspaceImageGroup,
 } from "./rich-markdown.tsx";
+import { segmentMarkdown } from "./segment-markdown.ts";
 import { useTheme } from "./theme.ts";
 import { showError } from "./toast.ts";
 
@@ -158,26 +161,29 @@ function retainFromStreaming(
 function useWorkspaceImages(
   source: string,
   env: RichMarkdownEnv | undefined,
-  inline: boolean,
-  routerEntryId?: number,
-  streaming = false,
+  {
+    inline,
+    genui,
+    routerEntryId,
+    streaming,
+  }: { inline: boolean; genui: boolean; routerEntryId?: number; streaming: boolean },
 ) {
   const { projectId, workspaces, resolveFile } = env ?? {};
   const { segments, imageKey } = useMemo(() => {
     if (!projectId) return { segments: undefined, imageKey: "[]" };
     const hrefs = new Set<string>();
-    const segments = extractRichBlocks(
-      source,
-      inline ? (href) => hrefs.add(href) : undefined,
+    const segments = segmentMarkdown(source, {
+      genui,
+      onImage: inline ? (href) => hrefs.add(href) : undefined,
       routerEntryId,
-    );
+    });
     if (!inline) {
       for (const segment of segments) {
         if (segment.kind === "images") for (const item of segment.items) hrefs.add(item.href);
       }
     }
     return { segments, imageKey: JSON.stringify([...hrefs]) };
-  }, [projectId, source, inline, routerEntryId]);
+  }, [projectId, source, inline, genui, routerEntryId]);
   const images = useMemo(() => {
     const initial = new Map<string, WorkspaceImage | null | undefined>();
     const pending = new Map<string, () => Promise<WorkspaceImage | undefined>>();
@@ -282,6 +288,8 @@ export const Markdown = memo(function Markdown({
   jump,
   routerEntryId,
   resolveLink,
+  genui = "none",
+  message,
 }: {
   source: string;
   resolveImage?: ((href: string) => string | undefined) | undefined;
@@ -291,6 +299,8 @@ export const Markdown = memo(function Markdown({
   documentView?: DocumentView;
   jump?: HeadingJump;
   routerEntryId?: number;
+  genui?: GenuiAccess;
+  message?: GenuiMessage;
 }) {
   const { locale, t } = useI18n();
   const rich = useRichMarkdown();
@@ -317,13 +327,13 @@ export const Markdown = memo(function Markdown({
   const activeMath = needsMath && katexReady;
   const activeCode = needsCode && hlReady;
 
-  const { segments, sources } = useWorkspaceImages(
-    source,
-    richBlocks ? rich : undefined,
-    !resolveImage,
+  const access = effectiveAccess(genui, { enabled: rich?.genui !== false, streaming });
+  const { segments, sources } = useWorkspaceImages(source, richBlocks ? rich : undefined, {
+    inline: !resolveImage,
+    genui: access !== "none",
     routerEntryId,
     streaming,
-  );
+  });
   const projectId = rich?.projectId;
   const workspaces = rich?.workspaces;
   const links = useMemo<MarkdownLinks | undefined>(
@@ -402,9 +412,7 @@ export const Markdown = memo(function Markdown({
         if (ref && rich) {
           if (opensElsewhere(event)) return;
           event.preventDefault();
-          if (ref.kind === "message") rich.openMessageRef(ref);
-          else if (ref.kind === "file") rich.openFileRef(ref);
-          else rich.openBoardRef(ref);
+          openEeveeRef(rich, ref);
           return;
         }
       }
@@ -445,7 +453,7 @@ export const Markdown = memo(function Markdown({
                 )
               );
             }
-            return (
+            const markdown = (
               <Chunk
                 key={segment.key}
                 source={segment.raw}
@@ -456,6 +464,23 @@ export const Markdown = memo(function Markdown({
                 activeCode={activeCode}
                 drawings={drawings}
               />
+            );
+            if (segment.kind !== "genui") return markdown;
+            return (
+              rich && (
+                <GenuiBlock
+                  key={segment.key}
+                  code={segment.code}
+                  closed={segment.closed}
+                  index={segment.index}
+                  streaming={streaming}
+                  access={access}
+                  env={rich}
+                  message={message}
+                  routerEntryId={routerEntryId}
+                  source={markdown}
+                />
+              )
             );
           })}
         </div>

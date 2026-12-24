@@ -5,6 +5,7 @@ import {
   plainText,
   type ResolveProjectFileQuery,
   type ResolveProjectFileResponse,
+  type TicketId,
   type TicketSummary,
 } from "@eevee/protocol";
 import {
@@ -24,6 +25,7 @@ import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import {
   type BoardRef,
   type EeveeFileRef,
+  type EeveeRef,
   externalHost,
   formatFileLineBadge,
   formatFileRefLocation,
@@ -33,6 +35,7 @@ import {
   type WorkspaceImage,
 } from "./eevee-links.ts";
 import { FileIcon } from "./file-icon.tsx";
+import type { Fill, Refusal } from "./genui/fill-draft.ts";
 import { useI18n } from "./i18n.tsx";
 import { PlaceLink } from "./place-link.tsx";
 
@@ -46,11 +49,22 @@ export type RichMarkdownEnv = {
   readonly openMessageRef: (ref: EeveeMessageRef) => void;
   readonly openFileRef: (ref: EeveeFileRef) => void;
   readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<ResolveProjectFileResponse>;
+  /** Unknown until the settings have loaded. */
+  readonly genui: boolean | undefined;
+  readonly ensureTicket: (id: TicketId) => Promise<unknown>;
+  readonly isTicketGone: (id: TicketId) => boolean;
+  readonly fillDraft: (text: string, previous?: string) => Fill | Refusal;
 };
 
 const RichMarkdownContext = createContext<RichMarkdownEnv | undefined>(undefined);
 export const RichMarkdownProvider = RichMarkdownContext.Provider;
 export const useRichMarkdown = () => useContext(RichMarkdownContext);
+
+export function openEeveeRef(env: RichMarkdownEnv, ref: EeveeRef) {
+  if (ref.kind === "message") env.openMessageRef(ref);
+  else if (ref.kind === "file") env.openFileRef(ref);
+  else env.openBoardRef(ref);
+}
 
 function FileCard({
   label,

@@ -1,0 +1,317 @@
+@reference "../style.css";
+
+:root {
+  --genui-gray: color-mix(in oklab, var(--ev-fg) 46%, var(--ev-canvas));
+  --genui-series-1: var(--ev-accent);
+  --genui-series-2: var(--genui-gray);
+  --genui-series-3: var(--ev-ansi-blue);
+  --genui-series-4: var(--ev-ansi-green);
+  --genui-series-5: var(--ev-ansi-violet);
+  --genui-series-6: var(--ev-ansi-magenta);
+}
+:root[data-theme-preset="slate"] { --genui-series-3: var(--ev-ansi-orange); }
+:root[data-theme-preset="lagoon"] { --genui-series-4: var(--ev-ansi-orange); }
+
+@layer genui {
+  /* .markdown styles bare elements, so blocks start from a clean slate. */
+  .genui :where(p, ul, ol, dl, dd, h4, table, li, li > :first-child) { margin: 0; }
+  .genui :where(ul, ol) { padding: 0; }
+  .genui :where(a) { color: inherit; font-weight: inherit; }
+  .genui :where(th, td) { min-width: 0; }
+  .markdown > .genui:first-child { margin-top: 0; }
+  .markdown > .genui:last-child { margin-bottom: 0; }
+
+  .genui {
+    --genui-text-sm: max(0.6875rem, calc(var(--ev-reading-size-sm) - 0.0625rem));
+    --genui-text-xs: max(0.6875rem, var(--ev-reading-size-sm) - 0.125rem);
+    --genui-text-2xs: max(0.625rem, var(--ev-reading-size-sm) - 0.1875rem);
+    @apply my-4 min-w-0 font-sans text-ink;
+    container-type: inline-size;
+    font-size: var(--ev-reading-size-sm);
+    line-height: calc(var(--ev-reading-size-sm) + 0.5rem);
+  }
+  .genui-frame { @apply rounded-2xl border border-line-strong p-4; }
+  .genui[aria-busy] > .genui-frame { min-height: 6rem; }
+  .genui-host { @apply mt-1 flex min-h-6 flex-wrap items-center gap-x-1.5 px-4 text-(length:--genui-text-2xs) leading-4 text-subtle select-none; }
+  .genui-host > span + span:not(.genui-host-actions)::before { content: "·"; @apply mr-1.5; }
+  .genui-host-actions { @apply -mr-2 ml-auto flex; }
+  .genui-host .transcript-action { @apply text-(length:--genui-text-2xs); }
+  .genui-host .transcript-action > svg { @apply size-3; }
+
+  .genui-stack { @apply flex min-w-0 flex-col gap-3; }
+  .genui-stack > * { @apply max-w-full; }
+  .genui-stack > :is(.genui-badge, .genui-button, .genui-link, .genui-code) { @apply self-start; }
+  .genui-stack > :is(.genui-check, .genui-ticket, .genui-row:has(> .genui-check)) + :is(.genui-check, .genui-ticket, .genui-row:has(> .genui-check)) { margin-top: -0.375rem; }
+  .genui-title { @apply font-medium wrap-anywhere; font-size: var(--ev-reading-size); line-height: calc(var(--ev-reading-size) + 0.5rem); }
+  .genui-row { @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2; }
+  .genui-row[data-justify="between"] { @apply justify-between; }
+  .genui-row[data-justify="end"] { @apply justify-end; }
+  .genui-row > :is(.genui-field, .genui-progress) { flex: 1 1 9rem; }
+  .genui-row > :is(.genui-column, .genui-mock, .genui-chart, .genui-timeline) { flex: 1 1 12rem; }
+  .genui-row > :is(.genui-check, .genui-ticket) { flex: 1 1 8rem; }
+  .genui-row > .genui-mock[data-frame="phone"] { flex-basis: 7rem; }
+  .genui-row > .genui-stat { @apply mr-3; }
+  .genui-row:has(> .genui-field) { @apply items-end; }
+  .genui-grid {
+    --least: 6.75rem;
+    --gap: 0.75rem;
+    @apply grid min-w-0;
+    gap: var(--gap);
+    grid-template-columns: repeat(auto-fit, minmax(max(min(100%, var(--least)), (100% - (var(--cols) - 1) * var(--gap)) / var(--cols)), 1fr));
+  }
+  .genui-grid:has(> :is(.genui-field, .genui-progress, .genui-check)) { --least: 9rem; }
+  .genui-grid:has(> :is(.genui-column, .genui-mock, .genui-chart, .genui-timeline, .genui-ticket, .genui-tabs, .genui-alert)) { --least: 11rem; }
+  .genui-grid:has(> .genui-mock, > .genui-column > .genui-mock) { --least: 7rem; }
+  .genui-grid > * { @apply min-w-0; }
+
+  .genui [data-tone="accent"] { --tone: var(--ev-accent); --fill: var(--ev-accent); --soft: var(--ev-accent-soft); }
+  .genui [data-tone="success"] { --tone: var(--ev-positive); --fill: var(--ev-positive); --soft: var(--ev-positive-soft); }
+  .genui [data-tone="warning"] { --tone: var(--ev-warning-fg); --fill: color-mix(in oklab, var(--ev-warning) 50%, var(--ev-warning-fg)); --soft: var(--ev-warning-soft); }
+  .genui [data-tone="danger"] { --tone: var(--ev-danger); --fill: var(--ev-danger); --soft: var(--ev-danger-soft); }
+  .genui [data-tone="neutral"] { --tone: var(--ev-muted); --fill: var(--genui-gray); --soft: var(--ev-hover); }
+
+  .genui-text { @apply wrap-anywhere; font-family: var(--ev-font-prose); }
+  .genui-text[data-muted] { @apply text-muted; }
+  .genui-text[data-tone]:not([data-tone="neutral"]) { color: var(--tone); }
+  .genui-text[data-strong] { @apply font-semibold; }
+  .genui-note { @apply text-muted wrap-anywhere; font-size: var(--genui-text-xs); line-height: calc(var(--genui-text-xs) + 0.375rem); }
+  .genui-more { @apply mt-2 rounded-md text-(length:--genui-text-xs)/[1.4] text-muted can-hover-or-open:text-ink; }
+  .genui-empty { @apply py-3 text-center text-subtle; font-size: var(--genui-text-xs); }
+  .genui-code {
+    @apply rounded-md px-1 py-px wrap-anywhere;
+    font-size: 0.857em;
+    background: var(--ev-inline-code-bg);
+    box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-faint);
+  }
+  .genui-link { @apply font-medium wrap-anywhere; color: var(--ev-link); text-underline-offset: 3px; }
+  .genui-link:is(:hover, :focus-visible) { text-decoration: underline dotted; }
+  .genui-link > small { @apply ml-1 text-(length:--genui-text-xs)/[1.4] font-normal text-subtle; }
+  .genui-link svg { @apply ml-px inline size-3 align-[-1px]; }
+  .genui-badge {
+    @apply inline-flex w-fit max-w-full shrink-0 items-center rounded-md px-1.5 py-0.5 font-sans text-(length:--genui-text-2xs) leading-4 font-medium whitespace-nowrap;
+    color: var(--tone);
+    background: color-mix(in oklab, var(--fill) 10%, var(--ev-canvas));
+  }
+
+  .genui-badge[data-tone="warning"] { background: color-mix(in oklab, var(--ev-warning) 16%, var(--ev-canvas)); }
+
+  .genui-stat { @apply min-w-0; }
+  .genui-stat > dt { @apply text-muted; font-size: var(--genui-text-xs); line-height: calc(var(--genui-text-xs) + 0.375rem); }
+  .genui-stat > dd:nth-child(2) { @apply text-xl leading-7 font-semibold tracking-tight wrap-anywhere tabular-nums; }
+  .genui-stat[data-tone]:not([data-tone="neutral"]) > dd:nth-child(2) { color: var(--tone); }
+  .genui-stat small { @apply text-(length:--genui-text-xs)/[1.4] font-normal tracking-normal text-muted; }
+
+  .genui-list { @apply list-disc pl-[18px]; font-family: var(--ev-font-prose); }
+  ol.genui-list { @apply list-decimal; }
+  .genui-list > li { @apply wrap-anywhere; }
+  .genui-list > li + li { @apply mt-1; }
+  .genui-list > li::marker { color: var(--ev-muted); }
+
+  .genui-table[data-scrolls] {
+    background:
+      linear-gradient(to right, var(--ev-canvas) 65%, transparent) left / 20px 100% local,
+      linear-gradient(to left, var(--ev-canvas) 65%, transparent) right / 20px 100% local,
+      linear-gradient(to right, var(--ev-border), transparent) left / 8px 100% scroll,
+      linear-gradient(to left, var(--ev-border), transparent) right / 8px 100% scroll;
+    background-repeat: no-repeat;
+  }
+  .genui-table table { @apply w-full border-collapse text-left; font-size: var(--genui-text-sm); line-height: 1.55; }
+  .genui-table :is(th, td) { @apply border-b border-line px-2.5 py-1.5 align-top; }
+  .genui-table th { @apply border-line-strong text-(length:--genui-text-xs)/[1.4] font-medium whitespace-nowrap text-muted; }
+  .genui-table th > button { @apply -mx-1 inline-flex items-center gap-1 rounded px-1 can-hover-or-open:text-ink; }
+  .genui-table th svg { @apply size-3; }
+  .genui-table th:not([aria-sort]) svg { @apply text-faint; }
+  .genui-table th[aria-sort] { @apply text-ink; }
+  .genui-table tbody tr:last-child td { @apply border-b-0; }
+  .genui-table :is(th, td):first-child { @apply pl-1; }
+  .genui-table :is(th, td):last-child { @apply pr-1; }
+  .genui-table tr:has(td > .genui-button) > td { @apply align-middle; }
+  .genui-table [data-number] { @apply text-right tabular-nums; }
+  .genui-table td[data-width="short"] { @apply whitespace-nowrap; }
+  .genui-table td[data-width="medium"] { @apply min-w-28 wrap-anywhere; }
+  .genui-table td[data-width="long"] { @apply min-w-52 wrap-anywhere; }
+  .genui-table tr[data-selectable] { @apply cursor-pointer; }
+  .genui-table tr[data-selectable] { @variant hover { background: var(--ev-hover); } }
+  .genui-table tr[data-selected] { background: var(--ev-accent-soft); }
+  .genui-table td > button { @apply rounded text-left; }
+  .genui-table td > button[aria-pressed="true"] { @apply font-medium; }
+
+  .genui-table .genui-pick { @apply sticky left-0 z-[1] w-8 min-w-8 p-0 align-top; background: var(--ev-canvas); }
+  .genui-table .genui-pick > label { @apply flex cursor-pointer py-2 pr-2 pl-1; }
+  .genui-table .genui-pick + * { @apply pl-1; }
+  .genui-table tr[data-selected] > .genui-pick { background: linear-gradient(var(--ev-accent-soft), var(--ev-accent-soft)), var(--ev-canvas); }
+  .genui input[type="checkbox"]:indeterminate { background: var(--ev-accent); box-shadow: none; }
+  .genui input[type="checkbox"]:indeterminate::after { @apply absolute inset-x-1 top-[calc(50%-1px)] h-0.5 rounded-full; content: ""; background: var(--ev-accent-fg); }
+  .genui-table tr[tabindex]:focus-visible { @apply -outline-offset-2; }
+
+  .genui-alert { @apply flex min-w-0 items-start gap-2 rounded-xl px-3 py-1.5; font-family: var(--ev-font-prose); background: var(--soft); }
+  .genui-alert > svg { @apply size-4 shrink-0; margin-top: calc((1lh - 1rem) / 2); color: var(--tone); }
+  .genui-alert > div { @apply min-w-0 wrap-anywhere; }
+
+  .genui-field-head { @apply flex min-w-0 items-baseline justify-between gap-3 text-muted; font-size: var(--genui-text-xs); line-height: calc(var(--genui-text-xs) + 0.375rem); }
+  .genui-field-head > :first-child { @apply min-w-0 font-normal wrap-anywhere; font-size: inherit; }
+  .genui-field-head > output { @apply shrink-0 font-medium text-ink tabular-nums; }
+  .genui-progress { @apply flex min-w-0 flex-col gap-1.5; }
+  .genui-progress > [role="progressbar"] { @apply h-1 overflow-hidden rounded-full; background: var(--ev-selected); }
+  .genui-progress > [role="progressbar"] > span { @apply block h-full rounded-full transition-[width]; background: var(--fill); }
+
+  .genui-tabs { @apply flex min-w-0 flex-col gap-3; }
+  .genui-tabs > [role="tablist"] { @apply flex gap-5 overflow-x-auto border-b border-line; scrollbar-width: none; }
+  .genui-tabs > [role="tablist"] > button { @apply relative shrink-0 pt-0.5 pb-2 text-(length:--genui-text-sm) leading-5 font-medium whitespace-nowrap text-muted transition-colors can-hover-or-open:text-ink; }
+  .genui-tabs > [role="tablist"] > button[aria-selected="true"] { @apply text-accent; }
+  .genui-tabs > [role="tablist"] > button[aria-selected="true"]::after { @apply absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent; content: ""; }
+  .genui-tabs > [role="tablist"] > button:focus-visible { @apply rounded -outline-offset-2; }
+
+  .genui-details > summary { @apply flex w-fit max-w-full list-none items-start gap-1.5 rounded-md text-(length:--genui-text-sm) text-muted can-hover-or-open:text-ink; }
+  .genui-details > summary::-webkit-details-marker { display: none; }
+  .genui-details > summary > svg { @apply size-3.5 transition-transform; margin-top: calc((1lh - 0.875rem) / 2); }
+  .genui-details[open] > summary > svg { @apply rotate-90; }
+  .genui-details > div { @apply pt-2 pl-5; }
+
+  .genui-button { @apply max-w-full text-(length:--genui-text-sm); }
+  .genui-button { white-space: normal; }
+  .genui-field { @apply flex min-w-0 flex-col gap-1.5; }
+  .genui-select { @apply text-(length:--genui-text-sm); }
+  .genui-label { @apply w-fit font-normal text-muted; font-size: var(--genui-text-xs); line-height: calc(var(--genui-text-xs) + 0.375rem); }
+  .genui-field .select-trigger-compact { @apply h-8 text-(length:--genui-text-sm) font-normal; }
+  .genui .genui-segments { @apply w-fit max-w-full rounded-lg p-[3px]; grid-auto-columns: auto; }
+  .genui-segments > .tab { @apply h-6.5 px-2.5 text-(length:--genui-text-sm); border-radius: 0.3125rem; }
+  .genui .genui-input { @apply h-8 px-2.5 py-1 text-(length:--genui-text-sm); }
+  .genui-number { @apply flex h-8 w-fit max-w-full items-center overflow-hidden rounded-lg border border-line-strong; background: var(--ev-control-bg); }
+  .genui-number:focus-within { border-color: var(--ev-accent); box-shadow: 0 0 0 3px var(--ev-accent-soft); }
+  .genui-number > button { @apply grid h-full w-8 shrink-0 place-items-center text-muted can-hover-or-open:text-ink; }
+  .genui-number > button { @variant hover { background: var(--ev-hover); } }
+  .genui-number > button > svg { @apply size-3.5; }
+  .genui-number > input:is(input) { @apply min-w-8 rounded-none border-0 bg-transparent p-0 text-center text-(length:--genui-text-sm) tabular-nums; box-shadow: none; }
+  .genui-number > span { @apply shrink-0 text-(length:--genui-text-xs)/[1.4] text-muted; }
+
+  .genui input.genui-slider {
+    --rail: color-mix(in oklab, var(--ev-fg) 20%, transparent);
+    --stop: calc(0.5rem + var(--share) * (100% - 1rem));
+    @apply m-0 h-5 w-full cursor-pointer appearance-none rounded-full border-0 bg-transparent p-0;
+  }
+  .genui input.genui-slider:focus-visible { box-shadow: none; }
+  .genui-slider::-webkit-slider-runnable-track { @apply h-1 rounded-full; background: linear-gradient(to right, var(--ev-accent) var(--stop), var(--rail) var(--stop)); }
+  .genui-slider::-moz-range-track { @apply h-1 rounded-full; background: linear-gradient(to right, var(--ev-accent) var(--stop), var(--rail) var(--stop)); }
+  .genui-slider::-webkit-slider-thumb { @apply size-4 rounded-full border-2; appearance: none; margin-top: -0.375rem; border-color: var(--ev-accent); background: var(--ev-surface); }
+  .genui-slider::-moz-range-thumb { @apply size-3 rounded-full border-2; border-color: var(--ev-accent); background: var(--ev-surface); }
+  .genui-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--ev-canvas), 0 0 0 4px var(--ev-accent); }
+  .genui-slider:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--ev-canvas), 0 0 0 4px var(--ev-accent); }
+
+  .genui-check { @apply flex min-w-0 cursor-pointer items-start gap-2.5 font-normal; font-size: var(--ev-reading-size-sm); }
+  .genui-check > input { margin-top: calc((1lh - 1rem) / 2); }
+  .genui-check > span { @apply min-w-0 wrap-anywhere; }
+
+  .genui-chart { @apply flex min-w-0 flex-col gap-1; }
+  .genui-chart > figcaption { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-(length:--genui-text-xs)/[1.4] text-muted; }
+  .genui-chart > figcaption small { @apply ml-1.5 text-(length:--genui-text-2xs) text-subtle; }
+  .genui-legend { @apply flex flex-wrap gap-x-3 gap-y-1; }
+  .genui-legend > span { @apply inline-flex items-center gap-1.5; }
+  .genui :is(.genui-legend, .genui-pie, .genui-tip) i { @apply block size-2 shrink-0 rounded-[2px]; }
+  .genui .genui-legend i[data-line] { @apply h-0.5 w-3 rounded-full; }
+  .genui-plot { @apply relative min-w-0 rounded-md text-(length:--genui-text-2xs) leading-4 tabular-nums; }
+  .genui-plot:focus-visible { outline-offset: 1px; }
+  .genui-plot > svg { @apply block max-w-full; }
+  .genui-plot text { font-size: 1em; fill: var(--ev-caption); }
+  .genui-plot text.genui-value { fill: var(--ev-fg); }
+  .genui-gridline { stroke: var(--ev-border); stroke-width: 1; shape-rendering: crispEdges; }
+  .genui-gridline[data-zero] { stroke: var(--ev-border-strong); }
+  .genui-band { fill: var(--ev-hover); }
+  .genui-tip { @apply pointer-events-none absolute top-2 z-10 grid gap-0.5 rounded-lg px-2 py-1 whitespace-nowrap text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
+  .genui-tip strong { @apply font-medium; }
+  .genui-tip > span { @apply grid grid-cols-[auto_1fr_auto] items-center gap-1.5; }
+  .genui-tip b { @apply font-medium; }
+  .genui-bars { @apply grid gap-x-3 text-(length:--genui-text-xs)/[1.4]; grid-template-columns: fit-content(45%) minmax(3rem, 1fr) auto; }
+  .genui-bars > div { @apply col-span-full grid grid-cols-subgrid items-center rounded-md py-1; }
+  .genui-bars > div[data-active] { background: var(--ev-hover); }
+  .genui-bars > div > span:first-child { @apply min-w-0 text-muted wrap-anywhere; }
+  .genui-bars i { @apply block h-3 min-w-px rounded-[3px]; background: var(--genui-series-1); }
+  .genui-bars > div > span:last-child { @apply text-right font-medium; }
+  .genui-pie { @apply flex flex-wrap items-center gap-x-4 gap-y-3 text-(length:--genui-text-xs)/[1.4]; }
+  .genui-pie > svg { @apply size-24 shrink-0; }
+  .genui-pie circle { transition: stroke-width var(--ev-fast) var(--ev-ease-out); }
+  .genui-pie > div { @apply grid max-w-80 min-w-36 flex-1 gap-x-2.5; grid-template-columns: auto 1fr auto auto; }
+  .genui-pie > div > div { @apply col-span-full grid grid-cols-subgrid items-center rounded-md py-0.5; }
+  .genui-pie > div > div[data-active] { background: var(--ev-hover); }
+  .genui-pie > div span { @apply wrap-anywhere; }
+  .genui-pie > div span:nth-of-type(2) { @apply text-right font-medium; }
+  .genui-pie > div span:last-child { @apply text-right text-muted; }
+
+  .genui-timeline { @apply min-w-0 text-(length:--genui-text-xs)/[1.4]; }
+  .genui-timeline > ol { @apply grid gap-y-2; }
+  .genui-timeline > ol > li { @apply grid gap-x-3 gap-y-1; grid-template-columns: minmax(0, 1fr) auto; }
+  .genui-timeline li > span { @apply min-w-0 wrap-anywhere; }
+  .genui-timeline li > span:nth-child(2) { @apply text-muted tabular-nums; }
+  .genui-timeline li > div { @apply relative col-span-full h-2; background: linear-gradient(var(--ev-border-strong), var(--ev-border-strong)) center / 100% 1px no-repeat; }
+  .genui-timeline i { @apply absolute inset-y-0 min-w-0.5 rounded-[3px]; background: var(--fill); }
+  .genui-timeline i[data-moment] { @apply size-2 rounded-full; }
+  .genui-timeline-axis { @apply mt-1.5 flex justify-between gap-3 text-(length:--genui-text-2xs) leading-4 text-subtle tabular-nums; }
+  @container (min-width: 26rem) {
+    .genui-timeline > ol { @apply gap-x-3 gap-y-0; grid-template-columns: fit-content(35%) minmax(6rem, 1fr) auto; }
+    .genui-timeline > ol > li { @apply col-span-full grid-cols-subgrid items-center py-1; }
+    .genui-timeline li > div { @apply col-span-1 col-start-2 row-start-1 h-3; }
+    .genui-timeline li > span:nth-child(2) { @apply col-start-3 text-right; }
+    .genui-timeline i[data-moment] { @apply top-0.5; }
+    .genui-timeline-axis { @apply hidden; }
+  }
+
+  .genui-mock { @apply relative overflow-hidden mx-auto flex aspect-[16/10] w-full max-w-80 rounded-lg border border-line-strong p-1 select-none; }
+  .genui-mock[data-frame="phone"] { @apply aspect-[9/17] max-w-32 rounded-xl; }
+  .genui-mock :is(.genui-mock-row, .genui-mock-col, .genui-mock-group) { @apply flex min-h-0 min-w-0 shrink basis-0 gap-1; }
+  .genui-mock :is(.genui-mock-col, .genui-mock-group) { @apply flex-col; }
+  .genui-mock > .genui-mock-col, .genui-mock-group > :last-child { @apply grow; }
+  .genui-mock-group > span { @apply truncate px-0.5 text-(length:--genui-text-2xs) leading-4 text-subtle; }
+  .genui-mock-box { @apply min-h-0 min-w-0 shrink basis-0 overflow-hidden rounded-[4px]; container-type: size; background: color-mix(in oklab, var(--ev-fg) 7%, transparent); }
+  .genui-mock-box:not([data-tone="neutral"]) { background: color-mix(in oklab, var(--fill) 20%, transparent); }
+  .genui-mock-box > div { @apply flex size-full min-w-0 items-center justify-center px-1 text-center text-(length:--genui-text-2xs) leading-[0.875rem] text-muted; }
+  .genui-mock-box:not([data-tone="neutral"]) > div { @apply font-medium text-ink; }
+  .genui-mock-box span { @apply line-clamp-2 min-w-0 wrap-anywhere; }
+  @container (max-height: 0.8rem) { .genui-mock-box span { display: none; } }
+  @container (max-width: 1.8rem) and (min-height: 4rem) {
+    .genui-mock-box > div { @apply px-0; }
+    .genui-mock-box span { display: block; writing-mode: vertical-rl; white-space: nowrap; max-height: 100%; }
+  }
+  .genui-mock > [data-under] { opacity: 0.5; }
+  .genui-mock-overlay { @apply absolute flex min-h-0 min-w-0 flex-col gap-1 border border-line-strong p-1; background: var(--ev-raised); }
+  .genui-mock-overlay:not([data-tone="neutral"]) { background: color-mix(in oklab, var(--fill) 12%, var(--ev-raised)); border-color: color-mix(in oklab, var(--fill) 55%, var(--ev-raised)); }
+  .genui-mock-overlay[data-side="bottom"] { @apply inset-x-0 bottom-0 rounded-t-lg border-x-0 border-b-0; }
+  .genui-mock-overlay[data-side="right"] { @apply inset-y-0 right-0 rounded-l-lg border-y-0 border-r-0; }
+  .genui-mock-overlay[data-side="center"] { @apply top-1/2 left-1/2 -translate-1/2 rounded-md; }
+  [data-frame="phone"] > .genui-mock-overlay[data-side="bottom"]::before { content: ""; @apply mx-auto h-[3px] w-5 shrink-0 rounded-full; background: var(--ev-border-strong); }
+  .genui-mock-overlay > span { @apply shrink-0 truncate px-0.5 text-center text-(length:--genui-text-2xs) leading-4 font-medium text-ink; }
+  .genui-mock-overlay > span[data-alone] { @apply my-auto line-clamp-2 whitespace-normal; }
+  .genui-mock-overlay > .genui-mock-col { @apply grow; }
+
+  .genui .genui-ticket { width: calc(100% + 0.75rem); max-width: none; }
+  .genui-ticket { @apply -mx-1.5 flex min-h-7 min-w-0 items-center gap-2 rounded-lg px-1.5 text-(length:--genui-text-sm) leading-5; }
+  .genui a.genui-ticket { @variant can-hover-or-open { background: var(--ev-hover); } }
+  .genui-ticket svg { @apply size-3.5 shrink-0; }
+  .genui-ticket > svg { @apply text-subtle; }
+  .genui-ticket > span:nth-child(2) { @apply min-w-0 truncate; }
+  .genui-ticket > small { @apply ml-auto shrink-0 text-(length:--genui-text-xs)/[1.4] text-subtle tabular-nums; }
+  .genui-ticket > .ticket-status:not(small + *) { @apply ml-auto; }
+  @container (max-width: 20rem) { .genui-ticket:not([data-missing]) > small { @apply hidden; } }
+  .genui-ticket[data-missing] > span { @apply text-muted; }
+
+  .genui-host > .genui-working { font-size: inherit; }
+  .genui-frame[data-pending] { @apply flex min-h-24 items-center justify-center; }
+  .genui-gap { @apply inline-flex w-fit max-w-full items-center text-(length:--genui-text-xs)/[1.4] text-subtle; }
+  .genui-gap::before { @apply mr-1.5 h-px w-3 shrink-0; content: ""; background: var(--ev-faint); }
+  .genui-host > span > .transcript-action { @apply ml-1 text-muted; }
+  .genui-failed { @apply mt-4 -mb-2 flex flex-wrap items-center gap-x-2 text-xs text-muted; }
+  .genui-problem { @apply mt-1 px-4 text-(length:--genui-text-xs)/[1.4]; color: var(--ev-danger); }
+
+  @media (pointer: coarse) {
+    .genui :is(.genui-number, .select-trigger-compact, .genui-input) { @apply h-10; }
+    .genui-segments > .tab { @apply h-9; }
+    .genui :is(.genui-ticket, .genui-details > summary, .genui-check) { @apply min-h-10 items-center; }
+    .genui-check > input, .genui-details > summary > svg { @apply mt-0; }
+    .genui input.genui-slider { @apply h-8; }
+  }
+
+  @media (forced-colors: active) {
+    .genui :is([role="progressbar"], .genui-plot, .genui-legend, .genui-timeline, .genui-mock) { forced-color-adjust: none; }
+    .genui input.genui-slider { appearance: auto; }
+    .genui-alert, .genui-badge, .genui-table tr[data-selected] { outline: 1px solid CanvasText; }
+  }
+}

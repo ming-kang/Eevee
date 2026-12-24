@@ -4,7 +4,6 @@ import { formatEeveeRef, QuestionId, TicketId, WorkerId } from "@eevee/protocol"
 import {
   directWorkspaceImage,
   eeveeFileToQuoteAnchor,
-  extractRichBlocks,
   formatFileLineBadge,
   parseEeveeRef,
   resolveBoardRef,
@@ -13,6 +12,7 @@ import {
   retainWorkspaceImages,
 } from "./eevee-links.ts";
 import { renderMarkdown } from "./render-markdown.ts";
+import { segmentMarkdown } from "./segment-markdown.ts";
 import { projectA, projectB } from "./test-projects.ts";
 import { questionIdFromKey } from "./transcript-position.ts";
 
@@ -26,7 +26,7 @@ test("Router message links render as conversation jumps, not Ticket cards or fil
   assert.equal(resolveRouterFocus(target, 9), target);
   assert.match(renderMarkdown(source), /data-place-link="eevee:m-27">Original request/);
   assert.doesNotMatch(renderMarkdown("[invalid](eevee:m-0)"), /data-place-link/);
-  assert.equal(extractRichBlocks(source)[0]?.kind, "markdown");
+  assert.equal(segmentMarkdown(source, { genui: false })[0]?.kind, "markdown");
 });
 
 test("question focus resolves to the question row of the loaded conversation", () => {
@@ -67,7 +67,7 @@ test("absolute links keep the original project even when both projects have t-1 
       /gone/,
     );
     assert.match(renderMarkdown(`[worker](${href})`), new RegExp(`data-place-link="${href}"`));
-    assert.equal(extractRichBlocks(`[worker](${href})`)[0]?.kind, "cards");
+    assert.equal(segmentMarkdown(`[worker](${href})`, { genui: false })[0]?.kind, "cards");
   }
   const ref = parseEeveeRef(`eevee:${projectA}/t-1/delivery/23/item/2`);
   assert.ok(ref?.kind === "ticket");
@@ -171,9 +171,9 @@ test("standalone and prose images share the Engine selection and pin the preview
   const href = "eevee:file/docs/fig.png?diff#L2-L7";
   const image = `![图](${href})`;
   const hrefs: string[] = [];
-  const segments = extractRichBlocks(
+  const segments = segmentMarkdown(
     `${image}\n\nsee ${image} and [link](eevee:file/docs/other.png) and \`${image}\``,
-    (url) => hrefs.push(url),
+    { genui: false, onImage: (url) => hrefs.push(url) },
   );
   assert.deepEqual(hrefs, [href, href]);
   assert.equal(segments[0]?.kind, "images");
@@ -242,71 +242,6 @@ test("settled Router references keep their printed hint until the Engine resolve
     url: `/api/v2/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,
     ref: { kind: "file", path: "fig.png", workspace: roots[1], start: 7 },
   });
-});
-
-test("extractRichBlocks promotes standalone cards and workspace images while keeping inline prose intact", () => {
-  const source = [
-    "初稿检查完啦，修复了 7 处排版问题。",
-    "",
-    "[论文修订稿.docx](eevee:file/out/paper.docx)",
-    "[论文修订稿.pdf](eevee:file/out/paper.pdf)",
-    "",
-    "![误码率对比图](eevee:file/figs/ber_compare.png)",
-    "",
-    "在 10 dB 时，[正文第 4.2 节](eevee:file/paper/draft.md#L142) 与 [simulation_v3.csv](eevee:file/data/simulation_v3.csv#L18) 相差一个数量级，见 [核查报告](eevee:w-42/report)。",
-    "",
-    "[打开预览](http://localhost:5173)",
-    "",
-    "[论文初稿检查](eevee:t-17)",
-  ].join("\n");
-
-  const segments = extractRichBlocks(source);
-  assert.deepEqual(
-    segments.map((segment) => segment.kind),
-    ["markdown", "cards", "images", "markdown", "cards", "cards"],
-  );
-  assert.equal(segments[1]?.kind, "cards");
-  assert.equal(segments[1].items.length, 2);
-  assert.equal(segments[2]?.kind, "images");
-  assert.equal(segments[2].items[0]?.alt, "误码率对比图");
-  assert.equal(segments[4]?.kind, "cards");
-  assert.equal(segments[4].items[0]?.kind, "external");
-  assert.equal(segments[5]?.kind, "cards");
-  assert.equal(segments[5].items[0]?.kind, "eevee");
-
-  const proseHtml = renderMarkdown(segments[3]?.kind === "markdown" ? segments[3].raw : "");
-  assert.match(
-    proseHtml,
-    /class="eevee-file-link" title="[^"]*" data-place-link="eevee:file\/paper\/draft\.md#L142"/,
-  );
-  assert.match(proseHtml, /class="ticket-link" data-place-link="eevee:w-42\/report"/);
-});
-
-test("relative paths in a reply become file cards, images and links", () => {
-  const hrefs: string[] = [];
-  const [card, images, prose] = extractRichBlocks(
-    "[guide](docs/guide.md#L3)\n\n![chart](out/chart.png)\n\nsee [main](src/main.ts:12)",
-    (href) => hrefs.push(href),
-    27,
-  );
-  assert.ok(card?.kind === "cards" && images?.kind === "images" && prose?.kind === "markdown");
-  const [item] = card.items;
-  assert.ok(item?.kind === "eevee");
-  assert.deepEqual(item.ref, { kind: "file", path: "docs/guide.md", start: 3, routerEntryId: 27 });
-  assert.deepEqual(hrefs, ["out/chart.png"]);
-  assert.match(renderMarkdown(prose.raw), /title="src\/main\.ts:12" data-place-link/);
-});
-
-test("bare URLs and reference-style definitions stay standard markdown", () => {
-  assert.deepEqual(
-    extractRichBlocks("https://example.com").map((segment) => segment.kind),
-    ["markdown"],
-  );
-  const refStyle = "[Paper][p]\n\n[p]: eevee:file/paper.pdf";
-  assert.deepEqual(
-    extractRichBlocks(refStyle).map((segment) => segment.kind),
-    ["markdown"],
-  );
 });
 
 test("retainWorkspaceImages prevents loading flicker across streaming settle and workspace updates without leaking across entries or projects", () => {
@@ -399,6 +334,6 @@ test("Invalid links stay inert and non-file images never resolve as files", () =
   }
   const images = `![message](${href}) ![unsupported](eevee:unknown)`;
   const unexpected = () => assert.fail("unexpected image resolution");
-  assert.equal(extractRichBlocks(images, unexpected)[0]?.kind, "markdown");
+  assert.equal(segmentMarkdown(images, { genui: false, onImage: unexpected })[0]?.kind, "markdown");
   assert.doesNotMatch(renderMarkdown(images, "en", unexpected), /<img/);
 });

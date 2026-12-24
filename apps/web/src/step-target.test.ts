@@ -15,6 +15,7 @@ test("a tool step points at the file, Ticket or Worker it worked on", () => {
   });
   assert.equal(target("read", { path: "C:\\other\\b.ts" }), undefined);
   assert.equal(target("read", { path: "../b.ts" }), undefined);
+  assert.equal(target("read", { path: "eevee:guide/genui" }), undefined);
   assert.equal(target("ticket", { action: "read", ticketId: "t-17" })?.kind, "ticket");
   assert.equal(target("worker", { action: "read", workerId: "w-7" })?.kind, "worker");
   assert.equal(target("bash", { command: "ls" }), undefined);

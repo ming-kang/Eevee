@@ -14,8 +14,8 @@ async function write(text: string) {
   }
 }
 
-export async function copyText(text: string, done: LocaleKey) {
-  if (await write(text)) showToast(done);
+export async function copyText(text: string, done: LocaleKey, message?: string) {
+  if (await write(text)) showToast(done, message);
 }
 
 export function useCopyText() {

@@ -1278,3 +1278,37 @@ test("messages replaced by an edit fold into one row that links to them still re
   assert.equal(findMatches(rows, "answer").length, 1);
   assert.equal(readableCount(rows, true), 2);
 });
+
+test("a GenUI check is a small row of its own that doesn't take over the reply before it", () => {
+  const note =
+    "[GenUI check] Problems in genui blocks of your earlier replies:\n- eevee:m-1 block 1";
+  const check = { ...e(2, [u(note)], "eevee.genui-check"), data: { blocks: 2 } };
+  const entries = [e(1, [u0, reply]), check];
+  const settled = settledOf(entries);
+  const row = settled.finalItems.at(-1);
+  assert.deepEqual(row, { kind: "genui-check", key: "2:0", text: note, blocks: 2 });
+  assert.equal(retryKey(settled, { busy: false }), "1:1");
+  assert.equal(readableCount(settled.finalItems, false), 2);
+  assert.deepEqual(findMatches(settled.finalItems, "GenUI check"), []);
+
+  const { finalItems } = settledOf(entries, new Set([2]));
+  assert.equal(finalItems.at(-1)?.kind, "assistant");
+});
+
+test("reading the GenUI guide is named for what it is, not shown as a file", () => {
+  const [guide] = stepsOf(
+    reduce([
+      e(1, [
+        a([c("g", "read", { path: "eevee:guide/genui/charts", limit: 5 })]),
+        r("g", "# Charts"),
+      ]),
+    ])[0],
+  );
+  assert.ok(guide);
+  assert.deepEqual(stepHeading(guide, "zh-CN"), {
+    label: "已查阅 GenUI 指南",
+    detail: "",
+    mono: false,
+  });
+  assert.equal(summarizeWork([guide, guide], 3, "zh-CN"), "已查阅 GenUI 指南");
+});

@@ -4,7 +4,6 @@ import {
   type EeveeFileRef as FileRef,
   type ProjectId,
   parseEeveeRef as parseRef,
-  plainText,
   type QuestionId,
   type ResolveProjectFileQuery,
   resolveWorkspaceIndex,
@@ -14,7 +13,6 @@ import {
   type WorkspaceFile,
   workspaceBaseName,
 } from "@eevee/protocol";
-import { Marked, type Token, type Tokens } from "marked";
 import type { BoardSelection } from "./board.ts";
 import { isPlaceholderImageUrl, workspaceUrl } from "./preview.ts";
 import { questionKey } from "./question-transcript.ts";
@@ -86,15 +84,6 @@ export type RichImageItem = {
   readonly alt: string;
   readonly ref: EeveeFileRef;
 };
-
-type RichMarkdownSegment =
-  | { readonly key: string; readonly kind: "markdown"; readonly raw: string }
-  | { readonly key: string; readonly kind: "cards"; readonly items: readonly RichCardItem[] }
-  | { readonly key: string; readonly kind: "images"; readonly items: readonly RichImageItem[] };
-
-const SAFE_EXTERNAL_URL = /^https?:\/\//i;
-const REF_DEF_PATTERN = /^\s*\[[^\]]+\]:/m;
-const HAS_RICH_CANDIDATE = /eevee:|https?:\/\/|\]\(/i;
 
 export function parseEeveeRef(href: string, routerEntryId?: number): EeveeRef | undefined {
   const ref = parseRef(href);
@@ -253,117 +242,4 @@ export function externalHost(href: string): string {
   } catch {
     return href;
   }
-}
-
-const blockLexer = new Marked({ gfm: true });
-
-function isWhitespaceToken(token: Token): boolean {
-  return token.type === "br" || (token.type === "text" && !token.text.trim());
-}
-
-function classifyStandaloneParagraph(
-  token: Tokens.Paragraph,
-  offset: number,
-  routerEntryId?: number,
-): Extract<RichMarkdownSegment, { kind: "cards" | "images" }> | undefined {
-  const children = token.tokens;
-  if (!children?.length) return undefined;
-  const significant = children.filter((child) => !isWhitespaceToken(child));
-  if (!significant.length) return undefined;
-
-  if (significant.every((child): child is Tokens.Image => child.type === "image")) {
-    const counts = new Map<string, number>();
-    const items: RichImageItem[] = [];
-    for (const child of significant) {
-      if (isPlaceholderImageUrl(child.href)) return undefined;
-      const ref = parseEeveeRef(child.href, routerEntryId);
-      if (ref?.kind !== "file") return undefined;
-      const seen = counts.get(child.href) ?? 0;
-      counts.set(child.href, seen + 1);
-      items.push({ key: `${child.href}#${seen}`, href: child.href, alt: child.text.trim(), ref });
-    }
-    return { key: `images:${offset}`, kind: "images", items };
-  }
-
-  if (significant.every((child): child is Tokens.Link => child.type === "link")) {
-    const counts = new Map<string, number>();
-    const items: RichCardItem[] = [];
-    for (const child of significant) {
-      const seen = counts.get(child.href) ?? 0;
-      counts.set(child.href, seen + 1);
-      const key = `${child.href}#${seen}`;
-      const ref = parseEeveeRef(child.href, routerEntryId);
-      if (ref?.kind === "message") return undefined;
-      const label = plainText(child.text) || child.text.trim();
-      if (ref) {
-        items.push({ key, kind: "eevee", href: child.href, label: label || child.href, ref });
-        continue;
-      }
-      if (SAFE_EXTERNAL_URL.test(child.href) && label && label !== child.href.trim()) {
-        items.push({ key, kind: "external", href: child.href, label });
-        continue;
-      }
-      return undefined;
-    }
-    return { key: `cards:${offset}`, kind: "cards", items };
-  }
-
-  return undefined;
-}
-
-export function extractRichBlocks(
-  source: string,
-  onImage?: (href: string) => void,
-  routerEntryId?: number,
-): readonly RichMarkdownSegment[] {
-  const cleaned = source.replace(/^\uFEFF/, "");
-  if (!HAS_RICH_CANDIDATE.test(cleaned)) {
-    return [{ key: "md:0", kind: "markdown", raw: cleaned }];
-  }
-  const tokens = blockLexer.lexer(cleaned);
-  if (onImage && cleaned.includes("![")) {
-    blockLexer.walkTokens(tokens, (token) => {
-      if (
-        token.type === "image" &&
-        parseRef(token.href)?.kind === "file" &&
-        !isPlaceholderImageUrl(token.href)
-      )
-        onImage(token.href);
-    });
-  }
-  if (REF_DEF_PATTERN.test(cleaned)) return [{ key: "md:0", kind: "markdown", raw: cleaned }];
-  const segments: RichMarkdownSegment[] = [];
-  let prose = "";
-  let proseOffset = 0;
-  let offset = 0;
-  let hasRich = false;
-
-  const flushProse = () => {
-    if (!prose.trim()) {
-      prose = "";
-      return;
-    }
-    segments.push({ key: `md:${proseOffset}`, kind: "markdown", raw: prose });
-    prose = "";
-  };
-
-  for (const token of tokens) {
-    const tokenOffset = offset;
-    offset += token.raw.length;
-    const rich =
-      token.type === "paragraph"
-        ? classifyStandaloneParagraph(token as Tokens.Paragraph, tokenOffset, routerEntryId)
-        : undefined;
-    if (rich) {
-      hasRich = true;
-      flushProse();
-      segments.push(rich);
-    } else if (!(token.type === "space" && !prose && segments.length > 0)) {
-      if (!prose) proseOffset = tokenOffset;
-      prose += token.raw;
-    }
-  }
-  flushProse();
-
-  return hasRich ? segments : [{ key: "md:0", kind: "markdown", raw: cleaned }];
 }

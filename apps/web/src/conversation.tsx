@@ -523,6 +523,15 @@ export const Transcript = memo(function Transcript({
               </span>
             </div>
           );
+        case "genui-check":
+          return (
+            <details className="compaction-row" data-transcript-key={item.key}>
+              <summary>
+                {t("Told the Router about {count} blocks with problems", { count: item.blocks })}
+              </summary>
+              <p className="mt-2 whitespace-pre-wrap">{item.text}</p>
+            </details>
+          );
         case "compaction":
           return (
             <details

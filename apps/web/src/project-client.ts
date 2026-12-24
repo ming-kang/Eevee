@@ -3,6 +3,7 @@ import { invalidateWorkspaceFiles, retireProject } from "./api.ts";
 import { clearBoardOrder } from "./board-order.ts";
 import { openTabsKey } from "./document-tabs.ts";
 import { clearProjectTreeExpansion } from "./file-tree.ts";
+import { savedStates } from "./genui/saved-state.ts";
 import { clearProjectQuestions } from "./question-draft.ts";
 import { replyReads } from "./reply-reads.ts";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
@@ -37,6 +38,7 @@ export function cleanupProjectClientState(id: ProjectId) {
   clearProjectTreeExpansion(id);
   clearProjectWorkedFolds(id);
   clearBoardOrder(id);
+  savedStates.forgetProject(id);
   clearFinishedReads(id);
   replyReads.forget(id);
   removeStorage(openTabsKey(id));

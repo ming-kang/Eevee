@@ -23,6 +23,7 @@ import {
 } from "./attention.ts";
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
+import { saveGenuiEnabled } from "./genui/enabled.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { normalizeProxyInput, proxySetting } from "./network-proxy-core.ts";
@@ -198,6 +199,45 @@ function NetworkProxySetting({ proxy }: { proxy: NetworkProxy | undefined }) {
   );
 }
 
+function GenuiSetting({ saved }: { saved: boolean }) {
+  const { t } = useI18n();
+  const id = useId();
+  const action = useAction();
+  const [enabled, setEnabled] = useState(saved);
+  function toggle(next: boolean) {
+    setEnabled(next);
+    void action.run(async () => {
+      try {
+        await saveGenuiEnabled(next);
+      } catch (error) {
+        setEnabled(!next);
+        throw error;
+      }
+    });
+  }
+  return (
+    <div className="settings-inline-row">
+      <h3 id={id}>{t("Interactive blocks in replies")}</h3>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-checked={enabled}
+        className="switch"
+        name="genui"
+        aria-labelledby={id}
+        aria-describedby={`${id}-note`}
+        checked={enabled}
+        disabled={action.busy}
+        onChange={(event) => toggle(event.target.checked)}
+      />
+      <p id={`${id}-note`} className="settings-row-note">
+        {t("Charts, tables and controls the Router builds. When off, they show as code.")}
+      </p>
+      <ErrorLine message={action.error} />
+    </div>
+  );
+}
+
 function RouterInstructionsForm({ instructions }: { instructions: string | undefined }) {
   const { t } = useI18n();
   const [text, setText] = useState(instructions ?? "");
@@ -278,10 +318,13 @@ export function GeneralTab({ target }: { target?: string }) {
       </Group>
       <Group id="router" title="Router instructions" target={target}>
         <SavedSettings>
-          {({ routerInstructions }) => (
-            <div className="settings-block">
-              <RouterInstructionsForm instructions={routerInstructions} />
-            </div>
+          {({ routerInstructions, genui }) => (
+            <>
+              <GenuiSetting saved={genui !== false} />
+              <div className="settings-block">
+                <RouterInstructionsForm instructions={routerInstructions} />
+              </div>
+            </>
           )}
         </SavedSettings>
       </Group>

@@ -194,7 +194,7 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
       const { state, deletedTicketIds } = modelRef.current;
       if (!session || !state || deletedTicketIds.has(id)) return;
       const existing = state.tickets.find((t) => t.id === id);
-      if (existing) return existing;
+      if (existing && !existing.partial) return existing;
       if (session.missing.has(id)) return;
       const pending = session.tickets.get(id);
       if (pending) return pending;

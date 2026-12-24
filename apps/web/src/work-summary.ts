@@ -1,3 +1,4 @@
+import { guidePath } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { isThoughtStep, isToolStep, type ToolStep, type WorkedStep } from "./transcript.ts";
 import {
@@ -26,6 +27,7 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
   const ticketId = text(args, "ticketId");
   switch (name) {
     case "read":
+      if (path && guidePath(path) !== undefined) return { label: "Read the GenUI guide" };
       return counted("Read 1 file", "Read {count} files", path);
     case "edit":
     case "write":
@@ -187,6 +189,8 @@ export function stepHeading(
   }
   const label = toolAction(step.name, step, locale);
   if (label === undefined) return { label: step.name, detail: "", mono: false };
+  if (step.name === "read" && path && guidePath(path) !== undefined)
+    return { label, detail: "", mono: false };
   if (path && (step.name === "read" || step.name === "edit" || step.name === "write")) {
     const folder = path.replace(/[\\/]*[^\\/]*$/, "");
     const offset = step.args?.offset;

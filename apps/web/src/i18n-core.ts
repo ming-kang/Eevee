@@ -1259,6 +1259,45 @@ export const zhCN = {
   "Google AI Ultra requests follow Google’s Unpaid Services terms: Google may log and review prompts and responses.":
     "使用 Google AI Ultra 套餐时适用 Google 的“免费服务条款”：Google 可能会记录并审阅提示词和回复。",
   "Read the terms": "查看条款",
+  "Interactive blocks in replies": "回复中的交互界面",
+  "Charts, tables and controls the Router builds. When off, they show as code.":
+    "Router 生成的图表、表格和控件。关闭后显示为代码。",
+  "Interactive block by the Router": "Router 生成的交互界面",
+  "Made by the Router": "由 Router 生成",
+  "Building the block…": "正在生成界面…",
+  "Can’t be shown": "此处无法显示",
+  "Told the Router about {count} blocks with problems": "已告诉 Router：{count} 个界面有问题",
+  "Tell the Router": "告诉 Router",
+  "Reading the GenUI guide": "正在查阅 GenUI 指南",
+  "Read the GenUI guide": "已查阅 GenUI 指南",
+  "This block can’t be shown, so here is its source.": "这个界面无法显示，下面是它的源码。",
+  "{count} parts can’t be shown": "{count} 处无法显示",
+  "Show source": "查看源码",
+  "Hide source": "收起源码",
+  Live: "实时",
+  "Live · changed since this reply": "实时 · 回复后有更新",
+  "Quote current values": "引用当前值",
+  "This block can’t control Eevee.": "这个界面不能操作 Eevee。",
+  "That didn’t work, so nothing changed.": "这次操作没有生效，内容保持原样。",
+  "This link doesn’t lead anywhere.": "这个链接无法打开。",
+  "Copied “{message}”": "已复制“{message}”",
+  "This button has no text to add.": "这个按钮没有可填入的文字。",
+  "This text is too long to add to the draft.": "文字太长，无法填入草稿。",
+  "This text would run a command, so it wasn’t added to the draft.":
+    "这段文字会被当成命令执行，因此没有填入草稿。",
+  "Finish editing the earlier message first.": "请先完成对之前消息的编辑。",
+  "Send or clear the command in the draft first.": "请先发送或清空草稿里的命令。",
+  "Show all {count}": "显示全部 {count} 项",
+  "No data": "没有数据",
+  "No data to draw": "没有可以绘制的数据",
+  "Table, scrolls sideways": "可横向滚动的表格",
+  "Select {name}": "选择 {name}",
+  "Choose…": "请选择…",
+  "Decrease {name}": "减少 {name}",
+  "Increase {name}": "增加 {name}",
+  "{title}. Use the arrow keys to read the data.": "{title}。用方向键查看数据。",
+  "Wireframe: {names}": "线框图：{names}",
+  "No longer exists": "已不存在",
 };
 
 export type LocaleKey = keyof typeof zhCN;
@@ -1270,6 +1309,9 @@ export type Translate = (
 const englishLabels: Partial<Record<LocaleKey, string>> = { "Regenerate reply": "Retry" };
 
 const englishSingular: Partial<Record<LocaleKey, string>> = {
+  "{count} parts can’t be shown": "{count} part can’t be shown",
+  "Told the Router about {count} blocks with problems":
+    "Told the Router about {count} block with problems",
   "{count} annotations": "{count} annotation",
   "{count} new questions": "{count} new question",
   "{count} days": "{count} day",

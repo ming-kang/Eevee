@@ -1,8 +1,9 @@
 import type { BackgroundTaskId } from "@eevee/protocol";
 import { ArrowRight, KanbanSquare, Reply } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ticketAddress } from "./address.ts";
 import { SentAnnotations } from "./annotations.tsx";
+import type { GenuiMessage } from "./genui/access.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { MessageImages } from "./message-images.tsx";
@@ -133,6 +134,14 @@ export const Message = memo(function Message({
   const mark = markMessage && markEntryId ? () => markMessage(markEntryId) : undefined;
   const quote = onQuote && ((text: string) => onQuote(text, source(item.key)));
   const chat = mode === "chat";
+  const reply = useMemo<GenuiMessage>(
+    () => ({
+      key: item.key,
+      at: item.at,
+      quote: onQuote && ((text) => onQuote(text, source(item.key))),
+    }),
+    [item.key, item.at, onQuote, source],
+  );
   const time = chat ? formatMessageTime(item.at) : "";
   const sender = item.from && (
     <span className="notice-from">{item.from === "router" ? "Router" : item.from}</span>
@@ -241,6 +250,8 @@ export const Message = memo(function Message({
               <Markdown
                 source={item.text}
                 streaming={item.streaming}
+                genui={chat && item.kind === "assistant" ? "full" : "none"}
+                message={reply}
                 routerEntryId={
                   chat && item.kind === "assistant" && !item.streaming
                     ? entryIdFromKey(item.key)
@@ -336,7 +347,8 @@ export function ReplacedRow({ item }: { item: ReplacedTurn }) {
               ))}
             </div>
           ) : (
-            row.kind === "assistant" && row.text && <Markdown key={row.key} source={row.text} />
+            row.kind === "assistant" &&
+            row.text && <Markdown key={row.key} source={row.text} genui="static" />
           ),
         )}
     </details>

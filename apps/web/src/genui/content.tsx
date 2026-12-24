@@ -1,0 +1,180 @@
+import { ArrowUpRight, CircleCheck, Info, OctagonAlert, TriangleAlert } from "lucide-react";
+import { type ReactNode, useEffect, useId, useReducer } from "react";
+import { addressOf } from "../address.ts";
+import { idlePhase } from "../board.ts";
+import { TicketStateIcon, TicketStatus } from "../board-shared.tsx";
+import { parseEeveeRef } from "../eevee-links.ts";
+import { useI18n } from "../i18n.tsx";
+import { useRichMarkdown } from "../rich-markdown.tsx";
+import { Flow, InlineFlow, useInline } from "./flow.tsx";
+import { withUnit } from "./format.ts";
+import type { GenuiProps } from "./props.ts";
+import { useFormat } from "./use-format.ts";
+
+export function Text({ strong, muted, tone, children }: GenuiProps<"Text">) {
+  const Tag = useInline() ? "span" : "p";
+  return (
+    <Tag
+      className="genui-text"
+      data-strong={strong || undefined}
+      data-muted={muted || undefined}
+      data-tone={tone}
+    >
+      <InlineFlow>{children}</InlineFlow>
+    </Tag>
+  );
+}
+
+export const Code = ({ children }: GenuiProps<"Code">) => (
+  <code className="genui-code">{children}</code>
+);
+
+export const Badge = ({ tone = "neutral", children }: GenuiProps<"Badge">) => (
+  <span className="genui-badge" data-tone={tone}>
+    {children}
+  </span>
+);
+
+export function Link({ href, children }: GenuiProps<"Link">) {
+  const env = useRichMarkdown();
+  const ref = parseEeveeRef(href);
+  if (ref)
+    return (
+      <a
+        className="genui-link"
+        data-place-link={href}
+        href={env && addressOf(ref, env.projectId, env.workspaces)}
+      >
+        {children}
+      </a>
+    );
+  if (!URL.canParse(href) || !/^https?:/i.test(href)) return <span>{children}</span>;
+  return (
+    <a className="genui-link" href={href} target="_blank" rel="noopener noreferrer" title={href}>
+      {children}
+      <small>
+        {new URL(href).host}
+        <ArrowUpRight aria-hidden="true" />
+      </small>
+    </a>
+  );
+}
+
+export function List({ ordered, children }: GenuiProps<"List">) {
+  const Tag = ordered ? "ol" : "ul";
+  return <Tag className="genui-list">{children}</Tag>;
+}
+
+export const ListItem = ({ children }: GenuiProps<"List.Item">) => (
+  <li>
+    <Flow>{children}</Flow>
+  </li>
+);
+
+const ALERT_ICON = {
+  neutral: Info,
+  accent: Info,
+  success: CircleCheck,
+  warning: TriangleAlert,
+  danger: OctagonAlert,
+};
+
+export function Alert({ tone = "warning", children }: GenuiProps<"Alert">) {
+  const Icon = ALERT_ICON[tone];
+  return (
+    <div className="genui-alert" data-tone={tone} role="status">
+      <Icon aria-hidden="true" />
+      <div>
+        <Flow>{children}</Flow>
+      </div>
+    </div>
+  );
+}
+
+export function Stat({ label, value, unit, note, tone }: GenuiProps<"Stat">) {
+  const { quantity } = useFormat();
+  const shown: ReactNode = typeof value === "number" ? quantity(value) : String(value);
+  const [before, after] = withUnit("|", unit).split("|");
+  return (
+    <dl className="genui-stat" data-tone={tone}>
+      <dt>{label}</dt>
+      <dd>
+        {before}
+        {shown}
+        {after && <small>{after}</small>}
+      </dd>
+      {note && <dd className="genui-note">{note}</dd>}
+    </dl>
+  );
+}
+
+export function Progress({ value, max = 100, label, tone = "neutral" }: GenuiProps<"Progress">) {
+  const id = useId();
+  const { quantity } = useFormat();
+  const share = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+  return (
+    <div className="genui-progress" data-tone={tone}>
+      <div className="genui-field-head">
+        <span id={id}>{label}</span>
+        <output>
+          {max === 100 ? quantity(value, "%") : `${quantity(value)} / ${quantity(max)}`}
+        </output>
+      </div>
+      <div
+        role="progressbar"
+        aria-labelledby={id}
+        aria-valuemin={0}
+        aria-valuemax={max}
+        aria-valuenow={Math.min(max, Math.max(0, value))}
+      >
+        <span style={{ width: `${share * 100}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export function Ticket({ href }: GenuiProps<"Ticket">) {
+  const { t } = useI18n();
+  const env = useRichMarkdown();
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
+  const ref = parseEeveeRef(href);
+  const id =
+    ref?.kind === "ticket" && (!ref.projectId || ref.projectId === env?.projectId)
+      ? ref.ticketId
+      : undefined;
+  const ticket = id && env?.tickets.get(id);
+  const wanted = !ticket || ticket.partial ? id : undefined;
+  const ensureTicket = env?.ensureTicket;
+  useEffect(() => {
+    if (wanted) void ensureTicket?.(wanted).then(refresh);
+  }, [wanted, ensureTicket]);
+
+  if (!env || ref?.kind !== "ticket" || (id && !ticket && env.isTicketGone(id)))
+    return (
+      <span className="genui-ticket" data-missing="true">
+        <Info aria-hidden="true" />
+        <span>{id ?? href.replace(/^eevee:/, "")}</span>
+        <small>{t("No longer exists")}</small>
+      </span>
+    );
+  const waitingForUser = ticket !== undefined && env.waitingTickets?.has(ticket.id);
+  const status = ticket && { status: ticket.status, waitingForUser, phase: idlePhase(ticket) };
+  const todos = ticket && ticket.status !== "done" ? ticket.todos : [];
+  return (
+    <a
+      className="genui-ticket"
+      data-place-link={href}
+      href={addressOf(ref, env.projectId, env.workspaces)}
+      title={ticket?.title}
+    >
+      {status ? <TicketStateIcon {...status} /> : <Info aria-hidden="true" />}
+      <span>{ticket?.title ?? ref.ticketId}</span>
+      {todos.length > 0 && (
+        <small>
+          {todos.filter(({ done }) => done).length}/{todos.length}
+        </small>
+      )}
+      {status && <TicketStatus {...status} />}
+    </a>
+  );
+}

@@ -1,5 +1,5 @@
 import type { Locale } from "./i18n-core.ts";
-import { isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
+import { isMarginal, isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
 import { BREAK, searchable, visibleText } from "./visible-text.ts";
 import { stepContent } from "./work-summary.ts";
 
@@ -20,7 +20,7 @@ export function focusRowKey(items: readonly TranscriptItem[], key: string): stri
 type Section = { text: string; target: TranscriptTarget };
 
 function sections(
-  row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" | "replaced" }>,
+  row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" | "genui-check" | "replaced" }>,
 ): Section[] {
   const { key } = row;
   if (row.kind === "user" && row.annotations?.length) {
@@ -59,7 +59,7 @@ export function findMatches(
     }
   }
   for (const item of items) {
-    if (item.kind === "date" || item.kind === "gap" || item.kind === "replaced") continue;
+    if (isMarginal(item) || item.kind === "replaced") continue;
     if (item.kind !== "worked") {
       for (const { text, target } of sections(item))
         collect(item.kind === "user" ? text : visibleText(text), target);
@@ -99,9 +99,9 @@ export function buildQuotedTargets(
       continue;
     }
     if (
+      isMarginal(item) ||
       item.kind === "worked" ||
       item.kind === "compaction" ||
-      item.kind === "date" ||
       item.kind === "replaced" ||
       item.kind === "error"
     ) {

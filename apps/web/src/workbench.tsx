@@ -36,6 +36,8 @@ import {
   routerFocusKey,
 } from "./eevee-links.ts";
 import { FILE_SEARCH_ID, FileExplorer } from "./file-explorer.tsx";
+import { useGenuiEnabled } from "./genui/enabled.ts";
+import { fillRouterDraft } from "./genui/fill-draft.ts";
 import { CommandPalette, QuickOpen } from "./global-commands.tsx";
 import type { Command } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
@@ -172,8 +174,16 @@ export function Workbench({
     cleanupProjectClientState(project.id);
   }, [project.id]);
   const feed = useProjectFeed(project.id, handleRemoved);
-  const { state, removed, error, ticketsHistory, ensureTicket, ensureQuestion, questionStatus } =
-    feed;
+  const {
+    state,
+    removed,
+    error,
+    ticketsHistory,
+    ensureTicket,
+    ensureQuestion,
+    questionStatus,
+    isTicketGone,
+  } = feed;
   const {
     documents,
     openIds,
@@ -264,6 +274,15 @@ export function Workbench({
     );
   }, [routerSeen, openChat]);
   const { quote, ask } = useAnnotations(project.id, visitDraft);
+  const fillDraft = useCallback(
+    (text: string, previous?: string) => {
+      const fill = fillRouterDraft(project.id, text, previous);
+      if ("draft" in fill) visitDraft();
+      return fill;
+    },
+    [project.id, visitDraft],
+  );
+  const genui = useGenuiEnabled();
   const askHere = useCallback(() => {
     const find = (selector: string) =>
       Array.from(document.querySelectorAll<HTMLButtonElement>(selector)).find(
@@ -573,6 +592,10 @@ export function Workbench({
       openMessageRef,
       openFileRef,
       resolveFile,
+      genui,
+      ensureTicket,
+      isTicketGone,
+      fillDraft,
     }),
     [
       project.id,
@@ -584,6 +607,10 @@ export function Workbench({
       openMessageRef,
       openFileRef,
       resolveFile,
+      genui,
+      ensureTicket,
+      isTicketGone,
+      fillDraft,
     ],
   );
 

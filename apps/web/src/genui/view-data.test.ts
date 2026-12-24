@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chartSeries, liesFlat, niceTicks } from "./chart-data.ts";
+import { createFormat, segmentsFit, withUnit } from "./format.ts";
+import { rowKeys, sortRows, tableColumns } from "./table-data.ts";
+import { layTimeline } from "./timeline-data.ts";
+
+const widths = (cells: string[]) =>
+  tableColumns({ columns: ["x"], rows: cells.map((x) => ({ x })) })[0]?.width;
+
+test("cells wrap by the width of their text, not by its length", () => {
+  assert.equal(widths(["running", "done"]), "short");
+  assert.equal(widths(["等待你的回答"]), "short");
+  assert.equal(widths(["把草稿保存移到后台"]), "medium");
+  assert.equal(widths(["a file path of medium size"]), "medium");
+  assert.equal(widths(["把草稿保存移到后台线程并在页面关闭之前写完"]), "long");
+});
+
+test("columns of numbers align right; only plain columns sort", () => {
+  const rows = [
+    { name: "a", size: 1, link: null },
+    { name: "b", size: 2, link: ["x"] },
+  ];
+  const columns = tableColumns({ columns: ["name", "size", "link"], rows, sortable: true });
+  assert.deepEqual(
+    columns.map(({ number, sorts }) => [number, sorts]),
+    [
+      [false, true],
+      [true, true],
+      [false, false],
+    ],
+  );
+});
+
+test("sorting is numeric, keeps blanks last and leaves the data alone", () => {
+  const rows = [{ v: "v10" }, {}, { v: "v9" }];
+  assert.deepEqual(sortRows(rows, { key: "v", down: false }, "en"), [
+    { v: "v9" },
+    { v: "v10" },
+    {},
+  ]);
+  assert.deepEqual(sortRows(rows, { key: "v", down: true }, "en"), [{ v: "v10" }, { v: "v9" }, {}]);
+  assert.deepEqual(rows, [{ v: "v10" }, {}, { v: "v9" }]);
+});
+
+test("rows that repeat an id still get their own key", () => {
+  assert.deepEqual(rowKeys([{ id: "a" }, { id: "a" }, {}]), ["a", "#1", "#2"]);
+});
+
+test("a series is a key or a labelled key, and a pie shows one", () => {
+  const y = ["a", { key: "b", label: "B" }];
+  assert.deepEqual(chartSeries({ type: "line", y }), [
+    { key: "a", label: "a" },
+    { key: "b", label: "B" },
+  ]);
+  assert.equal(chartSeries({ type: "pie", y }).length, 1);
+});
+
+test("bars lie flat only when their names do not fit under upright ones", () => {
+  const one = { type: "bar", series: 1 };
+  const box = { width: 360, text: 11 };
+  assert.equal(liesFlat(one, ["Mon", "Tue"], [1, 2], box), false);
+  assert.equal(liesFlat(one, Array(9).fill("packages/genui"), [1, 2], box), true);
+  assert.equal(liesFlat(one, Array(9).fill("packages/genui"), [1, -2], box), false);
+});
+
+test("ticks cover the data, including tiny and flat ranges", () => {
+  assert.deepEqual(niceTicks(0, 87), [0, 25, 50, 75, 100]);
+  assert.deepEqual(niceTicks(-3, 5), [-4, -2, 0, 2, 4, 6]);
+  assert.equal(new Set(niceTicks(0, 1e-12)).size, niceTicks(0, 1e-12).length);
+  assert.ok(niceTicks(0, 0).length > 1);
+});
+
+test("units sit where the reader expects them", () => {
+  assert.equal(withUnit("-3", "$"), "-$3");
+  assert.equal(withUnit("3", "%"), "3%");
+  assert.equal(withUnit("3", "天"), "3\u00a0天");
+  assert.equal(createFormat("zh-CN").compact(123_456), "12.3万");
+  assert.equal(createFormat("en").compact(123_456), "123.5K");
+});
+
+test("options become segments only when all of them fit", () => {
+  const box = { width: 300, size: 13 };
+  assert.equal(segmentsFit(["A", "B", "C"], box), true);
+  assert.equal(segmentsFit(["A"], box), false);
+  assert.equal(segmentsFit(["A", "B", "C", "D", "E"], box), false);
+  assert.equal(segmentsFit(["方案一", "方案二"], { width: 60, size: 13 }), false);
+  assert.equal(segmentsFit(["a rather long option", "B"], box), false);
+});
+
+test("an end date covers its whole day but is named as that day", () => {
+  const { spans, length, show, last } = layTimeline(
+    [
+      { label: "Build", start: "2027-01-06", end: "2027-01-08" },
+      { label: "Ship", start: "2027-01-10" },
+    ],
+    String,
+  );
+  const day = 86_400_000;
+  assert.equal((spans[0]?.end ?? 0) - (spans[0]?.start ?? 0), 3 * day);
+  assert.equal(spans[1]?.end, undefined);
+  assert.equal(length, 4 * day);
+  assert.deepEqual([show(spans[0]?.last ?? 0), show(last)], ["1/8", "1/10"]);
+});
+
+test("times on one day leave the date out; numbers use their own format", () => {
+  const { show, from } = layTimeline(
+    [{ label: "Run", start: "2027-01-06T09:30", end: "2027-01-06T10:05" }],
+    String,
+  );
+  assert.equal(show(from), "09:30");
+  assert.equal(
+    layTimeline([{ label: "a", start: 1, end: 3 }], (value) => `#${value}`).show(2),
+    "#2",
+  );
+});
