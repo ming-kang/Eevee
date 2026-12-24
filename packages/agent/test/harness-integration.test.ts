@@ -229,6 +229,21 @@ test("write requires a successful read of existing files in the current context"
   }
 });
 
+test("write can revise a file it created unless something else changed it", async (t) => {
+  const th = await createTestHarness({ extensions: [createCodingToolsExtension()] });
+  t.after(() => th.cleanup());
+  const conversation = await th.createConversation();
+  const run = fileTools(th);
+  const path = join(th.dir, "draft.txt");
+  const draft = (content: string) => run(conversation, "write", { path: "draft.txt", content });
+  assert.equal((await draft("first")).isError, false);
+  assert.equal((await draft("second")).isError, false);
+  assert.equal(await readFile(path, "utf8"), "second");
+  await writeFile(path, "edited elsewhere");
+  assert.match(resultText(await draft("third")), /changed since/);
+  assert.equal(await readFile(path, "utf8"), "edited elsewhere");
+});
+
 test("file tools share shell mounts and drive aliases with the write guard", {
   skip: process.platform !== "win32",
 }, async () => {

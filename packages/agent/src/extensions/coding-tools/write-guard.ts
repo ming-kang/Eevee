@@ -118,7 +118,7 @@ export function createWriteGuard() {
   const write = (tool: ReturnType<typeof createWriteTool>): ReturnType<typeof createWriteTool> => ({
     ...tool,
     description:
-      "Create a file or rewrite one you have read in this context. If it changed, reread and merge first. Parent directories are created automatically.",
+      "Create a file or rewrite one you have opened with read in this context; cat output does not count. If it changed, reread and merge first. Parent directories are created automatically.",
     async execute(args, api, context) {
       const env = api.env;
       if (env === undefined) return tool.execute(args, api, context);
@@ -127,13 +127,18 @@ export function createWriteGuard() {
         const versions = reads.get(api.conversationId)?.versions;
         const key = await canonicalKey(env, path, ctx);
         const expected = versions?.get(key);
+        const writeAndTrack = async () => {
+          const result = await env.writeFile(path, content, ctx);
+          if (result.ok) versions?.set(key, createHash("sha256").update(content).digest("hex"));
+          return result;
+        };
         if (expected === undefined) {
           if (getOrThrow(await env.exists(path, ctx))) {
             throw new Error(
               `Cannot overwrite "${args.path}": read the file first in the current context, then retry write.`,
             );
           }
-          return env.writeFile(path, content, ctx);
+          return writeAndTrack();
         }
         const current = await env.openBinaryReader(path, undefined, ctx);
         if (!current.ok) {
@@ -152,9 +157,7 @@ export function createWriteGuard() {
         } finally {
           await current.value.close(ctx);
         }
-        const result = await env.writeFile(path, content, ctx);
-        if (result.ok) versions?.set(key, createHash("sha256").update(content).digest("hex"));
-        return result;
+        return writeAndTrack();
       });
       return tool.execute(args, { ...api, env: guarded }, context);
     },

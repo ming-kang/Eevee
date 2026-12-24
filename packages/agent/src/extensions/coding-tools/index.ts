@@ -41,7 +41,9 @@ export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
   read.subject ??= ({ path }) => ({ path });
   const readTool = withToolPromptMeta(guard.read(read), {
     promptSnippet: "Read file contents",
-    promptGuidelines: ["Use read for file contents, with offset and limit for large files."],
+    promptGuidelines: [
+      "Use read rather than cat for file contents, with offset and limit for large files.",
+    ],
   });
   const writeTool = withToolPromptMeta(guard.write(createWriteTool()), {
     promptSnippet: "Create or overwrite files",
