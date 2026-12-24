@@ -185,6 +185,7 @@ export const TicketWorkerSchema = obj({
   updatedAt: num(),
   title: WorkerTitleSchema,
   history: opt(WorkerHistorySchema),
+  continues: opt(WorkerId.schema),
   phase: opt(oneOf(["queued", "waiting"])),
   progress: opt(str()),
   replySpecVersion: opt(int({ minimum: 1 })),
@@ -251,12 +252,13 @@ const CreateTicketRequestSchema = obj({
 });
 export type CreateTicketRequest = Static<typeof CreateTicketRequestSchema>;
 
-const TicketEditSchema = obj({
+const ticketEditFields = {
   title: opt(str({ minLength: 1 })),
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),
   profile: opt(nullable(str())),
-});
+};
+const TicketEditSchema = obj(ticketEditFields);
 export type TicketEdit = Static<typeof TicketEditSchema>;
 
 const CompleteTicketRequestSchema = obj({
@@ -278,7 +280,7 @@ export type SetTicketAsideRequest = Static<typeof SetTicketAsideRequestSchema>;
 export const UpdateTicketRequestSchema = union([
   TicketEditSchema,
   CompleteTicketRequestSchema,
-  obj({ status: lit("draft") }),
+  obj({ status: lit("draft"), ...ticketEditFields }),
   StopTicketRequestSchema,
 ]);
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
@@ -289,7 +291,6 @@ export type WorkerTicketResponse = Static<typeof WorkerTicketResponseSchema>;
 export const SendTicketResponseSchema = obj({
   ticket: TicketSchema,
   workerId: WorkerId.schema,
-  reported: opt(bool()),
   dispatchNo: int({ minimum: 1 }),
 });
 export type SendTicketResponse = Static<typeof SendTicketResponseSchema>;

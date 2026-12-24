@@ -233,7 +233,6 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
           { kind: "send", workerId: aId },
           "Alpha second pass",
         );
-        assert.equal(followUp.reported, undefined);
         assert.equal(followUp.workerId, aId);
         assert.equal(followUp.dispatchNo, 1);
         await waitFor(async () => {
@@ -320,15 +319,6 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
         );
         assert.equal(current.workers.at(-1)?.id, cId);
         assert.equal(current.workers.at(-1)?.dispatchNo, 3);
-        const late = await work.send(
-          ticketId,
-          { kind: "send", workerId: aId },
-          "Late note for Alpha",
-        );
-        assert.equal(late.reported, true);
-        assert.equal(late.workerId, aId);
-        assert.equal(late.dispatchNo, 1);
-
         await assert.rejects(
           work.send(ticketId, { kind: "send", workerId: WorkerId.from(999999) }, "missing Worker"),
           { code: "ticket_not_found" },
@@ -338,7 +328,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
         const bEntries = await readAllEntries(client, projectId, ticketId, bId);
         const cEntries = await readAllEntries(client, projectId, ticketId, cId);
         assert.match(aEntries, /Alpha delivery/);
-        assert.doesNotMatch(aEntries, /Beta delivery|A3 task|Late note for Alpha/);
+        assert.doesNotMatch(aEntries, /Beta delivery|A3 task/);
         assert.match(bEntries, /Beta delivery/);
         assert.doesNotMatch(bEntries, /Alpha delivery|A3 task/);
         assert.match(cEntries, /A3 task|A3 report/);

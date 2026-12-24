@@ -924,10 +924,6 @@ test("Router messages share attachments, workspace mentions, templates and skill
         assert.equal(savedResult.text, "Inspected.");
         assert.equal(isReport(savedResult), true);
         assert.equal((await client.getTicket(id, ticketId)).ticket.status, "review");
-        const late = await work.send(ticketId, { kind: "send", workerId }, "Too late");
-        assert.equal(late.reported, true);
-        assert.equal(late.workerId, workerId);
-        assert.equal(late.dispatchNo, 1);
         assert.equal(workerSeen.length, 1);
         const compact = await fetch(
           `${url}${API_PREFIX}/projects/${id}/tickets/${ticketId}/workers/${workerId}/compact`,

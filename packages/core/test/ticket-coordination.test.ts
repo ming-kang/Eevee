@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
 import { parseNoticeData, SPEC_CHANGED_NOTE, type TicketId, TodoId } from "@eevee/protocol";
-import { routerOpening } from "../src/router-opening.ts";
+import { LISTED_MARKS, routerOpening } from "../src/router-opening.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -238,7 +238,12 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   assert.doesNotMatch(oldPart, /Open to-dos/);
   const newPart =
     old.split("\n\n---\n").find((part) => part.includes("Verified with sample.")) ?? "";
-  assert.match(old, new RegExp(`\\[Worker reply: ${b.workerId} on ${ticketId}\\]`));
+  assert.match(
+    old,
+    new RegExp(
+      `\\[Worker reply: ${b.workerId} on ${ticketId}\\] ${current.workers.at(-1)?.title} · ${current.title} `,
+    ),
+  );
   assert.ok(newPart.includes(`reply=${b.workerId}:`), newPart);
   assert.doesNotMatch(newPart, /recheck/);
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
@@ -255,6 +260,32 @@ test("a Worker that did not re-read the changed brief reports against its old sp
     ]),
     [[b.workerId, "Sample V2 verified"]],
   );
+});
+
+test("the Router's opening lists recent marks with their notes and points to older ones", async (t) => {
+  const f = await openTestProject({ responses: [] });
+  t.after(() => f.close());
+  const marked = Array.from({ length: LISTED_MARKS + 1 }, (_, id) => ({
+    id,
+    entryId: 90 - id,
+    at: 0,
+    source: "assistant" as const,
+    text: `Banned words, list ${id}`,
+    marks: [
+      { author: "user" as const, text: id ? "" : "Check before\nany public copy", references: [] },
+    ],
+  }));
+  const opening = await routerOpening(f.project.harness, BACKGROUND_CONTEXT, marked);
+  assert.match(
+    opening,
+    /- eevee:m-90 assistant: Banned words, list 0 \[marked by user: Check before any public copy\]/,
+  );
+  assert.match(opening, /- eevee:m-89 assistant: Banned words, list 1 \[marked by user\]/);
+  assert.match(
+    opening,
+    /list 9 \[marked by user\]\n- Older marks: use history search with marked=true/,
+  );
+  assert.doesNotMatch(await routerOpening(f.project.harness, BACKGROUND_CONTEXT), /Marked/);
 });
 
 test("queued notices keep the original report and warn the Router when the spec changes before delivery", async (t) => {

@@ -149,7 +149,8 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
     acceptance: { reportWorkers: ["w-3"] },
   });
   ok(UpdateTicketRequestSchema, { status: "draft" });
-  bad(UpdateTicketRequestSchema, { status: "draft", body: "Mixed" });
+  ok(UpdateTicketRequestSchema, { status: "draft", body: "Revised", todos: [{ text: "Recheck" }] });
+  bad(UpdateTicketRequestSchema, { status: "stopped", allWorkers: true, body: "Mixed" });
   bad(UpdateTicketRequestSchema, { status: "stopped" });
   bad(UpdateTicketRequestSchema, {
     status: "stopped",
@@ -163,7 +164,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
 
   const sendResponse = { ticket: ticket(), workerId: "w-3", dispatchNo: 1 };
   ok(SendTicketResponseSchema, sendResponse);
-  ok(SendTicketResponseSchema, { ...sendResponse, reported: true });
+  bad(SendTicketResponseSchema, { ...sendResponse, reported: true });
 
   const todoChecked = {
     seq: 1,

@@ -42,7 +42,8 @@ const ROUTER_RULES: Record<string, RegExp> = {
   "user stops are respected": /restart or replace work the user stopped/g,
   "context for Workers": /Give Workers the context they need/g,
   "self-contained Worker replies": /replies that stand on their own/g,
-  "same Worker follow-ups": /follow up with the same Worker/g,
+  "same Worker follow-ups":
+    /follow up with the same Worker when something is missing or the next step builds on its work/g,
   "save useful replies as reports": /save useful replies as reports/g,
   "remaining uncertainty stated": /what remains uncertain/g,
   "shared workspace files": /Workspace files are shared with Workers/g,
@@ -50,6 +51,7 @@ const ROUTER_RULES: Record<string, RegExp> = {
   "the user comes first": /latest message takes priority/g,
   "coordination stays silent": /don't acknowledge notices/g,
   "Board or saved report doesn't answer user": /saving a report doesn't answer the user/g,
+  "Board text in the user's language": /report descriptions, and conclusions in their language/g,
 };
 
 const WORKER_RULES: Record<string, RegExp> = {

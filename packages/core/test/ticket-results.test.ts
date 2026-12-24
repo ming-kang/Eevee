@@ -160,10 +160,6 @@ test("a failed run keeps its actual edits without publishing a report", async (t
   assert.equal(result.entryRef, undefined);
   assert.deepEqual(result.editedPaths, ["partial.ts"]);
   assert.equal(result.editedCount, 1);
-  await assert.rejects(
-    routerSendTicket(f.project, id, { kind: "send", workerId: result.workerId }, "Retry."),
-    { code: "ticket_busy" },
-  );
   assert.equal((await f.project.tickets.results(id)).results.length, 1);
 });
 
@@ -223,10 +219,6 @@ test("a stopped run keeps only its own completed file operations, even without a
   assert.equal(result.outcome, "stopped");
   assert.equal(result.text, undefined);
   assert.deepEqual(result.editedPaths, ["second.ts"]);
-  await assert.rejects(
-    routerSendTicket(project, id, { kind: "send", workerId: next.workerId }, "Retry."),
-    { code: "ticket_busy" },
-  );
   assert.equal((await project.tickets.results(id)).results.length, 2);
 });
 

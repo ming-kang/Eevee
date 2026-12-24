@@ -99,7 +99,7 @@ test("only a saved report can support acceptance, and unfinished Workers must be
   assert.deepEqual(done.acceptance?.reportWorkers, [both.workerId]);
 });
 
-test("worker send continues one assignment until report save and stale reply references cannot be saved", async (t) => {
+test("worker send continues the same Worker until report save and stale reply references cannot be saved", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -121,7 +121,6 @@ test("worker send continues one assignment until report save and stale reply ref
   const sent = await routerSendTicket(p, id, { kind: "send", workerId }, "Add evidence.");
   assert.equal(sent.workerId, workerId);
   assert.equal(sent.ticket.workers.length, 1);
-  assert.equal(sent.reported, undefined);
   await waitFor(
     async () =>
       (await p.tickets.results(id)).results.some(
@@ -159,12 +158,6 @@ test("worker send continues one assignment until report save and stale reply ref
   const savedResult = await p.tickets.result(id, workerId);
   assert.deepEqual(savedResult, { ...second, description: "**Second** summary" });
 
-  const late = await routerSendTicket(p, id, { kind: "send", workerId }, "Too late.");
-  assert.equal(late.reported, true);
-  assert.equal(late.workerId, workerId);
-  await p.settled();
-  assert.equal((await p.tickets.get(id)).workers.length, 1);
-  assert.equal((await p.tickets.result(id, workerId)).text, "Second draft with evidence.");
   await assert.rejects(p.tickets.stop(id, { status: "stopped", workerId }), {
     code: "worker_not_running",
   });

@@ -14,7 +14,9 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCreateTicket,
   routerSendTicket,
+  routerUpdateTicket,
   systemEntries,
   waitFor,
 } from "./project-fixture.ts";
@@ -214,7 +216,7 @@ test("Router ticket, worker and report tools validate parameters and execute end
         name: "report",
         args: { action: "save", reply: secondRef, description: "Verified second pass." },
       },
-      { name: "worker", args: { action: "send", workerId, message: "too late" } },
+      { name: "worker", args: { action: "send", workerId, message: "one more pass" } },
       { name: "report", args: { action: "list", ticketId: createdTicketId } },
       { name: "report", args: { action: "read", ticketId: createdTicketId, workerId } },
       {
@@ -229,13 +231,7 @@ test("Router ticket, worker and report tools validate parameters and execute end
     ]);
     assert.ok(postSave.every((result) => !result.isError));
     pick(postSave, "report", false, `Saved eevee:${workerId}/report. Assignment ended.`);
-    const refusedSend = pick(
-      postSave,
-      "worker",
-      false,
-      `already has a saved report eevee:${workerId}/report`,
-    );
-    assert.ok(refusedSend.text.includes("The message was not sent."));
+    pick(postSave, "worker", false, `with everything ${workerId} knew`);
     const indexList = pick(
       postSave,
       "report",
@@ -247,7 +243,8 @@ test("Router ticket, worker and report tools validate parameters and execute end
     assert.ok(reportRead.text.includes("(review)"));
 
     const reportedTicket = await project.tickets.get(createdTicketId);
-    assert.equal(reportedTicket.workers.length, 1);
+    assert.equal(reportedTicket.workers.length, 2);
+    assert.equal(reportedTicket.workers[1]?.continues, workerId);
     assert.equal(reportedTicket.workers[0]?.status, "reported");
     assert.equal(reportedTicket.workers[0]?.replySummary, "Second pass verified");
     const reportedResult = await project.tickets.result(createdTicketId, workerId);
@@ -421,6 +418,50 @@ test("ticket tool returns actionable parameter recovery hints", async (t) => {
   assert.match(results[2]?.text ?? "", /delivery takes a link such as/);
   assert.match(results[3]?.text ?? "", /belongs to another Ticket/);
   assert.match(results[4]?.text ?? "", /list takes no parameters other than action/);
+});
+
+test("reopening a Ticket can revise its requirements in the same call", async (t) => {
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last?.role !== "user") return fauxAssistantMessage("Reopened.");
+      return fauxAssistantMessage(
+        [
+          fauxToolCall("ticket", {
+            action: "reopen",
+            ticketId: "t-1",
+            title: "Poster, second edition",
+            body: "Use the new date.",
+            todos: [{ text: "Check the date" }],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    }),
+  });
+  t.after(() => f.close());
+  const { tickets, router, root } = f.project;
+  const { id } = await routerCreateTicket(f.project, {
+    title: "Poster",
+    body: "Use the old date.",
+  });
+  await routerUpdateTicket(f.project, id, {
+    status: "done",
+    acceptance: { reportWorkers: [], conclusion: "Delivered." },
+  });
+  await router.send("The date changed.");
+  await root.waitForIdle(BACKGROUND_CONTEXT);
+  const ticket = await tickets.get(id);
+  assert.equal(ticket.status, "draft");
+  assert.equal(ticket.title, "Poster, second edition");
+  assert.equal(ticket.body, "Use the new date.");
+  assert.deepEqual(
+    ticket.todos.map((todo) => todo.text),
+    ["Check the date"],
+  );
+  assert.equal(ticket.specVersion, 2);
+  const events = (await tickets.events(id)).events.map((event) => event.type);
+  assert.deepEqual(events.slice(-2), ["ticket.status", "ticket.edited"]);
 });
 
 test("the Router starts Workers only from profiles with a model, and sees changes mid-conversation", async () => {

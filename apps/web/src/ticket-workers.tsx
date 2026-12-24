@@ -37,6 +37,7 @@ export function TicketWorkers({
               ? (worker.progress ?? worker.replySummary)
               : !saved && worker.replySummary;
           const outcome = workerOutcome(ticket, worker);
+          const previous = ticket.workers.find(({ id }) => id === worker.continues);
           return (
             <li key={worker.id} data-status={worker.status}>
               <button
@@ -49,6 +50,11 @@ export function TicketWorkers({
                   {t(outcome.label)}
                 </span>
                 <ChevronRight />
+                {previous && (
+                  <span className="ticket-worker-note">
+                    {t("Continues {worker}", { worker: workerDisplayName(previous) })}
+                  </span>
+                )}
                 {worker.status === "running" && (
                   <span className="ticket-worker-note">
                     {t("Started")} <RelativeTime at={worker.startedAt} />

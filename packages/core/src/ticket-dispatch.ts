@@ -57,8 +57,6 @@ import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
 type TicketSendOptions = { readonly callId: string; readonly taskId: number };
 
-type NewWorkerTarget = Extract<WorkerTarget, { kind: "start" }>;
-
 function parseTarget(target: WorkerTarget): WorkerTarget {
   const normalized =
     target?.kind === "start" && typeof target.title === "string"
@@ -88,21 +86,32 @@ function dispatchRequest(target: WorkerTarget, content: string, taskId: number):
 function replayDispatch(receipts: readonly TicketReceipt[], request: SubmissionRequest) {
   const receipt = findReceipt(receipts, request);
   if (!receipt) return;
-  return {
-    workerId: receipt.workerId,
-    dispatchNo: receipt.dispatchNo,
-    ...(receipt.reported === true && { reported: true as const }),
-  };
+  return { workerId: receipt.workerId, dispatchNo: receipt.dispatchNo };
+}
+
+async function rememberedConversation(tx: Tx, worker: StoredWorker) {
+  const conversationId = workerConversationId(worker.id);
+  const { assignmentEntryId } = await tx.doc(WorkerRunDoc, conversationId);
+  const latest = await tx.latestEntryId(conversationId);
+  if (assignmentEntryId === undefined || latest === undefined)
+    throw new ProjectError(
+      "ticket_busy",
+      `${worker.id} never started, so it has nothing to continue. Start a new Worker instead.`,
+    );
+  return tx.forkConversation(conversationId, latest, { ownership: { kind: "ownerless" } });
 }
 
 async function startWorker(
   tx: Tx,
   ticket: StoredTicket,
-  target: NewWorkerTarget,
+  target: Pick<StoredWorker, "title" | "history">,
   plan: WorkerLaunchPlan,
   now: number,
+  previous?: StoredWorker,
 ): Promise<StoredWorker> {
-  const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+  const conversation = previous
+    ? await rememberedConversation(tx, previous)
+    : await tx.createConversation({ ownership: { kind: "ownerless" } });
   await configure(tx, conversation.id, plan.agent);
   const worker: StoredWorker = {
     id: WorkerId.from(conversation.id),
@@ -111,6 +120,7 @@ async function startWorker(
     phase: "queued",
     title: target.title,
     history: target.history ?? "ticket",
+    ...(previous && { continues: previous.id }),
     cwd: plan.cwd,
     activeTasks: 0,
     profile: plan.profileId,
@@ -163,6 +173,10 @@ async function deliver(
   }
 }
 
+function canReceive(worker: StoredWorker): boolean {
+  return worker.status === "running" || awaitingFeedback(worker);
+}
+
 export async function sendTicket(
   harness: Harness,
   launcher: WorkerLauncher,
@@ -175,23 +189,45 @@ export async function sendTicket(
   const normalized = parseTarget(target);
   if (typeof content !== "string" || !content.trim())
     throw new ProjectError("invalid_request", "Ticket message must not be empty.");
+  for (;;) {
+    const sent = await trySend(harness, launcher, id, normalized, content, context, options);
+    if (sent) return sent;
+    context.abortSignal?.throwIfAborted();
+  }
+}
+
+async function trySend(
+  harness: Harness,
+  launcher: WorkerLauncher,
+  id: TicketId,
+  normalized: WorkerTarget,
+  content: string,
+  context: Context,
+  options: TicketSendOptions,
+): Promise<SendTicketResponse | undefined> {
   const request = dispatchRequest(normalized, content, options.taskId);
   const before = await readStoredTicket(harness, id, context);
   const previous = await harness.snapshot(TicketSubmissionsDoc, id, context);
   const binding = replayDispatch(previous?.receipts ?? [], request);
   if (binding) return { ticket: await readTicket(harness, id, context), ...binding };
-  if (normalized.kind === "start" && isClosedTicket(before))
-    throw new ProjectError("ticket_busy", "Reopen the Ticket before starting another Worker.");
   const existing =
     normalized.kind === "send" ? requireWorker(before, normalized.workerId) : undefined;
-  const plan =
-    normalized.kind === "start"
-      ? await launcher.planStart({ profile: normalized.profile ?? before.profile })
-      : undefined;
-  const handle =
-    existing && (existing.status === "running" || awaitingFeedback(existing))
-      ? await harness.conversation(workerConversationId(existing.id), context)
-      : undefined;
+  const reachable = existing !== undefined && canReceive(existing);
+  if (!reachable && isClosedTicket(before))
+    throw new ProjectError(
+      "ticket_busy",
+      `Reopen ${id} before starting or continuing a Worker on it.`,
+    );
+  const plan = reachable
+    ? undefined
+    : await launcher.planStart({
+        profile:
+          (normalized.kind === "start" ? normalized.profile : existing?.profile) ?? before.profile,
+        cwd: existing?.cwd,
+      });
+  const handle = reachable
+    ? await harness.conversation(workerConversationId(existing.id), context)
+    : undefined;
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, id);
     const submissions = await tx.doc(TicketSubmissionsDoc, id, null);
@@ -199,12 +235,8 @@ export async function sendTicket(
     if (replay) return { ticket: toTicket(ticket), ...replay };
     const next = nextRevision(ticket);
     const now = next.updatedAt;
-    function remember(worker: StoredWorker, reported = false) {
-      const binding = {
-        workerId: worker.id,
-        dispatchNo: worker.dispatchNo,
-        ...(reported && { reported: true as const }),
-      };
+    function remember(worker: StoredWorker) {
+      const binding = { workerId: worker.id, dispatchNo: worker.dispatchNo };
       submissions.receipts = retainReceipts(submissions.receipts, {
         ...request,
         ...binding,
@@ -212,15 +244,15 @@ export async function sendTicket(
       });
       return binding;
     }
-    const recipient =
-      normalized.kind === "send" ? requireWorker(ticket, normalized.workerId) : undefined;
-    if (recipient?.status === "reported")
-      return { ticket: toTicket(ticket), ...remember(recipient, true) };
-    if (recipient && recipient.status !== "running" && !awaitingFeedback(recipient))
+    const assignment =
+      normalized.kind === "start" ? normalized : requireWorker(ticket, normalized.workerId);
+    const recipient = "id" in assignment ? assignment : undefined;
+    if (recipient?.status === "stopping")
       throw new ProjectError(
         "ticket_busy",
-        "This Worker has stopped or failed. Start a new Worker instead.",
+        `${recipient.id} is still stopping. Send again once it has stopped.`,
       );
+    if (recipient && canReceive(recipient) !== reachable) return;
     if (
       ticket.status === "stopping" ||
       isClosedTicket(ticket) ||
@@ -233,11 +265,11 @@ export async function sendTicket(
       );
     let worker: StoredWorker;
     let event: TicketRevisionEvent;
-    if (normalized.kind === "start") {
-      if (!plan || (!normalized.profile && ticket.profile !== before.profile))
+    if (plan) {
+      if (normalized.kind === "start" && !normalized.profile && ticket.profile !== before.profile)
         throw new ProjectError("ticket_busy", `Ticket ${id} changed; send again.`);
       const from = ticket.status;
-      worker = await startWorker(tx, ticket, normalized, plan, now);
+      worker = await startWorker(tx, ticket, assignment, plan, now, recipient);
       event = {
         type: "ticket.status",
         worker,
@@ -245,7 +277,7 @@ export async function sendTicket(
       };
     } else {
       if (!recipient || !handle)
-        throw new ProjectError("ticket_not_found", `Worker ${normalized.workerId} is unavailable.`);
+        throw new ProjectError("ticket_not_found", "This Worker is unavailable.");
       worker = recipient;
       if (awaitingFeedback(worker)) {
         await withdrawTicketNoticesInTx(tx, id, { workerId: worker.id });

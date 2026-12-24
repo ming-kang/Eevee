@@ -245,6 +245,7 @@ export async function updateTicket(
     switch (update.status) {
       case "draft":
         events = await reopenTicketInTx(tx, ticket);
+        events.push(...(await editTicketInTx(tx, ticket, update)));
         break;
       case "done":
         events = await completeTicketInTx(tx, ticket, update, next);
@@ -387,7 +388,7 @@ export async function workerSendMessage(
         workerId: worker.id,
         dispatchNo: worker.dispatchNo,
       },
-      content: `[Worker question: ${worker.id} on ${ticket.id} · waiting for reply via worker send]\n\n${message}`,
+      content: `[Worker question: ${worker.id} on ${ticket.id} · waiting for reply via worker send] ${worker.title}\n\n${message}`,
       requestId,
     });
   }, context);

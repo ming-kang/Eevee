@@ -539,7 +539,7 @@ test("Workspace previews and write-back stay within their binding, and workspace
   });
 });
 
-test("failed and stopped Workers reject messages, and new delegations preserve their transcripts", async () => {
+test("new delegations preserve the transcripts of failed and stopped Workers", async () => {
   let entered = false;
   const brain: FauxResponseFactory = async (context, options) => {
     const last = lastMessage(context);
@@ -588,10 +588,6 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
       await waitFor(
         async () => (await routerText()).includes("worker fixture failure"),
         "Router receives the failure notice",
-      );
-      await assert.rejects(
-        work.send(draft.id, { kind: "send", workerId: failed.workerId }, "cannot resume failure"),
-        { code: "ticket_busy" },
       );
 
       const recovered = await work.send(
@@ -642,10 +638,6 @@ test("failed and stopped Workers reject messages, and new delegations preserve t
           (await ticket()).workers.find((worker) => worker.id === interrupted.workerId)?.status ===
           "stopped",
         "Worker stopped",
-      );
-      await assert.rejects(
-        work.send(draft.id, { kind: "send", workerId: interrupted.workerId }, "cannot resume stop"),
-        { code: "ticket_busy" },
       );
       const afterStop = await work.send(
         draft.id,

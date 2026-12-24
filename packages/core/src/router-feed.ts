@@ -89,6 +89,7 @@ export class RouterFeed extends DocumentPass {
           dispatchNo: result.dispatchNo,
           status: result.outcome,
           workerId: result.workerId,
+          ...(result.workerTitle && { workerTitle: result.workerTitle }),
           ...(result.entryRef && { answerEntryId: result.entryRef.entryId }),
           title: ticket.title,
           ...(result.entryRef &&

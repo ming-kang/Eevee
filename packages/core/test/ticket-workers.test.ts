@@ -61,17 +61,6 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
     routerSendTicket(reopened, id, { kind: "send", workerId: b.workerId }, initialPrompt, dispatch),
     { code: "idempotency_mismatch" },
   );
-  const beforeLateMessage = await reopened.tickets.get(id);
-  const late = await routerSendTicket(
-    reopened,
-    id,
-    { kind: "send", workerId: a.workerId },
-    "One more pass.",
-  );
-  assert.equal(late.workerId, a.workerId);
-  assert.equal(late.dispatchNo, 1);
-  assert.equal(late.reported, true);
-  assert.deepEqual(late.ticket, beforeLateMessage);
   assert.equal(prompts.length, 2);
   const followUp = await routerSendTicket(
     reopened,
@@ -317,16 +306,5 @@ test("new Worker titles and history are validated, bound in receipts and preserv
   assert.equal(second.ticket.workers[1]?.title, longestTitle);
   assert.equal(second.ticket.workers[1]?.history, "ticket");
   await waitFor(() => isProjectQuiet(f.project), "second worker");
-  const beforeLateMessage = await tickets.get(id);
-  const late = await routerSendTicket(
-    project,
-    id,
-    { kind: "send", workerId: sent.workerId },
-    "Continue.",
-  );
-  assert.equal(late.workerId, sent.workerId);
-  assert.equal(late.dispatchNo, sent.dispatchNo);
-  assert.equal(late.reported, true);
-  assert.deepEqual(late.ticket, beforeLateMessage);
   assert.equal((await tickets.results(id)).results.length, 2);
 });

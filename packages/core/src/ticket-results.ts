@@ -104,7 +104,7 @@ export async function settleTicketRunInTx(
   const preview = delivered ? clipText(result.text, REPORT_PREVIEW_CHARS) : undefined;
   let editedPaths = state.editedPaths ?? [];
   if (!delivered && state.runStartedAt !== undefined) {
-    editedPaths = await readWorkerEdits((cursor) =>
+    editedPaths = await readWorkerEdits(conversationId, (cursor) =>
       tx.scanEntries({ conversationId, order: "ascending" }, 64, cursor),
     );
   }
@@ -177,7 +177,7 @@ function visibleReport(row: StoredResult, viewer?: StoredWorker): boolean {
   return (
     isReport(row) &&
     row.entryRef?.conversationId === WorkerId.number(row.workerId) &&
-    (viewer?.history !== "own" || row.workerId === viewer.id)
+    (viewer?.history !== "own" || row.workerId === viewer.id || row.workerId === viewer.continues)
   );
 }
 

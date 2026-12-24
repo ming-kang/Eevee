@@ -70,7 +70,12 @@ function noticeParts(data: unknown, content: unknown): WorkerReplyNoticeData[] {
   if (notice?.type !== "worker_replies") return [];
   const text = extractContentText(content);
   for (const report of notice.replies) {
-    assert.ok(text.includes(`${report.workerId} on ${report.ticketId}] ${report.title}`), text);
+    assert.ok(
+      text.includes(
+        `${report.workerId} on ${report.ticketId}] ${report.workerTitle} · ${report.title}`,
+      ),
+      text,
+    );
     assert.ok(text.includes(report.body));
     assert.ok(text.includes(formatEditedPaths(report.editedPaths)));
   }
@@ -109,6 +114,7 @@ async function expectReports(project: ProjectHandle, seed: Seeded, parts: Worker
       ticketId: seed.id,
       dispatchNo: run,
       workerId,
+      workerTitle: run === 1 ? "Check" : "Fix",
       title: TITLE,
       status: expected.outcome,
       specVersion: 1,

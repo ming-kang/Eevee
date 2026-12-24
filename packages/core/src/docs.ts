@@ -169,7 +169,6 @@ export type TicketCloser = "router" | "user";
 export type TicketReceipt = MessageReceipt & {
   workerId: WorkerId;
   dispatchNo: number;
-  reported?: true;
 };
 export const TicketSubmissionsDoc = defineDocFamily<{ receipts: TicketReceipt[] }, null>({
   kind: "eevee.ticket-submissions",

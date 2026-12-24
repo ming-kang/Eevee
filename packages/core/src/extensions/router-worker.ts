@@ -3,7 +3,6 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
-  formatEeveeRef,
   TicketId,
   validateWithSchema,
   WORKER_HISTORIES,
@@ -31,7 +30,7 @@ const workerParameters = obj({
     str({
       minLength: 1,
       description:
-        "start: self-contained assignment with scope boundaries and what a useful result looks like. Workers can't see this chat.",
+        "start: this Worker's own part, its boundaries, and what a useful result looks like. Workers read the Ticket's body and checklist but not this chat, so keep requirements they share in the body.",
     }),
   ),
   profile: opt(
@@ -54,7 +53,8 @@ const workerParameters = obj({
   message: opt(
     str({
       minLength: 1,
-      description: "send: guidance, an answer, or feedback to continue with the same Worker.",
+      description:
+        "send: guidance, an answer, feedback, or the next step. The Worker remembers its earlier work, so say only what is new.",
     }),
   ),
   turns: opt(
@@ -96,6 +96,7 @@ const workerResult = obj({
   workerId: WorkerId.schema,
   ticketId: TicketId.schema,
   summary: opt(str()),
+  continues: opt(WorkerId.schema),
   reported: opt(bool()),
   reply: opt(str()),
   trace: opt(
@@ -130,7 +131,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
       name: "worker",
       replay: "safe",
       description:
-        "Manage Workers on a Ticket. start assigns work. send guides a running Worker, answers a question, or continues its latest reply. read shows status and the full pending reply. trace shows recent turns without waking the Worker. stop ends an assignment without saving a report.",
+        "Manage Workers on a Ticket. start assigns work to a new Worker. send continues with an existing Worker, whatever its status: guidance, an answer, feedback, or its next step. If its report was saved, or it failed or stopped, send resumes it under a new ID with its full memory. read shows status and the full pending reply. trace shows recent turns without waking the Worker. stop ends an assignment without saving a report.",
       parameters: workerParameters,
       structuredOutputSchema: workerResult,
       execute: async (args, api, context) => {
@@ -206,23 +207,16 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
               api.taskId,
               context,
             );
-            const receipt = {
-              workerId: sent.workerId,
-              ticketId: sent.ticket.id,
-              ...(sent.reported === true && { reported: true }),
-            };
-            if (sent.reported === true) {
-              const report = formatEeveeRef({
-                kind: "worker",
-                workerId: sent.workerId,
-                view: "report",
+            const { workerId, ticket } = sent;
+            if (workerId === input.workerId)
+              return toolResult(`Sent to Worker ${workerId} on ${ticket.id}.`, {
+                workerId,
+                ticketId: ticket.id,
               });
-              return toolResult(
-                `Worker ${sent.workerId} already has a saved report ${report}; the assignment ended. The message was not sent.`,
-                receipt,
-              );
-            }
-            return toolResult(`Sent to Worker ${sent.workerId} on ${sent.ticket.id}.`, receipt);
+            return toolResult(
+              `${input.workerId} had finished, so Worker ${workerId} continues on ${ticket.id} with everything ${input.workerId} knew. Its reply arrives as a notice; address follow-ups to ${workerId}.`,
+              { workerId, ticketId: ticket.id, continues: input.workerId },
+            );
           }
 
           const ticket = await deps.update(

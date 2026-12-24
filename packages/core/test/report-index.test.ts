@@ -307,16 +307,6 @@ test("the opening index, report list and direct report lookup honor a Worker's h
   assert.ok(reads[6]?.error && reads[7]?.error);
   assert.equal(reads[6]?.text, reads[7]?.text);
   await saveReport(p, id, independent.workerId, "Blind report");
-  const workerCount = (await p.tickets.get(id)).workers.length;
-  const late = await routerSendTicket(
-    p,
-    id,
-    { kind: "send", workerId: independent.workerId },
-    "Inspect.",
-  );
-  assert.equal(late.reported, true);
-  assert.equal(late.workerId, independent.workerId);
-  assert.equal(late.ticket.workers.length, workerCount);
   await run("Another blind check", "Inspect.", "own");
   assert.doesNotMatch(reads[9]?.text ?? "", /eevee:w-|Original theory|Reviewer|Blind check/);
   assert.ok(reads[10]?.error);

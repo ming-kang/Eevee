@@ -23,17 +23,24 @@ const ticketId = {
   ...TicketId.schema,
   description: "Ticket ID, e.g. t-1.",
 };
-const title = str({ minLength: 1, description: "create or edit: short Ticket title." });
+const title = str({ minLength: 1, description: "create, edit or reopen: short Ticket title." });
 const edits = {
-  body: opt(str({ description: "create or edit: shared Markdown requirements." })),
+  body: opt(
+    str({
+      description:
+        "create, edit or reopen: Markdown requirements that every Worker on the Ticket reads.",
+    }),
+  ),
   todos: opt(
     arr(TicketTodoInputSchema, {
       description:
-        "create: checklist items with text. edit: only the items to change; text alone adds one, id with done or text updates one, id with remove deletes one.",
+        "create: checklist items with text. edit or reopen: only the items to change; text alone adds one, id with done or text updates one, id with remove deletes one.",
     }),
   ),
   profile: opt(
-    str({ description: 'create or edit: default Worker model profile. Edit with "" to clear.' }),
+    str({
+      description: 'create, edit or reopen: default Worker model profile. Use "" to clear it.',
+    }),
   ),
 };
 const evidence = {
@@ -78,7 +85,7 @@ const inputSchema = union([
   obj({ action: lit("read"), ticketId }),
   obj({ action: lit("read"), ticketId: opt(ticketId), delivery }),
   obj({ action: lit("edit"), ticketId, title: opt(title), ...edits }),
-  obj({ action: lit("reopen"), ticketId }),
+  obj({ action: lit("reopen"), ticketId, title: opt(title), ...edits }),
   obj({ action: lit("accept"), ticketId, ...evidence }),
   obj({ action: lit("stop"), ticketId }),
 ]);
@@ -105,7 +112,7 @@ function describeTicketParameterError(args: Static<typeof parameters>): string {
         : "edit requires ticketId (e.g. t-1) and at least one field to change. Use create to start a new Ticket.";
     case "reopen":
       return args.ticketId
-        ? "Invalid or mixed fields for ticket reopen. Supply only ticketId."
+        ? "Invalid or mixed fields for ticket reopen. Supply ticketId, with title, body, todos, or profile if they change."
         : "reopen requires ticketId (e.g. t-1).";
     case "accept":
       return args.ticketId
@@ -123,7 +130,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
     defineTool({
       name: "ticket",
       description:
-        "Manage Tickets. A Ticket holds the shared requirements (body and checklist) for one verifiable outcome. Create one before starting Workers, and reopen a closed one before resuming work. accept closes a verified outcome after all assignments end; cite saved reports or explain your own work. stop ends all its Workers and services; use it only when the user asks.",
+        "Manage Tickets. A Ticket holds the shared requirements (body and checklist) for one verifiable outcome. Create one before starting Workers, and reopen a closed one before resuming work, with any changed requirements in the same call. accept closes a verified outcome after all assignments end; cite saved reports or explain your own work. stop ends all its Workers and services; use it only when the user asks.",
       parameters,
       structuredOutputSchema: union([receipt, obj({ tickets: arr(receipt) })]),
       execute: async (args, api, context) => {
@@ -174,9 +181,11 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
               ticket = await deps.update(id, request, context);
               break;
             }
-            case "reopen":
-              ticket = await deps.update(ticketId, { status: "draft" }, context);
+            case "reopen": {
+              const { action: _, ticketId: id, ...request } = input;
+              ticket = await deps.update(id, { status: "draft", ...request }, context);
               break;
+            }
             case "accept": {
               const { reportWorkers = [], conclusion, artifacts } = input;
               ticket = await deps.update(
@@ -221,8 +230,14 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
                 ]
               : [],
           );
+          const resume =
+            input.action === "reopen" && ticket.workers.length
+              ? [
+                  "Use worker send to continue with an earlier Worker, or worker start for a new one.",
+                ]
+              : [];
           return toolResult(
-            [`Updated ${ticketLabel(ticket)}`, ...links, ...outdated].join("\n"),
+            [`Updated ${ticketLabel(ticket)}`, ...links, ...outdated, ...resume].join("\n"),
             ticketSummary(ticket),
           );
         } catch (error) {

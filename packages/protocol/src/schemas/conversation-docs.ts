@@ -236,6 +236,7 @@ const WorkerReplyNoticeDataSchema = obj({
   specVersion: opt(int({ minimum: 1 })),
   currentSpecVersion: opt(int({ minimum: 1 })),
   workerId: WorkerId.schema,
+  workerTitle: opt(str()),
   answerEntryId: opt(int({ minimum: 1 })),
   title: str(),
   editedPaths: arr(str()),

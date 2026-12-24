@@ -163,7 +163,7 @@ export async function workerTextInTx(
   const question = state?.execution.kind === "waiting" ? state.execution : undefined;
   const report = worker.status === "reported" ? ` · ${reportLink(worker.id)}` : "";
   return [
-    `Worker ${worker.id} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${report}${workerReplySpec(worker, specVersion)}`,
+    `Worker ${worker.id} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${worker.continues ? ` · continues ${worker.continues}` : ""}${report}${workerReplySpec(worker, specVersion)}`,
     worker.progress && `  Worker progress: ${worker.progress}`,
     question && `  Awaiting reply: ${question.text}`,
     state?.stopBy && `  Stop requested by ${state.stopBy}`,
@@ -206,9 +206,12 @@ export async function routerTicketSaveSummaryInTx(
     return routerTicketViewInTx(tx, ticket);
   }
   const openTodos = ticket.todos.filter((todo) => !todo.done).length;
+  const awaiting = pending.length
+    ? `${pending.join(", ")} (full replies arrive as notices)`
+    : "none";
   const lines = [
     ticketHeadline(ticket),
-    `${activityLine(ticket, activeWorkers)} · Open to-dos: ${openTodos}/${ticket.todos.length} · Awaiting feedback: ${pending.join(", ") || "none"}`,
+    `${activityLine(ticket, activeWorkers)} · Open to-dos: ${openTodos}/${ticket.todos.length} · Awaiting feedback: ${awaiting}`,
     ...(await awaitingUserLinesInTx(tx, ticket.id)),
   ];
   const reviewed = ticket.workers.find((row) => row.id === workerId);

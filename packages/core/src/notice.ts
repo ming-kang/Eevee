@@ -33,14 +33,15 @@ const OUTCOME_LABELS = {
 } as const;
 
 function formatReply(reply: WorkerReplyNoticeData): string {
-  const { ticketId, status, title, workerId, specVersion, body } = reply;
+  const { ticketId, status, title, workerId, workerTitle, specVersion, body } = reply;
   const spec =
     specVersion === undefined ? "" : reportSpecLabel(specVersion, reply.currentSpecVersion);
   const reference =
     reply.answerEntryId === undefined ? "" : `reply=${workerId}:${reply.answerEntryId}`;
   const meta = [reference, spec].filter(Boolean).join("; ");
   const details = meta ? ` (${meta})` : "";
-  const heading = `[${OUTCOME_LABELS[status]}: ${workerId} on ${ticketId}] ${title}`;
+  const subject = workerTitle ? `${workerTitle} · ${title}` : title;
+  const heading = `[${OUTCOME_LABELS[status]}: ${workerId} on ${ticketId}] ${subject}`;
   const edited = formatEditedPaths(reply.editedPaths);
   if (status === "stopped") {
     return [

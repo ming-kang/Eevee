@@ -79,12 +79,8 @@ test("a Worker waits across restart for one reply and a late message identifies 
   const answer = () => routerSendTicket(p, id, target, "Edge.", dispatch);
   await answer();
   await waitFor(() => isProjectQuiet(p), "one report after reply");
-  assert.equal((await answer()).reported, undefined);
+  assert.equal((await answer()).workerId, workerId);
   await saveReport(p, id, workerId);
-  const before = await p.tickets.get(id);
-  const late = await routerSendTicket(p, id, target, "Another check.");
-  assert.equal(late.reported, true);
-  assert.deepEqual(late.ticket, before);
   assert.equal((await p.tickets.result(id, workerId)).text, "Tested Edge.");
   assert.equal(questions, 1);
   assert.equal(answers, 1);
@@ -93,7 +89,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
   assert.equal((await p.tickets.results(id)).results.length, 1);
 });
 
-test("a message admitted before the reply replaces the draft, but a saved report cannot be reopened", async (t) => {
+test("a message admitted before the reply replaces the draft, but one after a saved report goes to a new Worker", async (t) => {
   const gate = Promise.withResolvers<void>();
   let drafting = false;
   let deliveries = 0;
@@ -128,7 +124,6 @@ test("a message admitted before the reply replaces the draft, but a saved report
   const send = (dispatch: RouterDispatch) =>
     routerSendTicket(f.project, id, { kind: "send", workerId }, "Also check Safari.", dispatch);
   const [first, retry] = await Promise.all([send(before), send(before)]);
-  assert.equal(first.reported, undefined);
   assert.equal(retry.ticket.revision, first.ticket.revision);
   gate.resolve();
   await waitFor(() => isProjectQuiet(f.project), "one reply with both checks");
@@ -136,12 +131,14 @@ test("a message admitted before the reply replaces the draft, but a saved report
   const ticket = await tickets.get(id);
   assert.equal((await tickets.result(id, workerId)).text, "Edge and Safari.");
   assert.equal(deliveries, 1);
-  assert.equal((await send(before)).reported, undefined);
-  const late = await send(after);
-  assert.equal(late.reported, true);
-  assert.deepEqual(await send(after), late);
+  assert.equal((await send(before)).workerId, workerId);
   assert.deepEqual(await tickets.get(id), ticket);
-  assert.equal((await tickets.results(id)).results.length, 1);
+  const late = await send(after);
+  assert.notEqual(late.workerId, workerId);
+  assert.equal((await send(after)).workerId, late.workerId);
+  await waitFor(() => isProjectQuiet(f.project), "continued Worker");
+  assert.deepEqual((await tickets.get(id)).workers[0], ticket.workers[0]);
+  assert.equal((await tickets.get(id)).workers.length, 2);
 });
 
 test("the first admitted Worker prompt uses the latest brief and preserves each queued sender after replacing a stopped Worker", async () => {

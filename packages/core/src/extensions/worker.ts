@@ -132,7 +132,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
         const answer = await runtime.entry(task.input.answer, context);
         const message = answer?.model?.find((entry) => entry.role === "assistant");
         const report = message?.role === "assistant" ? contentText(message.content).trim() : "";
-        const editedPaths = await readWorkerEdits((cursor) =>
+        const editedPaths = await readWorkerEdits(runtime.conversationId, (cursor) =>
           runtime.entries(
             {
               minEntryId: task.input.first,

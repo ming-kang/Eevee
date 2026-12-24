@@ -63,7 +63,7 @@ for (const [kind, text, stopReason] of [
     }
   });
 
-  test(`repeated ${kind} replies fail visibly without publishing a partial report and require a fresh Worker`, async () => {
+  test(`repeated ${kind} replies fail visibly without publishing a partial report, and a fresh Worker can replace it`, async () => {
     let attempts = 0;
     const notices: string[] = [];
     const f = await openTestProject({
@@ -91,10 +91,6 @@ for (const [kind, text, stopReason] of [
       assert.equal(notices.length, 1);
       assert.match(notices[0] ?? "", /\[Worker failed:/);
       assert.doesNotMatch(notices[0] ?? "", /Partial answer|empty final/);
-      await assert.rejects(
-        routerSendTicket(p, t.id, { kind: "send", workerId: t.workerId }, "Replacement."),
-        { code: "ticket_busy" },
-      );
       const replacement = await routerSendTicket(
         p,
         t.id,
@@ -190,7 +186,6 @@ test("real steering takes precedence over automatic reply recovery", async () =>
     );
     assert.equal(steered.workerId, t.workerId);
     assert.equal(steered.dispatchNo, t.worker.dispatchNo);
-    assert.equal(steered.reported, undefined);
     held.resolve();
     await waitFor(() => isProjectQuiet(p), "steer");
     assert.equal((await p.tickets.result(t.id, steered.workerId)).text, "Corrected.");
@@ -261,7 +256,6 @@ for (const outcome of ["done", "blocked"] as const) {
       );
       assert.equal(receipt.workerId, a.workerId);
       assert.equal(receipt.dispatchNo, a.worker.dispatchNo);
-      assert.equal(receipt.reported, undefined);
       assert.equal(receipt.ticket.workers.length, beforeLateMessage.workers.length);
       await waitFor(async () => (await p.tickets.get(a.id)).status === "review", "follow-up reply");
       assert.equal((await p.tickets.result(a.id, a.workerId)).text, "Still here.");

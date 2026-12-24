@@ -157,7 +157,10 @@ test("report save stays compact while other replies await feedback and returns t
   assert.equal(receipts[0]?.includes(body), false);
   assert.equal(receipts[1]?.includes(body), false);
   assert.match(receipts[0] ?? "", /Saved eevee:w-\d+\/report\. Assignment ended\./);
-  assert.match(receipts[0] ?? "", /Awaiting feedback: w-\d+, w-\d+/);
+  assert.match(
+    receipts[0] ?? "",
+    /Awaiting feedback: w-\d+, w-\d+ \(full replies arrive as notices\)/,
+  );
   assert.equal(receipts[2]?.includes(body), true);
   assert.match(receipts[2] ?? "", /Awaiting feedback: none/);
   const settled = await p.tickets.get(id);
