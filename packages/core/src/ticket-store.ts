@@ -5,7 +5,7 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { isClosedTicket, TicketId, WorkerId } from "@eevee/protocol";
+import { TicketId, WorkerId } from "@eevee/protocol";
 import {
   type StoredTicket,
   TicketDoc,
@@ -39,11 +39,11 @@ function remove(ids: TicketId[], id: TicketId): void {
   if (index !== -1) ids.splice(index, 1);
 }
 
-export async function hasTicketWorkInTx(tx: Tx, ticket: StoredTicket): Promise<boolean> {
+async function hasTicketWorkInTx(tx: Tx, ticket: StoredTicket): Promise<boolean> {
   for (const worker of ticket.workers) {
-    if (worker.closedAt !== undefined) continue;
     const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
     if (
+      state.stopping ||
       state.queue !== undefined ||
       state.runStartedAt !== undefined ||
       state.question !== undefined
@@ -55,7 +55,7 @@ export async function hasTicketWorkInTx(tx: Tx, ticket: StoredTicket): Promise<b
 
 async function syncWorkQueue(tx: Tx, ticket: StoredTicket): Promise<void> {
   const { ticketIds } = await tx.doc(WorkQueueDoc);
-  const working = !isClosedTicket(ticket) && (await hasTicketWorkInTx(tx, ticket));
+  const working = await hasTicketWorkInTx(tx, ticket);
   if (ticketIds.includes(ticket.id) === working) return;
   if (working) ticketIds.push(ticket.id);
   else remove(ticketIds, ticket.id);

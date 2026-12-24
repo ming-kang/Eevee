@@ -1,4 +1,4 @@
-import type { Tx } from "@earendil-works/pi-durable";
+import { LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import { type Actor, isClosedTicket, type TicketId } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -45,13 +45,15 @@ export async function closeWorkerInTx(
 ): Promise<{ closedNow: boolean; events: EventDraft[] }> {
   if (worker.closedAt !== undefined) return { closedNow: false, events: [] };
   worker.closedAt = at;
-  const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
+  const conversationId = workerConversationId(worker.id);
+  const state = await tx.doc(WorkerRunDoc, conversationId);
+  const { run } = await tx.doc(LiveDoc, conversationId);
+  if (run !== undefined || state.runStartedAt !== undefined) state.stopping = true;
   delete state.queue;
   delete state.question;
   delete state.resumeTaskId;
   delete state.pendingTicketChange;
   delete state.runStartedAt;
-  state.stopBy = by;
   return {
     closedNow: true,
     events: [{ type: "worker.closed", worker, data: { by } }],

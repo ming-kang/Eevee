@@ -127,7 +127,9 @@ async function expectReports(project: ProjectHandle, seed: Seeded, parts: Worker
 }
 
 async function outbox(h: Pick<Harness, "snapshot">): Promise<string[]> {
-  const pending = (await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? [];
+  const pending = ((await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? []).flatMap((entry) =>
+    "reply" in entry ? [entry] : [],
+  );
   return pending.map(({ reply, urgent }) => `${reply.workerId}${urgent ? ":urgent" : ""}`);
 }
 

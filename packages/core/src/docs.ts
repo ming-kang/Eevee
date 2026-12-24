@@ -10,7 +10,6 @@ import {
   type TaskId,
 } from "@earendil-works/pi-durable";
 import {
-  type Actor,
   type DailyUsageBucket,
   type InputMode,
   MAX_SERIAL,
@@ -162,8 +161,6 @@ export const WorkerBindingDoc = defineDocFamily<{ ticketId?: TicketId }, null>({
   checkpointWhen: () => true,
 });
 
-export type TicketCloser = Actor;
-
 type TicketDispatch = { taskId: number; workerId: WorkerId };
 export const TicketDispatchesDoc = defineDocFamily<{ recent: TicketDispatch[] }, null>({
   kind: "eevee.ticket-dispatches",
@@ -181,7 +178,7 @@ export type WorkerRunState = {
   resumeTaskId?: TaskId;
   today?: string;
   pendingTicketChange?: true;
-  stopBy?: TicketCloser;
+  stopping?: true;
   editedPaths?: string[];
   runStartedAt?: number;
 };

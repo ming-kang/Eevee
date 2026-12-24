@@ -60,7 +60,11 @@ async function executeUniversalRead(
       throw new Error("Root Router messages (eevee:m-N) can only be read by the Router.");
     if (!getIndex) throw new Error("History is unavailable.");
     const message = routerMessage(await getIndex(context), ref.entryId);
-    return resourceLines(message.text, args);
+    return resourceLines(
+      message.text,
+      args,
+      `Use history read with range=m-${ref.entryId} for character pagination.`,
+    );
   }
 
   return api.commit(async (tx) => {
@@ -114,11 +118,21 @@ async function executeUniversalRead(
       .map((message) => contentText(message.content))
       .filter(Boolean)
       .join("\n");
-    return resourceLines(`Worker ${targetWorkerId} · m-${ref.entryId}\n\n${text}`, args);
+    return resourceLines(
+      `Worker ${targetWorkerId} · m-${ref.entryId}\n\n${text}`,
+      args,
+      caller?.worker.id === targetWorkerId
+        ? `Use history read with from=${ref.entryId} to=${ref.entryId} for character pagination.`
+        : undefined,
+    );
   }, context);
 }
 
-export function resourceLines(text: string, { path, offset = 1, limit }: ReadToolInput) {
+export function resourceLines(
+  text: string,
+  { offset = 1, limit }: ReadToolInput,
+  longLineHint = "Only its beginning is shown.",
+) {
   const lines = text.split("\n");
   const start = Math.max(0, Math.trunc(offset) - 1);
   if (start >= lines.length) throw new Error(`Offset beyond end of text (${lines.length} lines).`);
@@ -131,7 +145,7 @@ export function resourceLines(text: string, { path, offset = 1, limit }: ReadToo
     diagnostics.push({
       severity: "warn",
       code: "truncated",
-      message: `Line too long. Use history read with range=${path} for character pagination.`,
+      message: `Line too long. ${longLineHint}`,
     });
   } else if (start + selected.length < lines.length || page.truncated) {
     diagnostics.push({

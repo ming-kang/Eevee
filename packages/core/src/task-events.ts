@@ -2,6 +2,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { TaskTransitionHook } from "@eevee/agent";
 import { clipText, EVENT_TEXT_CHARS, FAILED_TASK_STATUSES, WorkerId } from "@eevee/protocol";
 import { appendEvents, type EventDraft } from "./events.ts";
+import { enqueueTicketUpdateInTx } from "./router-outbox.ts";
 import { trackTicketTasks, workerInTx } from "./ticket-store.ts";
 
 export const recordTaskTransition: TaskTransitionHook = async (tx, transition) => {
@@ -30,4 +31,15 @@ export const recordTaskTransition: TaskTransitionHook = async (tx, transition) =
   }
   await trackTicketTasks(tx, ticket, previous);
   await appendEvents(tx, ticket.id, [event], at);
+  if (
+    transition.kind === "ended" &&
+    transition.detached &&
+    transition.status !== "cancelled" &&
+    worker.closedAt === undefined
+  ) {
+    const { status, exitCode } = transition;
+    const result = exitCode === undefined ? status : `${status}, exit code ${exitCode}`;
+    const body = `Background task ${taskId} from Worker ${worker.id} on ${ticket.id} ended after its reply (${result}). If the result matters, use worker send to have the Worker check it.`;
+    await enqueueTicketUpdateInTx(tx, ticket.id, body, at);
+  }
 };

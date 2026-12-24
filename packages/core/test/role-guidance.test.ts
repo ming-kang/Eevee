@@ -67,7 +67,7 @@ const WORKER_RULES: Record<string, RegExp> = {
     /Your Worker stays open after replying so the Router can follow up/g,
   "standalone reply for Markdown Reports": /standalone for inclusion in the Ticket's ## Reports/g,
   "uncertainty stated": /note limits or remaining uncertainty/g,
-  "Ticket edits reviewed": /review the updated <ticket> block/g,
+  "Ticket edits reviewed": /brings an updated <ticket> block, review it/g,
   "shared workspace files": /Workspace files are shared with the Router and other Workers/g,
   "unrelated work is preserved": /preserve unrelated work/g,
   "out-of-scope issues are reported": /instead of fixing them/g,

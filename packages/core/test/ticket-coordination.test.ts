@@ -125,7 +125,7 @@ test("one unique multi-line edit rewrites a whole Markdown checklist block and r
   assert.equal((await p.tickets.get(id)).content.includes("notes notes"), true);
 });
 
-test("running Workers receive edited Ticket Markdown brief on change and notices use reply links without spec versions", async (t) => {
+test("running Workers receive an edited Ticket Markdown brief with the next send and notices use reply links without spec versions", async (t) => {
   const gate = Promise.withResolvers<void>();
   const active = new Set<string>();
   const briefs: string[] = [];
@@ -164,6 +164,8 @@ test("running Workers receive edited Ticket Markdown brief on change and notices
   const b = await routerSendTicket(p, ticketId, { kind: "start", title: "Second" }, "Work B.");
   await waitFor(() => active.size === 2, "both working on V1");
   await routerEditTicket(p, ticketId, { oldText: "Use sample V1.", newText: "Use sample V2." });
+  await routerSendTicket(p, ticketId, { kind: "send", workerId: a.workerId }, "Use the new one.");
+  await routerSendTicket(p, ticketId, { kind: "send", workerId: b.workerId }, "Use the new one.");
   gate.resolve();
   await waitFor(() => isProjectQuiet(p), "replies settled");
 

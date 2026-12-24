@@ -39,13 +39,17 @@ export async function editTicketInTx(
         : `oldText occurs ${count} times in Ticket ${ticket.id}; it must match exactly once. Re-read the Ticket with ticket read and retry with more context.`,
     );
   const at = ticket.content.indexOf(input.oldText);
-  ticket.content =
+  const content =
     ticket.content.slice(0, at) + input.newText + ticket.content.slice(at + input.oldText.length);
-  await queueTicketChangesInTx(tx, ticket);
+  if (!content.trim())
+    throw new ProjectError("invalid_request", "Ticket content must be non-empty Markdown.");
+  if (content === ticket.content) return [];
+  ticket.content = content;
+  await markTicketChangedInTx(tx, ticket);
   return [{ type: "ticket.edited", data: {} }];
 }
 
-export async function queueTicketChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void> {
+async function markTicketChangedInTx(tx: Tx, ticket: StoredTicket): Promise<void> {
   for (const worker of ticket.workers) {
     if (worker.closedAt !== undefined) continue;
     const run = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));

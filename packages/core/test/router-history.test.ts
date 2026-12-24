@@ -223,7 +223,7 @@ test("message reads are line-based and bounded, with character paging for an ove
   assert.equal(page.structuredOutput, "original");
   assert.match(page.diagnostics[0]?.message ?? "", /offset=3/);
   assert.throws(() => resourceLines("line", { path, offset: 2 }), /beyond end/);
-  const long = resourceLines("界".repeat(20_000), { path });
+  const long = resourceLines("界".repeat(20_000), { path }, "Use history read.");
   assert.equal(long.structuredOutput, "界".repeat(Math.floor((50 * 1024) / 3)));
   assert.match(long.diagnostics[0]?.message ?? "", /history read/);
 });

@@ -96,6 +96,7 @@ type TaskTransition =
       readonly exitCode?: number;
       readonly durationMs: number;
       readonly at: number;
+      readonly detached?: true;
     };
 
 export type TaskTransitionHook = (tx: Tx, transition: TaskTransition) => void | Promise<void>;
@@ -576,6 +577,7 @@ export class TaskManager {
       ...(record.exitCode === undefined ? {} : { exitCode: record.exitCode }),
       durationMs: Math.max(0, at - record.startedAt),
       at,
+      ...(record.detached ? { detached: true } : {}),
     });
   }
 

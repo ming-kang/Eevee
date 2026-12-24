@@ -73,10 +73,8 @@ export async function settleWorkerInTx(
   );
   delete state.queue;
   delete state.question;
-  delete state.pendingTicketChange;
   delete state.runStartedAt;
   delete state.resumeTaskId;
-  delete state.stopBy;
   return {
     type: "run.ended",
     worker,

@@ -2,7 +2,6 @@ import type { Context } from "@earendil-works/chord/context";
 import {
   type DocumentReader,
   defineSignal,
-  type Harness,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type ToolExecutionApi,
@@ -11,7 +10,6 @@ import {
 import { lit } from "@earendil-works/pi-schema";
 import {
   type Actor,
-  isClosedTicket,
   type Ticket,
   type TicketId,
   TicketId as TicketIdValue,
@@ -30,8 +28,9 @@ import {
 import { ProjectError } from "./errors.ts";
 import type { EventDraft } from "./events.ts";
 import { TicketEventsDoc } from "./events.ts";
-import { admitNotice, ticketUpdateNotice, withdrawTicketNoticesInTx } from "./notice.ts";
+import { admitNotice, withdrawTicketNoticesInTx } from "./notice.ts";
 import { nextRevision } from "./revision.ts";
+import { enqueueTicketUpdateInTx } from "./router-outbox.ts";
 import {
   closeTicketInTx,
   closeWorkerInTx,
@@ -152,6 +151,12 @@ export async function openTicket(
     const ticket = await requireTicketInTx(tx, ticketId);
     const events = await openTicketInTx(tx, ticket, by);
     await recordTicketRevision(tx, ticket, events);
+    if (events.length && by === "user")
+      await enqueueTicketUpdateInTx(
+        tx,
+        ticket.id,
+        `User reopened Ticket ${ticketId}. This alone does not ask for new work.`,
+      );
     return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
   }, context);
 }
@@ -160,96 +165,72 @@ export async function editTicket(
   host: TicketHost,
   ticketId: TicketId,
   input: TicketTextEditRequest,
+  by: Actor,
   context: Context,
 ): Promise<Ticket> {
   return host.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     const events = await editTicketInTx(tx, ticket, input);
     await recordTicketRevision(tx, ticket, events);
+    if (events.length && by === "user")
+      await enqueueTicketUpdateInTx(
+        tx,
+        ticket.id,
+        `User edited Ticket ${ticketId}. Read it before continuing. Workers get the new text with your next worker send; send to a running Worker if the change affects it.`,
+      );
     return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
   }, context);
 }
 
 export async function closeTicket(
-  harness: Harness,
+  host: TicketHost,
   ticketId: TicketId,
   by: Actor,
   context: Context,
 ): Promise<Ticket> {
-  const root =
-    by === "user" ? await harness.conversation(ROOT_CONVERSATION_ID, context) : undefined;
-  const result = await harness.commit(async (tx) => {
+  return host.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
-    if (isClosedTicket(ticket)) {
-      return {
-        ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
-        closedNow: false,
-        revision: ticket.revision,
-      };
-    }
     const events = await closeTicketInTx(tx, ticket, by, Date.now());
-    await recordTicketRevision(tx, ticket, events);
-    await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "all");
-    return {
-      ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
-      closedNow: true,
-      revision: ticket.revision,
-    };
+    if (events.length) {
+      await recordTicketRevision(tx, ticket, events);
+      await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "all");
+      if (by === "user")
+        await enqueueTicketUpdateInTx(
+          tx,
+          ticket.id,
+          `User closed Ticket ${ticketId}. Do not reopen it unless the user asks.`,
+        );
+    }
+    return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
   }, context);
-  if (result.closedNow && root) {
-    const body = `User closed Ticket ${ticketId}. Do not reopen it unless the user asks.`;
-    await harness.commit(
-      (tx) =>
-        admitNotice(tx, root, {
-          ...ticketUpdateNotice(ticketId, body),
-          requestId: `eevee.ticket-update:close:${ticketId}:${result.revision}`,
-        }),
-      context,
-    );
-  }
-  return result.ticket;
 }
 
 export async function closeWorker(
-  harness: Harness,
+  host: TicketHost,
   workerId: WorkerId,
   by: Actor,
   context: Context,
   expectedTicketId?: TicketId,
 ): Promise<Ticket> {
-  const root =
-    by === "user" ? await harness.conversation(ROOT_CONVERSATION_ID, context) : undefined;
-  const result = await harness.commit(async (tx) => {
+  return host.commit(async (tx) => {
     const owner = await workerInTx(tx, workerId);
     if (!owner || (expectedTicketId !== undefined && owner.ticket.id !== expectedTicketId)) {
       throw new ProjectError("ticket_not_found", `Unknown Worker ${workerId}.`);
     }
     const { ticket, worker } = owner;
     const closed = await closeWorkerInTx(tx, worker, by, Date.now());
-    if (closed.closedNow) await recordTicketRevision(tx, ticket, closed.events);
-    if (closed.closedNow && by === "router")
-      await withdrawTicketNoticesInTx(tx, ticket.id, { workerId: worker.id });
-    return {
-      ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
-      ticketId: ticket.id,
-      closedNow: closed.closedNow,
-      revision: ticket.revision,
-    };
-  }, context);
-  if (result.closedNow) {
-    if (by === "user" && root) {
-      const body = `User closed Worker ${workerId} on ${result.ticketId} from the Board. Do not restart or reopen it unless the user asks.`;
-      await harness.commit(
-        (tx) =>
-          admitNotice(tx, root, {
-            ...ticketUpdateNotice(result.ticketId, body),
-            requestId: `eevee.ticket-update:close-worker:${workerId}:${result.revision}`,
-          }),
-        context,
-      );
+    if (closed.closedNow) {
+      await recordTicketRevision(tx, ticket, closed.events);
+      if (by === "router") await withdrawTicketNoticesInTx(tx, ticket.id, { workerId });
+      else
+        await enqueueTicketUpdateInTx(
+          tx,
+          ticket.id,
+          `User closed Worker ${workerId} on ${ticket.id} from the Board. Do not restart or reopen it unless the user asks.`,
+        );
     }
-  }
-  return result.ticket;
+    return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
+  }, context);
 }
 
 export async function deleteTicket(
@@ -264,13 +245,25 @@ export async function deleteTicket(
       const conversationId = workerConversationId(worker.id);
       const state = await tx.doc(WorkerRunDoc, conversationId);
       const live = await tx.doc(LiveDoc, conversationId);
-      if (state.queue !== undefined || state.runStartedAt !== undefined || live.run !== undefined)
+      if (
+        state.stopping ||
+        state.queue !== undefined ||
+        state.runStartedAt !== undefined ||
+        live.run !== undefined
+      )
         throw new ProjectError(
           "ticket_busy",
-          `Close Workers and wait for active runs to stop before deleting Ticket ${id} (open Worker ${worker.id}).`,
+          `Close Workers and wait for active runs to stop before deleting Ticket ${id} (Worker ${worker.id}).`,
         );
     }
-    await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "all");
+    if (ticket.activeTasks > 0)
+      throw new ProjectError("ticket_busy", `Stop background tasks before deleting Ticket ${id}.`);
+    await withdrawTicketMessagesInTx(tx, id, Date.now(), "all");
+    await enqueueTicketUpdateInTx(
+      tx,
+      ticket.id,
+      `User deleted Ticket ${id}. Do not recreate it unless the user asks.`,
+    );
     await retireTicket(tx, ticket);
     await tx.retireDoc(TicketDispatchesDoc, id);
     await tx.retireDoc(TicketEventsDoc, id);

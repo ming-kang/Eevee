@@ -345,7 +345,7 @@ test("Worker usage survives deletion and restart whether or not daily usage was 
         using work = await createRouterWork(engine, id);
         const ticket = await work.create({ content: `# Work\n` });
         await work.send(ticket.id, { kind: "start", title: "Worker" }, "Run delegation");
-        await waitFor(async () => {
+        const routerRuns = async () => {
           await work.handle.settled();
           const outbox = await work.handle.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);
           const router = await work.handle.harness.snapshot(
@@ -353,17 +353,17 @@ test("Worker usage survives deletion and restart whether or not daily usage was 
             work.handle.root.id,
             BACKGROUND_CONTEXT,
           );
-          return (
-            !work.handle.busy &&
-            !outbox?.pending.length &&
-            Object.keys(router?.models ?? {}).length > 0
-          );
-        }, "Router processed Worker report");
-        const before = await work.handle.harness.usage(BACKGROUND_CONTEXT);
+          if (work.handle.busy || outbox?.pending.length) return 0;
+          return Object.values(router?.models ?? {}).reduce((n, { output }) => n + output, 0);
+        };
+        await waitFor(async () => (await routerRuns()) > 0, "Router processed Worker reply");
+        const afterReply = await routerRuns();
         const worker = (await client.getProjectTicketUsage(id)).tickets[ticket.id];
         assert.ok(worker && worker.totalTokens > 0);
         if (warm) await client.getProjectUsage(id);
         await client.deleteTicket(id, ticket.id);
+        await waitFor(async () => (await routerRuns()) > afterReply, "Router processed deletion");
+        const before = await work.handle.harness.usage(BACKGROUND_CONTEXT);
         projects.push({ id, before, worker });
       }
       return projects;

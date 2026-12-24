@@ -362,7 +362,7 @@ export class ProjectRuntime {
     open: (id: TicketId, by: Actor = "router", context: Context = BACKGROUND_CONTEXT) =>
       openTicket(this.#requireHarness(), id, by, context),
     edit: (id: TicketId, input: TicketTextEditRequest, context: Context = BACKGROUND_CONTEXT) =>
-      editTicket(this.#requireHarness(), id, input, context),
+      editTicket(this.#requireHarness(), id, input, "router", context),
     close: (id: TicketId, by: Actor = "router", context: Context = BACKGROUND_CONTEXT) =>
       closeTicket(this.#requireHarness(), id, by, context),
     closeWorker: (

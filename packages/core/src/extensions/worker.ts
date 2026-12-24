@@ -92,11 +92,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
             state.editedPaths = [...new Set([...(state.editedPaths ?? []), ...editedPaths])].sort();
           }
           const inbox = await tx.doc(InboxDoc, runtime.conversationId);
-          if (
-            state.pendingTicketChange ||
-            state.queue !== undefined ||
-            inbox.items.some((item) => item.mode !== "write")
-          ) {
+          if (state.queue !== undefined || inbox.items.some((item) => item.mode !== "write")) {
             return completed;
           }
           await finishWorkerRunInTx(tx, ticket, worker, state, {

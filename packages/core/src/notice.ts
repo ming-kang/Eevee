@@ -105,7 +105,12 @@ export async function withdrawTicketNoticesInTx(
   const buffered = await tx.doc(RouterOutboxDoc);
   for (let i = buffered.pending.length - 1; i >= 0; i--) {
     const item = buffered.pending[i];
-    if (item && matchesWorker(item.reply)) buffered.pending.splice(i, 1);
+    if (!item) continue;
+    const matches =
+      "reply" in item
+        ? matchesWorker(item.reply)
+        : scope === "all" && item.update.ticketId === ticketId;
+    if (matches) buffered.pending.splice(i, 1);
   }
   const withdrawn = await editQueuedNotices(
     tx,

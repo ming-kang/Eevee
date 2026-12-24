@@ -198,7 +198,7 @@ test("a restart preserves same-Ticket queue order, appends and queued Worker clo
   assert.equal(events.filter((e) => e.type === "run.ended" && e.workerId === b.workerId).length, 0);
 });
 
-test("active peers get changed Ticket Markdown briefs and failure stays open without hiding peer reply", async (t) => {
+test("an edit leaves active peers alone and a failure stays open without hiding a peer reply", async (t) => {
   const gate = Promise.withResolvers<void>();
   const active = new Set<string>();
   const notified: string[] = [];
@@ -216,7 +216,6 @@ test("active peers get changed Ticket Markdown briefs and failure stays open wit
       if (last?.role === "toolResult" && active.size < 2) {
         active.add(name);
         await gate.promise;
-        return reply("Initial.");
       }
       if (text.includes(SPEC_CHANGED_NOTE)) notified.push(name);
       if (name === "A") {
@@ -244,7 +243,7 @@ test("active peers get changed Ticket Markdown briefs and failure stays open wit
   assert.equal("workerProgress" in firstRow, false);
   gate.resolve();
   await waitFor(() => isProjectQuiet(fixture.project), "both settled");
-  assert.deepEqual(notified.sort(), ["A", "B"]);
+  assert.deepEqual(notified, []);
   const failedA = await workerOf(project, id, a.workerId);
   assert.equal(failedA.failure?.reason, "truncated_reply");
   assert.equal(failedA.closedAt, undefined, "failed Worker remains open");

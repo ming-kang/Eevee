@@ -51,6 +51,7 @@ import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import type { SettingsSection } from "./settings.tsx";
+import { startTicketDraft, ticketDraftEdit, ticketDraftOutdated } from "./ticket-draft.ts";
 import { TicketFold } from "./ticket-fold.tsx";
 import { TicketMentions } from "./ticket-mentions.tsx";
 import { unseenFailedTasks } from "./ticket-reads.ts";
@@ -116,6 +117,17 @@ function TicketControls({
   const { t } = useI18n();
   const action = useAction();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingClose, setConfirmingClose] = useState(false);
+  const openWorkers = ticket.workers.filter((worker) => worker.closedAt === undefined);
+  const close = () =>
+    action.run(async () => {
+      try {
+        for (const worker of openWorkers) await api.closeWorker(projectId, ticket.id, worker.id);
+        await api.closeTicket(projectId, ticket.id);
+      } finally {
+        onChanged();
+      }
+    });
   const closed = ticket.closedAt !== undefined;
   const name = ticketTitle(ticket.content) || t("Untitled");
   return (
@@ -141,12 +153,7 @@ function TicketControls({
             type="button"
             className="button"
             disabled={action.busy}
-            onClick={() =>
-              void action.run(async () => {
-                await api.closeTicket(projectId, ticket.id);
-                onChanged();
-              })
-            }
+            onClick={() => (openWorkers.length ? setConfirmingClose(true) : void close())}
           >
             {t("Close")}
           </button>
@@ -172,6 +179,21 @@ function TicketControls({
       >
         <Trash2 />
       </button>
+      {confirmingClose && (
+        <ConfirmDialog
+          title={t("Close {name}?", { name })}
+          message={t(
+            "This also closes its open Workers: {workers}. A closed Worker can’t be reopened.",
+            { workers: openWorkers.map(workerDisplayName).join(", ") },
+          )}
+          confirm={t("Close")}
+          onClose={() => setConfirmingClose(false)}
+          onConfirm={() => {
+            setConfirmingClose(false);
+            void close();
+          }}
+        />
+      )}
       {confirmingDelete && (
         <ConfirmDialog
           title={t("Delete “{name}”?", { name })}
@@ -206,29 +228,61 @@ function TicketMarkdownEditor({
 }) {
   const { t } = useI18n();
   const action = useAction();
-  const [draft, setDraft] = useState(ticket.content);
+  const [draft, setDraft] = useState(() => startTicketDraft(ticket.content));
+  const outdated = ticketDraftOutdated(draft, ticket.content);
   return (
     <div className="ticket-markdown-editor">
       <ErrorLine message={action.error} />
+      {outdated && (
+        <div className="ticket-draft-conflict" role="status">
+          <p>{t("This Ticket changed while you were editing. Your draft is kept.")}</p>
+          <details>
+            <summary>{t("Show the latest text")}</summary>
+            <pre>{ticket.content}</pre>
+          </details>
+          <div className="ticket-editor-actions">
+            <button
+              type="button"
+              className="button"
+              disabled={action.busy}
+              onClick={() => {
+                action.clear();
+                setDraft(startTicketDraft(ticket.content));
+              }}
+            >
+              {t("Discard my draft")}
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={action.busy}
+              onClick={() => {
+                action.clear();
+                setDraft({ ...draft, base: ticket.content });
+              }}
+            >
+              {t("Keep mine and replace the latest text")}
+            </button>
+          </div>
+        </div>
+      )}
       <textarea
         className="ticket-markdown-input"
         aria-label={t("Ticket Markdown")}
-        value={draft}
-        rows={Math.min(32, Math.max(12, draft.split("\n").length + 2))}
-        onChange={(event) => setDraft(event.target.value)}
+        value={draft.text}
+        rows={Math.min(32, Math.max(12, draft.text.split("\n").length + 2))}
+        onChange={(event) => setDraft({ ...draft, text: event.target.value })}
       />
       <div className="ticket-editor-actions">
         <button
           type="button"
           className="button"
-          disabled={action.busy}
+          disabled={action.busy || outdated || !draft.text.trim()}
           onClick={() =>
             void action.run(async () => {
               try {
-                await api.editTicket(projectId, ticket.id, {
-                  oldText: ticket.content,
-                  newText: draft,
-                });
+                const edit = ticketDraftEdit(draft);
+                if (edit) await api.editTicket(projectId, ticket.id, edit);
                 onSaved();
               } catch (cause) {
                 onRefresh();

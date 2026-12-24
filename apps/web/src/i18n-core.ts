@@ -1304,6 +1304,13 @@ export const zhCN = {
   "Close Worker": "关闭 Worker",
   "Close {name}?": "关闭 {name}？",
   "A closed Worker can’t be reopened.": "关闭后的 Worker 无法重新打开。",
+  "This also closes its open Workers: {workers}. A closed Worker can’t be reopened.":
+    "这会同时关闭以下 Worker：{workers}。关闭后的 Worker 无法重新打开。",
+  "This Ticket changed while you were editing. Your draft is kept.":
+    "编辑期间工单内容有更新，你的草稿已保留。",
+  "Show the latest text": "查看最新内容",
+  "Discard my draft": "放弃我的草稿",
+  "Keep mine and replace the latest text": "保留我的草稿并替换最新内容",
   "Ticket closed by {actor}": "工单已由 {actor} 关闭",
   "Ticket opened by {actor}": "工单已由 {actor} 打开",
   "Worker closed by {actor}": "Worker 已由 {actor} 关闭",

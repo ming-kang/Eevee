@@ -1,7 +1,7 @@
 import type { Harness } from "@earendil-works/pi-durable";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { WorkerReplyNoticeData } from "@eevee/protocol";
-import { admitNotice, workerReplyNotice } from "./notice.ts";
+import { admitNotice, ticketUpdateNotice, workerReplyNotice } from "./notice.ts";
 import { RouterOutboxDoc } from "./router-outbox.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 
@@ -40,11 +40,22 @@ export class RouterFeed extends DocumentPass {
     if (root === undefined || this.pass.closed) return;
     await this.harness.commit(async (tx) => {
       const doc = await tx.doc(RouterOutboxDoc);
-      const batch = doc.pending.slice(0, MAX_REPLIES_PER_NOTICE);
-      const head = batch[0];
+      const head = doc.pending[0];
       if (head === undefined) return;
-      doc.pending.splice(0, batch.length);
-      const items = batch.map((entry) => entry.reply);
+      if ("update" in head) {
+        doc.pending.shift();
+        await admitNotice(tx, root, {
+          ...ticketUpdateNotice(head.update.ticketId, head.update.body),
+          requestId: `eevee.ticket-update:${head.id}`,
+        });
+        return;
+      }
+      const items: WorkerReplyNoticeData[] = [];
+      for (const entry of doc.pending.slice(0, MAX_REPLIES_PER_NOTICE)) {
+        if (!("reply" in entry)) break;
+        items.push(entry.reply);
+      }
+      doc.pending.splice(0, items.length);
       const shares = shareReplyChars(items.map((reply) => reply.body.length));
       const replies = items.map((reply, index) => ({
         ...reply,

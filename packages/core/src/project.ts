@@ -181,7 +181,8 @@ function projectOperations(
     result: (id: TicketId, workerId: WorkerId) => readWorkerResult(harness, id, workerId, context),
     open: (id: TicketId) => openTicket(harness, id, "user", context),
     close: (id: TicketId) => closeTicket(harness, id, "user", context),
-    edit: (id: TicketId, input: TicketTextEditRequest) => editTicket(harness, id, input, context),
+    edit: (id: TicketId, input: TicketTextEditRequest) =>
+      editTicket(harness, id, input, "user", context),
     closeWorker: (id: TicketId, workerId: WorkerId) =>
       closeWorker(harness, workerId, "user", context, id),
     delete: (id: TicketId) => deleteTicket(harness, id, context),

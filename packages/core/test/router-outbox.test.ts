@@ -58,8 +58,13 @@ async function seedRun(tx: Tx, id: TicketId, n: number) {
   return { ticket, worker, state };
 }
 
-async function expectOutbox(h: Harness, expected: string[]) {
+async function pendingReplies(h: Harness) {
   const pending = (await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? [];
+  return pending.flatMap((entry) => ("reply" in entry ? [entry] : []));
+}
+
+async function expectOutbox(h: Harness, expected: string[]) {
+  const pending = await pendingReplies(h);
   assert.deepEqual(
     pending.map((e) => `${e.reply.ticketId}${e.urgent ? ":urgent" : ""}`),
     expected,
@@ -124,7 +129,7 @@ test("finishWorkerRunInTx notifies on normal replies and failures and skips clos
     }, CTX);
   }
   await expectOutbox(h, ["t-1", "t-2:urgent", "t-3:urgent"]);
-  const [first] = (await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? [];
+  const [first] = await pendingReplies(h);
   assert.equal(first?.reply.status, "replied");
   assert.equal(first?.reply.answerEntryId, 1);
   assert.equal(first?.reply.body, "ok");
@@ -175,7 +180,7 @@ test("closeWorkerInTx closes queued Worker permanently and Worker-scoped withdra
     await withdrawTicketNoticesInTx(tx, seeded.t1, { workerId: w1 });
   }, CTX);
 
-  const pending = (await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? [];
+  const pending = await pendingReplies(h);
   assert.deepEqual(
     pending.map((item) => item.reply.workerId),
     [w2, w1],

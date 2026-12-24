@@ -53,6 +53,8 @@
   .ticket-sheet .ticket-state { @apply size-5; }
   .ticket-markdown-editor { @apply grid gap-2; }
   .ticket-markdown-input { @apply w-full rounded-lg border border-line bg-surface p-3 font-mono text-sm text-ink; }
+  .ticket-draft-conflict { @apply grid gap-2 rounded-lg border border-line p-3 text-sm; }
+  .ticket-draft-conflict pre { @apply max-h-64 overflow-auto whitespace-pre-wrap font-mono wrap-anywhere; }
   .ticket-editor-actions { @apply flex flex-wrap gap-2; }
   .ticket-worker-actions { @apply flex items-center gap-2; }
   .ticket-worker-link { @apply wrap-anywhere; }
