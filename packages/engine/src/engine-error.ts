@@ -1,14 +1,7 @@
 import { ConversationBusy, StorageRequestError } from "@earendil-works/pi-durable";
-import type { Schema, Static } from "@earendil-works/pi-schema";
 import { errorMessage } from "@eevee/agent";
 import { ModelsConfigError } from "@eevee/agent/models";
-import {
-  type ApiErrorCode,
-  CodedError,
-  formatValidationErrors,
-  SchemaValidationError,
-  validateWithSchema,
-} from "@eevee/protocol";
+import { type ApiErrorCode, CodedError, SchemaValidationError } from "@eevee/protocol";
 
 export class EngineError<C extends ApiErrorCode = ApiErrorCode> extends CodedError<C> {
   override readonly name = "EngineError";
@@ -48,17 +41,6 @@ export function toCodedError(error: unknown): CodedError {
     return new EngineError("invalid_request", error.message);
   }
   return new EngineError("internal_error", errorMessage(error) || "Internal error");
-}
-
-export function parseQueryParams<S extends Schema>(schema: S, value: unknown): Static<S> {
-  const checked = validateWithSchema(schema, value);
-  if (!checked.ok) {
-    throw new EngineError(
-      "invalid_request",
-      `Invalid query parameters: ${formatValidationErrors(checked.errors)}`,
-    );
-  }
-  return checked.value;
 }
 
 export function guardSync<TArgs extends readonly unknown[], TResult>(

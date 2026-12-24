@@ -822,10 +822,10 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       }, "ticket to settle idle");
       using lease = await engine.acquireProject(projectId);
       const { handle } = lease;
-      const question = await handle.questions.create(
-        { ticketId: worker.id, items: [{ question: "Review me?" }] },
-        BACKGROUND_CONTEXT,
-      );
+      const question = await handle.questions.create({
+        ticketId: worker.id,
+        items: [{ question: "Review me?" }],
+      });
       const diagActive = await client.getDiagnostics();
       const p1Active = diagActive.projects.find((p) => p.id === projectId);
       assert.equal(p1Active?.state, "active");

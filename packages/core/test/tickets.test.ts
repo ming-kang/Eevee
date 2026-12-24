@@ -549,15 +549,15 @@ test("Linked questions update the timeline and project feed without starting or 
     });
     await project.settled();
     unsubscribe = project.subscribeEvents({ change: (change) => seen.push(change) });
-    const before = await project.snapshot(BACKGROUND_CONTEXT);
+    const before = await project.snapshot();
     const beforeEventCount = (await project.tickets.events(ticket.id)).events.length;
     const question = await project.questions.create({
       ticketId: ticket.id,
       items: [{ question: "Include drafts?" }],
     });
-    await withdrawRouterQuestion(project.harness, question.id);
+    await withdrawRouterQuestion(project.harness, question.id, BACKGROUND_CONTEXT);
     await project.settled();
-    const after = await project.snapshot(BACKGROUND_CONTEXT);
+    const after = await project.snapshot();
     await waitFor(
       () => (seen.at(-1)?.seq ?? before.seq) >= after.seq,
       "project change feed to catch up",

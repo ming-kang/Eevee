@@ -1,6 +1,6 @@
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Schema, Static } from "@earendil-works/pi-schema";
-import type { TaskOwner } from "@eevee/core";
+import type { ProjectHandle, TaskOwner } from "@eevee/core";
 import {
   AnswerQuestionRequestSchema,
   API_PREFIX,
@@ -10,9 +10,13 @@ import {
   CreateProjectRequestSchema,
   CreateProviderRequestSchema,
   DeleteRequestSchema,
+  type DeleteTicketResponse,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
+  type FileThreadsResponse,
   ImportProviderModelsRequestSchema,
+  type ListProjectTasksResponse,
+  type ListTasksResponse,
   LoginInputRequestSchema,
   MAX_PREVIEW_BYTES,
   MarkRequestSchema,
@@ -21,26 +25,43 @@ import {
   OpenWorkspaceFileRequestSchema,
   PROTOCOL_VERSION,
   ProbeProviderRequestSchema,
+  type ProjectHistoryPage,
   type ProjectId,
   type ProjectMcpStateResponse,
+  type ProjectState,
+  type ProjectTicketUsageResponse,
+  type ProjectUsageResponse,
   PutGlobalMcpConfigRequestSchema,
   PutMcpConfigRequestSchema,
   PutSkillsPolicyRequestSchema,
   parseConfigBackup,
+  type QuestionLocation,
+  type ReadTaskResponse,
   ReconnectMcpRequestSchema,
   RefreshModelsRequestSchema,
+  type RouterMessageResponse,
+  type RouterQuestionResponse,
+  type SearchTicketsResponse,
   SendMessageRequestSchema,
   SetApiKeyRequestSchema,
   SetTicketAsideRequestSchema,
   SmokeTestModelRequestSchema,
   StartLoginRequestSchema,
   StopTicketRequestSchema,
+  type TaskResponse,
+  type Ticket,
+  type TicketEventsResponse,
+  type TicketMentionsResponse,
+  type TicketResponse,
+  type TreePage,
   UpdateProjectRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
   UpsertMcpServerRequestSchema,
   UpsertProviderModelRequestSchema,
   UpsertProviderRequestSchema,
   WithdrawRouterInputRequestSchema,
+  type WorkerResult,
+  type WorkerTicketResponse,
 } from "@eevee/protocol";
 import { createDirectory, listDirectories } from "./directory-list.ts";
 import type { Engine, ScopedMcpHandle } from "./engine.ts";
@@ -87,10 +108,6 @@ import {
   workspaceServeCapability,
   writeWorkspaceFile,
 } from "./workspace-preview.ts";
-
-function revisionHeaders(revision: number): Record<string, string> {
-  return { ETag: `"r${revision}"` };
-}
 
 async function withDisconnectSignal(
   req: IncomingMessage,
@@ -188,6 +205,24 @@ export function taskOwner(params: PathParamsFor<(typeof TASK_PREFIXES)[number]>)
 
 export function createEngineRoutes(engine: Engine): readonly Route[] {
   const { providers, settings, skills, projects } = engine;
+
+  async function sendFrom<T>(
+    res: ServerResponse,
+    projectId: ProjectId,
+    run: (project: ProjectHandle) => T | Promise<T>,
+  ): Promise<void> {
+    sendJson(res, 200, await engine.withProject(projectId, run));
+  }
+
+  async function sendTicket(
+    res: ServerResponse,
+    projectId: ProjectId,
+    run: (project: ProjectHandle) => Promise<Ticket>,
+  ): Promise<void> {
+    const ticket = await engine.withProject(projectId, run);
+    const body: TicketResponse = { ticket };
+    sendJson(res, 200, body, { ETag: `"r${ticket.revision}"` });
+  }
 
   const systemRoutes: readonly Route[] = [
     route("GET", "/health", ({ res }) => {
@@ -425,17 +460,27 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       sendJson(res, 200, await projects.delete(params.projectId));
     }),
     route("GET", "/projects/:projectId/state", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getState(params.projectId));
+      await sendFrom<ProjectState>(res, params.projectId, (project) => project.snapshot());
     }),
     route("GET", "/projects/:projectId/history", async ({ res, url, params }) => {
       const query = parseProjectHistoryQuery(url);
-      sendJson(res, 200, await projects.getHistory(params.projectId, query));
+      await sendFrom<ProjectHistoryPage>(res, params.projectId, (project) =>
+        project.history(query),
+      );
     }),
     route("GET", "/projects/:projectId/usage", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getUsage(params.projectId));
+      const { projectId } = params;
+      await sendFrom<ProjectUsageResponse>(res, projectId, async (project) => ({
+        projectId,
+        ...(await project.usageReport()),
+      }));
     }),
     route("GET", "/projects/:projectId/usage/tickets", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getTicketUsage(params.projectId));
+      const { projectId } = params;
+      await sendFrom<ProjectTicketUsageResponse>(res, projectId, async (project) => ({
+        projectId,
+        tickets: await project.ticketUsage(),
+      }));
     }),
     route("GET", "/projects/:projectId/files/git-status", async ({ res, params }) => {
       sendJson(res, 200, await getProjectGitStatus(projects.get(params.projectId).workspaces));
@@ -452,7 +497,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       );
     }),
     route("GET", "/projects/:projectId/blobs/:blobId", async ({ res, params }) => {
-      const blob = await projects.readBlob(params.projectId, params.blobId);
+      const blob = await projects.conversationBlobs(params.projectId).read(params.blobId);
       res.writeHead(200, {
         "Content-Type": blob.mimeType,
         "Content-Length": String(blob.data.length),
@@ -527,7 +572,13 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     }),
     route("GET", "/projects/:projectId/tasks", async ({ res, url, params }) => {
       const query = parseListProjectTasksQuery(url);
-      sendJson(res, 200, await projects.listProjectTasks(params.projectId, query));
+      await sendFrom<ListProjectTasksResponse>(
+        res,
+        params.projectId,
+        async ({ backgroundTasks }) => ({
+          tasks: [...(await backgroundTasks.listProject(query))],
+        }),
+      );
     }),
     route("GET", "/projects/:projectId/skills", async ({ res, params }) => {
       sendJson(res, 200, await skills.list(params.projectId));
@@ -566,10 +617,12 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       sendJson(res, result.deduplicated ? 200 : 202, result);
     }),
     route("GET", "/projects/:projectId/router/messages/:entryId", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getRouterMessage(params.projectId, params.entryId));
+      await sendFrom<RouterMessageResponse>(res, params.projectId, ({ router }) =>
+        router.message(params.entryId),
+      );
     }),
     route("POST", "/projects/:projectId/router/stop", async ({ res, params }) => {
-      sendJson(res, 200, await projects.stopRouter(params.projectId));
+      sendJson(res, 200, await projects.restoreRouterInputs(params.projectId));
     }),
     route("POST", "/projects/:projectId/router/queue/withdraw", async ({ req, res, params }) => {
       const { id } = await readBody(
@@ -577,7 +630,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         WithdrawRouterInputRequestSchema,
         "WithdrawRouterInputRequest",
       );
-      sendJson(res, 200, await projects.withdrawRouterInput(params.projectId, id));
+      sendJson(res, 200, await projects.restoreRouterInputs(params.projectId, id));
     }),
     route("POST", "/projects/:projectId/router/retry", async ({ res, params }) => {
       sendJson(res, 202, await projects.retryRouter(params.projectId));
@@ -591,70 +644,74 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       sendJson(res, 202, await projects.compactRouter(params.projectId, input));
     }),
     route("GET", "/projects/:projectId/router/tree", async ({ res, url, params }) => {
-      sendJson(res, 200, await projects.getRouterTree(params.projectId, parseTreeQuery(url)));
+      const query = parseTreeQuery(url);
+      await sendFrom<TreePage>(res, params.projectId, ({ router }) => router.tree(query));
     }),
     route("GET", "/projects/:projectId/router/threads", async ({ res, url, params }) => {
       const query = parseFileThreadsQuery(url);
-      sendJson(res, 200, await projects.listFileThreads(params.projectId, query));
+      await sendFrom<FileThreadsResponse>(res, params.projectId, ({ router }) =>
+        router.fileThreads(query),
+      );
     }),
     route("PATCH", "/projects/:projectId/router/mark", async ({ req, res, url, params }) => {
       validateQueryKeys(url, {});
       const input = await readBody(req, MarkRequestSchema, "MarkRequest");
-      sendJson(res, 200, await projects.markRouterMessage(params.projectId, input));
+      await engine.withProject(params.projectId, ({ router }) => router.mark(input));
+      sendJson(res, 200, { ok: true });
     }),
     route("GET", "/projects/:projectId/router/entries", async ({ res, url, params }) => {
       const query = parseEntriesQuery(url);
-      sendJson(res, 200, await projects.listRouterEntries(params.projectId, query));
+      sendJson(res, 200, await projects.listEntries(params.projectId, query));
     }),
   ];
 
   const ticketRoutes: readonly Route[] = [
     route("GET", "/projects/:projectId/tickets", async ({ res, url, params }) => {
       const query = parseSearchTicketsQuery(url);
-      sendJson(res, 200, await projects.searchTickets(params.projectId, query));
+      await sendFrom<SearchTicketsResponse>(res, params.projectId, ({ tickets }) =>
+        tickets.search(query),
+      );
     }),
     route("GET", "/projects/:projectId/tickets/:ticketId/events", async ({ res, url, params }) => {
       const query = parseTicketEventsQuery(url);
-      sendJson(res, 200, await projects.listTicketEvents(params.projectId, params.ticketId, query));
+      await sendFrom<TicketEventsResponse>(res, params.projectId, ({ tickets }) =>
+        tickets.events(params.ticketId, query),
+      );
     }),
     route(
       "GET",
       "/projects/:projectId/tickets/:ticketId/mentions",
       async ({ res, url, params }) => {
-        sendJson(
-          res,
-          200,
-          await projects.listTicketMentions(
-            params.projectId,
-            params.ticketId,
-            parseTicketMentionsQuery(url),
-          ),
+        const query = parseTicketMentionsQuery(url);
+        await sendFrom<TicketMentionsResponse>(res, params.projectId, ({ tickets }) =>
+          tickets.mentions(params.ticketId, query),
         );
       },
     ),
     route("GET", "/projects/:projectId/workers/:workerId", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getWorkerTicket(params.projectId, params.workerId));
+      await sendFrom<WorkerTicketResponse>(res, params.projectId, async ({ tickets }) => ({
+        ticketId: await tickets.workerTicket(params.workerId),
+      }));
     }),
     route("GET", `${WORKER_PATH}/result`, async ({ res, params }) => {
-      sendJson(
-        res,
-        200,
-        await projects.getWorkerResult(params.projectId, params.ticketId, params.workerId),
+      await sendFrom<WorkerResult>(res, params.projectId, ({ tickets }) =>
+        tickets.result(params.ticketId, params.workerId),
       );
     }),
     route("POST", "/projects/:projectId/tickets/:ticketId/aside", async ({ req, res, params }) => {
-      const input = await readBody(req, SetTicketAsideRequestSchema, "SetTicketAsideRequest");
-      const result = await projects.setTicketAside(params.projectId, params.ticketId, input);
-      sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
+      const { aside } = await readBody(req, SetTicketAsideRequestSchema, "SetTicketAsideRequest");
+      await sendTicket(res, params.projectId, ({ tickets }) =>
+        tickets.setAside(params.ticketId, aside),
+      );
     }),
     route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
-      const result = await projects.getTicket(params.projectId, params.ticketId);
-      sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
+      await sendTicket(res, params.projectId, ({ tickets }) => tickets.get(params.ticketId));
     }),
     route("POST", "/projects/:projectId/tickets/:ticketId/stop", async ({ req, res, params }) => {
       const input = await readRevisionBody(req, StopTicketRequestSchema, "StopTicketRequest");
-      const result = await projects.stopTicket(params.projectId, params.ticketId, input);
-      sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
+      await sendTicket(res, params.projectId, ({ tickets }) =>
+        tickets.stop(params.ticketId, input),
+      );
     }),
     route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
       const input = await readRevisionBody(
@@ -663,45 +720,43 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         "DeleteRequest",
         readOptionalJsonBody,
       );
-      sendJson(res, 200, await projects.deleteTicket(params.projectId, params.ticketId, input));
+      const id = await engine.withProject(params.projectId, ({ tickets }) =>
+        tickets.delete(params.ticketId, input),
+      );
+      sendJson(res, 200, { ok: true, id } satisfies DeleteTicketResponse);
     }),
   ];
 
   const workerRoutes: readonly Route[] = [
     route("GET", `${WORKER_PATH}/entries`, async ({ res, url, params }) => {
       const query = parseEntriesQuery(url);
-      sendJson(
-        res,
-        200,
-        await projects.listWorkerEntries(params.projectId, params.ticketId, params.workerId, query),
-      );
+      sendJson(res, 200, await projects.listEntries(params.projectId, query, params));
     }),
     ...TASK_PREFIXES.flatMap((prefix) => {
       const taskRoute = prefixedRoutes(prefix);
       return [
         taskRoute("GET", "", async ({ res, url, params }) => {
           const query = parseListTasksQuery(url);
-          sendJson(res, 200, await projects.listTasks(params.projectId, taskOwner(params), query));
+          await sendFrom<ListTasksResponse>(res, params.projectId, async ({ backgroundTasks }) => ({
+            tasks: [...(await backgroundTasks.list(taskOwner(params), query))],
+          }));
         }),
         taskRoute("GET", "/:taskId", async ({ res, url, params }) => {
           const query = parseReadTaskQuery(url);
-          sendJson(
-            res,
-            200,
-            await projects.readTask(params.projectId, taskOwner(params), params.taskId, query),
+          await sendFrom<ReadTaskResponse>(res, params.projectId, ({ backgroundTasks }) =>
+            backgroundTasks.read(taskOwner(params), params.taskId, query),
           );
         }),
         taskRoute("GET", "/:taskId/log", async ({ req, res, params }) => {
-          const { projectId, taskId } = params;
-          const { task } = await projects.readTask(projectId, taskOwner(params), taskId);
+          const { task } = await engine.withProject(params.projectId, ({ backgroundTasks }) =>
+            backgroundTasks.read(taskOwner(params), params.taskId),
+          );
           await serveTaskLog(res, task, req.headers.range);
         }),
         taskRoute("POST", "/:taskId/kill", async ({ res, params }) => {
-          sendJson(
-            res,
-            200,
-            await projects.killTask(params.projectId, taskOwner(params), params.taskId),
-          );
+          await sendFrom<TaskResponse>(res, params.projectId, async ({ backgroundTasks }) => ({
+            task: await backgroundTasks.kill(taskOwner(params), params.taskId),
+          }));
         }),
       ];
     }),
@@ -709,21 +764,23 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
 
   const questionRoutes: readonly Route[] = [
     route("GET", "/projects/:projectId/questions/:questionId", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getQuestion(params.projectId, params.questionId));
+      await sendFrom<RouterQuestionResponse>(res, params.projectId, async ({ questions }) => ({
+        item: await questions.get(params.questionId),
+      }));
     }),
     route("GET", "/projects/:projectId/questions/:questionId/location", async ({ res, params }) => {
-      sendJson(res, 200, await projects.locateQuestion(params.projectId, params.questionId));
+      await sendFrom<QuestionLocation>(res, params.projectId, ({ questions }) =>
+        questions.locate(params.questionId),
+      );
     }),
     route(
       "POST",
       "/projects/:projectId/questions/:questionId/answer",
       async ({ req, res, params }) => {
         const input = await readBody(req, AnswerQuestionRequestSchema, "AnswerQuestionRequest");
-        sendJson(
-          res,
-          200,
-          await projects.answerQuestion(params.projectId, params.questionId, input),
-        );
+        await sendFrom<RouterQuestionResponse>(res, params.projectId, async ({ questions }) => ({
+          item: await questions.answer(params.questionId, input),
+        }));
       },
     ),
   ];

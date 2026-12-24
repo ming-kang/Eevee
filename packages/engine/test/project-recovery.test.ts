@@ -184,7 +184,7 @@ test("startup reopens only projects with unfinished work", async () => {
     const ticket = await work.create({ title: "Queued work" });
     await work.send(ticket.id, { kind: "start", title: "Queued Worker" }, "run queued task");
     await waitFor(
-      async () => (await work.handle.snapshot(BACKGROUND_CONTEXT)).counts.runningTickets === 1,
+      async () => (await work.handle.snapshot()).counts.runningTickets === 1,
       "queued Worker",
     );
     await work.handle.settled();
@@ -197,8 +197,9 @@ test("startup reopens only projects with unfinished work", async () => {
       assert.deepEqual(second.openedIds, [queuedId]);
       await waitFor(
         async () =>
-          ticketActivity((await second.engine.projects.getTicket(queuedId, ticket.id)).ticket) ===
-          "replied",
+          ticketActivity(
+            await second.engine.withProject(queuedId, ({ tickets }) => tickets.get(ticket.id)),
+          ) === "replied",
         "recovered Worker finished",
       );
       assert.ok(second.prompts.some((prompt) => prompt.endsWith("run queued task")));
@@ -242,7 +243,9 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
         "recovered Worker prompt without opening the project manually",
       );
       await waitFor(async () => {
-        const { tickets } = await recovered.engine.projects.getState(queued.id);
+        const { tickets } = await recovered.engine.withProject(queued.id, ({ snapshot }) =>
+          snapshot(),
+        );
         return tickets[0]?.activity === "replied";
       }, "recovered Worker finished");
     } finally {

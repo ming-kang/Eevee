@@ -8,9 +8,11 @@ import type { OutputReadOptions } from "@eevee/core";
 import {
   BackgroundTaskId,
   type CodedError,
+  type EntriesQuery,
   EntriesQuerySchema,
   type FileThreadsQuery,
   FileThreadsQuerySchema,
+  formatValidationErrors,
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
   ListProjectTasksQuerySchema,
@@ -39,12 +41,13 @@ import {
   TicketMentionsQuerySchema,
   type TreeQuery,
   TreeQuerySchema,
+  validateTaskReadOptions,
+  validateWithSchema,
   WindowQuerySchema,
   WorkerId,
 } from "@eevee/protocol";
 import { isBlobId } from "./conversation-blobs.ts";
-import type { ListEntriesParams } from "./engine.ts";
-import { EngineError, parseQueryParams } from "./engine-error.ts";
+import { EngineError } from "./engine-error.ts";
 import type { LiveStream } from "./live-stream.ts";
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
@@ -226,12 +229,19 @@ function parseQueryWithSchema<S extends Schema>(
     const parsed = parseField(raw, key);
     if (parsed !== undefined) candidate[key] = parsed;
   }
-  return parseQueryParams(schema, candidate);
+  const checked = validateWithSchema(schema, candidate);
+  if (!checked.ok) {
+    throw new EngineError(
+      "invalid_request",
+      `Invalid query parameters: ${formatValidationErrors(checked.errors)}`,
+    );
+  }
+  return checked.value;
 }
 
 export type { StreamTaskQuery };
 
-export function parseEntriesQuery(url: URL): ListEntriesParams {
+export function parseEntriesQuery(url: URL): EntriesQuery {
   return parseQueryWithSchema(url, EntriesQuerySchema, {
     order: queryString,
     limit: queryInt,
@@ -282,12 +292,18 @@ const TASK_STREAM_QUERY_COERCERS = {
 } as const;
 
 export function parseReadTaskQuery(url: URL): OutputReadOptions {
-  return parseQueryWithSchema(url, ReadTaskQuerySchema, {
+  const query = parseQueryWithSchema(url, ReadTaskQuerySchema, {
     ...TASK_STREAM_QUERY_COERCERS,
     endByte: queryInt,
     filter: queryString,
     contextLines: queryInt,
   });
+  try {
+    validateTaskReadOptions(query);
+  } catch (error) {
+    throw new EngineError("invalid_request", errorMessage(error));
+  }
+  return query;
 }
 
 export function parseStreamTaskQuery(url: URL): StreamTaskQuery {

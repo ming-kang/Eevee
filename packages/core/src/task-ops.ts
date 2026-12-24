@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationId,
   type DocumentReader,
@@ -91,7 +91,7 @@ async function resolveTask(
   reader: TaskSessionReader,
   owner: TaskOwner,
   taskId: BackgroundTaskId,
-  context: Context = BACKGROUND_CONTEXT,
+  context: Context,
 ): Promise<ResolvedTask> {
   const { label, conversationId } = await resolveOwner(reader, owner, context);
   const record = await getConversationTask(reader, conversationId, taskId, context);
@@ -104,8 +104,8 @@ async function resolveTask(
 export async function listTasks(
   reader: DocumentReader,
   owner: TaskOwner,
-  options?: ListTasksQuery,
-  context: Context = BACKGROUND_CONTEXT,
+  options: ListTasksQuery | undefined,
+  context: Context,
   taskManager?: TaskManager,
 ): Promise<readonly BackgroundTaskRecord[]> {
   const { conversationId } = await resolveOwner(reader, owner, context);
@@ -154,8 +154,8 @@ async function projectTaskOwners(
 
 export async function listProjectTasks(
   reader: DocumentReader,
-  options?: ListProjectTasksQuery,
-  context: Context = BACKGROUND_CONTEXT,
+  options: ListProjectTasksQuery | undefined,
+  context: Context,
   taskManager?: TaskManager,
 ): Promise<readonly ProjectTaskItem[]> {
   const owners = await projectTaskOwners(reader, context, options);
@@ -184,8 +184,8 @@ export async function readTaskOutput(
   taskManager: TaskManager,
   owner: TaskOwner,
   taskId: BackgroundTaskId,
-  options?: OutputReadOptions,
-  context: Context = BACKGROUND_CONTEXT,
+  options: OutputReadOptions | undefined,
+  context: Context,
 ): Promise<{ readonly task: BackgroundTaskRecord; readonly output: OutputSlice }> {
   const { conversationId, record } = await resolveTask(reader, owner, taskId, context);
   try {
@@ -207,8 +207,8 @@ export async function subscribeTaskStream(
   taskManager: TaskManager,
   owner: TaskOwner,
   taskId: BackgroundTaskId,
-  options?: OutputReadOptions,
-  context: Context = BACKGROUND_CONTEXT,
+  options: OutputReadOptions | undefined,
+  context: Context,
 ): Promise<TaskStream> {
   const { conversationId, record } = await resolveTask(source, owner, taskId, context);
   try {
@@ -243,7 +243,7 @@ export async function killTask(
   taskManager: TaskManager,
   owner: TaskOwner,
   taskId: BackgroundTaskId,
-  context: Context = BACKGROUND_CONTEXT,
+  context: Context,
 ): Promise<BackgroundTaskRecord> {
   const { label, conversationId, record } = await resolveTask(harness, owner, taskId, context);
   if (!isTaskActiveStatus(record.status)) {
@@ -271,7 +271,7 @@ export async function killConversationTasks(
   taskManager: TaskManager,
   conversationId: ConversationId,
   reason: TaskCancelReason,
-  context: Context = BACKGROUND_CONTEXT,
+  context: Context,
 ): Promise<number> {
   const tasks = await listConversationTasks(harness, conversationId, context);
   const active = tasks.filter((task) => isTaskActiveStatus(task.status));

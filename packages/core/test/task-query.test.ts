@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type {
   ConversationId,
@@ -118,12 +118,12 @@ test("active project queries read only the Router and Workers with live tasks, i
     [ticket(a, history.slice(0, 50)), ticket(b, [worker(10, 1), ...history.slice(50)])],
     { 10: [service] },
   );
-  assert.deepEqual(await listProjectTasks(reader, { status: "active" }), [
+  assert.deepEqual(await listProjectTasks(reader, { status: "active" }, context), [
     { ...service, workerId: WorkerId.from(10), ticketId: b },
   ]);
   assert.deepEqual(reads, ["work-queue", `ticket:${b}`, "board:1", "board:10", "10:task-1"]);
   reads.length = 0;
-  assert.deepEqual(await listProjectTasks(reader, { status: "active", ticketId: a }), []);
+  assert.deepEqual(await listProjectTasks(reader, { status: "active", ticketId: a }, context), []);
   assert.deepEqual(reads, [`ticket:${a}`]);
 });
 
@@ -139,7 +139,7 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
     },
   );
   const owners = async (options: Parameters<typeof listProjectTasks>[1]) =>
-    (await listProjectTasks(reader, options)).map((item) =>
+    (await listProjectTasks(reader, options, context)).map((item) =>
       item.workerId === undefined ? "router" : WorkerId.number(item.workerId),
     );
   assert.deepEqual(await owners({ status: "active", ticketId: a }), [12, 11]);
@@ -183,7 +183,7 @@ test("Router opening limits old Workers without hiding active work or reading cl
       };
     },
   } as unknown as DocumentReader;
-  const opening = await routerOpening(reader, BACKGROUND_CONTEXT);
+  const opening = await routerOpening(reader, context);
   assert.deepEqual(ticketReads, [current.id]);
   assert.deepEqual(questionReads, ["q-999"]);
   assert.match(opening, /q-999: Ship\?/);
@@ -194,7 +194,7 @@ test("Router opening limits old Workers without hiding active work or reading cl
   assert.match(opening, /Worker w-1095 /);
   current.round = 2;
   for (const item of current.workers.slice(-1)) item.round = 2;
-  const reopened = await routerOpening(reader, BACKGROUND_CONTEXT);
+  const reopened = await routerOpening(reader, context);
   assert.doesNotMatch(reopened, /Worker w-1098 /);
   assert.match(reopened, /Worker w-1099 /);
 });
@@ -236,18 +236,25 @@ test("task operations require an exact board-visible ID of a shell Pi task owned
   });
   const manager = new TaskManager();
 
-  await assert.rejects(readTaskOutput(session, manager, owner, BackgroundTaskId.from(1)), {
-    code: "task_not_found",
-  });
-  await assert.rejects(killTask(session, manager, owner, BackgroundTaskId.from(1)), {
+  await assert.rejects(
+    readTaskOutput(session, manager, owner, BackgroundTaskId.from(1), undefined, context),
+    {
+      code: "task_not_found",
+    },
+  );
+  await assert.rejects(killTask(session, manager, owner, BackgroundTaskId.from(1), context), {
     code: "task_not_found",
   });
   assert.deepEqual(touched, []);
   assert.ok(!reads.includes("10:task-10"), "missing task must not load unrelated task documents");
 
   piTasks.delete(10);
-  await assert.rejects(readTaskOutput(session, manager, owner, id10), { code: "task_not_found" });
-  await assert.rejects(killTask(session, manager, owner, id10), { code: "task_not_found" });
+  await assert.rejects(readTaskOutput(session, manager, owner, id10, undefined, context), {
+    code: "task_not_found",
+  });
+  await assert.rejects(killTask(session, manager, owner, id10, context), {
+    code: "task_not_found",
+  });
 
   for (const invalid of [
     { ...shellTask, id: durableTaskIdOf(BackgroundTaskId.from(11)) },
@@ -256,10 +263,12 @@ test("task operations require an exact board-visible ID of a shell Pi task owned
     { ...shellTask, background: false },
   ]) {
     piTasks.set(10, invalid);
-    await assert.rejects(readTaskOutput(session, manager, owner, id10), {
+    await assert.rejects(readTaskOutput(session, manager, owner, id10, undefined, context), {
       code: "task_not_found",
     });
-    await assert.rejects(killTask(session, manager, owner, id10), { code: "task_not_found" });
+    await assert.rejects(killTask(session, manager, owner, id10, context), {
+      code: "task_not_found",
+    });
   }
   assert.deepEqual(touched, []);
 });

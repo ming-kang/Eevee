@@ -279,7 +279,7 @@ test("an oversized multi-entry snapshot reopens a bounded window that fits the f
   const windows: (ConversationWindow | undefined)[] = [];
   const { client } = await serve(
     t,
-    routerEngine(async (_context, window) => {
+    routerEngine(async (window) => {
       windows.push(window);
       const count = window?.min ?? 12;
       const entries = Array.from({ length: count }, (_, index) =>

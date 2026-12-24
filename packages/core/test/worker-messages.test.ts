@@ -490,7 +490,7 @@ test("a user follow-up waits for the Router's notification generation", async ()
     const p = f.project;
     await startTicket(p, { title: "Notes", prompt: "Start report." });
     await waitFor(() => state().started, "Router handling Worker report");
-    await p.router.send("Afterwards", BACKGROUND_CONTEXT, { mode: "followUp" });
+    await p.router.send("Afterwards", { mode: "followUp" });
     assert.equal(state().interrupted, false);
     hold.resolve();
     await waitFor(() => isProjectQuiet(p), "quiet");

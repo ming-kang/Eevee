@@ -94,8 +94,14 @@ test("concurrent readers share a failed open and a later request can retry", asy
     },
   });
   await Promise.all([
-    assert.rejects(engine.projects.getState(id), /storage offline/),
-    assert.rejects(engine.projects.searchTickets(id, { q: "any" }), /storage offline/),
+    assert.rejects(
+      engine.withProject(id, ({ snapshot }) => snapshot()),
+      /storage offline/,
+    ),
+    assert.rejects(
+      engine.withProject(id, ({ tickets }) => tickets.search({ q: "any" })),
+      /storage offline/,
+    ),
     assert.rejects(engine.acquireProject(id), /storage offline/),
   ]);
   assert.equal(attempts, 1);
@@ -210,7 +216,10 @@ for (const phase of ["marked", "renamed"] as const) {
       assert.equal(await readFile(join(oldPaths.dir, ".owner"), "utf8"), project.id);
       using work = await createRouterWork(engine, project.id);
       await work.create({ title: "Old project data" });
-      assert.equal((await engine.projects.getState(project.id)).tickets.length, 1);
+      assert.equal(
+        (await engine.withProject(project.id, ({ snapshot }) => snapshot())).tickets.length,
+        1,
+      );
       const deletion = engine.store.markProjectDeleting(project.id);
       assert.ok(deletion);
       assert.deepEqual(engine.projects.list(), []);
@@ -231,7 +240,10 @@ for (const phase of ["marked", "renamed"] as const) {
       await assert.rejects(readdir(layout.trashDir), { code: "ENOENT" });
       const recreated = await reopened.projects.create(input);
       assert.notEqual(recreated.id, oldId);
-      assert.deepEqual((await reopened.projects.getState(recreated.id)).tickets, []);
+      assert.deepEqual(
+        (await reopened.withProject(recreated.id, ({ snapshot }) => snapshot())).tickets,
+        [],
+      );
     } finally {
       await reopened.close();
     }
@@ -287,7 +299,10 @@ test("unreadable project documents are isolated from listing, recovery and readi
     assert.deepEqual(engine.projects.list(), [healthy]);
     await engine.recoverProjects();
     assert.deepEqual(await engine.ready(), { ready: true, issues: [] });
-    assert.deepEqual((await engine.projects.getState(healthy.id)).tickets, []);
+    assert.deepEqual(
+      (await engine.withProject(healthy.id, ({ snapshot }) => snapshot())).tickets,
+      [],
+    );
     await assert.rejects(engine.acquireProject(unknownField), isNotFound);
   } finally {
     await engine.close();
@@ -413,10 +428,10 @@ test("a lease taken while eviction is deciding keeps the same runtime open", asy
   const canEvict = handle.canEvict.bind(handle);
   const entered = Promise.withResolvers<void>();
   const proceed = Promise.withResolvers<void>();
-  handle.canEvict = async (context) => {
+  handle.canEvict = async () => {
     entered.resolve();
     await proceed.promise;
-    return canEvict(context);
+    return canEvict();
   };
   initial.release();
   await entered.promise;

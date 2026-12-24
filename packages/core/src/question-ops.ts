@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationHandle,
   type ConversationId,
@@ -108,7 +108,7 @@ function sameAnswers(stored: readonly string[] | undefined, answers: readonly st
 export async function createRouterQuestion(
   host: QuestionMutationHost,
   input: CreateRouterQuestionInput,
-  context: Context = BACKGROUND_CONTEXT,
+  context: Context,
 ): Promise<RouterQuestion> {
   const { ticketId } = input;
   if (ticketId !== undefined && !TicketId.is(ticketId)) {
@@ -211,7 +211,7 @@ export async function answerRouterQuestion(
   host: QuestionMutationHost,
   questionId: QuestionId,
   input: AnswerQuestionRequest,
-  context: Context = BACKGROUND_CONTEXT,
+  context: Context,
 ): Promise<RouterQuestion> {
   const router = await host.conversation(ROOT_CONVERSATION_ID, context);
   if (router === undefined) throw new Error("Router conversation is unavailable");
@@ -260,7 +260,7 @@ export async function answerRouterQuestion(
 export async function withdrawRouterQuestion(
   host: QuestionMutationHost,
   questionId: QuestionId,
-  context: Context = BACKGROUND_CONTEXT,
+  context: Context,
 ): Promise<RouterQuestion> {
   return host.commit(async (tx) => {
     const index = await tx.doc(ProjectIndexDoc);

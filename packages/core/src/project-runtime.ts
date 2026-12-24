@@ -243,8 +243,7 @@ export class ProjectRuntime {
     }
   }
 
-  async snapshot(context: Context): Promise<ProjectState> {
-    context.abortSignal?.throwIfAborted();
+  async snapshot(): Promise<ProjectState> {
     if (!this.#events) throw new Error("Project event feed is not open");
     return this.#events.snapshot();
   }
@@ -267,9 +266,10 @@ export class ProjectRuntime {
     return (this.#scheduler?.active ?? false) || (this.#routerFeed?.active ?? false);
   }
 
-  async needsRecovery(context: Context = BACKGROUND_CONTEXT): Promise<boolean> {
+  async needsRecovery(): Promise<boolean> {
     const harness = this.#harness;
     if (!harness) return false;
+    const context = BACKGROUND_CONTEXT;
     const wake = harness.wake();
     if (wake.active || wake.at !== undefined) return true;
     if (this.tasks.hasPendingWork()) return true;
@@ -288,9 +288,9 @@ export class ProjectRuntime {
     );
   }
 
-  async canEvict(context: Context = BACKGROUND_CONTEXT): Promise<boolean> {
+  async canEvict(): Promise<boolean> {
     if (this.busy || this.#configPass?.active) return false;
-    return !(await this.needsRecovery(context));
+    return !(await this.needsRecovery());
   }
 
   get configStatus() {
@@ -301,29 +301,26 @@ export class ProjectRuntime {
     };
   }
 
-  async configApplied(context: Context): Promise<void> {
-    context.abortSignal?.throwIfAborted();
+  async configApplied(): Promise<void> {
     const pass = this.#configPass;
     if (pass === undefined) throw new Error("Project config is not open");
     pass.request();
     await pass.idle();
-    context.abortSignal?.throwIfAborted();
     if (this.#configError !== undefined) throw this.#configError;
   }
 
   async routerFileTarget(
     entryId: number,
     ref: WorkspaceFileRef,
-    context: Context,
   ): Promise<WorkspacePath | undefined> {
-    return this.#files?.target(entryId, ref, context);
+    return this.#files?.target(entryId, ref, BACKGROUND_CONTEXT);
   }
 
   async sendRouterMessage(
     input: RouterInput,
-    context: Context,
     options: RouterSendOptions = {},
   ): Promise<SendRouterMessageResponse> {
+    const context = BACKGROUND_CONTEXT;
     const harness = this.#requireHarness();
     if (options.request) {
       const submissions = await harness.snapshot(RouterSubmissionsDoc, context);
@@ -372,15 +369,12 @@ export class ProjectRuntime {
     ) => sendTicket(this.#requireHarness(), this.#launcher, id, target, content, taskId, context),
   };
 
-  stopTicket(id: TicketId, input: StopTicketRequest, context: Context): Promise<Ticket> {
-    return updateTicket(this.#requireHarness(), id, input, context, { by: "user" });
+  stopTicket(id: TicketId, input: StopTicketRequest): Promise<Ticket> {
+    return updateTicket(this.#requireHarness(), id, input, BACKGROUND_CONTEXT, { by: "user" });
   }
 
-  async resolveTicketConversation(
-    id: TicketId,
-    workerId: WorkerId,
-    context: Context,
-  ): Promise<Conversation> {
+  async workerConversation(id: TicketId, workerId: WorkerId): Promise<Conversation> {
+    const context = BACKGROUND_CONTEXT;
     const harness = this.#requireHarness();
     const ticket = await readStoredTicket(harness, id, context);
     const worker = requireWorker(ticket, workerId);
@@ -404,13 +398,13 @@ export class ProjectRuntime {
     );
   }
 
-  async usageReport(context: Context) {
+  async usageReport() {
     await this.#compactionUsage.idle();
-    return projectUsage(this.#requireHarness(), this.#requireRoot().id, context);
+    return projectUsage(this.#requireHarness(), this.#requireRoot().id, BACKGROUND_CONTEXT);
   }
 
-  ticketUsage(context: Context) {
-    return ticketUsage(this.#requireHarness(), context);
+  ticketUsage() {
+    return ticketUsage(this.#requireHarness(), BACKGROUND_CONTEXT);
   }
 
   close(): Promise<void> {

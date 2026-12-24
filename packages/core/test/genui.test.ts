@@ -142,7 +142,7 @@ test("a turn that began with a note can still be regenerated and edited", async 
   await retry();
   assert.deepEqual((await prompts()).slice(-2), ["two", "Again."]);
   const two = (await conversationEntries(root)).findLast((entry) => UserEntry.is(entry));
-  await send("two, edited", context, { replaces: two?.id });
+  await send("two, edited", { replaces: two?.id });
   assert.deepEqual((await prompts()).slice(-2), ["two, edited", "Edited."]);
 });
 
@@ -162,11 +162,11 @@ test("a message queued behind a failing reply is noted one turn later, and withd
   await send("one");
   await router.send("two");
   await started.promise;
-  await router.send("queued", context, { mode: "followUp" });
+  await router.send("queued", { mode: "followUp" });
   const inbox = await fixture.project.harness.snapshot(InboxDoc, root.id, context);
   const queued = inbox?.items.find(({ mode }) => mode === "followUp");
   assert.ok(queued);
-  await router.restoreInputs(queued.id, context);
+  await router.restoreInputs(queued.id);
   gate.resolve();
   await root.waitForIdle(context);
   assert.equal((await notes()).length, 1);
@@ -186,7 +186,7 @@ test("a note left behind by a message that never arrived doesn't block regenerat
   await retry();
   assert.deepEqual(await prompts(), ["one", "Fresh."]);
   const one = (await conversationEntries(root)).findLast((entry) => UserEntry.is(entry));
-  await send("one, edited", context, { replaces: one?.id });
+  await send("one, edited", { replaces: one?.id });
   assert.deepEqual(await prompts(), ["one, edited", "Edited."]);
 });
 

@@ -398,10 +398,9 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
         );
       }, "router to resume after question answer");
 
-      const stale = await handle.questions.create(
-        { items: [{ question: "Check generated output?" }] },
-        BACKGROUND_CONTEXT,
-      );
+      const stale = await handle.questions.create({
+        items: [{ question: "Check generated output?" }],
+      });
       const withdrawn = await withdrawRouterQuestion(handle.harness, stale.id, BACKGROUND_CONTEXT);
       assert.equal(withdrawn.status, "withdrawn");
       assert.equal(withdrawn.answers, undefined);

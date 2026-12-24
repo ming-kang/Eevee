@@ -180,10 +180,7 @@ export async function openEngineContext(
       mutationQueue,
       assertOpen,
       requireProject,
-      withProject: async (projectId, run) => {
-        using _lease = await pool.acquireProject(projectId);
-        return await run();
-      },
+      withProject: (projectId, run) => pool.withProject(projectId, run),
       projectView: (projectId) => pool.getOpenMcpView(projectId),
       projectSnapshot: (projectId) => pool.projectSnapshot(projectId),
       configApplied,

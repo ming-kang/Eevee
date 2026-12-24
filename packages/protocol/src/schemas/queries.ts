@@ -14,6 +14,7 @@ export const EntriesQuerySchema = obj({
   maxEntryId: opt(int({ minimum: 1 })),
   cursor: opt(str()),
 });
+export type EntriesQuery = Static<typeof EntriesQuerySchema>;
 
 const listTasksQueryFields = {
   status: opt(TaskListStatusFilterSchema),

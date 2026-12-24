@@ -1,4 +1,3 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type {
   ConversationView,
   ConversationWatch,
@@ -123,7 +122,7 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
       }),
     );
 
-    const snapshot = await project.snapshot(BACKGROUND_CONTEXT);
+    const snapshot = await project.snapshot();
     lastSeq = snapshot.seq;
     stream.send("snapshot", { seq: snapshot.seq, state: snapshot });
     ready = true;
@@ -225,12 +224,12 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
     ),
     streamRoute("/projects/:projectId/router/stream", ({ stream, url, params }) =>
       openConversation(stream, params.projectId, parseWindowParams(url), (project, window) =>
-        project.router.watch(BACKGROUND_CONTEXT, window),
+        project.router.watch(window),
       ),
     ),
     streamRoute(`${WORKER_PATH}/stream`, ({ stream, url, params }) =>
       openConversation(stream, params.projectId, parseWindowParams(url), (project, window) =>
-        project.tickets.watch(params.ticketId, params.workerId, BACKGROUND_CONTEXT, window),
+        project.tickets.watch(params.ticketId, params.workerId, window),
       ),
     ),
   ];

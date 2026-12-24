@@ -1,5 +1,4 @@
 import type { Models } from "@earendil-works/pi-ai";
-import type { ProjectHandle } from "@eevee/core";
 import type { ProjectDetail, ProjectId } from "@eevee/protocol";
 import type { DataDirLayout } from "./data-dir.ts";
 import type { ConfigMutationDeps, EngineKnobs } from "./engine-config.ts";
@@ -18,12 +17,3 @@ export type ProjectOpsDeps = ConfigMutationDeps & {
   readonly workspaceIndex: WorkspaceFileIndex;
   readonly requireProject: (projectId: ProjectId) => ProjectDetail;
 };
-
-export async function inProject<T>(
-  deps: ProjectOpsDeps,
-  projectId: ProjectId,
-  run: (handle: ProjectHandle) => Promise<T>,
-): Promise<T> {
-  using project = await deps.pool.acquireProject(projectId);
-  return await run(project.handle);
-}

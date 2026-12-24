@@ -13,18 +13,14 @@ function holdPreparation(handle: ProjectHandle) {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const send = handle.router.send;
-  handle.router.send = (prepare, context, options) => {
+  handle.router.send = (prepare, options) => {
     handle.router.send = send;
     assert.ok(typeof prepare === "function");
-    return send(
-      async () => {
-        entered.resolve();
-        await release.promise;
-        return prepare();
-      },
-      context,
-      options,
-    );
+    return send(async () => {
+      entered.resolve();
+      await release.promise;
+      return prepare();
+    }, options);
   };
   return { entered: entered.promise, release: release.resolve };
 }
@@ -59,7 +55,7 @@ test("Router admits slow inputs in order, independently per project, and replays
     }
     await Promise.all([first, second]);
     await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-    const { entries } = await projects.listRouterEntries(id, { order: "ascending", limit: 50 });
+    const { entries } = await projects.listEntries(id, { order: "ascending", limit: 50 });
     assert.deepEqual(
       entries
         .filter((e) => e.kind === "pi.user")
@@ -113,8 +109,8 @@ test("stop and manual compaction cannot overtake an earlier input", async () => 
       order.push("restore");
       return restoreInputs(...args);
     };
-    const stop = projects.stopRouter(id);
-    const compaction = projects.compactRouter(id);
+    const stop = projects.restoreRouterInputs(id);
+    const compaction = projects.compactRouter(id, {});
     gate.release();
     await Promise.all([sent, stop, compaction]);
     assert.deepEqual(order, ["send", "restore", "compact"]);
@@ -136,10 +132,10 @@ test("manual compaction holds a lease but releases the input queue after admissi
         return { ok: true, compacted: true };
       };
       lease.release();
-      const result = projects.compactRouter(id);
+      const result = projects.compactRouter(id, {});
       await waiting.promise;
       try {
-        await projects.stopRouter(id);
+        await projects.restoreRouterInputs(id);
         await delay(150);
         assert.equal(engine.isProjectOpen(id), true);
       } finally {

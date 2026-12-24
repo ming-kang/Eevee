@@ -107,10 +107,6 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
     code: "ticket_not_found",
   });
   await assert.rejects(project.tickets.watch(b.id, a.workerId), { code: "ticket_not_found" });
-  await assert.rejects(
-    project.tickets.observe(b.id, a.workerId, { advance: () => {}, end: () => {} }),
-    { code: "ticket_not_found" },
-  );
   await assert.rejects(project.tickets.stop(b.id, { status: "stopped", workerId: a.workerId }), {
     code: "ticket_not_found",
   });

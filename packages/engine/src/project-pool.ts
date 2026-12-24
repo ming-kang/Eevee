@@ -200,6 +200,14 @@ export class ProjectPool {
     return lease(current);
   }
 
+  async withProject<T>(
+    projectId: ProjectId,
+    run: (project: ProjectHandle) => T | Promise<T>,
+  ): Promise<T> {
+    using project = await this.acquireProject(projectId);
+    return await run(project.handle);
+  }
+
   async deleteProject<T>(
     projectId: ProjectId,
     remove: (deletion: ProjectDeletion) => Promise<T>,
@@ -350,8 +358,8 @@ export class ProjectPool {
     if (!open) return;
     this.#frames.detach(projectId);
     const [state, dirty] = await Promise.all([
-      open.handle.snapshot(BACKGROUND_CONTEXT).catch(() => undefined),
-      open.handle.needsRecovery(BACKGROUND_CONTEXT).catch(() => true),
+      open.handle.snapshot().catch(() => undefined),
+      open.handle.needsRecovery().catch(() => true),
     ]);
     let clean = false;
     try {

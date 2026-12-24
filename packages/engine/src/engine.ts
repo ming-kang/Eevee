@@ -1,6 +1,7 @@
 import type { Models } from "@earendil-works/pi-ai";
 import { errorMessage, readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
+import type { ProjectHandle } from "@eevee/core";
 import type {
   ProjectActivitySummary,
   ProjectDiagnostic,
@@ -29,7 +30,6 @@ import type { EngineStore } from "./store.ts";
 import type { WorkspaceFileIndex } from "./workspace-files.ts";
 
 export type { ScopedMcpHandle } from "./engine-mcp.ts";
-export type { ListEntriesParams } from "./engine-projects.ts";
 export type { ProjectActivityEvent, ProjectFrame } from "./event-hub.ts";
 export type { OpenProjectStorage } from "./project-pool.ts";
 export type { LoginFrame } from "./provider-login.ts";
@@ -89,6 +89,13 @@ export class Engine {
 
   acquireProject(projectId: ProjectId) {
     return this.#ctx.pool.acquireProject(projectId);
+  }
+
+  withProject<T>(
+    projectId: ProjectId,
+    run: (project: ProjectHandle) => T | Promise<T>,
+  ): Promise<T> {
+    return this.#ctx.pool.withProject(projectId, run);
   }
 
   isProjectOpen(projectId: ProjectId): boolean {

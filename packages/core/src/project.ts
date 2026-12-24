@@ -1,62 +1,37 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import type {
   Conversation,
   ConversationId,
-  ConversationView,
-  ConversationWatch,
   ConversationWindow,
   Cursor,
   EntryQuery,
-  EntryRecord,
   Extension,
   Harness,
   HarnessSettings,
-  Observation,
-  Observer,
-  Page,
   Report,
   Storage,
 } from "@earendil-works/pi-durable";
-import type {
-  BackgroundTaskRecord,
-  OutputReadOptions,
-  OutputSlice,
-  TaskManager,
-  TaskStream,
-} from "@eevee/agent";
+import type { OutputReadOptions, TaskManager } from "@eevee/agent";
 import type {
   AnswerQuestionRequest,
   BackgroundTaskId,
   CompactConversationResponse,
   DeleteRequest,
   FileThreadsQuery,
-  FileThreadsResponse,
   ListProjectTasksQuery,
   ListTasksQuery,
   MarkRequest,
   ProjectHistoryCursor,
-  ProjectHistoryPage,
   ProjectId,
-  ProjectState,
-  ProjectTaskItem,
   QuestionId,
-  QuestionLocation,
-  RestoreRouterInputsResponse,
-  RouterQuestion,
   SearchTicketsQuery,
-  SearchTicketsResponse,
-  SendRouterMessageResponse,
   StopTicketRequest,
-  Ticket,
-  TicketEventsResponse,
+  TicketEventsQuery,
   TicketId,
   TicketMentionsQuery,
-  TicketMentionsResponse,
-  TreePage,
   TreeQuery,
   WorkerId,
-  WorkerResult,
 } from "@eevee/protocol";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -78,7 +53,6 @@ import {
 } from "./question-ops.ts";
 import { retryRouter } from "./router-retry.ts";
 import {
-  type RouterDraft,
   type RouterInput,
   type RouterSendOptions,
   readRouterMessage,
@@ -98,7 +72,7 @@ import { readWorkerResult } from "./ticket-results.ts";
 import { searchTickets } from "./ticket-search.ts";
 import { workerTicketId } from "./ticket-store.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
-import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
+import type { WorkspaceFileRef } from "./workspace-paths.ts";
 
 export type { UserInput } from "@earendil-works/pi-durable";
 export type { OutputReadOptions } from "@eevee/agent";
@@ -127,153 +101,24 @@ export type OpenProjectDeps = {
   readonly onError?: (error: unknown) => void;
 };
 
-type ProjectRouterHandle = {
-  readonly work: ProjectRuntime["work"];
-  tree(query?: TreeQuery, context?: Context): Promise<TreePage>;
-  fileThreads(query: FileThreadsQuery, context?: Context): Promise<FileThreadsResponse>;
-  mark(input: MarkRequest, context?: Context): Promise<void>;
-  send(
-    input: RouterInput,
-    context?: Context,
-    options?: RouterSendOptions,
-  ): Promise<SendRouterMessageResponse>;
-  fileTarget(
-    entryId: number,
-    ref: WorkspaceFileRef,
-    context?: Context,
-  ): Promise<WorkspacePath | undefined>;
-  restoreInputs(id?: number, context?: Context): Promise<RestoreRouterInputsResponse>;
-  message(entryId: number, context?: Context): Promise<RouterDraft>;
-  retry(context?: Context): Promise<void>;
-  startCompaction(
-    instructions?: string,
-    context?: Context,
-  ): Promise<() => Promise<CompactConversationResponse>>;
-  compact(instructions?: string, context?: Context): Promise<CompactConversationResponse>;
-  entries(
-    query: Omit<EntryQuery, "conversationId">,
-    limit: number,
-    cursor?: Cursor,
-    context?: Context,
-  ): Promise<Page<EntryRecord, Cursor>>;
-  watch(context?: Context, window?: ConversationWindow): Promise<ConversationWatch>;
-  observe(
-    observer: Observer<ConversationView>,
-    context?: Context,
-    window?: ConversationWindow,
-  ): Promise<Observation<ConversationView>>;
-};
+type ProjectSession = { readonly harness: Harness; readonly root: Conversation };
 
-type ProjectTicketsHandle = {
-  list(context?: Context): Promise<Ticket[]>;
-  search(query: SearchTicketsQuery, context?: Context): Promise<SearchTicketsResponse>;
-  get(ticketId: TicketId, context?: Context): Promise<Ticket>;
-  mentions(
-    ticketId: TicketId,
-    options?: TicketMentionsQuery,
-    context?: Context,
-  ): Promise<TicketMentionsResponse>;
-  workerTicket(workerId: WorkerId, context?: Context): Promise<TicketId>;
-  result(ticketId: TicketId, workerId: WorkerId, context?: Context): Promise<WorkerResult>;
-  stop(ticketId: TicketId, input: StopTicketRequest, context?: Context): Promise<Ticket>;
-  delete(ticketId: TicketId, context?: Context, input?: DeleteRequest): Promise<TicketId>;
-  setAside(ticketId: TicketId, aside: boolean, context?: Context): Promise<Ticket>;
-  events(
-    ticketId: TicketId,
-    options?: { readonly before?: number; readonly limit?: number },
-    context?: Context,
-  ): Promise<TicketEventsResponse>;
-  entries(
-    ticketId: TicketId,
-    workerId: WorkerId,
-    query: Omit<EntryQuery, "conversationId">,
-    limit: number,
-    cursor?: Cursor,
-    context?: Context,
-  ): Promise<Page<EntryRecord, Cursor>>;
-  watch(
-    ticketId: TicketId,
-    workerId: WorkerId,
-    context?: Context,
-    window?: ConversationWindow,
-  ): Promise<ConversationWatch>;
-  observe(
-    ticketId: TicketId,
-    workerId: WorkerId,
-    observer: Observer<ConversationView>,
-    context?: Context,
-    window?: ConversationWindow,
-  ): Promise<Observation<ConversationView>>;
-};
-
-type ProjectTasksHandle = {
-  list(
-    owner: TaskOwner,
-    options?: ListTasksQuery,
-    context?: Context,
-  ): Promise<readonly BackgroundTaskRecord[]>;
-  listProject(
-    options?: ListProjectTasksQuery,
-    context?: Context,
-  ): Promise<readonly ProjectTaskItem[]>;
-  read(
-    owner: TaskOwner,
-    taskId: BackgroundTaskId,
-    options?: OutputReadOptions,
-    context?: Context,
-  ): Promise<{ readonly task: BackgroundTaskRecord; readonly output: OutputSlice }>;
-  subscribeStream(
-    owner: TaskOwner,
-    taskId: BackgroundTaskId,
-    options?: OutputReadOptions,
-    context?: Context,
-  ): Promise<TaskStream>;
-  kill(
-    owner: TaskOwner,
-    taskId: BackgroundTaskId,
-    context?: Context,
-  ): Promise<BackgroundTaskRecord>;
-};
-
-type ProjectQuestionsHandle = {
-  get(id: QuestionId, context?: Context): Promise<RouterQuestion>;
-  locate(id: QuestionId, context?: Context): Promise<QuestionLocation>;
-  list(context?: Context): Promise<RouterQuestion[]>;
-  create(input: CreateRouterQuestionInput, context?: Context): Promise<RouterQuestion>;
-  answer(
-    questionId: QuestionId,
-    input: AnswerQuestionRequest,
-    context?: Context,
-  ): Promise<RouterQuestion>;
-};
-
-export type ProjectHandle = {
-  readonly harness: Harness;
-  readonly root: Conversation;
-  readonly tasks: TaskManager;
-  readonly router: ProjectRouterHandle;
-  readonly tickets: ProjectTicketsHandle;
-  readonly backgroundTasks: ProjectTasksHandle;
-  readonly questions: ProjectQuestionsHandle;
-  snapshot(context?: Context): Promise<ProjectState>;
-  history(cursor: ProjectHistoryCursor, context?: Context): Promise<ProjectHistoryPage>;
-  subscribeEvents(listener: ProjectEventListener): () => void;
-  settled(): Promise<void>;
-  readonly busy: boolean;
-  needsRecovery(context?: Context): Promise<boolean>;
-  canEvict(context?: Context): Promise<boolean>;
-  usageReport(context?: Context): ReturnType<ProjectRuntime["usageReport"]>;
-  ticketUsage(context?: Context): ReturnType<ProjectRuntime["ticketUsage"]>;
-  readonly configStatus: ProjectRuntime["configStatus"];
-  configApplied(context?: Context): Promise<void>;
-  close(): Promise<void>;
-};
+export type ProjectHandle = ProjectSession & ReturnType<typeof projectOperations>;
 
 export async function openProject(storage: Storage, deps: OpenProjectDeps): Promise<ProjectHandle> {
   const runtime = new ProjectRuntime(deps);
-  const { harness, root } = await runtime.start(storage);
+  const session = await runtime.start(storage);
+  return Object.assign(projectOperations(deps.projectId, runtime, session), session);
+}
 
-  async function startCompaction(instructions?: string, context = BACKGROUND_CONTEXT) {
+function projectOperations(
+  projectId: ProjectId,
+  runtime: ProjectRuntime,
+  { harness, root }: ProjectSession,
+) {
+  const context = BACKGROUND_CONTEXT;
+
+  async function startCompaction(instructions?: string) {
     const task = await root.compact(instructions, context);
     return async (): Promise<CompactConversationResponse> => {
       const {
@@ -294,118 +139,102 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     };
   }
 
-  function historyAccess() {
+  function historyIndex() {
     if (!runtime.historyIndex) throw new ProjectError("not_ready", "History is unavailable.");
     return runtime.historyIndex;
   }
 
-  const router: ProjectRouterHandle = {
+  const router = {
     work: runtime.work,
-    tree: async (query = {}, context = BACKGROUND_CONTEXT) =>
-      readTree(await historyAccess()(context), query, runtime.readable),
-    fileThreads: async (query, context = BACKGROUND_CONTEXT) =>
-      readFileThreads(await historyAccess()(context), query),
-    mark: async (input, context = BACKGROUND_CONTEXT) =>
-      setMark(harness, historyAccess(), "user", input, context),
-    send: (input, context = BACKGROUND_CONTEXT, options) =>
-      runtime.sendRouterMessage(input, context, options),
-    fileTarget: (entryId, ref, context = BACKGROUND_CONTEXT) =>
-      runtime.routerFileTarget(entryId, ref, context),
-    restoreInputs: (id, context = BACKGROUND_CONTEXT) =>
-      restoreRouterInputs(harness, root, id, context),
-    message: (entryId, context = BACKGROUND_CONTEXT) =>
-      readRouterMessage(harness, root, entryId, context),
-    retry: (context = BACKGROUND_CONTEXT) => retryRouter(harness, root, context),
+    tree: async (query: TreeQuery = {}) =>
+      readTree(await historyIndex()(context), query, runtime.readable),
+    fileThreads: async (query: FileThreadsQuery) =>
+      readFileThreads(await historyIndex()(context), query),
+    mark: async (input: MarkRequest) => setMark(harness, historyIndex(), "user", input, context),
+    send: (input: RouterInput, options?: RouterSendOptions) =>
+      runtime.sendRouterMessage(input, options),
+    fileTarget: (entryId: number, ref: WorkspaceFileRef) => runtime.routerFileTarget(entryId, ref),
+    restoreInputs: (id?: number) => restoreRouterInputs(harness, root, id, context),
+    message: (entryId: number) => readRouterMessage(harness, root, entryId, context),
+    retry: () => retryRouter(harness, root, context),
     startCompaction,
-    compact: async (instructions, context) => (await startCompaction(instructions, context))(),
-    entries: (query, limit, cursor, context = BACKGROUND_CONTEXT) =>
+    compact: async (instructions?: string) => (await startCompaction(instructions))(),
+    entries: (query: Omit<EntryQuery, "conversationId">, limit: number, cursor?: Cursor) =>
       root.entries(query, limit, cursor, context),
-    watch: (context = BACKGROUND_CONTEXT, window) => root.watch(context, window),
-    observe: (observer, context = BACKGROUND_CONTEXT, window) =>
-      harness.observeConversation(root.id, observer, context, window),
+    watch: (window?: ConversationWindow) => root.watch(context, window),
   };
 
-  const tickets: ProjectTicketsHandle = {
-    list: (context = BACKGROUND_CONTEXT) => listTickets(harness, context),
-    search: (query, context = BACKGROUND_CONTEXT) => searchTickets(harness, query, context),
-    get: (ticketId, context = BACKGROUND_CONTEXT) => readTicket(harness, ticketId, context),
-    mentions: (id, options = {}, context = BACKGROUND_CONTEXT) =>
-      listTicketMentions(harness, root, deps.projectId, id, options, context),
-    workerTicket: (workerId, context = BACKGROUND_CONTEXT) =>
-      workerTicketId(harness, workerId, context),
-    result: (id, workerId, context = BACKGROUND_CONTEXT) =>
-      readWorkerResult(harness, id, workerId, context),
-    stop: (id, input, context = BACKGROUND_CONTEXT) => runtime.stopTicket(id, input, context),
-    delete: (ticketId, context = BACKGROUND_CONTEXT, input) =>
-      deleteTicket(harness, ticketId, context, input),
-    setAside: (ticketId, aside, context = BACKGROUND_CONTEXT) =>
-      updateTicketAside(harness, ticketId, aside, context),
-    events: (ticketId, options = {}, context = BACKGROUND_CONTEXT) =>
-      readTicketEvents(harness, ticketId, options, context),
-    entries: async (ticketId, workerId, query, limit, cursor, context = BACKGROUND_CONTEXT) =>
-      (await runtime.resolveTicketConversation(ticketId, workerId, context)).entries(
-        query,
-        limit,
-        cursor,
-        context,
-      ),
-    watch: async (ticketId, workerId, context = BACKGROUND_CONTEXT, window) =>
-      (await runtime.resolveTicketConversation(ticketId, workerId, context)).watch(context, window),
-    observe: async (ticketId, workerId, observer, context = BACKGROUND_CONTEXT, window) => {
-      const conversation = await runtime.resolveTicketConversation(ticketId, workerId, context);
-      return harness.observeConversation(conversation.id, observer, context, window);
-    },
+  const tickets = {
+    list: () => listTickets(harness, context),
+    search: (query: SearchTicketsQuery) => searchTickets(harness, query, context),
+    get: (id: TicketId) => readTicket(harness, id, context),
+    mentions: (id: TicketId, query: TicketMentionsQuery = {}) =>
+      listTicketMentions(harness, root, projectId, id, query, context),
+    workerTicket: (workerId: WorkerId) => workerTicketId(harness, workerId, context),
+    result: (id: TicketId, workerId: WorkerId) => readWorkerResult(harness, id, workerId, context),
+    stop: (id: TicketId, input: StopTicketRequest) => runtime.stopTicket(id, input),
+    delete: (id: TicketId, input?: DeleteRequest) => deleteTicket(harness, id, context, input),
+    setAside: (id: TicketId, aside: boolean) => updateTicketAside(harness, id, aside, context),
+    events: (id: TicketId, query: TicketEventsQuery = {}) =>
+      readTicketEvents(harness, id, query, context),
+    entries: async (
+      id: TicketId,
+      workerId: WorkerId,
+      query: Omit<EntryQuery, "conversationId">,
+      limit: number,
+      cursor?: Cursor,
+    ) => (await runtime.workerConversation(id, workerId)).entries(query, limit, cursor, context),
+    watch: async (id: TicketId, workerId: WorkerId, window?: ConversationWindow) =>
+      (await runtime.workerConversation(id, workerId)).watch(context, window),
   };
 
-  const backgroundTasks: ProjectTasksHandle = {
-    list: (owner, options, context = BACKGROUND_CONTEXT) =>
-      listTasks(harness, owner, options, context, runtime.tasks),
-    listProject: (options, context = BACKGROUND_CONTEXT) =>
-      listProjectTasks(harness, options, context, runtime.tasks),
-    read: (owner, taskId, options, context = BACKGROUND_CONTEXT) =>
+  const backgroundTasks = {
+    list: (owner: TaskOwner, query?: ListTasksQuery) =>
+      listTasks(harness, owner, query, context, runtime.tasks),
+    listProject: (query?: ListProjectTasksQuery) =>
+      listProjectTasks(harness, query, context, runtime.tasks),
+    read: (owner: TaskOwner, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
       readTaskOutput(harness, runtime.tasks, owner, taskId, options, context),
-    subscribeStream: (owner, taskId, options, context = BACKGROUND_CONTEXT) =>
+    subscribeStream: (owner: TaskOwner, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
       subscribeTaskStream(harness, runtime.tasks, owner, taskId, options, context),
-    kill: (owner, taskId, context = BACKGROUND_CONTEXT) =>
+    kill: (owner: TaskOwner, taskId: BackgroundTaskId) =>
       killTask(harness, runtime.tasks, owner, taskId, context),
   };
 
-  const questions: ProjectQuestionsHandle = {
-    get: async (id, context = BACKGROUND_CONTEXT) => {
+  const questions = {
+    get: async (id: QuestionId) => {
       const question = await readRouterQuestion(harness, id, context);
       if (!question) throw new ProjectError("question_not_found", `Unknown question ${id}`);
       return question;
     },
-    locate: (id, context = BACKGROUND_CONTEXT) => locateQuestion(harness, root, id, context),
-    list: (context = BACKGROUND_CONTEXT) => readRouterQuestions(harness, context),
-    create: (input, context = BACKGROUND_CONTEXT) => createRouterQuestion(harness, input, context),
-    answer: (questionId, input, context = BACKGROUND_CONTEXT) =>
-      answerRouterQuestion(harness, questionId, input, context),
+    locate: (id: QuestionId) => locateQuestion(harness, root, id, context),
+    list: () => readRouterQuestions(harness, context),
+    create: (input: CreateRouterQuestionInput) => createRouterQuestion(harness, input, context),
+    answer: (id: QuestionId, input: AnswerQuestionRequest) =>
+      answerRouterQuestion(harness, id, input, context),
   };
 
   return {
-    harness,
-    root,
     tasks: runtime.tasks,
     router,
     tickets,
     backgroundTasks,
     questions,
-    snapshot: (context = BACKGROUND_CONTEXT) => runtime.snapshot(context),
-    history: (cursor, context = BACKGROUND_CONTEXT) => readProjectHistory(harness, cursor, context),
-    subscribeEvents: (listener) => runtime.subscribeEvents(listener),
+    snapshot: () => runtime.snapshot(),
+    history: (cursor: ProjectHistoryCursor) => readProjectHistory(harness, cursor, context),
+    subscribeEvents: (listener: ProjectEventListener) => runtime.subscribeEvents(listener),
     settled: () => runtime.settled(),
     get busy() {
       return runtime.busy;
     },
-    needsRecovery: (context = BACKGROUND_CONTEXT) => runtime.needsRecovery(context),
-    canEvict: (context = BACKGROUND_CONTEXT) => runtime.canEvict(context),
-    usageReport: (context = BACKGROUND_CONTEXT) => runtime.usageReport(context),
-    ticketUsage: (context = BACKGROUND_CONTEXT) => runtime.ticketUsage(context),
+    needsRecovery: () => runtime.needsRecovery(),
+    canEvict: () => runtime.canEvict(),
+    usageReport: () => runtime.usageReport(),
+    ticketUsage: () => runtime.ticketUsage(),
     get configStatus() {
       return runtime.configStatus;
     },
-    configApplied: (context = BACKGROUND_CONTEXT) => runtime.configApplied(context),
+    configApplied: () => runtime.configApplied(),
     close: () => runtime.close(),
   };
 }

@@ -567,7 +567,7 @@ test("WorkspaceFileIndex is scoped per Engine instance and cleared on close", as
       assert.equal(engineA.workspaceIndex.size, 0);
       assert.equal(engineB.workspaceIndex.size, 0);
 
-      const filesA = await engineA.projects.listFiles(projA.id);
+      const filesA = await engineA.projects.listFiles(projA.id, {});
       assert.equal(filesA.files.length, 1);
       assert.equal(engineA.workspaceIndex.size, 1);
       assert.equal(engineB.workspaceIndex.size, 0);
@@ -575,7 +575,7 @@ test("WorkspaceFileIndex is scoped per Engine instance and cleared on close", as
       await engineA.close();
       assert.equal(engineA.workspaceIndex.size, 0);
 
-      const filesB = await engineB.projects.listFiles(projB.id);
+      const filesB = await engineB.projects.listFiles(projB.id, {});
       assert.equal(filesB.files.length, 1);
       assert.equal(engineB.workspaceIndex.size, 1);
     } finally {

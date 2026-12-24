@@ -207,7 +207,7 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
   assert.ok(liveTrace.includes("tool ask_router(Should I proceed with V2?): pending"), liveTrace);
   assert.equal(workerCalls, 1, "trace must not wake or trigger another LLM turn on the Worker");
 
-  const current = await f.project.tickets.get(ticket.id, BACKGROUND_CONTEXT);
+  const current = await f.project.tickets.get(ticket.id);
   const worker = current.workers.find((w) => w.id === workerId);
   assert.equal(worker?.status, "waiting");
 
@@ -218,7 +218,7 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
     "Yes, use V2.",
   );
   await waitFor(async () => {
-    const done = await f.project.tickets.get(ticket.id, BACKGROUND_CONTEXT);
+    const done = await f.project.tickets.get(ticket.id);
     return done.workers.find((w) => w.id === workerId)?.status === "replied";
   }, "worker finished after reply");
   await waitFor(() => isProjectQuiet(f.project), "project quiet");

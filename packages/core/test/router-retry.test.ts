@@ -83,7 +83,7 @@ test("Stop restores the original of a message queued just before the abort commi
       { type: "input", content: "Internal", entry: { kind: "test.notice" } },
       context,
     );
-    const sent = await router.send("Review the notes in detail.", context, {
+    const sent = await router.send("Review the notes in detail.", {
       mode: "followUp",
       original,
       request: { requestId: "late", fingerprint: "late" },
@@ -126,20 +126,20 @@ test("replacing the last message drops it and every reply to it from what the Ro
   const old = (await conversationEntries(root)).findLast((entry) => UserEntry.is(entry));
   assert.ok(kept && old);
 
-  await assert.rejects(send("Too late.", context, { replaces: kept.id }), {
+  await assert.rejects(send("Too late.", { replaces: kept.id }), {
     code: "message_not_editable",
   });
   const edit = {
     replaces: old.id,
     request: { requestId: "edit", fingerprint: "edit" },
   };
-  await send("Fix the typo.", context, edit);
+  await send("Fix the typo.", edit);
   assert.deepEqual(
     request.filter((text) => !text.startsWith("[Date:")),
     ["Keep this.", "Kept answer.", "Fix the typo."],
   );
-  assert.equal((await send("Fix the typo.", context, edit)).deduplicated, true);
-  await assert.rejects(send("Again.", context, { replaces: old.id }), {
+  assert.equal((await send("Fix the typo.", edit)).deduplicated, true);
+  await assert.rejects(send("Again.", { replaces: old.id }), {
     code: "message_not_editable",
   });
 });
@@ -168,7 +168,6 @@ test("a message is read back as it was written, with its pictures and files", as
       { type: "text", text: "<file>" },
       { type: "text", text: "Expanded" },
     ],
-    context,
     { original },
   );
   await root.waitForIdle(context);

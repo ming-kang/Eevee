@@ -11,7 +11,6 @@ import {
   type RouterQuestion,
   type TicketId,
 } from "@eevee/protocol";
-import { EngineError } from "../src/engine-error.ts";
 import { MAX_FRAME_BYTES } from "../src/live-stream.ts";
 import { apiError, createRouterWork, TEST_PROJECT_ID, withTestEngine } from "./helpers.ts";
 
@@ -96,21 +95,18 @@ test("getQuestion returns one question and rejects unknown or malformed ids", as
     const { handle } = lease;
     const preview = `diff --git a/app.ts b/app.ts\n+${"p".repeat(10_000)}`;
 
-    const created = await handle.questions.create(
-      {
-        items: [
-          {
-            question: "Pick a patch",
-            options: [
-              { label: "Patch A", description: "Apply patch", preview },
-              { label: "Skip", description: "Leave unchanged" },
-            ],
-            recommended: "Patch A",
-          },
-        ],
-      },
-      BACKGROUND_CONTEXT,
-    );
+    const created = await handle.questions.create({
+      items: [
+        {
+          question: "Pick a patch",
+          options: [
+            { label: "Patch A", description: "Apply patch", preview },
+            { label: "Skip", description: "Leave unchanged" },
+          ],
+          recommended: "Patch A",
+        },
+      ],
+    });
 
     assert.deepEqual((await client.getProjectState(projectId)).questions, [created]);
 
@@ -135,7 +131,7 @@ test("getQuestion returns one question and rejects unknown or malformed ids", as
 });
 
 test("project history rejects empty requests, unknown or duplicate keys, and invalid cursors", async () => {
-  await withTestEngine(async ({ client, engine, url, dir }) => {
+  await withTestEngine(async ({ client, url, dir }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "Validation" }))
       .project.id;
 
@@ -162,11 +158,6 @@ test("project history rejects empty requests, unknown or duplicate keys, and inv
     }
 
     await assert.rejects(
-      engine.projects.getHistory(projectId, { tickets: 0 }),
-      (err: unknown) =>
-        err instanceof EngineError && err.status === 400 && err.code === "invalid_request",
-    );
-    await assert.rejects(
       client.getProjectHistory(TEST_PROJECT_ID, { tickets: 1 }),
       apiError(404, "project_not_found"),
     );
@@ -183,10 +174,9 @@ test("live snapshots carry every pending question in full, then only recent ones
     const created: RouterQuestion[] = [];
     for (let i = 1; i <= 52; i += 1)
       created.push(
-        await handle.questions.create(
-          { items: [{ question: `Question ${i}`, options: [{ label: "Inspect", preview }] }] },
-          BACKGROUND_CONTEXT,
-        ),
+        await handle.questions.create({
+          items: [{ question: `Question ${i}`, options: [{ label: "Inspect", preview }] }],
+        }),
       );
 
     async function snapshot() {

@@ -32,7 +32,7 @@ test("the Router saves replies verbatim and edits a saved report's description, 
   const p = fixture.project;
   const { id } = await routerCreateTicket(p, { title: "Questions", body: "Fix focus and search." });
   const reportResults = async () =>
-    (await p.router.entries({ order: "ascending" }, 1000, undefined, BACKGROUND_CONTEXT)).items
+    (await p.router.entries({ order: "ascending" }, 1000)).items
       .flatMap((entry) => entry.model ?? [])
       .flatMap((message) =>
         message.role === "toolResult" && message.toolName === "report"
