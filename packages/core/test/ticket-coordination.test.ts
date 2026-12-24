@@ -14,6 +14,7 @@ import {
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
+  saveReport,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -192,19 +193,42 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   assert.doesNotMatch(partialRead, /Use sample V2/);
   assert.equal(current.status, "review");
   assert.equal(current.specVersion, 2);
-  assert.equal(current.workers.at(-1)?.reportSpecVersion, 2);
+  assert.equal(current.workers.at(-1)?.replySpecVersion, 2);
   assert.equal((await p.tickets.result(ticketId, a.workerId)).specVersion, 1);
   assert.equal((await p.tickets.result(ticketId, b.workerId)).specVersion, 2);
   assert.deepEqual(await p.questions.list(), []);
+  assert.equal((await p.tickets.result(ticketId, a.workerId)).outcome, "blocked");
+  assert.equal(current.workers[0]?.status, "blocked");
+  assert.equal(current.workers[0]?.replySpecVersion, 1);
+  assert.equal(current.workers[0]?.replySummary, "Missing sample.");
+  assert.equal(current.workers.at(-1)?.replySummary, "Verified with sample.");
+  assert.equal((await p.tickets.results(ticketId, { reportsOnly: true })).results.length, 0);
   const old = notices.find((n) => n.includes("Missing sample.")) ?? "";
-  assert.ok(old.includes(`${a.workerId}/report`));
+  assert.match(old, new RegExp(`\\[Worker blocked: ${a.workerId} on ${ticketId}\\]`));
+  assert.match(old, new RegExp(`reply=${a.workerId}:\\d+`));
   assert.match(old, /spec v1.*current v2.*recheck/i);
-  assert.doesNotMatch(
-    old.split("\n\n---\n").find((part) => part.includes("Missing sample.")) ?? "",
-    /Open to-dos/,
-  );
+  assert.doesNotMatch(old, new RegExp(`${a.workerId}/report`));
+  const oldPart = old.split("\n\n---\n").find((part) => part.includes("Missing sample.")) ?? "";
+  assert.doesNotMatch(oldPart, /Open to-dos/);
+  const newPart =
+    old.split("\n\n---\n").find((part) => part.includes("Verified with sample.")) ?? "";
+  assert.match(old, new RegExp(`\\[Worker reply: ${b.workerId} on ${ticketId}\\]`));
+  assert.ok(newPart.includes(`reply=${b.workerId}:`), newPart);
+  assert.doesNotMatch(newPart, /recheck/);
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
   assert.match(opening, new RegExp(`Worker ${a.workerId} .*blocked.*spec v1.*current v2`));
+  await assert.rejects(saveReport(p, ticketId, a.workerId), /Follow up with blocked Workers/);
+  await saveReport(p, ticketId, b.workerId, "Sample V2 verified");
+  const afterSave = await p.tickets.get(ticketId);
+  assert.equal(afterSave.workers[0]?.status, "blocked");
+  assert.equal(afterSave.workers.at(-1)?.status, "reported");
+  assert.deepEqual(
+    (await p.tickets.results(ticketId, { reportsOnly: true })).results.map((row) => [
+      row.workerId,
+      row.description,
+    ]),
+    [[b.workerId, "Sample V2 verified"]],
+  );
 });
 
 test("queued notices keep the original report and warn the Router when the spec changes before delivery", async (t) => {
@@ -244,14 +268,15 @@ test("queued notices keep the original report and warn the Router when the spec 
   );
   assert.equal(entries.length, 1);
   const notice = parseNoticeData(entries[0]?.data);
-  assert.ok(notice?.type === "ticket_reports" && notice.reports.length === 1);
-  const report = notice.reports[0];
+  assert.ok(notice?.type === "worker_replies" && notice.replies.length === 1);
+  const report = notice.replies[0];
   assert.ok(report);
   assert.equal(report.body, "Original evidence.");
   assert.equal(report.specVersion, 1);
   assert.equal(report.currentSpecVersion, 3);
   const content = entries[0]?.model?.map(messageText).join("\n") ?? "";
-  assert.ok(content.startsWith(`[Worker report: ${report.workerId} on ${report.ticketId}]`));
+  assert.ok(content.startsWith(`[Worker reply: ${report.workerId} on ${report.ticketId}]`));
+  assert.match(content, new RegExp(`reply=${report.workerId}:\\d+; spec v1`));
   assert.match(content, /spec v1.*current v3.*recheck/i);
   assert.doesNotMatch(content, /current v2/);
   assert.match(content, /Original evidence\./);

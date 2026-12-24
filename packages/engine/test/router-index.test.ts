@@ -264,7 +264,7 @@ test("the calendar groups local days without holes, even at midnight and after a
       event(0, 1, new Date(2023, 11, 31, 23, 59).getTime(), "Earlier year"),
       event(1, 2, start - 1, "Previous day"),
       event(2, 3, start, "Case-sensitive 🌟", { ticketId }),
-      event(3, 4, end - 1, "Report text", { source: "report", ticketId }),
+      event(3, 4, end - 1, "Reply text", { source: "reply", ticketId }),
     ];
     index.replaceTail(0, [...leapDay, event(4, 5, end, "New month")], 5);
     assert.deepEqual(
@@ -279,13 +279,14 @@ test("the calendar groups local days without holes, even at midnight and after a
       ["2024-03", "2024-02"],
     );
     assert.deepEqual(index.calendar("day", { from: start, until: end }), [
-      { date: "2024-02-29", total: 2, users: 1, reports: 1, firstUser: "Case-sensitive 🌟" },
+      { date: "2024-02-29", total: 2, users: 1, replies: 1, firstUser: "Case-sensitive 🌟" },
     ]);
-    assert.deepEqual(index.calendar("day", { ticketId, source: "report" }), [
-      { date: "2024-02-29", total: 1, users: 0, reports: 1, firstUser: null },
+    assert.deepEqual(index.calendar("day", { ticketId, source: "reply" }), [
+      { date: "2024-02-29", total: 1, users: 0, replies: 1, firstUser: null },
     ]);
+    assert.deepEqual(index.search({ source: "reply", limit: 5 }), [leapDay[3]]);
     index.replaceTail(3, [], 6);
-    assert.deepEqual(index.calendar("year", { source: "report" }), []);
+    assert.deepEqual(index.calendar("year", { source: "reply" }), []);
     assert.equal(index.calendar("month", {})[0]?.date, "2024-02");
   } finally {
     index.close();

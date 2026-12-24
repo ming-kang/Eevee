@@ -49,7 +49,8 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
         ),
         source: opt(
           StringEnum(ROUTER_HISTORY_SOURCES, {
-            description: "browse/search: filter by speaker or exchange type",
+            description:
+              "browse/search: filter by speaker or exchange type (reply is a raw Worker reply, not a saved report)",
           }),
         ),
         ticketId: opt(str({ description: "browse/search: restrict to one Ticket" })),

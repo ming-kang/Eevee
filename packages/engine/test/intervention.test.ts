@@ -16,6 +16,7 @@ import {
   ApiErrorSchema,
   annotationBlock,
   BackgroundTaskId,
+  isReport,
   type ProjectId,
   parseConversationView,
   parseFilePart,
@@ -41,6 +42,7 @@ import {
   withTempDir,
   withTestEngine,
 } from "./helpers.ts";
+import { saveReportArgs } from "./report-workflow.ts";
 
 let sharedCtx: TestEngineContext | undefined;
 async function sharedEngine(): Promise<TestEngineContext> {
@@ -819,9 +821,19 @@ test("Router messages share attachments, workspace mentions, templates and skill
     const routerSeen: Message[] = [];
     const workerSeen: Message[] = [];
     let ticketId: TicketId;
+    let saveCall: ReturnType<typeof saveReportArgs> | undefined;
     const responseFactory: FauxResponseFactory = async (ctx) => {
       const m = lastMessage(ctx);
+      if (m?.role === "toolResult" && m.toolName === "report") {
+        return fauxAssistantMessage("Report action recorded.");
+      }
       if (m?.role === "user") {
+        if (messageText(m) === "Save report") {
+          assert.ok(saveCall);
+          return fauxAssistantMessage([fauxToolCall("report", saveCall)], {
+            stopReason: "toolUse",
+          });
+        }
         const content = m.content;
         if (Array.isArray(content) && content.some((part) => part.type === "image")) {
           routerSeen.push(m);
@@ -890,8 +902,28 @@ test("Router messages share attachments, workspace mentions, templates and skill
         const opening = page.entries.find((entry) => entry.kind === "pi.user");
         assert.match(JSON.stringify(opening), /blobUrl/);
         assert.ok(!JSON.stringify(opening).includes(image.data));
-        const workerId = (await client.getTicket(id, ticketId)).ticket.workers[0]?.id;
+        const { ticket: pendingTicket } = await client.getTicket(id, ticketId);
+        const workerId = pendingTicket.workers[0]?.id;
         assert.ok(workerId);
+        assert.equal(pendingTicket.workers[0]?.status, "review");
+        assert.equal(pendingTicket.workers[0]?.replySummary, "Inspected.");
+        assert.ok(pendingTicket.workers[0]?.replySpecVersion);
+        const pendingResult = (await client.getTicketResult(id, ticketId, workerId)).result;
+        assert.equal(pendingResult.description, undefined);
+        assert.equal(isReport(pendingResult), false);
+        saveCall = saveReportArgs(pendingResult, "Layout findings");
+        await client.sendRouterMessage(id, { text: "Save report" });
+        await waitFor(
+          async () =>
+            (await client.getTicket(id, ticketId)).ticket.workers.find((w) => w.id === workerId)
+              ?.status === "reported",
+          "Worker report saved",
+        );
+        const savedResult = (await client.getTicketResult(id, ticketId, workerId)).result;
+        assert.equal(savedResult.description, "Layout findings");
+        assert.equal(savedResult.text, "Inspected.");
+        assert.equal(isReport(savedResult), true);
+        assert.equal((await client.getTicket(id, ticketId)).ticket.status, "review");
         const late = await work.send(ticketId, { kind: "send", workerId }, "Too late");
         assert.equal(late.reported, true);
         assert.equal(late.workerId, workerId);

@@ -37,7 +37,7 @@ const sources = {
   assistant: "Router",
   worker: "Worker",
   dispatch: "Dispatch",
-  report: "Report",
+  reply: "Reply",
   question: "Question",
   tool: "Tool",
   compaction: "Compaction",
@@ -68,7 +68,9 @@ export default function HistoryTree({
     around: editEntryId,
     ...(search && { query: search }),
   });
-  const [anchor, setAnchor] = useState(editEntryId);
+  const [anchor, setAnchor] = useState<Pick<TreeRow, "entryId" | "workerId"> | undefined>(
+    editEntryId ? { entryId: editEntryId } : undefined,
+  );
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<MarkDraft>();
   const [revision, refresh] = useState(0);
@@ -81,7 +83,7 @@ export default function HistoryTree({
     revision,
   );
   const { months, visible } = treeGroups(page?.rows ?? [], folded);
-  const selected = treeSelection(visible, anchor);
+  const selected = treeSelection(visible, anchor?.entryId, anchor?.workerId);
   const initial = page?.rows.find((row) => row.entryId === editEntryId);
   useEffect(() => {
     if (initial) setDraft((previous) => previous ?? editMark(initial));
@@ -98,7 +100,7 @@ export default function HistoryTree({
 
   function navigate(next: TreeQuery) {
     setQuery(next);
-    setAnchor(next.around);
+    setAnchor(next.around ? { entryId: next.around } : undefined);
     setFolded(new Set());
   }
 
@@ -145,7 +147,7 @@ export default function HistoryTree({
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const next = visible[visible.indexOf(selected) + (event.key === "ArrowDown" ? 1 : -1)];
-      if (next) setAnchor(next.entryId);
+      if (next) setAnchor(next);
     }
   }
 
@@ -187,7 +189,7 @@ export default function HistoryTree({
                   mode,
                   date: query.date,
                   query: query.query,
-                  around: anchor ?? selected?.entryId,
+                  around: anchor?.entryId ?? selected?.entryId,
                 })
               }
             >
@@ -265,7 +267,7 @@ export default function HistoryTree({
                     <ul>
                       {items.map((row) => (
                         <HistoryRow
-                          key={row.entryId}
+                          key={`${row.entryId}:${row.workerId ?? row.source}`}
                           row={row}
                           active={row === selected}
                           draft={draft}
@@ -310,7 +312,7 @@ function HistoryRow({
   row: TreeRow;
   active: boolean;
   draft?: MarkDraft;
-  select: (id: number) => void;
+  select: (row: TreeRow) => void;
   choose: (row: TreeRow) => void;
   edit: (mark: MarkDraft) => void;
   openRelated: (id: number) => void;
@@ -332,7 +334,7 @@ function HistoryRow({
           type="button"
           className="tree-main"
           onClick={() => choose(row)}
-          onFocus={() => select(entryId)}
+          onFocus={() => select(row)}
           aria-current={active}
           aria-pressed={link ? linked : undefined}
           disabled={!!draft && !canLink(draft, row)}
@@ -347,6 +349,7 @@ function HistoryRow({
           <span className="tree-source">
             {t(sources[source])}
             {row.ticketId && ` · ${row.ticketId}`}
+            {row.workerId && ` · ${row.workerId}`}
           </span>
           <span className="tree-preview">{treePreview(row)}</span>
         </button>
@@ -357,7 +360,7 @@ function HistoryRow({
             title={label}
             aria-label={label}
             onClick={() => {
-              select(entryId);
+              select(row);
               edit(editMark(row));
             }}
           >

@@ -16,10 +16,10 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
-  reviewReport,
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
+  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -36,7 +36,7 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
         return reply(
           [
             call("report", {
-              action: "approve",
+              action: "describe",
               ticketId: ticketBId,
               workerId: workerAId,
               description: "Wrong ticket.",
@@ -84,7 +84,8 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
     },
   );
 
-  await reviewReport(project, a.id, a.workerId);
+  await saveReport(project, a.id, a.workerId);
+  await saveReport(project, b.id, b.workerId, "Beta verified.");
   await assert.rejects(
     routerUpdateTicket(project, b.id, {
       status: "done",
@@ -102,7 +103,7 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
         artifacts: [{ title: "Cross", workerId: a.workerId }],
       },
     }),
-    /approved|Link findings only to cited evidence/,
+    { code: "invalid_request", message: /Link findings only to cited evidence/ },
   );
   await assert.rejects(project.tickets.result(b.id, a.workerId), { code: "ticket_not_found" });
   await assert.rejects(project.tickets.entries(b.id, a.workerId, {}, 10), {
@@ -130,8 +131,14 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
     toolResults.map((item) => item.error),
     [true, true],
   );
-  assert.equal((await project.tickets.result(a.id, a.workerId)).accepted, true);
-  assert.equal((await project.tickets.result(a.id, a.workerId)).description, "Verified.");
+  const savedA = await project.tickets.result(a.id, a.workerId);
+  assert.equal(savedA.outcome, "review");
+  assert.equal(savedA.description, "Verified.");
+  assert.ok(!("accepted" in savedA));
+  assert.deepEqual(
+    (await project.tickets.results(b.id, { reportsOnly: true })).results.map((row) => row.workerId),
+    [b.workerId],
+  );
 
   const stopped = await project.tickets.stop(b.id, { status: "stopped", allWorkers: true });
   assert.equal(stopped.status, "stopped");
@@ -194,8 +201,8 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
       [1, first.workerId, "Evidence from First."],
     ],
   );
-  await reviewReport(project, id, first.workerId, true, "First evidence.");
-  await reviewReport(project, id, second.workerId, true, "Second evidence.");
+  await saveReport(project, id, first.workerId, "First evidence.");
+  await saveReport(project, id, second.workerId, "Second evidence.");
 
   const current = await project.tickets.get(id);
   const acceptance = {
@@ -303,7 +310,7 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
   await routerUpdateTicket(project, id, { body: "Re-audit with new spec." });
   const third = await routerSendTicket(project, id, { kind: "start", title: "Third" }, "Noted.");
   await waitFor(() => isProjectQuiet(project), "third report");
-  await reviewReport(project, id, third.workerId);
+  await saveReport(project, id, third.workerId);
   const reopened = await project.tickets.get(id);
   await assert.rejects(
     routerUpdateTicket(project, id, {

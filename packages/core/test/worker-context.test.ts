@@ -31,6 +31,7 @@ import {
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
+  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -360,7 +361,8 @@ test("finished Workers keep their original budget until compaction", async () =>
   try {
     const { project, config } = f;
     const t = await startTicket(project, { title: "Limits", prompt: "Inspect" });
-    await waitFor(() => isProjectQuiet(project), "Worker report");
+    await waitFor(() => isProjectQuiet(project), "Worker reply");
+    await saveReport(project, t.id, t.workerId);
     const worker = await project.harness.conversation(
       workerConversationId(t.workerId),
       BACKGROUND_CONTEXT,

@@ -9,9 +9,10 @@ const FRAMING: ReadonlySet<string> = new Set([
   DATE_ANCHOR_ENTRY_KIND,
   GENUI_CHECK_ENTRY_KIND,
   REPLY_RECOVERY_ENTRY_KIND,
+  ROUTER_RETRY_ENTRY_KIND,
 ]);
 
-/** Whether Eevee wrote this entry around the user's messages. The model reads it as a user message. */
+/** Whether Eevee wrote this entry around the user's messages rather than as a user prompt. */
 export const isFramingEntry = ({ kind }: { readonly kind: string }) => FRAMING.has(kind);
 
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -46,7 +47,7 @@ type TurnEntry = {
 const field = (value: unknown, key: string): unknown =>
   value !== null && typeof value === "object" ? Reflect.get(value, key) : undefined;
 
-function readsOnly(name: string, args: unknown): boolean {
+export function readsOnly(name: string, args: unknown): boolean {
   if (READ_ONLY_TOOLS.has(name)) return true;
   const action = field(args, "action");
   return typeof action === "string" && !!READ_ONLY_ACTIONS.get(name)?.includes(action);
@@ -68,6 +69,10 @@ function scriptReadsOnly(details: unknown): boolean {
   });
 }
 
+export function toolCallReadsOnly(name: string, args: unknown, resultDetails?: unknown): boolean {
+  return name === "codemode" ? scriptReadsOnly(resultDetails) : readsOnly(name, args);
+}
+
 export function replaceableMessage(entries: readonly TurnEntry[]): number | undefined {
   const sent = entries.findLast(({ kind }) => kind === "pi.user")?.id;
   if (sent === undefined) return undefined;
@@ -82,8 +87,6 @@ export function replaceableMessage(entries: readonly TurnEntry[]): number | unde
   );
   const harmless = messages
     .flatMap(({ role, content }) => (role === "assistant" ? extractContentToolCalls(content) : []))
-    .every(({ id, name, arguments: args }) =>
-      name === "codemode" ? scriptReadsOnly(results.get(id)) : readsOnly(name, args),
-    );
+    .every(({ id, name, arguments: args }) => toolCallReadsOnly(name, args, results.get(id)));
   return harmless ? sent : undefined;
 }

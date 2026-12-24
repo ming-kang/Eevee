@@ -461,7 +461,7 @@ function RouterScreen({
       step="router"
       title={t("Choose the Router model")}
       description={t(
-        "The Router talks with you, plans the work and reviews what comes back. Pick a model you trust.",
+        "The Router is your general agent: it works with you directly and brings in Workers when helpful. Pick a model you trust.",
       )}
       form={form}
       submit={async () => {
@@ -511,7 +511,7 @@ function WorkersScreen({
       step="workers"
       title={t("Set up Worker profiles")}
       description={t(
-        "Workers do the hands-on work. The Router picks a profile for each task, and only sees the ones with a model.",
+        "Workers take on delegated parts in their own context. Give the Router profiles it can draw on; it only sees the ones with a model.",
       )}
       form={form}
       submit={async () => {

@@ -135,7 +135,7 @@ test("whole-Ticket impact includes active executors and detached services from f
   const stopping = worker(22, 2, "stopping");
   const delivered = worker(33, 3, "review");
   const current = { ...ticket([running, stopping, delivered]), activeTasks: 1 };
-  assert.deepEqual(affectedStopWorkers(current), [running, stopping]);
+  assert.deepEqual(affectedStopWorkers(current), [running, stopping, delivered]);
   assert.deepEqual(
     stopScopeTasks([task("task-5", 33, { detached: true })], current.id).map(
       (item) => item.workerId,

@@ -159,7 +159,10 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.match(routerBaseline.sections?.["model-profiles"] ?? "", /`profile`.*`worker start`/);
     assert.equal(routerBaseline.sections?.tools?.includes("- history:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ask_user:"));
-    for (const name of ["write", "edit", "bash", "powershell", "tasks", "codemode"]) {
+    for (const name of ["read", "write", "edit", "bash", "tasks"]) {
+      assert.ok(routerBaseline.sections?.tools?.includes(`- ${name}:`), `Router offers ${name}`);
+    }
+    for (const name of ["powershell", "codemode", "ls", "find", "grep"]) {
       assert.equal(
         routerBaseline.sections?.tools?.includes(`- ${name}:`),
         false,
@@ -167,9 +170,9 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       );
     }
     const routerRules = routerBaseline.sections?.rules ?? "";
-    assert.equal(routerRules.includes("bash"), false);
+    assert.ok(routerRules.includes("bash"));
     assert.equal(routerRules.includes("powershell"), false);
-    assert.equal(routerRules.includes("Never poll tasks"), false);
+    assert.ok(routerRules.includes("Never poll tasks"));
     assert.ok(routerBaseline.sections?.rules?.includes("final decisions"));
 
     const workerSysEntries1 = await systemEntries(workerConv);

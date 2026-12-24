@@ -106,7 +106,10 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
 
 const a = TicketId.from(1);
 const b = TicketId.from(2);
-const history = Array.from({ length: 100 }, (_, i) => worker(1000 + i));
+const history = Array.from({ length: 100 }, (_, i) => ({
+  ...worker(1000 + i),
+  status: "reported" as const,
+}));
 
 test("active project queries read only the Router and Workers with live tasks, including services after delivery", async () => {
   const service = task(20, { detached: true });

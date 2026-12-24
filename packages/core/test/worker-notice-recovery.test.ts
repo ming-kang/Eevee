@@ -7,8 +7,8 @@ import {
   extractContentText,
   parseNoticeData,
   type TicketId,
-  type TicketReportNoticeData,
   WorkerId,
+  type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, TicketDoc, WorkerRunDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
@@ -65,16 +65,16 @@ const RUNS = {
   1: { outcome: "blocked", text: BLOCKED, edited: ["src/a.ts"] },
   2: { outcome: "review", text: DELIVERED, edited: ["src/b.ts"] },
 } as const;
-function noticeParts(data: unknown, content: unknown): TicketReportNoticeData[] {
+function noticeParts(data: unknown, content: unknown): WorkerReplyNoticeData[] {
   const notice = parseNoticeData(data);
-  if (notice?.type !== "ticket_reports") return [];
+  if (notice?.type !== "worker_replies") return [];
   const text = extractContentText(content);
-  for (const report of notice.reports) {
+  for (const report of notice.replies) {
     assert.ok(text.includes(`${report.workerId} on ${report.ticketId}] ${report.title}`), text);
     assert.ok(text.includes(report.body));
     assert.ok(text.includes(formatEditedPaths(report.editedPaths)));
   }
-  return notice.reports;
+  return notice.replies;
 }
 
 async function queuedBatch(project: ProjectHandle) {
@@ -88,11 +88,7 @@ async function queuedBatch(project: ProjectHandle) {
   return noticeParts(item.entry?.data, item.content);
 }
 
-async function expectReports(
-  project: ProjectHandle,
-  seed: Seeded,
-  parts: TicketReportNoticeData[],
-) {
+async function expectReports(project: ProjectHandle, seed: Seeded, parts: WorkerReplyNoticeData[]) {
   const ticket = await project.tickets.get(seed.id);
   assert.deepEqual(parts.map((p) => p.dispatchNo).sort(), [1, 2]);
   for (const run of [1, 2] as const) {
@@ -215,17 +211,24 @@ test("a fresh Worker preserves queued reports until an explicit stop withdraws t
   assert.equal((await p.tickets.get(id)).workers.at(-1)?.status, "running");
   await p.tickets.stop(id, { status: "stopped", allWorkers: true });
   assert.deepEqual(await queuedBatch(p), []);
-  assert.deepEqual(await outbox(p.harness), [`${a3.workerId}:3:stopped`]);
+  assert.deepEqual(await outbox(p.harness), [
+    `${s.a}:1:stopped`,
+    `${s.b}:2:stopped`,
+    `${a3.workerId}:3:stopped`,
+  ]);
   release.resolve();
   f.config.update(({ limits, ...c }) => ({ ...c, limits: { ...limits, maxActiveWorkers: 2 } }));
   await p.configApplied();
   await wait(() => fx.isProjectQuiet(p), "explicit stop");
-  assert.equal((await p.tickets.result(id, s.a)).text, BLOCKED);
-  assert.equal((await p.tickets.result(id, s.b)).text, DELIVERED);
-  assert.equal((await p.tickets.result(id, a3.workerId)).outcome, "stopped");
+  for (const idToCheck of [s.a, s.b, a3.workerId])
+    assert.equal((await p.tickets.result(id, idToCheck)).outcome, "stopped");
   assert.deepEqual(
     (await deliveredReports(p)).map((part) => [part.dispatchNo, part.status]),
-    [[3, "stopped"]],
+    [
+      [1, "stopped"],
+      [2, "stopped"],
+      [3, "stopped"],
+    ],
   );
 });
 

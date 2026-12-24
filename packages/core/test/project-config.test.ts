@@ -161,24 +161,14 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
     assert.ok(initial.sections.skills?.includes("Use read to load"));
 
     const initialRouter = await renderAgentSections(project, project.root);
-    for (const name of ["read", "ticket", "ask_user"]) {
+    for (const name of ["read", "write", "edit", "bash", "tasks", "ticket", "ask_user"]) {
       assert.ok(toolNames(initialRouter.agent).includes(name), `Router offers ${name}`);
       assert.ok(
         initialRouter.agent.callable.some((tool) => tool.name === name),
         `Router can call ${name}`,
       );
     }
-    for (const name of [
-      "write",
-      "edit",
-      "bash",
-      "powershell",
-      "tasks",
-      "codemode",
-      "ls",
-      "find",
-      "grep",
-    ]) {
+    for (const name of ["powershell", "codemode", "ls", "find", "grep"]) {
       assert.equal(
         toolNames(initialRouter.agent).includes(name),
         false,
@@ -219,6 +209,8 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
     const router = await renderAgentSections(project, project.root);
     assert.ok(toolNames(router.agent).includes("edit"));
     assert.ok(toolNames(router.agent).includes("codemode"));
+    assert.ok(toolNames(router.agent).includes("bash"));
+    assert.ok(toolNames(router.agent).includes("tasks"));
     for (const name of ["find", "grep"]) {
       assert.equal(toolNames(router.agent).includes(name), false, `${name} stays nested-only`);
       assert.ok(

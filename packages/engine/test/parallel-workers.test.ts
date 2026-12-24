@@ -3,6 +3,8 @@ import { type TestContext, test } from "node:test";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import {
   applyProjectChange,
+  isReport,
+  type ProjectId,
   type ProjectState,
   type StopTicketRequest,
   type TicketId,
@@ -10,6 +12,7 @@ import {
   type UpdateTicketRequest,
   WorkerId,
 } from "@eevee/protocol";
+import type { EeveeClient } from "@eevee/protocol/client";
 import {
   apiError,
   createRouterWork,
@@ -18,8 +21,11 @@ import {
   startTestEngine,
   waitFor,
 } from "./helpers.ts";
+import { saveReportArgs } from "./report-workflow.ts";
 
 async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
+  let clientRef: EeveeClient | undefined;
+  let reviewProjectId: ProjectId | undefined;
   let reviewTicketId: TicketId;
   const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
   const entered = new Set<string>();
@@ -31,17 +37,15 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
       const text = last?.role === "user" ? messageText(last) : "";
       if (text.startsWith("Review ")) {
         const workerId = WorkerId.parse(text.slice("Review ".length));
-        return reply(
-          [
-            call("report", {
-              action: "approve",
-              ticketId: reviewTicketId,
-              workerId,
-              description: `Accepted ${workerId}`,
-            }),
-          ],
-          { stopReason: "toolUse" },
+        assert.ok(clientRef && reviewProjectId);
+        const { result } = await clientRef.getTicketResult(
+          reviewProjectId,
+          reviewTicketId,
+          workerId,
         );
+        return reply([call("report", saveReportArgs(result, `Accepted ${workerId}`))], {
+          stopReason: "toolUse",
+        });
       }
       if (text.endsWith("[Assignment]\nlaunch service")) {
         const node = JSON.stringify(process.execPath.replaceAll("\\", "/"));
@@ -77,6 +81,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     },
   });
   const { client, dir } = engine;
+  clientRef = client;
   const streamAbort = new AbortController();
   let state: ProjectState | undefined;
   let stream: Promise<void> | undefined;
@@ -91,6 +96,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
   });
   const projectId = (await client.createProject({ workspaces: [dir], title: "Parallel" })).project
     .id;
+  reviewProjectId = projectId;
   const work = await createRouterWork(engine.engine, projectId);
   t.after(() => work[Symbol.dispose]());
   const ticketId = (await work.create({ title: "Shared Ticket" })).id;
@@ -243,13 +249,27 @@ test("the SDK merges concurrent to-do checks, and live events keep Worker progre
   p.release("A");
   p.release("B");
   await waitFor(async () => (await p.ticket()).status === "review", "both reports");
+  const replied = await p.ticket();
+  assert.deepEqual(
+    [a.workerId, b.workerId].map((id) => {
+      const w = replied.workers.find((item) => item.id === id);
+      return [w?.replySpecVersion, w?.replySummary];
+    }),
+    [
+      [brief.specVersion, "A report"],
+      [brief.specVersion, "B report"],
+    ],
+  );
   const revised = await p.update({ body: "Use the new sample." });
   assert.equal(revised.specVersion, brief.specVersion + 1);
   const revisedSummary = (await p.client.getProjectState(p.projectId)).tickets[0];
   assert.equal(revisedSummary?.workerProgress, undefined);
-  assert.equal(revised.workers.at(-1)?.reportSpecVersion, brief.specVersion);
-  for (const { workerId } of [a, b])
-    assert.equal((await p.result(workerId)).specVersion, brief.specVersion);
+  assert.equal(revised.workers.at(-1)?.replySpecVersion, brief.specVersion);
+  for (const { workerId } of [a, b]) {
+    const result = await p.result(workerId);
+    assert.equal(result.specVersion, brief.specVersion);
+    assert.equal(isReport(result), false);
+  }
   await p.checkProjection();
 });
 
@@ -302,29 +322,39 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   assert.equal(stopping.status, "stopping");
   assert.deepEqual(
     stopping.workers.map((w) => w.status),
-    ["review", "stopping", "stopped"],
+    ["stopping", "stopping", "stopped"],
   );
   await waitFor(async () => (await p.ticket()).status === "stopped", "all work stopped");
   const stopped = await p.ticket();
   assert.equal(stopped.activeTasks, 0);
   assert.deepEqual(
     stopped.workers.map((w) => w.status),
-    ["review", "stopped", "stopped"],
+    ["stopped", "stopped", "stopped"],
   );
   assert.deepEqual([...p.aborted], ["B"]);
   assert.equal(p.entered.has("C"), false);
   assert.equal((await task()).status, "cancelled");
   assert.deepEqual(await p.stop(stop), stopped);
-  assert.equal((await p.result(a.workerId)).text, "Service ready.");
+  const aResult = await p.result(a.workerId);
+  assert.equal(aResult.outcome, "stopped");
+  assert.equal(aResult.text, undefined);
+  assert.equal(isReport(aResult), false);
   const expected = [
     [3, c.workerId, "stopped", "Worker C"],
     [2, b.workerId, "stopped", "Worker B"],
-    [1, a.workerId, "review", "Worker launch service"],
+    [1, a.workerId, "stopped", "Worker launch service"],
   ];
   assert.deepEqual(await p.results(), expected);
   await p.checkProjection();
-  const ended = (await p.events())
-    .filter((e) => e.type === "run.ended")
+  const allEnded = (await p.events()).filter((e) => e.type === "run.ended");
+  assert.ok(
+    allEnded.some(
+      (e) =>
+        e.dispatchNo === a.dispatchNo && e.workerId === a.workerId && e.data.outcome === "review",
+    ),
+  );
+  const ended = allEnded
+    .filter((e) => e.data.outcome === "stopped")
     .sort((x, y) => (y.dispatchNo ?? 0) - (x.dispatchNo ?? 0));
   assert.deepEqual(
     ended.map((e) => [e.dispatchNo, e.workerId, e.data.outcome]),
@@ -354,17 +384,35 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   const ready = await p.ticket();
   await assert.rejects(
     p.update({ status: "done", expectedRevision: ready.revision, acceptance: chosen }),
-    {
-      code: "invalid_request",
-    },
+    { code: "ticket_busy" },
   );
+  assert.equal(isReport(await p.result(a.workerId)), false);
   await p.client.sendRouterMessage(p.projectId, { text: `Review ${a.workerId}` });
-  await waitFor(async () => (await p.result(a.workerId)).accepted === true, "Router accepted A");
+  await waitFor(
+    async () => (await p.ticket()).workers.find((w) => w.id === a.workerId)?.status === "reported",
+    "Router saved A's report",
+  );
+  assert.equal(isReport(await p.result(a.workerId)), true);
+  assert.equal((await p.result(a.workerId)).description, `Accepted ${a.workerId}`);
+  await p.stop({ status: "stopped", workerId: b.workerId });
+  await waitFor(
+    async () => (await p.ticket()).workers.find((w) => w.id === b.workerId)?.status === "stopped",
+    "B assignment stopped while awaiting feedback",
+  );
+  assert.equal((await p.ticket()).status, "review");
   await assert.rejects(
     p.update({
       status: "done",
       expectedRevision: (await p.ticket()).revision,
       acceptance: { reportWorkers: [b.workerId] },
+    }),
+    { code: "invalid_request" },
+  );
+  await assert.rejects(
+    p.update({
+      status: "done",
+      expectedRevision: (await p.ticket()).revision,
+      acceptance: { reportWorkers: [] },
     }),
     { code: "invalid_request" },
   );
@@ -393,7 +441,11 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   await waitFor(async () => (await p.ticket()).status === "review", "reopened report");
   const secondChoice = { reportWorkers: [c.workerId], conclusion: "pass" };
   await p.client.sendRouterMessage(p.projectId, { text: `Review ${c.workerId}` });
-  await waitFor(async () => (await p.result(c.workerId)).accepted === true, "Router accepted C");
+  await waitFor(
+    async () => (await p.ticket()).workers.find((w) => w.id === c.workerId)?.status === "reported",
+    "Router saved C's report",
+  );
+  assert.equal(isReport(await p.result(c.workerId)), true);
   const reopened = await p.ticket();
   await assert.rejects(
     p.update({ status: "done", expectedRevision: first.revision, acceptance: secondChoice }),

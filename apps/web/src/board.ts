@@ -2,6 +2,7 @@ import type {
   TicketSummary as Ticket,
   TicketAcceptance,
   TicketId,
+  TicketWorker,
   TicketWorkerProgress,
   TodoId,
   WorkerId,
@@ -9,9 +10,8 @@ import type {
 import type { LocaleKey } from "./i18n-core.ts";
 import type { TimelineTarget } from "./project-events-core.ts";
 import type { MessageFocus, QuoteAnchor } from "./quote.ts";
-import type { ReportTranscript } from "./ticket-results-core.ts";
 
-export type TicketPanel = TimelineTarget | ReportTranscript;
+export type TicketPanel = TimelineTarget;
 
 export const TICKET_TABS = {
   overview: "Overview",
@@ -91,13 +91,34 @@ export const TICKET_STATUS_LABELS = {
   done: "Done",
 } as const satisfies Record<Ticket["status"], LocaleKey>;
 
-export function workerStatusLabel(worker: {
+const WORKER_STATUS_LABELS = {
+  running: "Running",
+  stopping: "Stopping",
+  review: "Waiting for feedback",
+  blocked: "Waiting for feedback",
+  reported: "Report saved",
+  failed: "Failed",
+  stopped: "Stopped",
+} as const satisfies Record<TicketWorker["status"], LocaleKey>;
+
+export function ticketStatusLabel({
+  status,
+  phase,
+}: {
   status: Ticket["status"];
+  phase?: TicketWorkerProgress["phase"];
+}) {
+  if (status === "running" && phase) return phase === "queued" ? "Queued" : "Waiting for Router";
+  return TICKET_STATUS_LABELS[status];
+}
+
+export function workerStatusLabel(worker: {
+  status: TicketWorker["status"];
   phase?: TicketWorkerProgress["phase"];
 }) {
   if (worker.status === "running" && worker.phase)
     return worker.phase === "queued" ? "Queued" : "Waiting for Router";
-  return TICKET_STATUS_LABELS[worker.status];
+  return WORKER_STATUS_LABELS[worker.status];
 }
 
 export function workerProgressSummary(

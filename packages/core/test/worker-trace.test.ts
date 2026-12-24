@@ -60,7 +60,7 @@ test("worker trace folds successful tools, preserves error snippets, strips tick
         traceOutputs.push(text);
       }
 
-      if (text.startsWith("[Worker report:") && routerPhase === 0) {
+      if (text.startsWith("[Worker reply:") && routerPhase === 0) {
         routerPhase = 1;
         return fauxAssistantMessage(
           [fauxToolCall("worker", { action: "trace", workerId, turns: 2 })],

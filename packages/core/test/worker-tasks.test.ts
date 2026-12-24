@@ -20,6 +20,7 @@ import {
   openTestProject,
   routerSendTicket,
   routerUpdateTicket,
+  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -32,6 +33,7 @@ test("tool and compaction changes reach active Workers but leave finished Worker
     const p = fixture.project;
     const a = await startTicket(p, { title: "Worker A", prompt: "A1" });
     await waitFor(() => isProjectQuiet(p), "Worker A report");
+    await saveReport(p, a.id, a.workerId);
     fixture.config.update((current) => ({
       ...current,
       limits: { ...current.limits, maxActiveWorkers: 0 },

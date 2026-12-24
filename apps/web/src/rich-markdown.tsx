@@ -138,14 +138,15 @@ function TicketRefCard({
   const href = addressOf(refData, env.projectId);
 
   if (refData.kind === "worker") {
+    const report = refData.view === "report";
     return (
       <PlaceLink
         href={href}
-        className="eevee-card eevee-card-report"
+        className={report ? "eevee-card eevee-card-report" : "eevee-card"}
         open={() => env.openBoardRef(refData)}
       >
-        <span className="eevee-card-icon" data-kind="report">
-          <ClipboardCheck aria-hidden="true" />
+        <span className="eevee-card-icon" data-kind={report ? "report" : "worker"}>
+          {report ? <ClipboardCheck aria-hidden="true" /> : <FileText aria-hidden="true" />}
         </span>
         <span className="eevee-card-body">
           <span className="eevee-card-title-row">

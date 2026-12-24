@@ -48,7 +48,7 @@ test("parallel report notice attributes outcome to the Worker and reports active
   const second = await routerSendTicket(p, id, { kind: "start", title: "Second" }, "Second task.");
   await waitFor(() => notices.length >= 1, "first report notice");
   const notice = notices[0] ?? "";
-  assert.ok(notice.startsWith(`[Worker report: ${second.workerId} on ${id}]`), notice);
+  assert.ok(notice.startsWith(`[Worker reply: ${second.workerId} on ${id}]`), notice);
   assert.equal(notice.includes(`Ticket ${id} [review]`), false, notice);
   assert.match(notice, new RegExp(`1 other Worker still running on ${id}\\.`));
   release.resolve();
@@ -90,11 +90,20 @@ test("user-stopped Worker notice instructs the Router not to restart or replace 
   assert.match(notice, /Do not restart or replace it unless the user asks/i);
 });
 
-test("report approve stays compact while other reports remain pending and returns the full Ticket on the final approval", async (t) => {
+test("report save stays compact while other replies await feedback and returns the full Ticket on the final save", async (t) => {
   const gate = Promise.withResolvers<void>();
   let started = 0;
-  const workerIds: WorkerId[] = [];
+  const allWorkerIds: WorkerId[] = [];
+  const replyRefs = new Map<string, string>();
   const receipts: string[] = [];
+  let saveIndex = 0;
+  const nextSave = () => {
+    const next = allWorkerIds[saveIndex++];
+    if (!next) return undefined;
+    const ref = replyRefs.get(next);
+    assert.ok(ref, `reply ref for ${next}`);
+    return call("report", { action: "save", reply: ref, description: `Checked ${next}.` });
+  };
   const body = Array.from(
     { length: 24 },
     (_, i) => `Requirement ${i + 1}: compare value to row ${i + 3} of data.csv without editing.`,
@@ -104,38 +113,21 @@ test("report approve stays compact while other reports remain pending and return
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text === "Review all.") {
-        const next = workerIds.shift();
-        if (next) {
-          return reply(
-            [
-              call("report", {
-                action: "approve",
-                ticketId: id,
-                workerId: next,
-                description: "Checked.",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
+      if (text.startsWith("[Worker reply:")) {
+        for (const match of text.matchAll(/reply=(w-\d+:\d+)/g)) {
+          const ref = match[1];
+          if (ref) replyRefs.set(ref.split(":")[0] ?? "", ref);
         }
+        return reply([call("end_turn", {})], { stopReason: "toolUse" });
+      }
+      if (text === "Review all.") {
+        const toolCall = nextSave();
+        if (toolCall) return reply([toolCall], { stopReason: "toolUse" });
       }
       if (last?.role === "toolResult" && last.toolName === "report") {
         receipts.push(text);
-        const next = workerIds.shift();
-        if (next) {
-          return reply(
-            [
-              call("report", {
-                action: "approve",
-                ticketId: id,
-                workerId: next,
-                description: "Checked.",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
+        const toolCall = nextSave();
+        if (toolCall) return reply([toolCall], { stopReason: "toolUse" });
         return reply([call("end_turn", {})], { stopReason: "toolUse" });
       }
       if (text.startsWith("[Worker ") || text.startsWith("Ticket t-")) {
@@ -154,7 +146,7 @@ test("report approve stays compact while other reports remain pending and return
   const { id } = await routerCreateTicket(p, { title: "Audit", body });
   for (const label of ["A", "B", "C"]) {
     const sent = await routerSendTicket(p, id, { kind: "start", title: label }, `Check ${label}.`);
-    workerIds.push(sent.workerId);
+    allWorkerIds.push(sent.workerId);
   }
   await waitFor(() => started === 3, "all active");
   gate.resolve();
@@ -164,8 +156,18 @@ test("report approve stays compact while other reports remain pending and return
   assert.equal(receipts.length, 3);
   assert.equal(receipts[0]?.includes(body), false);
   assert.equal(receipts[1]?.includes(body), false);
-  assert.match(receipts[0] ?? "", /Pending review:/);
+  assert.match(receipts[0] ?? "", /Saved eevee:w-\d+\/report\. Assignment ended\./);
+  assert.match(receipts[0] ?? "", /Awaiting feedback: w-\d+, w-\d+/);
   assert.equal(receipts[2]?.includes(body), true);
+  assert.match(receipts[2] ?? "", /Awaiting feedback: none/);
+  const settled = await p.tickets.get(id);
+  for (const workerId of allWorkerIds) {
+    const worker = settled.workers.find((item) => item.id === workerId);
+    assert.equal(worker?.status, "reported");
+    assert.equal(worker?.replySummary, `Checked ${workerId}.`);
+    assert.equal(worker?.replySpecVersion, 1);
+    assert.equal((await p.tickets.result(id, workerId)).description, `Checked ${workerId}.`);
+  }
 });
 
 test("Worker opening prompt separates Ticket from Assignment, marks independent checks across compaction, and versions spec updates", async (t) => {

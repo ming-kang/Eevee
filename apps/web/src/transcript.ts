@@ -176,8 +176,8 @@ type LoopState = {
 
 function noticeSources(notice?: NoticeData): readonly TicketSource[] {
   if (notice?.type === "ticket_message") return [{ ticketId: notice.ticketId }];
-  if (notice?.type !== "ticket_reports") return [];
-  return notice.reports.map(({ ticketId, title }) => ({ ticketId, title }));
+  if (notice?.type !== "worker_replies") return [];
+  return notice.replies.map(({ ticketId, title }) => ({ ticketId, title }));
 }
 
 export function streamingThought(thinking: string, thinkingActive: boolean): Prose {
@@ -875,13 +875,20 @@ export function silenceBackgroundCoordination(
       continue;
     }
     if (item.kind === "worked") {
-      if (origin === "user" || reveal?.startsWith("tool:")) {
-        const steps = item.steps.filter(
-          (step) =>
-            (reveal !== undefined && toolAnchor(step) === reveal) ||
-            (origin === "user" &&
-              (isThoughtStep(step) || step.name !== "end_turn" || step.status === "failed")),
-        );
+      if (origin !== "unknown" || reveal?.startsWith("tool:")) {
+        const steps = item.steps.filter((step) => {
+          if (reveal !== undefined && toolAnchor(step) === reveal) return true;
+          if (origin === "user")
+            return isThoughtStep(step) || step.name !== "end_turn" || step.status === "failed";
+          return (
+            origin === "background" &&
+            isToolStep(step) &&
+            (step.name === "edit" ||
+              step.name === "write" ||
+              step.name === "bash" ||
+              step.name === "powershell")
+          );
+        });
         if (steps.some((step) => isToolStep(step)))
           result.push({ ...item, steps, autoOpen: false, liveThinking: undefined });
       }

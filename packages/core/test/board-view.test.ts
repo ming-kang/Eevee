@@ -9,10 +9,10 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
-  reviewReport,
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
+  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -111,7 +111,7 @@ test("closing, reopening and deleting Tickets keeps the view and its pages compl
   assert.deepEqual(seen, new Set([old.id, ...closed.slice(0, 39)]));
 });
 
-test("a stuck Ticket names the Worker and reason, and a Router description replaces the report text", async (t) => {
+test("a stuck Ticket names the Worker and reason without publishing a report", async (t) => {
   const f = await openTestProject({ responses: workerReplies() });
   t.after(() => f.close());
   const p = f.project;
@@ -132,8 +132,9 @@ test("a stuck Ticket names the Worker and reason, and a Router description repla
   await settled();
   assert.equal((await p.tickets.get(blocked.id)).workers.at(-1)?.status, "failed");
   assert.equal((await stuckRow(blocked.id))?.reason, reason, "a later failure hides nothing");
-  await reviewReport(p, blocked.id, blocked.workerId, false, "Needs a **certificate**.");
-  assert.equal((await stuckRow(blocked.id))?.reason, "Needs a certificate.");
+  await assert.rejects(saveReport(p, blocked.id, blocked.workerId), { code: "invalid_request" });
+  assert.equal((await stuckRow(blocked.id))?.reason, reason);
+  assert.deepEqual((await p.tickets.results(blocked.id, { reportsOnly: true })).results, []);
 
   const long = await startTicket(p, { title: "Publish", prompt: "At length. Block." });
   await settled();

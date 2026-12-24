@@ -11,7 +11,7 @@ import { InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
 import { applyProjectChange, type ProjectChange, parseNoticeData, TodoId } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
 import { DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
-import { admitNotice, ticketReportNotice } from "../src/notice.ts";
+import { admitNotice, workerReplyNotice } from "../src/notice.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -23,10 +23,10 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
-  reviewReport,
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
+  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -129,7 +129,7 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
     const entries = await project.router.entries({ order: "ascending" }, 100);
     const batches = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
     assert.equal(batches.length, 2);
-    assert.ok(batches.every((item) => parseNoticeData(item.data)?.type === "ticket_reports"));
+    assert.ok(batches.every((item) => parseNoticeData(item.data)?.type === "worker_replies"));
     assert.deepEqual(
       (await project.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT))?.pending,
       [],
@@ -268,7 +268,7 @@ test("only stopping a Ticket withdraws earlier questions and undelivered reports
         admitNotice(
           tx,
           project.root,
-          ticketReportNotice([
+          workerReplyNotice([
             report(followUp, 9001, "earlier report"),
             report(keep, 9003, "keep this report"),
           ]),
@@ -277,11 +277,7 @@ test("only stopping a Ticket withdraws earlier questions and undelivered reports
     );
     const stopId = await project.harness.commit(
       (tx) =>
-        admitNotice(
-          tx,
-          project.root,
-          ticketReportNotice([report(stop, 9002, "stale stop report")]),
-        ),
+        admitNotice(tx, project.root, workerReplyNotice([report(stop, 9002, "stale stop report")])),
       BACKGROUND_CONTEXT,
     );
     const initialInbox = await project.harness.snapshot(
@@ -407,7 +403,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
       async () => (await project.tickets.get(outline.id)).status === "review",
       "first Ticket report",
     );
-    await reviewReport(project, outline.id, sent.workerId);
+    await saveReport(project, outline.id, sent.workerId);
     const reviewed = await project.tickets.get(outline.id);
     assert.equal(
       (await project.tickets.result(outline.id, sent.workerId)).text,

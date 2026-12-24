@@ -25,7 +25,7 @@ import { RunProfile } from "./ticket-profile.tsx";
 import { reportRecordView } from "./ticket-results-core.ts";
 import { TicketStopDialog } from "./ticket-tasks.tsx";
 import { ErrorLine } from "./ui.tsx";
-import { workerDisplayName, workerOutcome } from "./worker-targets.ts";
+import { workerDisplayName, workerOutcome, workerStopRequest } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 type SessionProps = {
@@ -169,7 +169,7 @@ export function TicketSession(props: SessionProps) {
   }, [inactive]);
   const worker = ticket.workers.find((item) => item.id === panel.workerId);
   const outcome = worker && workerOutcome(ticket, worker);
-  const canStop = worker?.status === "running" && ticket.status === "running";
+  const canStop = worker ? workerStopRequest(ticket, worker) !== undefined : false;
   useEffect(() => {
     if (inactive || !canStop) return;
     function shortcut(event: KeyboardEvent) {

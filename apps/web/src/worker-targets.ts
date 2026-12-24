@@ -10,18 +10,30 @@ import { workerStatusLabel } from "./board.ts";
 import type { LocaleKey } from "./i18n-core.ts";
 import { failureSection } from "./run-feedback.ts";
 
+const FEEDBACK_STATUSES: ReadonlySet<TicketWorker["status"]> = new Set([
+  "running",
+  "review",
+  "blocked",
+]);
+
 export function workerStopRequest(
   ticket: Ticket,
   target: Pick<TicketWorker, "id">,
 ): StopTicketRequest | undefined {
   const worker = ticket.workers.find((item) => item.id === target.id);
-  return ticket.status === "running" && worker?.status === "running"
+  return !isClosedTicket(ticket) &&
+    ticket.status !== "stopping" &&
+    worker &&
+    FEEDBACK_STATUSES.has(worker.status)
     ? { status: "stopped", workerId: worker.id }
     : undefined;
 }
 
 export function ticketStopRequest(ticket: Ticket): StopTicketRequest | undefined {
-  return ticket.status === "running" || (ticket.activeTasks > 0 && ticket.status !== "stopping")
+  if (isClosedTicket(ticket) || ticket.status === "stopping") return undefined;
+  return ticket.status === "running" ||
+    ticket.activeTasks > 0 ||
+    ticket.workers.some((worker) => FEEDBACK_STATUSES.has(worker.status))
     ? { status: "stopped", allWorkers: true, expectedRevision: ticket.revision }
     : undefined;
 }
@@ -47,18 +59,15 @@ export function canContinueTicket(ticket: Ticket) {
   return isClosedTicket(ticket) || isStuckTicket(ticket);
 }
 
-export function workerHasReport({ status, reportSpecVersion }: TicketWorker) {
-  return reportSpecVersion !== undefined || status === "review" || status === "blocked";
+export function workerHasReport({ status }: Pick<TicketWorker, "status">) {
+  return status === "reported";
 }
 
 export function workerOutcome(
-  ticket: Pick<Ticket, "closedThrough">,
+  _ticket: Pick<Ticket, "closedThrough">,
   worker: TicketWorker,
-): { status: Ticket["status"]; label: LocaleKey } {
-  const settled = worker.status === "review" && worker.dispatchNo <= (ticket.closedThrough ?? 0);
-  return settled
-    ? { status: "done", label: "Done" }
-    : { status: worker.status, label: workerStatusLabel(worker) };
+): { status: TicketWorker["status"]; label: LocaleKey } {
+  return { status: worker.status, label: workerStatusLabel(worker) };
 }
 
 export function workerFailureSettings(workers: readonly TicketWorker[]) {

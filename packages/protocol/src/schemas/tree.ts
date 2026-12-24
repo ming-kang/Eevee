@@ -1,5 +1,5 @@
 import { arr, bool, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
-import { QuestionId, TicketId } from "../ids.ts";
+import { QuestionId, TicketId, WorkerId } from "../ids.ts";
 import { ActorSchema } from "./common.ts";
 
 export const ROUTER_HISTORY_SOURCES = [
@@ -8,7 +8,7 @@ export const ROUTER_HISTORY_SOURCES = [
   "question",
   "dispatch",
   "worker",
-  "report",
+  "reply",
 ] as const;
 export type RouterHistorySource = (typeof ROUTER_HISTORY_SOURCES)[number];
 
@@ -48,6 +48,7 @@ const TreeRowSchema = obj({
   preview: str(),
   marks: arr(HistoryMarkSchema),
   ticketId: opt(TicketId.schema),
+  workerId: opt(WorkerId.schema),
   questionId: opt(QuestionId.schema),
   toolCallId: opt(str()),
 });

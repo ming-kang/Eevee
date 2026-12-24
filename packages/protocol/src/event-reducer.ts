@@ -68,7 +68,7 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
         title: stuck.title,
         ...(stuck.failure
           ? { failure: { ...stuck.failure } }
-          : stuck.reportSummary && { reason: stuck.reportSummary }),
+          : stuck.replySummary && { reason: stuck.replySummary }),
       },
     }),
     activeTasks: ticket.activeTasks,

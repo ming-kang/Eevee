@@ -130,8 +130,7 @@ const manageActions = {
   report: {
     list: { doing: "Listing reports", done: "Listed reports" },
     read: { doing: "Reading report", done: "Read report" },
-    approve: { doing: "Approving report", done: "Approved report" },
-    reject: { doing: "Rejecting report", done: "Rejected report" },
+    save: { doing: "Saving report", done: "Saved report" },
     describe: { doing: "Updating report description", done: "Updated report description" },
   },
   history: {
@@ -183,15 +182,17 @@ export function toolSummary(step: ToolStep): string {
       return join(text("pattern"), text("path"));
     case "ls":
       return join(text("path") ?? ".");
-    case "ticket":
+    case "ticket": {
+      const workers = Array.isArray(args.reportWorkers)
+        ? args.reportWorkers.filter((id) => typeof id === "string").join(", ")
+        : undefined;
       return join(
         actionOperand("ticket"),
         text("ticketId"),
         text("title") ?? text("text") ?? text("value") ?? text("section"),
-        Array.isArray(args.reportWorkers)
-          ? args.reportWorkers.filter((id) => typeof id === "string").join(", ")
-          : undefined,
+        workers || text("conclusion"),
       );
+    }
     case "worker":
       return join(
         actionOperand("worker"),
@@ -200,7 +201,12 @@ export function toolSummary(step: ToolStep): string {
         text("title") ?? text("message"),
       );
     case "report":
-      return join(actionOperand("report"), text("ticketId"), text("workerId"), text("description"));
+      return join(
+        actionOperand("report"),
+        text("ticketId"),
+        text("reply") ?? text("workerId"),
+        text("description"),
+      );
     case "ask_router":
       return join(text("question"));
     case "ask_user": {

@@ -130,10 +130,10 @@ test("only settled, linkable exchanges carry an original entry ID for marking", 
 });
 
 const report = (id: number, ...reports: [string, string][]) => ({
-  ...e(id, [u("Worker report")], "eevee.notice"),
+  ...e(id, [u("Worker reply")], "eevee.notice"),
   data: {
-    type: "ticket_reports",
-    reports: reports.map(([ticketId, title]) => ({
+    type: "worker_replies",
+    replies: reports.map(([ticketId, title]) => ({
       ticketId,
       title,
       body: "Done.",
@@ -144,10 +144,10 @@ const report = (id: number, ...reports: [string, string][]) => ({
     })),
   },
 });
-test("report notices show durable text outside chat and stay silent in chat", () => {
+test("worker reply notices show durable text outside chat and stay silent in chat", () => {
   const [notice] = reduce([report(1, ["t-1", "Sample"])]);
   assert.ok(notice?.kind === "notice");
-  assert.equal(notice.text, "Worker report");
+  assert.equal(notice.text, "Worker reply");
   assert.deepEqual(silenceBackgroundCoordination([notice]), []);
 });
 
@@ -305,6 +305,47 @@ test("annotation pairs are searchable alongside attached files without leaking s
   assert.equal(user.text, "按新版");
   assert.equal(findMatches(rows, "请复核").length, 1);
   assert.equal(findMatches(rows, "ticketId").length, 0);
+});
+
+test("background turns show file edits and shell commands while keeping coordination quiet", () => {
+  const direct = [
+    ["edit", { path: "src/a.ts" }],
+    ["write", { path: "src/b.ts" }],
+    ["bash", { command: "git status" }],
+    ["powershell", { command: "Get-Location" }],
+  ] as const;
+  const entries = [
+    e(1, [u("Ticket t-1 replied")], "eevee.notice"),
+    e(
+      2,
+      [
+        a([
+          ...direct.map(([name], index) => c(`direct-${index}`, name, {})),
+          c("t", "ticket", { action: "list" }),
+          c("r", "read", { path: "README.md" }),
+          c("end", "end_turn"),
+        ]),
+      ],
+      "pi.assistant",
+    ),
+    ...[...direct.map((_, index) => `direct-${index}`), "t", "r", "end"].map((id, index) =>
+      e(10 + index, [r(id, "ok")], "pi.tool"),
+    ),
+  ];
+  const visible = silenceBackgroundCoordination(reduce(entries));
+  assert.equal(visible.length, 1);
+  assert.deepEqual(
+    stepsOf(visible[0]).map(({ name }) => name),
+    ["edit", "write", "bash", "powershell"],
+  );
+  assert.equal(visible[0]?.kind === "worked" && visible[0].autoOpen, false);
+
+  const quiet = reduce([
+    e(1, [u("Ticket t-1 replied")], "eevee.notice"),
+    e(2, [a([c("t", "ticket", { action: "list" }), c("end", "end_turn")])], "pi.assistant"),
+    e(3, [r("t", "ok"), r("end", "ok")], "pi.tool"),
+  ]);
+  assert.deepEqual(silenceBackgroundCoordination(quiet), []);
 });
 
 test("silent turns leave no placeholders; user tools stay folded while live thinking is visible", () => {
@@ -526,6 +567,12 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
       "Accepted ticket",
       "t-1 · w-1, w-2",
     ],
+    [
+      "ticket",
+      { action: "accept", ticketId: "t-1", reportWorkers: [], conclusion: "Verified locally" },
+      "Accepted ticket",
+      "t-1 · Verified locally",
+    ],
     ["ticket", { action: "stop", ticketId: "t-1" }, "Stopped ticket", "t-1"],
     ["ticket", { action: "progress", text: "Checking Edge" }, "Reported progress", "Checking Edge"],
     ["ticket", { action: "outcome", value: "blocked" }, "Set outcome", "blocked"],
@@ -547,15 +594,9 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
     ["report", { action: "read", ticketId: "t-1", workerId: "w-1" }, "Read report", "t-1 · w-1"],
     [
       "report",
-      { action: "approve", ticketId: "t-1", workerId: "w-1", description: "Verified" },
-      "Approved report",
-      "t-1 · w-1 · Verified",
-    ],
-    [
-      "report",
-      { action: "reject", ticketId: "t-1", workerId: "w-1", description: "Recheck" },
-      "Rejected report",
-      "t-1 · w-1 · Recheck",
+      { action: "save", reply: "w-1:123", description: "Verified" },
+      "Saved report",
+      "w-1:123 · Verified",
     ],
     [
       "report",
@@ -597,8 +638,7 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
     ["worker", { action: "read" }, "Reading Worker"],
     ["report", { action: "list" }, "Listing reports"],
     ["report", { action: "read" }, "Reading report"],
-    ["report", { action: "approve" }, "Approving report"],
-    ["report", { action: "reject" }, "Rejecting report"],
+    ["report", { action: "save" }, "Saving report"],
     ["report", { action: "describe" }, "Updating report description"],
     ["ask_router", {}, "Asking Router"],
     ["ask_user", { kind: "question" }, "Asking you"],
@@ -636,10 +676,10 @@ test("step headings and outcomes are localized, including file names and nested 
 });
 
 test("the transcript renders live actions, finished steps and grouped work in Chinese", () => {
-  const review = {
+  const saved = {
     key: "1",
     name: "report",
-    args: { action: "approve", workerId: "w-1", ticketId: "t-1" },
+    args: { action: "save", reply: "w-1:12", description: "Verified" },
     output: "",
     status: "done",
   } as const;
@@ -647,19 +687,19 @@ test("the transcript renders live actions, finished steps and grouped work in Ch
     toolAction("report", { args: { action: "read" }, status: "running" }, "zh-CN"),
     "正在读取报告",
   );
-  assert.equal(stepHeading(review, "zh-CN").label, "报告已通过审阅");
+  assert.equal(stepHeading(saved, "zh-CN").label, "已收录报告");
   assert.equal(
     summarizeWork(
       [
-        review,
-        { ...review, key: "2", args: { ...review.args, workerId: "w-2" } },
-        { ...review, key: "3", name: "ticket", args: { action: "accept", ticketId: "t-1" } },
-        { ...review, key: "4", name: "ask_router", args: { question: "Are we done?" } },
+        saved,
+        { ...saved, key: "2", args: { ...saved.args, reply: "w-2:15" } },
+        { ...saved, key: "3", name: "ticket", args: { action: "accept", ticketId: "t-1" } },
+        { ...saved, key: "4", name: "ask_router", args: { question: "Are we done?" } },
       ],
       3,
       "zh-CN",
     ),
-    "已批准 2 份报告，已验收 1 张工单，已向 Router 提问",
+    "已收录 2 份报告，已验收 1 张工单，已向 Router 提问",
   );
 });
 
@@ -706,14 +746,14 @@ test("work summaries distinguish model operations and count distinct subjects", 
   assert.equal(
     summarizeWork(
       [
-        step("a", "report", { action: "approve", ticketId: "t-1", workerId: "w-1" }),
-        step("b", "report", { action: "approve", ticketId: "t-2", workerId: "w-3" }),
-        step("c", "report", { action: "reject", ticketId: "t-1", workerId: "w-2" }),
+        step("a", "report", { action: "save", reply: "w-1:10", description: "A" }),
+        step("b", "report", { action: "save", reply: "w-3:20", description: "B" }),
+        step("c", "report", { action: "save", reply: "w-1:10", description: "A again" }),
         step("d", "report", { action: "describe", ticketId: "t-1", workerId: "w-2" }),
       ],
       4,
     ),
-    "Approved 2 reports, rejected 1 report, described 1 report",
+    "Saved 2 reports, described 1 report",
   );
   assert.equal(
     summarizeWork(

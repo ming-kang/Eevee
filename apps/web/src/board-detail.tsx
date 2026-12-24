@@ -38,6 +38,7 @@ import {
   type TicketPanel,
   type TicketTab,
   ticketAnchor,
+  ticketStatusLabel,
   workerStatusLabel,
 } from "./board.ts";
 import { ticketTodoProgress } from "./board-list-core.ts";
@@ -78,7 +79,6 @@ import {
   ticketStopRequest,
   workerDisplayName,
   workerFailureSettings,
-  workerHasReport,
 } from "./worker-targets.ts";
 import { ChangesContext } from "./workspace-changes.ts";
 
@@ -187,7 +187,12 @@ function TicketControls({
   const action = useAction();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [confirmingStop, setConfirmingStop] = useState(false);
-  const active = ticket.status === "running" || ticket.status === "stopping";
+  const stop = ticketStopRequest(ticket);
+  const active =
+    ticket.status === "running" ||
+    ticket.status === "stopping" ||
+    ticket.status === "review" ||
+    stop !== undefined;
   return (
     <>
       <ErrorLine message={action.error} />
@@ -203,7 +208,7 @@ function TicketControls({
           <Trash2 />
         </button>
       )}
-      {ticketStopRequest(ticket) && (
+      {stop && (
         <button
           type="button"
           className="icon"
@@ -284,7 +289,6 @@ function TicketAttention({
   ticket,
   workers,
   open,
-  report,
   openSettings,
   resume,
 }: {
@@ -292,7 +296,6 @@ function TicketAttention({
   ticket: Ticket;
   workers: TicketWorker[];
   open: (panel: TicketPanel) => void;
-  report: DeliveryActions["report"];
   openSettings: BoardDetailProps["openSettings"];
   resume: ReactNode;
 }) {
@@ -310,11 +313,7 @@ function TicketAttention({
             type="button"
             className="ticket-progress-worker"
             key={worker.id}
-            onClick={() =>
-              !failure && workerHasReport(worker)
-                ? report(worker.id)
-                : open({ kind: "run", workerId: worker.id })
-            }
+            onClick={() => open({ kind: "run", workerId: worker.id })}
           >
             <span className="ticket-progress-heading">
               {workerDisplayName(worker)}
@@ -323,7 +322,7 @@ function TicketAttention({
             <span className="ticket-attention-reason">
               {failure
                 ? failureSummary(failure, t)
-                : (worker.reportSummary ?? t(workerStatusLabel(worker)))}
+                : (worker.replySummary ?? t(workerStatusLabel(worker)))}
             </span>
           </button>
         );
@@ -371,7 +370,7 @@ function TicketOverview({
   const { t } = useI18n();
   const workers = ticketProgressRows(ticket, progress);
   const phase = idlePhase({ status: ticket.status, workerProgress: progress });
-  const ticketLabel = workerStatusLabel({ status: ticket.status, phase });
+  const ticketLabel = ticketStatusLabel({ status: ticket.status, phase });
   const attention = stuckWorkers(ticket);
   const tasks = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -399,7 +398,6 @@ function TicketOverview({
           ticket={ticket}
           workers={attention}
           open={open}
-          report={actions.report}
           openSettings={openSettings}
           resume={resume}
         />
@@ -808,10 +806,16 @@ export function BoardDetail(props: BoardDetailProps) {
               const node = range.startContainer;
               const element = node instanceof Element ? node : node.parentElement;
               if (resultFocus && element?.closest(".ticket-result-body"))
-                return {
-                  text,
-                  source: { kind: "report", ticketId: ticket.id, workerId: resultFocus.workerId },
-                };
+                return resultFocus.view === "report"
+                  ? {
+                      text,
+                      source: {
+                        kind: "report",
+                        ticketId: ticket.id,
+                        workerId: resultFocus.workerId,
+                      },
+                    }
+                  : { text };
               if (delivery || element?.closest(".ticket-acceptance")) {
                 const revision = delivery?.revision ?? ticket.acceptance?.revision;
                 if (revision)

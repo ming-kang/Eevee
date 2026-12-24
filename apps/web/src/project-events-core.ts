@@ -22,6 +22,7 @@ import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client
 import { TICKET_STATUS_LABELS } from "./board.ts";
 import type { Translate } from "./i18n-core.ts";
 import { failureTitle } from "./run-feedback.ts";
+import { type ReportTranscript, reportTranscript } from "./ticket-results-core.ts";
 import { TASK_STATUS_LABELS } from "./worker-tasks-core.ts";
 
 export const RECENT_TASK_MS = 5 * 60 * 1000;
@@ -89,6 +90,7 @@ export type TimelineRun = {
 };
 
 export type TimelineTarget =
+  | ReportTranscript
   | { readonly kind: "run"; readonly workerId: WorkerId }
   | { readonly kind: "task"; readonly taskId: BackgroundTaskId; readonly workerId: WorkerId };
 
@@ -96,6 +98,9 @@ export function timelineItemTarget(item: TimelineItem): TimelineTarget | undefin
   if (item.kind === "task") {
     const workerId = item.started?.workerId ?? item.ended?.workerId;
     return workerId === undefined ? undefined : { kind: "task", taskId: item.taskId, workerId };
+  }
+  if (item.kind === "event" && item.event.type === "run.ended" && item.event.workerId) {
+    return reportTranscript({ workerId: item.event.workerId, entryRef: item.event.data.replyRef });
   }
   if (item.kind === "event" && item.event.type === "run.steered") {
     return item.event.workerId === undefined
@@ -220,11 +225,9 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       return event.data.text;
     case "report.described":
       return t(
-        event.data.accepted === true
-          ? "Report accepted: {description}"
-          : event.data.accepted === false
-            ? "Report not accepted: {description}"
-            : "Report described: {description}",
+        event.data.saved
+          ? "Report saved: {description}"
+          : "Report description updated: {description}",
         { description: event.data.description },
       );
     case "todo.checked":
@@ -238,9 +241,9 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
     case "run.ended":
       switch (event.data.outcome) {
         case "review":
-          return t(event.data.reportRef ? "Report ready" : "Run ended");
+          return t(event.data.replyRef ? "Reply received" : "Run ended");
         case "blocked":
-          return t(event.data.reportRef ? "Blocked: report ready" : "Blocked");
+          return t(event.data.replyRef ? "Blocked: reply received" : "Blocked");
         case "stopped":
           return t("Run stopped");
         case "failed":

@@ -10,6 +10,7 @@ import {
 import {
   API_PREFIX,
   ApiErrorSchema,
+  isReport,
   type ProjectId,
   parseWithSchema,
   type TicketId,
@@ -26,6 +27,7 @@ import {
   withTempDir,
   withTestEngine,
 } from "./helpers.ts";
+import { replyReference, saveReportArgs } from "./report-workflow.ts";
 
 test("Ticket results keep each run addressable during later work, after compaction, and across restart", async () => {
   await withTempDir(async (dir) => {
@@ -34,36 +36,48 @@ test("Ticket results keep each run addressable during later work, after compacti
     await mkdir(workspace, { recursive: true });
     const secondRunStarted = Promise.withResolvers<void>();
     const releaseSecondRun = Promise.withResolvers<void>();
+    let saveAReply = "";
+    let saveBReply = "";
     const responseFactory: FauxResponseFactory = async (context) => {
       const last = lastMessage(context);
       const text = last === undefined ? "" : messageText(last);
       if (text.startsWith("[Worker ")) return fauxAssistantMessage("Router acknowledged.");
-      if (text === "Describe A")
+      if (last?.role === "toolResult" && last.toolName === "report")
+        return fauxAssistantMessage("Router recorded report action.");
+      if (text === "Save A")
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("report", {
+              action: "save",
+              reply: saveAReply,
+              description: "A delivery report",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      if (text === "Save B")
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("report", {
+              action: "save",
+              reply: saveBReply,
+              description: "Saved B",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      if (text === "Describe A" || text === "Describe unsaved B")
         return fauxAssistantMessage(
           [
             fauxToolCall("report", {
               action: "describe",
               ticketId,
-              workerId: firstWorker,
+              workerId: text === "Describe A" ? firstWorker : secondWorker,
               description: "Verified A",
             }),
           ],
           { stopReason: "toolUse" },
         );
-      if (text === "Reject A" || text === "Accept B") {
-        const accepted = text === "Accept B";
-        return fauxAssistantMessage(
-          [
-            fauxToolCall("report", {
-              action: accepted ? "approve" : "reject",
-              ticketId,
-              workerId: accepted ? secondWorker : firstWorker,
-              description: accepted ? "Accepted B" : "Rejected A",
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      }
       if (last?.role === "toolResult" && last.toolName === "write") {
         const requestedB = context.messages.some(
           (message) => message.role === "user" && messageText(message).includes("deliver B"),
@@ -117,7 +131,22 @@ test("Ticket results keep each run addressable during later work, after compacti
         );
         const { ticket: overview } = await client.getTicket(projectId, ticketId);
         assert.equal(overview.workers[0]?.id, firstWorker);
-        assert.equal((await readFirstResult(client)).result.text, "Report A");
+        assert.equal(overview.workers[0]?.status, "review");
+        assert.equal(overview.workers[0]?.replySummary, "Report A");
+        assert.equal(overview.workers[0]?.replySpecVersion, overview.specVersion);
+        const rawA = (await readFirstResult(client)).result;
+        assert.equal(rawA.text, "Report A");
+        assert.equal(rawA.description, undefined);
+        assert.equal(isReport(rawA), false);
+        saveAReply = replyReference(rawA);
+        await client.sendRouterMessage(projectId, { text: "Save A" });
+        await waitFor(
+          async () =>
+            (await client.getTicket(projectId, ticketId)).ticket.workers[0]?.status ===
+              "reported" &&
+            (await readFirstResult(client)).result.description === "A delivery report",
+          "saved report",
+        );
         await client.sendRouterMessage(projectId, { text: "Describe A" });
         await waitFor(
           async () => (await readFirstResult(client)).result.description === "Verified A",
@@ -126,18 +155,9 @@ test("Ticket results keep each run addressable during later work, after compacti
         firstResult = await readFirstResult(client);
         assert.equal(firstResult.result.text, "Report A");
         assert.equal(firstResult.result.workerTitle, "Deliveries");
+        assert.equal(firstResult.result.outcome, "review");
+        assert.equal(isReport(firstResult.result), true);
         assert.deepEqual(firstResult.result.editedPaths, ["a.ts"]);
-        await client.sendRouterMessage(projectId, { text: "Reject A" });
-        await waitFor(
-          async () => (await readFirstResult(client)).result.accepted === false,
-          "Router rejected A",
-        );
-        await client.sendRouterMessage(projectId, { text: "Describe A" });
-        await waitFor(
-          async () => (await readFirstResult(client)).result.description === "Verified A",
-          "description after review",
-        );
-        assert.equal((await readFirstResult(client)).result.accepted, false);
 
         secondWorker = (
           await work.send(ticketId, { kind: "start", title: "Second delivery" }, "deliver B")
@@ -185,33 +205,66 @@ test("Ticket results keep each run addressable during later work, after compacti
         assert.equal(secondResult.text, "Report B");
         assert.equal(secondResult.workerTitle, "Second delivery");
         assert.deepEqual((await readFirstResult(client)).result.editedPaths, ["a.ts"]);
-        await client.sendRouterMessage(projectId, { text: "Accept B" });
-        await waitFor(
-          async () =>
-            (await client.getTicketResult(projectId, ticketId, secondWorker)).result.accepted ===
-            true,
-          "Router accepted B",
+        assert.equal(secondResult.outcome, "review");
+        assert.equal(secondResult.description, undefined);
+        assert.equal(isReport(secondResult), false);
+        await client.sendRouterMessage(projectId, { text: "Describe unsaved B" });
+        await waitFor(async () => {
+          const page = await client.listRouterEntries(projectId, {
+            order: "descending",
+            limit: 20,
+          });
+          return page.entries.some((entry) =>
+            JSON.stringify(entry).includes(`No saved report for Worker ${secondWorker}`),
+          );
+        }, "describe rejected an unsaved report");
+        assert.equal(
+          (await client.getTicketResult(projectId, ticketId, secondWorker)).result.description,
+          undefined,
+        );
+        await assert.rejects(
+          work.update(ticketId, {
+            status: "done",
+            expectedRevision: (await client.getTicket(projectId, ticketId)).ticket.revision,
+            acceptance: { reportWorkers: [firstWorker] },
+          }),
+          { code: "ticket_busy" },
+        );
+        saveBReply = replyReference(secondResult);
+        await client.sendRouterMessage(projectId, { text: "Save B" });
+        await waitFor(async () => {
+          const current = await client.getTicket(projectId, ticketId);
+          return (
+            current.ticket.workers.find((worker) => worker.id === secondWorker)?.status ===
+              "reported" &&
+            (await client.getTicketResult(projectId, ticketId, secondWorker)).result.description ===
+              "Saved B"
+          );
+        }, "Router saved B");
+        assert.equal(
+          isReport((await client.getTicketResult(projectId, ticketId, secondWorker)).result),
+          true,
         );
         const described = await client.listTicketEvents(projectId, ticketId, { limit: 100 });
         assert.ok(
           described.events.some(
-            (event) => event.type === "report.described" && event.data.accepted === false,
+            (event) =>
+              event.type === "report.described" &&
+              event.workerId === firstWorker &&
+              event.data.saved === true &&
+              event.data.description === "A delivery report",
           ),
         );
         assert.ok(
           described.events.some(
-            (event) => event.type === "report.described" && event.data.accepted === true,
+            (event) =>
+              event.type === "report.described" &&
+              event.workerId === firstWorker &&
+              event.data.saved === false &&
+              event.data.description === "Verified A",
           ),
         );
         const reviewed = await client.getTicket(projectId, ticketId);
-        await assert.rejects(
-          work.update(ticketId, {
-            status: "done",
-            expectedRevision: reviewed.ticket.revision,
-            acceptance: { reportWorkers: [firstWorker] },
-          }),
-          { code: "invalid_request" },
-        );
         const completed = await work.update(ticketId, {
           status: "done",
           expectedRevision: reviewed.ticket.revision,
@@ -252,9 +305,16 @@ test("Ticket results keep each run addressable during later work, after compacti
 });
 
 test("Ticket result reportsOnly filters before paging while keeping Worker titles", async () => {
+  const saveCalls = new Map<WorkerId, ReturnType<typeof saveReportArgs>>();
   const responseFactory: FauxResponseFactory = (context) => {
     const last = lastMessage(context);
     const text = last?.role === "user" ? messageText(last) : "";
+    if (text.startsWith("Save report ")) {
+      const workerId = WorkerId.parse(text.slice("Save report ".length));
+      const args = saveCalls.get(workerId);
+      assert.ok(args);
+      return fauxAssistantMessage([fauxToolCall("report", args)], { stopReason: "toolUse" });
+    }
     if (text.includes("fail 3")) {
       return fauxAssistantMessage("", {
         stopReason: "error",
@@ -285,7 +345,7 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
         (await client.getTicket(projectId, ticketId)).ticket.workers[0]?.title,
         "Deliveries",
       );
-      await work.send(ticketId, { kind: "start", title: "Deliveries" }, "deliver 2");
+      const second = await work.send(ticketId, { kind: "start", title: "Deliveries" }, "deliver 2");
       await waitFor(
         async () =>
           (await client.getTicket(projectId, ticketId)).ticket.workers[1]?.status === "review",
@@ -310,6 +370,11 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
         ],
       );
       assert.equal(all.more, false);
+      assert.ok(all.results.every((result) => !isReport(result)));
+      assert.deepEqual(await client.listTicketResults(projectId, ticketId, { reportsOnly: true }), {
+        results: [],
+        more: false,
+      });
 
       const newest = await client.listTicketResults(projectId, ticketId, { limit: 1 });
       assert.deepEqual(
@@ -317,6 +382,19 @@ test("Ticket result reportsOnly filters before paging while keeping Worker title
         [3],
       );
       assert.equal(newest.more, true);
+
+      for (const workerId of [first.workerId, second.workerId]) {
+        const { result } = await client.getTicketResult(projectId, ticketId, workerId);
+        saveCalls.set(workerId, saveReportArgs(result, `Saved delivery ${result.dispatchNo}`));
+        await client.sendRouterMessage(projectId, { text: `Save report ${workerId}` });
+        await waitFor(
+          async () =>
+            (await client.getTicket(projectId, ticketId)).ticket.workers.find(
+              (worker) => worker.id === workerId,
+            )?.status === "reported",
+          `report saved for ${workerId}`,
+        );
+      }
 
       const firstReportPage = await client.listTicketResults(projectId, ticketId, {
         reportsOnly: true,

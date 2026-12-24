@@ -11,59 +11,58 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
-  formatEeveeRef,
   type NoticeData,
   parseNoticeData,
   reportSpecLabel,
   type TicketId,
-  type TicketReportNoticeData,
+  type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "./docs.ts";
 import { RouterOutboxDoc } from "./router-outbox.ts";
 
 import { formatEditedPaths } from "./worker-report.ts";
 
-type WorkerSource = Pick<TicketReportNoticeData, "ticketId" | "workerId">;
+type WorkerSource = Pick<WorkerReplyNoticeData, "ticketId" | "workerId">;
 export type TicketNoticeScope = "all" | "deleted" | Pick<WorkerSource, "workerId">;
 
 const OUTCOME_LABELS = {
-  review: "Worker report",
+  review: "Worker reply",
   blocked: "Worker blocked",
   failed: "Worker failed",
   stopped: "Worker stopped by user",
 } as const;
 
-function formatReport(report: TicketReportNoticeData): string {
-  const { ticketId, status, title, workerId, specVersion, body } = report;
+function formatReply(reply: WorkerReplyNoticeData): string {
+  const { ticketId, status, title, workerId, specVersion, body } = reply;
   const spec =
-    specVersion === undefined ? "" : reportSpecLabel(specVersion, report.currentSpecVersion);
-  const link =
-    report.answerEntryId === undefined
-      ? ""
-      : formatEeveeRef({ kind: "worker", workerId, view: "report" });
-  const meta = [link, spec].filter(Boolean).join("; ");
+    specVersion === undefined ? "" : reportSpecLabel(specVersion, reply.currentSpecVersion);
+  const reference =
+    reply.answerEntryId === undefined ? "" : `reply=${workerId}:${reply.answerEntryId}`;
+  const meta = [reference, spec].filter(Boolean).join("; ");
   const details = meta ? ` (${meta})` : "";
-  const label = OUTCOME_LABELS[status];
+  const heading = `[${OUTCOME_LABELS[status]}: ${workerId} on ${ticketId}] ${title}`;
+  const edited = formatEditedPaths(reply.editedPaths);
   if (status === "stopped") {
-    return `[${label}: ${workerId} on ${ticketId}] ${title} — stopped from the board. Do not restart or replace it unless the user asks.`;
+    return [
+      `${heading} — stopped from the board. Do not restart or replace it unless the user asks.`,
+      edited,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   }
-  if (status === "failed") {
-    return `[${label}: ${workerId} on ${ticketId}] ${title}: ${body}`;
-  }
-  const heading = `[${label}: ${workerId} on ${ticketId}] ${title}${details}:`;
-  return [heading, body, formatEditedPaths(report.editedPaths)].filter(Boolean).join("\n\n");
+  return [`${heading}${details}:`, body, edited].filter(Boolean).join("\n\n");
 }
 
-export function ticketReportNotice(reports: TicketReportNoticeData[]) {
+export function workerReplyNotice(replies: WorkerReplyNoticeData[]) {
   return {
-    data: { type: "ticket_reports" as const, reports },
-    content: reports.map(formatReport).join("\n\n---\n\n"),
+    data: { type: "worker_replies" as const, replies },
+    content: replies.map(formatReply).join("\n\n---\n\n"),
   };
 }
 
 async function editQueuedNotices(
   tx: Tx,
-  edit: (report: TicketReportNoticeData) => TicketReportNoticeData | undefined,
+  edit: (reply: WorkerReplyNoticeData) => WorkerReplyNoticeData | undefined,
   withdrawMessage?: (source: WorkerSource) => boolean,
 ): Promise<SubmissionId[]> {
   const queued = await tx.doc(InboxDoc, ROOT_CONVERSATION_ID);
@@ -75,12 +74,12 @@ async function editQueuedNotices(
     const notice = parseNoticeData(item.entry.data);
     if (notice?.type === "ticket_message") {
       if (!withdrawMessage?.(notice)) continue;
-    } else if (notice?.type === "ticket_reports") {
-      const updated = notice.reports.map(edit);
-      if (updated.every((report, index) => report === notice.reports[index])) continue;
-      const kept = updated.filter((report) => report !== undefined);
+    } else if (notice?.type === "worker_replies") {
+      const updated = notice.replies.map(edit);
+      if (updated.every((reply, index) => reply === notice.replies[index])) continue;
+      const kept = updated.filter((reply) => reply !== undefined);
       if (kept.length) {
-        const { data, content } = ticketReportNotice(kept);
+        const { data, content } = workerReplyNotice(kept);
         item.entry.data = data;
         item.content = content;
         continue;
@@ -92,11 +91,11 @@ async function editQueuedNotices(
   return withdrawn;
 }
 
-export async function invalidateTicketReportsInTx(
+export async function withdrawTicketNoticesInTx(
   tx: Tx,
   ticketId: TicketId,
   scope: TicketNoticeScope,
-): Promise<SubmissionId[]> {
+): Promise<void> {
   const matches = (source: WorkerSource) =>
     source.ticketId === ticketId &&
     (typeof scope === "string" || source.workerId === scope.workerId);
@@ -105,20 +104,26 @@ export async function invalidateTicketReportsInTx(
     const item = buffered.pending[i];
     if (item && matches(item)) buffered.pending.splice(i, 1);
   }
-  return editQueuedNotices(tx, (report) => (matches(report) ? undefined : report), matches);
+  const withdrawn = await editQueuedNotices(
+    tx,
+    (reply) => (matches(reply) ? undefined : reply),
+    matches,
+  );
+  for (const submission of withdrawn)
+    tx.settleSubmission(submission, { status: "unanswered", reason: "invalidated" });
 }
 
-export async function refreshQueuedReportSpecs(
+export async function refreshQueuedReplySpecs(
   tx: Tx,
   ticketId: TicketId,
   currentSpecVersion: number,
 ): Promise<void> {
-  await editQueuedNotices(tx, (report) =>
-    report.ticketId === ticketId &&
-    report.specVersion !== undefined &&
-    report.currentSpecVersion !== currentSpecVersion
-      ? { ...report, currentSpecVersion }
-      : report,
+  await editQueuedNotices(tx, (reply) =>
+    reply.ticketId === ticketId &&
+    reply.specVersion !== undefined &&
+    reply.currentSpecVersion !== currentSpecVersion
+      ? { ...reply, currentSpecVersion }
+      : reply,
   );
 }
 
@@ -126,8 +131,8 @@ function backgroundNotice(data: NoticeData | undefined): boolean {
   switch (data?.type) {
     case "ticket_message":
       return true;
-    case "ticket_reports":
-      return data.reports.every((report) => report.status !== "stopped");
+    case "worker_replies":
+      return data.replies.every((reply) => reply.status !== "stopped");
     default:
       return false;
   }

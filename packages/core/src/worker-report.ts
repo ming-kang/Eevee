@@ -7,7 +7,7 @@ import { settleTicketRunInTx, type WorkerResult } from "./ticket-results.ts";
 import { recordTicketRevision } from "./ticket-store.ts";
 import { syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 
-export const MAX_REPORT_CHARS = 4000;
+export const MAX_REPLY_CHARS = 4000;
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
 const EDITED_PREFIX_BYTES = Buffer.byteLength(EDITED_PREFIX);
@@ -63,7 +63,7 @@ function classifyReply(input: ReplyEnd, outcome: WorkerRunState["outcome"]): Wor
   if (!input.text) {
     return {
       outcome: "failed",
-      failure: { reason: "empty_reply", detail: "The Worker returned no report text." },
+      failure: { reason: "empty_reply", detail: "The Worker returned no reply text." },
     };
   }
   return {

@@ -11,7 +11,7 @@ import {
   type LucideIcon,
   MessageCircleQuestionMark,
 } from "lucide-react";
-import { workerStatusLabel } from "./board.ts";
+import { ticketStatusLabel } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 
 const statusIcons = {
@@ -35,7 +35,7 @@ export function TicketStatus({ status, waitingForUser, phase }: TicketStatusProp
   const { t } = useI18n();
   return (
     <span className="ticket-status" data-status={waitingForUser ? "question" : status}>
-      {t(waitingForUser ? "Waiting for you" : workerStatusLabel({ status, phase }))}
+      {t(waitingForUser ? "Waiting for you" : ticketStatusLabel({ status, phase }))}
     </span>
   );
 }
@@ -52,7 +52,7 @@ export function TicketStateIcon({
     : phase
       ? Clock
       : statusIcons[status];
-  const label = t(waitingForUser ? "Waiting for you" : workerStatusLabel({ status, phase }));
+  const label = t(waitingForUser ? "Waiting for you" : ticketStatusLabel({ status, phase }));
   return (
     <span
       className="ticket-toggle"

@@ -20,7 +20,7 @@ import {
   validateWithSchema,
   WorkerId,
 } from "@eevee/protocol";
-import { workerStatusLabel } from "./board.ts";
+import { ticketStatusLabel, workerStatusLabel } from "./board.ts";
 import { type Translate, translate } from "./i18n-core.ts";
 import {
   applyTimelineEarlierPage,
@@ -556,24 +556,38 @@ test("ticket detail merges current status and revision without reassigning Worke
   assert.equal(workerStatusLabel(queued.workers[1]), "Queued");
   assert.equal(workerStatusLabel(waiting.workers[1]), "Waiting for Router");
   assert.equal(workerStatusLabel(working.workers[1]), "Running");
+  assert.equal(workerStatusLabel(a), "Waiting for feedback");
+  assert.equal(workerStatusLabel({ ...a, status: "blocked" }), "Waiting for feedback");
+  assert.equal(workerStatusLabel({ ...a, status: "reported" }), "Report saved");
+  assert.equal(ticketStatusLabel({ status: "review" }), "Router review");
   assert.equal(working.workers[1]?.progress, "New");
   assert.equal(working.workers[0], a);
 });
 
-test("report description events describe timeline display rows", () => {
-  const described = tev(9, "report.described", { description: "Kept input" }, 1);
-  described.workerId = WorkerId.from(11);
-  assert.equal(describeEvent(described, en), "Report described: Kept input");
+test("report save and description events describe timeline display rows", () => {
   assert.equal(
-    describeEvent(tev(10, "report.described", { description: "Verified", accepted: true }, 1), en),
-    "Report accepted: Verified",
+    describeEvent(tev(10, "report.described", { description: "Verified", saved: true }, 1), en),
+    "Report saved: Verified",
   );
   assert.equal(
     describeEvent(
-      tev(11, "report.described", { description: "Needs Safari", accepted: false }, 1),
+      tev(11, "report.described", { description: "Needs Safari", saved: false }, 1),
       en,
     ),
-    "Report not accepted: Needs Safari",
+    "Report description updated: Needs Safari",
+  );
+  const replyRef = { conversationId: 11, entryId: 40 };
+  assert.equal(
+    describeEvent(tev(12, "run.ended", { outcome: "review", durationMs: 5, replyRef }, 1), en),
+    "Reply received",
+  );
+  assert.equal(
+    describeEvent(tev(13, "run.ended", { outcome: "review", durationMs: 5 }, 1), en),
+    "Run ended",
+  );
+  assert.equal(
+    describeEvent(tev(14, "run.ended", { outcome: "blocked", durationMs: 5, replyRef }, 1), en),
+    "Blocked: reply received",
   );
 });
 

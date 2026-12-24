@@ -229,10 +229,7 @@ test("report metadata requires a Worker and canonical bounds", () => {
     outcome: "failed",
     editedCount: 0,
   });
-  ok(TicketResultSummarySchema, { ...resultSummary, accepted: true });
-  ok(TicketResultSummarySchema, { ...resultSummary, accepted: false });
-  ok(TicketResultSchema, { ...resultSummary, accepted: true, text: "Report", editedPaths: [] });
-  bad(TicketResultSummarySchema, { ...resultSummary, accepted: "yes" });
+  bad(TicketResultSummarySchema, { ...resultSummary, accepted: true });
   ok(TicketResultSummarySchema, { ...resultSummary, description: "x".repeat(280) });
   bad(TicketResultSummarySchema, { ...resultSummary, description: "x".repeat(281) });
   bad(TicketResultSummarySchema, { ...resultSummary, description: "  " });
@@ -252,28 +249,31 @@ test("report metadata requires a Worker and canonical bounds", () => {
     dispatchNo: 1,
     workerId: "w-3",
     type: "report.described" as const,
-    data: { description: "Explains the composition break" },
+    data: { description: "Explains the composition break", saved: true },
   };
   ok(ReportDescribedEventSchema, described);
   ok(EeveeEventSchema, described);
   ok(ReportDescribedEventSchema, {
     ...described,
-    data: { ...described.data, accepted: false },
+    data: { ...described.data, saved: false },
   });
   ok(EeveeEventSchema, {
     ...described,
-    data: { ...described.data, accepted: true },
+    data: { ...described.data, saved: true },
   });
   bad(ReportDescribedEventSchema, {
     ...described,
-    data: { ...described.data, accepted: "yes" },
+    data: { ...described.data, saved: "yes" },
   });
   bad(ReportDescribedEventSchema, { ...described, dispatchNo: undefined });
   bad(ReportDescribedEventSchema, { ...described, workerId: undefined });
   assert.equal(EVENT_VERSIONS["report.described"], 1);
-  bad(ReportDescribedEventSchema, { ...described, data: { description: "x".repeat(281) } });
-  bad(ReportDescribedEventSchema, { ...described, data: { description: "a\rb" } });
-  bad(ReportDescribedEventSchema, { ...described, data: { description: "a\u2028b" } });
+  bad(ReportDescribedEventSchema, {
+    ...described,
+    data: { saved: true, description: "x".repeat(281) },
+  });
+  bad(ReportDescribedEventSchema, { ...described, data: { saved: true, description: "a\rb" } });
+  bad(ReportDescribedEventSchema, { ...described, data: { saved: true, description: "a\u2028b" } });
 });
 
 const emptyState: ProjectState = {

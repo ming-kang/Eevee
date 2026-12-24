@@ -74,8 +74,12 @@ export function treeGroups(rows: TreeRow[], folded: ReadonlySet<string>) {
   return { months, visible };
 }
 
-export function treeSelection(rows: TreeRow[], anchor?: number) {
+export function treeSelection(rows: TreeRow[], anchor?: number, workerId?: TreeRow["workerId"]) {
   if (anchor === undefined) return rows[0];
+  if (workerId) {
+    const match = rows.find((row) => row.entryId === anchor && row.workerId === workerId);
+    if (match) return match;
+  }
   return rows.find((row) => row.entryId <= anchor) ?? rows.at(-1);
 }
 

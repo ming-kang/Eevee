@@ -66,11 +66,8 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
       return { label: "Checked Workers" };
     }
     case "report": {
-      const subject = text(args, "workerId") ?? key;
-      if (action === "approve")
-        return counted("Approved 1 report", "Approved {count} reports", subject);
-      if (action === "reject")
-        return counted("Rejected 1 report", "Rejected {count} reports", subject);
+      const subject = text(args, "reply") ?? text(args, "workerId") ?? key;
+      if (action === "save") return counted("Saved 1 report", "Saved {count} reports", subject);
       if (action === "describe")
         return counted("Described 1 report", "Described {count} reports", subject);
       return { label: "Checked reports" };

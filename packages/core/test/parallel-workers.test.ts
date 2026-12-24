@@ -115,7 +115,7 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
   const entries = await project.router.entries({ order: "ascending" }, 100);
   const reports = entries.items.flatMap((entry) => {
     const notice = parseNoticeData(entry.data);
-    return notice?.type === "ticket_reports" ? notice.reports : [];
+    return notice?.type === "worker_replies" ? notice.replies : [];
   });
   assert.deepEqual(
     reports.map((r) => [r.dispatchNo, r.workerId, r.answerEntryId, r.editedPaths]),
@@ -422,7 +422,7 @@ test("local steering and stops preserve Ticket-wide decisions until an explicit 
   assert.deepEqual(await project.tickets.stop(id, stop), closed);
 });
 
-for (const scope of ["Ticket", "last Worker"]) {
+for (const scope of ["Ticket", "Ticket after stopping its last Worker"]) {
   test(`a dispatch prepared before stopping the ${scope} cannot start after reopening`, async (t) => {
     const ready = Promise.withResolvers<void>();
     let block = false;
@@ -449,15 +449,16 @@ for (const scope of ["Ticket", "last Worker"]) {
     const { tickets } = project;
     const { id } = await routerCreateTicket(project, { title: "Changing direction" });
     const start = (title: string) => routerSendTicket(project, id, { kind: "start", title }, title);
-    const first = scope === "last Worker" ? await start("Existing.") : undefined;
+    const first = scope !== "Ticket" ? await start("Existing.") : undefined;
     block = true;
     const pending = start("Original.");
     await waitFor(() => !block, "old dispatch preparing");
     const stop = { status: "stopped", allWorkers: true } as const;
-    const stopped = await project.tickets.stop(
-      id,
-      first ? { status: "stopped", workerId: first.workerId } : stop,
-    );
+    if (first) {
+      const open = await project.tickets.stop(id, { status: "stopped", workerId: first.workerId });
+      assert.equal(open.status, "review");
+    }
+    const stopped = await project.tickets.stop(id, stop);
     assert.equal(stopped.status, "stopped");
     const attempts = preparations;
     await assert.rejects(start("While closed."), { code: "ticket_busy" });

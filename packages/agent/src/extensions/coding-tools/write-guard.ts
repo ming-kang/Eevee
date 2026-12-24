@@ -4,6 +4,7 @@ import { type ConversationId, type EntryId, hook, ToolTask } from "@earendil-wor
 import { type BinaryReader, type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
+import { ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
 
 type ReadState = {
   checked: EntryId | undefined;
@@ -69,7 +70,9 @@ export function createWriteGuard() {
             page.items.some(
               (entry) =>
                 entry.id !== checked &&
-                (entry.kind === "pi.compaction" || entry.kind === "pi.reset"),
+                (entry.kind === "pi.compaction" ||
+                  entry.kind === "pi.reset" ||
+                  entry.kind === ROUTER_RETRY_ENTRY_KIND),
             )
           ) {
             state.versions = new Map();

@@ -117,7 +117,7 @@ const RunEndedEventSchema = event("run.ended", {
   reason: opt(str()),
   detail: opt(str()),
   preview: opt(str()),
-  reportRef: opt(EntryRefSchema),
+  replyRef: opt(EntryRefSchema),
   editedCount: opt(int({ minimum: 0 })),
   durationMs: num({ minimum: 0 }),
 });
@@ -127,7 +127,7 @@ export const ReportDescribedEventSchema = obj({
   ticketId: TicketId.schema,
   dispatchNo: int({ minimum: 1 }),
   workerId: WorkerId.schema,
-  data: obj({ description: ReportDescriptionSchema, accepted: opt(bool()) }),
+  data: obj({ description: ReportDescriptionSchema, saved: bool() }),
 });
 const QuestionCreatedEventSchema = event("question.created", {
   questionId: QuestionId.schema,

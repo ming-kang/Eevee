@@ -7,8 +7,8 @@ import {
   fauxResponses,
   isProjectQuiet,
   openTestProject,
-  reviewReport,
   routerUpdateTicket,
+  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -30,7 +30,7 @@ test("delivered files are pinned to the workspace that holds them", async (t) =>
   const p = f.project;
   const { id, workerId } = await startTicket(p, { title: "Paper", prompt: "Check." });
   await waitFor(() => isProjectQuiet(p), "report");
-  await reviewReport(p, id, workerId);
+  await saveReport(p, id, workerId);
   const accept = async (artifacts: { title: string; path: string }[]) =>
     routerUpdateTicket(p, id, {
       status: "done",

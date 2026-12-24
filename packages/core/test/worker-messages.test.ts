@@ -15,6 +15,7 @@ import {
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
+  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -79,6 +80,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
   await answer();
   await waitFor(() => isProjectQuiet(p), "one report after reply");
   assert.equal((await answer()).reported, undefined);
+  await saveReport(p, id, workerId);
   const before = await p.tickets.get(id);
   const late = await routerSendTicket(p, id, target, "Another check.");
   assert.equal(late.reported, true);
@@ -91,7 +93,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
   assert.equal((await p.tickets.results(id)).results.length, 1);
 });
 
-test("a message admitted before the report replaces the draft, but a late send cannot reopen it", async (t) => {
+test("a message admitted before the reply replaces the draft, but a saved report cannot be reopened", async (t) => {
   const gate = Promise.withResolvers<void>();
   let drafting = false;
   let deliveries = 0;
@@ -129,7 +131,8 @@ test("a message admitted before the report replaces the draft, but a late send c
   assert.equal(first.reported, undefined);
   assert.equal(retry.ticket.revision, first.ticket.revision);
   gate.resolve();
-  await waitFor(() => isProjectQuiet(f.project), "one report with both checks");
+  await waitFor(() => isProjectQuiet(f.project), "one reply with both checks");
+  await saveReport(f.project, id, workerId);
   const ticket = await tickets.get(id);
   assert.equal((await tickets.result(id, workerId)).text, "Edge and Safari.");
   assert.equal(deliveries, 1);
@@ -201,10 +204,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
     await assert.rejects(routerSendTicket(p, id, { kind: "send", workerId }, "Only docs."), {
       code: "ticket_busy",
     });
-    await routerUpdateTicket(p, id, {
-      status: "draft",
-      expectedRevision: (await p.tickets.get(id)).revision,
-    });
+    assert.equal((await p.tickets.get(id)).status, "review");
     const replacement = await routerSendTicket(
       p,
       id,
@@ -244,7 +244,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
   }
 });
 
-test("Worker can ask Router mid-run without interrupting the user, leaking ids, or producing a second report", async () => {
+test("Worker can ask Router mid-run without interrupting the user, leaking ids, or producing a second reply", async () => {
   const chat = Promise.withResolvers<void>();
   let busy = false;
   let premature = false;
@@ -334,7 +334,7 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
       entries.items
         .filter((e) => e.kind === "eevee.notice")
         .map((e) => parseNoticeData(e.data)?.type),
-      ["ticket_message", "ticket_reports"],
+      ["ticket_message", "worker_replies"],
     );
   } finally {
     chat.resolve();
@@ -342,7 +342,7 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
   }
 });
 
-test("a blank Worker message is rejected and a pending one is withdrawn when the user stops the Ticket", async () => {
+test("a blank Worker message is rejected and a pending one is withdrawn when the user stops the Worker", async () => {
   const chat = Promise.withResolvers<void>();
   let busy = false;
   let invalid = false;
@@ -388,13 +388,14 @@ test("a blank Worker message is rejected and a pending one is withdrawn when the
     });
     chat.resolve();
     await waitFor(() => isProjectQuiet(p), "settled");
-    assert.equal((await p.tickets.get(id)).status, "stopped");
+    assert.equal((await p.tickets.get(id)).status, "review");
+    assert.equal((await p.tickets.get(id)).workers[0]?.status, "stopped");
     const entries = await p.router.entries({ order: "ascending" }, 100);
     const types = entries.items
       .filter((e) => e.kind === "eevee.notice")
       .map((e) => parseNoticeData(e.data)?.type);
     assert.ok(!types.includes("ticket_message"));
-    assert.ok(types.includes("ticket_reports"));
+    assert.ok(types.includes("worker_replies"));
     assert.ok(
       !entries.items.some((e) => e.model?.some((x) => messageText(x).includes("Old question"))),
     );

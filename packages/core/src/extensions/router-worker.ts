@@ -11,7 +11,9 @@ import {
   WorkerTitleSchema,
 } from "@eevee/protocol";
 import { workerTextInTx } from "../router-tickets.ts";
-import { workerForId } from "../ticket-store.ts";
+import { ticketResultInTx } from "../ticket-results.ts";
+import { workerForId, workerInTx } from "../ticket-store.ts";
+import { awaitingFeedback } from "../ticket-workers.ts";
 import { DEFAULT_TRACE_TURNS, MAX_TRACE_TURNS, workerTraceInTx } from "../worker-trace.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
@@ -50,7 +52,10 @@ const workerParameters = obj({
     description: "read, trace, send, or stop: Worker ID from start, e.g. w-42.",
   }),
   message: opt(
-    str({ minLength: 1, description: "send: guidance or an answer for a running Worker." }),
+    str({
+      minLength: 1,
+      description: "send: guidance, an answer, or feedback to continue with the same Worker.",
+    }),
   ),
   turns: opt(
     int({
@@ -92,6 +97,7 @@ const workerResult = obj({
   ticketId: TicketId.schema,
   summary: opt(str()),
   reported: opt(bool()),
+  reply: opt(str()),
   trace: opt(
     obj({
       totalTurns: int(),
@@ -124,7 +130,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
       name: "worker",
       replay: "safe",
       description:
-        "Manage Workers on a Ticket. start assigns one piece of work; the Worker's final reply is its only report, so start a new Worker for follow-up. read shows status and progress. trace shows recent turns (inputs, tool calls, errors) without waking the Worker. send delivers guidance or an answer to a running Worker. stop ends a Worker you no longer need.",
+        "Manage Workers on a Ticket. start assigns work. send guides a running Worker, answers a question, or continues its latest reply. read shows status and the full pending reply. trace shows recent turns without waking the Worker. stop ends an assignment without saving a report.",
       parameters: workerParameters,
       structuredOutputSchema: workerResult,
       execute: async (args, api, context) => {
@@ -145,31 +151,37 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
               context,
             );
             return toolResult(
-              `Started Worker ${sent.workerId} on ${sent.ticket.id}. Its report arrives as a notice; don't poll.`,
+              `Started Worker ${sent.workerId} on ${sent.ticket.id}. Its reply arrives as a notice; don't poll.`,
               { workerId: sent.workerId, ticketId: sent.ticket.id },
             );
           }
 
           if (input.action === "read") {
-            const owner = await workerForId(api, input.workerId, context);
-            if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
-            const { ticket, worker } = owner;
-            const summary = await api.commit(
-              (tx) => workerTextInTx(tx, worker, ticket.specVersion),
-              context,
-            );
-            return toolResult(`${ticket.id} · ${summary}`, {
-              workerId: input.workerId,
-              ticketId: ticket.id,
-              summary,
-              ...(worker.reportSpecVersion !== undefined && { reported: true }),
-            });
+            return await api.commit(async (tx) => {
+              const current = await workerInTx(tx, input.workerId);
+              if (!current) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
+              const { ticket, worker } = current;
+              const summary = await workerTextInTx(tx, worker, ticket.specVersion);
+              const result = awaitingFeedback(worker)
+                ? await ticketResultInTx(tx, ticket.id, worker.id)
+                : undefined;
+              const reply = result?.entryRef && `${worker.id}:${result.entryRef.entryId}`;
+              const details = reply ? `\nReply ${reply}:\n${result?.text ?? "(unavailable)"}` : "";
+              return toolResult(`${ticket.id} · ${summary}${details}`, {
+                workerId: worker.id,
+                ticketId: ticket.id,
+                summary,
+                ...(reply && { reply }),
+                ...(worker.status === "reported" && { reported: true }),
+              });
+            }, context);
           }
 
           if (input.action === "trace") {
             const owner = await workerForId(api, input.workerId, context);
             if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
             const { ticket, worker } = owner;
+
             const trace = await api.commit(
               (tx) =>
                 workerTraceInTx(tx, ticket.id, worker, {
@@ -207,7 +219,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
                 view: "report",
               });
               return toolResult(
-                `Worker ${sent.workerId} already submitted ${report}; the message was not sent. Review the report and start another Worker for follow-up work.`,
+                `Worker ${sent.workerId} already has a saved report ${report}; the assignment ended. The message was not sent.`,
                 receipt,
               );
             }

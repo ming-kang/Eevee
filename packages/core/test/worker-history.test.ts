@@ -23,6 +23,7 @@ import {
   messageText,
   openTestProject,
   routerSendTicket,
+  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -88,6 +89,7 @@ test("history follows the report's run across compaction, later runs and restart
     prompt: "Run experiment one.",
   });
   await waitFor(() => isProjectQuiet(project), "first report");
+  await saveReport(project, id, workerId);
   const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 20);
   const log = items.find((entry) => entry.model?.[0]?.role === "toolResult");
   assert.ok(log);
@@ -105,6 +107,7 @@ test("history follows the report's run across compaction, later runs and restart
     "Later compositionend [1]",
   );
   await waitFor(() => isProjectQuiet(project), "second experiment");
+  await saveReport(project, id, later.workerId);
   assert.equal(await compactTicketWorker(project, workerId), true);
   const reopened = await f.restart();
   const { results } = await inspect(
@@ -148,6 +151,7 @@ test("an independent Worker can only read its own history, even after compaction
   });
   const { id } = first;
   await waitFor(() => isProjectQuiet(p), "original");
+  await saveReport(p, id, first.workerId);
   const own = await routerSendTicket(
     p,
     id,
@@ -155,6 +159,7 @@ test("an independent Worker can only read its own history, even after compaction
     "Personal observation.",
   );
   await waitFor(() => isProjectQuiet(p), "independent report");
+  await saveReport(p, id, own.workerId);
   assert.equal(await compactTicketWorker(p, own.workerId), true);
   const { results, workerId } = await inspect(
     p,
@@ -193,6 +198,7 @@ test("long tool output can be read in order without splitting Unicode characters
     prompt: "Run experiment one.",
   });
   await waitFor(() => isProjectQuiet(p), "long experiment");
+  await saveReport(p, id, workerId);
   const { items } = await p.tickets.entries(id, workerId, { order: "ascending" }, 20);
   const entry = items.find((e) => e.model?.[0]?.role === "toolResult");
   assert.ok(entry);
@@ -294,6 +300,7 @@ test("report search bounds misses and resumes at the next entry after a hit", as
   }, BACKGROUND_CONTEXT);
   f.config.update((config) => ({ ...config, limits: { ...config.limits, maxActiveWorkers: 1 } }));
   await waitFor(() => isProjectQuiet(p), "sparse report");
+  await saveReport(p, id, workerId);
   const args = { action: "search", workerId, query: "[x]", limit: 1, to: tail.id };
   const search = async (from: number) => {
     const {
@@ -323,6 +330,7 @@ test("history rejects invalid ranges and stale or mismatched report references",
   const { id } = first;
   const second = await startTicket(p, { title: "Second", prompt: "Unrelated source" });
   await waitFor(() => isProjectQuiet(p), "both reports");
+  await saveReport(p, first.id, first.workerId);
   const invalid = await inspect(
     p,
     id,

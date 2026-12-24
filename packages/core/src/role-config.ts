@@ -14,8 +14,8 @@ import type { StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { type RoleSelection, roleTools } from "./roles.ts";
-import { activeTickets } from "./ticket-store.ts";
-import { hasActiveRun, workerConversationId } from "./ticket-workers.ts";
+import { listStoredTickets } from "./ticket-store.ts";
+import { awaitingFeedback, hasActiveRun, workerConversationId } from "./ticket-workers.ts";
 
 function sameToolNames(
   current: readonly string[],
@@ -157,8 +157,8 @@ export async function reconcileRoles(
   await configureConversation(harness, conversation, context, router, settings);
   const workers =
     openingWorkers ??
-    (await activeTickets(harness, context)).flatMap((ticket) =>
-      ticket.workers.filter(hasActiveRun),
+    (await listStoredTickets(harness, context)).flatMap((ticket) =>
+      ticket.workers.filter((w) => hasActiveRun(w) || awaitingFeedback(w)),
     );
   if (workers.length) {
     const tools = roleTools("worker", target);

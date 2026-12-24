@@ -1,11 +1,12 @@
-import type {
-  EeveeEvent,
-  ProjectId,
-  TicketId,
-  TicketResultSummary,
-  TicketResultsResponse,
-  WorkerId,
-  WorkspaceGitEntry,
+import {
+  type EeveeEvent,
+  isReport,
+  type ProjectId,
+  type TicketId,
+  type TicketResultSummary,
+  type TicketResultsResponse,
+  type WorkerId,
+  type WorkspaceGitEntry,
 } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
 import { ChevronRight } from "lucide-react";
@@ -23,7 +24,7 @@ import type { TicketPanel } from "./board.ts";
 import { EarlierRequirements } from "./earlier-requirements.tsx";
 import { type Problem, toProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey, Translate } from "./i18n-core.ts";
+import type { Translate } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
 import { useViewState } from "./navigation.ts";
 import { useProjectSignal } from "./project-events.tsx";
@@ -38,6 +39,7 @@ import {
   reportSummaryText,
   reportTranscript,
   resolveTicketResult,
+  ticketResultOutcomeLabel,
   ticketResultsOutsideTimeline,
   ticketResultsStale,
   ticketResultUnavailable,
@@ -63,38 +65,6 @@ function ChangeCounts({ entry }: { entry: WorkspaceGitEntry | undefined }) {
       <span data-added>+{entry.additions}</span> <span data-removed>−{entry.deletions}</span>
     </span>
   );
-}
-
-const RESULT_OUTCOME_LABELS = {
-  review: "Report ready",
-  blocked: "Blocked",
-  failed: "Failed",
-  stopped: "Stopped",
-} as const satisfies Record<TicketResultSummary["outcome"], LocaleKey>;
-
-function outcomeLabel(result: TicketResultSummary, available = !!result.entryRef): LocaleKey {
-  return result.outcome === "review" && !available
-    ? "Run ended"
-    : RESULT_OUTCOME_LABELS[result.outcome];
-}
-
-const RESULT_REVIEW_LABELS = {
-  pending: "Review pending",
-  accepted: "Review accepted",
-  rejected: "Review not accepted",
-} as const satisfies Record<string, LocaleKey>;
-
-function resultReviewStatus(
-  result: Pick<TicketResultSummary, "outcome" | "accepted" | "entryRef">,
-): keyof typeof RESULT_REVIEW_LABELS | undefined {
-  if (!result.entryRef) return;
-  if (result.accepted !== undefined) return result.accepted ? "accepted" : "rejected";
-  return result.outcome === "review" || result.outcome === "blocked" ? "pending" : undefined;
-}
-
-export function resultReviewLabel(result: TicketResultSummary, t: Translate) {
-  const status = resultReviewStatus(result);
-  return status ? t(RESULT_REVIEW_LABELS[status]) : undefined;
 }
 
 export function useTicketResultIndex(projectId: ProjectId, ticketId: TicketId) {
@@ -216,9 +186,9 @@ export function TicketResultDetails({
   const { data: result, error } = useQuery(load, attempt);
   const busy = result === undefined && !error;
   const unavailable = result ? ticketResultUnavailable(result) : undefined;
-  const reviewStatus = result && !unavailable ? resultReviewStatus(result) : undefined;
+  const saved = result !== null && result !== undefined && isReport(result);
   const record = result && reportTranscript(result);
-  const label = `${t("Historical result")} · ${workerId}`;
+  const label = `${t(view === "report" ? "Report" : "Historical result")} · ${workerId}`;
   return (
     <section id={id} className="ticket-result-detail" aria-label={label} aria-busy={busy}>
       {busy && <p className="ticket-result-loading loading">{t("Loading…")}</p>}
@@ -240,18 +210,15 @@ export function TicketResultDetails({
       {result && (
         <>
           <div className="ticket-result-meta">
-            {!(reviewStatus && result.outcome === "review") && (
-              <span data-outcome={result.outcome}>{t(outcomeLabel(result, !unavailable))}</span>
-            )}
-            {reviewStatus && (
-              <span data-review={reviewStatus}>{t(RESULT_REVIEW_LABELS[reviewStatus])}</span>
-            )}
+            <span data-outcome={result.outcome} data-saved={saved || undefined}>
+              {t(ticketResultOutcomeLabel(result, !unavailable))}
+            </span>
             <time dateTime={new Date(result.at).toISOString()}>
               {absoluteTime(result.at, locale)}
             </time>
             <EarlierRequirements recorded={result.specVersion} current={currentSpecVersion} />
           </div>
-          {result.description?.trim() && (
+          {saved && result.description?.trim() && (
             <p className="ticket-result-description">{result.description}</p>
           )}
           {result.failure && (
@@ -267,18 +234,27 @@ export function TicketResultDetails({
                 <AssistantFooter
                   text={result.text}
                   quote={
-                    actions &&
-                    ((text) => actions.quote(text, { kind: "report", ticketId, workerId }))
+                    actions && saved
+                      ? (text) => actions.quote(text, { kind: "report", ticketId, workerId })
+                      : undefined
                   }
                 />
               </div>
             ) : (
-              <p className="ticket-result-unavailable">{t("The report for this run is empty.")}</p>
+              <p className="ticket-result-unavailable">
+                {t(
+                  view === "report" ? "The report for this run is empty." : "This reply is empty.",
+                )}
+              </p>
             )
           ) : (
             unavailable === "missing" && (
               <p className="ticket-result-unavailable">
-                {t("The report text for this run is unavailable.")}
+                {t(
+                  view === "report"
+                    ? "The report text for this run is unavailable."
+                    : "The reply text for this run is unavailable.",
+                )}
               </p>
             )
           )}
@@ -322,10 +298,11 @@ export function TicketResultDetails({
 }
 
 function historyLabel(result: TicketResultSummary, t: Translate) {
-  const review = resultReviewLabel(result, t);
-  const outcome = !(review && result.outcome === "review") && t(outcomeLabel(result));
-  const preview = reportSummaryText(result);
-  const heading = [result.workerId, outcome, review].filter(Boolean).join(" · ");
+  const outcome = t(ticketResultOutcomeLabel(result));
+  const preview = isReport(result)
+    ? result.description
+    : result.preview?.trim() || reportSummaryText(result);
+  const heading = `${result.workerId} · ${outcome}`;
   return preview ? `${heading} — ${preview}` : heading;
 }
 

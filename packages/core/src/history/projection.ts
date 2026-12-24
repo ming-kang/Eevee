@@ -70,16 +70,16 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
       },
     ];
   }
-  return notice.reports.map((report) => {
-    const { status, workerId, answerEntryId, ticketId } = report;
+  return notice.replies.map((reply) => {
+    const { status, workerId, answerEntryId, ticketId } = reply;
     return {
       ...base,
-      source: "report",
+      source: "reply",
       ticketId,
       workerId,
-      dispatchNo: report.dispatchNo,
-      report: { status, workerId, answerEntryId },
-      text: report.body || status,
+      dispatchNo: reply.dispatchNo,
+      reply: { status, workerId, answerEntryId },
+      text: reply.body || status,
     };
   });
 }

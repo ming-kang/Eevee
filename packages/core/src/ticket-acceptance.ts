@@ -3,6 +3,7 @@ import {
   type CompleteTicketRequest,
   deepEqualJson,
   isClosedTicket,
+  isReport,
   type TicketAcceptance,
   type TicketAcceptanceInput,
   type TicketArtifact,
@@ -14,7 +15,7 @@ import type { Revision } from "./revision.ts";
 import { closeTicketWorkInTx } from "./ticket-closure.ts";
 import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
 import { setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
-import { hasActiveRun } from "./ticket-workers.ts";
+import { awaitingFeedback, hasActiveRun } from "./ticket-workers.ts";
 import { pinWorkspaceFile, type WorkspacePath } from "./workspace-paths.ts";
 
 type DeliveredFiles = ReadonlyMap<string, WorkspacePath>;
@@ -100,17 +101,24 @@ async function verifyEvidence(
       );
     return { workerId, dispatchNo: worker.dispatchNo };
   });
-  if (!cited.some((item) => item.dispatchNo > (ticket.closedThrough ?? 0)))
+  if (!cited.length && !input.conclusion?.trim())
+    throw new ProjectError(
+      "invalid_request",
+      "Describe what you completed and verified, or cite a saved report.",
+    );
+  if (
+    cited.length &&
+    !cited.some((item) => item.dispatchNo > (ticket.closedThrough ?? 0)) &&
+    !input.conclusion?.trim()
+  )
     throw new ProjectError("invalid_request", "Include a new delivery since reopening the Ticket.");
   for (const { workerId } of cited) {
     const result = await ticketResultInTx(tx, ticket.id, workerId);
-    if (result?.workerId !== workerId || result.outcome !== "review")
+    if (result?.workerId !== workerId || !isReport(result))
       throw new ProjectError(
         "invalid_request",
-        `${workerId} is not a delivery on ${ticket.id}. Cite a successful review report.`,
+        `${workerId} is not a delivery on ${ticket.id}. Cite a saved report.`,
       );
-    if (result.accepted !== true)
-      throw new ProjectError("invalid_request", `${workerId} has not been approved by the Router.`);
     if (!result.entryRef || !result.text || result.specVersion === undefined)
       throw new ProjectError(
         "invalid_request",
@@ -138,6 +146,12 @@ export async function completeTicketInTx(
     );
   if (isClosedTicket(ticket))
     throw new ProjectError("invalid_request", "This Ticket is already closed.");
+  const pending = ticket.workers.filter(awaitingFeedback);
+  if (pending.length)
+    throw new ProjectError(
+      "ticket_busy",
+      `Workers awaiting feedback: ${pending.map((worker) => worker.id).join(", ")}. Save their replies, follow up, or stop the assignments first.`,
+    );
   const history = await tx.doc(TicketResultsDoc, ticket.id, null);
   await verifyEvidence(tx, ticket, input.acceptance);
   const conclusion = input.acceptance.conclusion?.trim();

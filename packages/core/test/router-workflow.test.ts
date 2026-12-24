@@ -99,18 +99,25 @@ test("a user can correct an ongoing check and resume it after restart through th
           body: note.feedback,
         });
       if (text.endsWith("Use the updated brief.")) return tool("ticket", { action: "read" });
-      if (text.includes(workerId) && text.includes("No data changed."))
+      if (
+        text.startsWith("[Worker reply:") &&
+        text.includes(workerId) &&
+        text.includes("No data changed.")
+      ) {
+        const ref = /reply=(w-\d+:\d+)/.exec(text)?.[1];
+        assert.ok(ref, text);
+        assert.ok(ref.startsWith(`${workerId}:`), text);
         return tool("report", {
-          action: "approve",
-          ticketId,
-          workerId,
+          action: "save",
+          reply: ref,
           description: "Checked the discrepancy.",
         });
+      }
       if (text === "I fixed Figure 6. Check again.")
         return tool("ticket", { action: "read", ticketId });
       if (text.endsWith("Verify correction.")) return reply("Figure 6 now matches.");
       return tool("end_turn");
-    }),
+    }, 80),
   });
   t.after(() => f.close());
   const p = f.project;
@@ -136,6 +143,12 @@ test("a user can correct an ongoing check and resume it after restart through th
   assert.match(briefs[0] ?? "", /Compare v3/);
   const first = await p.tickets.get(ticketId);
   assert.equal(first.status, "done");
+  assert.equal(first.workers[0]?.status, "reported");
+  assert.equal(first.workers[0]?.replySummary, "Checked the discrepancy.");
+  assert.equal(
+    (await p.tickets.result(ticketId, workerId)).description,
+    "Checked the discrepancy.",
+  );
   const accepted = first.acceptance;
   assert.ok(accepted?.artifacts?.[0]);
   assert.equal(accepted.specVersion, 2);

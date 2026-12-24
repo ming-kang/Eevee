@@ -14,7 +14,7 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
-import { type ProjectId, TicketId } from "@eevee/protocol";
+import { type ProjectId, TicketId, WorkerId } from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
 import {
   createRouterWork,
@@ -80,6 +80,100 @@ test("Router can browse from year to day, page through excerpts and recover the 
       assert.match(pages[6] ?? "", /user\] List\n.*user\] Browse\n.*cursor=2/);
       await talk(project, "Invalid");
       assert.match(pages[7] ?? "", /valid calendar date/);
+    },
+    { faux, responseFactory },
+  );
+});
+
+test("raw worker reply notices stay replies with fixed provenance and never count or link as reports", async () => {
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+  const results: string[] = [];
+  let day = "";
+  const responseFactory: FauxResponseFactory = (ctx) => {
+    const last = lastMessage(ctx);
+    if (last?.role === "toolResult") {
+      results.push(messageText(last));
+      return reply("Checked.");
+    }
+    const text = last ? messageText(last) : "";
+    if (text === "Browse month") return ask({ action: "browse", date: day.slice(0, 7) });
+    if (text === "Search replies") return ask({ action: "search", source: "reply" });
+    if (text === "Search tree") return ask({ action: "read", range: "0", around: 10 });
+    return reply("Noted.");
+  };
+  await withTestEngine(
+    async ({ engine, client, dir }) => {
+      const { id } = (await client.createProject({ title: "Replies", workspaces: [dir] })).project;
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
+      await talk(project, "Seed exchange");
+      const at = Date.now();
+      const local = new Date(at);
+      day = [
+        local.getFullYear(),
+        String(local.getMonth() + 1).padStart(2, "0"),
+        String(local.getDate()).padStart(2, "0"),
+      ].join("-");
+      await project.harness.commit(
+        (tx) =>
+          tx.appendEntry(project.root.id, {
+            kind: "eevee.notice",
+            data: {
+              type: "worker_replies",
+              replies: [
+                {
+                  title: "Findings",
+                  body: "Unsaved investigation details",
+                  editedPaths: [],
+                  dispatchNo: 1,
+                  ticketId: TicketId.from(1),
+                  status: "review",
+                  workerId: WorkerId.from(2),
+                  answerEntryId: 40,
+                },
+                {
+                  title: "Blocked",
+                  body: "Need direction",
+                  editedPaths: [],
+                  dispatchNo: 1,
+                  ticketId: TicketId.from(1),
+                  status: "blocked",
+                  workerId: WorkerId.from(3),
+                  answerEntryId: 41,
+                },
+              ],
+            },
+            model: [{ role: "user", content: "raw worker reply", timestamp: at }],
+          }),
+        context,
+      );
+      await talk(project, "Browse month");
+      await talk(project, "Search replies");
+      await talk(project, "Search tree");
+      assert.match(results[0] ?? "", /\(\d+ user, 2 replies\)/);
+      assert.doesNotMatch(results[0] ?? "", /reports?\)/);
+      assert.match(results[1] ?? "", /\[\d+ .* reply t-1 Worker w-2 reply=w-2:40 review\]/);
+      assert.match(results[1] ?? "", /\[\d+ .* reply t-1 Worker w-3 reply=w-3:41 blocked\]/);
+      assert.doesNotMatch(results[1] ?? "", /\/report|\/result/);
+      assert.match(results[2] ?? "", /reply=w-2:40/);
+      assert.doesNotMatch(results[2] ?? "", /eevee:w-\d+\/(?:report|result)/);
+      const all = await client.getRouterTree(id, { mode: "all" });
+      const replies = all.rows.filter((row) => row.source === "reply");
+      assert.equal(replies.length, 2);
+      const anchor = replies[0]?.entryId;
+      assert.ok(anchor);
+      for (const cursor of [{ around: anchor }, { before: anchor + 1 }, { after: anchor - 1 }]) {
+        const page = await client.getRouterTree(id, { mode: "all", limit: 1, ...cursor });
+        assert.deepEqual(page.rows, replies);
+      }
+      assert.deepEqual(
+        replies.map((row) => row.workerId),
+        [WorkerId.from(3), WorkerId.from(2)],
+      );
+      assert.equal(
+        all.rows.some((row) => (row.source as string) === "report"),
+        false,
+      );
     },
     { faux, responseFactory },
   );

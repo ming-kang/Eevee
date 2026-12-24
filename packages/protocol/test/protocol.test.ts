@@ -464,8 +464,8 @@ test("doc and Worker notice parsers and task line matchers", () => {
   assert.equal(parseAgentDocPayload({ maxTurns: 0 }), undefined);
   const notices = [
     {
-      type: "ticket_reports",
-      reports: [
+      type: "worker_replies",
+      replies: [
         {
           dispatchNo: 1,
           ticketId: "t-17",
@@ -495,7 +495,7 @@ test("doc and Worker notice parsers and task line matchers", () => {
   for (const notice of notices) {
     assert.deepEqual(parseNoticeData(notice), notice);
   }
-  assert.equal(parseNoticeData({ type: "ticket_reports", reports: [] }), undefined);
+  assert.equal(parseNoticeData({ type: "worker_replies", replies: [] }), undefined);
   assert.equal(buildTaskLineMatcher("ERR")("Fatal error occurred"), true);
   assert.equal(buildTaskLineMatcher("ERR")("all good"), false);
   assert.throws(() => buildTaskLineMatcher(""), /must not be empty/);

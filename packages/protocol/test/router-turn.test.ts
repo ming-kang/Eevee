@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DATE_ANCHOR_ENTRY_KIND, replaceableMessage } from "../src/router-turn.ts";
+import {
+  DATE_ANCHOR_ENTRY_KIND,
+  isFramingEntry,
+  ROUTER_RETRY_ENTRY_KIND,
+  readsOnly,
+  replaceableMessage,
+  toolCallReadsOnly,
+} from "../src/router-turn.ts";
 
 const user = (id: number, kind = "pi.user") => ({
   id,
@@ -88,4 +95,52 @@ test("a script counts by the calls it made, and an unfinished one counts as a ch
     replaceableMessage([...turn, script(3, "2-0", { name: "worker", args: '{"action":"read…' })]),
     undefined,
   );
+});
+
+test("collaboration mutations are not read-only while inspection actions are", () => {
+  for (const [name, args] of [
+    ["worker", { action: "send", workerId: "w-1", message: "more" }],
+    ["worker", { action: "start" }],
+    ["report", { action: "save", workerId: "w-1" }],
+    ["ticket", { action: "accept" }],
+  ] as const) {
+    assert.equal(readsOnly(name, args), false);
+  }
+  for (const [name, args] of [
+    ["worker", { action: "read" }],
+    ["worker", { action: "trace" }],
+    ["report", { action: "list" }],
+    ["report", { action: "read" }],
+    ["ticket", { action: "read" }],
+    ["read", { path: "a.ts" }],
+  ] as const) {
+    assert.equal(readsOnly(name, args), true);
+  }
+  assert.equal(
+    toolCallReadsOnly(
+      "codemode",
+      { code: "read(...)" },
+      { calls: [{ name: "report", args: '{"action":"list"}' }] },
+    ),
+    true,
+  );
+  assert.equal(
+    toolCallReadsOnly(
+      "codemode",
+      { code: "save(...)" },
+      { calls: [{ name: "report", args: '{"action":"save"}' }] },
+    ),
+    false,
+  );
+  assert.equal(toolCallReadsOnly("codemode", {}, undefined), false);
+});
+
+test("a model-only retry note is framing and does not block replacing the prompt after a read-only turn", () => {
+  assert.equal(isFramingEntry({ kind: ROUTER_RETRY_ENTRY_KIND }), true);
+  const note = {
+    id: 3,
+    kind: ROUTER_RETRY_ENTRY_KIND,
+    model: [{ role: "user", content: "Prior tool effects" }],
+  };
+  assert.equal(replaceableMessage([user(1), reply(2, ["read"]), note]), 1);
 });

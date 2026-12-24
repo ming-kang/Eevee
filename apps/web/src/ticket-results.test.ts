@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   type EeveeEvent,
+  isReport,
   type ProjectChange,
   type ProjectState,
   TICKET_RESULT_PAGE_SIZE,
@@ -9,7 +10,7 @@ import {
   type TicketResultSummary,
   WorkerId,
 } from "@eevee/protocol";
-import { buildTimeline } from "./project-events-core.ts";
+import { buildTimeline, timelineItemTarget } from "./project-events-core.ts";
 import { projectA } from "./test-projects.ts";
 import {
   earlierSpecVersion,
@@ -20,6 +21,7 @@ import {
   reportSummaryText,
   reportTranscript,
   resolveTicketResult,
+  ticketResultOutcomeLabel,
   ticketResultsOutsideTimeline,
   ticketResultsStale,
   ticketResultUnavailable,
@@ -58,22 +60,33 @@ test("the timeline mentions earlier results only when there are some to show", (
   );
 });
 
-test("failed results remain readable, but missing text or a different Worker never yields a report", () => {
+test("raw results are readable in result view while only saved replies resolve as reports", () => {
   const workerId = WorkerId.from(42);
   const failed = { ...summary(2), workerId, outcome: "failed" as const, editedPaths: [] };
   assert.equal(resolveTicketResult(failed, workerId, "result"), failed);
   assert.equal(resolveTicketResult(failed, workerId, "report"), null);
   assert.equal(resolveTicketResult({ ...failed, text: "not submitted" }, workerId, "report"), null);
   assert.equal(resolveTicketResult(failed, WorkerId.from(2), "result"), null);
-  const result = {
+  const raw = {
     ...summary(2),
     workerId,
     entryRef: { conversationId: 42, entryId: 123 },
+    text: "latest raw reply",
     editedPaths: [],
   };
-  assert.equal(resolveTicketResult(result, workerId, "report"), null);
-  const report = { ...result, text: "submitted" };
+  assert.equal(resolveTicketResult(raw, workerId, "result"), raw);
+  assert.equal(resolveTicketResult(raw, workerId, "report"), null);
+  assert.equal(isReport(raw), false);
+  assert.equal(ticketResultOutcomeLabel(raw), "Reply received");
+  assert.equal(ticketResultOutcomeLabel({ outcome: "review" }), "Run ended");
+  assert.equal(ticketResultOutcomeLabel({ outcome: "blocked" }), "Blocked");
+  const report = { ...raw, description: "Verified reply" };
+  assert.equal(isReport(report), true);
+  assert.equal(ticketResultOutcomeLabel(report), "Report saved");
   assert.equal(resolveTicketResult(report, workerId, "report"), report);
+  const blockedReply = { ...report, outcome: "blocked" as const };
+  assert.equal(isReport(blockedReply), false);
+  assert.equal(resolveTicketResult(blockedReply, workerId, "report"), null);
   assert.equal(
     resolveTicketResult(
       { ...report, entryRef: { conversationId: 2, entryId: 123 } },
@@ -128,6 +141,23 @@ test("the saved record starts with the exact final reply and pages backwards in 
     reportRecordView(target, { entries: [last, { ...first, conversationId: 9 }] }),
     null,
   );
+});
+
+test("timeline replies open the exact turn even after the same Worker replies again", () => {
+  const workerId = WorkerId.from(7);
+  const events = [41, 82].map(
+    (entryId, i): EeveeEvent => ({
+      ...ended(7, i + 1),
+      type: "run.ended",
+      data: { outcome: "review", durationMs: 12, replyRef: { conversationId: 7, entryId } },
+    }),
+  );
+  const items = buildTimeline(events)[0]?.items ?? [];
+  assert.deepEqual(items.map(timelineItemTarget), [
+    { kind: "record", workerId, entryId: 41 },
+    { kind: "record", workerId, entryId: 82 },
+  ]);
+  assert.deepEqual(items.map(ticketResultWorker), [undefined, undefined]);
 });
 
 test("an old timeline event targets its own run without a duplicate in earlier results", () => {
@@ -273,21 +303,28 @@ test("ticket result views refresh only on snapshots and changes affecting their 
   );
 });
 
-test("re-fetched result pages overwrite descriptions and review outcomes while keeping older loaded runs", () => {
+test("re-fetched result pages overwrite descriptions and saved outcomes while keeping older loaded runs", () => {
   const existing = {
-    results: [summary(3), { ...summary(2), description: "Old", accepted: false }, summary(1)],
+    results: [
+      summary(3),
+      { ...summary(2), description: "Old", entryRef: { conversationId: 2, entryId: 10 } },
+      summary(1),
+    ],
   };
   const refreshed = mergeTicketResultPage(existing, {
-    results: [summary(4), { ...summary(2), description: "Verified", accepted: true }],
+    results: [
+      summary(4),
+      { ...summary(2), description: "Verified", entryRef: { conversationId: 2, entryId: 10 } },
+    ],
     more: true,
   });
   assert.deepEqual(
-    refreshed.results.map((item) => [item.dispatchNo, item.description, item.accepted]),
+    refreshed.results.map((item) => [item.dispatchNo, item.description, isReport(item)]),
     [
-      [4, undefined, undefined],
-      [3, undefined, undefined],
+      [4, undefined, false],
+      [3, undefined, false],
       [2, "Verified", true],
-      [1, undefined, undefined],
+      [1, undefined, false],
     ],
   );
   assert.equal(refreshed.more, true);

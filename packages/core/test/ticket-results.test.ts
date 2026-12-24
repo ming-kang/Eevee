@@ -58,7 +58,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   assert.ok(first.entryRef);
   assert.equal(await compactTicketWorker(project, workerId), true);
   await routerUpdateTicket(project, id, { todos: [{ text: "B-only follow-up" }] });
-  const reportRef = first.entryRef;
+  const replyRef = first.entryRef;
   await project.harness.commit(async (tx) => {
     await enqueueSettlementInTx(tx, { id }, { id: workerId, dispatchNo: 1 }, Date.now(), "review");
     await appendEvents(tx, [
@@ -66,7 +66,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
         type: "run.ended",
         ticketId: id,
         worker: { id: workerId, dispatchNo: 1 },
-        data: { outcome: "review", durationMs: 1, reportRef },
+        data: { outcome: "review", durationMs: 1, replyRef },
       },
     ]);
     await appendEvents(
@@ -86,7 +86,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   await waitFor(() => isProjectQuiet(project), "queued report after event trim");
   assert.match(notices.at(-1) ?? "", /Finished A\./);
   assert.doesNotMatch(notices.at(-1) ?? "", /Finished B\.|B-only follow-up|b\.ts/);
-  assert.match(notices.at(-1) ?? "", new RegExp(`eevee:${workerId}/report`));
+  assert.match(notices.at(-1) ?? "", new RegExp(`reply=${workerId}:${first.entryRef.entryId}`));
   assert.match(notices.at(-1) ?? "", /a\.ts/);
   const reopened = await fixture.restart();
   const page = await reopened.tickets.results(id, { limit: 1 });

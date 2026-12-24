@@ -83,9 +83,8 @@ export type TicketArtifact = Static<typeof TicketArtifactSchema>;
 
 const evidence = {
   reportWorkers: arr(WorkerId.schema, {
-    minItems: 1,
     maxItems: MAX_ACCEPTANCE_REPORTS,
-    description: "Workers whose review reports verified this entire Ticket.",
+    description: "Workers whose saved reports support the delivery.",
   }),
   conclusion: opt(str({ maxLength: 500, description: "Optional brief outcome for the user." })),
 };
@@ -101,8 +100,7 @@ const TicketAcceptanceInputSchema = obj(
     ),
   },
   {
-    description:
-      "With status=done: select the reports you verified, not just the most recent dispatch.",
+    description: "With status=done: provide a conclusion or cite the reports you verified.",
   },
 );
 export type TicketAcceptanceInput = Static<typeof TicketAcceptanceInputSchema>;
@@ -154,13 +152,16 @@ const ticketResultSummaryFields = {
   entryRef: opt(EntryRefSchema),
   preview: opt(str()),
   description: opt(ReportDescriptionSchema),
-  accepted: opt(bool()),
   workerTitle: opt(WorkerTitleSchema),
   failure: opt(RunFailureSummarySchema),
   editedCount: int({ minimum: 0 }),
 };
 export const TicketResultSummarySchema = obj(ticketResultSummaryFields);
 export type TicketResultSummary = Static<typeof TicketResultSummarySchema>;
+
+export function isReport(row: Pick<TicketResultSummary, "description" | "entryRef" | "outcome">) {
+  return row.outcome === "review" && !!row.entryRef && row.description !== undefined;
+}
 
 export const TicketResultSchema = obj({
   ...ticketResultSummaryFields,
@@ -191,9 +192,9 @@ export const TicketWorkerSchema = obj({
   history: opt(WorkerHistorySchema),
   phase: opt(oneOf(["queued", "waiting"])),
   progress: opt(str()),
-  reportSpecVersion: opt(int({ minimum: 1 })),
-  reportSummary: opt(str()),
-  status: oneOf(["running", "stopping", "review", "blocked", "failed", "stopped"]),
+  replySpecVersion: opt(int({ minimum: 1 })),
+  replySummary: opt(str()),
+  status: oneOf(["running", "stopping", "review", "blocked", "reported", "failed", "stopped"]),
 });
 export type TicketWorker = Static<typeof TicketWorkerSchema>;
 
@@ -247,11 +248,26 @@ export function stuckWorkers(ticket: Ticket): TicketWorker[] {
   );
 }
 
-const CreateTicketRequestSchema = obj({
+export const TicketAssignmentSchema = obj({
+  title: WorkerTitleSchema,
+  prompt: str({
+    minLength: 1,
+    description:
+      "This Worker's assignment: scope, context, and what a useful reply looks like. Do not repeat the Ticket body.",
+  }),
+  profile: opt(
+    str({ minLength: 1, description: "Model profile ID. Defaults to the Ticket's profile." }),
+  ),
+  history: opt({ ...WorkerHistorySchema, type: "string" as const }),
+});
+export type TicketAssignment = Static<typeof TicketAssignmentSchema>;
+
+export const CreateTicketRequestSchema = obj({
   title: str({ minLength: 1 }),
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),
   profile: opt(str({ minLength: 1 })),
+  assignments: opt(arr(TicketAssignmentSchema, { minItems: 1 })),
 });
 export type CreateTicketRequest = Static<typeof CreateTicketRequestSchema>;
 

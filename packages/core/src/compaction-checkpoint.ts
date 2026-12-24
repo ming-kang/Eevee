@@ -30,7 +30,7 @@ What the user wants, why it matters and how the discussion evolved. Keep names, 
 Distinguish the user's decisions, corrections and rejections from the Router's proposals or inferences. Preserve reasons, conditions and unresolved disagreements. Do not turn casual remarks into standing instructions.
 
 ## Current Work
-What the user is waiting for, commitments and blockers. Distinguish Worker reports from results the Router has verified or accepted.
+What the user is waiting for, commitments and blockers. Distinguish saved Worker reports and unrecorded replies from results the Router has verified and delivered.
 
 ## Continuation
 Where the conversation left off, including any unanswered request. Do not invent next steps or treat a discussion as authorization to act.`;

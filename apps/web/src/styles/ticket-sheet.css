@@ -112,8 +112,7 @@
   .ticket-mention-excerpt { @apply line-clamp-2 text-[0.8125rem] leading-5 text-muted wrap-anywhere; }
   .ticket-mentions-pager { @apply flex items-center justify-between gap-2 pt-1 text-xs; }
   .ticket-sheet .ticket-result-detail { @apply mx-0 mt-1; }
-  .ticket-result-meta [data-review="accepted"] { @apply text-accent; }
-  .ticket-result-meta [data-review="rejected"] { color: var(--ev-warning-fg); }
+  .ticket-result-meta [data-saved="true"] { @apply text-accent; }
   .ticket-result-detail .ticket-open-record { @apply mt-2 gap-1 text-accent; }
 
   .worker-site-header {

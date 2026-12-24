@@ -34,6 +34,7 @@ type ScheduledRun = {
   ticketId: TicketId;
   conversationId: ConversationId;
   status: "running" | "stopping";
+  activeTasks: number;
 };
 
 async function scheduledWorker(tx: Tx, run: ScheduledRun) {
@@ -86,6 +87,7 @@ export class RunScheduler extends DocumentPass {
         runs.push({
           ticketId: ticket.id,
           status: worker.status,
+          activeTasks: worker.activeTasks,
           conversationId: workerConversationId(worker.id),
         });
       }
@@ -98,17 +100,18 @@ export class RunScheduler extends DocumentPass {
     );
     if (this.pass.closed) return;
     const active: Promise<void>[] = [];
+    let available = this.#maxActiveWorkers();
     const queued: { run: ScheduledRun; seq: number; noticed?: boolean }[] = [];
     for (const { run, state } of candidates) {
       if (run.status === "running" && state?.execution.kind === "queued") {
         const { seq, noticed } = state.execution;
         queued.push({ run, seq, noticed });
       } else {
+        if (state?.execution.kind !== "waiting") available--;
         active.push(this.#advanceActive(run, state));
       }
     }
     await Promise.all(active);
-    let available = this.#maxActiveWorkers() - active.length;
     let position = 0;
     for (const { run, noticed } of queued.sort((a, b) => a.seq - b.seq)) {
       if (this.pass.closed) return;
@@ -158,8 +161,9 @@ export class RunScheduler extends DocumentPass {
     const conversation = await harness.conversation(run.conversationId, context);
     if (!conversation) return;
     if (run.status === "stopping") {
-      await conversation.abort(context, { background: true });
-      await this.#stopTasks(conversation.id);
+      if (snapshot?.runStartedAt !== undefined)
+        await conversation.abort(context, { background: true });
+      if (run.activeTasks) await this.#stopTasks(conversation.id);
       await harness.commit(async (tx) => {
         const owner = await scheduledWorker(tx, run);
         if (!owner || owner.worker.activeTasks) return;
@@ -241,8 +245,13 @@ export class RunScheduler extends DocumentPass {
       if (!owner) return false;
       const { ticket, worker } = owner;
       const state = await tx.doc(WorkerRunDoc, conversation.id);
-      if (state.execution.kind !== "queued" || (await tx.doc(LiveDoc, conversation.id)).run)
-        return false;
+      if (state.execution.kind !== "queued") return false;
+      if (state.resumeTaskId !== undefined && state.execution.inputs.length === 0) {
+        state.execution = { kind: "running" };
+        delete worker.phase;
+        return true;
+      }
+      if ((await tx.doc(LiveDoc, conversation.id)).run) return false;
       const initial = state.specVersionRead === undefined;
       const promptContext = initial
         ? formatWorkerInitialContext(
@@ -254,9 +263,9 @@ export class RunScheduler extends DocumentPass {
           : undefined;
       await admitWorkerInputs(tx, conversation, state, promptContext, initial);
       if (initial) state.specVersionRead = ticket.specVersion;
+      delete worker.phase;
       if (state.runStartedAt !== undefined) return true;
       state.runStartedAt = Date.now();
-      delete worker.phase;
       await recordTicketActivity(tx, ticket.id, {
         type: "run.started",
         worker,

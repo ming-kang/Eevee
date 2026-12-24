@@ -90,7 +90,7 @@ test("resolveRoleToolFilters applies Worker defaults and per-tool overrides", ()
   assert.deepEqual(removedToolNames(withGrep.tools), ["powershell", "ls", "find"]);
 });
 
-test("codemode serves Router and Worker and searches can be called without advertising them", () => {
+test("Router defaults enable read write edit bash while codemode serves searches without advertising them", () => {
   const registry = policyRegistry();
   registry.install(createCodemodeExtension());
   const selection = { snapshot: registry.snapshot() };
@@ -100,24 +100,21 @@ test("codemode serves Router and Worker and searches can be called without adver
     false,
   );
   const defaultFilters = resolveRoleToolFilters("router", routerDefault);
-  assert.deepEqual(removedToolNames(defaultFilters.tools), [
-    "write",
-    "edit",
-    "bash",
-    "powershell",
-    "ls",
-    "find",
-    "grep",
-  ]);
+  assert.deepEqual(removedToolNames(defaultFilters.tools), ["powershell", "ls", "find", "grep"]);
   assert.equal(defaultFilters.modelTools, null);
-  const routerPolicy = { router: { codemode: true } };
+  const routerPolicy = { router: { codemode: true, write: false } };
   const router = resolveRoleExtensions("router", { ...selection, toolPolicy: routerPolicy });
   const worker = resolveRoleExtensions("worker", selection);
   assert.ok(router.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")));
   assert.ok(worker.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")));
   const routerFilters = resolveRoleToolFilters("router", router, routerPolicy);
-  assert.deepEqual(removedToolNames(routerFilters.tools), ["write", "edit", "bash", "powershell"]);
+  assert.deepEqual(removedToolNames(routerFilters.tools), ["write", "powershell"]);
   assert.deepEqual(removedToolNames(routerFilters.modelTools), ["ls", "find", "grep"]);
+  const searchOverride = resolveRoleToolFilters("router", router, {
+    router: { codemode: true, ls: true, bash: false, grep: false },
+  });
+  assert.deepEqual(removedToolNames(searchOverride.tools), ["bash", "powershell", "grep"]);
+  assert.deepEqual(removedToolNames(searchOverride.modelTools), ["find"]);
   const filters = resolveRoleToolFilters("worker", worker);
   assert.deepEqual(removedToolNames(filters.tools), ["powershell"]);
   assert.deepEqual(removedToolNames(filters.modelTools), ["ls", "find", "grep"]);

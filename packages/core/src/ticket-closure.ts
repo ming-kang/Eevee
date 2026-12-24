@@ -2,12 +2,13 @@ import type { Tx } from "@earendil-works/pi-durable";
 import { isClosedTicket, type StopTicketRequest, type TicketId } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, type TicketCloser, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { invalidateTicketReportsInTx, type TicketNoticeScope } from "./notice.ts";
+import { type TicketNoticeScope, withdrawTicketNoticesInTx } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import type { Revision } from "./revision.ts";
-import { settleTicketRunInTx } from "./ticket-results.ts";
+import { settleTicketRunInTx, takePendingReplyInTx } from "./ticket-results.ts";
 import { setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
 import {
+  awaitingFeedback,
   hasActiveRun,
   latestDispatch,
   requireWorker,
@@ -40,7 +41,7 @@ export async function reopenTicketInTx(
 function stopTarget(ticket: StoredTicket, target: StopTicketRequest): StoredWorker | undefined {
   if ("allWorkers" in target) return;
   const worker = requireWorker(ticket, target.workerId);
-  if (!hasActiveRun(worker) && worker.status !== "stopped")
+  if (!hasActiveRun(worker) && !awaitingFeedback(worker) && worker.status !== "stopped")
     throw new ProjectError("worker_not_running", "The selected Worker is no longer active.");
   return worker;
 }
@@ -52,9 +53,7 @@ export async function withdrawTicketMessagesInTx(
   scope: TicketNoticeScope,
 ): Promise<void> {
   await invalidateTicketQuestionsInTx(tx, ticketId, now, scope);
-  for (const submission of await invalidateTicketReportsInTx(tx, ticketId, scope)) {
-    tx.settleSubmission(submission, { status: "unanswered", reason: "invalidated" });
-  }
+  await withdrawTicketNoticesInTx(tx, ticketId, scope);
 }
 
 export async function closeTicketWorkInTx(
@@ -78,7 +77,11 @@ export async function stopTicketInTx(
   if (from === "done")
     throw new ProjectError("ticket_completed", "A completed Ticket cannot be stopped.");
   const target = stopTarget(ticket, input);
-  if (ticket.wholeStopRequested || (target && target.status !== "running")) return [];
+  if (
+    ticket.wholeStopRequested ||
+    (target && (target.status === "stopped" || target.status === "stopping"))
+  )
+    return [];
   const now = next.updatedAt;
   if (target) {
     await withdrawTicketMessagesInTx(tx, ticket.id, now, { workerId: target.id });
@@ -88,11 +91,15 @@ export async function stopTicketInTx(
   }
   const events: TicketRevisionEvent[] = [];
   for (const worker of target ? [target] : ticket.workers) {
-    if (worker.status !== "running") continue;
+    if (worker.status !== "running" && !awaitingFeedback(worker)) continue;
     const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
     state.stopBy = by;
+    if (awaitingFeedback(worker)) {
+      state.editedPaths = await takePendingReplyInTx(tx, ticket, worker);
+      worker.status = "stopping";
+    }
     if (
-      state.execution.kind === "queued" &&
+      (state.execution.kind === "queued" || state.execution.kind === "ended") &&
       state.runStartedAt === undefined &&
       !worker.activeTasks
     ) {

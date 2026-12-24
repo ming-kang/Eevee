@@ -17,13 +17,25 @@ import {
   ToolResultEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { estimateTokens, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
+import {
+  estimateTokens,
+  QuestionId,
+  ROUTER_HISTORY_SOURCES,
+  TicketId,
+  WorkerId,
+} from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, RouterDispatchEntry } from "../src/docs.ts";
 import { resourceLines } from "../src/extensions/router-read.ts";
+import { browseHistory } from "../src/history/browse.ts";
 import { searchPreview } from "../src/history/excerpt.ts";
 import { projectExchanges } from "../src/history/projection.ts";
 import { readRange } from "../src/history/read.ts";
-import { eventHeader, type RouterHistoryEvent } from "../src/history/records.ts";
+import {
+  eventHeader,
+  eventText,
+  type RouterHistoryEvent,
+  type RouterHistoryIndex,
+} from "../src/history/records.ts";
 
 import { fauxResponses, lastNonSystem, messageText, openTestProject } from "./project-fixture.ts";
 
@@ -127,9 +139,9 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     questions: ["Which layouts?"],
     answers: ["Small screens"],
   });
-  send(NOTICE_ENTRY_KIND, user("One model message covering both reports"), {
-    type: "ticket_reports",
-    reports: [
+  send(NOTICE_ENTRY_KIND, user("One model message covering both worker replies"), {
+    type: "worker_replies",
+    replies: [
       {
         title: "A",
         body: "first",
@@ -161,8 +173,8 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       ["dispatch", "Inspect the toolbar"],
       ["worker", "Which screen?"],
       ["question", "Small screens"],
-      ["report", "first"],
-      ["report", "second"],
+      ["reply", "first"],
+      ["reply", "second"],
     ],
   );
   assert.deepEqual(
@@ -177,8 +189,14 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       [WorkerId.from(2), 1],
     ],
   );
-  assert.equal(events[6]?.report?.answerEntryId, 40);
-  assert.equal(events[7]?.report?.status, "blocked");
+  assert.equal(events[6]?.reply?.answerEntryId, 40);
+  assert.equal(events[7]?.reply?.status, "blocked");
+  for (const event of events.slice(6)) {
+    const header = eventHeader({ id: 0, ...event });
+    assert.doesNotMatch(header, /eevee:w-\d+\/report|eevee:w-\d+\/result/);
+  }
+  assert.ok(events[6]);
+  assert.match(eventText({ ...events[6], id: 6 }), /reply=w-2:40/);
 });
 
 test("Router read reports unavailable message history when the index is disabled", async (t) => {
@@ -234,7 +252,7 @@ test("character paging keeps the message address and never splits a Unicode char
   const second = readRange(index, continuation[1], 0, Number(continuation[2]));
   assert.equal(first.slice(0, continuation.index) + second, header + event.text);
   assert.throws(() => readRange(index, "eevee:m-26", 0, 0), /No such Router message/);
-  event.source = "report";
+  event.source = "reply";
   assert.throws(() => readRange(index, "eevee:m-27", 0, 0), /No such Router message/);
 });
 
@@ -245,16 +263,30 @@ test("search shows the matching passage without losing the speaker, Ticket or or
     entryId: 43,
     at: now,
     text,
-    source: "report" as const,
+    source: "reply" as const,
     ticketId,
     workerId: WorkerId.from(2),
-    report: { status: "review" as const, workerId: WorkerId.from(2), answerEntryId: 40 },
+    reply: { status: "review" as const, workerId: WorkerId.from(2), answerEntryId: 40 },
   };
   const preview = searchPreview(hit, "café");
   assert.match(
     preview,
-    /^\[42 .* report t-1 Worker w-2 eevee:w-2\/report review\]\n….*前因🌟 CAFÉ 后果.*…$/,
+    /^\[42 .* reply t-1 Worker w-2 reply=w-2:40 review\]\n….*前因🌟 CAFÉ 后果.*…$/,
   );
+  assert.doesNotMatch(preview, /\/report|\/result/);
   assert.ok(preview.isWellFormed());
   assert.ok(estimateTokens(preview) <= 200);
+});
+
+test("calendar summaries count raw replies without calling them reports", () => {
+  assert.ok(ROUTER_HISTORY_SOURCES.includes("reply"));
+  assert.ok(!(ROUTER_HISTORY_SOURCES as readonly string[]).includes("report"));
+  const index = {
+    calendar: () => [
+      { date: "2026-12-14", total: 3, users: 1, replies: 2, firstUser: "Check the layout" },
+    ],
+  } as unknown as RouterHistoryIndex;
+  const summary = browseHistory(index, "2026-12", { limit: 10, source: "reply" });
+  assert.match(summary, /2026-12-14 {2}3 events \(1 user, 2 replies\) \| Check the layout/);
+  assert.doesNotMatch(summary, /report/i);
 });

@@ -5,7 +5,13 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import { annotationBlock, type ProjectId, type TicketId, WorkerId } from "@eevee/protocol";
+import {
+  annotationBlock,
+  isReport,
+  type ProjectId,
+  type TicketId,
+  WorkerId,
+} from "@eevee/protocol";
 import type { ConversationStreamEvent, EeveeClient, TaskOwner } from "@eevee/protocol/client";
 import {
   apiError,
@@ -15,6 +21,7 @@ import {
   waitFor,
   withTestEngine,
 } from "./helpers.ts";
+import { saveReportArgs } from "./report-workflow.ts";
 
 test("Ticket annotations address the Router, preserve the reference on retry and never dispatch a Worker", async () => {
   const inputs: string[] = [];
@@ -142,14 +149,25 @@ test("identical Worker ids in two projects do not share cursors or messages", as
 test("Router Worker start/send preserve bindings, streams, cursors, tasks, and stop ownership", async () => {
   const holdA = Promise.withResolvers<void>();
   let holdingA = false;
+  const saveCalls = new Map<WorkerId, ReturnType<typeof saveReportArgs>>();
   const responseFactory: FauxResponseFactory = async (context) => {
     const last = lastMessage(context);
     const text = last === undefined ? "" : messageText(last);
     if (text.startsWith("[Worker ")) return fauxAssistantMessage("Router acknowledged.");
+    if (last?.role === "toolResult" && last.toolName === "report") {
+      return fauxAssistantMessage("Report action recorded.");
+    }
+    if (last?.role === "user" && text.startsWith("Save report ")) {
+      const workerId = WorkerId.parse(text.slice("Save report ".length));
+      const args = saveCalls.get(workerId);
+      assert.ok(args);
+      return fauxAssistantMessage([fauxToolCall("report", args)], { stopReason: "toolUse" });
+    }
     if (last?.role === "toolResult" && last.toolName === "bash") {
       return fauxAssistantMessage("A3 report");
     }
-    if (text.endsWith("Alpha delivery")) return fauxAssistantMessage("Alpha delivery report");
+    if (text.endsWith("Alpha delivery") || text.endsWith("Alpha second pass"))
+      return fauxAssistantMessage("Alpha delivery report");
     if (text.endsWith("Beta delivery")) return fauxAssistantMessage("Beta delivery report");
     if (
       last?.role === "user" &&
@@ -202,6 +220,42 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
         assert.equal(
           (await client.getTicketResult(projectId, ticketId, aId)).result.text,
           "Alpha delivery report",
+        );
+        const alphaPending = (await client.getTicket(projectId, ticketId)).ticket.workers[0];
+        assert.equal(alphaPending?.status, "review");
+        assert.equal(alphaPending?.replySummary, "Alpha delivery report");
+        assert.equal(
+          isReport((await client.getTicketResult(projectId, ticketId, aId)).result),
+          false,
+        );
+        const followUp = await work.send(
+          ticketId,
+          { kind: "send", workerId: aId },
+          "Alpha second pass",
+        );
+        assert.equal(followUp.reported, undefined);
+        assert.equal(followUp.workerId, aId);
+        assert.equal(followUp.dispatchNo, 1);
+        await waitFor(async () => {
+          const current = (await client.getTicket(projectId, ticketId)).ticket.workers[0];
+          return (
+            current?.status === "review" &&
+            current.replySummary === "Alpha delivery report" &&
+            (await client.getTicketResult(projectId, ticketId, aId)).result.text ===
+              "Alpha delivery report"
+          );
+        }, "Alpha replied after follow-up");
+        const alphaReply = (await client.getTicketResult(projectId, ticketId, aId)).result;
+        saveCalls.set(aId, saveReportArgs(alphaReply, `Saved ${aId}`));
+        await client.sendRouterMessage(projectId, { text: `Save report ${aId}` });
+        await waitFor(
+          async () =>
+            (await client.getTicket(projectId, ticketId)).ticket.workers[0]?.status === "reported",
+          "Alpha report saved",
+        );
+        assert.equal(
+          isReport((await client.getTicketResult(projectId, ticketId, aId)).result),
+          true,
         );
 
         loops.push(
@@ -389,7 +443,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
           await assert.rejects(
             client.stopTicket(projectId, ticketId, {
               status: "stopped",
-              workerId: bId,
+              workerId: aId,
             }),
             apiError(409, "worker_not_running"),
           );

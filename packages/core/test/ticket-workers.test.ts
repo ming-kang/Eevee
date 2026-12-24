@@ -12,6 +12,7 @@ import {
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
+  saveReport,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -37,6 +38,7 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
   assert.equal(a.workerId, retry.workerId);
   assert.equal(a.dispatchNo, 1);
   await waitFor(() => isProjectQuiet(project), "A1");
+  await saveReport(project, id, a.workerId, "Copy review");
   const b = await routerSendTicket(
     project,
     id,
@@ -44,6 +46,7 @@ test("one Ticket can dispatch A, then B, then a fresh follow-up after restart wi
     "Check mobile",
   );
   await waitFor(() => isProjectQuiet(project), "B2");
+  await saveReport(project, id, b.workerId, "Mobile check");
   assert.equal(b.dispatchNo, 2);
   assert.notEqual(a.workerId, b.workerId);
   assert.equal(prompts[1]?.match(/Check mobile/g)?.length, 1);
@@ -118,6 +121,7 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
     "Private A input.",
   );
   await waitFor(() => isProjectQuiet(project), "first report");
+  await saveReport(project, id, a.workerId);
   const question = await project.questions.create({
     ticketId: id,
     items: [{ question: "Review A?" }],
@@ -273,6 +277,7 @@ test("new Worker titles and history are validated, bound in receipts and preserv
   assert.ok(started?.type === "ticket.status");
   assert.equal(started.data.workerTitle, "Focused audit");
   await waitFor(() => isProjectQuiet(f.project), "focused audit");
+  await saveReport(project, id, sent.workerId);
   const replay = await routerSendTicket(
     project,
     id,

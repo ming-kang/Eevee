@@ -200,6 +200,23 @@ test("board search finds the pending question shown on the ticket, not past deci
   assert.deepEqual(localTicketMatches([item], "chart", questions), []);
 });
 
+test("accepted tickets can show only a Router conclusion with no report Workers", () => {
+  const record = accepted(15, "Direct work", 20, 1);
+  assert.ok(record.acceptance);
+  const done = {
+    ...record,
+    acceptance: {
+      ...record.acceptance,
+      reportWorkers: [],
+      conclusion: "Router verified the change directly.",
+    },
+  };
+  assert.deepEqual(boardListContent(done, []).message, {
+    kind: "acceptance",
+    text: "Router verified the change directly.",
+  });
+});
+
 test("internal accepted tickets without conclusion or artifacts do not fall back to requirements or fake deliveries", () => {
   const internal = {
     ...accepted(15, "env", 20, 1),

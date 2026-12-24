@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   clipText,
+  isReport,
   plainText,
   REPORT_DESCRIPTION_CHARS,
   REPORT_PREVIEW_CHARS,
@@ -34,6 +35,7 @@ import {
   type WorkerRunState,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { withdrawTicketNoticesInTx } from "./notice.ts";
 import { enqueueSettlementInTx } from "./router-outbox.ts";
 import {
   assertTicketRevision,
@@ -42,13 +44,13 @@ import {
   requireTicketInTx,
   type TicketRevisionEvent,
 } from "./ticket-store.ts";
-import { requireWorker, workerConversationId } from "./ticket-workers.ts";
+import { requireWorker, syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
 const REPORT_SUMMARY_CHARS = 160;
 const SUMMARY_SOURCE_CHARS = 4000;
 
-function reportSummary(text: string): string | undefined {
+function replySummary(text: string): string | undefined {
   const line = [...plainText(clipText(text, SUMMARY_SOURCE_CHARS))];
   if (line.length <= REPORT_SUMMARY_CHARS) return line.join("") || undefined;
   return `${line
@@ -93,10 +95,10 @@ export async function settleTicketRunInTx(
   const delivered = "text" in result;
   if (delivered) {
     if (state.specVersionRead === undefined)
-      throw new Error("A Worker cannot report before receiving a Ticket brief.");
-    worker.reportSpecVersion = state.specVersionRead;
-    const summary = reportSummary(result.text);
-    if (summary) worker.reportSummary = summary;
+      throw new Error("A Worker cannot reply before receiving a Ticket brief.");
+    worker.replySpecVersion = state.specVersionRead;
+    const summary = replySummary(result.text);
+    if (summary) worker.replySummary = summary;
   }
   if (outcome === "failed") worker.failure = { ...result.failure };
   const entryRef = delivered ? { conversationId, entryId: result.entryId } : undefined;
@@ -139,7 +141,7 @@ export async function settleTicketRunInTx(
       durationMs,
       editedCount: editedPaths.length,
       ...(outcome === "stopped" && by !== undefined && { by }),
-      ...(entryRef && { preview, reportRef: { ...entryRef } }),
+      ...(entryRef && { preview, replyRef: { ...entryRef } }),
       ...worker.failure,
     },
   };
@@ -174,6 +176,7 @@ export async function listTicketResults(
 
 function visibleReport(row: StoredResult, viewer?: StoredWorker): boolean {
   return (
+    isReport(row) &&
     row.entryRef?.conversationId === WorkerId.number(row.workerId) &&
     (viewer?.history !== "own" || row.workerId === viewer.id)
   );
@@ -238,43 +241,85 @@ export async function reportIndexInTx(
   );
 }
 
+export async function takePendingReplyInTx(tx: Tx, ticket: StoredTicket, worker: StoredWorker) {
+  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const index = results.findIndex((row) => row.workerId === worker.id);
+  const row = results[index];
+  if (!row?.entryRef || row.description !== undefined || row.outcome !== worker.status)
+    throw new ProjectError("ticket_busy", `No pending reply from ${worker.id}.`);
+  const editedPaths = [...row.editedPaths];
+  results.splice(index, 1);
+  delete worker.replySpecVersion;
+  delete worker.replySummary;
+  return editedPaths;
+}
+
+export async function saveReportInTx(
+  tx: Tx,
+  ticket: StoredTicket,
+  worker: StoredWorker,
+  entryId: number,
+  description: string,
+): Promise<void> {
+  const reply = await ticketResultInTx(tx, ticket.id, worker.id);
+  if (!reply?.text || reply.entryRef?.entryId !== entryId)
+    throw new ProjectError(
+      "invalid_request",
+      "Reply unavailable or superseded. Use worker read for the current reply.",
+    );
+  if (worker.status === "reported" && reply.description === description.trim()) return;
+  if (worker.status !== "review" || reply.outcome !== "review")
+    throw new ProjectError(
+      "invalid_request",
+      "Save a complete reply awaiting feedback. Follow up with blocked Workers instead.",
+    );
+  await withdrawTicketNoticesInTx(tx, ticket.id, { workerId: worker.id });
+  await recordDescription(tx, ticket, worker, description, true);
+}
+
 export async function describeReportInTx(
   tx: Tx,
   ticket: StoredTicket,
   workerId: WorkerId,
-  {
-    description,
-    expectedRevision,
-    accepted,
-  }: {
-    description: string;
-    expectedRevision?: number;
-    accepted?: boolean;
-  },
+  { description, expectedRevision }: { description: string; expectedRevision?: number },
 ): Promise<void> {
-  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const row = results.find((result) => result.workerId === workerId);
+  const row = await ticketResultInTx(tx, ticket.id, workerId);
   if (!row || !visibleReport(row))
-    throw new ProjectError("invalid_request", `Report for Worker ${workerId} is unavailable.`);
-  const text = description.trim();
-  if (!validateWithSchema(ReportDescriptionSchema, description).ok)
+    throw new ProjectError("invalid_request", `No saved report for Worker ${workerId}.`);
+  if (row.description === description.trim()) return;
+  assertTicketRevision(ticket, expectedRevision);
+  await recordDescription(tx, ticket, requireWorker(ticket, workerId), description, false);
+}
+
+async function recordDescription(
+  tx: Tx,
+  ticket: StoredTicket,
+  worker: StoredWorker,
+  description: string,
+  saved: boolean,
+) {
+  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const row = results.find((result) => result.workerId === worker.id);
+  if (!row || !validateWithSchema(ReportDescriptionSchema, description).ok)
     throw new ProjectError(
       "invalid_request",
       `Write a single line of up to ${REPORT_DESCRIPTION_CHARS} characters.`,
     );
-  if (row.description === text && (accepted === undefined || row.accepted === accepted)) return;
-  assertTicketRevision(ticket, expectedRevision);
+  const text = description.trim();
   row.description = text;
-  const worker = ticket.workers.find(({ id }) => id === workerId);
-  if (worker) worker.reportSummary = plainText(text) || text;
-  if (accepted !== undefined) row.accepted = accepted;
-  await recordTicketRevision(tx, ticket, [
-    {
-      type: "report.described",
-      worker: { id: row.workerId, dispatchNo: row.dispatchNo },
-      data: { description: text, ...(accepted !== undefined && { accepted }) },
-    },
-  ]);
+  worker.replySummary = plainText(text) || text;
+  const events: TicketRevisionEvent[] = [];
+  if (saved) {
+    worker.status = "reported";
+    worker.updatedAt = Date.now();
+    events.push(...(await syncTicketActivity(tx, ticket, worker)));
+  }
+  events.push({
+    type: "report.described",
+    worker: { id: worker.id, dispatchNo: worker.dispatchNo },
+    data: { description: text, saved },
+  });
+  await recordTicketRevision(tx, ticket, events);
 }
 
 export async function ticketResultInTx(

@@ -80,7 +80,10 @@ export function affectedStopWorkers(
 ): TicketWorker[] {
   return ticket.workers.filter(
     (worker) =>
-      (worker.status === "running" || worker.status === "stopping") &&
+      (worker.status === "running" ||
+        worker.status === "stopping" ||
+        worker.status === "review" ||
+        worker.status === "blocked") &&
       (target === undefined || worker.id === target.id),
   );
 }

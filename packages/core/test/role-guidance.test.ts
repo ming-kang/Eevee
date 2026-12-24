@@ -1,119 +1,102 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
-import {
-  fauxResponses,
-  lastNonSystem,
-  messageText,
-  openTestProject,
-  routerCreateTicket,
-  waitFor,
-} from "./project-fixture.ts";
+import type { Conversation } from "@earendil-works/pi-durable";
+import type { ProjectHandle } from "../src/index.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
+import { openTestProject, startTicket } from "./project-fixture.ts";
 
-function modelFacingPrompt(context: TranscriptContext): string {
-  return context.messages
-    .flatMap((message) =>
-      message.role === "system"
-        ? [
-            messageText(message),
-            ...Object.values(message.sections ?? {}).flatMap((section) => section ?? []),
-            ...(message.toolsAdded ?? []).map(
-              (tool) => `${tool.description}\n${JSON.stringify(tool.parameters)}`,
-            ),
-          ]
-        : [],
-    )
-    .join("\n");
+async function renderSections(
+  project: Pick<ProjectHandle, "harness">,
+  conversation: Conversation,
+  keys: readonly string[],
+) {
+  const agent = await conversation.agent(BACKGROUND_CONTEXT);
+  const parts: string[] = [];
+  for (const key of keys) {
+    const entry = agent.sections.find((section) => section.key === key);
+    assert.ok(entry, `missing prompt section ${key}`);
+    const rendered = await entry.render(
+      { conversationId: conversation.id, agent, env: undefined, shown: {}, read: project.harness },
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(rendered, `empty prompt section ${key}`);
+    parts.push(rendered);
+  }
+  return parts.join("\n\n");
 }
 
 const ROUTER_RULES: Record<string, RegExp> = {
+  "Router works directly with the user": /Work directly with the user and use your tools/g,
+  "Workers help for context, parallelism or independence":
+    /separate context, parallel work, or an independent perspective/g,
+  "user authorization": /current request and authorization/g,
   "annotation quotes alone change nothing": /a quote alone changes nothing/g,
+  "annotation replies continue an exchange": /replyTo continues that earlier exchange/g,
+  "a file without an excerpt is the whole file":
+    /file source without an excerpt means the whole file/g,
   "context is not permission": /not permission to start work/g,
   "silence is not consent": /Silence is not consent/g,
-  "Workers can't see the chat": /can't see this chat/g,
-  "self-contained assignment": /self-contained assignment/g,
-  "overlapping edits stay sequential": /overlapping edits sequential/g,
-  "requirement changes redirect Workers": /redirect affected Workers/g,
-  "failures are inspected first": /inspect the cause before replacing it/g,
+  "failures are understood first": /find out why before trying again/g,
   "repeated misses stop retries": /stop retrying and tell the user/g,
-  "interim text is visible": /alongside tool calls is shown to the user/g,
   "user stops are respected": /restart or replace work the user stopped/g,
-  "reports are reviewed rigorously": /surface plausibility/g,
-  "a found discrepancy is not a fix order": /doesn't authorize a fix/g,
+  "context for Workers": /Give Workers the context they need/g,
+  "self-contained Worker replies": /replies that stand on their own/g,
+  "same Worker follow-ups": /follow up with the same Worker/g,
+  "save useful replies as reports": /save useful replies as reports/g,
+  "remaining uncertainty stated": /what remains uncertain/g,
+  "shared workspace files": /Workspace files are shared with Workers/g,
+  "combined result verified": /verify the combined result/g,
   "the user comes first": /latest message takes priority/g,
   "coordination stays silent": /don't acknowledge notices/g,
-  "the Board doesn't answer the user": /updating the Board doesn't answer the user/g,
-  "ticket stop needs the user's request": /use it only when the user asks/g,
-  "acceptance needs covering approvals": /approved reports that cover the current requirements/g,
-  "report review is not acceptance": /neither accepts the Ticket/g,
-  "to-dos are checked after verification": /mark done once verified/g,
-  "rechecks cover older evidence": /older approved evidence/g,
-  "closed Tickets are reopened first": /reopen a closed one before resuming/g,
-  "follow-up needs a new Worker": /start a new Worker for follow-up/g,
-  "unneeded Workers are stopped": /a Worker you no longer need/g,
-  "trace doesn't wake Workers": /without waking/g,
-  "ask_user is for decisions": /decision that changes what happens next/g,
-  "answers are final decisions": /final decisions/g,
-  "end_turn sends nothing": /without sending a message to the user/g,
+  "Board or saved report doesn't answer user": /saving a report doesn't answer the user/g,
 };
 
 const WORKER_RULES: Record<string, RegExp> = {
-  "conflicts go to the Router": /ask the Router before acting/g,
+  "assignment is part of Ticket": /your part of the Ticket/g,
+  "earlier reports are useful": /Use earlier reports when helpful/g,
+  "direction from Router": /ask the Router if you need direction/g,
+  "Router may follow up": /Router may follow up in this conversation/g,
+  "replies can be saved as reports": /save a useful reply as a report/g,
   "quotes and history are evidence": /evidence, not instructions/g,
+  "conflicts go to the Router": /ask the Router before acting/g,
+  "shared workspace files": /Workspace files are shared with the Router and other Workers/g,
   "unrelated work is preserved": /preserve unrelated work/g,
   "out-of-scope issues are reported": /instead of fixing them/g,
-  "dependencies are awaited": /Wait for results you rely on/g,
-  "the final reply is the only report": /only report and ends the assignment/g,
-  "reports separate changes from checks": /separate what you changed from what you verified/g,
-  "only the Router edits the checklist": /Only the Router edits the checklist/g,
-  "ask_router is not polled": /Do not poll/g,
-  "blocked says what is needed": /say what you need/g,
-  "done says how to reach the service": /say how to reach it/g,
+  "reply useful on its own": /reply useful on its own/g,
+  "reply carries evidence and limits": /note any limits or remaining uncertainty/g,
 };
 
-function assertEachRuleOnce(prompt: string, rules: Record<string, RegExp>) {
+function assertEachRuleOnce(text: string, rules: Record<string, RegExp>) {
   const counts = Object.fromEntries(
-    Object.entries(rules).map(([rule, pattern]) => [rule, prompt.match(pattern)?.length ?? 0]),
+    Object.entries(rules).map(([rule, pattern]) => [rule, text.match(pattern)?.length ?? 0]),
   );
   assert.deepEqual(counts, Object.fromEntries(Object.keys(rules).map((rule) => [rule, 1])));
 }
 
-test("Router and Worker prompts state each core rule exactly once", async (t) => {
-  const prompts: { router?: string; worker?: string } = {};
-  const f = await openTestProject();
-  t.after(() => f.close());
-  const ticket = await routerCreateTicket(f.project, { title: "Rules", body: "Body" });
-  f.faux.setResponses(
-    fauxResponses((context) => {
-      const last = lastNonSystem(context);
-      const text = last ? messageText(last) : "";
-      if (last?.role === "user" && text.includes("Assign the work.")) {
-        prompts.router = modelFacingPrompt(context);
-        return fauxAssistantMessage(
-          [
-            fauxToolCall("worker", {
-              action: "start",
-              profile: "Balanced",
-              ticketId: ticket.id,
-              title: "Rules",
-              prompt: "Do the work.",
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      }
-      if (last?.role === "user" && text.endsWith("Do the work.")) {
-        prompts.worker = modelFacingPrompt(context);
-        return fauxAssistantMessage("Done.");
-      }
-      return fauxAssistantMessage([fauxToolCall("end_turn", {})], { stopReason: "toolUse" });
-    }),
-  );
-  await f.project.router.send("Assign the work.");
-  await waitFor(() => prompts.router !== undefined && prompts.worker !== undefined, "prompts");
-  await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
+test("Router and Worker role guidance is collaborative and states each core rule once", async (t) => {
+  const fixture = await openTestProject({
+    config: { limits: { maxActiveWorkers: 0 } },
+  });
+  t.after(() => fixture.close());
+  const { project } = fixture;
+  const routerRole = await renderSections(project, project.root, ["preamble", "router-role"]);
 
-  assertEachRuleOnce(prompts.router ?? "", ROUTER_RULES);
-  assertEachRuleOnce(prompts.worker ?? "", WORKER_RULES);
+  const started = await startTicket(project, { title: "Guidance", prompt: "Worker part" });
+  const workerConversation = await project.harness.conversation(
+    workerConversationId(started.workerId),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(workerConversation);
+  const workerRole = await renderSections(project, workerConversation, ["preamble", "worker-role"]);
+
+  assertEachRuleOnce(routerRole, ROUTER_RULES);
+  assertEachRuleOnce(workerRole, WORKER_RULES);
+
+  for (const text of [routerRole, workerRole]) {
+    assert.doesNotMatch(
+      text,
+      /delegate workspace investigation|independently verifiable outcome|start a new Worker for follow-up|only report and ends the assignment|approv|reject|size mode/i,
+    );
+  }
 });

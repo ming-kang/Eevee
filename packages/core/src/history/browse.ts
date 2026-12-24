@@ -66,9 +66,9 @@ export function browseHistory(
   };
   const periods = index.calendar(unit, filter);
   if (!periods.length) return "No matching history.";
-  const lines = periods.map(({ date, total, users, reports, firstUser }) => {
+  const lines = periods.map(({ date, total, users, replies, firstUser }) => {
     const sample = firstUser ? ` | ${firstUser.replace(/\s+/g, " ").trim()}` : "";
-    return `${date}  ${total} events (${users} user, ${reports} reports)${sample}`;
+    return `${date}  ${total} events (${users} user, ${replies} replies)${sample}`;
   });
   return ["Browse a date below for details. Counts and first user excerpts:", ...lines].join("\n");
 }

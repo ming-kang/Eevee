@@ -42,20 +42,22 @@ import {
 } from "../src/index.ts";
 import type { OpenProjectDeps } from "../src/project.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
-import { describeReportInTx } from "../src/ticket-results.ts";
+import { saveReportInTx, ticketResultInTx } from "../src/ticket-results.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 
-export async function reviewReport(
+export async function saveReport(
   project: Pick<ProjectHandle, "harness">,
   ticketId: TicketId,
   workerId: WorkerId,
-  accepted = true,
   description = "Verified.",
 ): Promise<void> {
   await project.harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
-    await describeReportInTx(tx, ticket, workerId, { description, accepted });
+    const worker = ticket.workers.find((item) => item.id === workerId);
+    const reply = await ticketResultInTx(tx, ticketId, workerId);
+    assert.ok(worker && reply?.entryRef);
+    await saveReportInTx(tx, ticket, worker, reply.entryRef.entryId, description);
   }, BACKGROUND_CONTEXT);
 }
 

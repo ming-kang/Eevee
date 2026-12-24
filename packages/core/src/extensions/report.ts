@@ -8,52 +8,50 @@ import {
 import { int, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
+  formatEeveeRef,
+  isReport,
   ReportDescriptionSchema,
   TicketId,
   TicketResultResponseSchema,
   TicketResultsResponseSchema,
   WorkerId,
 } from "@eevee/protocol";
-import { formatHistoricalResult, routerTicketReviewSummaryInTx } from "../router-tickets.ts";
+import { formatHistoricalResult, routerTicketSaveSummaryInTx } from "../router-tickets.ts";
 import { formatReportIndex, requireWorkerTicketInTx } from "../ticket-ops.ts";
-import { describeReportInTx, reportIndexInTx, ticketResultInTx } from "../ticket-results.ts";
-import { requireTicketInTx } from "../ticket-store.ts";
+import {
+  describeReportInTx,
+  reportIndexInTx,
+  saveReportInTx,
+  ticketResultInTx,
+} from "../ticket-results.ts";
+import { requireTicketInTx, workerInTx } from "../ticket-store.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-const before = opt({
-  ...WorkerId.schema,
-  description: "list: page back to reports before this Worker ID.",
+const before = opt({ ...WorkerId.schema, description: "list: page back before this Worker ID." });
+const workerParameters = obj({
+  action: StringEnum(["list", "read"] as const, { description: "read needs workerId." }),
+  workerId: opt({ ...WorkerId.schema, description: "read: a saved report’s Worker ID." }),
+  before,
 });
 const readResults = [TicketResultsResponseSchema, TicketResultResponseSchema] as const;
-const workerParameters = obj({
-  action: StringEnum(["list", "read"] as const, {
-    description: "read needs workerId.",
-  }),
-  workerId: opt({ ...WorkerId.schema, description: "read: Worker ID, e.g. w-3." }),
-  before,
-});
 const routerParameters = obj({
-  action: StringEnum(["list", "read", "approve", "reject", "describe"] as const, {
-    description: "read needs workerId; approve, reject, and describe also need description.",
+  action: StringEnum(["list", "read", "save", "describe"] as const, {
+    description: "save takes reply and description. Other actions need ticketId.",
   }),
-  ticketId: {
-    ...TicketId.schema,
-    description: "Ticket containing the report, e.g. t-1.",
-  },
-  workerId: opt({
-    ...WorkerId.schema,
-    description: "read, approve, reject, or describe: Worker ID, e.g. w-3.",
-  }),
-  before,
+  ticketId: opt({ ...TicketId.schema, description: "Required except for save." }),
+  workerId: opt({ ...WorkerId.schema, description: "read or describe: saved report's Worker." }),
+  reply: opt(
+    str({
+      description: "save: exact reply reference from a Worker notice or worker read, e.g. w-3:42.",
+    }),
+  ),
   description: opt({
     ...ReportDescriptionSchema,
-    description: "approve, reject, or describe: one-line summary of the report.",
+    description: "save or describe: one-line guide for the next Worker.",
   }),
+  before,
   expectedRevision: opt(
-    int({
-      minimum: 1,
-      description: "approve, reject, or describe: optional current Ticket revision guard.",
-    }),
+    int({ minimum: 1, description: "describe: optional Ticket revision guard." }),
   ),
 });
 
@@ -63,23 +61,51 @@ async function executeReport(
   context: Context,
 ) {
   const { action, workerId, before } = args;
-  const router = "ticketId" in args;
-  if (router !== (api.conversationId === ROOT_CONVERSATION_ID))
-    return toolErrorResult("Only the Router specifies a Ticket.");
-  if (action === "list" ? workerId !== undefined : before !== undefined)
-    return toolErrorResult(
-      "Use list with optional before, or specify one workerId without before.",
-    );
-  if (
-    router &&
-    (action === "read" || action === "list") &&
-    (args.description !== undefined || args.expectedRevision !== undefined)
-  )
-    return toolErrorResult("Read reports without editing them.");
+  const router = api.conversationId === ROOT_CONVERSATION_ID;
   try {
+    if (action === "save") {
+      const [id, entry] = args.reply?.split(":") ?? [];
+      if (
+        !router ||
+        !WorkerId.is(id) ||
+        !entry ||
+        !/^[1-9]\d*$/.test(entry) ||
+        args.reply !== `${id}:${entry}` ||
+        !Number.isSafeInteger(Number(entry)) ||
+        !args.description ||
+        args.ticketId ||
+        workerId ||
+        before ||
+        args.expectedRevision
+      )
+        return toolErrorResult("save takes only reply (e.g. w-3:42) and a one-line description.");
+      const description = args.description;
+      return await api.commit(async (tx) => {
+        const owner = await workerInTx(tx, id);
+        if (!owner) return toolErrorResult(`Unknown Worker ${id}.`);
+        const { worker, ticket } = owner;
+        await saveReportInTx(tx, ticket, worker, Number(entry), description);
+        const report = formatEeveeRef({ kind: "worker", workerId: id, view: "report" });
+        const summary = await routerTicketSaveSummaryInTx(tx, ticket, id);
+        return toolResult(`Saved ${report}. Assignment ended.\n${summary}`, {
+          ticketId: ticket.id,
+          workerId: id,
+          revision: ticket.revision,
+        });
+      }, context);
+    }
+    const ticketId = "ticketId" in args ? args.ticketId : undefined;
+    if (router !== !!ticketId) return toolErrorResult("Only the Router must specify a Ticket ID.");
+    if (action === "list" ? workerId !== undefined : !workerId || before !== undefined)
+      return toolErrorResult("Use list with optional before, or read/describe with workerId.");
+    if (
+      action !== "describe" &&
+      ("description" in args || "expectedRevision" in args || "reply" in args)
+    )
+      return toolErrorResult("Read reports without editing them.");
     return await api.commit(async (tx) => {
-      const { ticket, worker } = router
-        ? { ticket: await requireTicketInTx(tx, args.ticketId), worker: undefined }
+      const { ticket, worker } = ticketId
+        ? { ticket: await requireTicketInTx(tx, ticketId), worker: undefined }
         : await requireWorkerTicketInTx(tx, api.conversationId);
       if (action === "list") {
         const page = await reportIndexInTx(tx, ticket, worker, before);
@@ -88,31 +114,26 @@ async function executeReport(
       if (!workerId) return toolErrorResult("Specify the workerId.");
       if (action === "read") {
         const result = await ticketResultInTx(tx, ticket.id, workerId, worker);
-        if (!result?.entryRef || result.text === undefined)
+        if (!result || !isReport(result) || result.text === undefined)
           return toolErrorResult("Report unavailable.");
         return toolResult(formatHistoricalResult(ticket.id, result, ticket.specVersion), {
           result,
         });
       }
-      if (!router || !args.description)
-        return toolErrorResult("Supply a one-line report description.");
+      if (!router || !("description" in args) || !args.description || args.reply)
+        return toolErrorResult("describe needs ticketId, workerId and a one-line description.");
       await describeReportInTx(tx, ticket, workerId, {
         description: args.description,
         expectedRevision: args.expectedRevision,
-        ...(action !== "describe" && { accepted: action === "approve" }),
       });
-      const verdict =
-        action === "describe" ? "" : action === "approve" ? " as approved" : " as rejected";
-      const receipt = `Updated report for ${workerId} on ${ticket.id}${verdict} (revision ${ticket.revision}).`;
-      const summary =
-        action === "describe"
-          ? undefined
-          : await routerTicketReviewSummaryInTx(tx, ticket, workerId, action);
-      return toolResult(summary ? `${receipt}\n\n${summary}` : receipt, {
-        workerId,
-        revision: ticket.revision,
-        ...(summary && { summary }),
-      });
+      return toolResult(
+        `Updated report description for ${workerId} on ${ticket.id} (revision ${ticket.revision}).`,
+        {
+          ticketId: ticket.id,
+          workerId,
+          revision: ticket.revision,
+        },
+      );
     }, context);
   } catch (error) {
     return projectToolError(error, api, context);
@@ -122,22 +143,23 @@ async function executeReport(
 export const routerReportTool = withToolPromptMeta(
   defineTool({
     name: "report",
+    replay: "safe",
     description:
-      "List, read, or review Worker reports on a Ticket. approve or reject records your verdict; neither accepts the Ticket. describe changes only the description.",
+      "Save a verified Worker reply verbatim with a short description. Saving ends that assignment, not the Ticket. For missing work, use worker send instead. List or read saved reports, or change only a description.",
     parameters: routerParameters,
     structuredOutputSchema: union([
       ...readResults,
-      obj({ workerId: WorkerId.schema, revision: int(), summary: opt(str()) }),
+      obj({ ticketId: TicketId.schema, workerId: WorkerId.schema, revision: int({ minimum: 1 }) }),
     ]),
     execute: executeReport,
   }),
-  { promptSnippet: "List, read, or review individual Worker reports" },
+  { promptSnippet: "Save Worker replies as reports, or list, read and describe reports" },
 );
 
 export const workerReportTool = withToolPromptMeta(
   defineTool({
     name: "report",
-    description: "List earlier reports on your Ticket or read one by workerId.",
+    description: "List saved reports on your Ticket or read one by workerId.",
     parameters: workerParameters,
     structuredOutputSchema: union(readResults),
     execute: executeReport,

@@ -17,7 +17,7 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { refreshQueuedReportSpecs } from "./notice.ts";
+import { refreshQueuedReplySpecs } from "./notice.ts";
 import type { TicketRevisionEvent } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -135,7 +135,7 @@ async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void>
     if (worker.status !== "running") continue;
     const id = workerConversationId(worker.id);
     const run = await tx.doc(WorkerRunDoc, id);
-    if (run.execution.kind === "queued") continue;
+    if (run.execution.kind === "queued" && run.resumeTaskId === undefined) continue;
     if ((await tx.doc(LiveDoc, id)).run || worker.activeTasks) run.pendingSpecChange = true;
   }
 }
@@ -174,7 +174,7 @@ export async function editTicketInTx(
       );
     ticket.specVersion++;
     if (ticket.status === "running") await queueSpecChangesInTx(tx, ticket);
-    await refreshQueuedReportSpecs(tx, ticket.id, ticket.specVersion);
+    await refreshQueuedReplySpecs(tx, ticket.id, ticket.specVersion);
   }
   if (fields.length)
     events.unshift({

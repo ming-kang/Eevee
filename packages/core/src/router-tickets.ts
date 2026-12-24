@@ -15,15 +15,15 @@ import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
-import { formatReportIndex, formatTicketBody, reportReviewLabel } from "./ticket-ops.ts";
+import { formatReportIndex, formatTicketBody } from "./ticket-ops.ts";
 import { reportIndexInTx, TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
-import { hasActiveRun, workerConversationId } from "./ticket-workers.ts";
+import { awaitingFeedback, hasActiveRun, workerConversationId } from "./ticket-workers.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
-export function workerReportSpec(worker: TicketWorker, specVersion: number): string {
-  return worker.reportSpecVersion === undefined
+export function workerReplySpec(worker: TicketWorker, specVersion: number): string {
+  return worker.replySpecVersion === undefined
     ? ""
-    : ` · ${reportSpecLabel(worker.reportSpecVersion, specVersion)}`;
+    : ` · ${reportSpecLabel(worker.replySpecVersion, specVersion)}`;
 }
 
 export function ticketLabel(ticket: Ticket): string {
@@ -35,7 +35,8 @@ export function ticketLabel(ticket: Ticket): string {
     active && `${active} active Workers`,
     ticket.todos.length && `to-dos ${ticket.todos.length - open}/${ticket.todos.length}`,
     ticket.activeTasks && `${ticket.activeTasks} background tasks`,
-    ticket.acceptance && `accepted reports ${ticket.acceptance.reportWorkers.join(", ")}`,
+    ticket.acceptance?.reportWorkers.length &&
+      `accepted reports ${ticket.acceptance.reportWorkers.join(", ")}`,
     `revision ${ticket.revision}`,
   ]
     .filter(Boolean)
@@ -56,7 +57,7 @@ function reportLink(workerId: WorkerId) {
 }
 
 function acceptanceText(ticketId: TicketId, label: string, record: TicketAcceptance) {
-  return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion} · reports ${record.reportWorkers.join(", ")}${record.conclusion ? `: ${record.conclusion}` : ""} · ${deliveryLink(ticketId, record)}${(record.artifacts ?? []).map((item, index) => `\n  ${item.title}: ${deliveryLink(ticketId, record, index + 1)}`).join("")}`;
+  return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion}${record.reportWorkers.length ? ` · reports ${record.reportWorkers.join(", ")}` : ""}${record.conclusion ? `: ${record.conclusion}` : ""} · ${deliveryLink(ticketId, record)}${(record.artifacts ?? []).map((item, index) => `\n  ${item.title}: ${deliveryLink(ticketId, record, index + 1)}`).join("")}`;
 }
 
 function artifactText(
@@ -79,10 +80,7 @@ function artifactText(
 
 function evidenceText(
   row:
-    | Pick<
-        TicketResult,
-        "accepted" | "description" | "workerTitle" | "workerId" | "outcome" | "specVersion"
-      >
+    | Pick<TicketResult, "description" | "workerTitle" | "workerId" | "outcome" | "specVersion">
     | undefined,
   workerId: WorkerId,
   specVersion: number,
@@ -90,7 +88,7 @@ function evidenceText(
   if (!row) return `${reportLink(workerId)} unavailable`;
   const spec =
     row.specVersion === undefined ? "" : ` · ${reportSpecLabel(row.specVersion, specVersion)}`;
-  return `${reportLink(workerId)} ${reportReviewLabel(row.accepted)} · ${row.description ?? row.workerTitle ?? "Report"} · Worker ${row.workerId} (${row.outcome})${spec}`;
+  return `${reportLink(workerId)} · ${row.description ?? row.workerTitle ?? "Report"} · Worker ${row.workerId} (${row.outcome})${spec}`;
 }
 
 export async function routerDeliveryViewInTx(
@@ -119,7 +117,7 @@ export async function routerDeliveryViewInTx(
   const current = ticket.acceptance?.revision === record.revision;
   const lines = [
     `${deliveryLink(ticket.id, record)} · ${current ? "current acceptance" : "superseded, history only"} · ${ticket.id} [${ticket.status}] ${singleLine(ticket.title)}`,
-    `Accepted by ${record.by} at ${new Date(record.at).toISOString()} · ${reportSpecLabel(record.specVersion, ticket.specVersion)} · reports ${record.reportWorkers.join(", ")}`,
+    `Accepted by ${record.by} at ${new Date(record.at).toISOString()} · ${reportSpecLabel(record.specVersion, ticket.specVersion)}${record.reportWorkers.length ? ` · reports ${record.reportWorkers.join(", ")}` : ""}`,
   ];
   if (record.conclusion) lines.push(`Conclusion: ${record.conclusion}`);
   if (selected.length)
@@ -130,17 +128,18 @@ export async function routerDeliveryViewInTx(
         artifactText(ticket.id, record, artifact, position),
       ),
     );
-  lines.push(
-    "",
-    "Evidence:",
-    ...record.reportWorkers.map((workerId) =>
-      evidenceText(
-        results.find((row) => row.workerId === workerId),
-        workerId,
-        ticket.specVersion,
+  if (record.reportWorkers.length)
+    lines.push(
+      "",
+      "Evidence:",
+      ...record.reportWorkers.map((workerId) =>
+        evidenceText(
+          results.find((row) => row.workerId === workerId),
+          workerId,
+          ticket.specVersion,
+        ),
       ),
-    ),
-  );
+    );
   const cited = item === undefined ? undefined : selected[0]?.artifact.workerId;
   const original = cited === undefined ? undefined : await ticketResultInTx(tx, ticket.id, cited);
   if (original?.text !== undefined)
@@ -149,7 +148,7 @@ export async function routerDeliveryViewInTx(
       "Cited report:",
       formatHistoricalResult(ticket.id, original, ticket.specVersion),
     );
-  else lines.push("Read an original with report read.");
+  else if (record.reportWorkers.length) lines.push("Read an original with report read.");
   return lines.join("\n");
 }
 
@@ -163,9 +162,9 @@ export async function workerTextInTx(
       ? await tx.doc(WorkerRunDoc, workerConversationId(worker.id))
       : undefined;
   const question = state?.execution.kind === "waiting" ? state.execution : undefined;
-  const report = worker.reportSpecVersion === undefined ? "" : ` · ${reportLink(worker.id)}`;
+  const report = worker.status === "reported" ? ` · ${reportLink(worker.id)}` : "";
   return [
-    `Worker ${worker.id} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${report}${workerReportSpec(worker, specVersion)}`,
+    `Worker ${worker.id} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${report}${workerReplySpec(worker, specVersion)}`,
     worker.progress && `  Worker progress: ${worker.progress}`,
     question && `  Awaiting reply: ${question.text}`,
     state?.stopBy && `  Stop requested by ${state.stopBy}`,
@@ -185,15 +184,8 @@ function activityLine(ticket: StoredTicket, activeWorkers: number): string {
   return `Active Workers: ${activeWorkers} · Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`;
 }
 
-async function reviewStateInTx(tx: Tx, ticket: StoredTicket) {
-  const doc = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const pending = doc.results
-    .filter(
-      (row) =>
-        row.dispatchNo > (ticket.closedThrough ?? 0) && row.entryRef && row.accepted === undefined,
-    )
-    .map((row) => row.workerId);
-  return { ...doc, pending };
+function pendingReplies(ticket: StoredTicket) {
+  return ticket.workers.filter(awaitingFeedback).map((w) => w.id);
 }
 
 async function awaitingUserLinesInTx(tx: Tx, ticketId: TicketId): Promise<string[]> {
@@ -203,39 +195,38 @@ async function awaitingUserLinesInTx(tx: Tx, ticketId: TicketId): Promise<string
     .map((item) => `Awaiting user: ${item.id} · ${singleLine(questionSubject(item))}`);
 }
 
-export async function routerTicketReviewSummaryInTx(
+export async function routerTicketSaveSummaryInTx(
   tx: Tx,
   ticket: StoredTicket,
   workerId: WorkerId,
-  action: "approve" | "reject",
 ): Promise<string> {
-  const { results, pending } = await reviewStateInTx(tx, ticket);
+  const pending = pendingReplies(ticket);
   const activeWorkers = ticket.workers.filter(hasActiveRun).length;
   const settled = activeWorkers === 0 && ticket.activeTasks === 0 && pending.length === 0;
-  if (action === "approve" && settled && !isClosedTicket(ticket)) {
+  if (settled && !isClosedTicket(ticket)) {
     return routerTicketViewInTx(tx, ticket);
   }
   const openTodos = ticket.todos.filter((todo) => !todo.done).length;
   const lines = [
     ticketHeadline(ticket),
-    `${activityLine(ticket, activeWorkers)} · Open to-dos: ${openTodos}/${ticket.todos.length} · Pending review: ${pending.join(", ") || "none"}`,
+    `${activityLine(ticket, activeWorkers)} · Open to-dos: ${openTodos}/${ticket.todos.length} · Awaiting feedback: ${pending.join(", ") || "none"}`,
     ...(await awaitingUserLinesInTx(tx, ticket.id)),
   ];
-  const reviewed = results.find((row) => row.workerId === workerId);
+  const reviewed = ticket.workers.find((row) => row.id === workerId);
   if (
-    action === "approve" &&
-    reviewed?.specVersion !== undefined &&
-    reviewed.specVersion !== ticket.specVersion
+    reviewed?.replySpecVersion !== undefined &&
+    reviewed.replySpecVersion !== ticket.specVersion
   ) {
     lines.push(
-      `Note: ${workerId} used spec v${reviewed.specVersion} (current v${ticket.specVersion}). Use ticket read to verify current requirements.`,
+      `Note: ${workerId} used spec v${reviewed.replySpecVersion} (current v${ticket.specVersion}). Use ticket read to verify current requirements.`,
     );
   }
   return lines.join("\n");
 }
 
 export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
-  const { acceptances, pending } = await reviewStateInTx(tx, ticket);
+  const { acceptances } = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const pending = pendingReplies(ticket);
   const index = await reportIndexInTx(tx, ticket);
   const lines = [`${ticketHeadline(ticket)} | profile=${ticket.profile ?? "default"}`];
   const previous = acceptances.at(ticket.acceptance ? -2 : -1);
@@ -248,7 +239,7 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
       `Earlier acceptances: ${earlier.map((record) => deliveryLink(ticket.id, record)).join(", ")} · read one with ticket read revision.`,
     );
   if (ticket.closedThrough && !isClosedTicket(ticket))
-    lines.push("Acceptance requires a new delivery since reopening.");
+    lines.push("After reopening, verify the new delivery against the current requirements.");
   const body = formatTicketBody(ticket);
   if (body) lines.push("", body);
   const current = ticket.workers.filter(
@@ -261,7 +252,7 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
   lines.push(activityLine(ticket, current.filter(hasActiveRun).length));
   for (const worker of current) lines.push(await workerTextInTx(tx, worker, ticket.specVersion));
   lines.push(...(await awaitingUserLinesInTx(tx, ticket.id)));
-  lines.push(`Pending review: ${pending.join(", ") || "none"}`);
+  lines.push(`Awaiting feedback: ${pending.join(", ") || "none"}`);
   if (index.results.length) lines.push("", formatReportIndex(index, ticket));
   return lines.join("\n");
 }
@@ -276,7 +267,7 @@ export function formatHistoricalResult(
       ? ""
       : ` · ${reportSpecLabel(result.specVersion, currentSpecVersion)}`;
   return [
-    `${reportLink(result.workerId)} ${reportReviewLabel(result.accepted)} · ${result.description ?? result.workerTitle ?? "Report"}`,
+    `${reportLink(result.workerId)} · ${result.description ?? result.workerTitle ?? "Report"}`,
     `${ticketId} · Worker ${result.workerId} (${result.outcome})${spec}`,
     result.text,
     formatEditedPaths(result.editedPaths),

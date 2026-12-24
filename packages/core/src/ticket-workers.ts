@@ -5,10 +5,10 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { type TicketWorker, WorkerId } from "@eevee/protocol";
+import { isClosedTicket, type TicketWorker, WorkerId } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerBindingDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { activeTickets, setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
+import { listStoredTickets, setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
 
 export function workerConversationId(workerId: WorkerId): ConversationId {
   return WorkerId.number(workerId) as ConversationId;
@@ -24,6 +24,10 @@ export function hasActiveRun<T extends TicketWorker>(
   return worker.status === "running" || worker.status === "stopping";
 }
 
+export function awaitingFeedback(worker: TicketWorker): boolean {
+  return worker.status === "review" || worker.status === "blocked";
+}
+
 export function workStatus(ticket: Readonly<StoredTicket>): StoredTicket["status"] {
   if (ticket.wholeStopRequested)
     return ticket.activeTasks || ticket.workers.some(hasActiveRun) ? "stopping" : "stopped";
@@ -35,7 +39,7 @@ export function workStatus(ticket: Readonly<StoredTicket>): StoredTicket["status
   if (!current.length) return ticket.status;
   if (current.some((worker) => worker.status === "review")) return "review";
   if (current.some((worker) => worker.status === "blocked")) return "blocked";
-  return current.some((worker) => worker.status === "failed") ? "failed" : "stopped";
+  return current.some((worker) => worker.status === "failed") ? "failed" : "review";
 }
 
 export async function syncTicketActivity(
@@ -64,7 +68,9 @@ export async function verifyWorkerBindings(
   harness: Harness,
   context: Context,
 ): Promise<StoredWorker[]> {
-  const tickets = await activeTickets(harness, context);
+  const tickets = (await listStoredTickets(harness, context)).filter(
+    (ticket) => !isClosedTicket(ticket),
+  );
   const active: StoredWorker[] = [];
   const seen = new Set<WorkerId>();
   for (const ticket of tickets) {
@@ -84,7 +90,7 @@ export async function verifyWorkerBindings(
         throw new ProjectError("internal_error", `Invalid Worker ${id} on Ticket ${ticket.id}.`);
       seen.add(id);
       lastDispatchNo = dispatchNo;
-      if (hasActiveRun(worker)) active.push(worker);
+      if (hasActiveRun(worker) || awaitingFeedback(worker)) active.push(worker);
       running ||= worker.status === "running";
       stopping ||= worker.status === "stopping";
     }

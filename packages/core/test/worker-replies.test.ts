@@ -208,7 +208,7 @@ test("real steering takes precedence over automatic reply recovery", async () =>
 const longCommand = `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} -e 'setTimeout(()=>{},30000)'`;
 
 for (const outcome of ["done", "blocked"] as const) {
-  test(`an explicit ${outcome} report releases its slot and makes late sends report-only`, async () => {
+  test(`an explicit ${outcome} reply releases its slot and feedback resumes the same Worker`, async () => {
     let late = false;
     const f = await openTestProject({
       config: { limits: { maxActiveWorkers: 1 } },
@@ -261,13 +261,11 @@ for (const outcome of ["done", "blocked"] as const) {
       );
       assert.equal(receipt.workerId, a.workerId);
       assert.equal(receipt.dispatchNo, a.worker.dispatchNo);
-      assert.equal(receipt.reported, true);
-      assert.deepEqual(receipt.ticket, beforeLateMessage);
-      assert.ok(
-        !(await p.tickets.entries(a.id, a.workerId, {}, 50)).items.some((entry) =>
-          entry.model?.some((message) => messageText(message) === "Still there?"),
-        ),
-      );
+      assert.equal(receipt.reported, undefined);
+      assert.equal(receipt.ticket.workers.length, beforeLateMessage.workers.length);
+      await waitFor(async () => (await p.tickets.get(a.id)).status === "review", "follow-up reply");
+      assert.equal((await p.tickets.result(a.id, a.workerId)).text, "Still here.");
+      assert.equal((await p.tickets.get(a.id)).activeTasks, 1);
       await assert.rejects(p.tickets.delete(a.id), { code: "ticket_busy" });
       const [activeTask] = await p.backgroundTasks.list(owner, { status: "active" });
       assert.ok(activeTask);
@@ -277,7 +275,7 @@ for (const outcome of ["done", "blocked"] as const) {
       await waitFor(() => isProjectQuiet(p), "quiet after user kill");
       assert.equal(late, false);
       assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
-      assert.equal((await p.tickets.result(a.id, receipt.workerId)).text, "Service ready.");
+      assert.equal((await p.tickets.result(a.id, receipt.workerId)).text, "Still here.");
     } finally {
       await f.close();
     }

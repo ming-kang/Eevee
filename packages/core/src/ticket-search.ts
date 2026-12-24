@@ -24,7 +24,7 @@ export async function searchTickets(
   const found = searchTicketRows(tickets, q, (ticket) =>
     ticketSearchText(
       ticket,
-      ticket.workers.map(({ reportSummary, ...worker }) => ({ ...worker, summary: reportSummary })),
+      ticket.workers.map(({ replySummary, ...worker }) => ({ ...worker, summary: replySummary })),
       questions.get(ticket.id) ?? [],
     ),
   );

@@ -8,9 +8,9 @@ import {
   type QuestionId,
   type RouterHistorySource,
   type TicketId,
-  type TicketReportNoticeData,
   type TreeQuery,
   type WorkerId,
+  type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { localCalendarDate } from "../date-anchor.ts";
 
@@ -24,7 +24,7 @@ export type RouterHistoryEvent = {
   workerId?: WorkerId;
   dispatchNo?: number;
   questionId?: QuestionId;
-  report?: Pick<TicketReportNoticeData, "status" | "workerId" | "answerEntryId">;
+  reply?: Pick<WorkerReplyNoticeData, "status" | "workerId" | "answerEntryId">;
 };
 
 export type HistoryHit = RouterHistoryEvent & { marks?: HistoryMark[] };
@@ -71,7 +71,7 @@ export type RouterHistoryPeriod = {
   date: string;
   total: number;
   users: number;
-  reports: number;
+  replies: number;
   firstUser: string | null;
 };
 
@@ -110,10 +110,10 @@ export function eventHeader(event: RouterHistoryEvent): string {
     source,
     ticketId,
     event.workerId && `Worker ${event.workerId}`,
-    event.report?.answerEntryId
-      ? formatEeveeRef({ kind: "worker", workerId: event.report.workerId, view: "report" })
+    event.reply?.answerEntryId !== undefined
+      ? `reply=${event.reply.workerId}:${event.reply.answerEntryId}`
       : undefined,
-    event.report?.status,
+    event.reply?.status,
   ].filter((part) => part !== undefined);
   return `[${label.join(" ")}]\n`;
 }

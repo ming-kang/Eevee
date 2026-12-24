@@ -60,6 +60,7 @@ export type TicketIndexState = {
   closedIds: TicketId[];
   stuckCount: number;
   lastTicket: number;
+  createReceipts?: (MessageReceipt & { ticketId: TicketId })[];
 };
 
 export type StoredWorker = TicketWorker & { activeTasks: number };

@@ -13,10 +13,10 @@ import {
   isProjectQuiet,
   nextRouterDispatch,
   openTestProject,
-  reviewReport,
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
+  saveReport,
   startTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -319,6 +319,7 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
   const { project } = f;
   const started = await startTicket(project, { title: "Work", prompt: "Deliver." });
   await waitFor(() => isProjectQuiet(project), "first delivery");
+  await saveReport(project, started.id, started.workerId);
 
   const dispatch = nextRouterDispatch();
   const [sent, replayed] = await Promise.all([
@@ -329,7 +330,7 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
   assert.equal(sent.dispatchNo, replayed.dispatchNo);
   assert.equal((await project.tickets.get(started.id)).workers.length, 2);
   await waitFor(() => isProjectQuiet(project), "second delivery");
-  await reviewReport(project, started.id, sent.workerId);
+  await saveReport(project, started.id, sent.workerId);
 
   const question = await project.questions.create({
     ticketId: started.id,

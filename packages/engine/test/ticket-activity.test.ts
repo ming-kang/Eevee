@@ -12,6 +12,7 @@ import {
 import { type ConversationId, UsageDoc } from "@earendil-works/pi-durable";
 import { deriveProjectActivitySummary, RouterOutboxDoc } from "@eevee/core";
 import {
+  isReport,
   type ProjectActivitySummary,
   type ProjectId,
   type TicketId,
@@ -26,6 +27,7 @@ import {
   withTempDir,
   withTestEngine,
 } from "./helpers.ts";
+import { saveReportArgs } from "./report-workflow.ts";
 
 async function openSummaryStream(client: EeveeClient, projectId: ProjectId) {
   const abort = new AbortController();
@@ -75,8 +77,8 @@ async function workerUsage(client: EeveeClient, projectId: ProjectId, ticketId: 
 
 test("parallel Workers count as one running Ticket and usage is counted once across delegations and restart", async () => {
   await withTempDir(async (dir) => {
-    let reviewTicketId: TicketId;
     const reviewWorkers: WorkerId[] = [];
+    const saveCalls = new Map<WorkerId, ReturnType<typeof saveReportArgs>>();
     const workspace = join(dir, "workspace");
     await mkdir(workspace);
     const gates = new Map(["A", "B"].map((label) => [label, Promise.withResolvers<void>()]));
@@ -86,14 +88,11 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
       const text = last?.role === "user" ? messageText(last) : "";
       if (text === "Review deliveries") {
         return fauxAssistantMessage(
-          reviewWorkers.map((workerId) =>
-            fauxToolCall("report", {
-              action: "approve",
-              ticketId: reviewTicketId,
-              workerId,
-              description: `Accepted delivery ${workerId}`,
-            }),
-          ),
+          reviewWorkers.map((workerId) => {
+            const args = saveCalls.get(workerId);
+            assert.ok(args);
+            return fauxToolCall("report", args);
+          }),
           { stopReason: "toolUse" },
         );
       }
@@ -111,7 +110,6 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         .project.id;
       using work = await createRouterWork(engine, projectId);
       const ticketId = (await work.create({ title: "Shared Ticket" })).id;
-      reviewTicketId = ticketId;
       const ticket = async () => (await client.getTicket(projectId, ticketId)).ticket;
       using lease = await engine.acquireProject(projectId);
       const { handle } = lease;
@@ -152,6 +150,17 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         await stream.expect(1);
         gates.get("B")?.resolve();
         await waitFor(async () => (await ticket()).status === "review", "both delivered");
+        const delivered = await ticket();
+        assert.deepEqual(
+          [a, b].map((id) => {
+            const w = delivered.workers.find((item) => item.id === id);
+            return [w?.status, w?.replySummary];
+          }),
+          [
+            ["review", "A report"],
+            ["review", "B report"],
+          ],
+        );
         await stream.expect(0);
         const before = await workerUsage(client, projectId, ticketId);
         const beforeA = await workerTokens(a);
@@ -176,11 +185,24 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         }, "Router received all reports");
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
         reviewWorkers.push(a, b, next.workerId);
+        for (const workerId of reviewWorkers) {
+          const { result } = await client.getTicketResult(projectId, ticketId, workerId);
+          saveCalls.set(workerId, saveReportArgs(result, `Saved delivery ${workerId}`));
+        }
         await client.sendRouterMessage(projectId, { text: "Review deliveries" });
         await waitFor(async () => {
-          const { results } = await client.listTicketResults(projectId, ticketId);
-          return results.length === 3 && results.every((result) => result.accepted === true);
-        }, "Router reviewed every report");
+          const current = await ticket();
+          return reviewWorkers.every(
+            (workerId) =>
+              current.workers.find((worker) => worker.id === workerId)?.status === "reported",
+          );
+        }, "Router saved every report");
+        const { results } = await client.listTicketResults(projectId, ticketId, {
+          reportsOnly: true,
+        });
+        assert.equal(results.length, 3);
+        assert.ok(results.every((result) => isReport(result)));
+        await handle.root.waitForIdle(BACKGROUND_CONTEXT);
         const completed = await work.update(ticketId, {
           status: "done",
           expectedRevision: (await ticket()).revision,

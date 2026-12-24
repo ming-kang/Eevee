@@ -51,7 +51,7 @@ export function WelcomePreview({
     id: BuiltinProfileId;
     model: ModelChoice | null;
   }>((id) => {
-    if (!profiles) return id === "Precise" ? [] : [{ id, model: null }];
+    if (!profiles) return [];
     const model = profiles.find((profile) => profile.id === id)?.model;
     return model ? [{ id, model }] : [];
   });

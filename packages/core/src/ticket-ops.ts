@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import {
   type DocumentReader,
@@ -10,6 +11,7 @@ import {
 import { lit } from "@earendil-works/pi-schema";
 import {
   type CreateTicketRequest,
+  CreateTicketRequestSchema,
   type DeleteRequest,
   formatEeveeRef,
   isClosedTicket,
@@ -27,6 +29,7 @@ import {
 } from "@eevee/protocol";
 import {
   nextSerialCounter,
+  RouterDispatchEntry,
   type StoredTicket,
   type StoredWorker,
   type TicketCloser,
@@ -39,6 +42,7 @@ import { ProjectError } from "./errors.ts";
 import { appendEvents, retireTicketStreamInTx } from "./events.ts";
 import { admitNotice } from "./notice.ts";
 import { nextRevision } from "./revision.ts";
+import { findReceipt, retainReceipts } from "./submissions.ts";
 import { completeTicketInTx, isCompletionReplay, pinDeliveredFiles } from "./ticket-acceptance.ts";
 import { reopenTicketInTx, stopTicketInTx, withdrawTicketMessagesInTx } from "./ticket-closure.ts";
 import { applyTodoList, editTicketInTx, setProgress, ticketTitle } from "./ticket-edits.ts";
@@ -58,9 +62,17 @@ import {
   workerInTx,
 } from "./ticket-store.ts";
 import { ticketContent, toTicket } from "./views.ts";
+import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
+import { deliverWorkerInput, normalizeStartTarget, startWorker } from "./worker-start.ts";
 
 type TicketHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
+};
+
+export type TicketCreateOptions = {
+  readonly launcher?: WorkerLauncher;
+  readonly callId?: string;
+  readonly taskId?: number;
 };
 
 const escapeAttribute = (text: string) =>
@@ -95,7 +107,7 @@ async function createTicketInTx(
   tx: Tx,
   input: CreateTicketRequest,
   now = Date.now(),
-): Promise<Ticket> {
+): Promise<StoredTicket> {
   const title = ticketTitle(input.title);
   const profile = input.profile?.trim();
   const { todos, lastTodo } = applyTodoList(
@@ -149,20 +161,99 @@ async function createTicketInTx(
     ],
     nextRevision(ticket, now),
   );
-  doc.ticket = ticket;
-  return toTicket(ticket);
+  return ticket;
 }
 
-export function createTicket(
+export async function createTicket(
   host: TicketHost,
   input: CreateTicketRequest,
   context: Context,
+  options: TicketCreateOptions = {},
 ): Promise<Ticket> {
-  return host.commit((tx) => createTicketInTx(tx, input), context);
-}
-
-export function reportReviewLabel(accepted?: boolean): string {
-  return accepted === undefined ? "[pending]" : accepted ? "[approved]" : "[rejected]";
+  if (!validateWithSchema(CreateTicketRequestSchema, input).ok)
+    throw new ProjectError("invalid_request", "Invalid Ticket create fields or assignments.");
+  const assignments = (input.assignments ?? []).map((item) => {
+    const target = normalizeStartTarget({
+      kind: "start",
+      title: item.title,
+      ...(item.profile !== undefined ? { profile: item.profile } : {}),
+      ...(item.history !== undefined ? { history: item.history } : {}),
+    });
+    if (!item.prompt.trim())
+      throw new ProjectError("invalid_request", "Worker prompt must not be empty.");
+    return { target, prompt: item.prompt };
+  });
+  const profile = input.profile?.trim();
+  const request =
+    options.taskId === undefined
+      ? undefined
+      : {
+          requestId: `router-create/${options.taskId}`,
+          fingerprint: createHash("sha256")
+            .update(
+              JSON.stringify([
+                input.title.trim(),
+                input.body ?? "",
+                input.todos ?? [],
+                profile,
+                assignments,
+              ]),
+            )
+            .digest("hex"),
+        };
+  if (request && assignments.length) {
+    const index = await host.snapshot(TicketIndexDoc, context);
+    const replay = findReceipt(index?.createReceipts ?? [], request);
+    if (replay) return readTicket(host, replay.ticketId, context);
+  }
+  const plans: WorkerLaunchPlan[] = [];
+  for (const { target } of assignments) {
+    if (!options.launcher)
+      throw new ProjectError("invalid_request", "A Worker launcher is required for assignments.");
+    plans.push(await options.launcher.planStart({ profile: target.profile ?? profile }));
+  }
+  return host.commit(async (tx) => {
+    const index = await tx.doc(TicketIndexDoc);
+    const previous = request && findReceipt(index.createReceipts ?? [], request);
+    if (previous) return toTicket(await requireTicketInTx(tx, previous.ticketId));
+    const ticket = await createTicketInTx(tx, input);
+    if (assignments.length > 0) {
+      const now = Date.now();
+      const events: TicketRevisionEvent[] = [];
+      for (const [position, { target, prompt }] of assignments.entries()) {
+        const plan = plans[position];
+        if (!plan) throw new ProjectError("internal_error", "Missing Worker launch plan.");
+        const from = ticket.status;
+        const worker = await startWorker(tx, ticket, target, plan, now);
+        await deliverWorkerInput(tx, worker, undefined, ticket.specVersion, prompt);
+        events.push({
+          type: "ticket.status",
+          worker,
+          data: { from, to: "running", workerTitle: worker.title },
+        });
+        if (options.callId !== undefined)
+          await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
+            data: {
+              callId: options.callId,
+              ticketId: ticket.id,
+              workerId: worker.id,
+              dispatchNo: worker.dispatchNo,
+              text: prompt,
+              at: now,
+            },
+          });
+      }
+      await recordTicketRevision(tx, ticket, events, nextRevision(ticket, now));
+    }
+    (await tx.doc(TicketDoc, ticket.id, null)).ticket = ticket;
+    if (request)
+      index.createReceipts = retainReceipts(index.createReceipts, {
+        ...request,
+        ticketId: ticket.id,
+        createdAt: ticket.createdAt,
+      });
+    return toTicket(ticket);
+  }, context);
 }
 
 export function formatReportIndex(
@@ -174,14 +265,13 @@ export function formatReportIndex(
   const priorWork = !isClosedTicket(ticket) ? (ticket.closedThrough ?? 0) : 0;
   const lines = results.map((row) => {
     const label = row.description ?? row.workerTitle ?? `Worker ${row.workerId}`;
-    const status = row.outcome === "blocked" ? " [blocked]" : "";
     const spec =
       row.specVersion !== undefined && ticket.specVersion !== row.specVersion
         ? ` · ${reportSpecLabel(row.specVersion, ticket.specVersion)}`
         : "";
     const history = row.dispatchNo <= priorWork ? " [history]" : "";
     const link = formatEeveeRef({ kind: "worker", workerId: row.workerId, view: "report" });
-    return `${link}${status} ${escapeAttribute(label)} ${reportReviewLabel(row.accepted)}${history}${spec}`;
+    return `${link} ${escapeAttribute(label)}${history}${spec}`;
   });
   if (more) lines.push(`Earlier reports: report list before=${last.workerId}`);
   return ["<reportIndex>", ...lines, "</reportIndex>"].join("\n");

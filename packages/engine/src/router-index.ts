@@ -219,11 +219,11 @@ class SqliteRouterIndex implements RouterHistoryIndex {
         WITH periods AS (
           SELECT strftime(?, e.at / 1000.0, 'unixepoch', 'localtime') AS date,
                  count(*) AS total, sum(e.source = 'user') AS users,
-                 sum(e.source = 'report') AS reports,
+                 sum(e.source = 'reply') AS replies,
                  min(e.exchange_no) FILTER (WHERE e.source = 'user') AS first_id
           FROM events AS e WHERE 1 ${filter.sql} GROUP BY date
         )
-        SELECT date, total, users, reports,
+        SELECT date, total, users, replies,
                substr(json_extract(first.event_json, '$.text'), 1, 80) AS firstUser
         FROM periods LEFT JOIN events AS first ON first.exchange_no = periods.first_id
         ORDER BY date DESC
@@ -244,12 +244,14 @@ class SqliteRouterIndex implements RouterHistoryIndex {
     const rows = this.#db
       .prepare(`
       SELECT e.event_json, min(e.exchange_no),
+             json_group_array(json(e.event_json) ORDER BY e.exchange_no DESC) FILTER (WHERE e.source = 'reply') AS replies,
              group_concat(json_extract(e.event_json, '$.text')) FILTER (WHERE e.source = 'tool') AS tools
       FROM events e WHERE 1 ${filter.sql}
       GROUP BY e.entry_id ORDER BY e.entry_id ${order} LIMIT ?
     `)
       .all(...filter.parameters, limit);
-    const entries = rows.map((row) => {
+    const entries = rows.flatMap((row) => {
+      if (row.replies !== "[]") return JSON.parse(String(row.replies)) as TreeEntry[];
       const event = JSON.parse(String(row.event_json)) as TreeEntry;
       if (event.source === "assistant" && row.tools) event.text = `[${row.tools}] ${event.text}`;
       return event;

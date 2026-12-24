@@ -91,7 +91,7 @@ test("Tree and history share attributed marks but keep original messages and mod
       assert.equal(call.preview, "history");
       await assert.rejects(client.markRouterMessage(id, { entryId: call.entryId }), apiError(400));
       await talk(project, "browse");
-      assert.match(results[2] ?? "", /1 events \(0 user, 0 reports\)/);
+      assert.match(results[2] ?? "", /1 events \(0 user, 0 replies\)/);
       await talk(project, "original");
       assert.equal(results[3], "Original reply");
       await talk(project, "unmark");

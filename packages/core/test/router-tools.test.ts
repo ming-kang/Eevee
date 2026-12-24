@@ -6,10 +6,11 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import { parseNoticeData, TicketId, validateWithSchema } from "@eevee/protocol";
+import { parseNoticeData, TicketId, validateWithSchema, WorkerId } from "@eevee/protocol";
 import { createAskUserTool } from "../src/extensions/ask-user.ts";
 import {
   fauxResponses,
+  isProjectQuiet,
   lastNonSystem,
   messageText,
   openTestProject,
@@ -19,201 +20,240 @@ import {
 } from "./project-fixture.ts";
 
 test("Router ticket, worker and report tools validate parameters and execute end-to-end", async () => {
-  let step = 0;
   let createdTicketId = TicketId.from(1);
-
   const responder: FauxResponseFactory = (context) => {
     const last = lastNonSystem(context);
-    if (last?.role === "user" && messageText(last).includes("worker-job")) {
+    const text = last ? messageText(last) : "";
+    if (last?.role === "user" && text.startsWith("[Worker "))
+      return fauxAssistantMessage([fauxToolCall("end_turn", {})], { stopReason: "toolUse" });
+    if (last?.role === "user" && text.startsWith("Invoke ")) {
+      const calls = JSON.parse(text.slice(7)) as {
+        name: string;
+        args: Parameters<typeof fauxToolCall>[1];
+      }[];
+      return fauxAssistantMessage(
+        calls.map((item) => fauxToolCall(item.name, item.args)),
+        { stopReason: "toolUse" },
+      );
+    }
+    if (last?.role === "user" && text.endsWith("worker-job"))
       return fauxAssistantMessage("worker-complete");
-    }
-    for (const message of context.messages) {
-      if (message.role !== "toolResult" || message.isError) continue;
-      const text = messageText(message);
-      if (message.toolName === "ticket") {
-        const created = /^Created draft (t-\d+) \|/.exec(text)?.[1];
-        if (created !== undefined) createdTicketId = TicketId.parse(created);
-      }
-    }
-    if (last?.role === "user" && messageText(last).includes("worker-complete")) {
-      const worker = /Started Worker (w-\d+)/.exec(
-        context.messages
-          .filter((message) => message.role === "toolResult" && message.toolName === "worker")
-          .map(messageText)
-          .join("\n"),
-      )?.[1];
-      return fauxAssistantMessage(
-        [
-          fauxToolCall("worker", {
-            action: "send",
-            workerId: worker ?? "",
-            message: "too late",
-          }),
-        ],
-        { stopReason: "toolUse" },
-      );
-    }
-    if (
-      last?.role === "toolResult" &&
-      last.toolName === "worker" &&
-      messageText(last).includes("message was not sent")
-    ) {
-      const worker = /Worker (w-\d+) already submitted/.exec(messageText(last))?.[1];
-      return fauxAssistantMessage(
-        [
-          fauxToolCall("report", {
-            action: "reject",
-            ticketId: createdTicketId,
-            workerId: worker ?? "",
-            description: "Still needs Safari verification",
-          }),
-        ],
-        { stopReason: "toolUse" },
-      );
-    }
-    if (
-      last?.role === "toolResult" &&
-      last.toolName === "report" &&
-      messageText(last).includes("as rejected")
-    ) {
-      return fauxAssistantMessage("router-saw-report");
-    }
-
-    switch (step++) {
-      case 0:
-        return fauxAssistantMessage(
-          [
-            fauxToolCall("ticket", { action: "create" }),
-            fauxToolCall("ticket", {
-              action: "create",
-              title: "Audit",
-              profile: "Quick",
-              body: "Private ticket body",
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      case 1:
-        return fauxAssistantMessage(
-          [
-            fauxToolCall("ticket", { action: "edit", ticketId: createdTicketId, profile: "" }),
-            fauxToolCall("ticket", { action: "edit", title: "Implicit create" }),
-            fauxToolCall("worker", { action: "send", ticketId: createdTicketId }),
-            fauxToolCall("worker", {
-              action: "start",
-              profile: "Balanced",
-              ticketId: createdTicketId,
-              title: "Audit",
-              prompt: "ambiguous",
-              workerId: "w-2",
-              message: "ambiguous",
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      case 2:
-        return fauxAssistantMessage(
-          [
-            fauxToolCall("worker", {
-              action: "start",
-              profile: "Balanced",
-              ticketId: createdTicketId,
-              title: "Audit",
-              prompt: "worker-job",
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      case 3:
-        return fauxAssistantMessage(
-          [
-            fauxToolCall("ticket", { action: "list" }),
-            fauxToolCall("ticket", { action: "read", ticketId: TicketId.from(999) }),
-            fauxToolCall("ticket", { action: "read", ticketId: createdTicketId }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      default:
-        return fauxAssistantMessage("all-done");
-    }
+    if (last?.role === "user" && text.endsWith("second-pass"))
+      return fauxAssistantMessage("worker-complete-second");
+    return fauxAssistantMessage("Acknowledged.");
   };
   const fixture = await openTestProject({
     prefix: "eevee-core-router-tools-",
     config: { title: "Tools" },
-    responses: fauxResponses(responder, 20),
+    responses: fauxResponses(responder, 200),
   });
   const project = fixture.project;
-  try {
-    await project.router.send("exercise router tools");
+  const readToolResults = async () =>
+    (await project.root.entries({ order: "ascending" }, 1000, undefined, BACKGROUND_CONTEXT)).items
+      .flatMap((entry) => entry.model ?? [])
+      .filter((message) => message.role === "toolResult")
+      .map((message) => ({
+        name: message.toolName,
+        isError: message.isError,
+        text: messageText(message),
+      }));
+  const invoke = async (calls: { name: string; args: Record<string, unknown> }[]) => {
+    await waitFor(() => isProjectQuiet(project), "quiet before batch");
+    const before = (await readToolResults()).length;
+    await project.router.send(`Invoke ${JSON.stringify(calls)}`);
     await waitFor(
-      async () => (await project.tickets.list()).some((ticket) => ticket.status === "review"),
-      "Ticket report",
+      async () => (await readToolResults()).length >= before + calls.length,
+      "batch results",
     );
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
+    await waitFor(() => isProjectQuiet(project), "quiet after batch");
+    return (await readToolResults()).slice(before, before + calls.length);
+  };
+  const pick = <T extends { name: string; isError?: boolean; text: string }>(
+    results: readonly T[],
+    name: string,
+    isError: boolean,
+    text: string | RegExp,
+  ) => {
+    const found = results.find(
+      (result) =>
+        result.name === name &&
+        result.isError === isError &&
+        (typeof text === "string" ? result.text.includes(text) : text.test(result.text)),
+    );
+    assert.ok(found, `Missing ${name} (${isError}) ${String(text)} in ${JSON.stringify(results)}`);
+    return found;
+  };
+  try {
+    const created = await invoke([
+      {
+        name: "ticket",
+        args: { action: "create", title: "Audit", profile: "Quick", body: "Private ticket body" },
+      },
+    ]);
+    createdTicketId = TicketId.parse(/t-\d+/.exec(created[0]?.text ?? "")?.[0]);
 
-    const page = await project.root.entries(
-      { order: "ascending" },
-      200,
-      undefined,
-      BACKGROUND_CONTEXT,
+    const invalid = await invoke([
+      { name: "ticket", args: { action: "create" } },
+      { name: "ticket", args: { action: "edit", ticketId: createdTicketId } },
+      { name: "ticket", args: { action: "edit", title: "Implicit create" } },
+      { name: "worker", args: { action: "send", ticketId: createdTicketId } },
+      {
+        name: "worker",
+        args: {
+          action: "start",
+          profile: "Balanced",
+          ticketId: createdTicketId,
+          title: "Audit",
+          prompt: "ambiguous",
+          workerId: "w-2",
+          message: "ambiguous",
+        },
+      },
+      { name: "ticket", args: { action: "edit", ticketId: createdTicketId, profile: "" } },
+      {
+        name: "report",
+        args: { action: "approve", ticketId: createdTicketId, workerId: "w-1", description: "x" },
+      },
+      {
+        name: "report",
+        args: { action: "reject", ticketId: createdTicketId, workerId: "w-1", description: "x" },
+      },
+      {
+        name: "report",
+        args: { action: "save", reply: "w-1:1", description: "x", ticketId: createdTicketId },
+      },
+      { name: "report", args: { action: "save", reply: "w-1:1" } },
+    ]);
+    assert.equal(invalid.length, 10);
+    pick(invalid, "ticket", true, "title is required to create a Ticket.");
+    pick(invalid, "ticket", true, "Specify a field to edit.");
+    pick(invalid, "ticket", true, /edit requires ticketId/);
+    pick(invalid, "worker", true, "send requires only workerId and message.");
+    pick(invalid, "worker", true, "start requires ticketId, title, and prompt");
+    pick(invalid, "ticket", false, `Updated ${createdTicketId}`);
+    assert.equal(invalid.filter((result) => result.name === "report" && result.isError).length, 4);
+    assert.equal(
+      invalid.filter((result) => result.text.includes("save takes only reply")).length,
+      2,
     );
-    const toolResults = page.items.flatMap((entry) =>
-      (entry.model ?? [])
-        .filter((message) => message.role === "toolResult")
-        .map((message) => ({
-          name: message.toolName,
-          isError: message.isError,
-          text: messageText(message),
-        })),
-    );
+
+    const lookup = await invoke([
+      { name: "ticket", args: { action: "list" } },
+      { name: "ticket", args: { action: "read", ticketId: TicketId.from(999) } },
+      { name: "ticket", args: { action: "read", ticketId: createdTicketId } },
+      {
+        name: "worker",
+        args: {
+          action: "start",
+          profile: "Balanced",
+          ticketId: createdTicketId,
+          title: "Audit",
+          prompt: "worker-job",
+        },
+      },
+    ]);
+    const list = pick(lookup, "ticket", false, `- ${createdTicketId} | [`);
+    assert.ok(list.text.includes("] Audit") && !list.text.includes("Private ticket body"));
+    pick(lookup, "ticket", true, `Recent tickets: ${createdTicketId}`);
+    pick(lookup, "ticket", false, "Private ticket body");
+    const start = pick(lookup, "worker", false, "Started Worker");
+    const workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(start.text)?.[1]);
+    assert.ok(workerId, start.text);
 
     const tickets = await project.tickets.list();
     assert.equal(tickets.length, 1);
-    assert.equal(tickets[0]?.id, createdTicketId);
-    assert.equal(tickets[0]?.title, "Audit");
     assert.equal(tickets[0]?.profile, undefined);
     assert.equal(tickets[0]?.status, "review");
-    const worker = tickets[0]?.workers[0];
-    assert.ok(worker);
-    assert.equal(
-      (await project.tickets.result(createdTicketId, worker.id)).text,
-      "worker-complete",
-    );
-
-    const hasResult = (name: string, isError: boolean, text: string) =>
-      assert.ok(
-        toolResults.some(
-          (entry) =>
-            entry.name === name &&
-            (isError ? entry.isError : !entry.isError) &&
-            entry.text.includes(text),
-        ),
-        text,
-      );
-    hasResult("ticket", true, "title is required to create a Ticket.");
-    hasResult("ticket", true, "edit requires ticketId");
-    hasResult("worker", true, "send requires only workerId and message.");
-    assert.ok(
-      toolResults.some(
-        (entry) =>
-          entry.name === "ticket" &&
-          !entry.isError &&
-          entry.text.startsWith(`- ${createdTicketId} | [`) &&
-          entry.text.includes("] Audit") &&
-          !entry.text.includes("Private ticket body"),
-      ),
-    );
-    hasResult("ticket", true, `Recent tickets: ${createdTicketId}`);
-    hasResult("ticket", false, "Private ticket body");
-
     assert.equal(tickets[0]?.workers.length, 1);
-    hasResult("worker", false, `Started Worker ${worker.id}`);
-    hasResult("worker", false, `already submitted eevee:${worker.id}/report`);
-    hasResult("worker", false, "message was not sent");
-    hasResult("report", false, "as rejected");
-    const reviewed = await project.tickets.result(createdTicketId, worker.id);
-    assert.equal(reviewed.accepted, false);
-    assert.equal(reviewed.description, "Still needs Safari verification");
+    assert.equal(tickets[0]?.workers[0]?.status, "review");
+    const pendingResult = await project.tickets.result(createdTicketId, workerId);
+    assert.equal(pendingResult.text, "worker-complete");
+    assert.equal(pendingResult.description, undefined);
+
+    const preSave = await invoke([
+      { name: "worker", args: { action: "read", workerId } },
+      { name: "report", args: { action: "list", ticketId: createdTicketId } },
+      { name: "report", args: { action: "read", ticketId: createdTicketId, workerId } },
+      {
+        name: "report",
+        args: { action: "describe", ticketId: createdTicketId, workerId, description: "Premature" },
+      },
+      {
+        name: "report",
+        args: { action: "save", reply: `${workerId}:999999`, description: "Wrong entry" },
+      },
+    ]);
+    const workerRead = pick(preSave, "worker", false, `Reply ${workerId}:`);
+    const firstRef = /Reply (w-\d+:\d+):/.exec(workerRead.text)?.[1];
+    assert.equal(firstRef, `${workerId}:${pendingResult.entryRef?.entryId}`);
+    assert.ok(pick(preSave, "report", false, "No reports.").text === "No reports.");
+    pick(preSave, "report", true, "Report unavailable.");
+    pick(preSave, "report", true, "No saved report");
+    pick(preSave, "report", true, "Reply unavailable or superseded");
+
+    const followUp = await invoke([
+      { name: "worker", args: { action: "send", workerId, message: "second-pass" } },
+    ]);
+    pick(followUp, "worker", false, `Sent to Worker ${workerId}`);
+    const secondResult = await project.tickets.result(createdTicketId, workerId);
+    assert.equal(secondResult.text, "worker-complete-second");
+    assert.ok(
+      secondResult.entryRef && secondResult.entryRef.entryId !== pendingResult.entryRef?.entryId,
+    );
+    assert.equal((await project.tickets.get(createdTicketId)).workers.length, 1);
+    const secondRef = `${workerId}:${secondResult.entryRef.entryId}`;
+    const staleSave = await invoke([
+      { name: "report", args: { action: "save", reply: firstRef, description: "Stale" } },
+    ]);
+    assert.equal(staleSave[0]?.isError, true);
+    assert.match(staleSave[0]?.text ?? "", /Reply unavailable or superseded/);
+
+    const postSave = await invoke([
+      {
+        name: "report",
+        args: { action: "save", reply: secondRef, description: "Verified second pass." },
+      },
+      { name: "worker", args: { action: "send", workerId, message: "too late" } },
+      { name: "report", args: { action: "list", ticketId: createdTicketId } },
+      { name: "report", args: { action: "read", ticketId: createdTicketId, workerId } },
+      {
+        name: "report",
+        args: {
+          action: "describe",
+          ticketId: createdTicketId,
+          workerId,
+          description: "Second pass verified",
+        },
+      },
+    ]);
+    assert.ok(postSave.every((result) => !result.isError));
+    pick(postSave, "report", false, `Saved eevee:${workerId}/report. Assignment ended.`);
+    const refusedSend = pick(
+      postSave,
+      "worker",
+      false,
+      `already has a saved report eevee:${workerId}/report`,
+    );
+    assert.ok(refusedSend.text.includes("The message was not sent."));
+    const indexList = pick(
+      postSave,
+      "report",
+      false,
+      `eevee:${workerId}/report Verified second pass.`,
+    );
+    assert.ok(!indexList.text.includes("worker-complete-second"));
+    const reportRead = pick(postSave, "report", false, "worker-complete-second");
+    assert.ok(reportRead.text.includes("(review)"));
+
+    const reportedTicket = await project.tickets.get(createdTicketId);
+    assert.equal(reportedTicket.workers.length, 1);
+    assert.equal(reportedTicket.workers[0]?.status, "reported");
+    assert.equal(reportedTicket.workers[0]?.replySummary, "Second pass verified");
+    const reportedResult = await project.tickets.result(createdTicketId, workerId);
+    assert.equal(reportedResult.text, "worker-complete-second");
+    assert.equal(reportedResult.description, "Second pass verified");
+    assert.equal(reportedResult.outcome, "review");
   } finally {
     await fixture.close();
   }
@@ -369,7 +409,7 @@ test("ticket tool returns actionable parameter recovery hints", async (t) => {
   assert.equal(results.length, 4);
   assert.ok(results.every((entry) => entry.isError));
   assert.match(results[0]?.text ?? "", /revision selects an earlier delivery.*expectedRevision/);
-  assert.match(results[1]?.text ?? "", /expectedRevision.*reportWorkers/);
+  assert.match(results[1]?.text ?? "", /expectedRevision.*conclusion or saved reports/);
   assert.match(results[2]?.text ?? "", /reopen requires ticketId and expectedRevision/);
   assert.match(results[3]?.text ?? "", /list takes no parameters other than action/);
 });

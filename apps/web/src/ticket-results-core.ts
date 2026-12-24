@@ -1,6 +1,7 @@
 import {
   type ConversationViewPayload,
   type EeveeEvent,
+  isReport,
   type ListEntriesResponse,
   TICKET_RESULT_PAGE_SIZE,
   type TicketId,
@@ -11,6 +12,7 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import type { Problem } from "./error-messages.ts";
+import type { LocaleKey } from "./i18n-core.ts";
 import type { ProjectFeedSignal, TimelineItem } from "./project-events-core.ts";
 
 export type ReportTranscript = {
@@ -37,7 +39,9 @@ export function reportRecordView(
   };
 }
 
-export function reportTranscript(result: TicketResultSummary): ReportTranscript | undefined {
+export function reportTranscript(
+  result: Pick<TicketResultSummary, "workerId" | "entryRef">,
+): ReportTranscript | undefined {
   const { entryRef, workerId } = result;
   if (entryRef?.conversationId !== WorkerId.number(workerId)) return;
   return { kind: "record", workerId, entryId: entryRef.entryId };
@@ -50,12 +54,13 @@ export function resolveTicketResult(
 ) {
   if (result.workerId !== workerId) return null;
   if (result.entryRef && !reportTranscript(result)) return null;
-  if (view === "report" && (!result.entryRef || result.text === undefined)) return null;
+  if (view === "report" && (!isReport(result) || result.text === undefined)) return null;
   return result;
 }
 
 export function ticketResultWorker(item: TimelineItem): WorkerId | undefined {
-  return item.kind === "event" && item.event.type === "run.ended" ? item.event.workerId : undefined;
+  if (item.kind === "event" && item.event.type === "run.ended" && !item.event.data.replyRef)
+    return item.event.workerId;
 }
 
 export function earlierSpecVersion(
@@ -94,6 +99,17 @@ export function ticketResultsOutsideTimeline(
     ),
   );
   return results.filter((result) => !timelineWorkers.has(result.workerId));
+}
+
+export function ticketResultOutcomeLabel(
+  result: Pick<TicketResultSummary, "outcome" | "description" | "entryRef">,
+  available = !!result.entryRef,
+): LocaleKey {
+  if (result.outcome === "failed") return "Failed";
+  if (result.outcome === "stopped") return "Stopped";
+  if (result.outcome === "blocked") return "Blocked";
+  if (isReport(result)) return "Report saved";
+  return available ? "Reply received" : "Run ended";
 }
 
 export function ticketResultUnavailable(

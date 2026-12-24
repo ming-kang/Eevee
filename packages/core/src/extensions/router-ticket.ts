@@ -7,6 +7,7 @@ import {
   formatEeveeRef,
   MAX_ACCEPTANCE_REPORTS,
   type Ticket,
+  TicketAssignmentSchema,
   TicketId,
   TicketTodoInputSchema,
   TodoId,
@@ -26,7 +27,7 @@ const title = str({ minLength: 1, description: "create or edit: short Ticket tit
 const revision = int({
   minimum: 1,
   description:
-    "Current revision from ticket read or report review. Required for accept, reopen, and replacing todos.",
+    "Current revision from ticket read or report save. Required for accept, reopen, and replacing todos.",
 });
 const delivery = {
   revision: opt(
@@ -62,10 +63,9 @@ const checks = {
   uncheck: opt(arr(TodoId.schema, { description: "edit: to-do IDs to mark open." })),
 };
 const reportWorkers = arr(WorkerId.schema, {
-  minItems: 1,
   maxItems: MAX_ACCEPTANCE_REPORTS,
   description:
-    "accept: Workers whose approved reports support completion. After reopening, include a new delivery.",
+    "accept: cite saved reports that support the outcome. Omit when delivering your own work.",
 });
 const evidence = {
   artifacts: opt({
@@ -74,15 +74,26 @@ const evidence = {
       "accept: optional items to open from the delivery, each a title with a workspace path (and line), an http(s) href, or a detail. A workerId must be in reportWorkers.",
   }),
   conclusion: opt(
-    str({ maxLength: 500, description: "accept: optional one-line outcome for the Board." }),
+    str({
+      maxLength: 500,
+      description:
+        "accept: state what you delivered and verified. Required when no saved reports are cited.",
+    }),
   ),
   rechecked: opt(
     bool({
       description:
-        "accept: true only after checking older approved evidence against the current requirements.",
+        "accept: true only after checking older reports against the current requirements.",
     }),
   ),
 };
+const assignments = opt(
+  arr(TicketAssignmentSchema, {
+    minItems: 1,
+    description:
+      "create: first Workers to start atomically with the Ticket (omit for a draft-only Ticket). Each prompt states only that Worker's part; the Ticket body is shared. history is 'ticket' (default) or 'own' for an independent check. profile defaults to the Ticket profile.",
+  }),
+);
 const parameters = obj({
   action: StringEnum(["list", "create", "read", "edit", "reopen", "accept", "stop"] as const, {
     description: "read with revision opens an earlier delivery.",
@@ -90,6 +101,7 @@ const parameters = obj({
   ticketId: opt(ticketId),
   title: opt(title),
   ...edits,
+  assignments,
   ...checks,
   expectedRevision: opt(revision),
   reportWorkers: opt(reportWorkers),
@@ -98,7 +110,7 @@ const parameters = obj({
 });
 const inputSchema = union([
   obj({ action: lit("list") }),
-  obj({ action: lit("create"), title, ...edits }),
+  obj({ action: lit("create"), title, ...edits, assignments }),
   obj({ action: lit("read"), ticketId, ...delivery }),
   obj({
     action: lit("edit"),
@@ -113,12 +125,17 @@ const inputSchema = union([
     action: lit("accept"),
     ticketId,
     expectedRevision: revision,
-    reportWorkers,
+    reportWorkers: opt(reportWorkers),
     ...evidence,
   }),
   obj({ action: lit("stop"), ticketId }),
 ]);
-const receipt = obj({ ticketId, revision, summary: str() });
+const receipt = obj({
+  ticketId,
+  revision,
+  summary: str(),
+  workerIds: opt(arr(WorkerId.schema)),
+});
 function ticketSummary(ticket: Ticket) {
   return { ticketId: ticket.id, revision: ticket.revision, summary: ticketLabel(ticket) };
 }
@@ -129,7 +146,7 @@ function describeTicketParameterError(args: Static<typeof parameters>): string {
       return "list takes no parameters other than action.";
     case "create":
       return args.title
-        ? "Invalid or mixed fields for ticket create. Supply title and optional body, todos, or profile only."
+        ? "Invalid or mixed fields for ticket create. Supply title and optional body, todos, profile, or assignments (each with non-empty title and prompt, optional profile and history) only."
         : "title is required to create a Ticket.";
     case "read":
       return args.ticketId
@@ -147,10 +164,10 @@ function describeTicketParameterError(args: Static<typeof parameters>): string {
         : "Invalid or mixed fields for ticket reopen. Supply only ticketId and expectedRevision.";
     case "accept":
       if (args.revision !== undefined && args.expectedRevision === undefined)
-        return "revision selects an earlier delivery for read. Use expectedRevision (from ticket read or report review) to accept the current Ticket.";
-      return !args.ticketId || args.expectedRevision === undefined || !args.reportWorkers?.length
-        ? "To accept a Ticket, provide ticketId, expectedRevision (from ticket read or report review), and non-empty reportWorkers."
-        : "Invalid or mixed fields for ticket accept. Supply ticketId, expectedRevision, reportWorkers, and optional artifacts, conclusion, or rechecked only.";
+        return "revision selects an earlier delivery for read. Use expectedRevision (from ticket read or report save) to accept the current Ticket.";
+      return !args.ticketId || args.expectedRevision === undefined
+        ? "To accept a Ticket, provide ticketId, expectedRevision (from ticket read or report save), and a conclusion or saved reports."
+        : "Invalid or mixed fields for ticket accept. Supply ticketId, expectedRevision, and optional reportWorkers, artifacts, conclusion, or rechecked only.";
     case "stop":
       return args.ticketId
         ? "Invalid or mixed fields for ticket stop. Supply only ticketId."
@@ -162,8 +179,9 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
   return withToolPromptMeta(
     defineTool({
       name: "ticket",
+      replay: "safe",
       description:
-        "Manage Tickets. A Ticket holds the shared requirements (body and checklist) for one verifiable outcome. Create one before starting Workers, and reopen a closed one before resuming work. accept closes it on approved reports that cover the current requirements. stop ends all its Workers and services; use it only when the user asks.",
+        "Manage Tickets. A Ticket holds the shared requirements (body and checklist) for one verifiable outcome. Create one before starting Workers, or pass assignments on create to start its first Workers in one call; omit assignments to create a draft. Reopen a closed Ticket before resuming work. accept closes a verified outcome after all assignments end. Cite saved reports or explain your own work. stop ends all its Workers and services; use it only when the user asks.",
       parameters,
       structuredOutputSchema: union([receipt, obj({ tickets: arr(receipt) })]),
       execute: async (args, api, context) => {
@@ -180,10 +198,18 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
           }
           if (input.action === "create") {
             const { action: _, ...request } = input;
-            const ticket = await deps.create(request, context);
+            const ticket = await deps.create(request, context, {
+              callId: api.callId,
+              taskId: api.taskId,
+            });
+            const workerIds = ticket.workers
+              .slice(0, request.assignments?.length ?? 0)
+              .map((worker) => worker.id);
             return toolResult(
-              `Created draft ${ticketLabel(ticket)}. Use worker start with ticketId, title and prompt to assign work.`,
-              ticketSummary(ticket),
+              workerIds.length > 0
+                ? `Created ${ticketLabel(ticket)} and started Workers ${workerIds.join(", ")}. Their replies arrive as notices; don't poll.`
+                : `Created draft ${ticketLabel(ticket)}. Use worker start with ticketId, title and prompt to assign work.`,
+              { ...ticketSummary(ticket), workerIds },
             );
           }
           const { ticketId } = input;
@@ -240,7 +266,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
                   status: "done",
                   expectedRevision,
                   acceptance: {
-                    reportWorkers: workers,
+                    reportWorkers: workers ?? [],
                     ...(artifacts?.length && { artifacts }),
                     ...(conclusion !== undefined && { conclusion }),
                     ...(rechecked !== undefined && { rechecked }),

@@ -4,9 +4,9 @@ import { runningTasksNote } from "@eevee/agent";
 import { formatEeveeRef } from "@eevee/protocol";
 import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
 import { questionSubject } from "./question-ops.ts";
-import { workerReportSpec } from "./router-tickets.ts";
+import { workerReplySpec } from "./router-tickets.ts";
 import { readTicketsById } from "./ticket-store.ts";
-import { hasActiveRun } from "./ticket-workers.ts";
+import { awaitingFeedback, hasActiveRun } from "./ticket-workers.ts";
 import { formatOpenTodos } from "./worker-report.ts";
 
 const MAX_SUBJECT_CHARS = 120;
@@ -45,17 +45,19 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
       for (const [i, worker] of ticket.workers.entries()) {
         if (
           !hasActiveRun(worker) &&
+          !awaitingFeedback(worker) &&
           !worker.activeTasks &&
           (i < recent || worker.dispatchNo <= (ticket.closedThrough ?? 0))
         ) {
           omitted++;
           continue;
         }
-        const report = worker.reportSpecVersion
-          ? `, ${formatEeveeRef({ kind: "worker", workerId: worker.id, view: "report" })}`
-          : "";
+        const report =
+          worker.status === "reported"
+            ? `, ${formatEeveeRef({ kind: "worker", workerId: worker.id, view: "report" })}`
+            : "";
         lines.push(
-          `  Worker ${worker.id} (${worker.status}${report}): ${clip(worker.title)}${workerReportSpec(worker, ticket.specVersion)}`,
+          `  Worker ${worker.id} (${worker.status}${report}): ${clip(worker.title)}${workerReplySpec(worker, ticket.specVersion)}`,
         );
         if (hasActiveRun(worker) && worker.progress) lines.push(`    ${clip(worker.progress)}`);
       }

@@ -54,12 +54,13 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
           return reply(`Environment check ready in [Env check](eevee:${ticketId}).`);
         }
       }
-      if (last?.role === "user" && text.startsWith("[Worker ")) {
-        const id = TicketId.parse(/t-\d+/.exec(text)?.[0] ?? ticketId);
+      if (last?.role === "user" && text.startsWith("[Worker reply:")) {
+        const ref = /reply=(w-\d+:\d+)/.exec(text)?.[1];
+        assert.ok(ref, text);
+        assert.ok(ref.startsWith(`${workerId}:`), text);
         return tool("report", {
-          action: "approve",
-          ticketId: id,
-          workerId,
+          action: "save",
+          reply: ref,
           description: "LaTeX installed.",
         });
       }

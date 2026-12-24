@@ -228,7 +228,7 @@ const AgentDocPayloadSchema = obj(
 );
 type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 
-const TicketReportNoticeDataSchema = obj({
+const WorkerReplyNoticeDataSchema = obj({
   body: str(),
   ticketId: TicketId.schema,
   dispatchNo: int({ minimum: 1 }),
@@ -240,7 +240,7 @@ const TicketReportNoticeDataSchema = obj({
   title: str(),
   editedPaths: arr(str()),
 });
-export type TicketReportNoticeData = Static<typeof TicketReportNoticeDataSchema>;
+export type WorkerReplyNoticeData = Static<typeof WorkerReplyNoticeDataSchema>;
 
 const QuestionAnsweredNoticeDataSchema = obj({
   type: lit("question_answered"),
@@ -262,7 +262,7 @@ const NoticeDataSchema = union([
     workerId: WorkerId.schema,
     dispatchNo: int({ minimum: 1 }),
   }),
-  obj({ type: lit("ticket_reports"), reports: arr(TicketReportNoticeDataSchema, { minItems: 1 }) }),
+  obj({ type: lit("worker_replies"), replies: arr(WorkerReplyNoticeDataSchema, { minItems: 1 }) }),
   QuestionAnsweredNoticeDataSchema,
 ]);
 export type NoticeData = Static<typeof NoticeDataSchema>;

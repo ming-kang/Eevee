@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MARK_REFERENCE_LIMIT, QuestionId, type TreePage, type TreeRow } from "@eevee/protocol";
+import {
+  MARK_REFERENCE_LIMIT,
+  QuestionId,
+  type TreePage,
+  type TreeRow,
+  WorkerId,
+} from "@eevee/protocol";
 import {
   editMark,
   pageQuery,
@@ -38,6 +44,12 @@ test("folding time branches skips their rows without losing the selected origina
   assert.equal(treeSelection(rows, 19), rows[1]);
   assert.deepEqual(treeGroups(rows, new Set(["2026-07"])).visible, [rows[3]]);
   assert.equal(treeSelection([], 19), undefined);
+});
+
+test("the history tree can select identical replies in one notice individually", () => {
+  const first = { ...row(9, undefined, "reply"), workerId: WorkerId.from(2) };
+  const second = { ...first, workerId: WorkerId.from(3) };
+  assert.equal(treeSelection([first, second, row(8)], 9, second.workerId), second);
 });
 
 test("Tree pagination retains filters and replaces the previous cursor", () => {

@@ -1,12 +1,12 @@
-import type { ProjectId, Ticket, WorkerId } from "@eevee/protocol";
+import { isReport, type ProjectId, type Ticket, type WorkerId } from "@eevee/protocol";
 import { ChevronRight, FileText } from "lucide-react";
 import type { TicketPanel } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
-import { resultReviewLabel, useTicketResultIndex } from "./ticket-results.tsx";
+import { useTicketResultIndex } from "./ticket-results.tsx";
 import { Empty } from "./ui.tsx";
-import { workerDisplayName, workerHasReport, workerOutcome } from "./worker-targets.ts";
+import { workerDisplayName, workerOutcome } from "./worker-targets.ts";
 
 export function TicketWorkers({
   projectId,
@@ -30,11 +30,13 @@ export function TicketWorkers({
         .toSorted((left, right) => right.dispatchNo - left.dispatchNo)
         .map((worker) => {
           const result = results.find(({ workerId }) => workerId === worker.id);
+          const saved = result !== undefined && isReport(result);
           const note = worker.failure
             ? failureSummary(worker.failure, t)
-            : worker.status === "running" && worker.progress;
+            : worker.status === "running"
+              ? (worker.progress ?? worker.replySummary)
+              : !saved && worker.replySummary;
           const outcome = workerOutcome(ticket, worker);
-          const review = result?.accepted === undefined ? undefined : resultReviewLabel(result, t);
           return (
             <li key={worker.id} data-status={worker.status}>
               <button
@@ -43,8 +45,8 @@ export function TicketWorkers({
                 onClick={() => open({ kind: "run", workerId: worker.id })}
               >
                 <span className="ticket-worker-name">{workerDisplayName(worker)}</span>
-                <span className="ticket-status" data-status={review ? undefined : outcome.status}>
-                  {review ?? t(outcome.label)}
+                <span className="ticket-status" data-status={outcome.status}>
+                  {t(outcome.label)}
                 </span>
                 <ChevronRight />
                 {worker.status === "running" && (
@@ -54,12 +56,10 @@ export function TicketWorkers({
                 )}
                 {note && <span className="ticket-worker-note">{note}</span>}
               </button>
-              {workerHasReport(worker) && (
+              {saved && result && (
                 <button type="button" onClick={() => report(worker.id)}>
                   <FileText role="img" aria-label={t("Report")} />
-                  <span className="ticket-worker-summary">
-                    {worker.reportSummary ?? t("Report")}
-                  </span>
+                  <span className="ticket-worker-summary">{result.description}</span>
                   <ChevronRight />
                 </button>
               )}

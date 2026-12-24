@@ -12,7 +12,7 @@ import {
   createTasksExtension,
   type TaskManager,
 } from "@eevee/agent";
-import type { CreateTicketRequest, Ticket, TicketId, UpdateTicketRequest } from "@eevee/protocol";
+import type { Ticket, TicketId, UpdateTicketRequest } from "@eevee/protocol";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
@@ -76,7 +76,7 @@ type ProjectExtensionsOptions = {
   readonly registry: Registry;
   readonly routerHistory?: RouterHistoryAccess;
   readonly config: () => ProjectConfig;
-  readonly createTicket: (input: CreateTicketRequest, context: Context) => Promise<Ticket>;
+  readonly createTicket: RouterTicketDeps["create"];
   readonly updateTicket: (
     id: TicketId,
     input: UpdateTicketRequest,
