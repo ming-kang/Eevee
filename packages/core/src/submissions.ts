@@ -27,6 +27,7 @@ import {
   RouterSubmissionsDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { noteGenuiProblems } from "./genui-check.ts";
 import { yieldRouterNotice } from "./notice.ts";
 import { replacementEdits } from "./router-retry.ts";
 
@@ -77,11 +78,18 @@ export async function admitRouterMessage(
   harness: Harness,
   root: Conversation,
   content: UserInput,
-  { request, original, mode = "steer", replaces }: RouterSendOptions,
+  {
+    request,
+    original,
+    mode = "steer",
+    replaces,
+    genui,
+  }: RouterSendOptions & { readonly genui: boolean },
   context: Context,
 ): Promise<SendRouterMessageResponse> {
   if (mode === "steer" && replaces === undefined) await yieldRouterNotice(harness, context);
   await anchorRouterDate(harness, root, context);
+  if (genui && replaces === undefined) await noteGenuiProblems(harness, root, context);
   const view = replaces === undefined ? undefined : await root.context(context);
   return harness.commit(async (tx): Promise<SendRouterMessageResponse> => {
     const submissions = await tx.doc(RouterSubmissionsDoc);

@@ -53,9 +53,13 @@ type FeedOptions = {
   readonly context?: Context;
   readonly onError?: (error: unknown) => void;
   readonly onAssistantEntry?: (entry: EntryRecord) => void;
+  readonly readable?: (reply: string) => string;
 };
 
-function visibleReply(entry: EntryRecord): { at: number; text: string } | undefined {
+function visibleReply(
+  entry: EntryRecord,
+  readable: FeedOptions["readable"] = (text) => text,
+): { at: number; text: string } | undefined {
   let reply: { at: number; text: string } | undefined;
   for (const message of entry.model ?? []) {
     if (
@@ -69,7 +73,7 @@ function visibleReply(entry: EntryRecord): { at: number; text: string } | undefi
     const text = extractContentText(message.content);
     if (!text.trim()) continue;
     const at = typeof message.timestamp === "number" ? message.timestamp : Date.now();
-    reply = { at: Math.max(reply?.at ?? 0, at), text: textSnippet(text) };
+    reply = { at: Math.max(reply?.at ?? 0, at), text: textSnippet(readable(text)) };
   }
   return reply;
 }
@@ -173,7 +177,7 @@ export class ProjectEventFeed {
         AssistantEntry.is(change.value)
       ) {
         this.#options.onAssistantEntry?.(change.value);
-        const visible = visibleReply(change.value);
+        const visible = visibleReply(change.value, this.#options.readable);
         if (visible) {
           lastReplyAt = Math.max(visible.at, (lastReplyAt ?? 0) + 1);
           lastReply = visible.text;

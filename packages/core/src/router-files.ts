@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { defineDocFamily, type EntryRecord, type Harness } from "@earendil-works/pi-durable";
 import { extractContentText, resolveWorkspaceIndex } from "@eevee/protocol";
-import { extractMarkdownRefs } from "./markdown-refs.ts";
+import { extractBlockFileRefs, extractMarkdownRefs } from "./markdown-refs.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { pinWorkspacePath, type WorkspaceFileRef, type WorkspacePath } from "./workspace-paths.ts";
 
@@ -27,7 +27,8 @@ function fileRefs(entry: EntryRecord): Map<string, WorkspaceFileRef> {
       message.stopReason === "aborted"
     )
       continue;
-    for (const ref of extractMarkdownRefs(extractContentText(message.content))) {
+    const text = extractContentText(message.content);
+    for (const ref of [...extractMarkdownRefs(text), ...extractBlockFileRefs(text)]) {
       if (ref.kind === "file") refs.set(keyOf(ref), ref);
     }
   }

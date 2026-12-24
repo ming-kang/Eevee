@@ -143,6 +143,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "project",
       "router-role",
       "references",
+      "guides",
       "model-profiles",
       "shared-instructions",
       "mcp_servers",

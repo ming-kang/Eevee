@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveWorkspaceIndex } from "@eevee/protocol";
-import { extractMarkdownRefs } from "../src/markdown-refs.ts";
+import { extractBlockFileRefs, extractMarkdownRefs } from "../src/markdown-refs.ts";
 
 const ticketId = "t-17";
 const ticket = `eevee:${ticketId}`;
@@ -79,4 +79,21 @@ test("workspace hints resolve indices, exact roots and unambiguous basenames", (
   assert.equal(resolveWorkspaceIndex(roots, "/src/app"), 2);
   assert.equal(resolveWorkspaceIndex(roots, "DOCS"), 1);
   assert.equal(resolveWorkspaceIndex(roots, "app"), undefined);
+});
+
+test("links written out in a genui block point at files, whatever holds them", () => {
+  const block = [
+    "```genui",
+    'const ROWS = [{ id: "a", link: "eevee:file/src/a.ts#L4" }]',
+    "<Card>",
+    '  <Link href="eevee:file/docs/b.md">B</Link>',
+    `  <Button onClick={() => eevee.open(\`eevee:file/\${name}.ts\`)}>C</Button>`,
+    "</Card>",
+    "```",
+  ].join("\n");
+  assert.deepEqual(extractBlockFileRefs(`See:\n\n${block}`), [
+    { kind: "file", path: "src/a.ts", start: 4 },
+    { kind: "file", path: "docs/b.md" },
+  ]);
+  assert.deepEqual(extractBlockFileRefs(block.replace("genui", "tsx")), []);
 });

@@ -225,6 +225,7 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
           { type: "toolCall", id: "c3", name: "write", arguments: { path: "written.ts" } },
           { type: "toolCall", id: "c5", name: "edit", arguments: { path: "failed.ts" } },
           { type: "toolCall", id: "c6", name: "read", arguments: { path: "eevee:m-27" } },
+          { type: "toolCall", id: "c7", name: "read", arguments: { path: "eevee:guide/genui" } },
         ],
         "toolUse",
       ),
@@ -235,6 +236,7 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
       toolResultMsg("c3", "write", "ok"),
       { ...toolResultMsg("c5", "edit", "failed"), isError: true },
       toolResultMsg("c6", "read", "original"),
+      toolResultMsg("c7", "read", "guide"),
     ]),
     makeEntry(4, "pi.assistant", [
       assistantMsg(

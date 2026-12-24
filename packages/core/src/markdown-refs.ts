@@ -1,3 +1,4 @@
+import { replyFences } from "@eevee/genui";
 import { type EeveeRef, parseEeveeRef, TicketId, ticketMentions } from "@eevee/protocol";
 import { Marked, type Token } from "marked";
 
@@ -22,6 +23,16 @@ const userMarkdown = new Marked({
     },
   ],
 });
+
+const BLOCK_FILE = /eevee:file\/[^\s"'`<>\\]+/g;
+
+/** Files named by literal links in a reply's `genui` blocks. */
+export const extractBlockFileRefs = (source: string): EeveeRef[] =>
+  replyFences(source).flatMap(({ code }) =>
+    [...code.matchAll(BLOCK_FILE)].flatMap(([href]) =>
+      href.includes("${") ? [] : (parseEeveeRef(href) ?? []),
+    ),
+  );
 
 function skipLabelRefs(link: { tokens?: Token[] }): void {
   link.tokens = [];

@@ -16,6 +16,7 @@ import type {
   UpdateTicketRequest,
   WorkerTarget,
 } from "@eevee/protocol";
+import { guideIndex } from "../guides.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
 import { routerHistoryTool } from "../history/router.ts";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
@@ -48,6 +49,7 @@ export type RouterTicketDeps = {
 
 export function createRouterExtension(deps: RouterTicketDeps, getIndex?: RouterHistoryAccess) {
   const { config } = deps;
+  const genui = () => config().genui !== false;
   return defineExtension<ToolRegistration>({
     name: ROUTER_EXTENSION,
     tools: [
@@ -82,11 +84,12 @@ export function createRouterExtension(deps: RouterTicketDeps, getIndex?: RouterH
         composeRoleInstructions(DEFAULT_ROUTER_INSTRUCTIONS, config().routerInstructions),
       ),
       section("references", () => formatRouterReferences(config().workspaces.length)),
+      section("guides", ({ agent }) => (genui() ? guideIndex(agent.tools) : undefined)),
       section("model-profiles", () => formatModelProfiles(config().modelProfiles)),
       section("shared-instructions", () => config().sharedInstructions?.trim() || undefined),
     ],
     wraps: [
-      wrapRouterRead(getIndex),
+      wrapRouterRead(genui, getIndex),
       wrapSection("preamble", (base) => ({ ...base, render: () => ROUTER_PREAMBLE })),
     ],
   });

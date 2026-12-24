@@ -11,12 +11,15 @@ import { periodRange } from "./browse.ts";
 import { centeredExcerpt } from "./excerpt.ts";
 import type { RouterHistoryIndex, TreeEntry } from "./records.ts";
 
-function treeRow(entry: TreeEntry, query?: string): TreeRow {
+type Readable = (reply: string) => string;
+
+function treeRow(entry: TreeEntry, readable: Readable, query?: string): TreeRow {
+  const text = entry.source === "assistant" ? readable(entry.text) : entry.text;
   return {
     entryId: entry.entryId,
     at: entry.at,
     source: entry.source,
-    preview: centeredExcerpt(entry.text, query, 240).trim(),
+    preview: centeredExcerpt(text, query, 240).trim(),
     marks: entry.marks ?? [],
     ...("ticketId" in entry && { ticketId: entry.ticketId }),
     ...("questionId" in entry && { questionId: entry.questionId }),
@@ -24,7 +27,11 @@ function treeRow(entry: TreeEntry, query?: string): TreeRow {
   };
 }
 
-export function readTree(index: RouterHistoryIndex, input: TreeQuery): TreePage {
+export function readTree(
+  index: RouterHistoryIndex,
+  input: TreeQuery,
+  readable: Readable = (reply) => reply,
+): TreePage {
   const {
     before,
     after,
@@ -50,7 +57,7 @@ export function readTree(index: RouterHistoryIndex, input: TreeQuery): TreePage 
   const rows = [...later.slice(0, nNewer).reverse(), ...earlier.slice(0, nOlder)];
   return {
     conversationId: ROOT_CONVERSATION_ID,
-    rows: rows.map((entry) => treeRow(entry, filter.query)),
+    rows: rows.map((entry) => treeRow(entry, readable, filter.query)),
     older: after !== undefined || earlier.length > nOlder,
     newer: before !== undefined || later.length > nNewer,
   };

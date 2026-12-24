@@ -323,7 +323,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
   const router: ProjectRouterHandle = {
     work: runtime.work,
     tree: async (query = {}, context = BACKGROUND_CONTEXT) =>
-      readTree(await historyAccess()(context), query),
+      readTree(await historyAccess()(context), query, runtime.readable),
     fileThreads: async (query, context = BACKGROUND_CONTEXT) =>
       readFileThreads(await historyAccess()(context), query),
     mark: async (input, context = BACKGROUND_CONTEXT) =>

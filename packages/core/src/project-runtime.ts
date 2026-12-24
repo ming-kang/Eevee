@@ -13,6 +13,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createManagedExecutionEnv, TaskManager } from "@eevee/agent";
+import { readableMarkdown } from "@eevee/genui";
 import type {
   CreateTicketRequest,
   ProjectId,
@@ -206,6 +207,7 @@ export class ProjectRuntime {
       this.#files = files;
       this.#events = await ProjectEventFeed.open(harness, this.projectId, {
         onAssistantEntry: (entry) => files.capture(entry),
+        readable: this.readable,
         context: this.#livingContext,
         ...reportError,
       });
@@ -337,8 +339,18 @@ export class ProjectRuntime {
         throw new ProjectError("images_unsupported", "This model cannot read images.");
       }
     }
-    return admitRouterMessage(harness, this.#requireRoot(), content, options, context);
+    const genui = this.#config().genui !== false;
+    return admitRouterMessage(
+      harness,
+      this.#requireRoot(),
+      content,
+      { ...options, genui },
+      context,
+    );
   }
+
+  readonly readable = (reply: string): string =>
+    this.#config().genui === false ? reply : readableMarkdown(reply);
 
   readonly work = {
     create: (input: CreateTicketRequest, context: Context = BACKGROUND_CONTEXT) =>

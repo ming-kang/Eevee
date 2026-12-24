@@ -15,9 +15,17 @@ import {
   type Tx,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { REPLY_RECOVERY_ENTRY_KIND, replaceableMessage } from "@eevee/protocol";
-import { DATE_ANCHOR_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "./docs.ts";
+import {
+  GENUI_CHECK_ENTRY_KIND,
+  isFramingEntry,
+  REPLY_RECOVERY_ENTRY_KIND,
+  replaceableMessage,
+} from "@eevee/protocol";
+import { ROUTER_RETRY_ENTRY_KIND } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+
+const isAboutReplies = (kind: string) =>
+  kind === REPLY_RECOVERY_ENTRY_KIND || kind === GENUI_CHECK_ENTRY_KIND;
 
 async function compactedPrompt(tx: Tx, conversationId: ConversationId, firstKept: EntryId) {
   let cursor: Cursor | undefined;
@@ -26,12 +34,7 @@ async function compactedPrompt(tx: Tx, conversationId: ConversationId, firstKept
     for (const entry of page.items) {
       if (entry.id === firstKept) continue;
       if (ResetEntry.is(entry)) return;
-      if (
-        entry.head !== undefined ||
-        entry.kind === DATE_ANCHOR_ENTRY_KIND ||
-        entry.kind === REPLY_RECOVERY_ENTRY_KIND
-      )
-        continue;
+      if (entry.head !== undefined || isFramingEntry(entry)) continue;
       const messages = entry.model?.filter((message) => message.role === "user");
       if (messages?.length) return UserEntry.is(entry) ? messages : undefined;
     }
@@ -39,13 +42,14 @@ async function compactedPrompt(tx: Tx, conversationId: ConversationId, firstKept
   } while (cursor !== undefined);
 }
 
-function regenerationPlan({ entries, contributions, messages, head }: ContextView) {
-  const promptIndex = contributions.findLastIndex(
-    (items, i) =>
-      entries[i]?.kind !== REPLY_RECOVERY_ENTRY_KIND && items.some((m) => m.role === "user"),
-  );
+function regenerationPlan({ entries, contributions, head }: ContextView) {
+  const turns = contributions.map((items, i) => {
+    const entry = entries[i];
+    return entry && isFramingEntry(entry) ? [] : items;
+  });
+  const promptIndex = turns.findLastIndex((items) => items.some((m) => m.role === "user"));
   const prompt = entries[promptIndex];
-  const last = messages.findLast((m) => m.role === "user" || m.role === "assistant");
+  const last = turns.flat().findLast((m) => m.role === "user" || m.role === "assistant");
   if (!prompt || last?.role !== "assistant") return;
   const firstKept = head?.id === prompt.id && CompactionEntry.is(head) ? head.head : undefined;
   if (firstKept === undefined && !UserEntry.is(prompt) && !AssistantEntry.is(prompt)) return;
@@ -55,7 +59,7 @@ function regenerationPlan({ entries, contributions, messages, head }: ContextVie
     const entry = entries[i];
     if (!entry) continue;
     if (
-      entry.kind === REPLY_RECOVERY_ENTRY_KIND ||
+      isAboutReplies(entry.kind) ||
       contributions[i]?.some((m) => m.role === "assistant" || m.role === "toolResult")
     )
       edits.push({ target: entry.id, action: "omit" });
@@ -101,7 +105,7 @@ export async function replacementEdits(
   return view.entries.flatMap(({ id, kind, model }): ContextEdit[] =>
     id === entryId ||
     (id > entryId &&
-      (kind === REPLY_RECOVERY_ENTRY_KIND ||
+      (isAboutReplies(kind) ||
         model?.some(({ role }) => role === "assistant" || role === "toolResult")))
       ? [{ target: id, action: "omit" }]
       : [],
